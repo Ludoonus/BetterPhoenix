@@ -10,7 +10,7 @@ Supported entries have a literal `definePlugin` name. The importer reads the nam
 
 In version 0.1.6, the importer follows static references into the same repository ZIP. It reads `@components/`, `@utils/` and `@shared/` from the corresponding folders under `src/` and `@vencord/discord-types/enums` from `packages/discord-types/enums/`. The host supplies the error boundary, Discord operations and logging. A registered adapter can fill a missing import, including in a standalone folder. A standalone import never searches parent folders.
 
-Each root has its own path boundary. All roots share the module cache, size limits and deadline. An explicit `.js` reference can resolve to a TypeScript source file if JavaScript is absent. Import the ZIP again to pick up upstream changes. The [pinned catalog](research/VENCORD_IMPORT.tsv) records 113 successful compilations and 55 blocked entries. The compiler does not run their code.
+Each root has its own path boundary. All roots share the module cache, size limits and deadline. An explicit `.js` reference can resolve to a TypeScript source file if JavaScript is absent. Import the ZIP again to pick up upstream changes. A source build after 0.1.6 resolves `@plugins/<selected-folder>/...` against the selected plugin only, sharing module identity with relative imports. The [pinned catalog](research/VENCORD_IMPORT.tsv) records 116 successful compilations and 52 blocked entries in that build. Version 0.1.6 compiled 113. The compiler does not run their code.
 
 The worker loads ordinary shared stylesheets before plugin styles, so equal-specificity plugin rules win even when the entry point imports its CSS first. Managed stylesheets stay under plugin control.
 
@@ -40,6 +40,12 @@ The Windows [log viewer](LOCAL_PLUGINS.md#view-a-plugin-log) reads the selected 
 - The native viewer uses plain text. Browser CSS, interactive object inspection and collapsible console groups are unavailable. Objects use JavaScript string conversion. The worker flattens embedded line breaks and preserves complete UTF-8 characters at the cutoff.
 
 The [repository ZIP check](#verify-the-repository-zip) runs the original [TextReplace](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/textReplace/index.tsx) regex parser, rule engine and pre-send handler against local drafts. It checks conditional replacements, multiline text, the exempt channel and invalid patterns in the log. The [probe](../scripts/lib/vencord-rule-probe.mjs) supplies sample rules. Live composer integration and the plugin's settings components remain unverified.
+
+### Plugin databases
+
+Source builds after 0.1.6 expose a small [IndexedDB implementation](../native/plugins/compat/indexeddb.inc) in each QuickJS worker. Vencord ZIP imports follow `@api/DataStore` into the repository’s own `src/api/DataStore/index.ts`. This module needs the repository ZIP. BetterDiscord scripts can use `window.indexedDB` directly. Each plugin has its own database namespace in its existing SQLite-backed settings, separate from `localStorage` and `BdApi.Data`.
+
+The supported path is version 1, explicit string or finite number keys and a single object store per transaction. It includes `get`, `put`, `delete`, `clear` and unfiltered `count`, `getAllKeys` and `getAll`. A write transaction serializes the whole database once. The encoded limit is 64 KiB per database within the 1 MiB plugin budget. A failed write leaves the previous database intact. Values support plain data, arrays, dates, big integers, maps and sets. Cycles, binary data, indexes, cursors and schema migrations are unsupported. Loading a storage dependency does not provide channel, navigation or message APIs.
 
 ### BetterDiscord rendering
 

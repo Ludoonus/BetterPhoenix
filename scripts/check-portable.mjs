@@ -241,9 +241,10 @@ try {
     throw Error('The portable importer must use the shared app runtime.');
   if (!imported.includes('@source Vencord') || !imported.includes('vc-spotify-player') ||
       !imported.includes('PlayerComponent.tsx')) throw Error('Portable source import failed.');
-  const notice = await readFile(path.join(temporary, 'NOTICE-BetterPhoenix.txt'), 'utf8');
+  const notice = (await readFile(path.join(temporary, 'NOTICE-BetterPhoenix.txt'), 'utf8')).replaceAll('\r\n', '\n');
   for (const license of ['vendor/quickjs-ng/LICENSE', 'plugins/oneko-js/assets/oneko-LICENSE.txt', 'scripts/vencord-tools/NOTICE.txt', 'vendor/miniz/LICENSE']) {
-    if (!notice.includes(await readFile(path.join(project, license), 'utf8'))) throw new Error('Missing license: ' + license);
+    const text = (await readFile(path.join(project, license), 'utf8')).replaceAll('\r\n', '\n');
+    if (!text.trim() || !notice.includes(text)) throw new Error('Missing license: ' + license);
   }
   const after = await readFile(originalPath).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
   if ((original === null) !== (after === null) || (original && !original.equals(after))) throw new Error('Portable first launch changed checkout appearance settings.');

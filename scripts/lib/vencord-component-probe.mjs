@@ -14,7 +14,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
   const upstream = [
     ...['Button.tsx', 'Button.css', 'Link.tsx', 'Icons.tsx', 'iconStyles.css'].map(name => 'src/components/' + name),
     ...['types', 'text', 'constants', 'guards', 'css', 'misc'].map(name => 'src/utils/' + name + '.ts'),
-    'src/shared/debounce.ts',
+    'src/shared/debounce.ts', 'src/api/DataStore/index.ts',
     ...['index', 'activity', 'application', 'channel', 'commands', 'guild', 'messages', 'misc', 'settings', 'user', 'voice']
       .map(name => 'packages/discord-types/enums/' + name + '.ts'),
   ];
@@ -30,6 +30,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
     import { Button } from "@components/Button";
     import { Link } from "@components/Link";
     import "./Link";
+    import "@plugins/probe/Link";
     import { formatDuration } from "@utils/text";
     import { Devs, IS_WINDOWS, IS_MOBILE } from "@utils/constants";
     import { Devs as same } from "@utils/constants.js";
@@ -39,6 +40,32 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
     if (same !== Devs || !IS_WINDOWS || IS_MOBILE || !isNonNullish(0) || isNonNullish(null) ||
         formatDuration(125999) !== "02:05" || PermissionOverwriteType.MEMBER !== 1 ||
         typeof debounce(() => {}) !== "function") throw Error("Repository helper behavior");
+    import * as store from "@api/DataStore";
+    globalThis.databaseResult = "pending";
+    (async () => {
+      const check = (value, step) => { if (!value) throw Error(step); };
+      await store.setMany([["b", new Set(["first"])], [2, "two"], ["a", 1]]);
+      await Promise.all([store.update("a", n => n+1), store.update("a", n => n+2)]);
+      const items = await store.getMany(["a", "b", "missing"]);
+      check(items[0] === 4 && items[1].has("first") && items[2] === undefined, "read and update");
+      items[1].clear();
+      check((await store.get("b")).has("first"), "clone");
+      check((await store.keys()).join() === "2,a,b" && (await store.values())[0] === "two", "order");
+      check((await store.entries())[1][1] === 4, "entries");
+      const other = store.createStore("private", "data");
+      await store.set("a", 9, other);
+      try {
+        await store.setMany([["a", 0], ["big", "x".repeat(65536)]]);
+        throw Error("quota not enforced");
+      } catch (e) { check(e instanceof RangeError, "quota"); }
+      check(await store.get("a") === 4, "rollback");
+      await store.delMany([2, "a"]);
+      await store.del("b");
+      check((await store.keys()).length === 0 && await store.get("a", other) === 9, "deletion");
+      await store.clear(other);
+      check((await store.keys(other)).length === 0, "clear");
+      globalThis.databaseResult = "ok";
+    })().catch(err => globalThis.databaseResult = String(err));
     globalThis.disabledClick = false;
     export default definePlugin({
       name: "SharedComponents",
@@ -46,7 +73,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
         replacement: { match: /(Account)/, replace: "$self.Controls,{Base:$1," } }],
       Controls() {
         const [count, setCount] = useState(0);
-        if (typeof Link !== "function" || !globalThis.localLink) throw Error("Component name collision");
+        if (typeof Link !== "function" || globalThis.localLink !== 1) throw Error("Component name collision");
         return <div style={{"--control-primary-background-default":"#123456","--control-primary-background-hover":"#4455cc"}}>
           <Button className="custom" onClick={() => setCount(count + 1)}>{"Count " + count}</Button>
           <Button disabled onClick={() => globalThis.disabledClick = true}>Disabled</Button>
@@ -56,15 +83,18 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
   `);
   // The plugin imports its CSS first. Its own rules still follow the shared base styles.
   await write('src/plugins/probe/local.css', '.custom { background-color: #123478; }');
-  await write('src/plugins/probe/Link.ts', 'globalThis.localLink = true;');
+  await write('src/plugins/probe/Link.ts', 'globalThis.localLink = (globalThis.localLink || 0) + 1;');
   await write('src/components/Unread.ts', 'throw Error("unrelated-source");');
   await write('src/components/Escape.ts', 'import "../plugins/probe/Link";');
   const plugin = 'import definePlugin from "@utils/types"; export default definePlugin({name:"Invalid"});';
   await write('src/plugins/direct/index.ts', 'import "@components/../plugins/probe/Link";' + plugin);
   await write('src/plugins/transitive/index.ts', 'import "@components/Escape";' + plugin);
+  await write('src/plugins/outside/index.ts', 'import "@plugins/probe/Link";' + plugin);
+  await write('src/plugins/backtrack/index.ts', 'import "@plugins/backtrack/../probe/Link";' + plugin);
   await execute(tar, ['-acf', 'components.zip', 'src', 'packages'], options);
   const probe = await execute(audit, ['--test-components'], options);
-  if (!probe.stdout.includes('PASS original repository components TSX CSS nested hover mouse keyboard disabled isolation teardown'))
+  if (!probe.stdout.includes('PASS original DataStore transactions') ||
+      !probe.stdout.includes('PASS original repository components TSX CSS nested hover mouse keyboard disabled isolation teardown'))
     throw Error('Incomplete component import checks.');
   console.log(probe.stdout.trim());
 }

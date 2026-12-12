@@ -1002,6 +1002,9 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
         clear() { for (const key of keys()) put('L' + key); }
     };
     globalThis.localStorage = window.localStorage = local;
+)JS"
+#include "indexeddb.inc"
+R"JS(
     // The native store is already scoped to this plugin. Use the same
     // composite key for bound, static and legacy BdApi data calls.
     const dataListeners = new Map();

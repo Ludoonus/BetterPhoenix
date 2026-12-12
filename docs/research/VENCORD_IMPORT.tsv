@@ -34,7 +34,7 @@ customCommands	compiled
 customIdle	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @api/Notices
 customRPC	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/UserSettings
 dearrow	compiled
-decor	blocked	Vencord import failed. Error: lib/stores/AuthorizationStore.tsx needs an unsupported import: @api/DataStore
+decor	compiled
 devCompanion.dev	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/Notifications
 directFileDownload.desktop	compiled
 disableCallIdle	compiled
@@ -56,7 +56,7 @@ gameActivityToggle	blocked	Vencord import failed. Error: index.tsx needs an unsu
 gifPaste	compiled
 gifProviderSwitcher	compiled
 greetStickerPicker	compiled
-hideAttachments	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/DataStore
+hideAttachments	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/MessageUpdater
 iLoveSpam	compiled
 ignoreActivities	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/UserSettings
 imageFilename	compiled
@@ -65,7 +65,7 @@ imageZoom	blocked	Vencord import failed. Error: components/Magnifier.tsx needs a
 implicitRelationships	compiled
 ircColors	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @intrnl/xxhash64
 jumpToTop	compiled
-keepCurrentChannel	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @api/DataStore
+keepCurrentChannel	compiled
 loadingQuotes	blocked	Vencord import failed. Error: index.ts needs an unsupported import: file://quotes.txt
 memberCount	compiled
 mentionAvatars	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @plugins/editUsers/images
@@ -111,12 +111,12 @@ quickMention	compiled
 quickReply	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @plugins/noBlockedMessages
 reactErrorDecoder	compiled
 readAllNotificationsButton	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/ServerList
-relationshipNotifier	blocked	Vencord import failed. Error: utils.ts needs an unsupported import: @api/DataStore
+relationshipNotifier	blocked	Vencord import failed. Error: utils.ts needs an unsupported import: @api/Notices
 replaceGoogleSearch	compiled
 replyTimestamp	compiled
 revealAllSpoilers	compiled
 reverseImageSearch	compiled
-reviewDB	blocked	Vencord import failed. Error: auth.tsx needs an unsupported import: @api/DataStore
+reviewDB	compiled
 roleColorEverywhere	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @plugins/editUsers/data
 secretRingTone	compiled
 sendTimestamps	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/ChatButtons

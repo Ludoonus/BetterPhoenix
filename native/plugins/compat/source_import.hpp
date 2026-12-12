@@ -55,6 +55,7 @@ struct Source {
             if (!source.archive || !source.repositoryRoot) return JS_UNDEFINED;
             struct Root { std::string_view alias, folder; };
             constexpr Root roots[] = {
+                {"@api/DataStore/", "src/api/DataStore/"},
                 {"@components/", "src/components/"}, {"@utils/", "src/utils/"},
                 {"@shared/", "src/shared/"}, {"@vencord/discord-types/enums/", "packages/discord-types/enums/"}
             };
@@ -134,7 +135,7 @@ struct Value {
 
 // Use a disposable compiler context. Only static imports are followed.
 // Compile-only validation below cannot invoke the plugin's entry point.
-inline Output compileSource(Source& source, const std::string& filename) {
+inline Output compileSource(Source& source, const std::string& filename, const std::string& folder) {
     std::unique_ptr<JSRuntime, decltype(&JS_FreeRuntime)> runtime(JS_NewRuntime(), JS_FreeRuntime);
     if (!runtime) throw std::runtime_error("Could not start the local compiler.");
     JS_SetMemoryLimit(runtime.get(), 96u * 1024 * 1024);
@@ -153,7 +154,9 @@ inline Output compileSource(Source& source, const std::string& filename) {
     ready.check();
     auto fn = global.get("compilePlugin");
     Value file(ctx, JS_NewString(ctx, filename.c_str()));
-    Value output(ctx, JS_Call(ctx, fn.v, JS_UNDEFINED, 1, &file.v));
+    Value selected(ctx, JS_NewStringLen(ctx, folder.data(), folder.size()));
+    JSValueConst args[] = {file.v, selected.v};
+    Value output(ctx, JS_Call(ctx, fn.v, JS_UNDEFINED, 2, args));
     output.check();
     Output package;
     package.name = output.get("name").string();
@@ -190,7 +193,8 @@ inline Output compile(fs::path selected) {
     source.root = fs::canonical(selected.parent_path());
     if (source.root != selected.parent_path())
         throw std::runtime_error("Choose an unlinked plugin folder.");
-    return compileSource(source,selected.filename().string());
+    const auto folder = source.root.filename().u8string();
+    return compileSource(source,selected.filename().string(),std::string(folder.begin(),folder.end()));
 }
 
 inline Output compile(PluginArchive& archive, const PluginArchive::Entry& item) {
@@ -199,7 +203,7 @@ inline Output compile(PluginArchive& archive, const PluginArchive::Entry& item) 
     source.archive = &archive;
     source.prefix = item.key.substr(0,split);
     source.repositoryRoot = item.repositoryRoot;
-    return compileSource(source,item.key.substr(split));
+    return compileSource(source,item.key.substr(split),item.repositoryRoot ? item.label : std::string{});
 }
 
 inline void publish(const fs::path& path, const std::string& data) {

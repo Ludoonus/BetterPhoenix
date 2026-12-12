@@ -9,7 +9,7 @@ inline bool originalComponents(HWND client) {
     if (!root.filename().wstring().starts_with(L"portable-") || !fs::is_regular_file(root/L"portable.flag")) return false;
     try {
         PluginArchive archive(root/L"components.zip");
-        if (archive.entries().size()!=3) return false;
+        if (archive.entries().size()!=5) return false;
         const auto reject=[](auto compile,const char* expected) {
             try { compile(); } catch (const std::runtime_error& e) {
                 return std::string(e.what()).find(expected)!=std::string::npos;
@@ -22,11 +22,13 @@ inline bool originalComponents(HWND client) {
         std::string script;
         for (const auto& e:archive.entries()) {
             if (e.label=="probe") script=vencord::compile(archive,e).script;
-            else if (!reject([&]{vencord::compile(archive,e);},"leaves the selected")) {
+            else if (!reject([&]{vencord::compile(archive,e);},
+                    e.label=="outside" ? "unsupported import" : "leaves the selected")) {
                 std::puts("FAIL component root traversal"); return false;
             }
         }
-        if (script.find("@components/Button.tsx")==std::string::npos ||
+        if (script.find("@api/DataStore/index.ts")==std::string::npos ||
+            script.find("@components/Button.tsx")==std::string::npos ||
             script.find("@components/Button.css")==std::string::npos ||
             script.find("@components/Icons.tsx")==std::string::npos ||
             script.find("unrelated-source")!=std::string::npos) return false;
@@ -40,6 +42,11 @@ inline bool originalComponents(HWND client) {
             return false;
         }
         runtime.tick();
+        if (runtime.debugRun("globalThis.databaseResult")!="ok") {
+            std::printf("FAIL original DataStore %.140s\n",runtime.debugRun("globalThis.databaseResult").c_str());
+            return false;
+        }
+        std::puts("PASS original DataStore transactions, key order, clone and quota rollback");
         const auto panel=runtime.keyboardPanel();
         const auto blue=[&]() -> int {
             std::vector<uint8_t> image;

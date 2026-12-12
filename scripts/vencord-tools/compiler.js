@@ -8,8 +8,8 @@ const allowed = new Set(BP_IMPORTS);
 const maxModules = 96;
 // Source roots are separate namespaces, even for relative imports. The
 // platform APIs and the error boundary stay under host control.
-const enums = "@vencord/discord-types/enums";
-const roots = ["@components/", "@utils/", "@shared/", enums + "/"];
+const packages = new Set(["@vencord/discord-types/enums", "@api/DataStore"]);
+const roots = ["@components/", "@utils/", "@shared/", ...Array.from(packages, id => id + "/")];
 const rootFor = id => roots.find(root => id.startsWith(root));
 const hostOnly = new Set(["@components/ErrorBoundary", "@utils/discord", "@utils/Logger"]);
 function local(from, request) {
@@ -82,7 +82,8 @@ function definition(source, file, tokens) {
     return { name, dependencies: (dependencies || []).join(",") };
 }
 
-globalThis.compilePlugin = function(entry) {
+globalThis.compilePlugin = function(entry, folder = "") {
+    const self = folder && "@plugins/" + folder + "/";
     const sources = new Map();
     const modules = new Map();
     let metadata, media = false, control = false;
@@ -90,7 +91,10 @@ globalThis.compilePlugin = function(entry) {
         if (hostOnly.has(specifier)) return specifier;
         const managed = specifier.endsWith(".css?managed");
         const request = managed ? specifier.slice(0, -8) : specifier;
-        const target = request === enums ? enums + "/index" : request;
+        // Self imports have the same identity and boundary as a local
+        // import from the entry. Never search a sibling plugin's files.
+        if (self && request.startsWith(self)) return resolve("root", "./" + specifier.slice(self.length));
+        const target = packages.has(request) ? request + "/index" : request;
         const alias = rootFor(target);
         if (!alias && allowed.has(specifier)) return specifier;
         if (!alias && !/^\.{1,2}(\/|$)/.test(request))

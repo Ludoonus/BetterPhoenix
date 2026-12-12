@@ -1463,6 +1463,32 @@ int main(int argc, char** argv) {
             localStorage.length===2 && new BdApi("x").Data.load("y").count===7
         )JS") != "true") return 1;
         if (b.debugRun("localStorage.getItem('x/y')===null && BdApi.Data.load('x','y')===undefined") != "true") return 1;
+        const char* database=R"JS(
+            globalThis.testDb = new Promise((resolve,reject) => {
+                const req = window.indexedDB.open("prefs");
+                req.onupgradeneeded = () => req.result.createObjectStore("items");
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            globalThis.readDb = () => testDb.then(db => {
+                const req = db.transaction("items").objectStore("items").get("saved");
+                req.onsuccess = () => globalThis.entry = req.result?.labels.get("id") ?? "missing";
+            });
+            true
+        )JS";
+        if (a.debugRun(database)!="true" || b.debugRun(database)!="true") return 1;
+        a.debugRun(R"JS(testDb.then(db => {
+            const tx = db.transaction("items","readwrite");
+            const value = {labels:new Map([["id","original"]])};
+            tx.objectStore("items").put(value,"saved");
+            value.labels.set("id","mutated");
+            tx.oncomplete = readDb;
+        }))JS");
+        b.debugRun("readDb()");
+        a.tick(); b.tick();
+        if (a.debugRun("entry")!="original" || b.debugRun("entry")!="missing") {
+            std::puts("FAIL database snapshot or isolation"); return 1;
+        }
         if (!a.flushStorage(true) || !b.flushStorage(true)) return 1;
         a.stop(); b.stop();
         Runtime restored(client, {}, script);
@@ -1472,6 +1498,18 @@ int main(int argc, char** argv) {
             BdApi.DataStore.get("x","y")==="legacy" && BdApi.Data.load("x","y").items[1]==="雪"
         )JS") != "true") return 1;
         if (restored.debugRun("localStorage.clear(); BdApi.Data.delete('x','y'); localStorage.length===0") != "true") return 1;
+        if (restored.debugRun(database)!="true") return 1;
+        restored.debugRun(R"JS(testDb.then(db => {
+            const tx = db.transaction("items","readwrite");
+            const store = tx.objectStore("items");
+            store.clear();
+            store.put("x".repeat(65536), "large");
+            tx.onabort = () => { globalThis.quota = tx.error instanceof RangeError; readDb(); };
+        }))JS");
+        restored.tick();
+        if (restored.debugRun("quota && entry==='original'")!="true") {
+            std::puts("FAIL persisted database transaction rollback"); return 1;
+        }
         if (!restored.flushStorage(true)) return 1;
         restored.stop();
         Runtime failed(client, {}, script);
