@@ -160,6 +160,41 @@ int main(int argc, char** argv) {
     for (const auto& p : host.scan()) if (p.id == pluginId)
         runtime = static_cast<bp::compat::JsCompatRuntime*>(p.jsRuntime);
     if (!runtime || !runtime->hasLifecycle()) return 1;
+    if (argc == 4) {
+        // Drive the shared host with held responses. Never forward a command
+        // to a real playback session during the offline source-import gate.
+        const auto started = runtime->debugRun(R"JS((() => {
+            const api = VencordHost.findByProps("vcSpotifyMarker");
+            const replies = [], results = [];
+            BetterPhoenixMedia.request = (name, value, reply) => {
+                if (name === "play") return false;
+                replies.push(reply);
+                return true;
+            };
+            for (const name of ["shuffle", "volume", "play"]) {
+                api.put(null, null, {url: "https://api.spotify.com/v1/me/player/" + name,
+                    query: {state: true, volume_percent: 42}}).then(
+                    result => results.push([name, result.status]),
+                    () => results.push([name, "declined"]));
+            }
+            globalThis.requestTest = {replies, results};
+            return replies.length === 2 && replies.every(fn => typeof fn === "function");
+        })())JS");
+        runtime->tick();
+        if (started != "true" || runtime->debugRun("JSON.stringify(requestTest.results)") != R"([["play","declined"]])") {
+            std::puts("FAIL a queued command was treated as a successful playback action");
+            return 1;
+        }
+        runtime->debugRun("requestTest.replies[1](false); requestTest.replies[0](true)");
+        runtime->tick();
+        if (runtime->debugRun("JSON.stringify(requestTest.results)") !=
+            R"([["play","declined"],["volume","declined"],["shuffle",204]])") {
+            std::puts("FAIL delayed playback response");
+            return 1;
+        }
+        runtime->debugRun("delete globalThis.requestTest");
+        std::puts("PASS playback promises wait for confirmation and reject declined commands");
+    }
     const auto contract = runtime->debugRun(R"JS((() => {
         const host = globalThis.VencordHost;
         const nodes = (n = document.body) => [n, ...(n.childNodes || []).flatMap(nodes)];
@@ -169,7 +204,7 @@ int main(int argc, char** argv) {
         const actions = [];
         // A fixture never sends commands to somebody's player. The optional
         // --live test verifies these same callbacks against its own source.
-        globalThis.BetterPhoenixMedia.request = (name, value) => { actions.push([name, value]); return true; };
+        globalThis.BetterPhoenixMedia.request = (name, value, reply) => { actions.push([name, value]); reply?.(true); return true; };
         const click = name => host.event(svg().find(n => n.props["aria-label"] === name).parentNode, "onClick", {});
         const state = { type: "SPOTIFY_PLAYER_STATE", device: { is_active: true }, isPlaying: true, position: 12000,
             track: { id: "test-track", name: "Night Drive", artists: [{ name: "Mina" }], duration: 180000,
@@ -345,27 +380,40 @@ int main(int argc, char** argv) {
             RECT rect{};
             return GetWindowRect(layer,&rect) ? rect.bottom-rect.top : 0L;
         };
-        if (!layer || heightOf()!=123) return false;
+        const auto fail = [&](const char* phase) {
+            std::printf("FAIL hover %s height=%ld frames=%llu\n", phase, heightOf(), runtime->framesRendered());
+            return false;
+        };
+        if (!layer || heightOf()!=123) return fail("collapsed");
         POINT point{270,64};
         if (!ClientToScreen(layer,&point) ||
-            SendMessageW(layer,WM_NCHITTEST,0,MAKELPARAM(point.x,point.y))!=HTCLIENT) return false;
+            SendMessageW(layer,WM_NCHITTEST,0,MAKELPARAM(point.x,point.y))!=HTCLIENT) return fail("hit-test");
         const auto before=runtime->framesRendered();
         SendMessageW(layer,WM_MOUSEMOVE,0,MAKELPARAM(270,64));
         runtime->tick();
         const bool animate=bp::test::motionEnabled();
-        if (heightOf()!=(animate ? 123 : 155)) return false;
-        if (!bp::test::pumpPanel(*runtime,75)) return false;
-        const auto middle=heightOf();
-        if (animate && !(middle>123 && middle<155)) return false;
-        if (!bp::test::pumpPanel(*runtime,200) || layer!=bp::test::panelFor(client) ||
-            heightOf()!=155 || !bp::test::checkPlayerFrame(*runtime,false)) return false;
+        if (heightOf()!=(animate ? 123 : 155)) return fail("initial");
+        // Observe the transition across frames. A single 75 ms sample can
+        // miss a delayed first timer when Windows is under load.
+        LONG middle = 0, previous = heightOf();
+        const auto started = GetTickCount64();
+        while (GetTickCount64() - started < 275) {
+            if (!bp::test::pumpPanel(*runtime,12)) return fail("timer");
+            const auto height = heightOf();
+            if (height < previous || height > 155) return fail("nonmonotonic");
+            if (height > 123 && height < 155 && (!middle || abs(height-139) < abs(middle-139))) middle = height;
+            previous = height;
+        }
+        if (animate && !middle) return fail("no intermediate frame");
+        if (layer!=bp::test::panelFor(client) || heightOf()!=155 ||
+            !bp::test::checkPlayerFrame(*runtime,false)) return fail("expanded");
         const auto frames=runtime->framesRendered()-before;
-        if (animate && frames<3) return false;
+        if (animate && frames<3) return fail("frame count");
         SendMessageW(layer,WM_MOUSELEAVE,0,0);
         runtime->tick();
-        if (!bp::test::pumpPanel(*runtime,275) || layer!=bp::test::panelFor(client) || heightOf()!=123) return false;
+        if (!bp::test::pumpPanel(*runtime,275) || layer!=bp::test::panelFor(client) || heightOf()!=123) return fail("restored");
         std::printf("PASS original CSS timed reveal reduced=%d heights=123,%ld,155,123 frames=%llu\n",
-                    animate ? 0 : 1, middle, frames);
+                    animate ? 0 : 1, animate ? middle : 155L, frames);
         return true;
     };
     // Drive the same settings entry point as the desktop worker. No player

@@ -10,9 +10,13 @@ function mediaRequest(_account, _unused, { url, query = {} }) {
     const value = route === "volume" ? query.volume_percent : route === "seek" ? query.position_ms :
         route === "shuffle" ? Number(query.state) :
         route === "repeat" ? ["off", "context", "track"].indexOf(query.state) : 0;
-    if (!globalThis.BetterPhoenixMedia?.request?.(route, value))
-        return Promise.reject(new Error("The selected player does not support " + route));
-    return Promise.resolve({ ok: true, status: 202 });
+    return new Promise((resolve, reject) => {
+        const queued = globalThis.BetterPhoenixMedia?.request?.(route, value, accepted => {
+            if (accepted) resolve({ ok: true, status: 204 });
+            else reject(new Error("The player declined " + route));
+        });
+        if (!queued) reject(new Error("The player does not support " + route));
+    });
 }
 globalThis.VencordNative = {
     native: {

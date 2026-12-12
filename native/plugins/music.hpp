@@ -24,6 +24,9 @@ struct State {
     std::wstring selected; // Empty selects the Spotify desktop app only.
     std::wstring source, title, artist, album, message;
     uint64_t revision{};
+    // The last completed request survives coalesced timeline and metadata updates.
+    uint64_t answeredRevision{};
+    bool accepted{};
     bool playing{}, shuffle{}, pending{};
     Repeat repeat = Repeat::unknown;
     unsigned capabilities{};
@@ -36,7 +39,7 @@ struct State {
     }
     int64_t position{}, duration{}; // milliseconds
     bool supports(Action action) const {
-        return !pending && (capabilities & (1u << static_cast<unsigned>(action)));
+        return !source.empty() && !pending && (capabilities & (1u << static_cast<unsigned>(action)));
     }
     bool accepts(Action action, int64_t value) const {
         if (!supports(action)) return false;

@@ -405,6 +405,8 @@ async function build(config) {
               !result.stdout.includes(entry ? 'PASS unsupported-webpack-patches' : 'PASS spotify-js-live original-tree css svg events retirement pixels native-input'))
             throw new Error(id + ' local source gate failed.');
           if (!entry) {
+            if (!result.stdout.includes('PASS playback promises wait for confirmation and reject declined commands'))
+              throw Error('The host did not propagate playback responses.');
             if (!result.stdout.includes('PASS original SVG Quick CSS scoped pixels important nested fallback clear'))
               throw Error('Quick CSS failed to style and restore the original plugin.');
             if (!result.stdout.includes('PASS original keyboard SVG names MSAA bounds timeline menu Tab Enter repeat Escape'))

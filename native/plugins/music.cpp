@@ -190,10 +190,14 @@ struct Player::Impl {
         }
         worker.join();
     }
-    void publish(State s) {
+    void publish(State s, const std::optional<Command>& command = {}, bool accepted = false) {
         std::lock_guard guard(queue->lock);
         if (queue->closing || s.selected != queue->selected) return;
         s.revision = queue->shown.revision + 1;
+        s.answeredRevision = command ? command->revision : queue->shown.answeredRevision;
+        s.accepted = command ? accepted : queue->shown.accepted;
+        // A request can arrive while an unrelated update is being sampled.
+        s.pending = queue->command.has_value();
         queue->shown = std::move(s);
         if (notify) PostMessageW(notify, changed, 0, 0);
     }
@@ -230,7 +234,7 @@ struct Player::Impl {
             guard.unlock();
 
             try {
-                bool rebound = false;
+                bool rebound = false, accepted = false;
                 const bool mixerAction = command && command->action == Action::volume;
                 if (scan || command) {
                     Session match{nullptr};
@@ -263,12 +267,16 @@ struct Player::Impl {
                     current.selected = selected;
                     current.sources = std::move(sources);
                     if (scan || mixerAction || rebound) {
-                        auto mixer = selected.empty() && index != -2 ? Mixer::find() : Mixer{};
+                        auto mixer = selected.empty() && index >= 0 ? Mixer::find() : Mixer{};
                         bool declined = false;
                         if (mixerAction) {
                             declined = rebound || superseded(selected) || command->revision != displayed.revision ||
                                 !mixer.set(mixerId, static_cast<int>(command->value));
-                            mixer = Mixer::find();
+                            if (!declined) {
+                                mixer = Mixer::find();
+                                declined = mixer.instance != mixerId || mixer.value != command->value;
+                                accepted = !declined;
+                            }
                         }
                         mixerId = mixer.instance;
                         current.volume = mixer.value;
@@ -276,15 +284,15 @@ struct Player::Impl {
                         current.capabilities = (current.capabilities & ~bit) | (current.volume >= 0 ? bit : 0u);
                         if (declined) {
                             current.message = L"Spotify audio changed. Refresh and try again.";
-                            publish(current);
+                            publish(current, command);
                             continue;
                         }
                     }
                     if (!player) {
                         current.message = index == -2 ? L"Multiple sessions for this player. Close the extra sessions." :
-                            selected.empty() ? L"No Spotify session. Start playback in Spotify or choose another player." :
+                            selected.empty() ? L"No Spotify session. Start playback in Spotify." :
                                                L"This player has stopped sharing its session.";
-                        publish(current);
+                        publish(current, command);
                         continue;
                     }
                 }
@@ -296,7 +304,7 @@ struct Player::Impl {
                         current.repeat != displayed.repeat || metadata;
                     if (stale) current.message = L"The player changed. Check the track and try again.";
                     else {
-                        const bool accepted = send(player, *command, current);
+                        accepted = send(player, *command, current);
                         current.message = accepted ? L"" : L"The player declined this action.";
                         playback(player, current);
                     }
@@ -313,14 +321,14 @@ struct Player::Impl {
                         try { current.cover = artwork(track.Thumbnail()); } catch (...) { current.cover.reset(); }
                     } catch (...) { current.message = L"Track details unavailable."; }
                 }
-                publish(current);
+                publish(current, command, accepted);
             } catch (...) {
                 status.revoke(); timeline.revoke(); properties.revoke();
                 player = nullptr;
                 current = {};
                 current.selected = selected;
                 current.message = L"Player unavailable. Select a player again or refresh.";
-                publish(current);
+                publish(current, command);
             }
         }
     }
@@ -349,7 +357,8 @@ State Player::state() const {
 bool Player::request(const State& displayed, Action action, int64_t value) {
     auto& q = *impl_->queue;
     std::lock_guard guard(q.lock);
-    if (displayed.revision != q.shown.revision || !q.shown.accepts(action, value)) return false;
+    if (displayed.revision != q.shown.revision || displayed.source != q.shown.source ||
+        !q.shown.accepts(action, value)) return false;
     q.command = Command{action, value, displayed.revision};
     q.shown.pending = true;
     q.wake.notify_one();

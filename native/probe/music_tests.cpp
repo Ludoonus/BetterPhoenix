@@ -46,6 +46,10 @@ void offline() {
     check(clockText(-3) == L"0:00" && clockText(90350) == L"1:30", "Track time");
     State s;
     s.capabilities = 1u << static_cast<unsigned>(Action::play);
+    s.capabilities |= 1u << static_cast<unsigned>(Action::volume);
+    check(!s.accepts(Action::volume, 42) && !s.supports(Action::play), "Commands without a session");
+    s.source = L"Test";
+    check(s.accepts(Action::volume, 42), "Connected volume control");
     check(s.supports(s.transport()) && !s.supports(Action::next), "Capabilities");
     s.capabilities |= (1u << static_cast<unsigned>(Action::repeat)) | (1u << static_cast<unsigned>(Action::shuffle));
     for (const auto mode : {Repeat::off, Repeat::track, Repeat::list}) {
@@ -183,6 +187,24 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     observe("observed.at(-1)?.[1] === 'BetterPhoenix silent test' && observed.at(-1)[2] === true && !BetterPhoenixMedia.request('pause',0)");
     const auto playing = provider.state();
     check(playing.cover && (playing.cover->pixels[0] & 0xFFFFFF) == 0xf2571f, "Missing or incorrect cover");
+    auto mismatched = playing;
+    mismatched.source += L".different";
+    check(!provider.request(mismatched, Action::pause), "Mismatched playback target");
+    // Standalone fixtures embed an older two-argument bridge. Source imports
+    // always use the shared host, whose callbacks must receive real results.
+    const bool sharedHost = bundle.filename().wstring().ends_with(L".vencord.js");
+    if (sharedHost) check(runtime.debugRun(R"JS((() => {
+        const request = BetterPhoenixMedia.request;
+        globalThis.answered = [];
+        BetterPhoenixMedia.request = (action, value, response) => {
+            if (typeof response !== "function") throw Error("Missing response callback");
+            return request(action, value, accepted => {
+                answered.push([action, accepted]);
+                response(accepted);
+            });
+        };
+        return true;
+    })())JS") == "true", "Observe command responses");
     check(!provider.request(playing, Action::seek, -1), "Negative seek");
     runtime.tick();
     check(runtime.debugRun(R"JS(
@@ -292,6 +314,12 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     runtime.tick();
     check(bp::test::clickPanel(runtime, window, 160, 127), "Original play button");
     until([&]{ return actual.PlaybackState() == Playback::Playing && provider.state().playing; }, "Play readback");
+    if (sharedHost) {
+        until([&]{ runtime.tick(); return runtime.debugRun("answered.length") == "4"; }, "Waiting for player responses");
+        check(runtime.debugRun("JSON.stringify(answered)") == R"([["pause",true],["seek",true],["seek",true],["play",true]])",
+            "Original player callbacks missing, duplicated or declined");
+        std::puts("PASS confirmed native commands pause seek drag play");
+    }
     fixture.Close();
     until([&]{ return provider.state().source.empty() && provider.state().title.empty() && !provider.state().cover && !provider.state().capabilities; }, "Retired session still visible");
     runtime.tick();

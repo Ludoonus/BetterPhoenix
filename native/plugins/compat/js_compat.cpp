@@ -129,6 +129,7 @@ struct JsCompatRuntime::Impl {
     JSRuntime* runtime = nullptr;
     std::shared_ptr<music::Player> media;
     music::State snapshot;
+    JSValue mediaReply = JS_UNDEFINED;
     bool allowMediaControl{};
     ULONGLONG deadline = 0;
     bool interrupted = false;
@@ -1225,9 +1226,10 @@ JsCompatRuntime::~JsCompatRuntime() { stop(); delete impl_; }
 // are no raw device handles, network requests or service credentials in JS.
 static JSValue mediaRequest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* runtime = JsCompatRuntime::fromContext(ctx);
-    if (!runtime || argc != 2 || !JS_IsString(argv[0]) || !JS_IsNumber(argv[1])) return JS_FALSE;
+    if (!runtime || (argc != 2 && argc != 3) || !JS_IsString(argv[0]) || !JS_IsNumber(argv[1]) ||
+        (argc == 3 && !JS_IsFunction(ctx, argv[2]))) return JS_FALSE;
     auto* state = runtime->impl();
-    if (!state->media || !state->allowMediaControl) return JS_FALSE;
+    if (!state->media || !state->allowMediaControl || !JS_IsUndefined(state->mediaReply)) return JS_FALSE;
     double value{};
     if (JS_ToFloat64(ctx, &value, argv[1]) < 0 || !(value >= 0 && value <= 9007199254740991.0)) return JS_FALSE;
     const char* key = JS_ToCString(ctx, argv[0]);
@@ -1245,11 +1247,15 @@ static JSValue mediaRequest(JSContext* ctx, JSValueConst, int argc, JSValueConst
     if (match == std::end(commands)) return JS_FALSE;
     const auto argument = static_cast<int64_t>(value);
     if (static_cast<double>(argument) != value) return JS_FALSE;
-    return JS_NewBool(ctx, state->media->request(state->snapshot, match->second, argument));
+    if (!state->media->request(state->snapshot, match->second, argument)) return JS_FALSE;
+    if (argc == 3) state->mediaReply = JS_DupValue(ctx, argv[2]);
+    return JS_TRUE;
 }
 
 void JsCompatRuntime::connectMedia(std::shared_ptr<music::Player> player, bool control) {
     auto* i = impl_;
+    JS_FreeValue(i->context, i->mediaReply);
+    i->mediaReply = JS_UNDEFINED;
     i->media = std::move(player);
     i->allowMediaControl = control;
     i->snapshot = {};
@@ -1265,9 +1271,24 @@ void JsCompatRuntime::deliverMedia() {
     if (!i->media) return;
     auto snapshot = i->media->state();
     if (snapshot.revision == i->snapshot.revision || snapshot.pending) return;
+    const auto requested = i->snapshot.revision;
     i->snapshot = std::move(snapshot);
     const auto& s = i->snapshot;
     auto* ctx = i->context;
+    // Deliver on the JS thread. Only the answer to this exact revision can
+    // resolve the request, even if several events arrived between frames.
+    if (!JS_IsUndefined(i->mediaReply)) {
+        JSValue reply = i->mediaReply;
+        i->mediaReply = JS_UNDEFINED;
+        JSValue accepted = JS_NewBool(ctx, s.answeredRevision == requested && s.accepted);
+        JSValue result = JS_Call(ctx, reply, JS_UNDEFINED, 1, &accepted);
+        if (JS_IsException(result)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            lastError_ = L"Media response callback failed.";
+        }
+        JS_FreeValue(ctx, result);
+        JS_FreeValue(ctx, reply);
+    }
     JSValue api = JS_GetPropertyStr(ctx, i->global, "BetterPhoenixMedia");
     JSValue fn = JS_GetPropertyStr(ctx, api, "onChange");
     if (JS_IsFunction(ctx, fn)) {
@@ -2275,6 +2296,8 @@ bool JsCompatRuntime::invokeLifecycle(const char* which) {
 
 void JsCompatRuntime::stop() {
     auto* i = impl_;
+    if (i->context) JS_FreeValue(i->context, i->mediaReply);
+    i->mediaReply = JS_UNDEFINED;
     i->media.reset();
     i->snapshot = {};
     if (!i->surfaceDir.empty() && !i->lastSurfaceEmpty) {
