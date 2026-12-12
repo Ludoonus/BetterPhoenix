@@ -404,6 +404,17 @@ void verifyVencordZip(const fs::path& exe) {
         !fs::exists(plugins/L"vc-RuleProbe.vencord.js"),"Rule test cleanup failed");
     close(app);
     std::cout << "PASS original TextReplace multiline conditional exempt channel and invalid regex log\n";
+    launch(app,exe,{},{},folder/L"Vencord.zip");
+    chooseFromZip(app,L"replaceGoogleSearch");
+    require(fs::is_regular_file(plugins/L"vc-ReplaceGoogleSearch.vencord.js") &&
+        text(control(app,811))==L"Enable","Expected the unmodified search plugin");
+    click(app,811);
+    wait(app,[&]{return text(control(app,700)).find(L"Phoenix menu unavailable: message")!=std::wstring::npos;},
+        "An unconnected menu needs a visible reason");
+    require(text(control(app,811))==L"Enable" && workers(app,exe).empty(),
+        "A failed menu activation must stay disabled");
+    close(app);
+    std::cout << "PASS original ReplaceGoogleSearch import and unavailable Phoenix menu rollback\n";
     std::cout << "PASS Vencord repository ZIP 168 entries original SpotifyControls identical disabled Oneko lifecycle\n";
 }
 

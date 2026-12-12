@@ -8,6 +8,7 @@
 #include "js_compat.hpp"
 #include "source_import.hpp"
 #include "player_frame_test.hpp"
+#include "menu_patch_tests.hpp"
 #include <objbase.h>
 #include <winsqlite/winsqlite3.h>
 #pragma comment(lib, "winsqlite3.lib")
@@ -74,6 +75,13 @@ int main(int argc, char** argv) {
     HWND client = CreateWindowExW(WS_EX_TOOLWINDOW, L"BdPackageClient", L"", WS_POPUP,
         -30000, -30000, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!client) { std::printf("FAIL: client window\n"); return 1; }
+
+    if (argc == 2 && std::strcmp(argv[1],"--test-search-menu")==0) {
+        const bool ok=bp::test::originalSearchMenu(client);
+        DestroyWindow(client);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
 
     // ---- Generic discovery: BD/Vencord-style packages are found by the
     // ---- shared scanner, not a Oneko-specific loader.
@@ -1316,6 +1324,8 @@ int main(int argc, char** argv) {
         ShowWindow(client,SW_HIDE);
         std::puts("PASS DOM ranges input change step coalescing clamp cancellation replacement");
     }
+
+    if (!bp::test::ownedMenuPatches(client,workspace)) return 1;
 
     // An independent BetterDiscord plugin declares menu items using its
     // public API, with no React, Vencord bootstrap, or player present.

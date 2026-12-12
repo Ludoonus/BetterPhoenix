@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 export const aliases = {
+    "@api/ContextMenu": "api-ContextMenu.js",
     "@api/Commands": "api-Commands.js",
     "@api/Settings": "api-Settings.js",
     "@api/Styles": "api-Styles.js",

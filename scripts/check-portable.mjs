@@ -120,12 +120,18 @@ try {
     await writeFile(path.join(rules, 'index.ts'), ruleProbe(await source('textReplace/index.tsx')), { flag: 'wx' });
     const result = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--vencord-zip'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
-    if (!result.stdout.includes('PASS original TextReplace multiline conditional exempt channel and invalid regex log') ||
+    if (!result.stdout.includes('PASS original ReplaceGoogleSearch import and unavailable Phoenix menu rollback') ||
+        !result.stdout.includes('PASS original TextReplace multiline conditional exempt channel and invalid regex log') ||
         !result.stdout.includes('PASS original CustomCommands and IgnoreActivities settings add delete push splice rerender reload') ||
         !result.stdout.includes('PASS Vencord repository ZIP 168 entries original SpotifyControls identical disabled Oneko lifecycle') ||
         await readFile(player, 'utf8') !== imported)
       throw Error('Unexpected plugin after the repository ZIP import.');
     console.log(result.stdout.trim());
+    const search = await execute(audit, ['--test-search-menu'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+    if (!search.stdout.includes('PASS original ReplaceGoogleSearch unchanged native menu selection action URL capture restoration cleanup'))
+      throw Error('Original menu probe did not exercise the search action.');
+    console.log(search.stdout.trim());
   }
   const fixtures = path.join(project, 'tests', 'fixtures', 'flux');
   await install(path.join(fixtures, 'vencord'));

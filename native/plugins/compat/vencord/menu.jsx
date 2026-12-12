@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as React from "react";
+import { addContextMenuPatch, navPatches, globalPatches, _usePatchContextMenu } from "./api-ContextMenu";
 import { mount } from "./renderer";
 
 const host = () => globalThis.VencordHost;
 
-function Menu({ navId, onClose, children, ...props }) {
+function Menu(props) {
+    const { navId, onClose, children } = (navPatches.has(props.navId) || globalPatches.size)
+        ? _usePatchContextMenu(props) : props;
     return <div id={navId} role="menu" aria-label={props["aria-label"]} onClose={onClose}
         className="bp-menu">{children}</div>;
 }
@@ -59,6 +62,34 @@ export const components = {
     Menu, MenuItem, MenuControlItem, MenuSliderControl, MenuSeparator, MenuGroup,
     MenuCheckboxItem: MenuItem, MenuRadioItem: MenuItem
 };
+
+// Declared Discord menu patches require a provider for the named surface.
+// Dynamic patches can also target the plugin's own Menu components.
+export function registerMenus(declarations, disposers) {
+    for (const [navId, callback] of Object.entries(declarations ?? {})) {
+        const provider = globalThis.BetterPhoenixMenus;
+        if (typeof provider?.register !== "function")
+            throw Error("Phoenix menu unavailable: " + navId + ". This plugin needs a Discord menu connection.");
+        addContextMenuPatch(navId, callback);
+        let active = false;
+        const release = provider.register(navId, (event, props) => {
+            if (!active) return;
+            host().openContextMenu(event, () => <Menu {...props} navId={navId} />);
+            host().flushMenu();
+        });
+        if (typeof release !== "function") throw Error("Phoenix menu unavailable: " + navId);
+        active = true;
+        disposers.push(() => {
+            active = false;
+            release();
+        });
+    }
+}
+
+export function clearPatches() {
+    navPatches.clear();
+    globalPatches.clear();
+}
 
 // The popup has a separate React root. Never flush or unmount a root from
 // inside another render or the plugin's event handler.

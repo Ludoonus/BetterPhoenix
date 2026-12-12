@@ -85,6 +85,8 @@ The [BetterDiscord tooltip API](https://github.com/BetterDiscord/BetterDiscord/b
 
 Right-click an interactive element that the plugin owns. Use the arrow keys and Enter to select an action, or press Escape to dismiss the popup. Volume controls accept clicks, drags and arrow keys. Closing the plugin or hiding the client retires the popup.
 
+Vencord plugins can [modify their own menus](VENCORD_COMPAT.md#plugin-owned-context-menus). If you see **Phoenix menu unavailable**, the plugin requires a built-in Discord menu that BetterPhoenix cannot connect to yet. It stays disabled. Reinstalling the plugin will not add that connection.
+
 In SpotifyControls, right-click the cover for **Open Album**, **View Album Cover** and **Volume**. The viewer uses the local artwork thumbnail. The volume request needs a supported Windows mixer session. The original plugin only attaches its song and artist menus when it receives IDs. The Windows media source currently supplies names without those IDs. Album links can also be incomplete. The **Use Spotify URIs** preference changes the original plugin’s link format when a link is available.
 
 Install only trusted plugins. During a panel click or menu selection, a plugin can write text to the clipboard or request that Windows open an HTTPS or Spotify link. The bridge does not read the clipboard.

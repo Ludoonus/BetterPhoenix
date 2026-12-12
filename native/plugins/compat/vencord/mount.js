@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import "./bootstrap";
 import { registerCommand, clearCommands } from "./api-Commands";
-import { installMenus } from "./menu";
+import { installMenus, registerMenus, clearPatches } from "./menu";
 import { editor } from "./api-Settings";
 import { React, FluxDispatcher } from "@webpack/common";
 import { commit, mount } from "./renderer";
@@ -41,6 +41,7 @@ function teardown(started) {
     attempt(() => host.clearMenus());
     if (started) attempt(() => plugin.stop?.());
     for (const dispose of disposers.splice(0).reverse()) attempt(dispose);
+    attempt(clearPatches);
     attempt(clearCommands);
     attempt(() => host.clearStyles());
     if (failure) throw failure;
@@ -72,6 +73,7 @@ globalThis.module.exports = {
         let started = false;
         try {
             for (const command of plugin.commands ?? []) registerCommand(command, plugin.name);
+            registerMenus(plugin.contextMenus, disposers);
             plugin.start?.();
             started = true;
             for (const [type, handler] of handlers) {
