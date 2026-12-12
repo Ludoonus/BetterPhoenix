@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import "./bootstrap";
+import { registerCommand, clearCommands } from "./api-Commands";
 import { installMenus } from "./menu";
 import { editor } from "./api-Settings";
 import { React, FluxDispatcher } from "@webpack/common";
@@ -32,6 +33,18 @@ function declaredMounts(plugin) {
     return mounts;
 }
 const disposers = [];
+function teardown(started) {
+    let failure;
+    function attempt(fn) {
+        try { fn(); } catch (error) { failure ??= error; }
+    }
+    attempt(() => host.clearMenus());
+    if (started) attempt(() => plugin.stop?.());
+    for (const dispose of disposers.splice(0).reverse()) attempt(dispose);
+    attempt(clearCommands);
+    attempt(() => host.clearStyles());
+    if (failure) throw failure;
+}
 const originalSlot = () => null;
 host.name = plugin.name;
 if (plugin.settings) plugin.settings.pluginName = plugin.name;
@@ -56,25 +69,26 @@ globalThis.module.exports = {
         const handlers = Object.entries(plugin.flux ?? {});
         for (const [type, handler] of handlers)
             if (!type || typeof handler !== "function") throw TypeError("Invalid Flux handler for " + type);
-        plugin.start?.();
-        for (const [type, handler] of handlers) {
-            const listener = handler.bind(plugin);
-            FluxDispatcher.subscribe(type, listener);
-            disposers.push(() => FluxDispatcher.unsubscribe(type, listener));
-        }
-        for (const [slot, { component, prop }] of mounts) {
-            const dispose = mount(React.createElement(component, { [prop]: originalSlot }));
-            disposers.push(dispose);
-            document.body.childNodes.at(-1).slot = slot;
+        let started = false;
+        try {
+            for (const command of plugin.commands ?? []) registerCommand(command, plugin.name);
+            plugin.start?.();
+            started = true;
+            for (const [type, handler] of handlers) {
+                const listener = handler.bind(plugin);
+                FluxDispatcher.subscribe(type, listener);
+                disposers.push(() => FluxDispatcher.unsubscribe(type, listener));
+            }
+            for (const [slot, { component, prop }] of mounts) {
+                const dispose = mount(React.createElement(component, { [prop]: originalSlot }));
+                disposers.push(dispose);
+                document.body.childNodes.at(-1).slot = slot;
+            }
+        } catch (error) {
+            try { teardown(started); }
+            catch (cleanupError) { console.error("Failed to clean up plugin", cleanupError); }
+            throw error;
         }
     },
-    stop() {
-        try {
-            host.clearMenus();
-            plugin.stop?.();
-        } finally {
-            try { for (const dispose of disposers.splice(0).reverse()) dispose(); }
-            finally { host.clearStyles(); }
-        }
-    }
+    stop() { teardown(true); }
 };

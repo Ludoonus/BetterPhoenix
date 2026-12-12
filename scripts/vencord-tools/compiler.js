@@ -106,18 +106,27 @@ globalThis.compilePlugin = function(entry) {
                 if (file.endsWith("x")) options.transforms.push("jsx");
                 const esm = transform(source, options).code;
                 // Preserve cycles by registering the record before descending.
-                for (const ref of parse(esm, file)[0]) {
+                const imports = parse(esm, file)[0];
+                for (const ref of imports) {
                     if (ref.d !== -1 || typeof ref.n !== "string")
                         throw Error(file + " uses a dynamic import or import.meta.");
                     item.deps[ref.n] = resolve(file, ref.n);
                 }
                 item.code = transform(esm, { transforms: ["imports"], disableESTransforms: true, filePath: file }).code;
-                if (file === entry || /\b(?:SPOTIFY_PLAYER_STATE|vcSpotifyMarker)\b/.test(esm)) {
+                if (file === entry || /\b(?:SPOTIFY_PLAYER_STATE|vcSpotifyMarker|SpotifyStore)\b/.test(esm)) {
                     const { tokens } = parseSyntax(esm, false, false, false);
                     if (file === entry) metadata = definition(esm, file, tokens);
                     const token = i => tokens[i] ? esm.slice(tokens[i].start, tokens[i].end) : "";
                     for (let i = 0; i < tokens.length; ++i) {
                         const key = token(i);
+                        // Only a value import or literal store lookup requests media.
+                        // Type-only imports have already been erased by Sucrase.
+                        if (key === "SpotifyStore" && token(i-1) !== "as" &&
+                            imports.some(ref => ref.n === "@webpack/common" &&
+                                tokens[i].start >= ref.ss && tokens[i].end <= ref.se)) media = true;
+                        if (/^["']SpotifyStore["']$/.test(key) && token(i-1) === "(" &&
+                            ["findStore", "findStoreLazy", "byStoreName", "getStore"].includes(token(i-2)))
+                            media = true;
                         if (/^(?:SPOTIFY_PLAYER_STATE|["']SPOTIFY_PLAYER_STATE["'])$/.test(key)) media = true;
                         if (/^["']vcSpotifyMarker["']$/.test(key) && token(i-1) === "(" &&
                             ["findByProps", "findByPropsLazy"].includes(token(i-2))) {

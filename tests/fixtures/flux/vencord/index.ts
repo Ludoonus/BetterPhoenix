@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { filters, find, findAll, findBulk, findByProps, findByPropsLazy, findLazy, proxyLazyWebpack } from "@webpack";
-import { FluxDispatcher, React, ReactDOM, useState, useLayoutEffect, ContextMenuApi, Flux, useStateFromStores } from "@webpack/common";
+import { findStore, findStoreLazy, filters, find, findAll, findBulk, findByProps, findByPropsLazy, findLazy, proxyLazyWebpack } from "@webpack";
+import { SpotifyStore, FluxDispatcher, React, ReactDOM, useState, useLayoutEffect, ContextMenuApi, Flux, useStateFromStores } from "@webpack/common";
 import definePlugin from "@utils/types";
 
 // This observer only needs metadata. A comment mentioning
@@ -81,11 +81,19 @@ globalThis.testStores = () => {
     return renders === 4 && !right.listeners.size ? "ok" : "unmount";
 };
 
+const lazyStore = findStoreLazy("SpotifyStore");
+if (findStore("SpotifyStore") !== SpotifyStore || lazyStore.getName() !== "SpotifyStore" ||
+    find(filters.byStoreName("SpotifyStore")) !== SpotifyStore || findStore("Missing") !== null)
+    throw Error("Missing named store");
+globalThis.mediaStore = SpotifyStore;
+globalThis.mediaChanges = [];
+const changed = () => globalThis.mediaChanges.push(lazyStore.getTrack());
 globalThis.observed = [];
 globalThis.emitLocal = event => FluxDispatcher.dispatch(event);
 
 export default definePlugin({
     name: "FluxObserver",
+    start() { SpotifyStore.addChangeListener(changed); },
     flux: {
         SPOTIFY_PLAYER_STATE(event) {
             globalThis.observed.push([this.name, event.track?.name ?? null, event.isPlaying]);
@@ -100,6 +108,7 @@ export default definePlugin({
         async THROW_ASYNC() { throw Error("async fixture error"); }
     },
     stop() {
+        SpotifyStore.removeChangeListener(changed);
         if (globalThis.failStop) throw Error("stop fixture error");
     }
 });

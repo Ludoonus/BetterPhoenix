@@ -85,6 +85,12 @@ globalThis.testStores = () => {
     return listeners.size === 0 && renders === 7 ? "ok" : "leak";
 };
 
+globalThis.mediaStore = Webpack.Stores.SpotifyStore;
+if (mediaStore !== Webpack.getStore("SpotifyStore") || mediaStore !==
+    Webpack.getModule(Webpack.Filters.byStoreName("SpotifyStore")) ||
+    Webpack.getStore("__proto__") !== undefined || Webpack.getStore("Missing") !== undefined)
+    throw Error("Store identity");
+globalThis.mediaChanges = [];
 globalThis.observed = [];
 globalThis.emitLocal = event => bus.dispatch(event);
 
@@ -94,6 +100,8 @@ function onPlayer(event) {
 
 module.exports = {
     start() {
+        // Leave this listener installed to exercise worker cleanup.
+        mediaStore.addChangeListener(() => mediaChanges.push(mediaStore.getTrack()));
         bus.subscribe("SPOTIFY_PLAYER_STATE", onPlayer);
         bus.subscribe("SPOTIFY_PLAYER_STATE", onPlayer);
         const once = () => {

@@ -354,6 +354,94 @@ int main(int argc, char** argv) {
         std::puts("PASS source-graph independent local-only duplicate rejection cached-modules");
     }
 
+    {
+        const auto work = workspace / L"store-permissions";
+        const auto source = work / L"source";
+        bp::fs::create_directories(source);
+        bp::PluginHost imports(work, client);
+        const auto checkAccess = [&](const wchar_t* name, const char* code, bool read) {
+            std::ofstream(source / L"index.ts") << "import definePlugin from '@utils/types';\n" << code;
+            if (imports.installScript(source) != name) return false;
+            for (const auto& plugin : imports.scan()) if (plugin.id == name)
+                return !plugin.enabled && !(plugin.capabilities & BPH_CAP_MEDIA_CONTROL) &&
+                    bool(plugin.capabilities & BPH_CAP_MEDIA_READ) == read;
+            return false;
+        };
+        if (!checkAccess(L"Direct", R"TS(
+                import { SpotifyStore as Music } from "@webpack/common";
+                export default definePlugin({name:"Direct", start(){ Music.getTrack(); }});
+            )TS", true) || !checkAccess(L"Lazy", R"TS(
+                import { findStoreLazy } from "@webpack";
+                const store = findStoreLazy("SpotifyStore");
+                export default definePlugin({name:"Lazy", start(){ store.getTrack(); }});
+            )TS", true) || !checkAccess(L"Unrelated", R"TS(
+                import { FluxDispatcher as SpotifyStore } from "@webpack/common";
+                // findStore("SpotifyStore")
+                export default definePlugin({name:"Unrelated", start(){ SpotifyStore.isDispatching(); }});
+            )TS", false) || !checkAccess(L"TwoCommands", R"TS(
+                import { findOption } from "@api/Commands";
+                const run = options => findOption(options, "value", "none");
+                export default definePlugin({name:"TwoCommands", commands:[
+                    {name:"first",execute:run}, {name:"first",execute:run}
+                ]});
+            )TS", false) || !checkAccess(L"RecoverPanel", R"TS(
+                import { FluxDispatcher } from "@webpack/common";
+                globalThis.counters = {commands:0, events:0, stops:0};
+                globalThis.pulse = () => FluxDispatcher.dispatch({type:"PULSE"});
+                export default definePlugin({
+                    name:"RecoverPanel",
+                    commands:[{name:"pulse", execute(){}}],
+                    flux:{ PULSE(){ globalThis.counters.events++; } },
+                    stop(){ globalThis.counters.stops++; },
+                    patches:[{
+                        find:"#{intl::USER_PROFILE_ACCOUNT_POPOUT_BUTTON_A11Y_LABEL}",
+                        replacement:{match:/(original)/, replace:"$self.Wrapper,{Original:$1,"}
+                    }],
+                    Wrapper(){
+                        if (!globalThis.ready) throw Error("Panel unavailable");
+                        return null;
+                    }
+                });
+            )TS", false)) {
+            std::puts("FAIL store capability inference"); return 1;
+        }
+        bp::compat::JsCompatRuntime commands(client, {}, work / L"plugins/vc-TwoCommands.vencord.js");
+        if (!commands.start() || commands.invokeLifecycle("start") ||
+            commands.lastError().find(L"composer") == std::wstring::npos ||
+            commands.debugRun(R"JS(
+                globalThis.removed = 0;
+                globalThis.BetterPhoenixComposer = {
+                    register(command) {
+                        if (command.execute([{name:"value",value:false}]) !== false) throw Error("Lost false");
+                        return () => removed++;
+                    }
+                };
+                true
+            )JS") != "true" || commands.invokeLifecycle("start") ||
+            commands.lastError().find(L"Duplicate command") == std::wstring::npos ||
+            commands.debugRun("removed") != "1") {
+            std::printf("FAIL commands %ls\n", commands.lastError().c_str()); return 1;
+        }
+        bp::compat::JsCompatRuntime retry(client, {}, work / L"plugins/vc-RecoverPanel.vencord.js");
+        if (!retry.start() || retry.debugRun(R"JS(
+                globalThis.BetterPhoenixComposer = {register(){
+                    counters.commands++;
+                    return () => counters.commands--;
+                }};
+                globalThis.inspect = () => {
+                    pulse();
+                    return [counters.commands, counters.events, counters.stops, document.body.childNodes.length].join();
+                };
+                true
+            )JS") != "true" || retry.invokeLifecycle("start") ||
+            retry.lastError().find(L"Panel unavailable") == std::wstring::npos ||
+            retry.debugRun("globalThis.ready=true; inspect()") != "0,0,1,0" ||
+            !retry.invokeLifecycle("start") || retry.debugRun("inspect()") != "1,1,1,1" ||
+            !retry.invokeLifecycle("stop") || retry.debugRun("inspect()") != "0,1,2,0") {
+            std::printf("FAIL command mount rollback %ls\n", retry.lastError().c_str()); return 1;
+        }
+    }
+
     if (argc >= 5) {
         namespace fs = bp::fs;
         const auto input = fs::path(argv[4]);
@@ -410,6 +498,18 @@ int main(int argc, char** argv) {
         if (!logged("THROW_SYNC") || !logged("THROW_ASYNC")) { std::puts("FAIL Flux error reporting"); return 1; }
         if (b.debugRun("emitLocal({type:'LOCAL_TEST'});emitLocal({eventType:'LOCAL_TEST'});observed.join()") !=
             "first,second,second,later") { std::puts("FAIL listener mutation"); return 1; }
+        if (a.debugRun(R"JS((() => {
+                const track = {name:"Local",duration:10,artists:[{name:"Example"}],album:{name:"Album"}};
+                let before;
+                BdApi.Webpack.getByKeys("dispatch").subscribe("SPOTIFY_PLAYER_STATE",
+                    () => before = mediaStore.getTrack());
+                for (const position of [1,2]) emitLocal({type:"SPOTIFY_PLAYER_STATE", position, track});
+                track.artists[0].name = "changed";
+                return mediaChanges.length === 1 && before === mediaChanges[0] &&
+                    before.artists[0].name === "Example" && Object.isFrozen(before.artists[0]) && before.id === null;
+            })())JS") != "true" || b.debugRun("mediaStore.getTrack() === null && mediaChanges.length === 0") != "true") {
+            std::puts("FAIL store ordering, deduplication or isolation"); return 1;
+        }
         const char* player = "observed.length=0;emitLocal({type:'SPOTIFY_PLAYER_STATE',track:null,isPlaying:false});JSON.stringify(observed)";
         if (a.debugRun(player) != R"([["FluxObserver",null,false]])" ||
             b.debugRun(player) != R"([["DispatcherObserver",null,false]])") {
@@ -424,6 +524,14 @@ int main(int argc, char** argv) {
         a.debugRun("globalThis.failStop=false");
         if (!a.invokeLifecycle("start") || a.debugRun(player) != R"([["FluxObserver",null,false]])" ||
             !a.invokeLifecycle("stop")) { std::puts("FAIL Flux restart"); return 1; }
+        if (b.debugRun(R"JS(
+                mediaChanges.length = 0;
+                emitLocal({type:"SPOTIFY_PLAYER_STATE",track:{name:"retired"}});
+                mediaChanges.length
+            )JS") != "0" || a.debugRun("mediaStore.getTrack() === null") != "true") {
+            std::puts("FAIL store cleanup"); return 1;
+        }
+        std::puts("PASS native store identity isolation immutable track stop read-only imports command rejection rollback");
         std::puts("PASS Flux declarations shared lookup order mutation isolation errors cleanup restart read-only media");
     }
 

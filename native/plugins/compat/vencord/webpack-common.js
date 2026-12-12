@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import React from "react";
+import { composer } from "./api-Commands";
 import { useStateFromStores } from "./hooks";
 import { components as Menu } from "./menu";
 export { React };
@@ -8,6 +9,15 @@ export const {
 } = React;
 export const ReactDOM = globalThis.BdApi.ReactDOM;
 export const FluxDispatcher = globalThis.BdApi.Webpack.getByKeys("dispatch", "subscribe");
+
+export const SpotifyStore = globalThis.BdApi.Webpack.getStore("SpotifyStore");
+
+export const PendingReplyStore = {
+    getPendingReply: channelId => composer().getPendingReply(channelId)
+};
+export const MessageActions = {
+    getSendMessageOptionsForReply: reply => composer().getSendMessageOptionsForReply(reply)
+};
 
 export const Flux = {
     Store: class {

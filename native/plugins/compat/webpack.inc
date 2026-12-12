@@ -10,6 +10,8 @@ R"MODULES(
         }
         function* modules() {
             yield record("dispatcher", flux.dispatcher);
+            for (const [name, store] of Object.entries(stores.entries))
+                yield record("store:" + name, store);
             const extra = globalThis.VencordHost?.modules;
             if (extra) for (const [id, value] of extra) yield record(id, value);
             yield record("react", react().React);
@@ -20,6 +22,7 @@ R"MODULES(
         const Filters = {
             byKeys: (...keys) => obj => hasKeys(obj, keys),
             byPrototypeKeys: (...keys) => obj => hasKeys(obj?.prototype, keys),
+            byStoreName: name => obj => stores.entries[name] !== undefined && stores.entries[name] === obj,
             byDisplayName: name => obj => obj?.displayName === name,
             combine: (...filters) => (...args) => filters.every(filter => filter(...args)),
             not: filter => (...args) => !filter(...args)
@@ -62,7 +65,8 @@ R"MODULES(
         }
         const query = options => getModule(options.filter, options);
         return {
-            Filters, getModule,
+            Filters, getModule, Stores: stores.entries,
+            getStore: name => stores.entries[name],
             getModules: (filter, options) => getModule(filter, {...options, first:false}),
             getByKeys: by(Filters.byKeys, false),
             getAllByKeys: by(Filters.byKeys, true),

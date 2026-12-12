@@ -85,15 +85,43 @@ try {
     if (!(await readFile(path.join(path.dirname(listener), file))).equals(original))
       throw Error('The portable importer changed the BetterDiscord event fixture.');
   }
-  if (args.includes('--live-media')) {
+  if (args.includes('--share-commands')) {
+    // Keep the optional upstream input separate from the distributed ZIP.
+    const entry = await readFile(option('--share-commands'));
+    if (sha256(entry) !== '766bdea64f52c87b66e593e66e5670fd5d4d14b9c48d277210c65189d9e1e572')
+      throw Error('Expected the pinned SpotifyShareCommands index.ts. See docs/VENCORD_COMPAT.md.');
+    const input = await mkdtemp(path.join(temporary, 'commands-'));
+    await writeFile(path.join(input, 'index.ts'), entry, { flag: 'wx' });
+    await install(input);
+    const script = path.join(data, 'plugins', 'vc-SpotifyShareCommands.vencord.js');
+    if (access(await readFile(script, 'utf8')) !== 'read')
+      throw Error('Share commands need read-only metadata.');
+    const probe = path.resolve(project, option('--test-dir', 'build/desktop'), 'music-tests.exe');
+    if (await realpath(probe) !== probe || !probe.startsWith(path.join(project, 'build') + path.sep))
+      throw Error('Expected an unlinked Windows media probe in the project build directory.');
+    const result = await execute(probe, ['--share-commands', script],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 15000, maxBuffer: 65536 });
+    if (!result.stdout.includes('PASS original SpotifyShareCommands offline track album artist optional message pending reply local no-track stop restart'))
+      throw Error('Incomplete offline command checks.');
+    console.log(result.stdout.trim());
+  }
+  if (args.includes('--live-media') || args.includes('--phoenix-panel')) {
     // The interactive Windows test uses only a muted player owned by this
     // process. The executable is a build artifact outside the release ZIP.
     const probe = path.resolve(project, option('--test-dir', 'build/desktop'), 'music-tests.exe');
     if (await realpath(probe) !== probe || !probe.startsWith(path.join(project, 'build') + path.sep))
       throw Error('Expected an unlinked Windows media probe in the project build directory.');
+    if (args.includes('--phoenix-panel')) {
+      const panel = await execute(probe, ['--phoenix-panel', player],
+        { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
+      if (!panel.stdout.includes('PASS Phoenix account row aligned original player and retirement'))
+        throw Error('Missing live Phoenix placement and retirement result.');
+      console.log(panel.stdout.trim());
+    }
     const live = await execute(probe, ['--live', player, observer, listener],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
     if (!live.stdout.includes('PASS Flux live Windows play pause retirement denied-control both formats') ||
+        !live.stdout.includes('PASS SpotifyStore live metadata pause identity retirement listeners both formats') ||
         !live.stdout.includes('PASS confirmed native commands pause seek drag play') ||
         !live.stdout.includes('PASS original cover filter brightness hover and restoration') ||
         !live.stdout.includes('PASS music-live original-component owned-silent-session'))

@@ -388,7 +388,7 @@ async function build(config) {
         // unmodified bundle evaluates in the shared JS runtime through the
         // real PluginHost (no browser surface), with start/stop/cleanup.
         const musicTests = path.join(stage, 'music-tests.exe');
-        await run('compile-music-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'music-tests.obj'), path.join(project, 'native', 'probe', 'music_tests.cpp'), musicObject, jsCompatObject, quickJsObject, '/Fe' + musicTests, ...desktopLibs]);
+        await run('compile-music-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'music-tests.obj'), path.join(project, 'native', 'probe', 'music_tests.cpp'), musicObject, jsCompatObject, quickJsObject, ...desktopObjects.slice(0, 2), '/Fe' + musicTests, ...desktopLibs]);
         const music = await run('test-music-selection', musicTests, [], [0], 15000);
         if (!music.stdout.includes('PASS explicit repeat and shuffle targets independent of current state') ||
             !music.stdout.includes('PASS music-selection')) throw new Error('Missing media selection test result.');
@@ -467,6 +467,7 @@ async function build(config) {
             !bd.stdout.includes('PASS folder example original CSS pixels click notice persisted count cleanup') ||
             !bd.stdout.includes('PASS elapsed timer independent of input frames') ||
             !bd.stdout.includes('PASS BetterDiscord key cancellation focus CSS range accessibility replacement cleanup') ||
+            !bd.stdout.includes('PASS native store identity isolation immutable track stop read-only imports command rejection rollback') ||
             !bd.stdout.includes('PASS reactive hooks single update equality key switch cleanup timer native click expiry worker reload') ||
             !bd.stdout.includes('PASS shared module discovery Vencord lazy hooks BetterDiscord keyed patch bulk missing and isolation') ||
             !bd.stdout.includes('PASS Flux declarations shared lookup order mutation isolation errors cleanup restart read-only media') ||

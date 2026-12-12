@@ -2,7 +2,18 @@
 // The same registry backs both plugin APIs. Vencord also checks one level
 // of named exports by default and returns null for a missing module.
 const registry = globalThis.BdApi.Webpack;
-export const filters = { byProps: registry.Filters.byKeys };
+export const filters = {
+    byProps: registry.Filters.byKeys,
+    byStoreName: registry.Filters.byStoreName
+};
+
+export function findStore(name) {
+    return registry.getStore(name) ?? null;
+}
+
+export function findStoreLazy(name) {
+    return proxyLazyWebpack(() => findStore(name));
+}
 
 export function find(filter, { topLevelOnly = false } = {}) {
     return registry.getModule(filter, { searchExports: !topLevelOnly, searchDefault: false }) ?? null;

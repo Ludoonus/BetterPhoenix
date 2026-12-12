@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "../desktop/plugin_client.hpp"
 #include "../plugins/music.hpp"
 #include "../plugins/compat/js_compat.hpp"
 #include "../plugins/compat/player_frame_test.hpp"
 #include <shobjidl.h>
+#include "../plugins/compat/account_anchor.hpp"
 #include <gdiplus.h>
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -32,6 +34,72 @@ void until(F condition, const char* reason) {
         check(GetTickCount64() < deadline, reason);
         Sleep(40);
     }
+}
+
+// Exercise the original command handlers against an in-memory channel. No
+// network transport or Discord window is opened by this test.
+void shareCommands(const std::filesystem::path& entry) {
+    {
+        bp::compat::JsCompatRuntime unsupported(nullptr, {}, entry);
+        check(unsupported.start() && unsupported.hasLifecycle(), "Share command import");
+        check(!unsupported.invokeLifecycle("start") &&
+              unsupported.lastError().find(L"composer") != std::wstring::npos,
+              "Commands must report missing native composer");
+    }
+    bp::compat::JsCompatRuntime runtime(nullptr, {}, entry);
+    check(runtime.start(), "Loading command handlers");
+    check(runtime.debugRun(R"JS(
+        globalThis.commands = new Map();
+        globalThis.outbox = [];
+        globalThis.errors = [];
+        globalThis.BetterPhoenixComposer = {
+            register(command, owner) {
+                if (owner !== "SpotifyShareCommands" || commands.has(command.name)) throw Error("Registration");
+                commands.set(command.name, command);
+                return () => commands.delete(command.name);
+            },
+            getPendingReply(id) { return { channel: id, message: "reply" }; },
+            getSendMessageOptionsForReply(reply) { return { reply }; },
+            sendBotMessage(id, message) { errors.push([id, message.content]); },
+            sendMessage(id, message, tts, options) {
+                outbox.push([id, message.content, tts, options.reply.channel, options.reply.message]);
+                return Promise.resolve();
+            }
+        };
+        globalThis.runCommand = (name, args = []) =>
+            commands.get(name).execute(args, {channel:{id:"test"}});
+        globalThis.bus = BdApi.Webpack.getByKeys("dispatch", "subscribe");
+        globalThis.cleared = [];
+        bus.subscribe("DELETE_PENDING_REPLY", e => cleared.push(e.channelId));
+        true
+    )JS") == "true", "Installing offline channel");
+    check(runtime.invokeLifecycle("start"), "Command lifecycle");
+    check(runtime.debugRun(R"JS(
+        runCommand("track");
+        bus.dispatch({type:"SPOTIFY_PLAYER_STATE",track:{name:"Local",id:"",isLocal:true}});
+        runCommand("artist");
+        commands.size === 3 && !outbox.length && !cleared.length && errors.length === 2 &&
+            errors.every(([id, text]) => id === "test" && text.length) && errors[0][1] !== errors[1][1]
+    )JS") == "true", "Local and absent media must not generate a link");
+    check(runtime.debugRun(R"JS(
+        bus.dispatch({type:"SPOTIFY_PLAYER_STATE",track:{id:"song", name:"Example",
+            album:{id:"record"}, artists:[{external_urls:{spotify:"https://open.spotify.com/artist/singer"}}]}});
+        runCommand("track", [{name:"message",value:"Listen"}]);
+        runCommand("album");
+        runCommand("artist");
+        outbox.length === 3 && outbox.every(([id, , tts, channel, reply]) =>
+            id === "test" && tts === false && channel === id && reply === "reply") &&
+        outbox[0][1] === "Listen https://open.spotify.com/track/song" &&
+        outbox[1][1] === "https://open.spotify.com/album/record" &&
+        outbox[2][1] === "https://open.spotify.com/artist/singer"
+    )JS") == "true", "Original share output or pending reply");
+    runtime.tick();
+    check(runtime.debugRun("cleared.join()") == "test,test,test", "Reply cleanup after confirmation");
+    check(runtime.invokeLifecycle("stop") && runtime.debugRun("commands.size") == "0" &&
+          runtime.invokeLifecycle("start") && runtime.debugRun("commands.size") == "3" &&
+          runtime.invokeLifecycle("stop") && runtime.debugRun("commands.size") == "0",
+          "Command cleanup or restart");
+    std::puts("PASS original SpotifyShareCommands offline track album artist optional message pending reply local no-track stop restart");
 }
 
 void offline() {
@@ -116,8 +184,72 @@ void hoverSamples(bp::compat::JsCompatRuntime& runtime, HWND window) {
         times[49],times[94],times[98],times.back());
 }
 
+void saveFrame(const std::filesystem::path& file, std::vector<uint8_t>& pixels, int width, int height) {
+    check(!std::filesystem::exists(file), "Capture already exists");
+    CLSID encoder{};
+    winrt::check_hresult(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}",&encoder));
+    Gdiplus::Bitmap image(width,height,width*4,PixelFormat32bppPARGB,pixels.data());
+    check(image.Save(file.c_str(),&encoder,nullptr)==Gdiplus::Ok,"Saving native player capture");
+}
+
+// Use the desktop selector and an independent UI Automation reading of the
+// account row. Only the test-owned media source and layer are observed.
+void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_ptr<Player>& service,
+                       Media::Playback::MediaPlayer& fixture, const std::filesystem::path& capture) {
+    wchar_t local[4096]{};
+    const auto n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, static_cast<DWORD>(std::size(local)));
+    check(n && n < std::size(local), "Missing local application directory");
+    const auto choice = bp::plugin_client::choose(bp::discoverPhoenix(local, {}, {}),
+        bp::plugin_client::visible(), {}, {});
+    const auto& target = choice.target;
+    const auto window = target.current();
+    check(window && !choice.ambiguous, "Open exactly one supported Phoenix client with the account row visible");
+    bp::compat::panel::AccountAnchor anchor(window, target.pid);
+    bp::compat::JsCompatRuntime runtime(window, {}, bundle);
+    runtime.enableNativePanel();
+    check(runtime.start() && runtime.hasLifecycle(), "Load the imported plugin on Phoenix");
+    runtime.connectMedia(service, false);
+    check(runtime.invokeLifecycle("start"), "Mount the original component on Phoenix");
+    RECT rect{}, view{}, row{};
+    HWND layer{};
+    until([&] {
+        check(target.current() == window, "Phoenix window changed");
+        runtime.tick();
+        layer = bp::test::panelFor(window);
+        POINT origin{};
+        return layer && GetWindowRect(layer, &rect) && GetClientRect(window, &view) &&
+            anchor.read(view, row) && ClientToScreen(window, &origin) &&
+            rect.left == origin.x + row.left && rect.right == origin.x + row.right &&
+            rect.bottom == origin.y + row.top && rect.top >= origin.y;
+    }, "The player did not align with the visible Phoenix account row");
+    std::vector<uint8_t> pixels;
+    int width{}, height{};
+    check(runtime.paintCompositorSurface(pixels, width, height) &&
+        width == rect.right - rect.left && height == rect.bottom - rect.top &&
+        width > 30 && height > 30 && pixels.size() == static_cast<size_t>(width)*height*4,
+        "Layer bounds differ from the original component surface");
+    const auto* cover = &pixels[4*(width*30+30)];
+    check(RGB(cover[2],cover[1],cover[0]) == RGB(242,87,31) && runtime.debugRun(R"JS(
+        globalThis.tree = (n = document.body) => [n, ...(n.childNodes || []).flatMap(tree)];
+        tree().some(n => n.textContent === "BetterPhoenix silent test") &&
+        tree().filter(n => n.tagName === "SVG").map(n => n.props["aria-label"]).join() ===
+            "shuffle,previous,pause,next,repeat"
+    )JS") == "true", "Missing original artwork, metadata or controls on Phoenix");
+    if (!capture.empty()) saveFrame(capture / L"phoenix-player.png", pixels, width, height);
+    fixture.Close();
+    until([&] {
+        check(target.current() == window, "Phoenix closed during player retirement");
+        runtime.tick();
+        return service->state().source.empty() && !bp::test::panelFor(window) &&
+            runtime.debugRun("tree().every(n => n.id !== 'vc-spotify-player')") == "true";
+    }, "Player stayed visible on Phoenix after the session ended");
+    check(runtime.invokeLifecycle("stop"), "Stop the original component on Phoenix");
+    std::printf("PASS Phoenix account row aligned original player and retirement pid=%lu dpi=%u layer=%d x %d account=%ld,%ld,%ld,%ld\n",
+        target.pid, GetDpiForWindow(window), width, height, row.left, row.top, row.right, row.bottom);
+}
+
 void live(const std::filesystem::path& bundle, const std::vector<std::filesystem::path>& observerFiles,
-          const std::filesystem::path& capture = {}) {
+          const std::filesystem::path& capture = {}, bool phoenix = false) {
     using namespace Media::Playback;
     using Playback = MediaPlaybackState;
     const auto id = L"BetterPhoenix.Test.Playback." + std::to_wstring(GetCurrentProcessId());
@@ -151,6 +283,13 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     auto service = std::make_shared<Player>(nullptr);
     auto& provider = *service;
     provider.select(id);
+    if (phoenix) {
+        fixture.Play();
+        until([&]{ const auto s = provider.state(); return s.source == id && s.playing && s.cover &&
+            s.title == L"BetterPhoenix silent test"; }, "Waiting for the muted test session");
+        checkPhoenixPanel(bundle, service, fixture, capture);
+        return;
+    }
     struct OwnedWindow {
         HWND handle = CreateWindowExW(WS_EX_TOOLWINDOW, L"Static", L"Native media test", WS_POPUP,
             -32000, -32000, 640, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -185,6 +324,12 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     until([&]{ const auto s = provider.state(); return s.source == id && !s.pending && s.playing &&
         s.supports(Action::pause) && s.title == L"BetterPhoenix silent test" && s.artist == L"Local fixture"; }, "Missing test session or metadata");
     observe("observed.at(-1)?.[1] === 'BetterPhoenix silent test' && observed.at(-1)[2] === true && !BetterPhoenixMedia.request('pause',0)");
+    observe(R"JS((() => {
+        const track = mediaStore.getTrack();
+        globalThis.initialTrack = track;
+        return track?.name === "BetterPhoenix silent test" && track?.artists[0]?.name === "Local fixture" &&
+            track.isLocal && track.id === null && mediaChanges.at(-1) === track;
+    })())JS");
     const auto playing = provider.state();
     check(playing.cover && (playing.cover->pixels[0] & 0xFFFFFF) == 0xf2571f, "Missing or incorrect cover");
     auto mismatched = playing;
@@ -218,14 +363,7 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
         std::vector<uint8_t> pixels;
         int width{},height{};
         check(runtime.paintCompositorSurface(pixels,width,height) && width==320 && height>=minimum && height<=maximum, "Player size");
-        if (!capture.empty()) {
-            const auto file=capture/name;
-            check(!std::filesystem::exists(file), "Capture already exists");
-            CLSID encoder{};
-            winrt::check_hresult(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}",&encoder));
-            Gdiplus::Bitmap image(width,height,width*4,PixelFormat32bppPARGB,pixels.data());
-            check(image.Save(file.c_str(),&encoder,nullptr)==Gdiplus::Ok,"Saving native player capture");
-        }
+        if (!capture.empty()) saveFrame(capture/name, pixels, width, height);
         const auto* p=&pixels[4*(width*30+30)];
         return RGB(p[2],p[1],p[0]);
     };
@@ -289,7 +427,7 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     check(bp::test::clickPanel(runtime, window, 160, 127), "Pause hit test");
     until([&]{ return actual.PlaybackState() == Playback::Paused && provider.state().supports(Action::play); }, "Pause readback");
     until([&]{return !provider.state().playing && !provider.state().pending;}, "Waiting for pause event");
-    observe("observed.at(-1)?.[1] === 'BetterPhoenix silent test' && observed.at(-1)[2] === false");
+    observe("observed.at(-1)?.[1] === 'BetterPhoenix silent test' && observed.at(-1)[2] === false && mediaStore.getTrack() === initialTrack && mediaChanges.length >= 2");
     check(!provider.request(playing, Action::pause), "Stale action");
     runtime.tick();
     check(bp::test::clickPanel(runtime, window, 86, 80), "Native seek bar at 25 percent");
@@ -325,7 +463,8 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     runtime.tick();
     check(runtime.debugRun("nodes().every(n => n.id !== 'vc-spotify-player')") == "true", "Original player remained after retirement");
     check(!bp::test::panelFor(window), "Retired player still visible");
-    observe("observed.at(-1)?.[1] === null");
+    observe("observed.at(-1)?.[1] === null && mediaStore.getTrack() === null && mediaChanges.at(-1) === null");
+    if (observers.size() == 2) std::puts("PASS SpotifyStore live metadata pause identity retirement listeners both formats");
     for (const auto& listener : observers) check(listener->invokeLifecycle("stop"), "Observer stop");
     if (observers.size() == 2) std::puts("PASS Flux live Windows play pause retirement denied-control both formats");
     check(runtime.invokeLifecycle("stop"), "Original plugin cleanup");
@@ -337,7 +476,12 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
 int wmain(int argc, wchar_t** argv) {
     try {
         offline();
-        if (argc == 3 && std::wstring(argv[1]) == L"--live") live(argv[2], {});
+        if ((argc == 3 || argc == 4) && std::wstring(argv[1]) == L"--phoenix-panel") {
+            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            live(argv[2], {}, argc == 4 ? std::filesystem::canonical(argv[3]) : std::filesystem::path{}, true);
+        }
+        else if (argc == 3 && std::wstring(argv[1]) == L"--share-commands") shareCommands(argv[2]);
+        else if (argc == 3 && std::wstring(argv[1]) == L"--live") live(argv[2], {});
         else if (argc == 5 && std::wstring(argv[1]) == L"--live" && std::wstring(argv[3]) == L"--capture")
             live(argv[2], {}, std::filesystem::canonical(argv[4]));
         else if (argc == 5 && std::wstring(argv[1]) == L"--live") live(argv[2], {argv[3], argv[4]});

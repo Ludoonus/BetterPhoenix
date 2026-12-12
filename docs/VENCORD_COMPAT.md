@@ -52,7 +52,25 @@ The [worker registry](../native/plugins/compat/webpack.inc) supplies a local eve
 
 Use `searchExports: true` to search one level of named exports in BetterDiscord. Vencord searches this level by default. Use `topLevelOnly: true` to restrict `find` or `findAll`. Missing single lookups return `undefined` in BetterDiscord or `null` in Vencord. BetterDiscord's `fatal: true` throws on a missing single result. A missing lazy export fails on use. No lookup grants extra permissions.
 
-Only the listed worker capabilities are available. Native Discord stores, Webpack factory source, source-code filters, chunk loading, declaration maps and arbitrary Discord patches remain unsupported. Module identifiers describe local adapters. They do not correspond to Discord build IDs.
+Only the listed worker capabilities are available. Internal Discord stores, Webpack factory source, source-code filters, chunk loading, declaration maps and arbitrary Discord patches remain unsupported. Module identifiers describe local adapters. They do not correspond to Discord build IDs.
+
+### Media store and share commands
+
+The [worker store registry](../native/plugins/compat/stores.inc) implements a read-only subset of [SpotifyStore](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/packages/discord-types/src/stores/SpotifyStore.d.ts). Each worker receives its own instance. It supports `getName()`, `getTrack()`, `addChangeListener(fn)` and `removeChangeListener(fn)`. The store updates before plugin Flux handlers. A timeline tick keeps the current track object. A playback change can notify listeners while retaining that object. Session retirement and worker teardown clear the track.
+
+- BetterDiscord supports `BdApi.Webpack.getStore("SpotifyStore")`, `BdApi.Webpack.Stores.SpotifyStore` and `Filters.byStoreName`. A folder needs media read capability.
+- Vencord supports the named `SpotifyStore` import from `@webpack/common`, `findStore`, `findStoreLazy` and `filters.byStoreName`. Importing a used named value or passing the literal store name to these lookups requests media read access. Computed names and indirect lookup aliases can require explicit access in the package.
+- A Windows media session can supply track name, artist, album, duration and local artwork. `getTrack()` returns `null` without a track. No Spotify account or socket is exposed. A track without a canonical identifier has a null ID. A title is insufficient to build a share link.
+
+**SpotifyShareCommands remains unavailable in live chat.** The [command registry](../native/plugins/compat/vencord/api-Commands.js) requires a composer provider at activation. If setup or rendering fails, the worker unregisters commands and removes its event subscriptions and mounted UI before retrying. The Windows app reports the missing adapter. It has no verified channel, native command picker, pending reply or message delivery path. Its offline probe registers the original handlers in memory, checks their output and discards it. No Discord message is sent.
+
+After building and packaging on Windows, download the pinned [original index.ts](https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/spotifyShareCommands/index.ts) to your project drive. The source is GPL-3.0-or-later and stays outside the distributed ZIP. Run the following command from the project root, replacing the path with your local file.
+
+```powershell
+npm run package:check -- --share-commands ".local/spotifyShareCommands/index.ts"
+```
+
+The test verifies SHA-256 `766bdea64f52c87b66e593e66e5670fd5d4d14b9c48d277210c65189d9e1e572` before import. It checks ordinary activation failure, then uses an offline test channel to verify `/track`, `/album`, `/artist`, an optional message, reply forwarding, missing media, local tracks, disable and restart. The success cases use synthetic identifiers. Run `npm run package:check -- --live-media` separately for the muted Windows media session and read-only store checks.
 
 ### BetterDiscord method patches
 
@@ -186,6 +204,21 @@ npm run package:check -- --live-media
 The ordinary package check imports the original player and both observer fixtures with the extracted manager. It checks the media access headers and the BetterDiscord file contents. The optional live step runs those installed files in separate QuickJS contexts in the native test executable. The original player controls a muted Windows test session. Both observers receive playback and retirement events, and their pause requests must fail. The test uses no Discord account or real Spotify device.
 
 ### Placement in Phoenix
+
+With exactly one supported native Phoenix client open and the English account row visible, run this after building and packaging the desktop app.
+
+~~~powershell
+node scripts/check-portable.mjs --phoenix-panel
+~~~
+
+The extracted app imports the original source. A separate Windows test process loads that installed copy and provides a muted test session. It uses the desktop client selector, checks the visible layer against an independent reading of the account row, verifies artwork, metadata and all five controls, then closes the session and checks that the panel disappears. Playback input runs in an isolated test window. No commands are sent to Discord or your music apps.
+
+To save only the test layer, pass a fresh, existing directory as the last argument. The file contains the component's pixels, excluding all surrounding Discord content.
+
+~~~powershell
+$frames = New-Item -ItemType Directory -Path .\build\desktop\player-frames
+.\build\desktop\music-tests.exe --phoenix-panel .\plugins\spotify-controls-js\bundle\spotify-controls-js-bundle.js $frames.FullName
+~~~
 
 For an external client, the shared `accountPanel` slot uses Windows UI Automation to locate a single bottom-left group containing User Settings, microphone and deafen controls. The resolver understands English labels. The panel follows the group's width, sits above its upper edge and hides if the group is missing, ambiguous or stale. The lookup runs on a separate thread while the slot has content.
 

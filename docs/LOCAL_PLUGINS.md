@@ -129,6 +129,8 @@ Vencord plugins can declare a `flux` object or import `FluxDispatcher` from `@we
 
 The dispatcher supports `subscribe`, `unsubscribe`, `dispatch`, `wait` and `isDispatching`. It takes a snapshot of listeners for each event, runs them in registration order and queues nested dispatches. A handler added during a callback starts receiving subsequent events. Removing a handler leaves the current snapshot intact. The host logs synchronous errors and rejected handler promises and clears subscriptions on shutdown. A worker can register up to 4,096 subscriptions and process up to 1,024 actions and deferred callbacks per dispatch chain.
 
+To read current playback metadata, see [media store access](VENCORD_COMPAT.md#media-store-and-share-commands). The Windows player can supply titles and artwork without a Spotify track ID. Live chat sharing remains unavailable.
+
 The native event source currently supplies `SPOTIFY_PLAYER_STATE` from the Windows media provider. Channel, account, stream, message and voice events still need their own native providers. A plugin can register those names, but registering a handler alone cannot make those events arrive.
 
 - The [Vencord example](../tests/fixtures/flux/vencord/index.ts) declares a player-state handler. New imports requesting only that event receive read access. The importer identifies control requests through a literal `vcSpotifyMarker` lookup using `findByProps` or `findByPropsLazy`. Reimport older sources to refresh their access labels.

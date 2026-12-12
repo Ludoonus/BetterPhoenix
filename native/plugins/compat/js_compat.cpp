@@ -1118,6 +1118,7 @@ R"JS(
         return renderer;
     };
 )JS"
+#include "stores.inc"
 #include "flux.inc"
 #include "webpack.inc"
 R"JS(

@@ -27,10 +27,13 @@ R"FLUX(
                     const {type, event, after} = queue[i];
                     if (after) { call("wait", after); continue; }
                     const group = listeners.get(type);
-                    if (!group) continue;
+                    const targets = group ? [...group] : [];
                     dispatching = true;
                     try {
-                        for (const fn of [...group]) call(type, fn, event);
+                        // The store is current when the first plugin handler runs.
+                        try { stores.dispatch(type, event); }
+                        catch (error) { report(type, error); }
+                        for (const fn of targets) call(type, fn, event);
                     } finally { dispatching = false; }
                 }
             } finally {
@@ -69,9 +72,8 @@ R"FLUX(
         };
         return {
             dispatcher,
-            clear() { listeners.clear(); queue.length = 0; count = 0; },
+            clear() { stores.clear(); listeners.clear(); queue.length = 0; count = 0; },
             media(state) {
-                if (!listeners.has("SPOTIFY_PLAYER_STATE")) return;
                 const event = {
                     type: "SPOTIFY_PLAYER_STATE",
                     track: state.active ? {
