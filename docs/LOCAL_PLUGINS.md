@@ -11,6 +11,8 @@ Windows plugin panels follow the [open Phoenix window](GETTING_STARTED.md#start-
 3. Choose **Add selected**. The app imports that entry only and returns to your library. **Cancel** leaves the library unchanged.
 4. Review the plugin and its permissions. Choose **Enable** when ready. SpotifyControls looks for Spotify desktop automatically. See [music source availability](#choose-a-music-source) if the panel stays hidden. For Oneko, disable the bundled cat first.
 
+**For the closest match to Vencord, choose the full repository ZIP.** BetterPhoenix follows the selected plugin’s imports into the same archive’s `src/components` folder. For example, SpotifyControls can use Vencord’s own Flex, Icons, Paragraph, Span and Text files and styles. A standalone folder can use only its own files and the built-in adapters. If you see a missing component error, try the complete ZIP.
+
 The picker lists source files. A listed plugin can still need modules, Discord features or patches that the native runtime lacks. If import fails, the picker stays open so you can choose another plugin. Reopen the ZIP to add more.
 
 The importer recognizes the Vencord repository layout, individual plugin folders with an index file, and standalone BetterDiscord `.plugin.js` files. For a multi-file BetterDiscord package with a manifest, [install the extracted folder](#try-a-folder). Use ordinary, unencrypted ZIPs up to 32 MiB with at most 16,384 entries and 512 candidates. Vencord source limits are 1 MiB per module and 4 MiB per import. Standalone BetterDiscord scripts can be up to 8 MiB. Keep script filenames to letters, digits, spaces, underscores, periods and hyphens.

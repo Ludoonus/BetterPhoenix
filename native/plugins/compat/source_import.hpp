@@ -34,7 +34,7 @@ inline bool generated(const fs::path& file) {
 struct Source {
     fs::path root;
     PluginArchive* archive = nullptr;
-    std::string prefix;
+    std::string prefix, components;
     size_t remaining = 4u * 1024 * 1024;
     unsigned requests{};
     ULONGLONG deadline = GetTickCount64() + 1800;
@@ -46,8 +46,15 @@ struct Source {
         size_t bytes{};
         const char* raw = JS_ToCStringLen(ctx, &bytes, args[0]);
         if (!raw) return JS_EXCEPTION;
-        const std::string name(raw, bytes);
+        std::string name(raw, bytes);
         JS_FreeCString(ctx, raw);
+        // A virtual module ID cannot alias a local plugin path. Never fall
+        // through to filesystem lookup for repository components.
+        const bool shared = name.starts_with("@components/");
+        if (shared) {
+            if (!source.archive || source.components.empty()) return JS_UNDEFINED;
+            name.erase(0, sizeof("@components/") - 1);
+        }
         if (name.empty() || name.size() > 512 || name.front() == '/' ||
             name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-") != std::string::npos)
             return JS_ThrowTypeError(ctx, "Invalid module path.");
@@ -58,7 +65,7 @@ struct Source {
             if (ext != L".ts" && ext != L".tsx" && ext != L".js" && ext != L".jsx" && ext != L".css")
                 return JS_ThrowTypeError(ctx, "Unsupported module type.");
             if (source.archive) {
-                auto text = source.archive->read(source.prefix + name, (std::min)(source.remaining, size_t(1024*1024)));
+                auto text = source.archive->read((shared ? source.components : source.prefix) + name, (std::min)(source.remaining, size_t(1024*1024)));
                 if (!text) return JS_UNDEFINED;
                 source.remaining -= text->size();
                 return JS_NewStringLen(ctx, text->data(), text->size());
@@ -180,6 +187,7 @@ inline Output compile(PluginArchive& archive, const PluginArchive::Entry& item) 
     Source source;
     source.archive = &archive;
     source.prefix = item.key.substr(0,split);
+    source.components = item.components;
     return compileSource(source,item.key.substr(split));
 }
 

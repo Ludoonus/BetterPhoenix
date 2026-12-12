@@ -7,6 +7,20 @@ R"panel((nativeColor => {
         "--interactive-icon-active": "#f2f3f5", "--background-mod-strong": "#ffffff26",
         "--border-subtle": "#ffffff14", "--radius-sm": "4px", "--font-code": "monospace"
     };
+    // Native dark defaults. Plugin and user CSS variables override these.
+    for (const [name, base, over, text] of [
+        ["primary","#5865f2","#4752c4","#fff"],
+        ["secondary","#4e5058","#6d6f78","#fff"],
+        ["critical-primary","#da373c","#a12828","#fff"],
+        ["critical-secondary","#4e5058","#a12828","#ff7d82"],
+        ["overlay-primary","#fff","#e3e5e8","#232428"],
+        ["connected","#248046","#1a6334","#fff"]
+    ]) {
+        const prefix="--control-"+name;
+        defaults[prefix+"-background-default"]=base;
+        defaults[prefix+"-background-hover"]=over;
+        defaults[prefix+"-text-default"]=defaults[prefix+"-text-hover"]=text;
+    }
     let sheet, userSheet, rules, hoverSelectors, hits = [], hover, popupRoot;
     const controlIds = new WeakMap();
     let nextControlId = 1, focused = null;
@@ -42,12 +56,13 @@ R"panel((nativeColor => {
             if (!partsByText.has(text)) partsByText.set(text,compilePart(text));
             return partsByText.get(text);
         };
-        for (const [,selectors,body] of css.replace(/\/\*[\s\S]*?\*\//g,"").matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-            const props = declarations(body.split(";").filter(d => d.includes(":")).map(d => {
+        function emit(selectors, body) {
+            if (!selectors.length || !body.length) return;
+            const props = declarations(body.filter(d => d.includes(":")).map(d => {
                 const i = d.indexOf(":");
                 return [d.slice(0,i), d.slice(i+1)];
             }));
-            for (const raw of selectors.split(",")) {
+            for (const raw of selectors) {
                 if (result.length >= 512) throw Error("Too many panel selectors");
                 const parts = raw.trim().replace(/\s*>\s*/g," > ").split(/\s+/).reverse();
                 const tokens=raw.replace(/\[[^\]]*\]/g,".attribute");
@@ -55,6 +70,42 @@ R"panel((nativeColor => {
                     (tokens.match(/[.:]/g)||[]).length*1024 + (tokens.match(/(?:^|[\s>])[a-z]/ig)||[]).length;
                 if (parts.length <= 96) result.push({parts:parts.map(compile), score, props});
             }
+        }
+        // Keep declarations before and after nested rules in source order.
+        // Only simple & nesting is supported. Do not flatten unknown at-rules
+        // into independent selectors that could affect another panel.
+        const stack = [];
+        let selectors = [], body = [], start = 0, expanded = 0;
+        css = css.replace(/\/\*[\s\S]*?\*\//g,"");
+        const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[{};]/g;
+        for (const token of css.matchAll(tokens)) {
+            const ch=token[0];
+            if (ch[0]==='"' || ch[0]==="'") continue;
+            const part=css.slice(start,token.index).trim();
+            start=token.index+1;
+            if (ch!=="{" && part) body.push(part);
+            if (ch===";") continue;
+            emit(selectors,body);
+            body=[];
+            if (ch==="}") {
+                selectors=stack.pop() ?? [];
+                continue;
+            }
+            if (stack.length>=16) throw Error("Panel CSS nesting is too deep");
+            stack.push(selectors);
+            const next=[];
+            for (const raw of part.split(",")) {
+                const child=raw.trim();
+                if (!child || child.startsWith("@")) continue;
+                const nested=stack.length>1;
+                if (nested && (!child.startsWith("&") || child.indexOf("&",1)>=0)) continue;
+                for (const parent of nested ? selectors : [""]) {
+                    const full=nested ? parent+child.slice(1) : child;
+                    if (++expanded>512 || full.length>2048) throw Error("Too many or oversized panel selectors");
+                    next.push(full);
+                }
+            }
+            selectors=next;
         }
         return result;
     }
@@ -72,7 +123,7 @@ R"panel((nativeColor => {
     }
     function compilePart(part) {
         if (part === ">") return part;
-        const tokens = /([#.])?([\w-]+)|:root|:hover|:focus-visible|:focus-within|:focus|\[([\w-]+)(\*?=)["']?([^"'\]]+)["']?\]|\*/gy;
+        const tokens = /([#.])?([\w-]+)|:root|:hover|:disabled|:focus-visible|:focus-within|:focus|\[([\w-]+)(\*?=)["']?([^"'\]]+)["']?\]|\*/gy;
         const checks = [];
         let wantsHover = false;
         while (tokens.lastIndex < part.length) {
@@ -81,6 +132,7 @@ R"panel((nativeColor => {
             const [,prefix,name,attr,op,expected] = m;
             if (m[0] === "*") continue;
             if (m[0] === ":hover") wantsHover = true;
+            else if (m[0] === ":disabled") checks.push(n => !!(n.props||n).disabled);
             else if (m[0] === ":root") checks.push(n => n===(popupRoot||document.body));
             else if (m[0] === ":focus-within") checks.push(n => focused && n.contains(focused));
             else if (m[0] === ":focus" || m[0] === ":focus-visible") checks.push(n => n===focused);
@@ -246,7 +298,7 @@ R"panel(    function tree(node, parent, depth, budget) {
         let h=px(s.height,height,0);
         let w=px(s.width,width,img&&h ? h : width-ml-mr);
         if (img && !h) h=w;
-        w=Math.max(0,w);
+        w=Math.max(0,px(s["min-width"]),Math.min(w,px(s["max-width"],width,Infinity)));
         const inside=Math.max(0,w-pl-pr);
         const flow=children.filter(c=>c.style.position!=="absolute");
         const fixed=flow.map(c=>{
@@ -275,6 +327,7 @@ R"panel(    function tree(node, parent, depth, budget) {
             }
         }
         if (!h && px(s.height,height,-1)!==0) h=used+pt+pb;
+        h=Math.max(0,px(s["min-height"],height),Math.min(h,px(s["max-height"],height,Infinity)));
         if(row && s["align-items"]==="center") for(const c of flow)
             c.y+=(h-pt-pb-c.outerH)/2;
         for(const c of children) if(c.style.position==="absolute") {

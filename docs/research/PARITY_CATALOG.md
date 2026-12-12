@@ -4,13 +4,13 @@ As of **2026-12-10, America/New_York**. This is a planning snapshot, not a claim
 
 ## Windows compiler check
 
-The [native import report](VENCORD_IMPORT.tsv) covers the 168 top-level entries in the pinned Vencord ZIP. The Windows importer compiled 89 entry points and stopped on an unsupported import for 79. This check only parses and compiles. It cannot establish activation, UI parity or correct behavior in Discord.
+The [native import report](VENCORD_IMPORT.tsv) covers the 168 top-level entries in the pinned Vencord ZIP. The Windows importer compiled 100 entry points and stopped on an unsupported import for 68. This check only parses and compiles. It cannot establish activation, UI parity or correct behavior in Discord.
 
-The most frequent first missing imports were `@components/Button` (10), `@api/UserSettings` (7), `@api/ChatButtons` (5) and `@vencord/discord-types/enums` (4). A plugin can need more than the first missing dependency. Use the [repository ZIP check](../VENCORD_COMPAT.md#verify-the-repository-zip) to reproduce the full report.
+The most frequent first missing imports were `@api/UserSettings` (7), `@api/ChatButtons` (5), `@vencord/discord-types/enums` (5) and `@utils/guards` (5). A plugin can need more than the first missing dependency. Use the [repository ZIP check](../VENCORD_COMPAT.md#verify-the-repository-zip) to reproduce the full report.
 
 ## Scope and evidence
 
-Functional parity means reproducing an extension's useful behavior through a documented Phoenix adapter and verifying it in the native client. It does not mean that Electron JavaScript, React components, webpack patches or arbitrary browser CSS run unchanged inside GPUI.
+For plug-and-play compatibility, the original extension must own its behavior and UI. Verify the imported source, its dependencies, styles, interactions and cleanup against the original in the native client. Track reimplementations and partial adapters separately.
 
 The source snapshots are:
 

@@ -9,6 +9,7 @@
 #include "source_import.hpp"
 #include "player_frame_test.hpp"
 #include "menu_patch_tests.hpp"
+#include "component_tests.hpp"
 #include <objbase.h>
 #include <winsqlite/winsqlite3.h>
 #pragma comment(lib, "winsqlite3.lib")
@@ -76,8 +77,9 @@ int main(int argc, char** argv) {
         -30000, -30000, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!client) { std::printf("FAIL: client window\n"); return 1; }
 
-    if (argc == 2 && std::strcmp(argv[1],"--test-search-menu")==0) {
-        const bool ok=bp::test::originalSearchMenu(client);
+    const bool components=argc==2 && std::strcmp(argv[1],"--test-components")==0;
+    if (components || (argc == 2 && std::strcmp(argv[1],"--test-search-menu")==0)) {
+        const bool ok=components ? bp::test::originalComponents(client) : bp::test::originalSearchMenu(client);
         DestroyWindow(client);
         CoUninitialize();
         return ok ? 0 : 1;

@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { root, distribution, outputDirectory, sha256, verifyDistribution } from './lib/release.mjs';
+import { checkComponents } from './lib/vencord-component-probe.mjs';
 import { ruleProbe } from './lib/vencord-rule-probe.mjs';
 import { settingsProbe } from './lib/vencord-settings-probe.mjs';
 const execute = promisify(execFile);
@@ -73,7 +74,7 @@ try {
     { cwd: base, env: { ...environment, NODE_PATH: '', PATH: path.dirname(tar) }, windowsHide: true, timeout: 15000 });
   await install(path.join(project, 'plugins', 'spotify-controls-js', 'upstream'));
   const player = path.join(data, 'plugins', 'vc-SpotifyControls.vencord.js');
-  const imported = await readFile(player, 'utf8');
+  let imported = await readFile(player, 'utf8');
   if (args.includes('--vencord-zip')) {
     const repository = await readFile(option('--vencord-zip'));
     if (sha256(repository) !== 'f04142a418795d221c2bd267bf6c703a1dcb6c6fd6d7cbf8816de9b392f6ed8f')
@@ -84,6 +85,7 @@ try {
       throw Error('Expected the desktop UI probe from this build.');
     const audit = path.join(path.dirname(ui), 'bd-package-tests.exe');
     if (await realpath(audit) !== audit) throw Error('Expected the native package probe from this build.');
+    await checkComponents(temporary, tar, audit, execute, environment);
     const report = await execute(audit, ['--audit-vencord-zip'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 120000, maxBuffer: 256 * 1024 });
     const lines = report.stdout.trimEnd().split(/\r?\n/);
@@ -123,9 +125,22 @@ try {
     if (!result.stdout.includes('PASS original ReplaceGoogleSearch import and unavailable Phoenix menu rollback') ||
         !result.stdout.includes('PASS original TextReplace multiline conditional exempt channel and invalid regex log') ||
         !result.stdout.includes('PASS original CustomCommands and IgnoreActivities settings add delete push splice rerender reload') ||
-        !result.stdout.includes('PASS Vencord repository ZIP 168 entries original SpotifyControls identical disabled Oneko lifecycle') ||
-        await readFile(player, 'utf8') !== imported)
+        !result.stdout.includes('PASS Vencord repository ZIP 168 entries original SpotifyControls shared components disabled Oneko lifecycle'))
       throw Error('Unexpected plugin after the repository ZIP import.');
+    // The repository contributes shared modules. Compare every emitted
+    // plugin module byte for byte after removing only those extra records
+    // and normalizing the four resolved dependency IDs in their maps.
+    const repositoryPlayer = await readFile(player, 'utf8');
+    const graph = repositoryPlayer.split(',\n["');
+    const components = graph.filter(record => record.startsWith('@components/'));
+    const keys = components.map(record => record.split('"', 1)[0]).sort();
+    const expected = ['Flex.tsx', 'Icons.tsx', 'Paragraph.tsx', 'Span.tsx', 'Text.css', 'Text.tsx', 'iconStyles.css'];
+    if (keys.join() !== expected.map(name => '@components/' + name).join())
+      throw Error('Unexpected player component graph ' + keys.join());
+    const local = graph.filter(record => !record.startsWith('@components/')).map(record =>
+      record.replace(/"(@components\/(?:Flex|Icons|Paragraph|Span))":"\1\.tsx"/g, '"$1":"$1"')).join(',\n["');
+    if (local !== imported) throw Error('ZIP import changed the original player modules.');
+    imported = repositoryPlayer;
     console.log(result.stdout.trim());
     const search = await execute(audit, ['--test-search-menu'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });

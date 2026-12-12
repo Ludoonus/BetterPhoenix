@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+namespace bp::test {
+// check-portable builds this small repository from pinned, unmodified
+// upstream component files and an independent plugin that consumes them.
+inline bool originalComponents(HWND client) {
+    const auto root=fs::current_path();
+    if (!root.filename().wstring().starts_with(L"portable-") || !fs::is_regular_file(root/L"portable.flag")) return false;
+    try {
+        PluginArchive archive(root/L"components.zip");
+        if (archive.entries().size()!=3) return false;
+        const auto reject=[](auto compile,const char* expected) {
+            try { compile(); } catch (const std::runtime_error& e) {
+                return std::string(e.what()).find(expected)!=std::string::npos;
+            }
+            return false;
+        };
+        if (!reject([&]{vencord::compile(root/L"src/plugins/probe");},"full Vencord repository ZIP")) {
+            std::puts("FAIL standalone component isolation"); return false;
+        }
+        std::string script;
+        for (const auto& e:archive.entries()) {
+            if (e.label=="probe") script=vencord::compile(archive,e).script;
+            else if (!reject([&]{vencord::compile(archive,e);},"leaves the selected")) {
+                std::puts("FAIL component root traversal"); return false;
+            }
+        }
+        if (script.find("@components/Button.tsx")==std::string::npos ||
+            script.find("@components/Button.css")==std::string::npos ||
+            script.find("@components/Icons.tsx")==std::string::npos ||
+            script.find("unrelated-source")!=std::string::npos) return false;
+        const auto file=root/L"components.vencord.js";
+        std::ofstream(file,std::ios::binary) << script;
+        compat::JsCompatRuntime runtime(client,{},file);
+        runtime.enableNativePanel();
+        ShowWindow(client,SW_SHOWNOACTIVATE);
+        if (!runtime.start() || !runtime.invokeLifecycle("start")) {
+            std::printf("FAIL component start %ls %ls\n",runtime.error().c_str(),runtime.lastError().c_str());
+            return false;
+        }
+        runtime.tick();
+        const auto panel=runtime.keyboardPanel();
+        const auto blue=[&]() -> int {
+            std::vector<uint8_t> image;
+            int w{}, h{};
+            if (!runtime.paintCompositorSurface(image,w,h) || w!=320 || h!=76) return -1;
+            return image[4*(w*15+280)];
+        };
+        const auto label=[&]{return runtime.debugRun("document.querySelector('.vc-btn-primary')?.firstChild?.textContent");};
+        if (!panel || label()!="Count 0" || blue()!=0x56 ||
+            runtime.debugRun("document.querySelector('.vc-btn-medium')?.props['data-mana-component']")!="button") {
+            std::printf("FAIL original component panel=%d label=%s blue=%d %ls\n",!!panel,label().c_str(),blue(),runtime.lastError().c_str());
+            return false;
+        }
+        SendMessageW(panel,WM_MOUSEMOVE,0,MAKELPARAM(36,15));
+        runtime.tick();
+        if (blue()!=0xcc || !clickPanel(runtime,client,36,15) || label()!="Count 1") {
+            std::printf("FAIL component hover/input blue=%d label=%s\n",blue(),label().c_str()); return false;
+        }
+        if (clickPanel(runtime,client,36,55) || runtime.debugRun("globalThis.disabledClick")!="false") {
+            std::puts("FAIL disabled component accepted pointer input"); return false;
+        }
+        SendMessageW(panel,WM_SETFOCUS,0,0);
+        SendMessageW(panel,WM_KEYDOWN,VK_TAB,0);
+        SendMessageW(panel,WM_KEYDOWN,VK_RETURN,0);
+        runtime.tick();
+        if (label()!="Count 2" || runtime.debugRun("globalThis.disabledClick")!="false") {
+            std::printf("FAIL component keyboard or disabled state %s\n",label().c_str()); return false;
+        }
+        if (!runtime.invokeLifecycle("stop") ||
+            runtime.debugRun("!document.head.firstChild && !document.querySelector('.vc-btn-base')")!="true") return false;
+        runtime.stop();
+        std::puts("PASS original repository components TSX CSS nested hover mouse keyboard disabled isolation teardown");
+        return true;
+    } catch (const std::exception& e) {
+        std::printf("FAIL original components: %s\n",e.what()); return false;
+    }
+}
+} // namespace bp::test

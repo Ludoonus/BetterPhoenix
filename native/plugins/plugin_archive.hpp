@@ -46,6 +46,7 @@ public:
     struct Entry {
         std::string key, label;
         bool betterDiscord;
+        std::string components; // Only a repository entry can reference its sibling src/components/.
     };
 private:
     std::vector<Entry> entries_;
@@ -83,7 +84,7 @@ private:
             const auto base = root.substr(root.rfind('/')+1);
             const auto parent = root.substr(0,root.rfind('/')+1);
             if (parent=="src/plugins/" || parent.ends_with("/src/plugins/"))
-                repository.push_back({key,base,false});
+                repository.push_back({key,base,false,parent.substr(0,parent.rfind("plugins/")) + "components/"});
             else if (parent.empty() || parent.find('/')==parent.size()-1)
                 folders.try_emplace(root,Entry{key,root.empty()?name:root,false});
         }

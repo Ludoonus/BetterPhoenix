@@ -327,7 +327,7 @@ void verifyVencordZip(const fs::path& exe) {
     require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
         fs::is_regular_file(folder/L"portable.flag") && fs::is_regular_file(folder/L"Vencord.zip"),
         "Select a disposable extraction containing the pinned ZIP");
-    const auto original=pluginBytes(file);
+    const auto standalone=pluginBytes(file);
     OwnedApp app;
     launch(app,exe);
     send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"SpotifyControls"));
@@ -339,8 +339,11 @@ void verifyVencordZip(const fs::path& exe) {
     launch(app,exe,{},{},folder/L"Vencord.zip");
     require(send(control(app,810),LB_GETCOUNT)==168,"Pinned repository plugin count");
     chooseFromZip(app,L"spotifyControls");
-    require(pluginBytes(file)==original && workers(app,exe).empty() && text(control(app,811))==L"Enable",
-        "Repository ZIP import differs from local source");
+    const auto original=pluginBytes(file);
+    require(original.size()>standalone.size() && original.find("@components/Flex.tsx")!=std::string::npos &&
+        original.find("@components/Icons.tsx")!=std::string::npos && original.find("@components/Text.css")!=std::string::npos &&
+        workers(app,exe).empty() && text(control(app,811))==L"Enable",
+        "Repository import must include original shared components and stay disabled");
     close(app);
     launch(app,exe,{},{},folder/L"Vencord.zip");
     chooseFromZip(app,L"oneko");
@@ -415,7 +418,7 @@ void verifyVencordZip(const fs::path& exe) {
         "A failed menu activation must stay disabled");
     close(app);
     std::cout << "PASS original ReplaceGoogleSearch import and unavailable Phoenix menu rollback\n";
-    std::cout << "PASS Vencord repository ZIP 168 entries original SpotifyControls identical disabled Oneko lifecycle\n";
+    std::cout << "PASS Vencord repository ZIP 168 entries original SpotifyControls shared components disabled Oneko lifecycle\n";
 }
 
 // Only the owned worker panel and muted test players receive input.

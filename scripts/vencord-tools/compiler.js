@@ -80,12 +80,22 @@ globalThis.compilePlugin = function(entry) {
     const modules = new Map();
     let metadata, media = false, control = false;
     function resolve(from, specifier) {
-        if (allowed.has(specifier)) return specifier;
+        // The error boundary is part of the native host's fault handling.
+        // Prefer source for presentation components when a repository is present.
+        const root = "@components/";
+        const alias = specifier.startsWith(root) && specifier !== "@components/ErrorBoundary";
+        if (!alias && allowed.has(specifier)) return specifier;
         const managed = specifier.endsWith(".css?managed");
         const request = managed ? specifier.slice(0, -8) : specifier;
-        if (!/^\.{1,2}(\/|$)/.test(request))
+        if (!alias && !/^\.{1,2}(\/|$)/.test(request))
             throw Error(from + " needs an unsupported import: " + request);
-        for (const file of local(from, request)) {
+        const shared = alias || from.startsWith(root);
+        // Resolve relative imports within their own tree, including CSS and
+        // cycles. Both trees share one module cache and one set of limits.
+        const parent = alias ? "root" : shared ? from.slice(root.length) : from;
+        const path = alias ? request.slice(root.length) : request;
+        for (const relative of local(parent, path)) {
+            const file = shared ? root + relative : relative;
             let source = sources.get(file);
             if (source == null) {
                 source = readSource(file);
@@ -137,6 +147,8 @@ globalThis.compilePlugin = function(entry) {
             }
             return key;
         }
+        if (alias && allowed.has(specifier)) return specifier;
+        if (shared) throw Error("Missing " + request + " imported from " + from + ". Choose the full Vencord repository ZIP with src/components.");
         throw Error("Missing " + request + " imported from " + from + ".");
     }
     const main = resolve("root", "./" + entry);
