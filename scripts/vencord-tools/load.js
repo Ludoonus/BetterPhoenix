@@ -21,6 +21,12 @@ function load(key) {
     });
     return module.exports;
 }
+// Shared UI styles are the base layer even when the plugin imports its
+// own stylesheet first. Managed sheets stay under plugin control. A later
+// require reuses the cached module and never inserts a second style node.
+for (const key of files.keys()) {
+    if (key.startsWith("@components/") && key.endsWith(".css")) load(key);
+}
 const plugin = load(entry).default;
 if (!plugin || typeof plugin.name !== "string") throw Error("Missing Vencord plugin definition");
 export default plugin;

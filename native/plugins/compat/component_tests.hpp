@@ -48,7 +48,7 @@ inline bool originalComponents(HWND client) {
             return image[4*(w*15+280)];
         };
         const auto label=[&]{return runtime.debugRun("document.querySelector('.vc-btn-primary')?.firstChild?.textContent");};
-        if (!panel || label()!="Count 0" || blue()!=0x56 ||
+        if (!panel || label()!="Count 0" || blue()!=0x78 ||
             runtime.debugRun("document.querySelector('.vc-btn-medium')?.props['data-mana-component']")!="button") {
             std::printf("FAIL original component panel=%d label=%s blue=%d %ls\n",!!panel,label().c_str(),blue(),runtime.lastError().c_str());
             return false;

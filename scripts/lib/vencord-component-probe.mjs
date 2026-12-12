@@ -17,6 +17,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
     await write('components/' + file, source.stdout);
   }
   await write('plugins/probe/index.tsx', `
+    import "./local.css";
     import definePlugin from "@utils/types";
     import { useState } from "@webpack/common";
     import { Button } from "@components/Button";
@@ -31,12 +32,14 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
         const [count, setCount] = useState(0);
         if (typeof Link !== "function" || !globalThis.localLink) throw Error("Component name collision");
         return <div style={{"--control-primary-background-default":"#123456","--control-primary-background-hover":"#4455cc"}}>
-          <Button onClick={() => setCount(count + 1)}>{"Count " + count}</Button>
+          <Button className="custom" onClick={() => setCount(count + 1)}>{"Count " + count}</Button>
           <Button disabled onClick={() => globalThis.disabledClick = true}>Disabled</Button>
         </div>;
       }
     });
   `);
+  // The plugin imports its CSS first. Its own rules still follow the shared base styles.
+  await write('plugins/probe/local.css', '.custom { background-color: #123478; }');
   await write('plugins/probe/Link.ts', 'globalThis.localLink = true;');
   await write('components/Unread.ts', 'throw Error("unrelated-source");');
   await write('components/Escape.ts', 'import "../plugins/probe/Link";');
