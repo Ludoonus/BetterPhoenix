@@ -1,0 +1,12 @@
+@import "./tones.css";
+
+:root {
+    --background-tertiary: #13131c;
+    --background-secondary: #1c1c2a;
+    --background-primary: rgb(var(--dusk-chat));
+    --background-floating: #2d2c40;
+    --accent-color: #9aa5ff;
+    --ui-border-color: #45435c;
+    --text-normal: #e3e2f0;
+    --text-muted: #b7b5cc;
+}

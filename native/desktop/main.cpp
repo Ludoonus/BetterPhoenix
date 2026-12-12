@@ -3,6 +3,7 @@
 #include "client_refresh.hpp"
 #include "plugin_client.hpp"
 #include "quick_css.hpp"
+#include "theme_source.hpp"
 #include "plugin_options.hpp"
 #include <fstream>
 #include "updates.hpp"
@@ -99,6 +100,7 @@ constexpr std::array<const wchar_t*, 6> kPageNames = { L"Appearance", L"Backgrou
 struct Options {
     bp::fs::path workspace;
     bp::fs::path importImage;
+    bp::fs::path importCss;
     bp::fs::path installPlugin;
     bp::fs::path clientPath;
     unsigned page = 0;
@@ -180,6 +182,11 @@ Options parseOptions() {
                 result.installPlugin = values[++i];
                 if (!result.installPlugin.is_absolute()) throw std::runtime_error("--install-plugin requires an absolute plugin path.");
                 result.page = 2;
+            }
+            else if (option == L"--import-css" && i+1<count) {
+                result.importCss=values[++i];
+                if (!result.importCss.is_absolute()) throw std::runtime_error("--import-css requires an absolute file or folder path.");
+                result.page=5;
             }
             else if (option == L"--import-image" && i + 1 < count) {
                 result.importImage = values[++i];
@@ -386,6 +393,7 @@ public:
         else scanClients();
         maybeCheckUpdates();
         ShowWindow(hwnd_, show); UpdateWindow(hwnd_);
+        openStartupCss();
         MSG message{};
         while (GetMessageW(&message, nullptr, 0, 0) > 0) {
             if (message.message == WM_KEYDOWN && canPan() && (GetKeyState(VK_CONTROL) & 0x8000) &&
@@ -1087,6 +1095,14 @@ private:
         }
         invalidate();
     }
+    void openStartupCss() {
+        // Wait until startup discovery or image loading has posted its final
+        // status so it cannot erase the import result or a missing-file error.
+        if (busy_ || options_.importCss.empty() || closing_) return;
+        bp::fs::path file;
+        file.swap(options_.importCss);
+        loadCss(file);
+    }
     void loadCss(bp::fs::path file = {}) {
         if (file.empty()) {
             wchar_t filename[32768]{};
@@ -1098,14 +1114,9 @@ private:
             file = filename;
         }
         try {
-            if (!bp::fs::is_regular_file(file) || bp::fs::file_size(file) > 512 * 1024)
-                throw std::runtime_error("Choose a local CSS file up to 512 KiB.");
-            std::ifstream input(file, std::ios::binary);
-            if (!input) throw std::runtime_error("Could not open the theme file.");
-            const std::string source((std::istreambuf_iterator<char>(input)), {});
-            bp::quick_css::compile(theme_, source);
-            auto value = bp::wide(source);
-            if (!value.empty() && value.front() == 0xfeff) value.erase(0, 1);
+            const auto sheet=bp::theme_source::read(file);
+            bp::quick_css::compile(theme_,sheet.css);
+            const auto value=bp::wide(sheet.css);
             std::wstring editor;
             for (wchar_t c : value) {
                 if (c == L'\n' && !editor.empty() && editor.back() != L'\r') editor += L'\r';
@@ -1119,7 +1130,9 @@ private:
             layout();
             SetWindowTextW(control(kCss), editor.c_str());
             if (!readCssEditor()) return;
-            setMessage(L"CSS imported. Review the preview, then save.");
+            if (sheet.skipped) setMessage(L"External or conditional imports skipped. Review before saving.",true);
+            else if (sheet.files>1) setMessage(std::to_wstring(sheet.files)+L" CSS files combined. Review the preview, then save.");
+            else setMessage(L"CSS imported. Review the preview, then save.");
         } catch (const std::exception& error) { setMessage(bp::wide(error.what()), true); }
     }
     void browseClient() {
@@ -1662,7 +1675,7 @@ private:
                 label(dc, native_.message, left + 170, 548, content - 180, 44);
             }
         } else if (page_ == 5) {
-            label(dc, L"Plugin styles preview live. Save to keep them and apply Discord colors.",
+            label(dc, L"Drop a CSS file or theme folder. Save to apply Discord colors.",
                   left, height_ - 163, content, 26, false, kMuted);
             label(dc, cssSummary_, left, height_ - 131, content, 30, true, kText);
         } else if (page_ == 4) {
@@ -1765,8 +1778,10 @@ private:
                 const auto file = bp::fs::path(filename);
                 const auto base = file.filename();
                 std::error_code ec;
-                if ((droppedName.size() >= 10 && !_wcsicmp(filename + droppedName.size() - 10, L".plugin.js")) ||
-                    bp::fs::is_directory(file, ec) || base == L"index.ts" || base == L"index.tsx" ||
+                const bool folder=bp::fs::is_directory(file,ec);
+                if (folder && (page_==5 || (page_!=2 && !bp::theme_source::pluginFolder(file)))) loadCss(file);
+                else if ((droppedName.size() >= 10 && !_wcsicmp(filename + droppedName.size() - 10, L".plugin.js")) ||
+                    folder || base == L"index.ts" || base == L"index.tsx" ||
                     base == L"index.js" || base == L"index.jsx" || base == L"manifest.json" || base == L"plugin.json") installScript(file);
                 else if (_wcsicmp(bp::fs::path(filename).extension().c_str(), L".css") == 0) loadCss(filename);
                 else { page_ = 1; layout(); importImage(filename); }
@@ -1778,7 +1793,10 @@ private:
             if (!dirty_ && !busy_ && pendingRevision_.empty() && !closing_)
                 setMessage(wparam ? L"Theme loaded. Phoenix was refreshed." : L"Theme loaded. Resize Phoenix once if the colors haven’t changed.");
             return 0;
-        case kWorkerResult: complete(std::unique_ptr<Result>(reinterpret_cast<Result*>(lparam))); return 0;
+        case kWorkerResult:
+            complete(std::unique_ptr<Result>(reinterpret_cast<Result*>(lparam)));
+            openStartupCss();
+            return 0;
         case kUpdateResult: completeUpdate(std::unique_ptr<UpdateResult>(reinterpret_cast<UpdateResult*>(lparam))); return 0;
         case WM_TIMER:
             if (wparam == kOptionsTimer) { pollOptions(); return 0; }
@@ -1840,7 +1858,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR commandLine, i
         } else {
             Options options = parseOptions();
             if (options.help) {
-                std::fwprintf(stdout, L"BetterPhoenix native desktop manager\nUsage: betterphoenix.exe [--workspace <folder>] [--page appearance|background|plugins|client|updates|quick-css] [--install-plugin <absolute-path>] [--import-image <absolute-path>] [--client-path <absolute-exe>] [--no-update-check] [--no-plugin-windows] [--quit-after-ms <100..3600000>]\nWithout --workspace, packaged apps use their adjacent data folder. --client-path selects a client without starting it. --no-plugin-windows disables plugin overlays for this run. --no-update-check skips automatic checks. Check now remains available.\n");
+                std::fwprintf(stdout, L"BetterPhoenix native desktop manager\nUsage: betterphoenix.exe [--workspace <folder>] [--page appearance|background|plugins|client|updates|quick-css] [--install-plugin <absolute-path>] [--import-image <absolute-path>] [--import-css <absolute-path>] [--client-path <absolute-exe>] [--no-update-check] [--no-plugin-windows] [--quit-after-ms <100..3600000>]\nWithout --workspace, packaged apps use their adjacent data folder. --client-path selects a client without starting it. --no-plugin-windows disables plugin overlays for this run. --no-update-check skips automatic checks. Check now remains available.\n");
                 result = 0;
             } else {
                 if (options.workspace.empty()) options.workspace = findWorkspace();

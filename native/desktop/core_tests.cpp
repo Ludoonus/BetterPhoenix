@@ -2,6 +2,7 @@
 #include "core.hpp"
 #include "plugin_client.hpp"
 #include "quick_css.hpp"
+#include "theme_source.hpp"
 #include <cstring>
 #include <cstdio>
 #include <winrt/Windows.Data.Json.h>
@@ -126,6 +127,74 @@ void testContract(const fs::path& fixture) {
         require(accepted == value.GetNamedBoolean(L"valid"), "Shared contract mismatch: " + name);
     }
 }
+void testThemeSource(const fs::path& root) {
+    const auto folder=root/L"Theme package";
+    const auto entry=folder/L"Example.THEME.CSS";
+    const std::string original=R"CSS(/* @name Example */
+/* @import "absent.css"; */
+@IMPORT /* prelude */ url( "colors/theme base.css" );
+@import 'extra.css';
+@import url(colors/channels.css);
+:root{--accent:rgb(var(--ink));}
+)CSS";
+    write(entry,original);
+    write(folder/L"colors/theme base.css","\xef\xbb\xbf@import '../extra.css';\n:root{--sidebar-bg:#abcdef;}");
+    write(folder/L"colors/channels.css",":root{--ink:20 40 60;}");
+    write(folder/L"extra.css",":root{--ink:1 2 3;--background-primary:#123456;}");
+    const auto sheet=theme_source::read(folder);
+    const auto result=quick_css::compile(preset(0),sheet.css);
+    require(sheet.files==5 && !sheet.skipped && result.mapped==3 && !result.skipped &&
+            result.theme.colors[1]==RGB(171,205,239) && result.theme.colors[2]==RGB(18,52,86) &&
+            result.theme.colors[4]==RGB(20,40,60),"Ordered relative theme imports");
+    require(sheet.css.starts_with("/* @name Example */") && sheet.css.find("/* Begin colors/theme base.css */")!=sheet.css.npos &&
+            sheet.css.find("/* Begin extra.css */")!=sheet.css.rfind("/* Begin extra.css */") &&
+            sheet.css.find("\xef\xbb\xbf")==sheet.css.npos && read(entry)==original,"Source markers, metadata, repeated imports or source preservation");
+    require(!theme_source::pluginFolder(folder),"CSS-only folder misclassified as a plugin");
+    write(folder/L"index.ts","export default {};");
+    require(theme_source::pluginFolder(folder),"Plugin entry lost to CSS drop");
+    write(folder/L"second.theme.css",":root{--accent:#def;}");
+    rejects([&]{theme_source::read(folder);},"Ambiguous entry file");
+    require(theme_source::read(entry).css==sheet.css,"Explicit theme entry in ambiguous folder");
+    write(entry,R"CSS(@charset "UTF-8";
+        @import url("https://example.invalid/no.css");
+        @import "no-file.css" print;
+        @import "//example.invalid/skip.css";
+        @import "extra.css";
+        .notice{content:"@import 'ignored.css';"}
+        @import "late.css";)CSS");
+    const auto offline=theme_source::read(entry);
+    require(offline.files==2 && offline.skipped==3 && offline.css.find("https://example.invalid/no.css")!=offline.css.npos &&
+        offline.css.find("--background-primary:#123456")!=offline.css.npos,"Offline imports or quoted and late import handling");
+    const auto partial=quick_css::compile(preset(0),offline.css);
+    require(partial.firstGap.find("@import")!=partial.firstGap.npos && partial.mapped==1,
+            "Skipped imports should be reported without dropping supported rules");
+    write(root/L"outside.css",":root{--accent:#bad;}");
+    write(folder/L"loop.css","@import 'Example.THEME.CSS';");
+    write(folder/L"invalid.css",std::string("/*\xff*/"));
+    write(folder/L"zero.css",std::string("/*\0*/",5));
+    write(folder/L"huge.css",std::string(512*1024,' '));
+    write(folder/L"not-css.txt",":root{--accent:#bad;}");
+    for (const auto* ref : {"loop.css","../outside.css","colors/../../outside.css","/outside.css","C:/outside.css",
+             "colors/not-found.css","invalid.css","zero.css","huge.css","not-css.txt","extra.css:stream.css"}) {
+        write(entry,std::string("@import '")+ref+"';");
+        rejects([&]{theme_source::read(entry);},std::string("Reject ")+ref);
+    }
+    for (const auto* invalid : {"@import 'extra.css'", "@import url(extra.css;", "@import 'extra.css' screen {",
+                                "@charset 'latin1';", "/* incomplete", "@import 'unfinished;"}) {
+        write(entry,invalid);
+        rejects([&]{theme_source::read(entry);},"Incomplete import prelude");
+    }
+    std::string repeated;
+    for (int i=0;i<64;++i) repeated+="@import 'extra.css';";
+    write(entry,repeated);
+    rejects([&]{theme_source::read(entry);},"Repeated import budget");
+    for (int i=0;i<13;++i)
+        write(folder/(std::to_string(i)+".css"),"@import '"+std::to_string(i+1)+".css';");
+    write(folder/L"13.css",":root{--accent:#fff;}");
+    rejects([&]{theme_source::read(folder/L"0.css");},"Import depth");
+    std::puts("PASS local CSS imports nested order repeats comments offline limits containment and cycles");
+}
+
 void testQuickCss(const fs::path& root) {
     const auto dir = root / L"quick-css";
     fs::create_directory(dir);
@@ -468,7 +537,7 @@ int wmain(int argc, wchar_t** argv) {
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
         testContract(fs::path(argv[2]));
-        testQuickCss(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
+        testThemeSource(testRoot); testQuickCss(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
         std::cout << "PASS: Native desktop core: " << checks << " checks passed (shared theme contract, WIC images, persistence, receipts, portable export).\n";
         // This unique task-owned directory is the only recursive cleanup target.
         const auto physical = fs::canonical(testRoot);

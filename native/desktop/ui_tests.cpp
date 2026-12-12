@@ -137,7 +137,7 @@ void wait(OwnedApp& app, const std::function<bool()>& ready, const char* failure
 }
 enum class PluginWindows { Isolated, Automatic, MissingSelection };
 ULONGLONG launch(OwnedApp& app, const fs::path& executable, const fs::path& workspace = {}, const fs::path& image = {}, const fs::path& plugin = {},
-                 PluginWindows mode=PluginWindows::Isolated) {
+                 PluginWindows mode=PluginWindows::Isolated, const fs::path& themeSource={}) {
     require(!app.process, "Close the previous owned desktop process before relaunching");
     auto command = quote(executable.wstring()) + L" --no-update-check --quit-after-ms 25000";
     if (mode==PluginWindows::Isolated) command+=L" --no-plugin-windows";
@@ -146,6 +146,7 @@ ULONGLONG launch(OwnedApp& app, const fs::path& executable, const fs::path& work
     if (!workspace.empty()) command += L" --workspace " + quote(workspace.wstring());
     else command += L" --page plugins";
     if (!plugin.empty()) command += L" --install-plugin " + quote(plugin.wstring());
+    if (!themeSource.empty()) command += L" --import-css " + quote(themeSource.wstring());
     if (!image.empty()) command += L" --import-image " + quote(image.wstring());
     STARTUPINFOW startup{}; startup.cb = sizeof(startup);
     startup.dwFlags = STARTF_USESHOWWINDOW; startup.wShowWindow = SW_SHOWNOACTIVATE;
@@ -368,6 +369,35 @@ int wmain(int argc, wchar_t** argv) {
         save(app, model, [](const Theme& theme) { return theme.quickCss == ".example { color: #101010; }"; });
         click(app, 822);
         save(app, model, [](const Theme& theme) { return theme.quickCss.empty(); });
+        // Reopen a saved folder snapshot after the originals change. Import
+        // errors must leave the last good, editable stylesheet in place.
+        close(app);
+        const auto themeFolder=workspace/L"Local theme";
+        fs::create_directories(themeFolder/L"parts");
+        std::ofstream(themeFolder/L"Sky.theme.css") << "/* @name Sky */\n@import 'parts/colors.css';\n:root{--accent:rgb(var(--sky));}";
+        std::ofstream(themeFolder/L"parts/colors.css") << ":root{--sky:10 20 30;}";
+        launch(app,executable,workspace,{},{},PluginWindows::Isolated,themeFolder);
+        wait(app,[&]{return IsWindowVisible(control(app,820)) && text(control(app,820)).find(L"--sky:10 20 30")!=std::wstring::npos;},
+            "Imported folder did not open in the editor");
+        const auto snapshot=text(control(app,820));
+        require(snapshot.find(L"/* @name Sky */")!=snapshot.npos && snapshot.find(L"/* Begin parts/colors.css */")!=snapshot.npos &&
+                model.load().quickCss.empty(),"Preview modified the profile or lost source context");
+        save(app,model,[&](const Theme& theme) {
+            if (wide(theme.quickCss)!=snapshot) return false;
+            std::ifstream file(model.root()/L".local/native/themes/betterphoenix.theme.css");
+            std::string line;
+            while (std::getline(file,line)) if (line.find("--accent-color: #0a141e")!=std::string::npos) return true;
+            return false;
+        });
+        close(app);
+        std::ofstream(themeFolder/L"parts/colors.css") << "@import 'missing.css';";
+        launch(app,executable,workspace,{},{},PluginWindows::Isolated,themeFolder);
+        wait(app,[&]{return text(control(app,700)).find(L"missing.css")!=std::wstring::npos;},
+            "Missing CSS import was not explained");
+        require(text(control(app,820))==snapshot && wide(model.load().quickCss)==snapshot,"Failed import replaced saved CSS");
+        click(app,822);
+        save(app,model,[](const Theme& theme){return theme.quickCss.empty();});
+        std::puts("PASS desktop theme folder preview save restart missing import recovery and clear");
         click(app, 101);
         require(IsWindowVisible(control(app, 400)) && !IsWindowVisible(control(app, 120)), "Background navigation should switch native controls");
         const auto bmp = workspace / L"native image fixture.bmp"; makeBmp(bmp);

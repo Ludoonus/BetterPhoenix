@@ -39,7 +39,7 @@ Images are fully decoded before acceptance, with source limits of **20 MiB / 32 
 
 These controls are in the current source build. Earlier downloads may have different labels and fewer features.
 
-Open **Quick CSS** to paste a snippet, choose **Import CSS**, or drop a local UTF-8 CSS file up to 512 KiB. Select **Save and apply**. To change the chat and accent colors, try this snippet.
+Open **Quick CSS** to paste a snippet, choose **Import CSS**, or drop a local UTF-8 CSS file or [theme folder](#import-a-theme-folder) up to 512 KiB. Select **Save and apply**. To change the chat and accent colors, try this snippet.
 
 ```css
 :root {
@@ -48,7 +48,7 @@ Open **Quick CSS** to paste a snippet, choose **Import CSS**, or drop a local UT
 }
 ```
 
-Overrides sit above your Appearance palette. **Clear CSS** and save to return to that palette. Import copies the text into the editor and leaves the original file unchanged. The editor reports mapped colors and skipped rules or variables. It reads supported opaque color variables under `:root` and `html`. It does not fetch imports, follow external edits or apply arbitrary layout selectors. A failed save preserves the previous theme.
+Overrides sit above your Appearance palette. **Clear CSS** and save to return to that palette. Import copies the text into the editor and leaves the original file unchanged. The editor reports mapped colors and skipped rules or variables. It reads supported opaque color variables under `:root` and `html`. Local imports are copied on open. External edits do not change the saved copy. A failed save preserves the previous theme.
 
 To try a complete local example, download [Lagoon.theme.css](../examples/Lagoon.theme.css) and drop it into **Quick CSS**. The chat turns dark blue and the accent turns mint. The optional SpotifyControls rules use the same mint color at 90% opacity and give the Play and Pause icons a gold fill.
 
@@ -60,6 +60,24 @@ You can define color channels once and reuse them in `rgb()` and `hsl()`. Use op
   --accent-color: hsl(var(--mint));
 }
 .example { background-color: hsl(var(--mint) / 25%); }
+```
+
+### Import a theme folder
+
+1. Extract the theme if it came in a ZIP. Keep the CSS files and subfolders together.
+2. Open **Quick CSS** and drop the folder there. BetterPhoenix picks the single `.theme.css` file at the top level, or a single plain `.css` file. If there are several candidates, drop the main file instead.
+3. Review the combined stylesheet and the preview. **Save and apply** stores an editable copy in your profile. You can then move the original folder. To pick up later changes, import it again.
+
+Try the [Dusk folder](../examples/Dusk/Dusk.theme.css) from the source download. Its main file imports [palette.css](../examples/Dusk/colors/palette.css), which imports [tones.css](../examples/Dusk/colors/tones.css). [Player styles](../examples/Dusk/player.css) are optional. The last declarations in the main file set the final lavender accent and light text.
+
+Use relative paths such as `@import "colors/palette.css";` or `@import url("player.css");` before the first style rule. Imports resolve from the file containing them. Each imported section is marked in the editor. The loader accepts up to 64 file reads, 12 levels including the entry, and 512 KiB total including editor formatting. Repeated imports count each time. Missing files, circular imports, links and paths outside the entry folder stop the import before the editor changes.
+
+Remote and conditional imports are skipped. Pasted CSS has no folder to resolve imports against. Drop the main file to load its local dependencies. Image URLs and arbitrary Discord layout rules remain unsupported.
+
+You can also open a theme from PowerShell in the extracted app directory. Supply the absolute path to a file or folder.
+
+```powershell
+.\betterphoenix.exe --import-css "D:\Themes\Dusk"
 ```
 
 ### Style a plugin panel

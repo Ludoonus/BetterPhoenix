@@ -504,9 +504,14 @@ async function build(config) {
         };
         const all = await convert(partial, 'extract-theme-palette-fixture', 8);
         const few = await convert(supported, 'extract-theme-defaults', 2);
+        const dusk = await convert(path.join(project, 'examples', 'Dusk'), 'extract-theme-folder', 8);
+        const expectedDusk = { rail: '#13131c', sidebar: '#1c1c2a', chat: '#232232', elevated: '#2d2c40',
+          accent: '#c7adff', border: '#45435c', text: '#eeeef6', muted: '#b7b5cc' };
+        if (Object.entries(expectedDusk).some(([slot, value]) => dusk[slot] !== value))
+          throw new Error('The example theme lost its nested variables or overrides.');
         if (all.chat !== '#2b2d31' || all.accent !== '#5865f2' || few.chat !== '#aabbcc' || few.accent !== '#1450f0')
           throw new Error('Compiled palette color mismatch.');
-        receipt.checks.push({ name: 'theme-palette-extractor', passed: true, fixtures: 2 });
+        receipt.checks.push({ name: 'theme-palette-extractor', passed: true, fixtures: 3 });
         await fs.copyFile(compiler, path.join(output, 'theme-compiler.exe'));
       }
       await run('compile-update-helper', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-update-apply.obj'), path.join(desktopSource, 'update_apply.cpp'), ...desktopObjects.slice(0, 3), '/Fe' + path.join(stageDist, 'betterphoenix-update.exe'), ...desktopLibs, '/link', '/SUBSYSTEM:WINDOWS', '/DYNAMICBASE', '/NXCOMPAT', '/MANIFEST:EMBED']);
@@ -521,7 +526,8 @@ async function build(config) {
         await run('compile-desktop-core-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-core-tests.obj'), path.join(desktopSource, 'core_tests.cpp'), ...desktopObjects.slice(0, 2), '/Fe' + tests, ...desktopLibs]);
         const testWorkspace = await safeDirectory(stage, path.join(stage, 'desktop-test-workspace'));
         const result = await run('test-desktop-model-and-images', tests, [testWorkspace, path.join(project, 'tests', 'fixtures', 'theme-contract.json')], [0], 30000);
-        if (!result.stdout.includes('PASS native RGB HSL channel variables palette panel fallback alpha and invalid syntax') ||
+        if (!result.stdout.includes('PASS local CSS imports nested order repeats comments offline limits containment and cycles') ||
+            !result.stdout.includes('PASS native RGB HSL channel variables palette panel fallback alpha and invalid syntax') ||
             !result.stdout.includes('PASS plugin window discovery identity selection isolation restart and update') || !result.stdout.includes('PASS: Native desktop core:'))
           throw new Error('Desktop model or window selection tests did not report PASS.');
         receipt.checks.push({ name: 'desktop-model-and-images', passed: true });
@@ -549,7 +555,9 @@ async function build(config) {
         await fs.cp(path.join(project, 'plugins', 'spotify-controls-js', 'upstream'),
           path.join(uiWorkspace, 'original player'), { recursive: true });
         const uiResult = await run('test-desktop-window-controls', uiTests, [path.join(stageDist, 'betterphoenix.exe'), uiWorkspace], [0], 35000);
-        if (!uiResult.stdout.includes('PASS')) throw new Error('Desktop UI tests did not report PASS; inspect the retained log.');
+        if (!uiResult.stdout.includes('PASS desktop theme folder preview save restart missing import recovery and clear') ||
+            !uiResult.stdout.includes('Native desktop UI: PASS'))
+          throw new Error('Desktop UI or theme folder tests failed. Inspect the retained log.');
         receipt.checks.push({ name: 'desktop-window-controls', passed: true });
         await safeFile(output, path.join(output, 'desktop-ui-tests.exe'));
         await fs.copyFile(uiTests, path.join(output, 'desktop-ui-tests.exe'));

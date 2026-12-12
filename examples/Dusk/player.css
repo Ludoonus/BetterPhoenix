@@ -1,0 +1,13 @@
+/* Optional styling for the original SpotifyControls component. */
+#vc-spotify-player {
+    background-color: var(--background-secondary);
+    --text-strong: var(--text-normal);
+    --interactive-icon-default: var(--dusk-lilac);
+    --interactive-icon-hover: var(--dusk-peach);
+    --spotify: var(--dusk-peach);
+}
+
+#vc-spotify-player [aria-label="play"],
+#vc-spotify-player [aria-label="pause"] {
+    color: var(--dusk-peach) !important;
+}

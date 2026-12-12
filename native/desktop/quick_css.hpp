@@ -82,7 +82,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
     int depth = 0, parens = 0;
     char quote = 0;
     std::string token;
-    bool active = false;
+    bool active = false, skippedImport = false;
     std::string selectors, properties;
     unsigned selectorCount=0;
     std::set<std::string> forwarded;
@@ -177,7 +177,12 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
             }
             if (depth == 0 && !token.empty()) {
                 if (token.front() != '@') fail("Expected a CSS rule.");
-                gap(start, token.substr(0, token.find_first_of(" \t")));
+                const auto rule=phoenix_theme::LowerAscii(trim(token));
+                const auto name=rule.substr(0,rule.find_first_of(" \t\r\n\'\""));
+                if (name=="@import") {
+                    skippedImport=true;
+                    gap(start,"@import (use a local CSS file without conditions)");
+                } else if (rule!="@charset \"utf-8\"" && rule!="@charset \'utf-8\'") gap(start,name);
             }
             if (c == '}' && --depth < 0) fail("Unexpected closing brace.");
         }
@@ -213,6 +218,8 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
     }
     for (const auto& [key, variable] : vars)
         if (!variable.consumed && !forwarded.contains(key)) gap(variable.line,key);
+    if (!result.mapped && result.panelCss.empty() && skippedImport)
+        throw std::runtime_error("No local styles found. Drop the main CSS file with its imports. Remote and conditional imports are skipped.");
     if (!result.mapped && result.panelCss.empty() && (!vars.empty() || result.skipped))
         throw std::runtime_error("No supported palette or plugin styles found. Use :root { --accent-color: #f4a77f; }");
     return result;

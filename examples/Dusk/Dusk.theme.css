@@ -1,0 +1,14 @@
+/**
+ * @name Dusk
+ * @author BetterPhoenix
+ * @version 1.0.0
+ * @description A cool charcoal palette with lavender accents.
+ */
+@import "colors/palette.css";
+@import url("player.css");
+
+/* Change these last to override the imported defaults. */
+:root {
+    --accent-color: var(--dusk-lilac);
+    --text-normal: #eeeef6;
+}
