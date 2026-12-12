@@ -118,7 +118,7 @@ inline std::string color(const std::string& v) {
     if (!v.ends_with(')') || v.find("var(")==v.npos) return {};
     const auto open=v.find('(');
     const auto fn=phoenix_theme::LowerAscii(v.substr(0,open));
-    if (fn!="rgb" && fn!="rgba" && fn!="hsl" && fn!="hsla") return {};
+    if (fn!="rgb" && fn!="rgba" && fn!="hsl" && fn!="hsla" && fn!="oklab" && fn!="oklch") return {};
     return channels(std::string_view(v).substr(open+1,v.size()-open-2)) ? v : "";
 }
 

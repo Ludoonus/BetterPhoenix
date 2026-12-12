@@ -28,7 +28,7 @@ R"panel((nativeColor => {
             value = String(value).trim();
             const result=/!important$/i.test(value) ? important : normal;
             value=value.replace(/\s*!important$/i,"");
-            if (name==="background" && /^(?:#|var\(|rgba?\(|hsla?\(|transparent$)/i.test(value)) name="background-color";
+            if (name==="background" && /^(?:#|var\(|(?:rgba?|hsla?|oklab|oklch)\(|transparent$)/i.test(value)) name="background-color";
             if (name === "margin" || name === "padding") {
                 const [t, r=t, b=t, l=r] = value.split(/\s+/);
                 sides.forEach((side, i) => result[name + "-" + side] = [t,r,b,l][i]);
@@ -186,9 +186,9 @@ R"panel((nativeColor => {
         }
         if (colors.has(v)) return colors.get(v);
         let result;
-        if (/^rgba?\(|^hsla?\(/i.test(v)) result=nativeColor(v);
+        if (/^(?:rgba?|hsla?|oklab|oklch)\(/i.test(v)) result=nativeColor(v);
         else {
-            const mix=/^color-mix\(in \w+,\s*(#[a-f\d]+|(?:rgba?|hsla?)\([^()]+\)),\s*transparent (\d+)%\)$/i.exec(v);
+            const mix=/^color-mix\(in \w+,\s*(#[a-f\d]+|(?:rgba?|hsla?|oklab|oklch)\([^()]+\)),\s*transparent (\d+)%\)$/i.exec(v);
             if (mix && +mix[2]<=100) {
                 const ink=color(mix[1]);
                 if (ink!=null) result=(ink & 0xffffff)+Math.round((ink>>>24)*(1-Number(mix[2])/100))*16777216;

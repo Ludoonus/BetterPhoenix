@@ -2,6 +2,7 @@
 #pragma once
 #include "../vendor/phoenix-themes/src/theme_css.hpp"
 #include <charconv>
+#include <cmath>
 #include <optional>
 #include <string_view>
 
@@ -49,6 +50,72 @@ inline bool channel(std::string_view& s, Channel& out) {
            out.unit=="turn" || out.unit=="grad" || out.unit=="rad";
 }
 
+inline double hueTurns(Channel hue) {
+    const double turn=hue.unit=="turn" ? 1. : hue.unit=="grad" ? 400. :
+                      hue.unit=="rad" ? 6.283185307179586 : 360.;
+    const double fraction=std::fmod(hue.n,turn)/turn;
+    return fraction<0 ? fraction+1. : fraction;
+}
+
+struct LinearRgb { double r, g, b; };
+struct Oklab { double light, x, y; };
+
+// CSS Color 4, D65. Combine the XYZ matrices so the hot path goes directly
+// between Oklab and linear sRGB. Apply the transfer curve only once, at output.
+inline LinearRgb toLinear(Oklab lab) {
+    const auto cube=[](double v) { return v*v*v; };
+    const double l=cube(lab.light+0.3963377774*lab.x+0.2158037573*lab.y);
+    const double m=cube(lab.light-0.1055613458*lab.x-0.0638541728*lab.y);
+    const double s=cube(lab.light-0.0894841775*lab.x-1.2914855480*lab.y);
+    return {4.0767416621*l-3.3077115913*m+0.2309699292*s,
+           -1.2684380046*l+2.6097574011*m-0.3413193965*s,
+           -0.0041960863*l-0.7034186147*m+1.7076147010*s};
+}
+
+inline Oklab toOklab(LinearRgb rgb) {
+    const double l=std::cbrt(0.4122214708*rgb.r+0.5363325363*rgb.g+0.0514459929*rgb.b);
+    const double m=std::cbrt(0.2119034982*rgb.r+0.6806995451*rgb.g+0.1073969566*rgb.b);
+    const double s=std::cbrt(0.0883024619*rgb.r+0.2817188376*rgb.g+0.6299787005*rgb.b);
+    return {0.2104542553*l+0.7936177850*m-0.0040720468*s,
+            1.9779984951*l-2.4285922050*m+0.4505937099*s,
+            0.0259040371*l+0.7827717662*m-0.8086757660*s};
+}
+
+// https://www.w3.org/TR/css-color-4/#binsearch
+// Reduce chroma at constant lightness and hue only when clipping would
+// produce a perceptible difference. In-gamut colors skip the search.
+inline LinearRgb mapToSrgb(Oklab lab) {
+    if (lab.light<=0) return {};
+    if (lab.light>=1) return {1,1,1};
+    constexpr double threshold=0.02, epsilon=0.0001;
+    const double chroma=std::hypot(lab.x,lab.y);
+    double low=0, high=chroma, current=chroma;
+    LinearRgb clipped{};
+    for (;;) {
+        const double scale=chroma ? current/chroma : 0.;
+        const Oklab candidate{lab.light,lab.x*scale,lab.y*scale};
+        const auto rgb=toLinear(candidate);
+        if (rgb.r>=0 && rgb.r<=1 && rgb.g>=0 && rgb.g<=1 && rgb.b>=0 && rgb.b<=1) {
+            if (current==chroma) return rgb;
+            low=current;
+        } else {
+            clipped={std::clamp(rgb.r,0.,1.),std::clamp(rgb.g,0.,1.),std::clamp(rgb.b,0.,1.)};
+            const auto actual=toOklab(clipped);
+            const double delta=std::hypot(actual.light-lab.light,actual.x-candidate.x,actual.y-candidate.y);
+            if (delta<threshold) {
+                if (current==chroma || threshold-delta<epsilon) return clipped;
+                low=current;
+            } else high=current;
+        }
+        if (high-low<=epsilon) return clipped;
+        current=(high+low)*0.5;
+    }
+}
+
+inline double encodeSrgb(double channel) {
+    return channel<=0.0031308 ? channel*12.92 : 1.055*std::pow(channel,1./2.4)-0.055;
+}
+
 inline std::optional<Color> parse(std::string text) {
     if (text.size()>512) return {};
     text=phoenix_theme::LowerAscii(phoenix_theme::TrimAscii(text));
@@ -70,7 +137,8 @@ inline std::optional<Color> parse(std::string text) {
     }
     std::string_view s(text);
     const bool hsl=s.starts_with("hsl(") || s.starts_with("hsla(");
-    if (!hsl && !s.starts_with("rgb(") && !s.starts_with("rgba(")) return {};
+    const bool lch=s.starts_with("oklch("), lab=s.starts_with("oklab(");
+    if (!lab && !lch && !hsl && !s.starts_with("rgb(") && !s.starts_with("rgba(")) return {};
     if (!s.ends_with(')')) return {};
     s.remove_prefix(s.find('(')+1);
     s.remove_suffix(1);
@@ -97,14 +165,26 @@ inline std::optional<Color> parse(std::string text) {
         if (!s.empty()) return {};
         a=std::clamp(c[3].n/(c[3].unit=="%" ? 100. : 1.),0.,1.);
     }
-    for (int i=hsl ? 1 : 0;i<3;++i)
-        if (!c[i].unit.empty() && c[i].unit!="%") return {};
-    if (hsl) {
-        const auto unit=c[0].unit;
-        if (unit=="%") return {};
-        const double turn=unit=="turn" ? 1. : unit=="grad" ? 400. : unit=="rad" ? 6.283185307179586 : 360.;
-        double hue=std::fmod(c[0].n,turn)/turn;
-        if (hue<0) hue+=1.;
+    const int angle=hsl ? 0 : lch ? 2 : -1;
+    for (int i=0;i<3;++i) {
+        if (i==angle ? c[i].unit=="%" : (!c[i].unit.empty() && c[i].unit!="%")) return {};
+    }
+    if (lab || lch) {
+        if (commas) return {};
+        const auto axis=[](Channel ch) { return ch.n*(ch.unit=="%" ? 0.004 : 1.); };
+        Oklab value{c[0].n/(c[0].unit=="%" ? 100. : 1.),axis(c[1]),axis(c[2])};
+        if (lch) {
+            const double radians=hueTurns(c[2])*6.283185307179586;
+            const double chroma=std::max(0.,value.x);
+            value.x=chroma*std::cos(radians);
+            value.y=chroma*std::sin(radians);
+        }
+        // Bound the chroma search and avoid overflow from extreme CSS numbers.
+        if (std::abs(value.x)>1024 || std::abs(value.y)>1024) return {};
+        const auto rgb=mapToSrgb(value);
+        r=encodeSrgb(rgb.r); g=encodeSrgb(rgb.g); b=encodeSrgb(rgb.b);
+    } else if (hsl) {
+        const double hue=hueTurns(c[0]);
         const double saturation=std::clamp(c[1].n/100.,0.,1.);
         const double light=std::clamp(c[2].n/100.,0.,1.);
         const double chroma=saturation*std::min(light,1.-light);

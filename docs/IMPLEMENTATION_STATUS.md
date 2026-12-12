@@ -6,12 +6,26 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 
 - The Win32 manager detects completed native installations and prefers a running client. Advanced selection remains available. No browser runtime is bundled.
 - The [local theme loader](../native/desktop/theme_source.hpp) resolves nested CSS imports in source order. The desktop test previews a folder, checks the saved native accent, breaks a referenced file and verifies that the last good CSS survives restart and can be cleared. The command-line compiler checks [Dusk](../examples/Dusk/Dusk.theme.css) against all eight palette slots. Remote and conditional imports remain unsupported.
-- Appearance and Quick CSS produce one native palette. The editor and developer tools use the same compiler. Eight color slots, root variables, aliases and nested RGB and HSL channel references are available. The desktop test checks the generated accent color and reopens the original CSS. The original player test compares the entire rendered frame for equivalent hex and computed RGB overrides. The BetterDiscord test checks translucent HSL, a nested fallback, a cycle and restoration after removing the style. [Plugin panels and menus](VENCORD_COMPAT.md#quick-css-on-plugin-panels) accept a separate subset of selectors and declarations. Arbitrary Phoenix selectors, layout changes to Discord and remote imports remain unsupported.
+- Appearance and Quick CSS produce one native palette. The editor and developer tools use the same compiler. Eight color slots, root variables, aliases and nested RGB, HSL, OKLab and OKLCH channel references are available. The desktop test checks the generated accent color and reopens the original CSS. The original player test compares the entire rendered frame for equivalent hex, RGB, OKLab and OKLCH overrides. The BetterDiscord test checks translucent HSL, OKLab, OKLCH, a nested fallback, a cycle and restoration after removing the style. [Plugin panels and menus](VENCORD_COMPAT.md#quick-css-on-plugin-panels) accept a separate subset of selectors and declarations. Arbitrary Phoenix selectors, layout changes to Discord and remote imports remain unsupported.
 - The Background page accepts files and pasted images. It normalizes images on a worker and can undo the last replacement or removal. Fill, Fit, drag, keyboard nudging and 100–400% zoom use the same placement math as the renderer. Old themes default to centered Fill.
 - Oneko ships inside the manager, including its license. User packages take precedence over bundled IDs. Use **Plugins → Add plugin...** for a [single-file script](LOCAL_PLUGINS.md) or a [folder package](LOCAL_PLUGINS.md#try-a-folder). Each enabled script uses a separate worker. Only install trusted packages. Native DLLs share the manager process.
 - [BetterDiscord method patches](VENCORD_COMPAT.md#betterdiscord-method-patches) cover worker-local JavaScript functions. The fixture exercises chained callbacks on an owned prototype and the local dispatcher. Native Discord methods remain unavailable.
 - The [event tests](VENCORD_COMPAT.md#check-event-delivery-from-the-portable-zip) cover declared Vencord handlers and BetterDiscord dispatcher lookup against the same Windows media session. They establish the dispatcher and media source only.
 - Isolated tests exercise overlapping independent probes, stale output rejection, JS timers and lifecycle, package reloads, GPU readback, file transactions, native desktop controls and updater rollback. A green run establishes those behaviors only.
+
+## Unmodified theme entry files
+
+The [pinned source check](../scripts/check-theme-sources.mjs) verifies SHA-256 before running the palette compiler. The Windows manager also opened, saved and reopened each entry in a separate profile. All three retained the original CSS text after line ending normalization. The manager skips remote imports and reports partial coverage before saving.
+
+| Original entry | Palette colors mapped | Accent after restart | Unverified or missing |
+| --- | --- | --- | --- |
+| [ClearVision 7.0.1](https://github.com/ClearVision/ClearVision-v7/blob/81822515a91db4b821e2573f635e80fec3e763a0/ClearVision-v7-BetterDiscord.theme.css) | 1 of 8 | `#2780e6` from `--main-color` | Two remote stylesheets and mode-specific styles |
+| [Frosted Glass 2.0.0](https://github.com/DiscordStyles/FrostedGlass/blob/c87ce3498268bdb3757f20858365c1f4f505cec3/dist/FrostedGlass.theme.css) | 0 of 8 | Existing accent retained | Three remote stylesheets, background and blur |
+| [midnight 2.1.1](https://github.com/refact0r/midnight-discord/blob/fe87a21144207852cdfe382af32bdf05eda1cfb8/themes/midnight.theme.css) | 1 of 8 | `#58bed5` from `--accent-1` via `--blue-1` | Remote stylesheet and layout |
+
+These measurements cover the original files only. Adapted copies and visual comparisons against Discord remain open. Frosted Glass is an expected gap in the palette check. Its original file can still be edited and saved in the manager.
+
+After `npm run build:desktop`, run `node scripts/check-theme-sources.mjs --download` to fetch just the three pinned files. For an offline check, replace `--download` with a directory containing the three unchanged files under their original names.
 
 ## Plugin windows without a theme connection
 

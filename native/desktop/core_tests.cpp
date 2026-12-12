@@ -246,12 +246,42 @@ void testQuickCss(const fs::path& root) {
             resolved.panelCss.find("--seed:var(--hue) var(--sat) var(--light);")!=std::string::npos &&
             resolved.panelCss.find("color:hsl(var(--hue) 100% 50% / 25%);")!=std::string::npos,
             "Panel channel references missing");
-    for (const auto* bad : {"rgb(1 2 3 4)", "rgb(0,1,2,1,5)", "rgb(0 1 2)junk", "hsl(120% 100% 50%)",
+    const auto modern=R"CSS(
+        :root {
+            --tone: 75% 25% -145deg;
+            --main-color: oklch(var(--tone));
+            --chat-bg: OKLAB(60% -25% 25%);
+            --text-normal: oklch(.64 .32 40);
+        }
+        .item { color:oklab(.5 0 0 / 50%); background:oklch(var(--tone) / var(--fade,.5)); }
+    )CSS";
+    const auto perceptual=quick_css::compile(base,modern);
+    require(perceptual.theme.colors==quick_css::compile(base,modern,quick_css::Target::paletteOnly).theme.colors &&
+            perceptual.mapped==3 && perceptual.theme.colors[4]==RGB(88,190,213) &&
+            perceptual.theme.colors[2]==RGB(89,146,51) && perceptual.theme.colors[6]==RGB(246,65,0) &&
+            perceptual.panelCss.find("color:#63636380;")!=std::string::npos &&
+            perceptual.panelCss.find("background:oklch(var(--tone) / var(--fade,.5));")!=std::string::npos,
+            "OKLab, OKLCH gamut mapping and panel alpha");
+    require(quick_css::compile(base,":root{--accent:#123;--main-color:#456}").theme.colors[4]==RGB(17,34,51),
+            "A generic main color displaced the explicit accent");
+    const auto custom=quick_css::compile(base,":root{--main-color:18 52 86}.card{color:rgb(var(--main-color))}");
+    require(!custom.mapped && !custom.skipped && custom.panelSelectors==2 && custom.theme.colors==base.colors,
+            "A plugin channel list was mistaken for a palette color");
+    for (const auto* hue : {"180","-.5turn","200grad","3.141592653589793rad","540deg"})
+        require(quick_css::panel::color(std::string("oklch(.5 .1 ")+hue+")")=="#007565","OKLCH hue units");
+    require(quick_css::panel::color("oklch(.5 -.1 60)")=="#636363" &&
+            quick_css::panel::color("oklch(110% .2 120)")=="#ffffff" &&
+            quick_css::panel::color("oklab(-1 .2 .3)")=="#000000","Lightness and chroma bounds");
+    std::puts("PASS native OKLab OKLCH sRGB gamut hue alpha variables and accent priority");
+    for (const auto* bad : {"oklch(.5, .1, 60)", "oklch(.25 50deg 220)", "oklab(.7 .1 10turn)",
+                            "oklch(1 .1 20%)", "oklab(1e309 0 0)", "oklch(.75 1e100 60)",
+                            "oklab(75% 0 0 / 99.99%)", "oklch(.75 .1)", "oklch(.75 .1 nan)",
+                            "rgb(1 2 3 4)", "rgb(0,1,2,1,5)", "rgb(0 1 2)junk", "hsl(120% 100% 50%)",
                             "rgb(1 2 3 / .9999)", "rgba(0,,0,1)", "rgb(- 1 2 3)", "rgb(1turn 0 0)",
                             "rgb(var(--missing) 0 0)", "rgb(var(--accent) 0 0)"}) {
         rejects([&]{quick_css::compile(base,std::string(":root{--accent:")+bad+"}");},"Invalid channel expression");
     }
-    for (const auto* bad : {"rgb(var(--x, url(bad)))", "hsl(var(--x) 1% 2%);background-image:url(bad)",
+    for (const auto* bad : {"oklch(var(--x, url(bad)))", "rgb(var(--x, url(bad)))", "hsl(var(--x) 1% 2%);background-image:url(bad)",
                             "rgb(var(--x,1);height:10px)", "var(--x,expression(1))"}) {
         require(quick_css::panel::value("color",bad).empty(),"Unsafe channel token");
     }

@@ -368,6 +368,8 @@ int main(int argc, char** argv) {
     }
     const auto greenPixels=tinted;
     for (const auto* style : {
+            R"CSS(:root{--tone:.7848714 .18878064 155.37418;}[aria-label="pause"]{color:oklch(var(--tone))!important;})CSS",
+            R"CSS([aria-label="pause"]{color:oklab(.7848714 -.17161074 .0786631)!important;})CSS",
             R"CSS(:root{--channels:24 219 130;}[aria-label="pause"]{color:rgb(var(--channels))!important;})CSS",
             R"CSS([aria-label="pause"]{color:var(--missing,rgba(var(--ink,24,219,130),1))!important;})CSS"}) {
         host.setPanelCss(style);
@@ -376,7 +378,7 @@ int main(int argc, char** argv) {
             std::puts("FAIL functional channel override differs from the equivalent hex color"); return 1;
         }
     }
-    std::puts("PASS original SVG channel variables and nested RGB fallback exact pixels");
+    std::puts("PASS original SVG OKLab OKLCH channel variables and nested RGB fallback exact pixels");
     host.setPanelCss("");
     runtime->tick();
     if (!runtime->paintCompositorSurface(tinted,width,height) || tinted!=baseline ||

@@ -1115,7 +1115,7 @@ private:
         }
         try {
             const auto sheet=bp::theme_source::read(file);
-            bp::quick_css::compile(theme_,sheet.css);
+            const auto mapped=bp::quick_css::compile(theme_,sheet.css).mapped;
             const auto value=bp::wide(sheet.css);
             std::wstring editor;
             for (wchar_t c : value) {
@@ -1130,7 +1130,10 @@ private:
             layout();
             SetWindowTextW(control(kCss), editor.c_str());
             if (!readCssEditor()) return;
-            if (sheet.skipped) setMessage(L"External or conditional imports skipped. Review before saving.",true);
+            if (sheet.skipped) {
+                const std::wstring summary=mapped ? std::to_wstring(mapped)+L" of 8 palette colors found." : L"No palette changes.";
+                setMessage(summary+L" External or conditional imports skipped.",true);
+            }
             else if (sheet.files>1) setMessage(std::to_wstring(sheet.files)+L" CSS files combined. Review the preview, then save.");
             else setMessage(L"CSS imported. Review the preview, then save.");
         } catch (const std::exception& error) { setMessage(bp::wide(error.what()), true); }

@@ -194,7 +194,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
         {"--bg-secondary","--background-secondary","--bg-base-secondary","--sidebar-bg","--bg-sidebar","--sidebar"},
         {"--bg-primary","--background-primary","--bg-base-primary","--chat-bg","--bg-chat","--background"},
         {"--bg-elevated","--background-floating","--popover-bg","--background-elevated"},
-        {"--accent-color","--brand-experiment","--brand-500","--accent-1","--accent"},
+        {"--accent-color","--brand-experiment","--brand-500","--accent-1","--accent","--main-color"},
         {"--ui-border-color","--background-modifier-accent","--border-subtle","--border-color","--divider"},
         {"--text-normal","--text-primary","--header-primary","--foreground"},
         {"--text-muted","--text-secondary","--header-secondary","--muted"}
@@ -203,14 +203,22 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
         for (const auto* key : aliases[slot]) {
             const auto it = vars.find(key);
             if (it == vars.end()) continue;
-            it->second.consumed = true;
+            // A generic main color can also be a channel list for a plugin.
+            // Only claim it as a palette alias if it resolves to an opaque color.
+            const bool optional=std::string_view(key)=="--main-color";
             start = it->second.line;
             std::string value;
             try { value=resolve(it->second.value,vars); }
-            catch (const std::runtime_error& e) { fail(e.what()); }
+            catch (const std::runtime_error& e) {
+                if (optional) continue;
+                fail(e.what());
+            }
             const auto color=bp::css::parse(value);
-            if (!color || !color->opaque)
-                fail(std::string(key) + " needs an opaque hex, RGB or HSL color.");
+            if (!color || !color->opaque) {
+                if (optional) continue;
+                fail(std::string(key) + " needs an opaque color (hex, RGB, HSL, OKLab or OKLCH).");
+            }
+            it->second.consumed = true;
             result.theme.colors[slot] = RGB(color->r,color->g,color->b);
             ++result.mapped;
             break;

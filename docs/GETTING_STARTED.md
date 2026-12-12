@@ -48,18 +48,18 @@ Open **Quick CSS** to paste a snippet, choose **Import CSS**, or drop a local UT
 }
 ```
 
-Overrides sit above your Appearance palette. **Clear CSS** and save to return to that palette. Import copies the text into the editor and leaves the original file unchanged. The editor reports mapped colors and skipped rules or variables. It reads supported opaque color variables under `:root` and `html`. Local imports are copied on open. External edits do not change the saved copy. A failed save preserves the previous theme.
+Overrides sit above your Appearance palette. **Clear CSS** and save to return to that palette. Import copies the text into the editor and leaves the original file unchanged. The editor reports mapped colors and skipped rules or variables. It reads supported opaque color variables under `:root` and `html`. Local imports are copied on open. For themes that rely on external stylesheets, check the palette count before saving. [See the results for three original themes](IMPLEMENTATION_STATUS.md#unmodified-theme-entry-files). External edits do not change the saved copy. A failed save preserves the previous theme.
 
 To try a complete local example, download [Lagoon.theme.css](../examples/Lagoon.theme.css) and drop it into **Quick CSS**. The chat turns dark blue and the accent turns mint. The optional SpotifyControls rules use the same mint color at 90% opacity and give the Play and Pause icons a gold fill.
 
-You can define color channels once and reuse them in `rgb()` and `hsl()`. Use opaque colors for the Phoenix palette. Plugin panels can also use transparency.
+You can define color channels once and reuse them in `rgb()`, `hsl()`, `oklab()` and `oklch()`. Use opaque colors for the Phoenix palette. Plugin panels can also use transparency. If your theme has no explicit accent, the editor can use an opaque `--main-color`.
 
 ```css
 :root {
   --mint: 165 70% 70%;
   --accent-color: hsl(var(--mint));
 }
-.example { background-color: hsl(var(--mint) / 25%); }
+.example { background-color: hsl(var(--mint) / 25%); color: oklch(75% 0.1 215); }
 ```
 
 ### Import a theme folder
