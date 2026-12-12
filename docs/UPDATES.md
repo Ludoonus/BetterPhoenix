@@ -1,6 +1,6 @@
 # Desktop updates
 
-BetterPhoenix v0.1.5 and newer use the single **BetterPhoenix-windows-x64.zip** on the [official release page](https://github.com/Ludoonus/BetterPhoenix/releases/latest). GitHub also generates source-code archives. The precompiled Windows download is the one with **windows-x64** in its name.
+BetterPhoenix v0.1.6 and newer use the single **BetterPhoenix-windows-x64.zip** on the [official release page](https://github.com/Ludoonus/BetterPhoenix/releases/latest). GitHub also generates source-code archives. The precompiled Windows download is the one with **windows-x64** in its name.
 
 ## Upgrade from v0.1.4 or earlier
 

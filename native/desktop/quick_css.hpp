@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "core.hpp"
+#include "css_media.hpp"
 #include "panel_css.hpp"
 #include "css_rules.hpp"
 #include "../../vendor/phoenix-themes/src/theme_css.hpp"
@@ -207,23 +208,17 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
             if (head.end==';') {
                 if (name=="@import") {
                     skippedImport=true;
-                    gap(start,"@import (use a local CSS file without conditions)");
+                    gap(start,"@import (check the source and media condition)");
                 } else if (lower!="@charset \"utf-8\"" && lower!="@charset \'utf-8\'") gap(start,name);
                 continue;
             }
             if (name=="@media") {
-                const auto test=syntax::strip(std::string_view(lower).substr(6));
-                if (test.starts_with('(') && test.ends_with(')')) {
-                    const auto pair=test.substr(1,test.size()-2);
-                    const auto colon=pair.find(':');
-                    if (colon!=pair.npos && syntax::strip(pair.substr(0,colon))=="prefers-color-scheme") {
-                        const auto scheme=syntax::strip(pair.substr(colon+1));
-                        if (scheme=="dark" || scheme=="light") {
-                            if (light==(scheme=="light")) self(self,depth+1,group);
-                            else reader.skipBlock();
-                            continue;
-                        }
-                    }
+                const auto scheme=css_media::parse(std::string_view(lower).substr(6));
+                if (scheme!=css_media::Scheme::unsupported) {
+                    if (scheme==css_media::Scheme::both || light==(scheme==css_media::Scheme::light))
+                        self(self,depth+1,group);
+                    else reader.skipBlock();
+                    continue;
                 }
             }
             if (!group && name=="@container") {

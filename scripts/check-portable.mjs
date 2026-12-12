@@ -129,16 +129,23 @@ try {
       throw Error('Unexpected plugin after the repository ZIP import.');
     // The repository contributes shared modules. Compare every emitted
     // plugin module byte for byte after removing only those extra records
-    // and normalizing the four resolved dependency IDs in their maps.
+    // and normalizing resolved dependency IDs in their maps.
     const repositoryPlayer = await readFile(player, 'utf8');
     const graph = repositoryPlayer.split(',\n["');
-    const components = graph.filter(record => record.startsWith('@components/'));
-    const keys = components.map(record => record.split('"', 1)[0]).sort();
-    const expected = ['Flex.tsx', 'Icons.tsx', 'Paragraph.tsx', 'Span.tsx', 'Text.css', 'Text.tsx', 'iconStyles.css'];
-    if (keys.join() !== expected.map(name => '@components/' + name).join())
-      throw Error('Unexpected player component graph ' + keys.join());
-    const local = graph.filter(record => !record.startsWith('@components/')).map(record =>
-      record.replace(/"(@components\/(?:Flex|Icons|Paragraph|Span))":"\1\.tsx"/g, '"$1":"$1"')).join(',\n["');
+    const keys = graph.filter(record => record.startsWith('@')).map(record => record.split('"', 1)[0]).sort();
+    const expected = [
+      '@components/Flex.tsx', '@components/Icons.tsx', '@components/Paragraph.tsx', '@components/Span.tsx',
+      '@components/Text.css', '@components/Text.tsx', '@components/iconStyles.css', '@shared/debounce.ts',
+      '@utils/constants.ts', '@utils/css.ts', '@utils/guards.ts', '@utils/lazy.ts', '@utils/lazyReact.tsx',
+      '@utils/misc.ts', '@utils/react.tsx', '@utils/text.ts', '@utils/types.ts',
+    ];
+    if (keys.join() !== expected.join()) throw Error('Unexpected player source graph ' + keys.join());
+    const local = graph.filter(record => !record.startsWith('@')).map(record => {
+      const end = record.indexOf(',function(module,exports,require)');
+      if (end < 0) throw Error('Missing module function');
+      return record.slice(0, end).replace(/"(@(?:components|utils|shared)\/[\w/]+)":"\1\.tsx?"/g, '"$1":"$1"') +
+        record.slice(end);
+    }).join(',\n["');
     if (local !== imported) throw Error('ZIP import changed the original player modules.');
     imported = repositoryPlayer;
     console.log(result.stdout.trim());

@@ -78,8 +78,8 @@ inline std::string stylesheet(std::string source) {
 
 inline Hosts origins(const std::string& source) {
     Hosts hosts;
-    theme_source::detail::imports(source,[&](size_t,size_t,const std::string& name,bool plain) {
-        if (plain) if (const auto target=link(name)) hosts.insert(target->host);
+    theme_source::detail::imports(source,[&](size_t,size_t,const std::string& name,css_media::Scheme scheme) {
+        if (scheme!=css_media::Scheme::unsupported) if (const auto target=link(name)) hosts.insert(target->host);
         if (hosts.size()>8) throw std::runtime_error("Load styles from up to eight sites at once.");
     });
     return hosts;
@@ -104,9 +104,9 @@ inline Snapshot expand(const std::string& source,const Hosts& approved,const Fet
     };
     const auto visit=[&](auto&& self,const std::string& text,const Link* parent)->void {
         size_t copied=0;
-        theme_source::detail::imports(text,[&](size_t start,size_t end,const std::string& name,bool plain) {
+        theme_source::detail::imports(text,[&](size_t start,size_t end,const std::string& name,css_media::Scheme scheme) {
             const auto target=link(name,parent);
-            if (!plain || !target || !approved.contains(target->host)) {
+            if (scheme==css_media::Scheme::unsupported || !target || !approved.contains(target->host)) {
                 ++result.skipped;
                 // A downloaded relative import must never turn into a local
                 // file request if the snapshot is later opened from disk.
@@ -135,7 +135,9 @@ inline Snapshot expand(const std::string& source,const Hosts& approved,const Fet
             }
             append(std::string_view(text).substr(copied,start-copied));
             append("/* Begin "); append(url); append(" */\n");
+            append(css_media::open(scheme));
             self(self,it->second,&*target);
+            append(css_media::close(scheme));
             append("\n/* End "); append(url); append(" */\n");
             active.erase(url);
             copied=end;

@@ -6,6 +6,12 @@ import { parse } from "es-module-lexer/js";
 
 const allowed = new Set(BP_IMPORTS);
 const maxModules = 96;
+// Source roots are separate namespaces, even for relative imports. The
+// platform APIs and the error boundary stay under host control.
+const enums = "@vencord/discord-types/enums";
+const roots = ["@components/", "@utils/", "@shared/", enums + "/"];
+const rootFor = id => roots.find(root => id.startsWith(root));
+const hostOnly = new Set(["@components/ErrorBoundary", "@utils/discord", "@utils/Logger"]);
 function local(from, request) {
     const parts = from.split("/");
     parts.pop();
@@ -21,6 +27,7 @@ function local(from, request) {
     }
     const path = parts.join("/");
     if (!path) return ["index.tsx", "index.ts", "index.js", "index.jsx"];
+    if (path.endsWith(".js")) return [path, path.slice(0, -3) + ".ts", path.slice(0, -3) + ".tsx"];
     if (/\.(css|tsx?|jsx?)$/.test(path)) return [path];
     return [".tsx", ".ts", ".jsx", ".js", "/index.tsx", "/index.ts", "/index.jsx", "/index.js"]
         .map(ext => path + ext);
@@ -80,22 +87,19 @@ globalThis.compilePlugin = function(entry) {
     const modules = new Map();
     let metadata, media = false, control = false;
     function resolve(from, specifier) {
-        // The error boundary is part of the native host's fault handling.
-        // Prefer source for presentation components when a repository is present.
-        const root = "@components/";
-        const alias = specifier.startsWith(root) && specifier !== "@components/ErrorBoundary";
-        if (!alias && allowed.has(specifier)) return specifier;
+        if (hostOnly.has(specifier)) return specifier;
         const managed = specifier.endsWith(".css?managed");
         const request = managed ? specifier.slice(0, -8) : specifier;
+        const target = request === enums ? enums + "/index" : request;
+        const alias = rootFor(target);
+        if (!alias && allowed.has(specifier)) return specifier;
         if (!alias && !/^\.{1,2}(\/|$)/.test(request))
             throw Error(from + " needs an unsupported import: " + request);
-        const shared = alias || from.startsWith(root);
-        // Resolve relative imports within their own tree, including CSS and
-        // cycles. Both trees share one module cache and one set of limits.
-        const parent = alias ? "root" : shared ? from.slice(root.length) : from;
-        const path = alias ? request.slice(root.length) : request;
+        const root = alias || rootFor(from) || "";
+        const parent = alias ? "root" : from.slice(root.length);
+        const path = alias ? target.slice(root.length) : request;
         for (const relative of local(parent, path)) {
-            const file = shared ? root + relative : relative;
+            const file = root + relative;
             let source = sources.get(file);
             if (source == null) {
                 source = readSource(file);
@@ -148,7 +152,7 @@ globalThis.compilePlugin = function(entry) {
             return key;
         }
         if (alias && allowed.has(specifier)) return specifier;
-        if (shared) throw Error("Missing " + request + " imported from " + from + ". Choose the full Vencord repository ZIP with src/components.");
+        if (root) throw Error("Missing " + request + " imported from " + from + ". Choose the full Vencord repository ZIP with " + root + " sources.");
         throw Error("Missing " + request + " imported from " + from + ".");
     }
     const main = resolve("root", "./" + entry);

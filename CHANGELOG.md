@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.1.5 — 2026-12-12
+## 0.1.6 — 2026-12-12
 
 - Download one portable Windows ZIP. The in-app updater checks GitHub’s ZIP digest and verifies each file before offering a restart. [Upgrade manually once from v0.1.4 and earlier](docs/UPDATES.md#upgrade-from-v014-or-earlier).
+- Use original utilities, shared modules and Discord enum sources directly from Vencord ZIPs. Follow screen and color-scheme conditions in local themes and approved linked CSS.
 - Install original Vencord source from a repository ZIP, including shared components and styles. Import trusted BetterDiscord scripts and local packages. Search, configure, reload, disable or remove plugins.
 - Find an open Phoenix window automatically, enable bundled Oneko and choose a Windows media source for SpotifyControls. [Tested capabilities and limits](docs/COMPATIBILITY.md).
 - Paste, drop, crop and undo wallpaper changes. Import theme folders, edit Quick CSS and preview supported styles on plugin panels.

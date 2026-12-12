@@ -22,7 +22,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\BetterPhoenix-windows-x64.zip
 
 ### Already using BetterPhoenix?
 
-**v0.1.4 and older** require a [one-time manual upgrade](UPDATES.md#upgrade-from-v014-or-earlier). Back up your entire app folder first. Starting with v0.1.5, the app can install future updates from the same ZIP you use for a fresh download.
+**v0.1.4 and older** require a [one-time manual upgrade](UPDATES.md#upgrade-from-v014-or-earlier). Back up your entire app folder first. Starting with v0.1.6, the app can install future updates from the same ZIP you use for a fresh download.
 
 ## Requirements
 
@@ -86,6 +86,8 @@ BetterPhoenix reads supported palette variables from `html`, `:root`, `body` and
 2. Open **Quick CSS** and drop the folder there. BetterPhoenix picks the single `.theme.css` file at the top level, or a single plain `.css` file. If there are several candidates, drop the main file instead.
 3. Review the combined stylesheet and the preview. **Save and apply** stores an editable copy in your profile. You can then move the original folder. To pick up later changes, import it again.
 
+**Version 0.1.6** also accepts `screen`, `all` and light or dark `prefers-color-scheme` conditions on imports and media rules. For example, `@import "night.css" screen and (prefers-color-scheme: dark);` applies in Dark, Darker and Midnight modes. The editor keeps both variants so changing **Mode** works offline. The same conditions apply to approved CSS links. Both variants may be downloaded during import. Unsupported conditions such as width queries stay inactive.
+
 Try the [Dusk folder](../examples/Dusk/Dusk.theme.css) from the source download. Its main file imports [palette.css](../examples/Dusk/colors/palette.css), which imports [tones.css](../examples/Dusk/colors/tones.css). [Player styles](../examples/Dusk/player.css) are optional. The last declarations in the main file set the final lavender accent and light text.
 
 Use relative paths such as `@import "colors/palette.css";` or `@import url("player.css");` before the first style rule. Imports resolve from the file containing them. Each imported section is marked in the editor. The loader accepts up to 64 file reads, 12 levels including the entry, and 512 KiB total including editor formatting. Repeated imports count each time. Missing files, circular imports, links and paths outside the entry folder stop the import before the editor changes.
@@ -104,9 +106,9 @@ You can also open a theme from PowerShell in the extracted app directory. Supply
 2. Choose **Load linked CSS**. Review the sites and choose **Yes** for this download only. **No** keeps the editor as it is. **Cancel download** stops the current load.
 3. Review the palette count and the CSS. **Save and apply** keeps the combined copy in your profile. Restarting and editing work offline. To refresh it, reopen the original file or paste its link again.
 
-The manager contacts only the listed sites. Each one can see your request. It downloads CSS over HTTPS on the default port and expects `text/css`. Use a direct file link without a query string or fragment. Redirects, cookies, automatic authentication, conditional imports, images, fonts and new sites introduced by downloaded CSS are skipped or rejected. A failed request leaves the editor unchanged. The command-line palette tool stays offline.
+The manager contacts only the listed sites. Each one can see your request. It downloads CSS over HTTPS on the default port and expects `text/css`. Use a direct file link without a query string or fragment. Redirects, cookies, automatic authentication, unsupported import conditions, images, fonts and new sites introduced by downloaded CSS are skipped or rejected. A failed request leaves the editor unchanged. The command-line palette tool stays offline.
 
-Each linked block shows its source URL in a comment. Relative CSS paths resolve from that URL. Only leading unconditional imports are eligible. The import allows eight sites, 64 imports, 12 levels and 512 KiB total. Repeated imports reuse the downloaded bytes and keep their position in the cascade.
+Each linked block shows its source URL in a comment. Relative CSS paths resolve from that URL. Place imports before the first style rule. The import allows eight sites, 64 imports, 12 levels and 512 KiB total. Repeated imports reuse the downloaded bytes and keep their position in the cascade.
 
 If a large theme exceeds 128 plugin selectors or 32 KiB of compiled plugin rules, the editor warns you and sends only the root rules when they fit. Without a usable root section, the import fails. The palette and plugin summary show what BetterPhoenix understood. Discord layout and visual effects can still differ.
 
@@ -185,7 +187,7 @@ To return to ordinary Discord, quit the themed instance and choose **Open Discor
 
 ## Updates and your data
 
-On v0.1.5 and newer, the **Updates** page checks official releases automatically and stages newer stable versions after hash verification. **Check now** runs a manual check. Save edits, then choose **Restart to update** when offered. See [Updates](UPDATES.md) for the exact behavior and file-lock recovery.
+On v0.1.6 and newer, the **Updates** page checks official releases automatically and stages newer stable versions after hash verification. **Check now** runs a manual check. Save edits, then choose **Restart to update** when offered. See [Updates](UPDATES.md) for the exact behavior and file-lock recovery.
 
 Portable releases use the adjacent data directory as their workspace. Source launches through npm use the checkout as their workspace. Paths below are relative to that workspace:
 

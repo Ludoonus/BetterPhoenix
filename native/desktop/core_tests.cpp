@@ -169,6 +169,22 @@ void testThemeSource(const fs::path& root) {
     const auto partial=quick_css::compile(preset(0),offline.css);
     require(partial.firstGap.find("@import")!=partial.firstGap.npos && partial.mapped==1,
             "Skipped imports should be reported without dropping supported rules");
+    const std::string variants=R"CSS(
+        @import url("extra.css") only screen and (prefers-color-scheme: dark);
+        @import "colors/theme base.css" SCREEN and (prefers-color-scheme : LIGHT);
+        @import "missing.css" screen and (width > 800px);
+        @media all { :root { --accent:#abc; } }
+        @media screen and (prefers-color-scheme: light) { :root { --accent:#def; } }
+    )CSS";
+    write(entry,variants);
+    const auto modes=theme_source::read(entry);
+    auto light=preset(0); light.cssMode=L"light";
+    const auto darkTheme=quick_css::compile(preset(0),modes.css).theme;
+    const auto lightTheme=quick_css::compile(light,modes.css).theme;
+    require(modes.files==4 && modes.skipped==1 && read(entry)==variants &&
+            darkTheme.colors[1]==preset(0).colors[1] && lightTheme.colors[1]==RGB(171,205,239) &&
+            darkTheme.colors[4]==RGB(170,187,204) && lightTheme.colors[4]==RGB(221,238,255),
+            "Conditional imports must switch with the theme mode and preserve the source");
     write(root/L"outside.css",":root{--accent:#bad;}");
     write(folder/L"loop.css","@import 'Example.THEME.CSS';");
     write(folder/L"invalid.css",std::string("/*\xff*/"));
@@ -210,7 +226,7 @@ void testLinkedCss() {
         /* @import "https://other.example.org/no.css"; */
         @import "https://other.example.org/late.css";
     )CSS";
-    require(links::origins(source)==hosts,"Only unconditional leading imports qualify");
+    require(links::origins(source)==hosts,"Only supported leading imports qualify");
     for (auto invalid : {"http://example.org/a.css","https://name@example.org/a.css","https://example.org:8080/a.css",
         "https://example.org/../a.css","https://example.org/n.txt","https://example.org/a.css?q=1",
         "https://file.local/a.css","https://127.0.0.1/theme.css","https://example.org/dir\\x.css",
@@ -238,6 +254,18 @@ void testLinkedCss() {
             snapshot.loaded==6 && snapshot.skipped==5 && snapshot.css.find("local.css")==snapshot.css.npos &&
             compiled.theme.colors[1]==RGB(17,34,51) && compiled.theme.colors[4]==RGB(88,190,213),
             "Nested imports, approved host cache, offline compilation or source order");
+    const std::string conditional=R"CSS(
+        @import "https://themes.example.org/styles/main.css" screen and (prefers-color-scheme: light);
+        @import "https://other.example.org/skip.css" screen and (prefers-contrast: more);
+        :root { --accent:#456; }
+    )CSS";
+    require(links::origins(conditional)==hosts,"Only supported conditions can request a download");
+    calls.clear();
+    const auto themed=links::expand(conditional,hosts,fetch);
+    auto light=preset(0); light.cssMode=L"light";
+    require(calls.size()==3 && quick_css::compile(preset(0),themed.css).theme.colors[1]==preset(0).colors[1] &&
+            quick_css::compile(light,themed.css).theme.colors[1]==RGB(17,34,51),
+            "Linked theme snapshot did not preserve the media group");
     const auto bad=[&](const std::string& css) {
         rejects([&]{links::expand(direct,hosts,[&](const links::Link&,size_t){return css;});},"Invalid remote import");
     };

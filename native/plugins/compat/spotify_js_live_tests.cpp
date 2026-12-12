@@ -320,6 +320,14 @@ int main(int argc, char** argv) {
         host.stopAll(); DestroyWindow(client); CoUninitialize(); return 1;
     }
     std::puts("PASS original keyboard SVG names MSAA bounds timeline menu Tab Enter repeat Escape");
+    // While playing, the original component advances its own progress text
+    // every second. Compare whole images in a real paused state, including
+    // across a timer boundary. Resume before testing playback and hover.
+    if (runtime->debugRun("fixture.host.dispatch({...fixture.state,isPlaying:false});true")!="true") return 1;
+    runtime->tick();
+    if (runtime->debugRun("fixture.icons()")!="shuffle,previous,play,next,repeat") {
+        std::puts("FAIL static frame did not enter paused state"); return 1;
+    }
     // The unmodified component reads a Discord variable from its inherited
     // environment. A mode and a named container must reach the same native
     // pixels as an equivalent root declaration, without editing the plugin.
@@ -378,7 +386,7 @@ int main(int argc, char** argv) {
         }
     }
     if (accents < 25) {
-        std::puts("FAIL CSS edit did not recolor the original pause paths");
+        std::puts("FAIL CSS edit did not recolor the original play paths");
         host.stopAll(); DestroyWindow(client); CoUninitialize();
         return 1;
     }
@@ -387,7 +395,7 @@ int main(int argc, char** argv) {
     const auto baseline=tinted;
     const HWND originalPanel=runtime->keyboardPanel();
     host.setPanelCss(R"CSS(:root{--TestInk:#18db82;}
-        [aria-label="pause"]{color:var(--missing,var(--TestInk,#ff0000))!important;}
+        [aria-label="play"]{color:var(--missing,var(--TestInk,#ff0000))!important;}
         #vc-spotify-player .vc-spotify-button-icon{color:#ff00ee;})CSS");
     runtime->tick();
     const auto verifyOverride=[&] {
@@ -408,10 +416,10 @@ int main(int argc, char** argv) {
     }
     const auto greenPixels=tinted;
     for (const auto* style : {
-            R"CSS(:root{--tone:.7848714 .18878064 155.37418;}[aria-label="pause"]{color:oklch(var(--tone))!important;})CSS",
-            R"CSS([aria-label="pause"]{color:oklab(.7848714 -.17161074 .0786631)!important;})CSS",
-            R"CSS(:root{--channels:24 219 130;}[aria-label="pause"]{color:rgb(var(--channels))!important;})CSS",
-            R"CSS([aria-label="pause"]{color:var(--missing,rgba(var(--ink,24,219,130),1))!important;})CSS"}) {
+            R"CSS(:root{--tone:.7848714 .18878064 155.37418;}[aria-label="play"]{color:oklch(var(--tone))!important;})CSS",
+            R"CSS([aria-label="play"]{color:oklab(.7848714 -.17161074 .0786631)!important;})CSS",
+            R"CSS(:root{--channels:24 219 130;}[aria-label="play"]{color:rgb(var(--channels))!important;})CSS",
+            R"CSS([aria-label="play"]{color:var(--missing,rgba(var(--ink,24,219,130),1))!important;})CSS"}) {
         host.setPanelCss(style);
         runtime->tick();
         if (!verifyOverride() || tinted!=greenPixels) {
@@ -421,11 +429,15 @@ int main(int argc, char** argv) {
     std::puts("PASS original SVG OKLab OKLCH channel variables and nested RGB fallback exact pixels");
     host.setPanelCss("");
     runtime->tick();
-    if (!runtime->paintCompositorSurface(tinted,width,height) || tinted!=baseline ||
+    if (!bp::test::pumpPanel(*runtime,1100) ||
+        !runtime->paintCompositorSurface(tinted,width,height) || tinted!=baseline ||
         runtime->debugRun("fixture.style.textContent")!=".vc-spotify-button-icon { color: #ff00ee }") {
         std::puts("FAIL Quick CSS removal or plugin stylesheet mutation"); return 1;
     }
     std::puts("PASS original SVG Quick CSS scoped pixels important nested fallback clear");
+    if (runtime->debugRun("fixture.host.dispatch(fixture.state);true")!="true") return 1;
+    runtime->tick();
+    if (runtime->debugRun("fixture.icons()")!="shuffle,previous,pause,next,repeat") return 1;
     const auto hoverFrame = [&] {
         runtime->tick();
         HWND layer = bp::test::panelFor(client);

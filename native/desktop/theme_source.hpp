@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "core.hpp"
+#include "css_media.hpp"
 #include <algorithm>
 #include <fstream>
 #include <string_view>
@@ -96,9 +97,10 @@ public:
         if (!eat(quote)) throw std::runtime_error("Unclosed string in theme import.");
         return std::string(text.substr(begin,pos-begin-1));
     }
-    bool unconditional() {
+    css_media::Scheme condition() {
         trivia();
-        if (eat(';')) return true;
+        if (eat(';')) return css_media::Scheme::both;
+        const auto begin=pos;
         unsigned level=0;
         while (peek()) {
             trivia();
@@ -106,7 +108,7 @@ public:
             if (peek()=='\'' || peek()=='"') { quoted(); continue; }
             if (eat('(')) { ++level; continue; }
             if (eat(')')) { if (!level) break; --level; continue; }
-            if (!level && eat(';')) return false;
+            if (!level && eat(';')) return css_media::parse(text.substr(begin,pos-begin-1));
             ++pos;
         }
         throw std::runtime_error("End @import with a semicolon.");
@@ -145,8 +147,8 @@ inline void imports(std::string_view source,Visit visit) {
         if (!p.keyword("@import")) break;
         const auto name=p.path();
         p.trivia();
-        const bool plain=p.unconditional();
-        visit(start,p.pos,name,plain);
+        const auto scheme=p.condition();
+        visit(start,p.pos,name,scheme);
         p.trivia();
     }
 }
@@ -206,18 +208,20 @@ struct Reader {
         if (source.starts_with("\xef\xbb\xbf")) source.erase(0,3);
         (void)wide(source);
         size_t copied=0;
-        imports(source,[&](size_t start,size_t end,const std::string& name,bool plain) {
+        imports(source,[&](size_t start,size_t end,const std::string& name,css_media::Scheme scheme) {
             // Leave unsupported conditions and remote URLs intact. The
             // compiler reports them as skipped and never accesses a network.
             const bool remote=name.starts_with("//") || word(name,"https:") || word(name,"http:") || word(name,"data:");
-            if (!plain || remote) {
+            if (scheme==css_media::Scheme::unsupported || remote) {
                 ++sheet.skipped;
             } else {
                 const auto child=resolve(file,name);
                 const auto relative=utf8(child.lexically_relative(root).generic_wstring());
                 append(std::string_view(source).substr(copied,start-copied));
                 append("/* Begin "+relative+" */\n");
+                append(css_media::open(scheme));
                 load(child);
+                append(css_media::close(scheme));
                 append("\n/* End "+relative+" */\n");
                 copied=end;
             }

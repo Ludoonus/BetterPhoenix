@@ -4,6 +4,8 @@
 import { load as loadReact } from "./betterdiscord";
 import { findByProps, findByPropsLazy } from "./webpack";
 
+// Original platform checks need only these two desktop values.
+globalThis.navigator ??= Object.freeze({ platform: "Win32", userAgent: "BetterPhoenix/Windows" });
 const styles = new Map();
 const unavailable = feature => () => { throw new Error(feature + " is unavailable in this build"); };
 function mediaRequest(_account, _unused, { url, query = {} }) {
