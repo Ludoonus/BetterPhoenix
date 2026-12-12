@@ -15,6 +15,7 @@ struct Result {
     std::string firstGap;
     std::string panelCss;
     unsigned panelSelectors = 0;
+    bool panelLimited = false;
 };
 struct Declaration {
     std::string value;
@@ -63,9 +64,9 @@ inline std::string resolve(const std::string& value, const Variables& vars) {
     return expand(expand,value,0);
 }
 
-enum class Target { desktop, paletteOnly };
+enum class Target { desktop, paletteOnly, linkedPreview };
 inline Result compile(const Theme& base, std::string source, Target target=Target::desktop) {
-    Result result{base, 0, 0, {}, {}, 0};
+    Result result{base, 0, 0, {}, {}, 0, false};
     if (source.size() > 512 * 1024 || source.find('\0') != std::string::npos)
         throw std::runtime_error("Use a UTF-8 CSS file up to 512 KiB.");
     if (source.rfind("\xef\xbb\xbf", 0) == 0) source.erase(0, 3);
@@ -109,12 +110,25 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
             ++selectorCount;
         }
     };
+    // Oversized Discord stylesheets often contain hundreds of selectors that
+    // have no corresponding plugin node. Keep the entire root cascade or fail.
+    // Never send a truncated prefix of the selector list to a worker.
+    unsigned roots=0;
+    std::string rootCss;
     auto endRule = [&] {
         if (properties.empty()) return;
+        const auto rule=selectors+"{"+properties+"}\n";
+        if (active) {
+            if (++roots>128 || rootCss.size()+rule.size()>maxPanelCssBytes)
+                fail("Use up to 128 root rules and 32 KiB of compiled root styles.");
+            rootCss+=rule;
+        }
+        if (result.panelLimited || result.panelSelectors+selectorCount>128 || result.panelCss.size()+rule.size()>maxPanelCssBytes) {
+            result.panelLimited=true;
+            return;
+        }
         result.panelSelectors+=selectorCount;
-        if (result.panelSelectors>128 || result.panelCss.size()+selectors.size()+properties.size()+3>maxPanelCssBytes)
-            fail("Use up to 128 plugin selectors and 32 KiB of compiled plugin styles.");
-        result.panelCss+=selectors+"{"+properties+"}\n";
+        result.panelCss+=rule;
     };
     auto declaration = [&] {
         auto text = trim(token);
@@ -130,7 +144,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
         if (important) value = trim(value.substr(0, value.size() - importantLength));
         if (value.empty()) fail("Missing value before !important.");
         if (!key.starts_with("--")) key=phoenix_theme::LowerAscii(key);
-        const auto normalized=target==Target::desktop ? panel::value(key,value) : std::string{};
+        const auto normalized=target!=Target::paletteOnly ? panel::value(key,value) : std::string{};
         if (!normalized.empty()) {
             properties+=key+":"+normalized+(important ? "!important;" : ";");
             if (active) forwarded.insert(key);
@@ -189,6 +203,12 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
         token.clear();
     }
     if (quote || depth || parens || !trim(token).empty()) fail("Incomplete CSS rule.");
+    if (result.panelLimited) {
+        if (!roots) fail("Use up to 128 plugin selectors and 32 KiB of compiled plugin styles.");
+        result.panelCss=std::move(rootCss);
+        result.panelSelectors=roots;
+        gap(1,"plugin selector limit");
+    }
     const std::initializer_list<const char*> aliases[] = {
         {"--bg-tertiary","--background-tertiary","--bg-base-tertiary","--guildlist-bg","--bg-rail"},
         {"--bg-secondary","--background-secondary","--bg-base-secondary","--sidebar-bg","--bg-sidebar","--sidebar"},
@@ -203,7 +223,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
         for (const auto* key : aliases[slot]) {
             const auto it = vars.find(key);
             if (it == vars.end()) continue;
-            // A generic main color can also be a channel list for a plugin.
+            // A generic variable can be a channel list or a translucent overlay.
             // Only claim it as a palette alias if it resolves to an opaque color.
             const bool optional=std::string_view(key)=="--main-color";
             start = it->second.line;
@@ -215,7 +235,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
             }
             const auto color=bp::css::parse(value);
             if (!color || !color->opaque) {
-                if (optional) continue;
+                if (optional || (color && std::string_view(key)=="--foreground")) continue;
                 fail(std::string(key) + " needs an opaque color (hex, RGB, HSL, OKLab or OKLCH).");
             }
             it->second.consumed = true;
@@ -226,6 +246,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
     }
     for (const auto& [key, variable] : vars)
         if (!variable.consumed && !forwarded.contains(key)) gap(variable.line,key);
+    if (!result.mapped && result.panelCss.empty() && skippedImport && target==Target::linkedPreview) return result;
     if (!result.mapped && result.panelCss.empty() && skippedImport)
         throw std::runtime_error("No local styles found. Drop the main CSS file with its imports. Remote and conditional imports are skipped.");
     if (!result.mapped && result.panelCss.empty() && (!vars.empty() || result.skipped))

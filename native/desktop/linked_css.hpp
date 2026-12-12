@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include "theme_source.hpp"
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+
+namespace bp::linked_css {
+using theme_source::maxBytes;
+using theme_source::detail::word;
+struct Link {
+    std::string host, path;
+    std::string url() const { return "https://"+host+path; }
+};
+
+// Keep the authority displayed for consent identical to the DNS name handed
+// to WinHTTP. Only unambiguous HTTPS CSS paths on the default port qualify.
+inline std::optional<Link> link(std::string_view name,const Link* parent=nullptr) {
+    if (name.empty() || name.size()>2048) return {};
+    std::string host, path;
+    if (word(name,"https://")) {
+        name.remove_prefix(8);
+        const auto slash=name.find('/');
+        if (slash==name.npos || slash>253) return {};
+        host=name.substr(0,slash);
+        name.remove_prefix(slash);
+        for (char& c:host) if (c>='A' && c<='Z') c+=32;
+        if (host.find('.')==host.npos || host.ends_with('.') || host.ends_with(".localhost") ||
+            host.ends_with(".local") || host.ends_with(".internal")) return {};
+        std::string_view labels=host;
+        for (;;) {
+            const auto dot=labels.find('.');
+            const auto part=labels.substr(0,dot);
+            if (part.empty() || part.size()>63 || part.front()=='-' || part.back()=='-' ||
+                part.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")!=part.npos) return {};
+            if (dot==labels.npos) {
+                if (part.size()<2 || part.front()<'a' || part.front()>'z') return {};
+                break;
+            }
+            labels.remove_prefix(dot+1);
+        }
+    } else {
+        if (!parent || name.starts_with("//")) return {};
+        host=parent->host;
+        if (!name.starts_with('/')) path=parent->path.substr(0,parent->path.rfind('/')+1);
+    }
+    if (name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/_.-~")!=name.npos)
+        return {};
+    path+=name;
+    if (path.size()>2048 || path.size()<5 || !word(std::string_view(path).substr(path.size()-4),".css")) return {};
+    std::string normalized;
+    for (size_t pos=1;pos<path.size();) {
+        const auto stop=path.find('/',pos);
+        const auto part=path.substr(pos,stop-pos);
+        if (part.empty()) return {};
+        if (part=="..") {
+            if (normalized.empty()) return {};
+            normalized.resize(normalized.rfind('/'));
+        } else if (part!=".") normalized+="/"+part;
+        if (stop==path.npos) break;
+        pos=stop+1;
+    }
+    return Link{host,normalized};
+}
+
+using Hosts=std::set<std::string>;
+inline std::string stylesheet(std::string source) {
+    if (source.size()>maxBytes || source.find('\0')!=source.npos)
+        throw std::runtime_error("Use up to 512 KiB of UTF-8 CSS.");
+    const auto first=source.find_first_not_of(" \t\r\n");
+    if (first!=source.npos) {
+        const auto text=std::string_view(source).substr(first,source.find_last_not_of(" \t\r\n")-first+1);
+        if (const auto direct=link(text)) return "@import url(\""+direct->url()+"\");";
+    }
+    return source;
+}
+
+inline Hosts origins(const std::string& source) {
+    Hosts hosts;
+    theme_source::detail::imports(source,[&](size_t,size_t,const std::string& name,bool plain) {
+        if (plain) if (const auto target=link(name)) hosts.insert(target->host);
+        if (hosts.size()>8) throw std::runtime_error("Load styles from up to eight sites at once.");
+    });
+    return hosts;
+}
+
+using Fetch=std::function<std::string(const Link&,size_t)>;
+struct Snapshot {
+    std::string css;
+    unsigned loaded{}, skipped{};
+};
+
+inline Snapshot expand(const std::string& source,const Hosts& approved,const Fetch& fetch) {
+    if (source.size()>maxBytes || approved.empty() || approved.size()>8)
+        throw std::runtime_error("Choose up to eight sites and 512 KiB of CSS.");
+    Snapshot result;
+    std::map<std::string,std::string> cache;
+    std::set<std::string> active;
+    size_t received=source.size();
+    auto append=[&](std::string_view part) {
+        if (part.size()>maxBytes-result.css.size()) throw std::runtime_error("Combined CSS exceeds 512 KiB.");
+        result.css+=part;
+    };
+    const auto visit=[&](auto&& self,const std::string& text,const Link* parent)->void {
+        size_t copied=0;
+        theme_source::detail::imports(text,[&](size_t start,size_t end,const std::string& name,bool plain) {
+            const auto target=link(name,parent);
+            if (!plain || !target || !approved.contains(target->host)) {
+                ++result.skipped;
+                // A downloaded relative import must never turn into a local
+                // file request if the snapshot is later opened from disk.
+                if (parent) {
+                    append(std::string_view(text).substr(copied,start-copied));
+                    append("/* Skipped import");
+                    if (target) { append(" from https://"); append(target->host); }
+                    append(" */\n");
+                    copied=end;
+                }
+                return;
+            }
+            if (active.size()>=12 || ++result.loaded>64)
+                throw std::runtime_error("Keep linked CSS within 12 levels and 64 imports.");
+            const auto url=target->url();
+            if (!active.insert(url).second) throw std::runtime_error("Circular stylesheet import on "+target->host+".");
+            auto [it,inserted]=cache.try_emplace(url);
+            if (inserted) {
+                auto& data=it->second;
+                data=fetch(*target,maxBytes-received);
+                if (data.size()>maxBytes-received || data.find('\0')!=data.npos)
+                    throw std::runtime_error("Use up to 512 KiB of UTF-8 CSS.");
+                received+=data.size();
+                if (data.starts_with("\xef\xbb\xbf")) data.erase(0,3);
+                (void)wide(data);
+            }
+            append(std::string_view(text).substr(copied,start-copied));
+            append("/* Begin "); append(url); append(" */\n");
+            self(self,it->second,&*target);
+            append("\n/* End "); append(url); append(" */\n");
+            active.erase(url);
+            copied=end;
+        });
+        append(std::string_view(text).substr(copied));
+    };
+    visit(visit,source,nullptr);
+    if (!result.loaded) throw std::runtime_error("No approved CSS links found.");
+    return result;
+}
+} // namespace bp::linked_css

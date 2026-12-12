@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include "linked_css.hpp"
+#include <winhttp.h>
+#include <atomic>
+#include <chrono>
+
+namespace bp::linked_css {
+class Download {
+    using Clock=std::chrono::steady_clock;
+    struct Handle {
+        HINTERNET value;
+        explicit Handle(HINTERNET h):value(h) {
+            if (!h) throw std::runtime_error("Could not open a secure CSS connection.");
+        }
+        Handle(const Handle&)=delete;
+        Handle& operator=(const Handle&)=delete;
+        ~Handle() { WinHttpCloseHandle(value); }
+    };
+    const std::atomic<bool>& cancelled;
+    const Clock::time_point deadline=Clock::now()+std::chrono::seconds(30);
+    Handle session{WinHttpOpen(L"BetterPhoenix CSS",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                              WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0)};
+    void check() const {
+        if (cancelled.load()) throw std::runtime_error("CSS download cancelled. Your editor is unchanged.");
+        if (Clock::now()>=deadline) throw std::runtime_error("CSS download timed out. Your editor is unchanged.");
+    }
+public:
+    explicit Download(const std::atomic<bool>& cancel):cancelled(cancel) {
+        if (!WinHttpSetTimeouts(session.value,3000,3000,3000,3000))
+            throw std::runtime_error("Could not set CSS request timeouts.");
+    }
+    std::string operator()(const Link& target,size_t remaining) const {
+        check();
+        const auto host=wide(target.host), path=wide(target.path);
+        Handle server(WinHttpConnect(session.value,host.c_str(),INTERNET_DEFAULT_HTTPS_PORT,0));
+        Handle request(WinHttpOpenRequest(server.value,L"GET",path.c_str(),nullptr,WINHTTP_NO_REFERER,
+                                          WINHTTP_DEFAULT_ACCEPT_TYPES,WINHTTP_FLAG_SECURE));
+        DWORD disabled=WINHTTP_DISABLE_REDIRECTS|WINHTTP_DISABLE_COOKIES|WINHTTP_DISABLE_AUTHENTICATION;
+        if (!WinHttpSetOption(request.value,WINHTTP_OPTION_DISABLE_FEATURE,&disabled,sizeof(disabled)))
+            throw std::runtime_error("Could not configure a private CSS request.");
+        if (!WinHttpSendRequest(request.value,L"Accept: text/css\r\n",static_cast<DWORD>(-1),
+                                WINHTTP_NO_REQUEST_DATA,0,0,0) || !WinHttpReceiveResponse(request.value,nullptr))
+            throw std::runtime_error("Could not reach "+target.host+". The editor is unchanged.");
+        check();
+        DWORD status=0, size=sizeof(status);
+        if (!WinHttpQueryHeaders(request.value,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,
+                                 WINHTTP_HEADER_NAME_BY_INDEX,&status,&size,WINHTTP_NO_HEADER_INDEX) || status!=200)
+            throw std::runtime_error(target.host+" returned HTTP "+std::to_string(status)+". Use a direct CSS link.");
+        wchar_t type[256]{};
+        size=sizeof(type);
+        if (!WinHttpQueryHeaders(request.value,WINHTTP_QUERY_CONTENT_TYPE,WINHTTP_HEADER_NAME_BY_INDEX,type,&size,
+                                 WINHTTP_NO_HEADER_INDEX) || _wcsicmp(std::wstring(type).substr(0,std::wstring_view(type).find(';')).c_str(),L"text/css"))
+            throw std::runtime_error(target.host+" did not return a CSS stylesheet.");
+        std::string data;
+        char block[16384];
+        for (;;) {
+            check();
+            DWORD count=0;
+            if (!WinHttpReadData(request.value,block,sizeof(block),&count))
+                throw std::runtime_error("Incomplete CSS download from "+target.host+".");
+            if (!count) break;
+            if (count>remaining-data.size()) throw std::runtime_error("Keep linked CSS within 512 KiB.");
+            data.append(block,count);
+        }
+        check();
+        return data;
+    }
+};
+} // namespace bp::linked_css

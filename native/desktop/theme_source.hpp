@@ -128,6 +128,29 @@ public:
     }
 };
 
+// Inspect only leading imports, in source order. Never fetch URLs found inside rules.
+template<class Visit>
+inline void imports(std::string_view source,Visit visit) {
+    Prelude p(source);
+    p.trivia();
+    if (p.keyword("@charset")) {
+        const auto charset=p.quoted();
+        p.trivia();
+        if (charset.size()!=5 || !word(charset,"utf-8") || !p.eat(';'))
+            throw std::runtime_error("Save this theme as UTF-8.");
+        p.trivia();
+    }
+    while (p.peek()=='@') {
+        const auto start=p.pos;
+        if (!p.keyword("@import")) break;
+        const auto name=p.path();
+        p.trivia();
+        const bool plain=p.unconditional();
+        visit(start,p.pos,name,plain);
+        p.trivia();
+    }
+}
+
 struct Reader {
     Sheet sheet;
     fs::path root;
@@ -182,25 +205,12 @@ struct Reader {
             throw std::runtime_error("Expected UTF-8 CSS without null characters.");
         if (source.starts_with("\xef\xbb\xbf")) source.erase(0,3);
         (void)wide(source);
-        Prelude p(source);
         size_t copied=0;
-        p.trivia();
-        if (p.keyword("@charset")) {
-            const auto charset=p.quoted();
-            p.trivia();
-            if (charset.size()!=5 || !word(charset,"utf-8") || !p.eat(';'))
-                throw std::runtime_error("Save this theme as UTF-8.");
-            p.trivia();
-        }
-        while (p.peek()=='@') {
-            const auto start=p.pos;
-            if (!p.keyword("@import")) break;
-            const auto name=p.path();
-            p.trivia();
+        imports(source,[&](size_t start,size_t end,const std::string& name,bool plain) {
             // Leave unsupported conditions and remote URLs intact. The
             // compiler reports them as skipped and never accesses a network.
             const bool remote=name.starts_with("//") || word(name,"https:") || word(name,"http:") || word(name,"data:");
-            if (!p.unconditional() || remote) {
+            if (!plain || remote) {
                 ++sheet.skipped;
             } else {
                 const auto child=resolve(file,name);
@@ -209,10 +219,9 @@ struct Reader {
                 append("/* Begin "+relative+" */\n");
                 load(child);
                 append("\n/* End "+relative+" */\n");
-                copied=p.pos;
+                copied=end;
             }
-            p.trivia();
-        }
+        });
         append(std::string_view(source).substr(copied));
         stack.pop_back();
     }

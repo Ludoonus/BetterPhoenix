@@ -4,6 +4,7 @@
 #include "plugin_client.hpp"
 #include "quick_css.hpp"
 #include "theme_source.hpp"
+#include "linked_download.hpp"
 #include "plugin_options.hpp"
 #include <fstream>
 #include "updates.hpp"
@@ -91,7 +92,7 @@ constexpr int kPluginRemove = 816, kPluginUndo = 817;
 constexpr int kPluginFocus = 819;
 constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOptionsNext = 832;
 constexpr int kOptionAction = 840, kOptionText = 843, kOptionChoice = 846;
-constexpr int kCss = 820, kImportCss = 821, kClearCss = 822;
+constexpr int kCss = 820, kImportCss = 821, kClearCss = 822, kLinkedCss = 823;
 constexpr std::array<const wchar_t*, 8> kColorNames = {
     L"Server rail", L"Sidebar", L"Chat", L"Cards", L"Accent", L"Borders", L"Text", L"Muted text"
 };
@@ -278,10 +279,11 @@ HICON makeIcon() {
     return icon;
 }
 
-enum class ResultKind { Image, Scan, Refresh, Save, Export, Launch };
+enum class ResultKind { Links, Image, Scan, Refresh, Save, Export, Launch };
 struct Result {
     ResultKind kind = ResultKind::Save;
     bp::ImageInfo image;
+    std::wstring editor;
     bp::ImageInfo fallbackImage;
     std::vector<bp::ClientInfo> clients;
     bp::Theme savedTheme;
@@ -348,7 +350,7 @@ public:
         plugins_.startEnabled();
     }
     ~App() {
-        closing_.store(true);
+        closing_.store(true); cancelLinks_.store(true);
         if (refreshThread_.joinable()) refreshThread_.join();
         plugins_.stopAll();
         updates_.cancel();
@@ -453,6 +455,8 @@ private:
     bool dirty_ = false;
     bool updating_ = false;
     bool busy_ = false;
+    bool loadingLinks_ = false;
+    std::atomic<bool> cancelLinks_{false};
     bool scanned_ = false;
     bool advancedClient_ = false;
     bp::updates::Settings updateSettings_;
@@ -577,6 +581,7 @@ private:
         SendMessageW(control(kCss), EM_SETLIMITTEXT, 512 * 1024, 0);
         SetWindowTextW(control(kCss), bp::wide(theme_.quickCss).c_str());
         button(L"Import CSS...", kImportCss);
+        button(L"Load linked CSS...", kLinkedCss);
         button(L"Clear CSS", kClearCss);
         refreshFonts(); syncControls(); DragAcceptFiles(hwnd_, TRUE);
         showCssSummary();
@@ -607,7 +612,8 @@ private:
         move(kExport, width_ - 304, height_ - 60, 122, 36); show(kExport, page_ < 2);
         move(kSave, width_ - 170, height_ - 60, 138, 36); show(kSave, page_ < 2 || page_ == 5);
         move(kImportCss, left, 120, 150, 36); show(kImportCss, page_ == 5);
-        move(kClearCss, left + 162, 120, 120, 36); show(kClearCss, page_ == 5);
+        move(kLinkedCss, left + 162, 120, 172, 36); show(kLinkedCss, page_ == 5);
+        move(kClearCss, left + 346, 120, 120, 36); show(kClearCss, page_ == 5);
         move(kCss, left, 176, content, height_ - 355); show(kCss, page_ == 5);
         move(kThemeName, left, 128, 246, 34); show(kThemeName, page_ == 0);
         const int presetLeft = left + 274, presetWidth = std::max(90, (content - 274 - 16) / 3);
@@ -668,6 +674,10 @@ private:
             const int id = GetDlgCtrlID(child);
             const bool permanent = (id >= kNavFirst && id < kNavFirst + static_cast<int>(kPageNames.size())) || id == kOpenFiles || id == kMessage || id == kConnection;
             bool enabled = !busy_ || permanent;
+            if (id==kLinkedCss) {
+                if (loadingLinks_) enabled=!cancelLinks_.load();
+                SetWindowTextW(child,loadingLinks_ ? L"Cancel download" : L"Load linked CSS...");
+            }
             if (id >= kZoom && id <= kResetFrame && !preview_) enabled = false;
             if (id == kRemoveImage && theme_.wallpaperAsset.empty()) enabled = false;
             if (id == kUndoImage && !undoAsset_) enabled = false;
@@ -837,6 +847,10 @@ private:
     void complete(std::unique_ptr<Result> result) {
         if (worker_.joinable()) worker_.join();
         busy_ = false;
+        if (result->kind==ResultKind::Links) {
+            loadingLinks_=false;
+            if (cancelLinks_.load()) result->error=L"Download cancelled. Your CSS is unchanged.";
+        }
         if (result->kind == ResultKind::Launch) refreshUntil_ = 0;
         if (result->kind == ResultKind::Image && !scanned_)
             acceptClients(std::move(result->clients));
@@ -853,6 +867,11 @@ private:
         }
         try {
             switch (result->kind) {
+            case ResultKind::Links:
+                if (!SetWindowTextW(control(kCss),result->editor.c_str()) || !readCssEditor())
+                    throw std::runtime_error("Could not load the downloaded CSS into the editor.");
+                setMessage(result->message);
+                break;
             case ResultKind::Image:
                 setPreview(std::move(result->image));
                 if (result->undoImage) {
@@ -1083,13 +1102,25 @@ private:
     }
     void showCssSummary() {
         try {
-            const auto result = bp::quick_css::compile(theme_, theme_.quickCss);
+            const auto input=bp::linked_css::stylesheet(theme_.quickCss);
+            if (input!=theme_.quickCss) {
+                cssSummary_=L"Choose Load linked CSS to review the site before downloading.";
+                invalidate();
+                return;
+            }
+            const auto result = bp::quick_css::compile(theme_,input,bp::quick_css::Target::linkedPreview);
+            if (!result.mapped && !result.panelSelectors && result.skipped) {
+                cssSummary_=L"No local styles. Choose Load linked CSS for direct HTTPS imports.";
+                invalidate();
+                return;
+            }
             plugins_.setPanelCss(result.panelCss);
             cssSummary_ = result.mapped ? std::to_wstring(result.mapped) + L" of 8 colors overridden." : L"Using your Appearance colors.";
-            if (result.panelSelectors)
+            if (result.panelLimited) cssSummary_+=L"  Plugin limit reached. Only root styles sent.";
+            else if (result.panelSelectors)
                 cssSummary_+=L"  Sent "+std::to_wstring(result.panelSelectors)+
                     (result.panelSelectors==1 ? L" selector to plugins." : L" selectors to plugins.");
-            if (result.skipped) cssSummary_ += L"  " + bp::wide(result.firstGap) + L".";
+            if (result.skipped && !result.panelLimited) cssSummary_ += L"  " + bp::wide(result.firstGap) + L".";
         } catch (const std::exception& error) {
             cssSummary_ = bp::wide(error.what());
         }
@@ -1103,6 +1134,52 @@ private:
         file.swap(options_.importCss);
         loadCss(file);
     }
+    static std::wstring cssForEditor(const std::string& source) {
+        std::wstring editor;
+        for (wchar_t c:bp::wide(source)) {
+            if (c==L'\n' && !editor.empty() && editor.back()!=L'\r') editor+=L'\r';
+            editor+=c;
+        }
+        if (bp::utf8(editor).size()>bp::theme_source::maxBytes)
+            throw std::runtime_error("The imported CSS is too large for the editor.");
+        return editor;
+    }
+    void loadLinks() {
+        if (loadingLinks_) {
+            cancelLinks_.store(true);
+            refreshEnabled();
+            setMessage(L"Cancelling CSS download...");
+            return;
+        }
+        if (busy_ || !readCssEditor()) return;
+        try {
+            const auto source=bp::linked_css::stylesheet(theme_.quickCss);
+            const auto hosts=bp::linked_css::origins(source);
+            if (hosts.empty()) {
+                setMessage(L"Paste a direct HTTPS .css link or start the file with an HTTPS @import.",true);
+                return;
+            }
+            std::wstring prompt=L"Download stylesheets from these sites once?\n";
+            for (const auto& host:hosts) prompt+=L"\nhttps://"+bp::wide(host);
+            prompt+=L"\n\nThese sites will see your request. Other sites and images will be skipped."
+                    L"\nReview the offline copy before saving.";
+            if (MessageBoxW(hwnd_,prompt.c_str(),L"Load linked CSS",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES) {
+                setMessage(L"No sites contacted. Your CSS is unchanged.");
+                return;
+            }
+            if (busy_ || closing_ || updateRestarting_) return;
+            loadingLinks_=true;
+            cancelLinks_.store(false);
+            startJob(ResultKind::Links,L"Downloading linked CSS...",[this,source,hosts,base=theme_](Result& result) {
+                bp::linked_css::Download download(cancelLinks_);
+                const auto snapshot=bp::linked_css::expand(source,hosts,std::cref(download));
+                const auto compiled=bp::quick_css::compile(base,snapshot.css);
+                result.editor=cssForEditor(snapshot.css);
+                result.message=std::to_wstring(snapshot.loaded)+L" linked, "+std::to_wstring(snapshot.skipped)+
+                    L" skipped. "+std::to_wstring(compiled.mapped)+L" of 8 colors. Review before saving.";
+            });
+        } catch (const std::exception& error) { setMessage(bp::wide(error.what()),true); }
+    }
     void loadCss(bp::fs::path file = {}) {
         if (file.empty()) {
             wchar_t filename[32768]{};
@@ -1115,15 +1192,9 @@ private:
         }
         try {
             const auto sheet=bp::theme_source::read(file);
-            const auto mapped=bp::quick_css::compile(theme_,sheet.css).mapped;
-            const auto value=bp::wide(sheet.css);
-            std::wstring editor;
-            for (wchar_t c : value) {
-                if (c == L'\n' && !editor.empty() && editor.back() != L'\r') editor += L'\r';
-                editor += c;
-            }
-            if (bp::utf8(editor).size() > 512 * 1024)
-                throw std::runtime_error("The imported CSS is too large for the editor.");
+            const bool linked=sheet.skipped && !bp::linked_css::origins(sheet.css).empty();
+            const auto mapped=bp::quick_css::compile(theme_,sheet.css,linked ? bp::quick_css::Target::linkedPreview : bp::quick_css::Target::desktop).mapped;
+            const auto editor=cssForEditor(sheet.css);
             if (!theme_.quickCss.empty() && MessageBoxW(hwnd_, L"Replace the current CSS in the editor? Your saved theme stays unchanged until you save.",
                     L"Import CSS", MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
             page_ = 5;
@@ -1132,7 +1203,7 @@ private:
             if (!readCssEditor()) return;
             if (sheet.skipped) {
                 const std::wstring summary=mapped ? std::to_wstring(mapped)+L" of 8 palette colors found." : L"No palette changes.";
-                setMessage(summary+L" External or conditional imports skipped.",true);
+                setMessage(summary+(linked ? L" Choose Load linked CSS to review sites." : L" External or conditional imports skipped."),true);
             }
             else if (sheet.files>1) setMessage(std::to_wstring(sheet.files)+L" CSS files combined. Review the preview, then save.");
             else setMessage(L"CSS imported. Review the preview, then save.");
@@ -1465,6 +1536,7 @@ private:
         case kRemoveImage: removeBackground(); break;
         case kSave: save(); break;
         case kImportCss: loadCss(); break;
+        case kLinkedCss: loadLinks(); break;
         case kClearCss: SetWindowTextW(control(kCss), L""); readCssEditor(); break;
         case kExport: exportTheme(); break;
         case kOpenFiles: open(model_.root()); break;
@@ -1678,7 +1750,7 @@ private:
                 label(dc, native_.message, left + 170, 548, content - 180, 44);
             }
         } else if (page_ == 5) {
-            label(dc, L"Drop a CSS file or theme folder. Save to apply Discord colors.",
+            label(dc, L"Drop a theme or paste a CSS link. Save to apply Discord colors.",
                   left, height_ - 163, content, 26, false, kMuted);
             label(dc, cssSummary_, left, height_ - 131, content, 30, true, kText);
         } else if (page_ == 4) {
@@ -1816,11 +1888,11 @@ private:
             return 0;
         case WM_CLOSE:
             if (dirty_ && !options_.quitAfterMs && MessageBoxW(hwnd_, L"There are unsaved theme changes. Close without saving?", L"BetterPhoenix", MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) != IDYES) return 0;
-            closing_.store(true); updates_.cancel();
+            closing_.store(true); cancelLinks_.store(true); updates_.cancel();
             if (updateWorker_.joinable()) updateWorker_.join();
             if (worker_.joinable()) worker_.join(); DestroyWindow(hwnd_); return 0;
         case WM_DESTROY: {
-            closing_.store(true); KillTimer(hwnd_, kStatusTimer); KillTimer(hwnd_, kQuitTimer);
+            closing_.store(true); cancelLinks_.store(true); KillTimer(hwnd_, kStatusTimer); KillTimer(hwnd_, kQuitTimer);
             updates_.cancel();
             if (updateWorker_.joinable()) updateWorker_.join();
             if (worker_.joinable()) worker_.join();

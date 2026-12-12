@@ -135,6 +135,29 @@ void wait(OwnedApp& app, const std::function<bool()>& ready, const char* failure
     }
     throw std::runtime_error(std::string(failure) + diagnostic);
 }
+void answerPrompt(OwnedApp& app, int button, const wchar_t* title, const wchar_t* peer, int answer) {
+    require(PostMessageW(control(app, button), BM_CLICK, 0, 0) != FALSE, "Could not open confirmation");
+    HWND dialog{};
+    wait(app, [&] {
+        HWND candidate = nullptr;
+        while ((candidate = FindWindowExW(nullptr, candidate, L"#32770", title))) {
+            DWORD pid{};
+            GetWindowThreadProcessId(candidate, &pid);
+            if (pid == app.pid && GetWindow(candidate, GW_OWNER) == app.window &&
+                IsWindowVisible(candidate) && GetDlgItem(candidate, answer)) {
+                dialog = candidate; return true;
+            }
+        }
+        return false;
+    }, "Confirmation did not appear");
+    bool named = false;
+    HWND label = nullptr;
+    while ((label = FindWindowExW(dialog, label, L"Static", nullptr)))
+        if (text(label).find(peer) != std::wstring::npos) named = true;
+    require(named && LOWORD(send(dialog, DM_GETDEFID)) == IDNO, "Prompt must list the requested item and default to No");
+    send(GetDlgItem(dialog, answer), BM_CLICK);
+    wait(app, [&] { return !IsWindow(dialog) && IsWindowEnabled(app.window); }, "Confirmation did not close");
+}
 enum class PluginWindows { Isolated, Automatic, MissingSelection };
 ULONGLONG launch(OwnedApp& app, const fs::path& executable, const fs::path& workspace = {}, const fs::path& image = {}, const fs::path& plugin = {},
                  PluginWindows mode=PluginWindows::Isolated, const fs::path& themeSource={}) {
@@ -379,9 +402,13 @@ int wmain(int argc, wchar_t** argv) {
         launch(app,executable,workspace,{},{},PluginWindows::Isolated,themeFolder);
         wait(app,[&]{return IsWindowVisible(control(app,820)) && text(control(app,820)).find(L"--sky:10 20 30")!=std::wstring::npos;},
             "Imported folder did not open in the editor");
-        wait(app,[&]{return text(control(app,700)).find(L"1 of 8 palette colors found. External or conditional imports skipped.")!=std::wstring::npos;},
+        wait(app,[&]{return text(control(app,700)).find(L"1 of 8 palette colors found. Choose Load linked CSS to review sites.")!=std::wstring::npos;},
             "A partial theme import must explain how much of the palette it can change");
         const auto snapshot=text(control(app,820));
+        answerPrompt(app,823,L"Load linked CSS",L"https://example.invalid",IDNO);
+        require(text(control(app,820))==snapshot && text(control(app,700)).find(L"No sites contacted")!=std::wstring::npos,
+                "Declining linked CSS changed the editor");
+        std::puts("PASS desktop linked CSS named host default deny editor preserved");
         require(snapshot.find(L"/* @name Sky */")!=snapshot.npos && snapshot.find(L"/* Begin parts/colors.css */")!=snapshot.npos &&
                 snapshot.find(L"https://example.invalid/remote.css")!=snapshot.npos &&
                 model.load().quickCss.empty(),"Preview modified the profile or lost source context");
@@ -561,27 +588,7 @@ int wmain(int argc, wchar_t** argv) {
         click(app, 100); click(app, 102);
         filter(L"linked-example");
         const auto respond = [&](const wchar_t* title, const wchar_t* peer, int answer) {
-            require(PostMessageW(control(app, 811), BM_CLICK, 0, 0) != FALSE, "Could not request linked activation");
-            HWND dialog{};
-            wait(app, [&] {
-                HWND candidate = nullptr;
-                while ((candidate = FindWindowExW(nullptr, candidate, L"#32770", title))) {
-                    DWORD pid{};
-                    GetWindowThreadProcessId(candidate, &pid);
-                    if (pid == app.pid && GetWindow(candidate, GW_OWNER) == app.window &&
-                        IsWindowVisible(candidate) && GetDlgItem(candidate, answer)) {
-                        dialog = candidate; return true;
-                    }
-                }
-                return false;
-            }, "Linked plugin confirmation did not appear");
-            bool named = false;
-            HWND label = nullptr;
-            while ((label = FindWindowExW(dialog, label, L"Static", nullptr)))
-                if (text(label).find(peer) != std::wstring::npos) named = true;
-            require(named && LOWORD(send(dialog, DM_GETDEFID)) == IDNO, "Prompt must list affected plugin and default to No");
-            send(GetDlgItem(dialog, answer), BM_CLICK);
-            wait(app, [&] { return !IsWindow(dialog) && IsWindowEnabled(app.window); }, "Confirmation did not close");
+            answerPrompt(app,811,title,peer,answer);
         };
         respond(L"Enable linked plugins?", L"WelcomeBack", IDNO);
         require(workers(app, portableExecutable).empty() && text(control(app,811)) == L"Enable",

@@ -5,8 +5,8 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 ## What works in the current checkout
 
 - The Win32 manager detects completed native installations and prefers a running client. Advanced selection remains available. No browser runtime is bundled.
-- The [local theme loader](../native/desktop/theme_source.hpp) resolves nested CSS imports in source order. The desktop test previews a folder, checks the saved native accent, breaks a referenced file and verifies that the last good CSS survives restart and can be cleared. The command-line compiler checks [Dusk](../examples/Dusk/Dusk.theme.css) against all eight palette slots. Remote and conditional imports remain unsupported.
-- Appearance and Quick CSS produce one native palette. The editor and developer tools use the same compiler. Eight color slots, root variables, aliases and nested RGB, HSL, OKLab and OKLCH channel references are available. The desktop test checks the generated accent color and reopens the original CSS. The original player test compares the entire rendered frame for equivalent hex, RGB, OKLab and OKLCH overrides. The BetterDiscord test checks translucent HSL, OKLab, OKLCH, a nested fallback, a cycle and restoration after removing the style. [Plugin panels and menus](VENCORD_COMPAT.md#quick-css-on-plugin-panels) accept a separate subset of selectors and declarations. Arbitrary Phoenix selectors, layout changes to Discord and remote imports remain unsupported.
+- The [local theme loader](../native/desktop/theme_source.hpp) resolves nested CSS imports in source order. The desktop test previews a folder, checks the saved native accent, breaks a referenced file and verifies that the last good CSS survives restart and can be cleared. The command-line compiler checks [Dusk](../examples/Dusk/Dusk.theme.css) against all eight palette slots. The [linked CSS loader](../native/desktop/linked_css.hpp) resolves approved HTTPS styles separately in the Windows manager. Conditional imports remain unsupported.
+- Appearance and Quick CSS produce one native palette. The editor and developer tools use the same compiler. Eight color slots, root variables, aliases and nested RGB, HSL, OKLab and OKLCH channel references are available. The desktop test checks the generated accent color and reopens the original CSS. The original player test compares the entire rendered frame for equivalent hex, RGB, OKLab and OKLCH overrides. The BetterDiscord test checks translucent HSL, OKLab, OKLCH, a nested fallback, a cycle and restoration after removing the style. [Plugin panels and menus](VENCORD_COMPAT.md#quick-css-on-plugin-panels) accept a separate subset of selectors and declarations. Arbitrary Phoenix selectors and layout changes to Discord remain unsupported.
 - The Background page accepts files and pasted images. It normalizes images on a worker and can undo the last replacement or removal. Fill, Fit, drag, keyboard nudging and 100–400% zoom use the same placement math as the renderer. Old themes default to centered Fill.
 - Oneko ships inside the manager, including its license. User packages take precedence over bundled IDs. Use **Plugins → Add plugin...** for a [single-file script](LOCAL_PLUGINS.md) or a [folder package](LOCAL_PLUGINS.md#try-a-folder). Each enabled script uses a separate worker. Only install trusted packages. Native DLLs share the manager process.
 - [BetterDiscord method patches](VENCORD_COMPAT.md#betterdiscord-method-patches) cover worker-local JavaScript functions. The fixture exercises chained callbacks on an owned prototype and the local dispatcher. Native Discord methods remain unavailable.
@@ -15,7 +15,7 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 
 ## Unmodified theme entry files
 
-The [pinned source check](../scripts/check-theme-sources.mjs) verifies SHA-256 before running the palette compiler. The Windows manager also opened, saved and reopened each entry in a separate profile. All three retained the original CSS text after line ending normalization. The manager skips remote imports and reports partial coverage before saving.
+The [pinned source check](../scripts/check-theme-sources.mjs) verifies SHA-256 before running the palette compiler. The Windows manager also opened, saved and reopened each entry in a separate profile. All three retained the original CSS text after line ending normalization. These entry-only results use the default offline path. The manager can also [load linked styles](GETTING_STARTED.md#load-linked-css) on request.
 
 | Original entry | Palette colors mapped | Accent after restart | Unverified or missing |
 | --- | --- | --- | --- |
@@ -26,6 +26,12 @@ The [pinned source check](../scripts/check-theme-sources.mjs) verifies SHA-256 b
 These measurements cover the original files only. Adapted copies and visual comparisons against Discord remain open. Frosted Glass is an expected gap in the palette check. Its original file can still be edited and saved in the manager.
 
 After `npm run build:desktop`, run `node scripts/check-theme-sources.mjs --download` to fetch just the three pinned files. For an offline check, replace `--download` with a directory containing the three unchanged files under their original names.
+
+### Linked stylesheet check
+
+With [Load linked CSS](GETTING_STARTED.md#load-linked-css), the Windows manager fetched two stylesheets for ClearVision, seven for Frosted Glass and one for midnight. Each saved snapshot reopened offline. The nested title bar and font imports pointed outside the approved sites or supported URL format and were skipped. The live dependencies can change independently of their pinned entry files.
+
+The palette counts stayed at 1, 0 and 1 respectively. ClearVision and Frosted Glass exceeded the plugin selector budget, so only their root rules went to plugin panels. Midnight compiled 96 plugin selectors. This counts eligible selectors, with no visual credit for a selector until it matches and renders on the intended surface.
 
 ## Plugin windows without a theme connection
 

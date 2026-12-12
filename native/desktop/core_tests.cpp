@@ -2,6 +2,7 @@
 #include "core.hpp"
 #include "plugin_client.hpp"
 #include "quick_css.hpp"
+#include "linked_css.hpp"
 #include "theme_source.hpp"
 #include <cstring>
 #include <cstdio>
@@ -195,6 +196,67 @@ void testThemeSource(const fs::path& root) {
     std::puts("PASS local CSS imports nested order repeats comments offline limits containment and cycles");
 }
 
+void testLinkedCss() {
+    namespace links=bp::linked_css;
+    const auto direct=links::stylesheet(" HTTPS://Themes.Example.org/styles/main.css\r\n");
+    const auto hosts=links::origins(direct);
+    const auto preview=quick_css::compile(preset(0),direct,quick_css::Target::linkedPreview);
+    require(!preview.mapped && preview.skipped==1 && preview.panelCss.empty(),"No changes before approval");
+    rejects([&]{quick_css::compile(preset(0),direct);},"An unresolved URL cannot be saved as a theme");
+    require(hosts==links::Hosts{"themes.example.org"},"CSS origin must match the displayed hostname");
+    const auto source=direct+direct+R"CSS(
+        @import "https://other.example.org/print.css" print;
+        :root{--accent:var(--tone)}
+        /* @import "https://other.example.org/no.css"; */
+        @import "https://other.example.org/late.css";
+    )CSS";
+    require(links::origins(source)==hosts,"Only unconditional leading imports qualify");
+    for (auto invalid : {"http://example.org/a.css","https://name@example.org/a.css","https://example.org:8080/a.css",
+        "https://example.org/../a.css","https://example.org/n.txt","https://example.org/a.css?q=1",
+        "https://file.local/a.css","https://127.0.0.1/theme.css","https://example.org/dir\\x.css",
+        "https://example.org/a*/bad.css","//other.example.org/s.css","file:///a.css"})
+        require(!links::link(invalid),"Unsupported stylesheet address");
+    std::vector<std::string> calls;
+    const auto fetch=[&](const links::Link& url,size_t) -> std::string {
+        calls.push_back(url.url());
+        if (url.path=="/styles/main.css") return R"CSS(@charset "UTF-8";
+            @import "./base.css";
+            @import "https://other.example.org/extra.css";
+            @import "local.css" print;
+            :root{--sidebar-bg:#112233})CSS";
+        if (url.path=="/styles/base.css") return "@import '../palette.css';";
+        if (url.path=="/palette.css") return "\xef\xbb\xbf:root{--tone:oklch(75% .1 215)}";
+        throw std::runtime_error("Unapproved URL");
+    };
+    rejects([&]{links::expand(source,{},fetch);},"Refuse an empty permission set");
+    rejects([&]{links::expand(source,{"elsewhere.example.org"},fetch);},"Refuse unapproved sites");
+    require(calls.empty(),"Denied imports started a download");
+    const auto snapshot=links::expand(source,hosts,fetch);
+    const auto compiled=quick_css::compile(preset(0),snapshot.css);
+    require(calls==std::vector<std::string>{"https://themes.example.org/styles/main.css",
+            "https://themes.example.org/styles/base.css","https://themes.example.org/palette.css"} &&
+            snapshot.loaded==6 && snapshot.skipped==5 && snapshot.css.find("local.css")==snapshot.css.npos &&
+            compiled.theme.colors[1]==RGB(17,34,51) && compiled.theme.colors[4]==RGB(88,190,213),
+            "Nested imports, approved host cache, offline compilation or source order");
+    const auto bad=[&](const std::string& css) {
+        rejects([&]{links::expand(direct,hosts,[&](const links::Link&,size_t){return css;});},"Invalid remote import");
+    };
+    bad("@import './main.css';");
+    bad(std::string(links::maxBytes,' '));
+    bad(std::string("a\0b",3));
+    bad("/*\xff*/");
+    bad("@import 'unterminated");
+    std::string many;
+    for (int i=0;i<65;++i) many+=direct;
+    rejects([&]{links::expand(many,hosts,[](const links::Link&,size_t){return "a{}";});},"Repeated import limit");
+    int depth=0;
+    rejects([&]{links::expand(direct,hosts,[&](const links::Link&,size_t){
+        return "@import '"+std::to_string(++depth)+".css';";
+    });},"Recursive depth limit");
+    require(depth==12,"Linked CSS depth was not bounded");
+    std::puts("PASS linked CSS explicit hosts relative cache limits denial and offline palette");
+}
+
 void testQuickCss(const fs::path& root) {
     const auto dir = root / L"quick-css";
     fs::create_directory(dir);
@@ -303,6 +365,10 @@ void testQuickCss(const fs::path& root) {
     std::string many;
     for (int i=0;i<129;++i) many+="button{color:#123;}";
     rejects([&]{quick_css::compile(base,many);},"Plugin selector budget");
+    const auto limited=quick_css::compile(base,":root{--foreground:rgba(0,0,0,.05);--tone:#abc}"+many+":root{--accent:var(--tone)}");
+    require(limited.panelLimited && limited.panelSelectors==2 && limited.panelCss.find("button")==std::string::npos &&
+            limited.theme.colors[4]==RGB(170,187,204) && limited.theme.colors[6]==base.colors[6],
+            "Large theme must preserve the root cascade without sending partial plugin selectors");
     model.save(base);
     const auto cssPath = dir / L".local/native/themes/betterphoenix.theme.css";
     const auto saved = read(cssPath);
@@ -310,7 +376,7 @@ void testQuickCss(const fs::path& root) {
     require(restored.colors == base.colors && restored.quickCss == base.quickCss, "Quick CSS should preserve the source and base palette");
     require(saved.find("--bg-primary: #aabbcc") != std::string::npos, "Quick CSS must reach the renderer contract");
     for (const auto* bad : {":root{--accent:#123", "}", ":root{--accent:var(--accent);}", "@import url('https://example.invalid');",
-                            ":root{--accent:#1234;}", ":root{--accent:rgba(1,2,3,0.5);}", ".foo{color:;}", ".foo{color:bogus;}", ".foo{color:#123", ".x:not(.y){color:#eee;}"}) {
+                            ":root{--foreground:var(--not-here);--accent:#abc}", ":root{--accent:#1234;}", ":root{--accent:rgba(1,2,3,0.5);}", ".foo{color:;}", ".foo{color:bogus;}", ".foo{color:#123", ".x:not(.y){color:#eee;}"}) {
         base.quickCss = bad;
         rejects([&]{ model.save(base); }, "Unsupported CSS");
         require(read(cssPath) == saved && model.load().quickCss == restored.quickCss, "Invalid CSS must preserve the last good revision");
@@ -567,7 +633,7 @@ int wmain(int argc, wchar_t** argv) {
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
         testContract(fs::path(argv[2]));
-        testThemeSource(testRoot); testQuickCss(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
+        testThemeSource(testRoot); testLinkedCss(); testQuickCss(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
         std::cout << "PASS: Native desktop core: " << checks << " checks passed (shared theme contract, WIC images, persistence, receipts, portable export).\n";
         // This unique task-owned directory is the only recursive cleanup target.
         const auto physical = fs::canonical(testRoot);

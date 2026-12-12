@@ -72,13 +72,25 @@ Try the [Dusk folder](../examples/Dusk/Dusk.theme.css) from the source download.
 
 Use relative paths such as `@import "colors/palette.css";` or `@import url("player.css");` before the first style rule. Imports resolve from the file containing them. Each imported section is marked in the editor. The loader accepts up to 64 file reads, 12 levels including the entry, and 512 KiB total including editor formatting. Repeated imports count each time. Missing files, circular imports, links and paths outside the entry folder stop the import before the editor changes.
 
-Remote and conditional imports are skipped. Pasted CSS has no folder to resolve imports against. Drop the main file to load its local dependencies. Image URLs and arbitrary Discord layout rules remain unsupported.
+Opening a file skips network access. Use [Load linked CSS](#load-linked-css) for supported external stylesheets. Pasted CSS has no folder to resolve imports against. Drop the main file to load its local dependencies. Image URLs and arbitrary Discord layout rules remain unsupported.
 
 You can also open a theme from PowerShell in the extracted app directory. Supply the absolute path to a file or folder.
 
 ```powershell
 .\betterphoenix.exe --import-css "D:\Themes\Dusk"
 ```
+
+### Load linked CSS
+
+1. Open **Quick CSS**. Drop a theme file or paste a direct HTTPS link ending in `.css` into the editor. You can also paste a stylesheet beginning with `@import` rules.
+2. Choose **Load linked CSS**. Review the sites and choose **Yes** for this download only. **No** keeps the editor as it is. **Cancel download** stops the current load.
+3. Review the palette count and the CSS. **Save and apply** keeps the combined copy in your profile. Restarting and editing work offline. To refresh it, reopen the original file or paste its link again.
+
+The manager contacts only the listed sites. Each one can see your request. It downloads CSS over HTTPS on the default port and expects `text/css`. Use a direct file link without a query string or fragment. Redirects, cookies, automatic authentication, conditional imports, images, fonts and new sites introduced by downloaded CSS are skipped or rejected. A failed request leaves the editor unchanged. The command-line palette tool stays offline.
+
+Each linked block shows its source URL in a comment. Relative CSS paths resolve from that URL. Only leading unconditional imports are eligible. The import allows eight sites, 64 imports, 12 levels and 512 KiB total. Repeated imports reuse the downloaded bytes and keep their position in the cascade.
+
+If a large theme exceeds 128 plugin selectors or 32 KiB of compiled plugin rules, the editor warns you and sends only the root rules when they fit. Without a usable root section, the import fails. The palette and plugin summary show what BetterPhoenix understood. Discord layout and visual effects can still differ.
 
 ### Style a plugin panel
 

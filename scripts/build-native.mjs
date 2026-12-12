@@ -526,7 +526,8 @@ async function build(config) {
         await run('compile-desktop-core-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-core-tests.obj'), path.join(desktopSource, 'core_tests.cpp'), ...desktopObjects.slice(0, 2), '/Fe' + tests, ...desktopLibs]);
         const testWorkspace = await safeDirectory(stage, path.join(stage, 'desktop-test-workspace'));
         const result = await run('test-desktop-model-and-images', tests, [testWorkspace, path.join(project, 'tests', 'fixtures', 'theme-contract.json')], [0], 30000);
-        if (!result.stdout.includes('PASS local CSS imports nested order repeats comments offline limits containment and cycles') ||
+        if (!result.stdout.includes('PASS linked CSS explicit hosts relative cache limits denial and offline palette') ||
+            !result.stdout.includes('PASS local CSS imports nested order repeats comments offline limits containment and cycles') ||
             !result.stdout.includes('PASS native OKLab OKLCH sRGB gamut hue alpha variables and accent priority') ||
             !result.stdout.includes('PASS native RGB HSL channel variables palette panel fallback alpha and invalid syntax') ||
             !result.stdout.includes('PASS plugin window discovery identity selection isolation restart and update') || !result.stdout.includes('PASS: Native desktop core:'))
@@ -556,7 +557,8 @@ async function build(config) {
         await fs.cp(path.join(project, 'plugins', 'spotify-controls-js', 'upstream'),
           path.join(uiWorkspace, 'original player'), { recursive: true });
         const uiResult = await run('test-desktop-window-controls', uiTests, [path.join(stageDist, 'betterphoenix.exe'), uiWorkspace], [0], 35000);
-        if (!uiResult.stdout.includes('PASS desktop theme folder preview save restart missing import recovery and clear') ||
+        if (!uiResult.stdout.includes('PASS desktop linked CSS named host default deny editor preserved') ||
+            !uiResult.stdout.includes('PASS desktop theme folder preview save restart missing import recovery and clear') ||
             !uiResult.stdout.includes('Native desktop UI: PASS'))
           throw new Error('Desktop UI or theme folder tests failed. Inspect the retained log.');
         receipt.checks.push({ name: 'desktop-window-controls', passed: true });
