@@ -149,6 +149,11 @@ try {
     if (local !== imported) throw Error('ZIP import changed the original player modules.');
     imported = repositoryPlayer;
     console.log(result.stdout.trim());
+    const composer = await execute(audit, ['--test-composer'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+    if (!composer.stdout.includes('PASS original chat button native input keyboard multiline submit disabled cleanup reload'))
+      throw Error('Unverified original composer lifecycle.');
+    console.log(composer.stdout.trim());
     const search = await execute(audit, ['--test-search-menu'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
     if (!search.stdout.includes('PASS original ReplaceGoogleSearch unchanged native menu selection action URL capture restoration cleanup'))

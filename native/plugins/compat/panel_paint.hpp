@@ -186,7 +186,28 @@ inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cove
             rect.Y + (rect.Height - h * scale)/2 - op.number(8)*scale);
         path.Transform(&matrix);
         const auto state = g.Save();
-        g.SetClip(rect);
+        g.SetClip(rect, CombineModeIntersect);
+        const auto mask=op.at(11);
+        if (JS_IsArray(mask.v)) {
+            const auto layers=mask.get("length").u32();
+            Region visible;
+            visible.MakeEmpty();
+            bool valid=layers>0 && layers<=12;
+            for (uint32_t i=0;valid && i<layers;++i) {
+                const auto layer=mask.at(i);
+                GraphicsPath shape(FillModeWinding);
+                valid=geometry(layer.at(0).text(),shape);
+                const float stroke=layer.number(2);
+                if (valid && stroke>0) {
+                    Pen pen(Color(255,255,255),stroke);
+                    valid=shape.Widen(&pen)==Ok;
+                }
+                if (valid && shape.Transform(&matrix)==Ok)
+                    valid=(layer.at(1).u32()?visible.Union(&shape):visible.Exclude(&shape))==Ok;
+                else valid=false;
+            }
+            if (valid) g.SetClip(&visible, CombineModeIntersect);
+        }
         g.FillPath(&brush, &path);
         g.Restore(state);
     } else if (kind == 3 && cover) {

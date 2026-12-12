@@ -33,6 +33,28 @@ test('self aliases reuse local modules and never load sibling source', () => {
     }
 });
 
+test('a bare self import reuses the entry, and file resources stay inert', () => {
+    const source = new Map([
+        ['index.ts', 'import "./view"; export default definePlugin({ name: "Self" });'],
+        ['view.ts', 'import plugin from "@plugins/selected"; import t from "file://sample.tsx"; import q from "file://lines.txt"; export {plugin,t,q};'],
+        ['sample.tsx', 'import "./not-executable"; throw Error("inert");'],
+        ['lines.txt', 'line one\\nline two']
+    ]);
+    const seen = [];
+    const realm = { readSource(id) { seen.push(id); return source.get(id); } };
+    runInNewContext(compiler, realm);
+    const output = realm.compilePlugin('index.ts', 'selected');
+    assert.equal(seen.filter(id => id === 'index.ts').length, 1);
+    assert.ok(!seen.some(id => id.includes('not-executable')));
+    assert.ok(output.body.includes('"@plugins/selected":"index.ts"'));
+    assert.ok(output.body.includes('"sample.tsx?text"'));
+    assert.ok(output.body.includes('module.exports="line one\\\\nline two"'));
+    for (const path of ['../private.txt', '/absolute.txt', 'C:/outside.txt', 'plugin.json']) {
+        source.set('view.ts', 'import text from "file://' + path + '"; export default text;');
+        assert.throws(() => realm.compilePlugin('index.ts', 'selected'), /leaves the selected|Unsupported/);
+    }
+});
+
 async function connect(data = new Map()) {
     const realm = { window: {}, get: k => data.get(k), put(k, v) {
         if (Buffer.byteLength(v) > 65536) throw new RangeError('quota');

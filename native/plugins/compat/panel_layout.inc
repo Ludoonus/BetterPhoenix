@@ -4,7 +4,7 @@ R"panel((nativeColor => {
     const defaults = {
         "--text-strong": "#f2f3f5", "--text-default": "#dbdee1",
         "--interactive-icon-default": "#b5bac1", "--interactive-icon-hover": "#fff",
-        "--interactive-icon-active": "#f2f3f5", "--background-mod-strong": "#ffffff26",
+        "--status-danger": "#f23f43", "--interactive-icon-active": "#f2f3f5", "--background-mod-strong": "#ffffff26",
         "--border-subtle": "#ffffff14", "--radius-sm": "4px", "--font-code": "monospace"
     };
     // Native dark defaults. Plugin and user CSS variables override these.
@@ -345,6 +345,25 @@ R"panel(    function tree(node, parent, depth, budget) {
         }
         Object.assign(item,{x:ml,y:mt,w,h,outerW:w+ml+mr,outerH:h+mt+mb,range,text});
     }
+    // Restrict masks to local monochrome paths in the same SVG. No external
+    // references, nested masks or bitmap allocation for an icon.
+    function maskPaths(value,children) {
+        if (!value) return;
+        const match=/^url\(#([\w-]+)\)$/.exec(value);
+        if (!match) return;
+        const mask=children.find(child=>child.tag==="MASK" && child.props.id===match[1]);
+        if (!mask || !mask.children.length || mask.children.length>12) return;
+        const layers=[];
+        for (const {tag,props,vars} of mask.children) {
+            if (tag!=="PATH" || !props.d || props.d.length>2048 || props.mask) return;
+            const stroke=props.stroke && props.stroke!=="none";
+            const ink=color(resolve(vars,stroke?props.stroke:props.fill));
+            const width=stroke?Number(props.strokeWidth??1):0;
+            if ((ink!==0xffffffff && ink!==0xff000000) || !Number.isFinite(width) || width<0 || width>128) return;
+            layers.push([props.d,ink===0xffffffff?1:0,width]);
+        }
+        return layers;
+    }
     function draw(item,left,top,ops,ancestors) {
         const {node,tag,style:s,props,fs,fg,children,text,w,h}=item;
         if (!(w>0&&h>0)) return;
@@ -380,9 +399,13 @@ R"panel(    function tree(node, parent, depth, budget) {
         }
         if (tag==="SVG") {
             const vb=(props.viewBox||"0 0 24 24").split(/[ ,]+/).map(Number);
+            const validViewBox=vb.length===4 && vb.every(Number.isFinite);
+            const scale=Math.min(8,Math.max(0,Number(s.scale??1)));
+            const bounds=Number.isFinite(scale) && scale!==1 ?
+                [x+w*(1-scale)/2,y+h*(1-scale)/2,w*scale,h*scale] : rect;
             for (const c of children) if(c.tag==="PATH" && typeof c.props.d==="string") {
-                const fill=c.props.fill||props.fill;
-                if(fill!=="none") ops.push([2,...rect,color(fill)??fg,c.props.d,...vb]);
+                const fill=resolve(c.vars,c.style.fill??c.props.fill??s.fill??props.fill);
+                if(validViewBox && fill!=="none") ops.push([2,...bounds,color(fill)??c.fg,c.props.d,...vb,maskPaths(c.props.mask,children)]);
             }
         } else if (tag==="IMG") {
             if(props.src==="betterphoenix:media/cover") ops.push([3,...rect,0,radius,item.brightness]);

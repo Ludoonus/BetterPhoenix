@@ -55,7 +55,7 @@ struct Source {
             if (!source.archive || !source.repositoryRoot) return JS_UNDEFINED;
             struct Root { std::string_view alias, folder; };
             constexpr Root roots[] = {
-                {"@api/DataStore/", "src/api/DataStore/"},
+                {"@api/", "src/api/"},
                 {"@components/", "src/components/"}, {"@utils/", "src/utils/"},
                 {"@shared/", "src/shared/"}, {"@vencord/discord-types/enums/", "packages/discord-types/enums/"}
             };
@@ -74,7 +74,7 @@ struct Source {
             fs::path path = source.root;
             const fs::path relative(name);
             const auto ext = relative.extension();
-            if (ext != L".ts" && ext != L".tsx" && ext != L".js" && ext != L".jsx" && ext != L".css")
+            if (ext != L".ts" && ext != L".tsx" && ext != L".js" && ext != L".jsx" && ext != L".css" && ext != L".txt")
                 return JS_ThrowTypeError(ctx, "Unsupported module type.");
             if (source.archive) {
                 auto text = source.archive->read(prefix + name, (std::min)(source.remaining, size_t(1024*1024)));

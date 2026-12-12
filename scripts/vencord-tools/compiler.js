@@ -10,9 +10,10 @@ const maxModules = 96;
 // platform APIs and the error boundary stay under host control.
 const packages = new Set(["@vencord/discord-types/enums", "@api/DataStore"]);
 const roots = ["@components/", "@utils/", "@shared/", ...Array.from(packages, id => id + "/")];
-const rootFor = id => roots.find(root => id.startsWith(root));
+const sourceApis = new Set(["@api/ChatButtons", "@api/MessageEvents"]);
+const rootFor = id => roots.find(root => id.startsWith(root)) || (id.startsWith("@api/") ? "@api/" : undefined);
 const hostOnly = new Set(["@components/ErrorBoundary", "@utils/discord", "@utils/Logger"]);
-function local(from, request) {
+function local(from, request, textOnly = false) {
     const parts = from.split("/");
     parts.pop();
     for (const part of request.split("/")) {
@@ -26,6 +27,10 @@ function local(from, request) {
         }
     }
     const path = parts.join("/");
+    if (textOnly) {
+        if (!/\.(?:txt|[jt]sx?|css)$/.test(path)) throw Error("Unsupported text resource " + request);
+        return [path];
+    }
     if (!path) return ["index.tsx", "index.ts", "index.js", "index.jsx"];
     if (path.endsWith(".js")) return [path, path.slice(0, -3) + ".ts", path.slice(0, -3) + ".tsx"];
     if (/\.(css|tsx?|jsx?)$/.test(path)) return [path];
@@ -89,8 +94,15 @@ globalThis.compilePlugin = function(entry, folder = "") {
     let metadata, media = false, control = false;
     function resolve(from, specifier) {
         if (hostOnly.has(specifier)) return specifier;
-        const managed = specifier.endsWith(".css?managed");
-        const request = managed ? specifier.slice(0, -8) : specifier;
+        if (allowed.has(specifier) && specifier.startsWith("@api/")) return specifier;
+        const textOnly = specifier.startsWith("file://");
+        const managed = !textOnly && specifier.endsWith(".css?managed");
+        const request = textOnly ? "./" + specifier.slice(7) : managed ? specifier.slice(0, -8) : specifier;
+        if (request.startsWith("@api/") && !sourceApis.has(request) && !packages.has(request))
+            throw Error(from + " needs an unsupported import: " + request);
+        if (from.startsWith("@api/") && (request === "./ContextMenu" || request === "./Settings"))
+            return "@api/" + request.slice(2);
+        if (self && request + "/" === self) return resolve("root", "./" + entry);
         // Self imports have the same identity and boundary as a local
         // import from the entry. Never search a sibling plugin's files.
         if (self && request.startsWith(self)) return resolve("root", "./" + specifier.slice(self.length));
@@ -102,7 +114,7 @@ globalThis.compilePlugin = function(entry, folder = "") {
         const root = alias || rootFor(from) || "";
         const parent = alias ? "root" : from.slice(root.length);
         const path = alias ? target.slice(root.length) : request;
-        for (const relative of local(parent, path)) {
+        for (const relative of local(parent, path, textOnly)) {
             const file = root + relative;
             let source = sources.get(file);
             if (source == null) {
@@ -110,12 +122,13 @@ globalThis.compilePlugin = function(entry, folder = "") {
                 if (source == null) continue;
                 sources.set(file, source);
             }
-            const key = file + (managed ? "?managed" : "");
+            const key = file + (textOnly ? "?text" : managed ? "?managed" : "");
             if (modules.has(key)) return key;
             if (modules.size >= maxModules) throw Error("Plugin has too many imports.");
             const item = { deps: Object.create(null), code: "" };
             modules.set(key, item);
-            if (file.endsWith(".css")) {
+            if (textOnly) item.code = "module.exports=" + JSON.stringify(source);
+            else if (file.endsWith(".css")) {
                 const text = JSON.stringify(source);
                 item.code = managed ? "module.exports=" + text : "globalThis.VencordHost.enableStyle(" + text + ")";
             } else {

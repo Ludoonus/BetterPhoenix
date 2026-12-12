@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import "./bootstrap";
+import { connectComposer } from "./composer";
 import { registerCommand, clearCommands } from "./api-Commands";
 import { installMenus, registerMenus, clearPatches } from "./menu";
 import { editor } from "./api-Settings";
@@ -74,6 +75,7 @@ globalThis.module.exports = {
         try {
             for (const command of plugin.commands ?? []) registerCommand(command, plugin.name);
             registerMenus(plugin.contextMenus, disposers);
+            connectComposer(plugin, host, disposers);
             plugin.start?.();
             started = true;
             for (const [type, handler] of handlers) {

@@ -2,6 +2,13 @@
 import { useSyncExternalStore } from "react";
 import { OptionType as T } from "./utils-types";
 
+// Only expose settings that the connected client actually supplies.
+export function useSettings() {
+    const settings = globalThis.BetterPhoenixComposer?.settings;
+    if (!settings) throw Error("Connected composer settings are unavailable");
+    return settings;
+}
+
 const storageKey = "vencord.settings.v1";
 const kinds = new Map([[T.BOOLEAN, "toggle"], [T.STRING, "text"], [T.NUMBER, "number"],
     [T.BIGINT, "bigint"], [T.SELECT, "select"], [T.SLIDER, "number"]]);

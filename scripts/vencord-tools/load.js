@@ -29,4 +29,9 @@ for (const key of files.keys()) {
 }
 const plugin = load(entry).default;
 if (!plugin || typeof plugin.name !== "string") throw Error("Missing Vencord plugin definition");
+// Reuse the original API modules instantiated by this graph. Never evaluate
+// another copy of a registry that already owns the plugin's listeners.
+const api = globalThis.VencordHost;
+api.chatButtons = cache.get("@api/ChatButtons.tsx")?.exports;
+api.messageEvents = cache.get("@api/MessageEvents.ts")?.exports;
 export default plugin;

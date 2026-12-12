@@ -60,6 +60,11 @@ export function findLazy(filter) {
     return proxyLazyWebpack(() => find(filter));
 }
 
+export function findCssClassesLazy(...props) {
+    return proxyLazyWebpack(() => find(value =>
+        props.every(key => typeof value?.[key] === "string")));
+}
+
 export function findByPropsLazy(...props) {
     return findLazy(filters.byProps(...props));
 }

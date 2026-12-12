@@ -71,6 +71,21 @@ export class Slider extends React.Component {
             }));
     }
 }
+// Use native hit testing and the existing focus and tooltip paths. No
+// second click handler is needed for Enter or Space.
+export function Clickable({ tag = "div", disabled, onClick, ...props }) {
+    return React.createElement(tag, {
+        role: "button", tabIndex: disabled ? -1 : 0, ...props,
+        disabled: !!disabled, onClick: disabled ? undefined : onClick
+    });
+}
+
+export function Tooltip({ text, children }) {
+    const child = typeof children === "function" ? children({}) : children;
+    if (!React.isValidElement(child) || typeof text !== "string") return child;
+    return React.cloneElement(child, { title: text });
+}
+
 export const ContextMenuApi = {
     openContextMenu(...args) { globalThis.VencordHost.openContextMenu(...args); },
     closeContextMenu() { globalThis.VencordHost.closeContextMenu(); }
@@ -82,4 +97,10 @@ const modules = globalThis.VencordHost.modules;
 modules.set("flux", Flux);
 modules.set("context-menu", ContextMenuApi);
 modules.set("menu-components", Menu);
-modules.set("common", { Slider, useStateFromStores });
+modules.set("common", { Clickable, Tooltip, Slider, useStateFromStores });
+modules.set("button-classes", {
+    button: "bp-button", buttonWrapper: "bp-button-wrapper", notificationDot: "bp-notification-dot"
+});
+modules.set("input-classes", {
+    button: "bp-input-button", buttonContainer: "bp-input-button-container", channelTextArea: "bp-input"
+});

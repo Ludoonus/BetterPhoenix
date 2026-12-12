@@ -10,6 +10,7 @@
 #include "player_frame_test.hpp"
 #include "menu_patch_tests.hpp"
 #include "component_tests.hpp"
+#include "composer_tests.hpp"
 #include <objbase.h>
 #include <winsqlite/winsqlite3.h>
 #pragma comment(lib, "winsqlite3.lib")
@@ -78,8 +79,9 @@ int main(int argc, char** argv) {
     if (!client) { std::printf("FAIL: client window\n"); return 1; }
 
     const bool components=argc==2 && std::strcmp(argv[1],"--test-components")==0;
-    if (components || (argc == 2 && std::strcmp(argv[1],"--test-search-menu")==0)) {
-        const bool ok=components ? bp::test::originalComponents(client) : bp::test::originalSearchMenu(client);
+    const bool composer=argc==2 && std::strcmp(argv[1],"--test-composer")==0;
+    if (components || composer || (argc == 2 && std::strcmp(argv[1],"--test-search-menu")==0)) {
+        const bool ok=composer ? bp::test::originalChatButton(client) : components ? bp::test::originalComponents(client) : bp::test::originalSearchMenu(client);
         DestroyWindow(client);
         CoUninitialize();
         return ok ? 0 : 1;
@@ -1012,6 +1014,35 @@ int main(int argc, char** argv) {
             !colorPixel(R"JS(BdApi.DOM.addStyle("channels",".counter{--a:var(--a);background:rgb(var(--a))}"))JS",0x01000000) ||
             !colorPixel(R"JS(BdApi.DOM.removeStyle("channels"))JS",0xffaabbcc)) return 1;
         std::puts("PASS BetterDiscord computed RGB HSL OKLab OKLCH channels alpha cycle and removal pixels");
+        // An independent BetterDiscord root uses the same native SVG renderer.
+        if (probe.debugRun(R"JS(
+            const hostIcon = document.createElement("div");
+            document.body.insertBefore(hostIcon,document.body.firstChild);
+            const iconRoot = BdApi.ReactDOM.createRoot(hostIcon);
+            const elIcon = BdApi.React.createElement;
+            iconRoot.render(elIcon("svg",{viewBox:"0 0 24 24",width:24,height:24,
+                    style:{width:"24px",height:"24px",scale:"0.5","--icon-ink":"#abcdef"}},
+                elIcon("mask",{id:"stripe"},
+                    elIcon("path",{fill:"#fff",d:"M0 0H24V24H0Z"}),
+                    elIcon("path",{stroke:"#000",strokeWidth:6,d:"M12 0V24"})),
+                elIcon("path",{fill:"var(--icon-ink)",mask:"url(#stripe)",d:"M0 0H24V24H0Z"})));
+            true
+        )JS")!="true") return 1;
+        probe.tick();
+        std::vector<uint8_t> glyph;
+        int gw{},gh{};
+        if (!probe.paintCompositorSurface(glyph,gw,gh) || gw!=320 || gh<24) return 1;
+        const auto sample=[&](int x) {
+            unsigned ink{};
+            std::memcpy(&ink,glyph.data()+4*(gw*12+x),4);
+            return ink;
+        };
+        if (sample(3)!=0 || sample(8)!=0xffabcdef || sample(12)!=0 || sample(16)!=0xffabcdef) {
+            std::printf("FAIL SVG scale or mask %08x %08x %08x %08x\n",sample(3),sample(8),sample(12),sample(16));
+            return 1;
+        }
+        if (probe.debugRun("iconRoot.unmount();hostIcon.remove();true")!="true") return 1;
+        std::puts("PASS BetterDiscord SVG variable scale and monochrome stroke mask");
         if (probe.debugRun("unmount();unmount();cleanups")!="1" ||
             probe.debugRun("document.querySelector('.portal') === null")!="true" ||
             !probe.invokeLifecycle("stop") || !probe.invokeLifecycle("start") ||

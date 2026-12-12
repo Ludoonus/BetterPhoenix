@@ -2,6 +2,12 @@
 import React from "react";
 
 export default class ErrorBoundary extends React.Component {
+    static wrap(Component, options = {}) {
+        return function Wrapped(props) {
+            return <ErrorBoundary {...options}><Component {...props} /></ErrorBoundary>;
+        };
+    }
+    componentDidCatch(error, info) { this.props.onError?.({ error, info }); }
     constructor(props) {
         super(props);
         this.state = { error: null };

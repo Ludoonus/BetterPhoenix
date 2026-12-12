@@ -1,6 +1,6 @@
 folder	compiler	first_error
 accountPanelServerProfile	compiled
-addAttachments	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/ChatButtons
+addAttachments	compiled
 alwaysAnimate	compiled
 alwaysExpandRoles	compiled
 alwaysTrust	compiled
@@ -22,7 +22,7 @@ blurNsfw	compiled
 callTimer	compiled
 characterCounter	compiled
 clearURLs	compiled
-clientTheme	blocked	Vencord import failed. Error: components/Settings.tsx needs an unsupported import: @plugins/clientTheme
+clientTheme	compiled
 colorSighted	compiled
 consoleJanitor	compiled
 consoleShortcuts	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @debug/loadLazyChunks
@@ -43,7 +43,7 @@ editUsers	blocked	Vencord import failed. Error: @utils/updater.ts needs an unsup
 experiments	compiled
 expressionManager	compiled
 f8break	compiled
-fakeNitro	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/MessageEvents
+fakeNitro	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: gifenc
 fakeProfileThemes	compiled
 favEmojiFirst	compiled
 fixCodeblockGap	compiled
@@ -61,12 +61,12 @@ iLoveSpam	compiled
 ignoreActivities	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/UserSettings
 imageFilename	compiled
 imageLink	compiled
-imageZoom	blocked	Vencord import failed. Error: components/Magnifier.tsx needs an unsupported import: @plugins/imageZoom
+imageZoom	compiled
 implicitRelationships	compiled
 ircColors	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @intrnl/xxhash64
 jumpToTop	compiled
 keepCurrentChannel	compiled
-loadingQuotes	blocked	Vencord import failed. Error: index.ts needs an unsupported import: file://quotes.txt
+loadingQuotes	compiled
 memberCount	compiled
 mentionAvatars	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @plugins/editUsers/images
 messageClickActions	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @plugins/noReplyMention
@@ -103,10 +103,10 @@ permissionFreeWill	compiled
 permissionsViewer	blocked	Vencord import failed. Error: components/RolesAndUsersPermissions.tsx needs an unsupported import: @plugins/betterRoleContext
 petpet	blocked	Vencord import failed. Error: index.ts needs an unsupported import: gifenc
 pictureInPicture	compiled
-pinDms	blocked	Vencord import failed. Error: components/contextMenu.tsx needs an unsupported import: @plugins/pinDms
+pinDms	compiled
 plainFolderIcon	compiled
 platformIndicators	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/Badges
-previewMessage	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/ChatButtons
+previewMessage	compiled
 quickMention	compiled
 quickReply	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @plugins/noBlockedMessages
 reactErrorDecoder	compiled
@@ -119,18 +119,18 @@ reverseImageSearch	compiled
 reviewDB	compiled
 roleColorEverywhere	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @plugins/editUsers/data
 secretRingTone	compiled
-sendTimestamps	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/ChatButtons
+sendTimestamps	compiled
 serverInfo	compiled
 serverListIndicators	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/ServerList
-shikiCodeblocks.desktop	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: file://previewExample.tsx
+shikiCodeblocks.desktop	blocked	Vencord import failed. Error: api/shiki.ts needs an unsupported import: @vap/core/ipc
 showAllMessageButtons	compiled
 showConnections	compiled
-showHiddenChannels	blocked	Vencord import failed. Error: components/HiddenChannelLockScreen.tsx needs an unsupported import: @plugins/showHiddenChannels
+showHiddenChannels	compiled
 showHiddenThings	compiled
 showMeYourName	compiled
 showTimeoutDuration	blocked	Vencord import failed. Error: @utils/intlHash.ts needs an unsupported import: @intrnl/xxhash64
-silentMessageToggle	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/ChatButtons
-silentTyping	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/ChatButtons
+silentMessageToggle	compiled
+silentTyping	compiled
 sortFriendRequests	compiled
 spotifyControls	compiled
 spotifyCrack	compiled
@@ -141,7 +141,7 @@ streamerModeOnStream	compiled
 superReactionTweaks	compiled
 textReplace	compiled
 themeAttributes	compiled
-translate	blocked	Vencord import failed. Error: TranslateIcon.tsx needs an unsupported import: @api/ChatButtons
+translate	compiled
 typingIndicator	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @plugins/typingTweaks
 typingTweaks	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @plugins/editUsers/data
 unindent	compiled

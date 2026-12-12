@@ -358,6 +358,18 @@ void verifyVencordZip(const fs::path& exe) {
     require(!fs::exists(cat) && workers(app,exe).empty() && original==pluginBytes(file),
         "Removing the original Oneko affected another plugin");
     close(app);
+    launch(app,exe,{},{},folder/L"Vencord.zip");
+    chooseFromZip(app,L"silentMessageToggle");
+    const auto chat=pluginBytes(plugins/L"vc-SilentMessageToggle.vencord.js");
+    require(chat.find("@api/ChatButtons.tsx")!=std::string::npos && chat.find("@api/ChatButton.css")!=std::string::npos &&
+        chat.find("@api/MessageEvents.ts")!=std::string::npos && workers(app,exe).empty() && text(control(app,811))==L"Enable",
+        "Original chat button must include its own upstream registry, CSS and listeners and install disabled");
+    click(app,811);
+    wait(app,[&]{return text(control(app,700)).find(L"No Phoenix composer connection")!=std::wstring::npos;},
+         "Missing composer must be visible to the user");
+    require(text(control(app,811))==L"Enable" && workers(app,exe).empty(),
+        "Failed chat activation left an active worker");
+    close(app);
     // These handlers come from the pinned repository, with command delivery
     // and activity events isolated to the disposable test worker.
     launch(app,exe,{},{},folder/L"settings-test"/L"index.ts");
