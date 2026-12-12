@@ -152,7 +152,7 @@ async function build(config) {
     if (childResult.error) step.error = childResult.error.message;
     if (timedOut) step.error = 'Timed out; stopped only this build/test child process.';
     if (childResult.error || timedOut || !expected.includes(childResult.code)) {
-      const diagnostics = (stderr || stdout).slice(-4500).trim();
+      const diagnostics = [stderr.slice(-1800), stdout.slice(-2700)].filter(Boolean).join('\n').trim();
       throw new Error(label + ' failed (' + (childResult.error?.code ?? childResult.code ?? childResult.signal ?? (timedOut ? 'timeout' : 'unknown')) + '). Log: ' + logPath + (diagnostics ? '\n' + diagnostics : ''));
     }
     return { stdout, stderr };
@@ -720,6 +720,12 @@ try {
   if (config.help) console.log(help);
   else await build(config);
 } catch (error) {
-  console.error('BetterPhoenix native build: ' + error.message);
+  const message = 'BetterPhoenix native build: ' + error.message;
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    // Surface the failed step and bounded diagnostics on the checks page.
+    // Escape workflow control characters before emitting tool output.
+    const safe = message.slice(0, 5000).replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+    console.error('::error title=Windows native build::' + safe);
+  } else console.error(message);
   process.exitCode = 1;
 }
