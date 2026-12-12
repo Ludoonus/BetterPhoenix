@@ -203,6 +203,18 @@ npm run package:check -- --live-media
 
 The ordinary package check imports the original player and both observer fixtures with the extracted manager. It checks the media access headers and the BetterDiscord file contents. The optional live step runs those installed files in separate QuickJS contexts in the native test executable. The original player controls a muted Windows test session. Both observers receive playback and retirement events, and their pause requests must fail. The test uses no Discord account or real Spotify device.
 
+### Verify the repository ZIP
+
+Download the [pinned Vencord source ZIP](https://codeload.github.com/Vendicated/Vencord/zip/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2) as `Vencord.zip` in your project build directory. After building and packaging the Windows desktop, run the command below with one supported Phoenix window open.
+
+~~~powershell
+node scripts/check-portable.mjs --vencord-zip .\build\Vencord.zip --managed-media
+~~~
+
+The optional check expects archive SHA-256 `f04142a418795d221c2bd267bf6c703a1dcb6c6fd6d7cbf8816de9b392f6ed8f`. This pins the test input only. The desktop picker also accepts other archives. The test uses a disposable extraction, imports the player from its original folder and compares it byte for byte with the result of selecting the plugin from the ZIP. It also starts and removes Oneko, then runs the [two-player test](#verify-the-managed-music-source) with the ZIP-installed player.
+
+The [archive reader](../native/plugins/plugin_archive.hpp) holds the ZIP in memory while the picker is open. Vencord dependencies are resolved by exact archive keys under the selected directory. The reader does not expand unrelated files to disk or search the local filesystem for missing modules. Standalone BetterDiscord scripts are copied unchanged with a `bd-` filename prefix. The [miniz license](../vendor/miniz/LICENSE) is included in the portable notice.
+
 ### Verify the managed music source
 
 Leave one supported native Phoenix window open with its account row visible. From a packaged Windows test build, run the following.

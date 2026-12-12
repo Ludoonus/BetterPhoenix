@@ -14,6 +14,8 @@
 namespace bp {
 namespace fs = std::filesystem;
 
+class PluginArchive;
+
 struct MusicSources {
     std::vector<std::wstring> available;
     std::wstring selected;
@@ -81,6 +83,7 @@ public:
     void isolateScripts(const fs::path& executable);
     std::wstring status(const std::wstring& id) const;
     std::wstring installScript(const fs::path& source, bool undoRemoval = false);
+    std::wstring installArchive(PluginArchive& archive, size_t index);
     fs::path archiveScript(const std::wstring& id);
     bool reload(const std::wstring& id);
     void stopAll();
@@ -95,6 +98,7 @@ public:
     bool setEnabled(const std::wstring& id, bool enabled, const std::vector<std::wstring>& approved = {});
 
 private:
+    std::wstring installInput(const fs::path& source, bool undoRemoval, PluginArchive* archive, size_t index);
     struct Impl;
     Impl* impl_;
     std::function<HWND()> resolver_;

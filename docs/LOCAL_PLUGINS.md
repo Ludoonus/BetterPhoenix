@@ -4,11 +4,22 @@ Use the [Windows source build](GETTING_STARTED.md) for these steps. Install only
 
 Windows plugin panels follow the [open Phoenix window](GETTING_STARTED.md#start-a-plugin). You can start an addon before Discord. If you minimize or close the client, its overlays hide until a matching visible window returns.
 
+## Install from a ZIP
+
+1. Download the [tested Vencord source ZIP](https://codeload.github.com/Vendicated/Vencord/zip/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2) or use a ZIP containing a trusted BetterDiscord plugin. Keep the ZIP intact.
+2. Drop it onto BetterPhoenix or choose **Plugins → Add plugin...**. Search by the plugin folder or script name.
+3. Choose **Add selected**. The app imports that entry only and returns to your library. **Cancel** leaves the library unchanged.
+4. Review the plugin and its permissions. Choose **Enable** when ready. SpotifyControls looks for Spotify desktop automatically. See [music source availability](#choose-a-music-source) if the panel stays hidden. For Oneko, disable the bundled cat first.
+
+The picker lists source files. A listed plugin can still need modules, Discord features or patches that the native runtime lacks. If import fails, the picker stays open so you can choose another plugin. Reopen the ZIP to add more.
+
+The importer recognizes the Vencord repository layout, individual plugin folders with an index file, and standalone BetterDiscord `.plugin.js` files. For a multi-file BetterDiscord package with a manifest, [install the extracted folder](#try-a-folder). Use ordinary, unencrypted ZIPs up to 32 MiB with at most 16,384 entries and 512 candidates. Vencord source limits are 1 MiB per module and 4 MiB per import. Standalone BetterDiscord scripts can be up to 8 MiB. Keep script filenames to letters, digits, spaces, underscores, periods and hyphens.
+
 ## Install a Vencord plugin
 
 Use the Windows build from this checkout. A previous release may only offer the BetterDiscord file picker.
 
-1. Keep the plugin's source folder together, including its local imports and stylesheets. If you downloaded a repository ZIP, extract it first.
+1. For a folder install, keep the plugin's local imports and stylesheets together. You can also [open a ZIP directly](#install-from-a-zip).
 2. Drop the individual plugin folder onto BetterPhoenix, or choose **Plugins → Add plugin...** and select its **index.ts** or **index.tsx**. JavaScript and JSX entry points are accepted too.
 3. Check the plugin name and access label. **Media information** lets the plugin receive Windows playback updates. **Media controls** also lets it send supported playback commands. Choose **Enable** only if you trust the source.
 4. **Disable** stops the worker. To install a changed source folder, choose **Remove**, then add the folder again. **Undo remove** restores the archived copy with its switch off.

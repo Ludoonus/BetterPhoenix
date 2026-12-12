@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Build the pinned Windows adapter with installed MSVC/SDK tools only. */
+import { pluginZipFixtures } from './lib/plugin-zip-fixtures.mjs';
 import { embedVencordTools } from './vencord-tools/embed.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -272,6 +273,10 @@ async function build(config) {
       const musicObject = path.join(obj, 'music.obj');
       await run('compile-music', cl, [...desktopCommon, '/c', '/Fo' + musicObject, path.join(project, 'native', 'plugins', 'music.cpp')]);
       desktopObjects.push(musicObject);
+      const zipObject = path.join(obj, 'miniz-reader.obj');
+      await run('compile-zip-reader', cl, ['/nologo', '/c', '/O2', '/MT', '/DMINIZ_NO_STDIO', '/DMINIZ_NO_TIME',
+        '/DMINIZ_NO_DEFLATE_APIS', '/DMINIZ_NO_ZLIB_APIS', '/Fo' + zipObject, path.join(project, 'vendor', 'miniz', 'miniz.c')]);
+      desktopObjects.push(zipObject);
       // Published Windows assembly identity; this is platform linkage metadata.
       // https://learn.microsoft.com/en-us/windows/win32/controls/cookbook-overview
       const commonControlsAssemblyIdentity = '6595b64144ccf1df';
@@ -522,10 +527,10 @@ async function build(config) {
       await run('compile-update-helper', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-update-apply.obj'), path.join(desktopSource, 'update_apply.cpp'), ...desktopObjects.slice(0, 3), '/Fe' + path.join(stageDist, 'betterphoenix-update.exe'), ...desktopLibs, '/link', '/SUBSYSTEM:WINDOWS', '/DYNAMICBASE', '/NXCOMPAT', '/MANIFEST:EMBED']);
       publishNames.push('betterphoenix.exe', 'betterphoenix-update.exe', 'LICENSE-BetterPhoenix.txt', 'NOTICE-BetterPhoenix.txt');
       await fs.copyFile(path.join(project, 'LICENSE'), path.join(stageDist, 'LICENSE-BetterPhoenix.txt'));
-      const notices = await Promise.all(['NOTICE', 'vendor/quickjs-ng/LICENSE', 'plugins/oneko-js/assets/oneko-LICENSE.txt', 'scripts/vencord-tools/NOTICE.txt']
+      const notices = await Promise.all(['NOTICE', 'vendor/quickjs-ng/LICENSE', 'plugins/oneko-js/assets/oneko-LICENSE.txt', 'scripts/vencord-tools/NOTICE.txt', 'vendor/miniz/LICENSE']
         .map(file => fs.readFile(path.join(project, file), 'utf8')));
       await fs.writeFile(path.join(stageDist, 'NOTICE-BetterPhoenix.txt'),
-        notices[0] + '\nQuickJS-NG\n' + notices[1] + '\nOneko by adryd\n' + notices[2] + '\nVencord source importer and shared plugin host\n' + notices[3]);
+        notices[0] + '\nQuickJS-NG\n' + notices[1] + '\nOneko by adryd\n' + notices[2] + '\nVencord source importer and shared plugin host\n' + notices[3] + '\nminiz ZIP reader\n' + notices[4]);
       if (config.test) {
         const tests = path.join(stage, 'desktop-core-tests.exe');
         await run('compile-desktop-core-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-core-tests.obj'), path.join(desktopSource, 'core_tests.cpp'), ...desktopObjects.slice(0, 2), '/Fe' + tests, ...desktopLibs]);
@@ -562,8 +567,10 @@ async function build(config) {
         await fs.copyFile(path.join(project, 'examples', 'WelcomeBack.plugin.js'), path.join(uiWorkspace, 'WelcomeBack.plugin.js'));
         await fs.cp(path.join(project, 'plugins', 'spotify-controls-js', 'upstream'),
           path.join(uiWorkspace, 'original player'), { recursive: true });
-        const uiResult = await run('test-desktop-window-controls', uiTests, [path.join(stageDist, 'betterphoenix.exe'), uiWorkspace], [0], 35000);
-        if (!uiResult.stdout.includes('PASS desktop CSS mode selection saved renderer color and source restart') ||
+        await pluginZipFixtures(uiWorkspace);
+        const uiResult = await run('test-desktop-window-controls', uiTests, [path.join(stageDist, 'betterphoenix.exe'), uiWorkspace], [0], 50000);
+        if (!uiResult.stdout.includes('PASS ZIP selection cancel original TSX CSS BetterDiscord source identity limits duplicates') ||
+            !uiResult.stdout.includes('PASS desktop CSS mode selection saved renderer color and source restart') ||
             !uiResult.stdout.includes('PASS desktop linked CSS named host default deny editor preserved') ||
             !uiResult.stdout.includes('PASS desktop theme folder preview save restart missing import recovery and clear') ||
             !uiResult.stdout.includes('Native desktop UI: PASS'))

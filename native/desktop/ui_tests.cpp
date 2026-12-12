@@ -188,7 +188,7 @@ ULONGLONG launch(OwnedApp& app, const fs::path& executable, const fs::path& work
     // Save can be enabled partway through the same refresh that updates
     // Plugins. Wait for the portable startup page itself before using it.
     if (workspace.empty() && mode!=PluginWindows::MissingSelection) wait(app, [&] {
-        return IsWindowVisible(control(app, 810)) && IsWindowEnabled(control(app, 811)) &&
+        return IsWindowVisible(control(app, 810)) && (IsWindowEnabled(control(app, 811)) || IsWindowVisible(control(app,826))) &&
                send(control(app, 810), LB_GETCOUNT) > 0;
     }, "The portable Plugins page did not become ready");
     return GetTickCount64() - started;
@@ -257,8 +257,108 @@ BOOL CALLBACK findLayer(HWND window, LPARAM value) {
         bounds.right<=origin.x+area.right && bounds.bottom<=origin.y+area.bottom) probe.sprite=window;
     return TRUE;
 }
-// Uses only the disposable manager, its JS worker and two muted test players.
-// Nothing is sent to Discord or to a player outside this test.
+std::string pluginBytes(const fs::path& file) {
+    std::ifstream input(file,std::ios::binary);
+    if (!input || fs::file_size(file)>8*1024*1024) throw std::runtime_error("Missing or oversized plugin");
+    return std::string(std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>());
+}
+void chooseFromZip(OwnedApp& app, const wchar_t* query) {
+    require(IsWindowVisible(control(app,826)) && !IsWindowVisible(control(app,811)), "Expected ZIP picker");
+    send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(query));
+    require(send(control(app,810),LB_GETCOUNT)==1 && IsWindowEnabled(control(app,826)), "Search must select one plugin");
+    click(app,826);
+}
+void verifyPluginZip(const fs::path& executable, const fs::path& workspace, const fs::path& input) {
+    const auto folder = workspace / L"archive install";
+    require(fs::create_directory(folder), "Use a fresh ZIP test directory");
+    const auto exe = folder / L"betterphoenix.exe", plugins = folder / L"data/plugins";
+    fs::copy_file(executable,exe);
+    std::ofstream(folder / L"portable.flag") << "BetterPhoenix portable\n";
+    const auto zip = input / L"plugins.zip";
+    OwnedApp app;
+    for (const auto file : {L"duplicate.zip",L"invalid.zip"}) {
+        launch(app,exe,{},{},input/file);
+        require(!IsWindowVisible(control(app,826)) && text(control(app,700)).find(L"ZIP")!=std::wstring::npos,
+                "Invalid ZIP accepted");
+        close(app);
+    }
+    launch(app,exe,{},{},zip);
+    require(send(control(app,810),LB_GETCOUNT)==4, "Expected two plugin formats and two incomplete packages");
+    send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"NothingHere"));
+    require(!IsWindowEnabled(control(app,826)), "Empty selection allowed");
+    click(app,827);
+    require(!IsWindowVisible(control(app,826)) && send(control(app,810),LB_GETCOUNT)==1 &&
+        workers(app,exe).empty(), "Cancel must keep the existing library unchanged");
+    close(app);
+    launch(app,exe,{},{},zip);
+    for (const auto query : {L"missing",L"tooLarge"}) {
+        chooseFromZip(app,query);
+        require(IsWindowVisible(control(app,826)) && !text(control(app,700)).empty() &&
+            (!fs::exists(plugins) || fs::is_empty(plugins)), "Failed ZIP import wrote files");
+    }
+    chooseFromZip(app,L"WELCOMEBACK");
+    const auto welcome=plugins/L"bd-WelcomeBack.plugin.js";
+    require(pluginBytes(welcome)==pluginBytes(input/L"WelcomeBack.plugin.js") &&
+        workers(app,exe).empty() && text(control(app,811))==L"Enable", "BetterDiscord ZIP changed or executed source");
+    click(app,811);
+    wait(app,[&]{return text(control(app,700)).find(L"Start 1")!=std::wstring::npos;},"ZIP BetterDiscord script did not start");
+    click(app,811);
+    close(app);
+    launch(app,exe,{},{},zip);
+    chooseFromZip(app,L"WelcomeBack");
+    require(IsWindowVisible(control(app,826)) && text(control(app,700)).find(L"already installed")!=std::wstring::npos &&
+        pluginBytes(welcome)==pluginBytes(input/L"WelcomeBack.plugin.js"), "Duplicate ZIP plugin overwrote existing data");
+    chooseFromZip(app,L"spotifyControls");
+    const auto installed=plugins/L"vc-SpotifyControls.vencord.js";
+    const auto bytes=pluginBytes(installed);
+    require(workers(app,exe).empty() && text(control(app,811))==L"Enable" &&
+        bytes.find("vc-spotify-player")!=std::string::npos, "ZIP lost CSS or started plugin before approval");
+    click(app,816);
+    close(app);
+    launch(app,exe,{},{},input/L"original player");
+    require(pluginBytes(installed)==bytes && workers(app,exe).empty(), "Folder and ZIP imports produced different plugins");
+    close(app);
+    std::cout << "PASS ZIP selection cancel original TSX CSS BetterDiscord source identity limits duplicates\n";
+}
+
+void verifyVencordZip(const fs::path& exe) {
+    const auto folder=exe.parent_path(), plugins=folder/L"data/plugins";
+    const auto file=plugins/L"vc-SpotifyControls.vencord.js";
+    require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
+        fs::is_regular_file(folder/L"portable.flag") && fs::is_regular_file(folder/L"Vencord.zip"),
+        "Select a disposable extraction containing the pinned ZIP");
+    const auto original=pluginBytes(file);
+    OwnedApp app;
+    launch(app,exe);
+    send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"SpotifyControls"));
+    require(send(control(app,810),LB_GETCOUNT)==1 && text(control(app,811))==L"Enable" && workers(app,exe).empty(),
+            "Expected a single disabled original plugin");
+    click(app,816);
+    require(!fs::exists(file),"Could not remove the test installation");
+    close(app);
+    launch(app,exe,{},{},folder/L"Vencord.zip");
+    require(send(control(app,810),LB_GETCOUNT)==168,"Pinned repository plugin count");
+    chooseFromZip(app,L"spotifyControls");
+    require(pluginBytes(file)==original && workers(app,exe).empty() && text(control(app,811))==L"Enable",
+        "Repository ZIP import differs from local source");
+    close(app);
+    launch(app,exe,{},{},folder/L"Vencord.zip");
+    chooseFromZip(app,L"oneko");
+    const auto cat=plugins/L"vc-oneko.vencord.js";
+    require(fs::is_regular_file(cat) && text(control(app,811))==L"Enable" && workers(app,exe).empty(),
+        "Repository Oneko must install disabled");
+    click(app,811);
+    wait(app,[&]{ return workers(app,exe).size()==1 && text(control(app,811))==L"Disable"; },
+         "Original Oneko worker did not start");
+    click(app,811);
+    click(app,816);
+    require(!fs::exists(cat) && workers(app,exe).empty() && original==pluginBytes(file),
+        "Removing the original Oneko affected another plugin");
+    close(app);
+    std::cout << "PASS Vencord repository ZIP 168 entries original SpotifyControls identical disabled Oneko lifecycle\n";
+}
+
+// Only the owned worker panel and muted test players receive input.
 void verifyManagedMusic(const fs::path& exe, DWORD secondPid) {
     using Playback = winrt::Windows::Media::Playback::MediaPlaybackState;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -443,6 +543,7 @@ int wmain(int argc, wchar_t** argv) {
             verifyManagedMusic(executable, std::stoul(inputWorkspace.wstring().substr(16)));
             return 0;
         }
+        if (inputWorkspace==L"--vencord-zip") { verifyVencordZip(executable); return 0; }
         if (inputWorkspace==L"--live-plugins") { verifyLivePlugins(executable); return 0; }
         require(inputWorkspace.is_absolute() && fs::is_directory(inputWorkspace), "Pass an existing absolute project-owned test workspace");
         const auto parent = fs::canonical(inputWorkspace);
@@ -611,6 +712,7 @@ int wmain(int argc, wchar_t** argv) {
 
         // A release archive has no checkout metadata. Its marker must also win
         // over this test install's enclosing developer checkout.
+        verifyPluginZip(executable, workspace, inputWorkspace);
         const auto portableInstall = workspace / L"portable install";
         require(fs::create_directory(portableInstall), "The isolated portable install already exists");
         const auto portableExecutable = portableInstall / L"betterphoenix.exe";

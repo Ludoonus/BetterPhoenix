@@ -60,7 +60,7 @@ bool isScript(const fs::path& file) {
         !_wcsicmp(name.c_str() + name.size() - (std::size(suffix) - 1), suffix);
 }
 
-PluginInfo scriptInfo(const fs::path& file) {
+PluginInfo scriptInfo(const fs::path& file, const std::string* packaged = nullptr) {
     PluginInfo info;
     info.runtime = L"js";
     info.capabilities = BPH_CAP_OVERLAY | BPH_CAP_SETTINGS;
@@ -69,14 +69,18 @@ PluginInfo scriptInfo(const fs::path& file) {
     info.singleFile = true;
     info.name = file.stem().stem().wstring();
     std::error_code ec;
-    if (fs::file_size(file, ec) > 8 * 1024 * 1024 || ec) {
+    if ((packaged ? packaged->size() : fs::file_size(file, ec)) > 8 * 1024 * 1024 || ec) {
         info.status = L"Script is unreadable or larger than 8 MiB";
         return info;
     }
-    std::ifstream input(file, std::ios::binary);
-    std::string header(8192, '\0');
-    input.read(header.data(), static_cast<std::streamsize>(header.size()));
-    header.resize(static_cast<size_t>(input.gcount()));
+    std::string header;
+    if (packaged) header = packaged->substr(0,8192);
+    else {
+        std::ifstream input(file, std::ios::binary);
+        header.resize(8192);
+        input.read(header.data(), static_cast<std::streamsize>(header.size()));
+        header.resize(static_cast<size_t>(input.gcount()));
+    }
     const auto start = header.find("/**");
     const auto end = header.find("*/", start);
     if (start == std::string::npos || end == std::string::npos) {
@@ -767,11 +771,26 @@ fs::path PluginHost::archiveScript(const std::wstring& id) {
 }
 
 std::wstring PluginHost::installScript(const fs::path& source, bool undoRemoval) {
+    return installInput(source,undoRemoval,nullptr,0);
+}
+
+std::wstring PluginHost::installArchive(PluginArchive& archive, size_t index) {
+    return installInput({},false,&archive,index);
+}
+
+std::wstring PluginHost::installInput(const fs::path& source, bool undoRemoval, PluginArchive* archive, size_t index) {
+    const auto* item = archive ? &archive->entries().at(index) : nullptr;
     vencord::Output compiled;
     PluginInfo candidate;
     auto filename = source.filename();
-    const auto folder=package::selectedRoot(source);
-    if (!folder.empty()) {
+    const auto folder=item ? fs::path{} : package::selectedRoot(source);
+    if (item && item->betterDiscord) {
+        // A fixed prefix also keeps DOS device names out of the destination.
+        filename = "bd-" + item->key.substr(item->key.rfind('/')+1);
+        compiled.script = archive->read(item->key,8u*1024*1024).value();
+        candidate = scriptInfo(filename,&compiled.script);
+        if (!candidate.available) throw std::runtime_error("Expected a BetterDiscord script with a valid name.");
+    } else if (!folder.empty()) {
         candidate=package::describe(folder);
         if (candidate.runtime!=L"js")
             throw std::runtime_error("Add plugin accepts JavaScript packages. Native DLLs require manual installation.");
@@ -779,8 +798,8 @@ std::wstring PluginHost::installScript(const fs::path& source, bool undoRemoval)
         if (filename.empty() || filename.native().front()==L'.')
             throw std::runtime_error("Select the named folder containing the plugin.");
         candidate.folderPackage=true;
-    } else if (fs::is_directory(source) || vencord::entry(source)) {
-        compiled = vencord::compile(source);
+    } else if (item || fs::is_directory(source) || vencord::entry(source)) {
+        compiled = item ? vencord::compile(*archive,*item) : vencord::compile(source);
         candidate.runtime = L"js";
         candidate.capabilities = BPH_CAP_OVERLAY | BPH_CAP_SETTINGS;
         if (compiled.media) candidate.capabilities |= BPH_CAP_MEDIA_READ;

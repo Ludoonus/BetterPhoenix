@@ -136,7 +136,9 @@ Automatic overlays need a complete x64 installation in a recognized Windows Disc
 
 Built-in code is restored from the executable under `data/.local/bundled/`. For [multi-file JavaScript plugins](LOCAL_PLUGINS.md#try-a-folder), drop the folder containing `plugin.json` or `manifest.json` onto BetterPhoenix. To install a trusted `.plugin.js` file, choose **Add plugin...** or drop the file onto the manager. Choose **Enable** when you are ready. Try [WelcomeBack and Local clock](LOCAL_PLUGINS.md). Each enabled JS plugin has its own worker. Workers run under your account. Native DLLs run inside the manager.
 
-For the latest source build, drop a Vencord plugin folder onto the manager or use **Plugins → Add plugin...** to choose `index.ts`, `index.tsx` or a BetterDiscord `.plugin.js` file. The manager imports locally and leaves the plugin disabled. Read [plugin setup and current limits](LOCAL_PLUGINS.md#install-a-vencord-plugin) before enabling it.
+The latest source build accepts the [tested Vencord ZIP](https://codeload.github.com/Vendicated/Vencord/zip/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2) directly. Drop it onto BetterPhoenix, search for **SpotifyControls**, and choose **Add selected**. Select the installed plugin, check its media access and choose **Enable**. Start playback and [choose the player](LOCAL_PLUGINS.md#choose-a-music-source) if Spotify is unavailable. The ZIP list shows source entries, including plugins with unsupported dependencies or Discord features.
+
+You can also drop a Vencord plugin folder onto the manager or use **Plugins → Add plugin...** to choose `index.ts`, `index.tsx` or a BetterDiscord `.plugin.js` file. The manager imports locally and leaves the plugin disabled. Read [plugin setup and current limits](LOCAL_PLUGINS.md#install-a-vencord-plugin) before enabling it.
 
 ## Use the native Windows renderer
 

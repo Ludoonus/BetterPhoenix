@@ -72,6 +72,21 @@ try {
   await install(path.join(project, 'plugins', 'spotify-controls-js', 'upstream'));
   const player = path.join(data, 'plugins', 'vc-SpotifyControls.vencord.js');
   const imported = await readFile(player, 'utf8');
+  if (args.includes('--vencord-zip')) {
+    const repository = await readFile(option('--vencord-zip'));
+    if (sha256(repository) !== 'f04142a418795d221c2bd267bf6c703a1dcb6c6fd6d7cbf8816de9b392f6ed8f')
+      throw Error('Expected the pinned Vencord source archive. See docs/VENCORD_COMPAT.md.');
+    await writeFile(path.join(temporary, 'Vencord.zip'), repository, { flag: 'wx' });
+    const ui = path.resolve(project, option('--test-dir', 'build/desktop'), 'desktop-ui-tests.exe');
+    if (await realpath(ui) !== ui || !ui.startsWith(path.join(project, 'build') + path.sep))
+      throw Error('Expected the desktop UI probe from this build.');
+    const result = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--vencord-zip'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
+    if (!result.stdout.includes('PASS Vencord repository ZIP 168 entries original SpotifyControls identical disabled Oneko lifecycle') ||
+        await readFile(player, 'utf8') !== imported)
+      throw Error('Unexpected plugin after the repository ZIP import.');
+    console.log(result.stdout.trim());
+  }
   const fixtures = path.join(project, 'tests', 'fixtures', 'flux');
   await install(path.join(fixtures, 'vencord'));
   await install(path.join(fixtures, 'betterdiscord'));
@@ -159,7 +174,7 @@ try {
   if (!imported.includes('@source Vencord') || !imported.includes('vc-spotify-player') ||
       !imported.includes('PlayerComponent.tsx')) throw Error('Portable source import failed.');
   const notice = await readFile(path.join(temporary, 'NOTICE-BetterPhoenix.txt'), 'utf8');
-  for (const license of ['vendor/quickjs-ng/LICENSE', 'plugins/oneko-js/assets/oneko-LICENSE.txt', 'scripts/vencord-tools/NOTICE.txt']) {
+  for (const license of ['vendor/quickjs-ng/LICENSE', 'plugins/oneko-js/assets/oneko-LICENSE.txt', 'scripts/vencord-tools/NOTICE.txt', 'vendor/miniz/LICENSE']) {
     if (!notice.includes(await readFile(path.join(project, license), 'utf8'))) throw new Error('Missing license: ' + license);
   }
   const after = await readFile(originalPath).catch(error => { if (error.code === 'ENOENT') return null; throw error; });

@@ -85,6 +85,10 @@ The first file-based clock test required a manual redraw to appear and left 52 s
 
 ## Installing original sources
 
+[Direct ZIP import](LOCAL_PLUGINS.md#install-from-a-zip) uses the same offline compiler as folder imports. The pinned Vencord repository contained 168 top-level candidates. The Windows checks compared the installed SpotifyControls bytes from both sources and verified that the original Oneko wrapper could start, stop and be removed independently. These checks establish import and lifecycle behavior. They do not establish compatibility for all entries.
+
+The isolated UI suite checks cancellation, missing imports, duplicate paths, parent directories, oversized modules, duplicate installs, preservation of a standalone BetterDiscord script and its first activation. [Repeat the package check](VENCORD_COMPAT.md#verify-the-repository-zip).
+
 [Source import](LOCAL_PLUGINS.md#install-a-vencord-plugin) accepts a local Vencord entry or folder, compiles the static module graph offline, and stores a disabled copy. The portable UI test imports the original SpotifyControls TSX and verifies activation, [plugin-defined settings](VENCORD_COMPAT.md#shared-runtime-and-settings), worker reload, restart, removal and undo. A second test loads an independent plugin with a nested module and checks that changing the source after installation cannot change the installed copy.
 
 The [managed music test](VENCORD_COMPAT.md#verify-the-managed-music-source) used an extracted manager and its normal JS worker on Phoenix 2.0.101321 at 96 DPI. With two muted Windows media sources open, the manager selected one through the native picker. The original imported SpotifyControls component paused, sought to about 60 seconds and resumed that source. The choice survived manager restart. Closing the selected player hid the panel until the other player was explicitly selected. The installed plugin bytes stayed unchanged. This covers the Windows session provider. Spotify desktop has to expose a media session for automatic mode to work.

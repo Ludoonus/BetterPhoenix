@@ -3,6 +3,7 @@
 
 #include "../../../vendor/quickjs-ng/quickjs.h"
 #include "vencord_runtime.hpp"
+#include "../plugin_archive.hpp"
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -32,6 +33,8 @@ inline bool generated(const fs::path& file) {
 
 struct Source {
     fs::path root;
+    PluginArchive* archive = nullptr;
+    std::string prefix;
     size_t remaining = 4u * 1024 * 1024;
     unsigned requests{};
     ULONGLONG deadline = GetTickCount64() + 1800;
@@ -54,6 +57,12 @@ struct Source {
             const auto ext = relative.extension();
             if (ext != L".ts" && ext != L".tsx" && ext != L".js" && ext != L".jsx" && ext != L".css")
                 return JS_ThrowTypeError(ctx, "Unsupported module type.");
+            if (source.archive) {
+                auto text = source.archive->read(source.prefix + name, (std::min)(source.remaining, size_t(1024*1024)));
+                if (!text) return JS_UNDEFINED;
+                source.remaining -= text->size();
+                return JS_NewStringLen(ctx, text->data(), text->size());
+            }
             for (const auto& part : relative) {
                 if (part.empty() || part.native().back() == L'.')
                     return JS_ThrowTypeError(ctx, "Import must stay inside the selected folder.");
@@ -74,6 +83,9 @@ struct Source {
                 return JS_ThrowTypeError(ctx, "Could not read module %s", name.c_str());
             source.remaining -= text.size();
             return JS_NewStringLen(ctx, text.data(), text.size());
+        } catch (const std::runtime_error& error) {
+            if (source.archive) return JS_ThrowTypeError(ctx, "%s", error.what());
+            return JS_ThrowTypeError(ctx, "Could not open module %s", name.c_str());
         } catch (...) {
             return JS_ThrowTypeError(ctx, "Could not open module %s", name.c_str());
         }
@@ -104,19 +116,7 @@ struct Value {
 
 // Use a disposable compiler context. Only static imports are followed.
 // Compile-only validation below cannot invoke the plugin's entry point.
-inline Output compile(fs::path selected) {
-    selected = fs::absolute(selected).lexically_normal();
-    if (GetFileAttributesW(selected.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)
-        throw std::runtime_error("Choose an existing, unlinked plugin folder or entry file.");
-    if (fs::is_directory(selected)) {
-        for (const auto name : {L"index.tsx", L"index.ts", L"index.jsx", L"index.js"})
-            if (fs::is_regular_file(selected / name)) { selected /= name; break; }
-    }
-    if (!entry(selected) || !fs::is_regular_file(selected))
-        throw std::runtime_error("Choose a Vencord plugin folder containing index.ts or index.tsx.");
-    Source source{fs::canonical(selected.parent_path())};
-    if (source.root != selected.parent_path())
-        throw std::runtime_error("Choose an unlinked plugin folder.");
+inline Output compileSource(Source& source, const std::string& filename) {
     std::unique_ptr<JSRuntime, decltype(&JS_FreeRuntime)> runtime(JS_NewRuntime(), JS_FreeRuntime);
     if (!runtime) throw std::runtime_error("Could not start the local compiler.");
     JS_SetMemoryLimit(runtime.get(), 96u * 1024 * 1024);
@@ -134,7 +134,7 @@ inline Output compile(fs::path selected) {
     Value ready(ctx, JS_Eval(ctx, compiler.c_str(), compiler.size(), "<importer>", JS_EVAL_TYPE_GLOBAL));
     ready.check();
     auto fn = global.get("compilePlugin");
-    Value file(ctx, JS_NewString(ctx, selected.filename().string().c_str()));
+    Value file(ctx, JS_NewString(ctx, filename.c_str()));
     Value output(ctx, JS_Call(ctx, fn.v, JS_UNDEFINED, 1, &file.v));
     output.check();
     Output package;
@@ -156,6 +156,31 @@ inline Output compile(fs::path selected) {
         JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY));
     check.check();
     return package;
+}
+
+inline Output compile(fs::path selected) {
+    selected = fs::absolute(selected).lexically_normal();
+    if (GetFileAttributesW(selected.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)
+        throw std::runtime_error("Choose an existing, unlinked plugin folder or entry file.");
+    if (fs::is_directory(selected)) {
+        for (const auto name : {L"index.tsx", L"index.ts", L"index.jsx", L"index.js"})
+            if (fs::is_regular_file(selected / name)) { selected /= name; break; }
+    }
+    if (!entry(selected) || !fs::is_regular_file(selected))
+        throw std::runtime_error("Choose a Vencord plugin folder containing index.ts or index.tsx.");
+    Source source;
+    source.root = fs::canonical(selected.parent_path());
+    if (source.root != selected.parent_path())
+        throw std::runtime_error("Choose an unlinked plugin folder.");
+    return compileSource(source,selected.filename().string());
+}
+
+inline Output compile(PluginArchive& archive, const PluginArchive::Entry& item) {
+    const auto split = item.key.rfind('/') + 1;
+    Source source;
+    source.archive = &archive;
+    source.prefix = item.key.substr(0,split);
+    return compileSource(source,item.key.substr(split));
 }
 
 inline void publish(const fs::path& path, const std::string& data) {
