@@ -92,6 +92,7 @@ constexpr int kArchiveAdd = 826, kArchiveBack = 827;
 constexpr int kPluginToggle = 811;
 constexpr int kPluginAdd = 812, kPluginSearch = 813, kPluginReload = 814, kPluginFolder = 815;
 constexpr int kPluginRemove = 816, kPluginUndo = 817;
+constexpr int kPluginLog = 828, kLogText = 829, kLogRefresh = 833;
 constexpr int kPluginFocus = 819, kMusicSource = 825;
 constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOptionsNext = 832;
 constexpr int kOptionAction = 840, kOptionText = 843, kOptionChoice = 846;
@@ -431,6 +432,7 @@ private:
     bp::updates::Manager updates_;
     bp::PluginHost plugins_;
     std::vector<bp::PluginInfo> pluginList_;
+    bool viewingLog_ = false;
     std::wstring optionsId_, optionsName_;
     std::vector<bp::options::Row> optionsRows_;
     size_t firstOption_ = 0;
@@ -573,6 +575,7 @@ private:
         button(L"Open folder", kPluginFolder);
         button(L"Add selected", kArchiveAdd);
         button(L"Cancel", kArchiveBack);
+        button(L"View log", kPluginLog);
         button(L"Reload", kPluginReload);
         button(L"Remove", kPluginRemove);
         button(L"Undo remove", kPluginUndo);
@@ -584,6 +587,9 @@ private:
         button(L"Back to plugins", kOptionsBack);
         button(L"Previous", kOptionsPrev);
         button(L"Next", kOptionsNext);
+        button(L"Refresh", kLogRefresh);
+        add(L"EDIT", L"", ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_VSCROLL, kLogText, WS_EX_CLIENTEDGE);
+        SendMessageW(control(kLogText), EM_SETLIMITTEXT, 65536, 0);
         for (int i = 0; i < 3; ++i) {
             button(L"", kOptionAction+i);
             add(L"EDIT", L"", ES_AUTOHSCROLL, kOptionText+i, WS_EX_CLIENTEDGE);
@@ -680,11 +686,12 @@ private:
         move(kPluginAdd, left + content - 280, 122, 135, 36); show(kPluginAdd, listing);
         move(kPluginFolder, left + content - 135, 122, 135, 36); show(kPluginFolder, listing);
         move(kPluginList, left, 174, content, 294); show(kPluginList, plugins);
-        move(kPluginToggle, left, 490, 104, 38); show(kPluginToggle, listing);
-        move(kPluginSettings, left + 116, 490, 108, 38); show(kPluginSettings, listing);
-        move(kPluginReload, left + 236, 490, 96, 38); show(kPluginReload, listing);
-        move(kPluginRemove, left + 344, 490, 100, 38); show(kPluginRemove, listing);
-        move(kPluginUndo, left + 456, 490, 144, 38); show(kPluginUndo, listing);
+        move(kPluginToggle, left, 490, 94, 38); show(kPluginToggle, listing);
+        move(kPluginSettings, left + 102, 490, 92, 38); show(kPluginSettings, listing);
+        move(kPluginLog, left + 202, 490, 90, 38); show(kPluginLog, listing);
+        move(kPluginReload, left + 300, 490, 82, 38); show(kPluginReload, listing);
+        move(kPluginRemove, left + 390, 490, 88, 38); show(kPluginRemove, listing);
+        move(kPluginUndo, left + 486, 490, 114, 38); show(kPluginUndo, listing);
         move(kMusicSource, left + 106, 536, content - 274, 222);
         move(kPluginFocus, left + content - 154, 536, 154, 34);
         layoutOptions(left, content);
@@ -756,6 +763,10 @@ private:
             if (id == kApplyUpdate) enabled = !updateBusy_ && !busy_ && updatesLoaded_ && pendingUpdate_.has_value() && !dirty_;
             if (id == kUpdateStatus) enabled = true;
             if (id == kArchiveAdd) enabled = enabled && archive_ && SendMessageW(control(kPluginList), LB_GETCURSEL, 0, 0) != LB_ERR;
+            if (id == kPluginLog) {
+                const auto* plugin = selectedPlugin();
+                enabled = enabled && plugin && plugin->running && plugin->runtime == L"js";
+            }
             if (id == kPluginSettings) {
                 const auto* plugin = selectedPlugin();
                 enabled = enabled && plugin && plugin->running && plugins_.hasSettings(plugin->id);
@@ -764,7 +775,7 @@ private:
                 const auto* row = option((id-kOptionAction)%3);
                 enabled = enabled && row && !row->disabled && !optionsDeadline_;
             }
-            if (id >= kOptionsBack && id <= kOptionsNext) enabled = enabled && !optionsDeadline_;
+            if (id >= kOptionsBack && id <= kLogRefresh) enabled = enabled && !optionsDeadline_;
             if (id == kPluginUndo) enabled = enabled && !removedScript_.empty();
             if (id == kPluginToggle || id == kPluginReload || id == kPluginRemove) {
                 const auto* plugin = selectedPlugin();
@@ -1329,6 +1340,8 @@ private:
     }
     void layoutOptions(int left, int content) {
         const bool open = page_ == 2 && !optionsId_.empty();
+        move(kLogRefresh, left + content - 110, 120, 110, 36); show(kLogRefresh, open && viewingLog_);
+        move(kLogText, left, 174, content, height_ - 302); show(kLogText, open && viewingLog_);
         move(kOptionsBack, left, 120, 135, 36); show(kOptionsBack, open);
         move(kOptionsPrev, left + content - 220, 120, 110, 36); show(kOptionsPrev, open && firstOption_ > 0);
         move(kOptionsNext, left + content - 98, 120, 98, 36); show(kOptionsNext, open && firstOption_ + 3 < optionsRows_.size());
@@ -1363,28 +1376,43 @@ private:
     }
     void closeOptions() {
         KillTimer(hwnd_, kOptionsTimer);
+        if (viewingLog_) SetWindowTextW(control(kLogText), L"");
+        viewingLog_ = false;
         optionsId_.clear(); optionsName_.clear(); optionsRows_.clear();
         firstOption_ = 0; optionsDeadline_ = 0;
     }
     void requestOptions(const std::string& request) {
         if (optionsDeadline_) return;
-        if (!plugins_.requestSettings(optionsId_, request)) {
+        const bool sent = viewingLog_ ? plugins_.requestLog(optionsId_) : plugins_.requestSettings(optionsId_, request);
+        if (!sent) {
             closeOptions(); layout();
             setMessage(L"Could not reach the plugin. Reload it and try again.", true);
             return;
         }
         optionsDeadline_ = GetTickCount64() + 2500;
         SetTimer(hwnd_, kOptionsTimer, 30, nullptr);
-        setMessage(request.empty() ? L"Loading settings..." : L"Saving...");
+        setMessage(viewingLog_ ? L"Reading log..." : request.empty() ? L"Loading settings..." : L"Saving...");
         layout();
     }
     void pollOptions() {
         if (!optionsDeadline_) return;
         std::string response;
-        if (!plugins_.pollSettings(optionsId_, response) && GetTickCount64() < optionsDeadline_) return;
+        const bool received = plugins_.pollView(optionsId_, response);
+        if (!received && GetTickCount64() < optionsDeadline_) return;
         KillTimer(hwnd_, kOptionsTimer);
         optionsDeadline_ = 0;
         try {
+            if (viewingLog_) {
+                const auto edit = control(kLogText);
+                if (!received || !SetWindowTextW(edit, response.empty() ? L"No messages yet." : bp::wide(response).c_str()))
+                    throw std::runtime_error("Log unavailable");
+                const auto end = GetWindowTextLengthW(edit);
+                SendMessageW(edit, EM_SETSEL, static_cast<WPARAM>(end), end);
+                SendMessageW(edit, EM_LINESCROLL, 0, SendMessageW(edit, EM_GETLINECOUNT, 0, 0));
+                setMessage(L"");
+                layout();
+                return;
+            }
             auto reply = bp::options::parse(response);
             const bool opening = optionsRows_.empty();
             optionsRows_ = std::move(reply.rows);
@@ -1394,8 +1422,9 @@ private:
             else if (reply.restart) setMessage(L"Saved. Reload the plugin to apply this change.");
             else setMessage(opening ? L"" : L"Saved.");
         } catch (...) {
+            const bool log = viewingLog_;
             closeOptions(); layout();
-            setMessage(L"Could not confirm settings. Reload the plugin and check its values.", true);
+            setMessage(log ? L"Could not read the plugin log. Try reloading the plugin." : L"Could not confirm settings. Reload the plugin and check its values.", true);
         }
     }
     void applyOption(int slot) {
@@ -1734,14 +1763,21 @@ private:
                 else setMessage(L"Tab moves between controls. Enter activates. Escape returns to Discord.");
             }
             break;
+        case kPluginLog:
         case kPluginSettings:
-            if (const auto* plugin = selectedPlugin(); plugin && plugins_.hasSettings(plugin->id)) {
+            if (const auto* plugin = selectedPlugin(); plugin && plugin->running &&
+                (id == kPluginLog ? plugin->runtime == L"js" : plugins_.hasSettings(plugin->id))) {
+                viewingLog_ = id == kPluginLog;
                 optionsId_ = plugin->id;
                 optionsName_ = plugin->name.empty() ? plugin->id : plugin->name;
                 requestOptions({});
             }
             break;
-        case kOptionsBack: closeOptions(); layout(); SetFocus(control(kPluginSettings)); break;
+        case kLogRefresh: if (viewingLog_) requestOptions({}); break;
+        case kOptionsBack: {
+            const int previous = viewingLog_ ? kPluginLog : kPluginSettings;
+            closeOptions(); layout(); SetFocus(control(previous)); break;
+        }
         case kOptionsPrev: if (firstOption_ >= 3) { firstOption_ -= 3; displayOptions(); } break;
         case kOptionsNext: if (firstOption_+3 < optionsRows_.size()) { firstOption_ += 3; displayOptions(); } break;
         case kArchiveAdd: addSelected(); break;
@@ -1918,7 +1954,7 @@ private:
         const std::array<const wchar_t*, 6> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", L"Drop a theme or paste a CSS link. Choose its mode and save to apply colors." };
         if (page_==2 && archive_) label(dc, std::to_wstring(archive_->entries().size()) +
             L" found in this ZIP. Select a plugin to add it to your library.", left, 76, content);
-        else label(dc, optionsId_.empty() ? descriptions[page_] : L"Plugin settings", left, 76, content);
+        else label(dc, optionsId_.empty() ? descriptions[page_] : viewingLog_ ? L"Recent messages from this plugin. Reloading or disabling it clears the log." : L"Plugin settings", left, 76, content);
         if (page_ == 0) {
             label(dc, L"Theme name", left, 103, 246, 20);
             label(dc, L"Starting palette", left + 274, 103, content - 274, 20);
@@ -1945,7 +1981,7 @@ private:
             label(dc, empty ? L"No matches. Try a different name." :
                 L"Some plugins use Discord features that Phoenix doesn't support yet.",left,545,content,26);
         } else if (page_ == 2 && !optionsId_.empty()) {
-            paintOptions(dc, left, content);
+            if (!viewingLog_) paintOptions(dc, left, content);
         } else if (page_ == 2) {
             const bool empty = SendMessageW(control(kPluginList), LB_GETCOUNT, 0, 0) == 0;
             if (!musicOwner_.empty()) label(dc, L"Music source", left, 542, 102, 24, true, kText);

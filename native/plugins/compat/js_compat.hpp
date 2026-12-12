@@ -18,6 +18,7 @@
 #include <memory>
 #include <functional>
 #include <string>
+#include <deque>
 #include <vector>
 #include <windows.h>
 
@@ -52,7 +53,7 @@ public:
     std::wstring takeNotice();
     const std::wstring& lastError() const { return lastError_; }
     // console.* lines emitted by the plugin source, in order.
-    const std::vector<std::string>& pluginLog() const;
+    const std::deque<std::string>& pluginLog() const;
 
     // Creates the runtime, evaluates the original source and starts the
     // 100ms message-queue tick timer. Returns false without side effects on

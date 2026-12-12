@@ -385,6 +385,25 @@ void verifyVencordZip(const fs::path& exe) {
         !fs::exists(plugins/L"vc-NestedSettings.vencord.js"),"Settings probe left a worker or changed another plugin");
     close(app);
     std::cout << "PASS original CustomCommands and IgnoreActivities settings add delete push splice rerender reload\n";
+    launch(app,exe,{},{},folder/L"rule-test"/L"index.ts");
+    send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"RuleProbe"));
+    require(send(control(app,810),LB_GETCOUNT)==1 && text(control(app,811))==L"Enable",
+        "Could not install the original rule test");
+    click(app,811);
+    wait(app,[&]{ return IsWindowEnabled(control(app,828)); },"TextReplace handler failed");
+    require(!IsWindowEnabled(control(app,818)),"Log availability must not require settings");
+    click(app,828);
+    wait(app,[&]{return IsWindowEnabled(control(app,833)) && IsWindowVisible(control(app,829));},
+        "No log reply from the original handler");
+    const std::wstring message=L"error: [Vencord] TextReplace: Invalid regex: [\r\n";
+    require(text(control(app,829))==message+message,"Expected two errors and no log from the exempt channel");
+    click(app,830);
+    click(app,811);
+    click(app,816);
+    require(workers(app,exe).empty() && original==pluginBytes(file) &&
+        !fs::exists(plugins/L"vc-RuleProbe.vencord.js"),"Rule test cleanup failed");
+    close(app);
+    std::cout << "PASS original TextReplace multiline conditional exempt channel and invalid regex log\n";
     std::cout << "PASS Vencord repository ZIP 168 entries original SpotifyControls identical disabled Oneko lifecycle\n";
 }
 
@@ -780,11 +799,32 @@ int wmain(int argc, wchar_t** argv) {
         require(send(control(app, 810), LB_GETCOUNT) == 0 && !IsWindowEnabled(control(app, 811)), "Empty search left actions enabled");
         filter(L"welcome");
         require(send(control(app, 810), LB_GETCOUNT) == 1 && text(control(app, 811)) == L"Enable", "Plugin search or default state");
+        require(!IsWindowEnabled(control(app,828)), "Disabled plugin offered a log");
+        const auto inspectLog = [&](const wchar_t* expected, const wchar_t* absent) {
+            require(IsWindowEnabled(control(app,828)), "Log unavailable");
+            click(app,828);
+            const auto ready = [&] {
+                return IsWindowVisible(control(app,829)) && IsWindowEnabled(control(app,833)) &&
+                    text(control(app,829)).find(expected)!=std::wstring::npos;
+            };
+            wait(app,ready,"Missing plugin log message");
+            require((GetWindowLongPtrW(control(app,829),GWL_STYLE)&ES_READONLY) &&
+                !IsWindowVisible(control(app,810)) && text(control(app,829)).find(absent)==std::wstring::npos,
+                "Log must be read-only and contain only this worker's messages");
+            const auto before = text(control(app,829));
+            click(app,833);
+            wait(app,ready,"Could not refresh log");
+            require(text(control(app,829))==before,"Refresh duplicated a log entry");
+            click(app,830);
+            require(!IsWindowVisible(control(app,829)) && text(control(app,829)).empty(),"Log leaked into the next view");
+        };
         click(app, 811);
         wait(app, [&] { return text(control(app, 700)).find(L"Start 1") != std::wstring::npos; }, "First plugin notice");
         require(workers(app, portableExecutable).size() == 1 && IsWindowEnabled(control(app, 814)), "Expected a separate plugin worker");
+        inspectLog(L"info: [WelcomeBack] Started 1",L"Started 2");
         click(app, 814);
         wait(app, [&] { return text(control(app, 700)).find(L"Start 2") != std::wstring::npos; }, "Plugin reload lost persistent settings");
+        inspectLog(L"info: [WelcomeBack] Started 2",L"Started 1");
         auto script = workers(app, portableExecutable);
         require(script.size() == 1, "Reload leaked or lost the script worker");
         filter(L"oneko");
@@ -947,6 +987,7 @@ int wmain(int argc, wchar_t** argv) {
         {
             std::ofstream out(probe);
             out << R"TS(import { useEffect } from "react";
+import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { definePluginSettings } from "@api/Settings";
 const settings = definePluginSettings({
@@ -963,6 +1004,11 @@ const settings = definePluginSettings({
         isValid(value) { return value.length >= 4 || "At least four letters"; } }
 }).withPrivateSettings<{ unlocked: boolean }>();
 export default definePlugin({ name: "SettingsProbe", description: "Shared API test", settings,
+    start() {
+        const logger = new Logger("Probe");
+        logger.info("Ready");
+        logger.errorCustomFmt(...Logger.makeTitle("white", "Sample"), "details");
+    },
     patches: [{
         find: "#{intl::USER_PROFILE_ACCOUNT_POPOUT_BUTTON_A11Y_LABEL}",
         replacement: { match: /(AccountPanel),\{/, replace: "$self.Summary,{Wrapped:$1," }
@@ -983,6 +1029,8 @@ export default definePlugin({ name: "SettingsProbe", description: "Shared API te
         require(send(control(app,810), LB_GETCOUNT) == 1 && !IsWindowEnabled(control(app,818)),
                 "A new plugin must begin disabled");
         click(app,811);
+        inspectLog(L"error: [Vencord] Probe: Sample details",L"WelcomeBack");
+        std::cout << "PASS desktop plugin log refresh isolation reload and Vencord formatting\n";
         openSettings();
         require(!IsWindowEnabled(control(app,844)) && text(control(app,844)) == L"Hello",
                 "The plugin disabled check did not run");

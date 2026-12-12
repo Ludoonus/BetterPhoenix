@@ -7,10 +7,11 @@
 // SPDX-License-Identifier: Apache-2.0
 module.exports = class WelcomeBack {
     start() {
-        const { Data, UI } = new BdApi("WelcomeBack");
+        const { Data, Logger, UI } = new BdApi("WelcomeBack");
         const settings = Data.load("settings") ?? { starts: 0, showCount: true };
         settings.starts++;
         Data.save("settings", settings);
+        Logger.info("Started", settings.starts);
         UI.showToast(settings.showCount ? "Welcome back! Start " + settings.starts : "Welcome back!");
         this.row = document.createElement("div");
         this.row.style.background = "#263c4b";

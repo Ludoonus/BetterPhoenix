@@ -76,8 +76,10 @@ public:
     bool selectMusicSource(const std::wstring& id, const std::wstring& source);
     bool hasSettings(const std::wstring& id);
     std::string editSettings(const std::wstring& id, const std::string& request);
+    std::string pluginLog(const std::wstring& id) const;
+    bool requestLog(const std::wstring& id);
     bool requestSettings(const std::wstring& id, const std::string& request);
-    bool pollSettings(const std::wstring& id, std::string& response);
+    bool pollView(const std::wstring& id, std::string& response);
     void setPanelCss(const std::string& css);
     void adoptWorkerRegistry(const std::string& keys);
     void isolateScripts(const fs::path& executable);

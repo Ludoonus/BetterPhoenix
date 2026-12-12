@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { root, distribution, outputDirectory, sha256, verifyDistribution } from './lib/release.mjs';
+import { ruleProbe } from './lib/vencord-rule-probe.mjs';
 import { settingsProbe } from './lib/vencord-settings-probe.mjs';
 const execute = promisify(execFile);
 if (process.platform !== 'win32') throw new Error('Portable first-launch checks require Windows.');
@@ -81,6 +82,32 @@ try {
     const ui = path.resolve(project, option('--test-dir', 'build/desktop'), 'desktop-ui-tests.exe');
     if (await realpath(ui) !== ui || !ui.startsWith(path.join(project, 'build') + path.sep))
       throw Error('Expected the desktop UI probe from this build.');
+    const audit = path.join(path.dirname(ui), 'bd-package-tests.exe');
+    if (await realpath(audit) !== audit) throw Error('Expected the native package probe from this build.');
+    const report = await execute(audit, ['--audit-vencord-zip'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 120000, maxBuffer: 256 * 1024 });
+    const lines = report.stdout.trimEnd().split(/\r?\n/);
+    const entries = new Set(), compiled = new Set();
+    const rows = lines.map(line => {
+      const [folder, status, reason, ...extra] = line.split('\t');
+      if (!folder || entries.has(folder) || extra.length ||
+          !(status === 'compiled' && reason === undefined || status === 'blocked' && reason))
+        throw Error('Invalid catalogue result for ' + folder);
+      entries.add(folder);
+      if (status === 'compiled') compiled.add(folder);
+      return line;
+    });
+    if (entries.size !== 168 || !compiled.has('oneko') || !compiled.has('spotifyControls'))
+      throw Error('Missing pinned Vencord entries or required compiler support.');
+    const baseline = path.join(project, 'docs/research/VENCORD_IMPORT.tsv');
+    const snapshot = ['folder\tcompiler\tfirst_error', ...rows].join('\n') + '\n';
+    const previous = (await readFile(baseline, 'utf8')).replaceAll('\r\n', '\n');
+    if (snapshot !== previous) {
+      const old = previous.split('\n').slice(1);
+      const changed = rows.filter((line, i) => line !== old[i]);
+      throw Error('Vencord compiler results changed. Review docs/research/VENCORD_IMPORT.tsv.\n' + changed.join('\n'));
+    }
+    console.log('PASS compile-only catalogue %d compiled, %d blocked, %d checked', compiled.size, entries.size - compiled.size, entries.size);
     const source = async file => (await execute(tar, ['-xOf', 'Vencord.zip',
       'Vencord-d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/' + file],
     { cwd: temporary, env: environment, windowsHide: true, timeout: 15000, maxBuffer: 256 * 1024 })).stdout;
@@ -88,9 +115,13 @@ try {
     await mkdir(input);
     await writeFile(path.join(input, 'index.ts'), settingsProbe(
       await source('customCommands/settings.ts'), await source('ignoreActivities/index.tsx')), { flag: 'wx' });
+    const rules = path.join(temporary, 'rule-test');
+    await mkdir(rules);
+    await writeFile(path.join(rules, 'index.ts'), ruleProbe(await source('textReplace/index.tsx')), { flag: 'wx' });
     const result = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--vencord-zip'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
-    if (!result.stdout.includes('PASS original CustomCommands and IgnoreActivities settings add delete push splice rerender reload') ||
+    if (!result.stdout.includes('PASS original TextReplace multiline conditional exempt channel and invalid regex log') ||
+        !result.stdout.includes('PASS original CustomCommands and IgnoreActivities settings add delete push splice rerender reload') ||
         !result.stdout.includes('PASS Vencord repository ZIP 168 entries original SpotifyControls identical disabled Oneko lifecycle') ||
         await readFile(player, 'utf8') !== imported)
       throw Error('Unexpected plugin after the repository ZIP import.');

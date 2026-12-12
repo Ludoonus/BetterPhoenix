@@ -458,7 +458,7 @@ async function build(config) {
         // manifest.json + index.js packages, shared console/timer/storage
         // contracts, actionable rejection of BdApi and TypeScript sources.
         const bdTests = path.join(stage, 'bd-package-tests.exe');
-        await run('compile-bd-package-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'bd-package-tests.obj'), path.join(project, 'native', 'plugins', 'compat', 'bd_package_tests.cpp'), '/Fe' + bdTests, ...desktopObjects.slice(4), ...desktopLibs]);
+        await run('compile-bd-package-tests', cl, [...desktopCommon, '/I' + obj, '/Fo' + path.join(obj, 'bd-package-tests.obj'), path.join(project, 'native', 'plugins', 'compat', 'bd_package_tests.cpp'), '/Fe' + bdTests, ...desktopObjects.slice(4), ...desktopLibs]);
         const bdWorkspace = await safeDirectory(stage, path.join(stage, 'bd-package-workspace', 'plugins'));
         await fs.cp(path.join(project, 'tests', 'fixtures', 'bd-package'), bdWorkspace, { recursive: true });
         await fs.cp(path.join(project, 'examples', 'local-clock'), path.join(bdWorkspace, 'local-clock'), { recursive: true });

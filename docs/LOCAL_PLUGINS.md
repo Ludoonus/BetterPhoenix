@@ -52,6 +52,14 @@ You can also open the manager with a local folder from PowerShell. The path must
 .\betterphoenix.exe --install-plugin "D:\Plugins\spotifyControls"
 ```
 
+### View a plugin log
+
+In **Plugins**, select a running JavaScript plugin and choose **View log**. Choose **Refresh** for newer messages. Select text and press Ctrl+C to copy it. Check the text for private information before sharing it.
+
+The log belongs to the current run. Reloading or disabling a plugin clears its messages. Closing the log leaves the worker running. If a plugin fails to start, check the message at the bottom of the plugin list. The log viewer requires a running worker.
+
+The [WelcomeBack example](../examples/WelcomeBack.plugin.js) writes its start count with `new BdApi("WelcomeBack").Logger.info(...)`. See the [logging APIs and limits](VENCORD_COMPAT.md#plugin-logging) for other supported calls.
+
 ### Keyboard controls
 
 In **Plugins**, select a running plugin. When its interactive panel is visible over Discord, choose **Focus controls**. Use **Tab** and **Shift+Tab** to move, **Enter** or **Space** to activate a button, and **Escape** to return to Discord. Use the arrow keys, **Home** and **End** on sliders. The **Menu** key or **Shift+F10** opens a control’s menu if the plugin provides one.

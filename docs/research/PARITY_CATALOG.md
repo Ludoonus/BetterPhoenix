@@ -2,6 +2,12 @@
 
 As of **2026-12-10, America/New_York**. This is a planning snapshot, not a claim that the listed features work in BetterPhoenix.
 
+## Windows compiler check
+
+The [native import report](VENCORD_IMPORT.tsv) covers the 168 top-level entries in the pinned Vencord ZIP. The Windows importer compiled 84 entry points and stopped on an unsupported import for 84. This check only parses and compiles. It cannot establish activation, UI parity or correct behavior in Discord.
+
+The most frequent first missing imports were `@api/ContextMenu` (12), `@components/Button` (8), `@api/UserSettings` (7) and `@api/ChatButtons` (5). A plugin can need more than the first missing dependency. Use the [repository ZIP check](../VENCORD_COMPAT.md#verify-the-repository-zip) to reproduce the full report.
+
 ## Scope and evidence
 
 Functional parity means reproducing an extension's useful behavior through a documented Phoenix adapter and verifying it in the native client. It does not mean that Electron JavaScript, React components, webpack patches or arbitrary browser CSS run unchanged inside GPUI.

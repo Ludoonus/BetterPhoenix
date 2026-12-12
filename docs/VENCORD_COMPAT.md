@@ -23,6 +23,16 @@ The [settings API](../native/plugins/compat/vencord/api-Settings.js) reads Venco
 
 The [mount adapter](../native/plugins/compat/vencord/mount.js) recognizes one Discord surface, the account panel, by its localization key. It reads the component name and the prop for the original component from a plugin's wrapper replacement. The desktop UI test uses a different method and prop from SpotifyControls and includes an unrelated method that throws if called. The adapter treats the native account row as already present. It cannot supply a React representation of that row, execute arbitrary Webpack replacements or reserve space in the sidebar.
 
+### Plugin logging
+
+The Windows [log viewer](LOCAL_PLUGINS.md#view-a-plugin-log) reads the selected worker's current messages. Each worker keeps up to 256 recent entries and 60 KiB of UTF-8 text including line endings. An entry has a 4 KiB limit including the severity prefix. Older entries expire first. Refresh requests a snapshot through the existing settings channel. There is no continuous log stream or automatic file export.
+
+- [Vencord Logger](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/utils/Logger.ts) is available through the named `Logger` import from `@utils/Logger`. The [adapter](../native/plugins/compat/vencord/utils-Logger.js) supports `log`, `debug`, `info`, `warn`, `error`, `makeTitle` and `errorCustomFmt`.
+- [BetterDiscord Logger](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/logger.ts) supports the same five levels and `stacktrace`. Pass a plugin name first on `BdApi.Logger`, or use the logger from `new BdApi(name)` and omit that argument.
+- The native viewer uses plain text. Browser CSS, interactive object inspection and collapsible console groups are unavailable. Objects use JavaScript string conversion. The worker flattens embedded line breaks and preserves complete UTF-8 characters at the cutoff.
+
+The [repository ZIP check](#verify-the-repository-zip) runs the original [TextReplace](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/textReplace/index.tsx) regex parser, rule engine and pre-send handler against local drafts. It checks conditional replacements, multiline text, the exempt channel and invalid patterns in the log. The [probe](../scripts/lib/vencord-rule-probe.mjs) supplies sample rules. Live composer integration and the plugin's settings components remain unverified.
+
 ### BetterDiscord rendering
 
 Accessing `BdApi.React` or `BdApi.ReactDOM` starts the [shared renderer](../native/plugins/compat/vencord/betterdiscord.js) in that plugin's worker. The [native test](../native/plugins/compat/bd_package_tests.cpp) mounts a counter, sends a Windows click and checks the new state, CSS pixels, portal, rerender and effect cleanup. It also checks that stopping the plugin releases forgotten roots and styles. This is a test component. Third-party React plugins still need individual checks.
@@ -212,6 +222,8 @@ node scripts/check-portable.mjs --vencord-zip .\build\Vencord.zip --managed-medi
 ~~~
 
 The optional check expects archive SHA-256 `f04142a418795d221c2bd267bf6c703a1dcb6c6fd6d7cbf8816de9b392f6ed8f`. This pins the test input only. The desktop picker also accepts other archives. The test uses a disposable extraction, imports the player from its original folder and compares it byte for byte with the result of selecting the plugin from the ZIP. It also starts and removes Oneko, then runs the [two-player test](#verify-the-managed-music-source) with the ZIP-installed player.
+
+The native test also compiles every top-level source through the same ZIP reader and compiler the manager uses. It compares each result and first error with the [checked-in report](research/VENCORD_IMPORT.tsv). Entry points are never executed during this scan. To review the raw output after a compiler change, run `bd-package-tests.exe --audit-vencord-zip` from a directory containing the pinned `Vencord.zip`. The table keeps the folder, compiler result and first error for each entry in that order.
 
 The same command runs a [settings probe](../scripts/lib/vencord-settings-probe.mjs) in the extracted app. It takes the unmodified tag functions from [CustomCommands](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/customCommands/settings.ts) and the activity toggle from [IgnoreActivities](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/ignoreActivities/index.tsx). It checks that an observing component updates after each addition and removal and sees the same values after a worker reload. Command registration and the mouse event are local test doubles. The probe does not change Discord activities or register commands in chat. Full support for both plugins remains unverified.
 

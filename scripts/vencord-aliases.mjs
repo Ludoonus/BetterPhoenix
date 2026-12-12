@@ -14,6 +14,7 @@ export const aliases = {
     "@utils/css": "utils-css.js",
     "@utils/discord": "utils-discord.js",
     "@utils/lazyReact": "utils-lazyReact.js",
+    "@utils/Logger": "utils-Logger.js",
     "@utils/misc": "utils-misc.js",
     "@utils/react": "utils-react.js",
     "@utils/text": "utils-text.js",

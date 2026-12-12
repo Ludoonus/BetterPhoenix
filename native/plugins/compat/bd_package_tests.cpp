@@ -6,6 +6,7 @@
 // (Vencord oneko wrapper) must fail honestly, never silently.
 #include "../host.hpp"
 #include "js_compat.hpp"
+#include "source_import.hpp"
 #include "player_frame_test.hpp"
 #include <objbase.h>
 #include <winsqlite/winsqlite3.h>
@@ -37,6 +38,29 @@ void pumpFor(std::chrono::milliseconds duration) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1],"--audit-vencord-zip")==0) {
+        // The portable check verifies the digest before using this directory.
+        // Compile only. Do not publish, activate, or evaluate plugin code.
+        try {
+            bp::PluginArchive archive(bp::fs::current_path()/L"Vencord.zip");
+            for (const auto& entry : archive.entries()) {
+                if (entry.betterDiscord || entry.label.find_first_of("\r\n\t")!=std::string::npos) return 2;
+                try {
+                    const auto result=bp::vencord::compile(archive,entry);
+                    if (result.script.empty()) return 1;
+                    std::printf("%s\tcompiled\n",entry.label.c_str());
+                } catch (const std::runtime_error& error) {
+                    std::string reason(error.what());
+                    for (char& c:reason) if (c=='\t' || c=='\r' || c=='\n') c=' ';
+                    std::printf("%s\tblocked\t%s\n",entry.label.c_str(),reason.c_str());
+                }
+            }
+            return 0;
+        } catch (const std::exception& error) {
+            std::fprintf(stderr,"Catalogue failed: %s\n",error.what());
+            return 1;
+        }
+    }
     if (argc < 2) { std::printf("usage: bd-package-tests <workspace>\n"); return 2; }
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) { std::printf("FAIL: CoInitializeEx\n"); return 1; }
     const bp::fs::path workspace = bp::fs::path(argv[1]);
@@ -77,6 +101,28 @@ int main(int argc, char** argv) {
         if (probe.debugRun("timerResult")!="1") { std::puts("FAIL elapsed timer"); return 1; }
         std::puts("PASS elapsed timer independent of input frames");
         if (probe.takeNotice() != L"Ready") return 1;
+        if (probe.debugRun(R"JS((() => {
+            const a = new BdApi("First").Logger, b = new BdApi("Second").Logger;
+            a.debug("one", 2);
+            b.warn("two");
+            BdApi.Logger.info("Global", "three");
+            a.stacktrace("trace", new Error("broken"));
+            BdApi.Logger.stacktrace("Global", "stack", new Error("cause"));
+            console.log({ toString() { throw Error("bad string"); } }, "alive");
+            console.log("after\0null\nnext");
+            return Object.isFrozen(a) && Object.isFrozen(BdApi.Logger);
+        })())JS") != "true") return 1;
+        const auto& entries = probe.pluginLog();
+        auto contains = [&](const char* prefix) {
+            return std::any_of(entries.begin(),entries.end(),[&](const auto& line){return line.starts_with(prefix);});
+        };
+        if (!contains("debug: [First] one 2") || !contains("warn: [Second] two") ||
+            !contains("info: [Global] three") || !contains("error: [First] trace Error: broken") ||
+            !contains("error: [Global] stack Error: cause") || !contains("log: ? alive") ||
+            !contains("log: after null next")) {
+            std::puts("FAIL bound or global logger");
+            return 1;
+        }
         probe.stop();
         if (probe.lastError() != L"") { std::printf("FAIL: probe error: %ls\n", probe.lastError().c_str()); return 1; }
         const auto& log = probe.pluginLog();
@@ -91,6 +137,22 @@ int main(int argc, char** argv) {
         if (!hasStore) { std::printf("FAIL: localStorage round trip not observed\n"); return 1; }
         if (!hasTimer) { std::printf("FAIL: setTimeout did not fire on the tick\n"); return 1; }
         if (!hasReject) { std::printf("FAIL: BdApi object not exposed\n"); return 1; }
+        // Exercise eviction in a fresh realm so the earlier lifecycle evidence
+        // cannot be displaced. Do not show an unrelated plugin's log.
+        bp::compat::JsCompatRuntime ring(client, {}, workspace / L"plugins/bd-probe/index.js");
+        if (!ring.start()) return 1;
+        ring.debugRun("for(let i=0;i<270;i++) console.info(i)");
+        const auto& recent = ring.pluginLog();
+        if (recent.size()!=256 || recent.front()!="info: 14" || recent.back()!="info: 269") return 1;
+        ring.debugRun("for(let i=0;i<20;i++) console.warn('a'.repeat(4088)+'\\u2603');console.error('latest')");
+        size_t total=0;
+        for (const auto& line:recent) {
+            total+=line.size()+2;
+            if (line.size()>4096 || line.ends_with("\xe2\x98")) return 1;
+        }
+        if (total>60*1024 || recent.back()!="error: latest" || contains("error: latest")) return 1;
+        ring.stop();
+        std::puts("PASS shared plugin log bound global stacktrace unicode eviction isolation");
         bool hasDataStore = false, hasDelete = false, hasNotice = false;
         for (const auto& line : log) {
             if (line.find("log: datastore:7") != std::string::npos) hasDataStore = true;

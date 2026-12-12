@@ -535,7 +535,8 @@ struct JsCompatRuntime::Impl {
     bool started = false;
     unsigned long long ticks = 0;
     unsigned long long framesRendered = 0;
-    std::vector<std::string> log;
+    std::deque<std::string> log;
+    size_t logBytes = 0;
     struct Timer {
         unsigned long long id;
         JSValue callback;
@@ -611,7 +612,7 @@ bool JsCompatRuntime::overlayVisible() const {
 }
 
 
-const std::vector<std::string>& JsCompatRuntime::pluginLog() const { return impl_->log; }
+const std::deque<std::string>& JsCompatRuntime::pluginLog() const { return impl_->log; }
 
 static JSValue bpRequestAnimationFrame(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* self = JsCompatRuntime::fromContext(ctx);
@@ -782,17 +783,35 @@ static const char* kConsoleLevels[] = { "log", "warn", "error", "info", "debug" 
 template <int Idx>
 static JSValue bpConsoleMethodMagic(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int) {
     auto* self = JsCompatRuntime::fromContext(ctx);
+    if (!self) return JS_UNDEFINED;
+    constexpr size_t limit = 4096;
     std::string line = kConsoleLevels[Idx];
     line += ": ";
-    for (int i = 0; i < argc; ++i) {
-        if (i) line += " ";
-        const char* text = JS_ToCString(ctx, argv[i]);
-        if (text) line.append(text, (std::min)(std::strlen(text), size_t{4096} - (std::min)(line.size(), size_t{4096})));
-        else line += "?";
-        if (text) JS_FreeCString(ctx, text);
-        if (line.size() >= 4096) break;
+    for (int i = 0; i < argc && line.size() < limit; ++i) {
+        if (i) line += ' ';
+        size_t length = 0;
+        const char* text = JS_ToCStringLen(ctx, &length, argv[i]);
+        if (!text) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            line.append("?", (std::min)(size_t{1}, limit - line.size()));
+            continue;
+        }
+        size_t count = (std::min)(length, limit - line.size());
+        while (count && count < length && (static_cast<unsigned char>(text[count]) & 0xc0) == 0x80) --count;
+        line.append(text, count);
+        JS_FreeCString(ctx, text);
+        if (count < length) break;
     }
-    if (self && self->impl()->log.size() < 256) self->impl()->log.push_back(std::move(line));
+    // A line cannot terminate the IPC string or start another log record.
+    for (char& ch : line) if (static_cast<unsigned char>(ch) < 32) ch = ' ';
+    auto& state = *self->impl();
+    const size_t bytes = line.size() + 2;
+    while (state.log.size() >= 256 || state.logBytes + bytes > 60 * 1024) {
+        state.logBytes -= state.log.front().size() + 2;
+        state.log.pop_front();
+    }
+    state.logBytes += bytes;
+    state.log.push_back(std::move(line));
     return JS_UNDEFINED;
 }
 
@@ -1081,6 +1100,19 @@ R"JS(
             }
         };
     }
+    function loggerScope(bound) {
+        const logger = {};
+        for (const level of ["log", "debug", "info", "warn", "error", "stacktrace"]) {
+            logger[level] = (...args) => {
+                const name = bound ?? args.shift();
+                if (level === "stacktrace") {
+                    const [message, error] = args;
+                    console.error("[" + name + "]", message, error, error?.stack || "");
+                } else console[level]("[" + name + "]", ...args);
+            };
+        }
+        return Object.freeze(logger);
+    }
     function Api(name) {
         if (!new.target || typeof name !== 'string' || !name) throw new TypeError('Use new BdApi(pluginName)');
         this.Data = {
@@ -1088,6 +1120,7 @@ R"JS(
             save: (key, value) => data.save(name, key, value),
             delete: key => data.delete(name, key)
         };
+        this.Logger = loggerScope(name);
         this.Hooks = hookScope(name);
         this.UI = ui;
         this.Plugins = plugins;
@@ -1095,9 +1128,9 @@ R"JS(
         this.ContextMenu = menu;
         this.DOM = dom.scope(name);
     }
-    Object.assign(Api, {Plugins: plugins, Hooks: hookScope(), Patcher: patches.scope(), Data: data, DataStore: legacy, UI: ui, ContextMenu: menu,
+    Object.assign(Api, {Plugins: plugins, Logger: loggerScope(), Hooks: hookScope(), Patcher: patches.scope(), Data: data, DataStore: legacy, UI: ui, ContextMenu: menu,
         loadData: data.load, saveData: data.save, deleteData: data.delete});
-    for (const name of ['Components','Alerts','Modal','webpack','Logger','Notifier']) {
+    for (const name of ['Components','Alerts','Modal','webpack','Notifier']) {
         const descriptor = {get() { throw new Error('unsupported contract: BdApi.' + name + ' is unavailable in native Phoenix'); }};
         Object.defineProperty(Api, name, descriptor);
         Object.defineProperty(Api.prototype, name, descriptor);

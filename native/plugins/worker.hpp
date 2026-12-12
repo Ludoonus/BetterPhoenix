@@ -16,9 +16,11 @@ struct Channel {
     DWORD protocol;
     wchar_t id[257], entry[1024], error[512], notice[513];
     DWORD capabilities, hasSettings;
-    // State 0 is idle, 1 gives the worker ownership, 2 returns it to the manager.
-    volatile LONG settingsState;
-    char settings[65536];
+    // The settings page and log viewer are mutually exclusive. Both use
+    // the same single-flight channel without allocating another shared buffer.
+    enum : LONG { Idle, Edit, ReadLog, Reply };
+    volatile LONG viewState;
+    char view[65536];
     // Only the selected media plugin is queried, on the existing manager
     // status timer. The worker sends app identities, never track contents.
     volatile LONG sourceQuery, sourceChange;
@@ -150,7 +152,7 @@ public:
         if (!mapping_.attach(CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE,
                 0, sizeof(Channel), nullptr))) return false;
         auto& channel = *mapping_.data;
-        channel.protocol = 6;
+        channel.protocol = 7;
         if (!channel.publishRegistry(registry)) {
             p.status = L"Enabled plugin names exceed the 64 KiB worker limit.";
             return false;
@@ -242,21 +244,22 @@ public:
     }
     bool hasSettings() const { return mapping_.data->hasSettings != 0; }
 
-    bool requestSettings(const std::string& request) {
+    bool requestView(const std::string& request, bool log) {
         auto& c = *mapping_.data;
-        if (!hasSettings() || request.size() >= sizeof(c.settings) ||
-            InterlockedCompareExchange(&c.settingsState, 0, 0) == 1) return false;
+        const auto state = InterlockedCompareExchange(&c.viewState, 0, 0);
+        if ((!log && !hasSettings()) || request.size() >= sizeof(c.view) ||
+            (state != Channel::Idle && state != Channel::Reply)) return false;
         // Starting a new request also discards any abandoned reply.
-        memcpy(c.settings, request.c_str(), request.size() + 1);
-        InterlockedExchange(&c.settingsState, 1);
+        memcpy(c.view, request.c_str(), request.size() + 1);
+        InterlockedExchange(&c.viewState, log ? Channel::ReadLog : Channel::Edit);
         return true;
     }
 
-    bool pollSettings(std::string& result) {
+    bool pollView(std::string& result) {
         auto& c = *mapping_.data;
-        if (InterlockedCompareExchange(&c.settingsState, 0, 0) != 2) return false;
-        result.assign(c.settings, strnlen_s(c.settings, sizeof(c.settings)));
-        InterlockedExchange(&c.settingsState, 0);
+        if (InterlockedCompareExchange(&c.viewState, 0, 0) != Channel::Reply) return false;
+        result.assign(c.view, strnlen_s(c.view, sizeof(c.view)));
+        InterlockedExchange(&c.viewState, Channel::Idle);
         return true;
     }
 
@@ -291,7 +294,7 @@ inline int runWorker(HANDLE handle) {
     Mapping mapping;
     if (!mapping.attach(handle)) return 2;
     auto& c = *mapping.data;
-    if (c.protocol != 6 || c.id[std::size(c.id) - 1] || c.entry[std::size(c.entry) - 1]) return 2;
+    if (c.protocol != 7 || c.id[std::size(c.id) - 1] || c.entry[std::size(c.entry) - 1]) return 2;
     const auto fail = [&](const std::wstring& message) {
         wcsncpy_s(c.error, message.c_str(), _TRUNCATE);
         InterlockedExchange(&c.ready, -1);
@@ -327,13 +330,14 @@ inline int runWorker(HANDLE handle) {
             c.receiveCss(host);
             if (c.capabilities & BPH_CAP_MEDIA_READ) c.updateSources(host,id);
             InterlockedExchange(&c.panel,HandleToLong(host.keyboardPanel(id)));
-            if (InterlockedCompareExchange(&c.settingsState, 0, 0) == 1) {
-                const std::string request(c.settings, strnlen_s(c.settings, sizeof(c.settings)));
-                const auto response = host.editSettings(id, request);
-                if (response.size() < sizeof(c.settings))
-                    memcpy(c.settings, response.c_str(), response.size() + 1);
-                else c.settings[0] = 0;
-                InterlockedExchange(&c.settingsState, 2);
+            const auto view = InterlockedCompareExchange(&c.viewState, 0, 0);
+            if (view == Channel::Edit || view == Channel::ReadLog) {
+                const std::string request(c.view, strnlen_s(c.view, sizeof(c.view)));
+                const auto response = view == Channel::ReadLog ? host.pluginLog(id) : host.editSettings(id, request);
+                if (response.size() < sizeof(c.view))
+                    memcpy(c.view, response.c_str(), response.size() + 1);
+                else c.view[0] = 0;
+                InterlockedExchange(&c.viewState, Channel::Reply);
             }
 
             if (!InterlockedCompareExchange(&c.hasNotice, 0, 0)) c.publish(host.takeNotice());

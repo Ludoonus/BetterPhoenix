@@ -387,14 +387,30 @@ std::string PluginHost::editSettings(const std::wstring& id, const std::string& 
     return static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->editSettings(request);
 }
 
-bool PluginHost::requestSettings(const std::wstring& id, const std::string& request) {
-    const auto it = impl_->workers.find(id);
-    return it != impl_->workers.end() && it->second->requestSettings(request);
+std::string PluginHost::pluginLog(const std::wstring& id) const {
+    const auto* p = impl_->byId(id);
+    if (!p || !p->jsRuntime) return {};
+    std::string snapshot;
+    for (const auto& line : static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->pluginLog()) {
+        snapshot += line;
+        snapshot += "\r\n";
+    }
+    return snapshot;
 }
 
-bool PluginHost::pollSettings(const std::wstring& id, std::string& response) {
+bool PluginHost::requestLog(const std::wstring& id) {
     const auto it = impl_->workers.find(id);
-    return it != impl_->workers.end() && it->second->pollSettings(response);
+    return it != impl_->workers.end() && it->second->requestView({}, true);
+}
+
+bool PluginHost::requestSettings(const std::wstring& id, const std::string& request) {
+    const auto it = impl_->workers.find(id);
+    return it != impl_->workers.end() && it->second->requestView(request, false);
+}
+
+bool PluginHost::pollView(const std::wstring& id, std::string& response) {
+    const auto it = impl_->workers.find(id);
+    return it != impl_->workers.end() && it->second->pollView(response);
 }
 
 bool PluginHost::start(const std::wstring& id) {
