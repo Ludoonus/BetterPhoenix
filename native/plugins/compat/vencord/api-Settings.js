@@ -36,6 +36,96 @@ function decode(d, input) {
     }
 }
 
+// Each store owns its wrappers. Keep the plain tree free of proxies, including
+// when splice moves an element or the plugin assigns a value read from store.
+const mutators = new Set(["copyWithin", "fill", "pop", "push", "reverse", "shift", "sort", "splice", "unshift"]);
+function container(value) {
+    if (!value || typeof value !== "object") return false;
+    const proto = Object.getPrototypeOf(value);
+    return Array.isArray(value) || proto === Object.prototype || proto === null;
+}
+
+function cloneDefault(value) {
+    if (!container(value)) return value;
+    if (Array.isArray(value)) return value.map(cloneDefault);
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, cloneDefault(item)]));
+}
+
+function observableStore(data, changed) {
+    const raw = new WeakMap();
+    const roots = new Map();
+    function observe(target, owner) {
+        if (owner?.views.has(target)) return owner.views.get(target);
+        let batching = false, dirty = false;
+        function mutate(key, value, remove) {
+            const had = Object.hasOwn(target, key);
+            const old = target[key];
+            value = raw.get(value) ?? value;
+            if (remove ? !had : had && Object.is(old, value)) return true;
+            const array = Array.isArray(target);
+            const length = array && target.length;
+            const tail = !batching && array && key === "length" && value < length ? target.slice(value) : null;
+            // An object received from JSON may have a key named "__proto__".
+            // New keys are always own data properties.
+            const ok = remove ? Reflect.deleteProperty(target, key)
+                : had ? Reflect.set(target, key, value)
+                : Reflect.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
+            if (!ok || (owner && data[owner.key] !== owner.root)) return ok;
+            if (batching) { dirty = true; return true; }
+            try {
+                changed(owner ? owner.key : key);
+            } catch (error) {
+                if (had) target[key] = old;
+                else delete target[key];
+                if (array) target.length = length;
+                if (tail) for (const i of Object.keys(tail)) target[length - tail.length + Number(i)] = tail[i];
+                throw error;
+            }
+            if (!owner) roots.delete(key);
+            return true;
+        }
+        const proxy = new Proxy(target, {
+            get(_, key, receiver) {
+                const value = Reflect.get(target, key, receiver);
+                // One push or splice can issue many writes. Persist only the
+                // final array and never expose an intermediate hole to React.
+                if (owner && Array.isArray(target) && mutators.has(key) && value === Array.prototype[key]) {
+                    return function (...args) {
+                        if (this !== proxy || batching) return Reflect.apply(value, this, args);
+                        const before = target.slice();
+                        batching = true;
+                        dirty = false;
+                        try {
+                            const result = Reflect.apply(value, proxy, args);
+                            batching = false;
+                            if (dirty) changed(owner.key);
+                            return result;
+                        } catch (error) {
+                            target.length = 0;
+                            target.length = before.length;
+                            Object.assign(target, before);
+                            throw error;
+                        } finally { batching = false; }
+                    };
+                }
+                if (!Object.hasOwn(target, key) || !container(value)) return value;
+                let scope = owner || roots.get(key);
+                if (!owner && scope?.root !== value) {
+                    scope = { key, root: value, views: new WeakMap() };
+                    roots.set(key, scope);
+                }
+                return observe(value, scope);
+            },
+            set(_, key, value) { return mutate(key, value, false); },
+            deleteProperty(_, key) { return mutate(key, undefined, true); }
+        });
+        raw.set(proxy, target);
+        owner?.views.set(target, proxy);
+        return proxy;
+    }
+    return observe(data);
+}
+
 export function definePluginSettings(def, checks = {}) {
     const data = Object.create(null);
     const listeners = new Set();
@@ -47,7 +137,7 @@ export function definePluginSettings(def, checks = {}) {
         if (Object.hasOwn(checks, key)) Object.assign(d, checks[key]);
         let value = Object.hasOwn(saved, key) ? saved[key] : undefined;
         if (d.type === T.BIGINT && typeof value === "string" && /^-?\d+$/.test(value)) value = BigInt(value);
-        data[key] = value !== undefined && validType(d, value) ? value : initial(d);
+        data[key] = value !== undefined && validType(d, value) ? value : cloneDefault(initial(d));
     }
     for (const [key, value] of Object.entries(saved)) if (!Object.hasOwn(def, key)) data[key] = value;
 
@@ -55,23 +145,19 @@ export function definePluginSettings(def, checks = {}) {
     function persist() {
         localStorage.setItem(storageKey, JSON.stringify(data, (_, v) => typeof v === "bigint" ? String(v) : v));
     }
-    const store = new Proxy(data, {
-        set(_, key, value) {
-            const old = data[key];
-            if (Object.is(old, value)) return true;
-            data[key] = value;
-            try {
-                persist();
-                if (Object.hasOwn(def, key)) def[key].onChange?.call(settings, value);
-            } catch (error) {
-                data[key] = old;
-                persist();
-                throw error;
-            }
-            revisions.set(key, ++version);
-            for (const listener of listeners) listener();
-            return true;
+    const store = observableStore(data, key => {
+        const callback = Object.hasOwn(def, key) && def[key].onChange;
+        const previous = callback && localStorage.getItem(storageKey);
+        persist();
+        try {
+            if (callback) callback.call(settings, data[key]);
+        } catch (error) {
+            if (previous === null) localStorage.removeItem(storageKey);
+            else localStorage.setItem(storageKey, previous);
+            throw error;
         }
+        revisions.set(key, ++version);
+        for (const listener of listeners) listener();
     });
     const settings = {
         store, plain: data, def, descriptors: def, pluginName: "",

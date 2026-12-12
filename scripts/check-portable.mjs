@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { readFile, realpath, lstat, mkdtemp, rm, statfs, writeFile } from 'node:fs/promises';
+import { readFile, realpath, lstat, mkdir, mkdtemp, rm, statfs, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { root, distribution, outputDirectory, sha256, verifyDistribution } from './lib/release.mjs';
+import { settingsProbe } from './lib/vencord-settings-probe.mjs';
 const execute = promisify(execFile);
 if (process.platform !== 'win32') throw new Error('Portable first-launch checks require Windows.');
 const args = process.argv.slice(2);
@@ -80,9 +81,17 @@ try {
     const ui = path.resolve(project, option('--test-dir', 'build/desktop'), 'desktop-ui-tests.exe');
     if (await realpath(ui) !== ui || !ui.startsWith(path.join(project, 'build') + path.sep))
       throw Error('Expected the desktop UI probe from this build.');
+    const source = async file => (await execute(tar, ['-xOf', 'Vencord.zip',
+      'Vencord-d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/' + file],
+    { cwd: temporary, env: environment, windowsHide: true, timeout: 15000, maxBuffer: 256 * 1024 })).stdout;
+    const input = path.join(temporary, 'settings-test');
+    await mkdir(input);
+    await writeFile(path.join(input, 'index.ts'), settingsProbe(
+      await source('customCommands/settings.ts'), await source('ignoreActivities/index.tsx')), { flag: 'wx' });
     const result = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--vencord-zip'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
-    if (!result.stdout.includes('PASS Vencord repository ZIP 168 entries original SpotifyControls identical disabled Oneko lifecycle') ||
+    if (!result.stdout.includes('PASS original CustomCommands and IgnoreActivities settings add delete push splice rerender reload') ||
+        !result.stdout.includes('PASS Vencord repository ZIP 168 entries original SpotifyControls identical disabled Oneko lifecycle') ||
         await readFile(player, 'utf8') !== imported)
       throw Error('Unexpected plugin after the repository ZIP import.');
     console.log(result.stdout.trim());

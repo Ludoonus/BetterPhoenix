@@ -355,6 +355,36 @@ void verifyVencordZip(const fs::path& exe) {
     require(!fs::exists(cat) && workers(app,exe).empty() && original==pluginBytes(file),
         "Removing the original Oneko affected another plugin");
     close(app);
+    // These handlers come from the pinned repository, with command delivery
+    // and activity events isolated to the disposable test worker.
+    launch(app,exe,{},{},folder/L"settings-test"/L"index.ts");
+    send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"NestedSettings"));
+    require(send(control(app,810),LB_GETCOUNT)==1 && text(control(app,811))==L"Enable",
+        "Could not install the original settings probe");
+    click(app,811);
+    const auto inspect = [&](const wchar_t* expected) {
+        wait(app,[&]{ return IsWindowEnabled(control(app,818)); },"Missing worker settings");
+        click(app,818);
+        wait(app,[&]{ return text(control(app,700)).empty() && IsWindowEnabled(control(app,840)) &&
+            text(control(app,844))==expected; },"Original settings did not survive worker startup");
+    };
+    inspect(L"empty");
+    for (auto expected : {L"hello/42",L"empty"}) {
+        click(app,840);
+        wait(app,[&]{ return text(control(app,700))==L"Saved." && IsWindowEnabled(control(app,830)); },
+             "The worker rejected the nested edit");
+        require(text(control(app,844))==expected,"A nested change did not reach the subscribed component");
+        click(app,830);
+        click(app,814);
+        inspect(expected);
+    }
+    click(app,830);
+    click(app,811);
+    click(app,816);
+    require(workers(app,exe).empty() && original==pluginBytes(file) &&
+        !fs::exists(plugins/L"vc-NestedSettings.vencord.js"),"Settings probe left a worker or changed another plugin");
+    close(app);
+    std::cout << "PASS original CustomCommands and IgnoreActivities settings add delete push splice rerender reload\n";
     std::cout << "PASS Vencord repository ZIP 168 entries original SpotifyControls identical disabled Oneko lifecycle\n";
 }
 
