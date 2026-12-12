@@ -29,7 +29,7 @@ void stage(const fs::path& app, const fs::path& build) {
             auto name = url.substr(prefix.size());
             require(!name.empty() && name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-") ==
                 std::string::npos && name != "." && name != "..", "Invalid release filename");
-            file = build / L"dist" / name;
+            file = name == "BetterPhoenix-windows-x64.zip" ? app.parent_path() / L"candidate.zip" : build / L"dist" / name;
         }
         const auto size = fs::file_size(file);
         require(size <= limit && fs::canonical(file) == file, "Invalid test response");
@@ -46,6 +46,9 @@ void stage(const fs::path& app, const fs::path& build) {
     const auto pending = manager.stage(check.release);
     require(pending.files.size() == 8 && manager.pending() && !manager.settings().automatic,
             "The production manager did not stage all eight files");
+}
+
+void seedPlugin(const fs::path& data) {
     bp::addon::Store storage(data);
     require(storage.save(L"js:oneko-js", {}, {{"Lupgrade-fixture", "preserve me"}}), "Cannot seed plugin settings");
 }
@@ -169,7 +172,11 @@ int wmain(int argc, wchar_t** argv) {
                 test.parent_path() == build / L"verification" && fs::is_regular_file(app / L"portable.flag") &&
                 fs::canonical(app / L"data") == app / L"data", "Expected an isolated portable workspace");
         const std::wstring action(argv[1]);
-        if (action == L"stage") { stage(app, build); return 0; }
+        if (action == L"stage" || action == L"seed") {
+            if (action == L"stage") stage(app, build);
+            seedPlugin(app / L"data");
+            return 0;
+        }
         require(argc == 3, "Missing owned PID");
         const DWORD pid = std::stoul(argv[2]);
         Desktop desktop{pid, OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid)};

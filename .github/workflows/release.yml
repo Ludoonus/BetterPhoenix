@@ -44,19 +44,31 @@ jobs:
         run: npm run package:check
       - name: Verify upgrade from the published Windows desktop
         run: npm run upgrade:check
-      - name: Publish verified release files
+      - name: Rehearse a single ZIP update with the manager and helper
+        run: npm run upgrade:check -- --zip
+      - name: Publish the portable ZIP
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $releaseAssets = @(Get-ChildItem -LiteralPath build/desktop/dist -File | ForEach-Object { $_.FullName })
-          $releaseAssets += (Resolve-Path -LiteralPath build/desktop/releases/BetterPhoenix-windows-x64.zip).Path
-          $releaseAssets += (Resolve-Path -LiteralPath build/desktop/releases/SHA256SUMS.txt).Path
-          $releaseAssets += (Resolve-Path -LiteralPath build/desktop/releases/package-receipt.json).Path
-          $releaseAssets += (Resolve-Path -LiteralPath build/desktop/releases/upgrade-receipt.json).Path
-          $releaseNotes = "docs/releases/$env:GITHUB_REF_NAME.md"
-          if (Test-Path -LiteralPath $releaseNotes) {
-            gh release create $env:GITHUB_REF_NAME @releaseAssets --verify-tag --notes-file $releaseNotes --title "BetterPhoenix $env:GITHUB_REF_NAME"
-          } else {
-            gh release create $env:GITHUB_REF_NAME @releaseAssets --verify-tag --generate-notes --title "BetterPhoenix $env:GITHUB_REF_NAME"
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          $archive = (Resolve-Path -LiteralPath 'build/desktop/releases/BetterPhoenix-windows-x64.zip').Path
+          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          $receipt = Get-Content -LiteralPath 'build/desktop/releases/package-receipt.json' -Raw | ConvertFrom-Json
+          if ($receipt.sha256 -ne $hash -or $receipt.sourceCommit -ne $env:GITHUB_SHA) {
+            throw 'The portable package differs from the checked build.'
           }
+          $notes = Get-Content -LiteralPath "docs/releases/$tag.md" -Raw
+          $notes += [Environment]::NewLine + '## SHA-256' + [Environment]::NewLine + [Environment]::NewLine + '    ' + $hash
+          $notesFile = 'build/desktop/releases/notes.md'
+          Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8
+          gh release create $tag $archive --draft --verify-tag --notes-file $notesFile --title "BetterPhoenix $tag · Windows x64"
+          if ($LASTEXITCODE -ne 0) { throw 'Creating the draft failed.' }
+          $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases" | ConvertFrom-Json
+          $draft = $releases | Where-Object { $_.draft -and $_.tag_name -eq $tag }
+          if (!$draft -or $draft.assets.Count -ne 1 -or $draft.assets[0].name -ne 'BetterPhoenix-windows-x64.zip' -or $draft.assets[0].digest -ne "sha256:$hash") {
+            throw 'Expected one verified ZIP in the draft.'
+          }
+          gh release edit $tag --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing the verified draft failed.' }

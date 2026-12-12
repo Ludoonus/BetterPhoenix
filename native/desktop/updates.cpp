@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include "updates.hpp"
+#include "update_archive.hpp"
 #include <windows.h>
 #include <winhttp.h>
 #include <roapi.h>
@@ -182,18 +183,27 @@ void validRelease(const Release& release) {
             value.url != std::string(repository) + "releases/download/" + release.tag + "/" + value.name)
             throw std::runtime_error("An update asset URL is not bound to this official release.");
     }
+    if (!release.archiveSha256.empty()) {
+        const auto& zip = asset(release, portableName);
+        if (release.assets.size() != 1 || zip.bytes > totalLimit || release.manifestAssetUrl != zip.url ||
+            release.archiveSha256.size() != 64 || release.archiveSha256.find_first_not_of("0123456789abcdef") != std::string::npos)
+            throw std::runtime_error("The portable release ZIP or digest is invalid.");
+        return;
+    }
     const auto& manifest = asset(release, manifestAssetName);
     if (manifest.bytes > jsonLimit || release.manifestAssetUrl != manifest.url) throw std::runtime_error("The release manifest asset is invalid.");
 }
 JsonObject releaseJson(const Release& release) {
     JsonObject value; value.Insert(L"version", JsonValue::CreateStringValue(wide(release.version))); value.Insert(L"tag", JsonValue::CreateStringValue(wide(release.tag)));
     value.Insert(L"manifestAssetUrl", JsonValue::CreateStringValue(wide(release.manifestAssetUrl))); value.Insert(L"releaseUrl", JsonValue::CreateStringValue(wide(release.releaseUrl)));
+    if (!release.archiveSha256.empty()) value.Insert(L"archiveSha256",JsonValue::CreateStringValue(wide(release.archiveSha256)));
     JsonArray assets;
     for (const auto& item : release.assets) { JsonObject a; a.Insert(L"name", JsonValue::CreateStringValue(wide(item.name))); a.Insert(L"url", JsonValue::CreateStringValue(wide(item.url))); a.Insert(L"bytes", JsonValue::CreateNumberValue(static_cast<double>(item.bytes))); assets.Append(a); }
     value.Insert(L"assets", assets); return value;
 }
 Release storedRelease(const JsonObject& value) {
     Release release; release.version = string(value, L"version"); release.tag = string(value, L"tag"); release.manifestAssetUrl = string(value, L"manifestAssetUrl"); release.releaseUrl = string(value, L"releaseUrl");
+    if (value.HasKey(L"archiveSha256")) release.archiveSha256 = string(value,L"archiveSha256");
     const auto assets = value.GetNamedArray(L"assets");
     if (assets.Size() > 100) throw std::runtime_error("Too many release assets.");
     for (const auto& item : assets) { const auto a = item.GetObject(); release.assets.push_back({ string(a,L"name"), string(a,L"url"), integer(a,L"bytes") }); }
@@ -290,7 +300,14 @@ CheckResult parseRelease(unsigned httpStatus, const std::string& document, const
         release.releaseUrl = string(value,L"html_url"); const auto assets = value.GetNamedArray(L"assets");
         if (assets.Size() > 100) throw std::runtime_error("Too many release assets.");
         for (const auto& item : assets) { const auto a = item.GetObject(); release.assets.push_back({ string(a,L"name"),string(a,L"browser_download_url"),integer(a,L"size") }); }
-        release.manifestAssetUrl = asset(release, manifestAssetName).url; validRelease(release);
+        if (release.assets.size() == 1 && release.assets.front().name == portableName) {
+            const auto digest = string(assets.GetObjectAt(0), L"digest");
+            if (!digest.starts_with("sha256:") || digest.size() != 71)
+                throw std::runtime_error("GitHub did not provide the required ZIP SHA-256.");
+            release.archiveSha256 = digest.substr(7);
+            release.manifestAssetUrl = release.assets.front().url;
+        } else release.manifestAssetUrl = asset(release, manifestAssetName).url;
+        validRelease(release);
         const bool newer = compareVersions(release.version,currentVersion) > 0;
         return CheckResult{ newer ? State::Available : State::UpToDate, release, newer ? L"A verified update can be downloaded." : L"You are using the latest published version." };
     });
@@ -309,8 +326,10 @@ Manifest parseManifest(const std::string& document, const Release& release) {
             const auto f = item.GetObject(); File file{ string(f,L"path"),string(f,L"asset"),integer(f,L"bytes"),string(f,L"sha256") };
             if (!allowedFile(file.path) || !paths.insert(file.path).second || !assetName(file.asset) || !assets.insert(file.asset).second ||
                 !file.bytes || file.bytes > fileLimit || file.sha256.size() != 64 || !std::all_of(file.sha256.begin(),file.sha256.end(),[](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); })) throw std::runtime_error("The update manifest contains an unsafe file or hash.");
-            const auto& source = asset(release,file.asset);
-            if (source.bytes != file.bytes) throw std::runtime_error("An update size disagrees with the bound GitHub release asset.");
+            if (release.archiveSha256.empty()) {
+                if (asset(release,file.asset).bytes != file.bytes)
+                    throw std::runtime_error("An update size disagrees with the bound GitHub release asset.");
+            } else if (file.asset != file.path) throw std::runtime_error("Invalid ZIP update filename.");
             total += file.bytes; if (total > totalLimit) throw std::runtime_error("The complete update exceeds its size limit.");
             manifest.files.push_back(std::move(file));
         }
@@ -371,11 +390,15 @@ Pending Manager::stage(const Release& release) const {
     checkCancelled(cancelled_);
     validRelease(release);
     if (compareVersions(release.version,currentVersion_) <= 0) throw std::runtime_error("Only a newer stable release can be staged.");
-    const auto& manifestAsset = asset(release,manifestAssetName);
-    const auto downloaded = fetch_(manifestAsset.url,manifestAsset.bytes);
+    const auto& source = asset(release,release.archiveSha256.empty() ? manifestAssetName : portableName);
+    auto downloaded = fetch_(source.url,source.bytes);
     checkCancelled(cancelled_);
-    if (downloaded.status != 200 || downloaded.body.size() != manifestAsset.bytes) throw std::runtime_error("The release manifest download was incomplete.");
-    const auto document = body(downloaded); const auto manifest = parseManifest(document,release);
+    if (downloaded.status != 200 || downloaded.body.size() != source.bytes)
+        throw std::runtime_error("The update download was incomplete.");
+    std::optional<UpdateArchive> zip;
+    if (!release.archiveSha256.empty()) zip.emplace(downloaded.body,release.archiveSha256,distribution);
+    const auto document = zip ? body(zip->read(manifestAssetName,zip->size(manifestAssetName))) : body(downloaded);
+    const auto manifest = parseManifest(document,release);
     std::uint64_t total = 0; for (const auto& f : manifest.files) { validateInstallPath(installRoot_,f.path); total += f.bytes; }
     if (fs::space(workspace_).available < total + 8 * 1024 * 1024) throw std::runtime_error("The project drive needs more free space to stage this update.");
     contained(workspace_,storage_); fs::create_directories(storage_);
@@ -385,7 +408,7 @@ Pending Manager::stage(const Release& release) const {
         Pending pending{release.version,installRoot_,staging,staging / L"manifest.json",manifest.files};
         for (const auto& f : manifest.files) {
             checkCancelled(cancelled_);
-            const auto response = fetch_(asset(release,f.asset).url,f.bytes);
+            const auto response = zip ? zip->read(f.path,f.bytes) : fetch_(asset(release,f.asset).url,f.bytes);
             checkCancelled(cancelled_);
             if (response.status != 200 || response.body.size() != f.bytes) throw std::runtime_error("A release asset download was incomplete.");
             const auto target = contained(staging,staging / wide(f.path));

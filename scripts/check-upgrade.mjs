@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-// Exercise a real published manager and updater. Only the candidate release
-// responses are supplied locally through Manager's test transport.
+// Rehearse with local candidate responses or verify a published release
+// through the previous manager's automatic startup check.
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs, promisify } from 'node:util';
-import { distribution, outputDirectory, root, sha256, verifyDistribution, writeOwned } from './lib/release.mjs';
+import { distribution, outputDirectory, portableZip, root, sha256, verifyDistribution, writeOwned } from './lib/release.mjs';
 
 if (process.platform !== 'win32') throw Error('The upgrade rehearsal needs a Windows desktop.');
 const { values } = parseArgs({ options: {
   'test-dir': { type: 'string', default: 'build/desktop' },
-  'previous-zip': { type: 'string' }
+  'previous-zip': { type: 'string' },
+  'published-dist': { type: 'string' },
+  zip: { type: 'boolean' }
 } });
 const previous = '0.1.4';
 const archiveSize = 1616444;
@@ -22,7 +24,12 @@ const archiveName = 'BetterPhoenix-windows-x64.zip';
 const build = await outputDirectory(values['test-dir']);
 const probe = path.join(build, 'upgrade-probe.exe');
 assert.equal(await realpath(probe), probe, 'Build the desktop tests first.');
-const candidate = await verifyDistribution(path.join(build, 'dist'));
+// Live mode compares the publisher's binaries with an independent download
+// by the old app. A local rebuild may differ from the release runner.
+const live = values['published-dist'] !== undefined;
+const zipMode = live || values.zip;
+if (live && !values['published-dist'].trim()) throw Error('Pass the extracted official ZIP folder.');
+const candidate = await verifyDistribution(values['published-dist'] ?? path.join(build, 'dist'));
 const base = await outputDirectory(path.join(build, 'verification'));
 const space = await statfs(base);
 assert.ok(space.bavail * space.bsize > candidate.total * 5 + 40 * 1024 * 1024, 'Insufficient space for upgrade test');
@@ -65,13 +72,24 @@ async function extractPublished() {
   assert.equal(manifest.version, previous);
   assert.deepEqual(manifest.files.map(f => f.path).sort(), [...distribution].sort());
   for (const file of manifest.files) assert.equal(await digest(path.join(app, file.path)), file.sha256);
+  if (zipMode) {
+    // v0.1.4 predates ZIP support. Only the disposable manager and helper
+    // are replaced with the current updater built at the old version.
+    for (const [test, name] of [['zip-manager.exe', 'betterphoenix.exe'], ['zip-helper.exe', 'betterphoenix-update.exe']]) {
+      const source = path.join(build, test);
+      assert.equal(await realpath(source), source);
+      await writeFile(path.join(app, name), await readFile(source));
+      assert.equal(await digest(path.join(app, name)), await digest(source));
+    }
+  }
   await mkdir(data);
   return extras.map(name => path.join(app, name));
 }
 
 async function drivePublished(action, args) {
+  const startup = live && action === 'save';
   const child = spawn(path.join(app, 'betterphoenix.exe'),
-    ['--no-update-check', '--quit-after-ms', '45000', ...args],
+    [...(startup ? [] : ['--no-update-check']), '--quit-after-ms', startup ? '180000' : '45000', ...args],
     { cwd: app, env, stdio: 'ignore', windowsHide: false });
   const exit = new Promise((resolve, reject) => {
     child.once('error', reject);
@@ -79,6 +97,20 @@ async function drivePublished(action, args) {
   });
   if (!child.pid) throw Error('Could not launch published manager: ' + await exit);
   try {
+    if (startup) {
+      // Do not click Check now or inject a response. No staging files
+      // exist in this fresh portable profile before the manager starts.
+      const pending = path.join(updates, 'pending.json');
+      for (let i = 0; ; i++) {
+        assert.equal(child.exitCode, null, 'Published app closed before automatic staging');
+        const ready = await stat(pending).catch(error => { if (error.code !== 'ENOENT') throw error; });
+        if (ready) break;
+        if (i >= 600) throw Error('Automatic GitHub download did not stage within 150 seconds');
+        await delay(250);
+      }
+      const prefs = await json(path.join(updates, 'settings.json'));
+      assert.ok(prefs.automatic && prefs.lastCheckUnixMs > 0, 'Startup check did not run');
+    }
     await run(probe, [action, String(child.pid)]);
     const controller = new AbortController();
     try {
@@ -130,12 +162,19 @@ async function saveProfile() {
     };`],
     [path.join(custom, 'state.json'), '{"enabled":false}']
   ];
-  for (const [file, value] of files) await write(file, value);
+  for (const [file, value] of files) {
+    if (zipMode && file === path.join(local, 'quick.css')) {
+      // Unlike the legacy manager, the ZIP test build saves a blank sheet.
+      assert.equal(await realpath(file), file);
+      assert.equal(await readFile(file, 'utf8'), '');
+      await writeFile(file, value);
+    } else await write(file, value);
+  }
   return [themeFile, config, wallpaper, wallpaper + '.meta.json', path.join(local, 'native/themes/betterphoenix.theme.css'),
     ...files.map(([file]) => file)];
 }
 
-async function stageCandidate() {
+async function stageLocalCandidate() {
   const tag = 'v' + candidate.version;
   await write(path.join(work, 'release.json'), JSON.stringify({
     tag_name: tag, html_url: releases + '/tag/' + tag, draft: false, prerelease: false,
@@ -144,10 +183,44 @@ async function stageCandidate() {
     }))
   }));
   await run(probe, ['stage']);
+}
+
+async function stageZipCandidate() {
+  const tag = 'v' + candidate.version;
+  const file = path.join(work, 'candidate.zip');
+  const zip = await readFile(path.join(build, 'releases', archiveName));
+  const stage = async (bytes, hash = sha256(bytes)) => {
+    const asset = { name: archiveName, size: bytes.length, digest: 'sha256:' + hash,
+      browser_download_url: releases + '/download/' + tag + '/' + archiveName };
+    await writeFile(file, bytes);
+    await writeFile(path.join(work, 'release.json'), JSON.stringify({
+      tag_name: tag, html_url: releases + '/tag/' + tag, draft: false, prerelease: false, assets: [asset]
+    }));
+    await run(probe, ['stage']);
+  };
+  const reject = async (request, reason) => {
+    await assert.rejects(request, error => error.code === 1 && reason.test(error.stderr));
+    await absent(path.join(updates, 'pending.json'));
+  };
+  await reject(stage(zip, ''), /SHA-256/);
+  await reject(stage(zip, '0'.repeat(64)), /SHA-256/);
+  await reject(stage(portableZip(candidate.files)), /ZIP layout/);
+  const corrupt = candidate.files.map(({ name, bytes }) => ({ name, bytes: Buffer.from(bytes) }));
+  corrupt[0].bytes[0] ^= 1;
+  await reject(stage(portableZip([...corrupt, { name: 'portable.flag', bytes: Buffer.from('test') },
+    { name: 'README-PORTABLE.txt', bytes: Buffer.from('test') }])), /SHA-256/);
+  await stage(zip);
+  console.log('PASS ZIP staging rejected missing digest, incorrect digest, incomplete inventory and altered payload');
+}
+
+async function verifyStagedCandidate() {
   const pending = await json(path.join(updates, 'pending.json'));
   assert.equal(pending.version, candidate.version);
   assert.equal(pending.installRoot, app);
   assert.equal(path.dirname(pending.stageDirectory), updates);
+  assert.equal(await realpath(pending.stageDirectory), pending.stageDirectory);
+  for (const item of candidate.manifest.files)
+    assert.equal(await digest(path.join(pending.stageDirectory, item.path)), item.sha256, item.path);
   const verify = () => run(path.join(app, 'betterphoenix-update.exe'),
     ['--verify-only', '--workspace', data, '--install-root', app]);
   const notice = 'NOTICE-BetterPhoenix.txt';
@@ -187,6 +260,7 @@ async function completion(parentPid) {
 let success = false;
 try {
   const extras = await extractPublished();
+  if (live) await absent(path.join(updates, 'pending.json'));
   const profile = await saveProfile();
   const preserved = new Map();
   for (const file of [...extras, ...profile]) preserved.set(file, await digest(file));
@@ -194,7 +268,10 @@ try {
   const sentinel = path.join(updates, unrelated);
   await write(sentinel, 'Unrelated fixture. Never execute or remove.');
   preserved.set(sentinel, await digest(sentinel));
-  const pending = await stageCandidate();
+  if (live) await run(probe, ['seed']);
+  else if (zipMode) await stageZipCandidate();
+  else await stageLocalCandidate();
+  const pending = await verifyStagedCandidate();
   const settings = path.join(updates, 'settings.json');
   preserved.set(settings, await digest(settings));
   const parent = await drivePublished('restart', ['--page', 'updates']);
@@ -222,18 +299,25 @@ try {
   for (const name of resources)
     assert.equal(await digest(path.join(local, 'bundled/oneko-js', name)), await digest(path.join(root, 'plugins/oneko-js', name)));
   const evidence = {
-    from: previous, archiveDigest, to: candidate.version, transport: 'local candidate responses',
-    appliedBy: 'published updater', startupProof: receipt.startupProof, inspectedVisibleWindow: true,
+    from: previous, archiveDigest, to: candidate.version, transport: live ? 'automatic startup via GitHub Releases' : zipMode ? 'local ZIP responses' : 'local candidate responses',
+    appliedBy: zipMode ? 'ZIP-capable test build at v0.1.4' : 'published updater', startupProof: receipt.startupProof, inspectedVisibleWindow: true,
     installed: candidate.manifest.files.map(({ path, sha256 }) => ({ path, sha256 })),
     preserved: [...preserved.keys()].map(file => path.relative(app, file).replaceAll('\\', '/')),
     pluginDataVerified: true, pluginStartedAndDisabled: true, bundledResources: resources, rejectedTampering: true,
     cleanupVerified: true, runnerRetired: true, unrelatedFilePreserved: true
   };
-  await writeOwned(await outputDirectory(path.join(build, 'releases')), 'upgrade-receipt.json',
+  await writeOwned(await outputDirectory(path.join(build, 'releases')), live ? 'published-upgrade-receipt.json' : zipMode ? 'zip-upgrade-receipt.json' : 'upgrade-receipt.json',
     JSON.stringify(evidence, null, 2) + '\n');
   success = true;
-  console.log('PASS published v' + previous + ' to v' + candidate.version +
+  if (live) console.log('PASS automatic GitHub staging and verified restart from the published desktop');
+  console.log((zipMode ? 'PASS ZIP-capable test build v' : 'PASS published v') + previous + ' to v' + candidate.version +
     ' desktop restart, eight installed hashes, profile, wallpaper, Quick CSS, plugin data and cleanup');
+} catch (error) {
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    const reason = String(error.message).slice(-1200).replaceAll('%','%25').replaceAll('\r','%0D').replaceAll('\n','%0A');
+    console.error('::error title=Windows upgrade rehearsal::' + reason);
+  }
+  throw error;
 } finally {
   if (success && path.dirname(work) === base && await realpath(work) === work)
     await rm(work, { recursive: true, maxRetries: 12, retryDelay: 250 });

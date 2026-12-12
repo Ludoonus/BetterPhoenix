@@ -55,3 +55,5 @@ jobs:
         run: npm run build:desktop
       - name: Package and check standalone first launch
         run: npm run package:desktop && npm run package:check
+      - name: Check ZIP-only upgrade and recovery
+        run: npm run upgrade:check -- --zip

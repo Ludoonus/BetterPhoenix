@@ -8,9 +8,21 @@ Download the precompiled Windows app, extract it, and open BetterPhoenix. See [C
 2. Extract the **entire ZIP** into a folder you can write to, on the drive where you want to keep the app and settings.
 3. Open **betterphoenix.exe** in that extracted folder.
 
-This is a portable app: no installer, Node.js, Git, developer tools or embedded browser runtime is required. First launch creates an adjacent **data** folder. Keep all extracted program files together and preserve data when moving or updating the app.
+BetterPhoenix is portable. It runs without an installer, Node.js, Git, developer tools or an embedded browser. First launch creates an adjacent **data** folder. Keep all extracted program files together and preserve data when moving or updating the app.
 
 The preview binaries are unsigned. Review the official release and its published checksum before deciding to run a downloaded executable.
+
+## Verify the download
+
+In the download folder, run this PowerShell command. Compare the full hash with the **SHA-256** printed in the [release notes](https://github.com/Ludoonus/BetterPhoenix/releases/latest) for the version you downloaded. If it differs, discard the ZIP and download it again.
+
+~~~powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath .\BetterPhoenix-windows-x64.zip
+~~~
+
+### Already using BetterPhoenix?
+
+**v0.1.4 and older** require a [one-time manual upgrade](UPDATES.md#upgrade-from-v014-or-earlier). Back up your entire app folder first. Starting with v0.1.5, the app can install future updates from the same ZIP you use for a fresh download.
 
 ## Requirements
 
@@ -173,7 +185,7 @@ To return to ordinary Discord, quit the themed instance and choose **Open Discor
 
 ## Updates and your data
 
-The **Updates** page checks official releases automatically and stages newer stable versions after hash verification. **Check now** runs a manual check. Save edits, then choose **Restart to update** when offered. See [Updates](UPDATES.md) for the exact behavior and file-lock recovery.
+On v0.1.5 and newer, the **Updates** page checks official releases automatically and stages newer stable versions after hash verification. **Check now** runs a manual check. Save edits, then choose **Restart to update** when offered. See [Updates](UPDATES.md) for the exact behavior and file-lock recovery.
 
 Portable releases use the adjacent data directory as their workspace. Source launches through npm use the checkout as their workspace. Paths below are relative to that workspace:
 

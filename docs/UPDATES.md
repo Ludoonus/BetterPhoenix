@@ -1,6 +1,16 @@
 # Desktop updates
 
-BetterPhoenix checks its official [GitHub releases](https://github.com/Ludoonus/BetterPhoenix/releases) from the native **Updates** page. The updater uses Windows HTTP/JSON APIs; it does not need a browser, Node.js or a background web server.
+BetterPhoenix v0.1.5 and newer use the single **BetterPhoenix-windows-x64.zip** on the [official release page](https://github.com/Ludoonus/BetterPhoenix/releases/latest). GitHub also generates source-code archives. The precompiled Windows download is the one with **windows-x64** in its name.
+
+## Upgrade from v0.1.4 or earlier
+
+The earlier updater requires separate release files. It cannot read a ZIP-only release. If it reports a missing asset, use these steps once.
+
+1. Save your work, close BetterPhoenix and quit themed Discord from the tray.
+2. Back up the complete app folder, including **data**. Keep the backup separate.
+3. [Download and verify the new ZIP](GETTING_STARTED.md#verify-the-download). Extract it into a new writable folder.
+4. Copy your old **data** folder beside the new **betterphoenix.exe** before opening it. Leave old binaries in the backup.
+5. Open the new app, check your saved theme and save it again to update any absolute background path. Review trusted third-party plugins before re-enabling them. Once satisfied, use this copy for future updates.
 
 ## Behavior
 
@@ -8,33 +18,15 @@ Automatic checks are enabled by default. While the manager is open, startup chec
 
 A newer stable release is downloaded into the workspace's `.local/updates/` directory. Every required file must match the release manifest's length and SHA-256 before the app offers **Restart to update**. Save any theme edits first.
 
-The separate helper waits for the current manager to exit, replaces the fixed distribution files, verifies the installed hashes and starts the new manager. A failed replacement keeps the staged update and records an error; completed replacements are rolled back. If Discord holds the renderer DLL open, close the themed client and retry. The updater does not force-close Discord.
+The helper waits for the manager to exit, replaces the eight program and notice files, checks their hashes and starts the new manager. If a replacement fails, the helper rolls back completed replacements and reports an error. If the renderer is in use, close themed Discord and retry. BetterPhoenix never force-closes Discord.
 
 Theme documents, images, source files and Discord's installation are outside the replacement list. The workspace and installed app must be on the same physical volume so staging and rollback stay on the chosen project drive.
 
 ## Release contract
 
-The builder emits `build/desktop/dist/betterphoenix-update.json`:
+The [release workflow](../.github/workflows/release.yml) verifies the tag, builds the native app, rehearses updates and publishes one ZIP. Its release notes include the SHA-256. A normal push to main does not publish a release.
 
-```json
-{
-  "schemaVersion": 1,
-  "version": "0.1.0",
-  "platform": "windows-x64",
-  "files": [
-    {
-      "path": "betterphoenix.exe",
-      "asset": "betterphoenix.exe",
-      "bytes": 123456,
-      "sha256": "<64 lowercase hexadecimal characters>"
-    }
-  ]
-}
-```
-
-The abbreviated example shows one entry. A real manifest must contain all eight fixed files: the manager, native launcher, update helper, renderer DLL and four licence/notice files. Each payload must be an asset of that same GitHub release. The client follows bounded HTTPS redirects to allowed GitHub download hosts and rejects path escapes, duplicate/missing entries, unsupported platforms and hash/length mismatches. Integrity checks are SHA-256 over release assets delivered through HTTPS; they are not a separate code-signing system.
-
-The [release workflow](../.github/workflows/release.yml) builds and tests a tag matching `v<package.json version>`, packages a portable ZIP with npm run package:desktop, and publishes the individual files and manifest required by the updater. Normal main-branch pushes do not create releases. Keep the ZIP and individual assets from the same build. The ZIP is for first-time setup; updates consume the fixed release assets directly. The ZIP includes portable.flag and creates adjacent data on first launch. SHA256SUMS.txt covers the ZIP and individual update assets.
+The manager checks the official repository, tag, platform, asset URL and size. It verifies the entire ZIP against the SHA-256 from GitHub’s release API before reading its contents. The ZIP contains an eight-file manifest, the eight payloads, a portable marker and a readme. Only the eight fixed application files are staged. Each must match its declared size and SHA-256 before restart. Checksums provide integrity checks. These preview builds are unsigned.
 
 ## Back up or roll back a portable install
 
@@ -53,6 +45,7 @@ npm run build:desktop
 npm run package:desktop
 npm run package:check
 npm run upgrade:check
+npm run upgrade:check -- --zip
 ```
 
 The [upgrade check](../scripts/check-upgrade.mjs) downloads the published v0.1.4 ZIP from the official release and verifies its pinned length and SHA-256 before extracting it. To use a previously downloaded copy offline, run `npm run upgrade:check -- --previous-zip "D:\Downloads\BetterPhoenix-windows-x64.zip"`. The same checks apply. The test opens temporary windows in a unique portable installation under `build/desktop/verification`.
@@ -64,3 +57,15 @@ The [test-only probe](../native/desktop/upgrade_probe.cpp) checks the visible re
 ## Verification and remaining scope
 
 Offline tests also cover version ordering, manifest and URL validation, tampering, pending-update retention, locked files and rollback. A live upgrade between two published releases and recovery after a Discord Phoenix update still need separate checks. Automatic desktop updates leave user-installed plugin source files alone.
+
+## Check the published automatic update
+
+After publication, extract the new official ZIP in a **fresh** directory under this checkout’s build folder. Verify the [ZIP checksum](GETTING_STARTED.md#verify-the-download). On the same Windows build used for the rehearsal, run the command below with the directory containing the new executable and manifest.
+
+~~~powershell
+npm run upgrade:check -- --published-dist build/verified-release
+~~~
+
+The **--zip** rehearsal uses the current manager and helper compiled with an older version number in a disposable copy. It tests a valid ZIP and rejects missing or wrong digests, an incomplete inventory and an altered payload. The original v0.1.4 binaries only support the legacy rehearsal.
+
+The **--published-dist** test uses this same ZIP-capable test build with default automatic checks enabled. It waits for the app to download the current GitHub release on startup, compares staged files with the independently extracted distribution and exercises the same tamper, restart and preservation checks. It saves **published-upgrade-receipt.json** beside the local rehearsal receipt. Run this while the latest release matches the checkout version. The test uses a disposable profile and requires an interactive Windows desktop.

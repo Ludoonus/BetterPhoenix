@@ -494,7 +494,7 @@ async function build(config) {
         // Validate the actual compiled contract, including strict rejection of unsupported selectors.
         const compiler = path.join(stage, 'theme-compiler.exe');
         await run('compile-theme-compiler', cl, [...desktopCommon, '/Fo' + path.join(obj, 'theme-compiler.obj'),
-          path.join(desktopSource, 'theme_compiler.cpp'), ...desktopObjects.slice(0, 3), '/Fe' + compiler, ...desktopLibs]);
+          path.join(desktopSource, 'theme_compiler.cpp'), ...desktopObjects.slice(0, 3), zipObject, '/Fe' + compiler, ...desktopLibs]);
         const cssTool = name => [path.join(project, 'scripts', name + '.mjs'), '--build-dir', stage];
         const partial = path.join(project, 'tests', 'fixtures', 'theme-palette.theme.css');
         const supported = path.join(project, 'tests', 'fixtures', 'theme-valid.theme.css');
@@ -524,7 +524,7 @@ async function build(config) {
         receipt.checks.push({ name: 'theme-palette-extractor', passed: true, fixtures: 3 });
         await fs.copyFile(compiler, path.join(output, 'theme-compiler.exe'));
       }
-      await run('compile-update-helper', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-update-apply.obj'), path.join(desktopSource, 'update_apply.cpp'), ...desktopObjects.slice(0, 3), '/Fe' + path.join(stageDist, 'betterphoenix-update.exe'), ...desktopLibs, '/link', '/SUBSYSTEM:WINDOWS', '/DYNAMICBASE', '/NXCOMPAT', '/MANIFEST:EMBED']);
+      await run('compile-update-helper', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-update-apply.obj'), path.join(desktopSource, 'update_apply.cpp'), ...desktopObjects.slice(0, 3), zipObject, '/Fe' + path.join(stageDist, 'betterphoenix-update.exe'), ...desktopLibs, '/link', '/SUBSYSTEM:WINDOWS', '/DYNAMICBASE', '/NXCOMPAT', '/MANIFEST:EMBED']);
       publishNames.push('betterphoenix.exe', 'betterphoenix-update.exe', 'LICENSE-BetterPhoenix.txt', 'NOTICE-BetterPhoenix.txt');
       await fs.copyFile(path.join(project, 'LICENSE'), path.join(stageDist, 'LICENSE-BetterPhoenix.txt'));
       const notices = await Promise.all(['NOTICE', 'vendor/quickjs-ng/LICENSE', 'plugins/oneko-js/assets/oneko-LICENSE.txt', 'scripts/vencord-tools/NOTICE.txt', 'vendor/miniz/LICENSE']
@@ -545,14 +545,14 @@ async function build(config) {
           throw new Error('Desktop model or window selection tests did not report PASS.');
         receipt.checks.push({ name: 'desktop-model-and-images', passed: true });
         const updateTests = path.join(stage, 'desktop-update-tests.exe');
-        await run('compile-desktop-update-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-update-tests.obj'), path.join(desktopSource, 'update_tests.cpp'), ...desktopObjects.slice(0, 3), '/Fe' + updateTests, ...desktopLibs]);
+        await run('compile-desktop-update-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-update-tests.obj'), path.join(desktopSource, 'update_tests.cpp'), ...desktopObjects.slice(0, 3), zipObject, '/Fe' + updateTests, ...desktopLibs]);
         // Allow for two nested production GUID names in long checkout paths.
         const updateWorkspace = await safeDirectory(stage, path.join(stage, 'us'));
         const updateResult = await run('test-desktop-updates-offline', updateTests, [updateWorkspace], [0], 30000);
         if (!updateResult.stdout.includes('PASS')) throw new Error('Updater tests did not report PASS; inspect the retained log.');
         receipt.checks.push({ name: 'desktop-updates-offline', passed: true });
         const applyTests = path.join(stage, 'desktop-update-apply-tests.exe');
-        await run('compile-update-transactions', cl, [...desktopCommon, '/Zi', '/Fd' + path.join(obj, 'update-transaction-compiler.pdb'), '/Fo' + path.join(obj, 'desktop-update-apply-tests.obj'), path.join(desktopSource, 'update_apply_tests.cpp'), ...desktopObjects.slice(0, 3), '/Fe' + applyTests, ...desktopLibs, '/link', '/SUBSYSTEM:CONSOLE', '/DEBUG', '/PDB:' + path.join(stage, 'update-transactions.pdb'), '/MAP:' + path.join(stage, 'update-transactions.map')]);
+        await run('compile-update-transactions', cl, [...desktopCommon, '/Zi', '/Fd' + path.join(obj, 'update-transaction-compiler.pdb'), '/Fo' + path.join(obj, 'desktop-update-apply-tests.obj'), path.join(desktopSource, 'update_apply_tests.cpp'), ...desktopObjects.slice(0, 3), zipObject, '/Fe' + applyTests, ...desktopLibs, '/link', '/SUBSYSTEM:CONSOLE', '/DEBUG', '/PDB:' + path.join(stage, 'update-transactions.pdb'), '/MAP:' + path.join(stage, 'update-transactions.map')]);
         // Leave room for nested rollback fixtures and UUIDs under Win32 MAX_PATH.
         const applyWorkspace = await safeDirectory(stage, path.join(stage, 'ua'));
         const applyResult = await run('test-update-transactions', applyTests, [applyWorkspace], [0], 30000);
@@ -562,7 +562,7 @@ async function build(config) {
         await run('compile-manager-idle-probe', cl, [...common, '/Fo' + path.join(obj, 'manager-idle.obj'), path.join(project, 'native', 'probe', 'manager_idle.cpp'), '/Fe' + idleProbe, 'user32.lib', 'psapi.lib']);
         await fs.copyFile(idleProbe, path.join(output, 'manager-idle.exe'));
         const uiTests = path.join(stage, 'desktop-ui-tests.exe');
-        await run('compile-desktop-ui-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-ui-tests.obj'), path.join(desktopSource, 'ui_tests.cpp'), ...desktopObjects.slice(0, 3), '/Fe' + uiTests, ...desktopLibs, 'psapi.lib']);
+        await run('compile-desktop-ui-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-ui-tests.obj'), path.join(desktopSource, 'ui_tests.cpp'), ...desktopObjects.slice(0, 3), zipObject, '/Fe' + uiTests, ...desktopLibs, 'psapi.lib']);
         const uiWorkspace = await safeDirectory(stage, path.join(stage, 'desktop-ui-workspace'));
         await fs.copyFile(path.join(project, 'examples', 'WelcomeBack.plugin.js'), path.join(uiWorkspace, 'WelcomeBack.plugin.js'));
         await fs.cp(path.join(project, 'plugins', 'spotify-controls-js', 'upstream'),
@@ -580,9 +580,24 @@ async function build(config) {
         await fs.copyFile(uiTests, path.join(output, 'desktop-ui-tests.exe'));
         const upgrade = path.join(stage, 'upgrade-probe.exe');
         await run('compile-upgrade-probe', cl, [...desktopCommon, '/Fo' + path.join(obj, 'upgrade-probe.obj'),
-          path.join(desktopSource, 'upgrade_probe.cpp'), desktopObjects[2], '/Fe' + upgrade, ...desktopLibs]);
+          path.join(desktopSource, 'upgrade_probe.cpp'), desktopObjects[2], zipObject, '/Fe' + upgrade, ...desktopLibs]);
         await safeFile(output, path.join(output, 'upgrade-probe.exe'));
         await fs.copyFile(upgrade, path.join(output, 'upgrade-probe.exe'));
+        // Exercise ZIP migration with the real manager and helper, reporting
+        // an older version. These test binaries never enter dist or the ZIP.
+        const baseline = desktopCommon.map(flag => flag.startsWith('/DBETTERPHOENIX_VERSION=')
+          ? '/DBETTERPHOENIX_VERSION="0.1.4"' : flag);
+        for (const [name, source, deps] of [
+          ['zip-manager', 'main.cpp', [...desktopObjects.slice(0, 3), ...desktopObjects.slice(4), resourceObject]],
+          ['zip-helper', 'update_apply.cpp', [...desktopObjects.slice(0, 3), zipObject]]
+        ]) {
+          const exe = path.join(stage, name + '.exe');
+          await run('compile-' + name, cl, [...baseline, '/Fo' + path.join(obj, name + '.obj'),
+            path.join(desktopSource, source), ...deps, '/Fe' + exe, ...desktopLibs,
+            '/link', '/SUBSYSTEM:WINDOWS', '/DYNAMICBASE', '/NXCOMPAT', '/MANIFEST:EMBED', commonControlsDependency]);
+          await safeFile(output, path.join(output, name + '.exe'));
+          await fs.copyFile(exe, path.join(output, name + '.exe'));
+        }
       }
     }
     if (config.test) {

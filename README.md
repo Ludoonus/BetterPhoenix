@@ -5,108 +5,68 @@
     <img src="assets/brand/banner-dark.svg" alt="BetterPhoenix — Make Phoenix yours." width="100%">
   </picture>
 
-  <p><strong>Native customization for Discord Phoenix.</strong></p>
-
+  <p><strong>Themes, backgrounds and plugins for the native Windows Discord Phoenix client.</strong></p>
   <p>
-    <a href="https://github.com/Ludoonus/BetterPhoenix/actions/workflows/checks.yml"><img src="https://github.com/Ludoonus/BetterPhoenix/actions/workflows/checks.yml/badge.svg?branch=main" alt="Checks"></a>
-    <a href="docs/COMPATIBILITY.md"><img src="https://img.shields.io/badge/status-early_preview-f4b18b?style=flat-square&amp;labelColor=211a27" alt="Status: early preview"></a>
-    <a href="docs/GETTING_STARTED.md"><img src="https://img.shields.io/badge/native-Windows_x64-c2adf4?style=flat-square&amp;labelColor=211a27" alt="Native target: Windows x64"></a>
-    <a href="https://github.com/Ludoonus/BetterPhoenix/releases/latest"><img src="https://img.shields.io/github/v/release/Ludoonus/BetterPhoenix?style=flat-square&amp;labelColor=211a27" alt="Latest release"></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-c2adf4?style=flat-square&amp;labelColor=211a27" alt="Licence: Apache 2.0"></a>
+    <a href="https://github.com/Ludoonus/BetterPhoenix/releases/latest/download/BetterPhoenix-windows-x64.zip"><img src="https://img.shields.io/badge/Download_for_Windows_x64-Portable_ZIP-f4b18b?style=for-the-badge&amp;labelColor=302738" alt="Download BetterPhoenix for Windows x64"></a>
   </p>
-
-  <p><a href="docs/GETTING_STARTED.md"><strong>Get started</strong></a> · <a href="docs/COMPATIBILITY.md">Current support</a> · <a href="CONTRIBUTING.md">Contributing</a></p>
+  <p>
+    <a href="https://github.com/Ludoonus/BetterPhoenix/releases/latest"><img src="https://img.shields.io/github/v/release/Ludoonus/BetterPhoenix?style=flat-square&amp;labelColor=302738&amp;color=c2adf4" alt="Latest release"></a>
+    <a href="https://github.com/Ludoonus/BetterPhoenix/actions/workflows/checks.yml"><img src="https://github.com/Ludoonus/BetterPhoenix/actions/workflows/checks.yml/badge.svg?branch=main" alt="Build and tests"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-c2adf4?style=flat-square&amp;labelColor=302738" alt="Apache 2.0"></a>
+  </p>
+  <p><a href="docs/GETTING_STARTED.md">Setup</a> · <a href="docs/LOCAL_PLUGINS.md">Plugins</a> · <a href="docs/COMPATIBILITY.md">Compatibility</a> · <a href="docs/UPDATES.md">Updates</a> · <a href="https://github.com/Ludoonus/BetterPhoenix/releases">Release notes</a></p>
 </div>
 
-BetterPhoenix aims to run original Vencord and BetterDiscord plugins and themes on native Windows Discord Phoenix, preserving their appearance and behavior. [Compatibility requirements](PLAN.md#what-counts-as-compatible) describe how we verify each addon. Its compact appearance manager uses Windows controls, file dialogs and image decoding. The executable runs independently of Node.js, browsers and a local server.
-
-The Windows source build can [import Vencord source folders](docs/LOCAL_PLUGINS.md#install-a-vencord-plugin), BetterDiscord `.plugin.js` files and [multi-file JavaScript packages](docs/LOCAL_PLUGINS.md#try-a-folder). For the [tested Vencord ZIP](https://codeload.github.com/Vendicated/Vencord/zip/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2), drop the archive onto BetterPhoenix, search for **SpotifyControls** or **Oneko**, then choose **Add selected**. Review the [installation and compatibility notes](docs/LOCAL_PLUGINS.md#install-from-a-zip) before enabling it. You can also select a local folder, script or manifest under **Plugins → Add plugin...**. No Node.js setup is needed in the extracted app. SpotifyControls looks for Spotify desktop automatically. If the panel stays hidden, check [music source availability](docs/LOCAL_PLUGINS.md#choose-a-music-source). Oneko and SpotifyControls have [specific verification results](docs/IMPLEMENTATION_STATUS.md). SpotifyCrack remains unsupported.
-
-> [!IMPORTANT]
-> **Early Windows desktop preview.** Ember colors have been observed in native Phoenix build `2.0.101321`. The renderer still uses graphics heuristics, so coverage varies across screens. Read [current support](docs/COMPATIBILITY.md) for tested behavior and remaining gaps.
+BetterPhoenix is a portable Windows app for customizing Discord Phoenix. Set a wallpaper, adjust the palette, edit Quick CSS or run a plugin alongside Discord. The manager uses native Windows controls and runs without Electron, a WebView or a Node.js installation.
 
 ## Download and run
 
-**[Download BetterPhoenix for Windows x64](https://github.com/Ludoonus/BetterPhoenix/releases/latest/download/BetterPhoenix-windows-x64.zip)** · [All releases and checksums](https://github.com/Ludoonus/BetterPhoenix/releases)
+1. **[Download the Windows x64 ZIP](https://github.com/Ludoonus/BetterPhoenix/releases/latest/download/BetterPhoenix-windows-x64.zip)** and extract the entire archive to a writable folder.
+2. Open **betterphoenix.exe**. Keep the adjacent **data** folder with your app. It contains your settings, images and plugins.
+3. Pick a starting point below. BetterPhoenix finds your installed native Phoenix client automatically.
 
-1. Extract the entire ZIP to a folder you can write to.
-2. Open **betterphoenix.exe**. The app creates its adjacent **data** folder automatically.
-3. For plugins in the current source preview, leave Discord Phoenix open. Go to **Plugins**, look for **Plugins ready**, then enable **Oneko**. [Plugin setup](docs/GETTING_STARTED.md#start-a-plugin) covers multiple open clients.
-4. For themes, quit Discord from the tray and choose **Client → Connect Phoenix**. Earlier releases may show **Launch Phoenix**. Check the release notes for the features in your download.
-
-The download runs without Node.js, Git or developer tools. Keep the data folder to preserve themes, backgrounds and settings. Updates are checked automatically and installed through **Restart to update** after verification.
-
-See [setup and first launch](docs/GETTING_STARTED.md), [current support](docs/COMPATIBILITY.md), [live test results](docs/IMPLEMENTATION_STATUS.md), or [build from source](docs/GETTING_STARTED.md#build-from-source).
-
-## Recent Updates
-
-### Current development preview
-
-- **Native manager:** Appearance, Background, Quick CSS, Plugins, Client and Updates pages in a standalone Win32 executable.
-- **Backgrounds** support paste, drag, Fit, Fill, zoom and undo. A damaged image leaves your current photo in place.
-- **Consistent controls:** zero-to-one opacity ranges shared with the renderer, explicit rounding scope and revision-based native status.
-- **Platform direction:** a custom-plugin design, 26 checks for the priority trio, and a pinned catalog of 168 user plugins, six core plugins and 14 API modules.
-
-## What works today
-
-| Area | Current state |
+| I want to… | First steps |
 | --- | --- |
-| Theme documents | Three presets, eight palette values, asset references, import/export and saved settings |
-| Native desktop manager | Portable Windows app; presets, palette dialogs, image picker/drop, save/export and client discovery |
-| Native colors | Ember observed on the signed-in Friends screen of the tested Windows build |
-| Wallpaper and opacity | Wallpaper observed across the sidebar and chat on Phoenix 2.0.101321 at 96 DPI. [See opacity checks](docs/IMPLEMENTATION_STATUS.md). |
-| Corner rounding | Partial native effect on eligible existing corners |
-| Apply status | Live session, heartbeat and revision stages; a save alone does not report applied |
-| Blur, spacing, text size | Development studio preview only; omitted from the desktop controls |
-| Quick CSS in source | Drop a [theme folder](docs/GETTING_STARTED.md#import-a-theme-folder), [load linked CSS](docs/GETTING_STARTED.md#load-linked-css) with permission, [choose the theme mode](docs/GETTING_STARTED.md#choose-a-theme-mode) or [preview CSS on original plugin panels](docs/GETTING_STARTED.md#style-a-plugin-panel). Clear overrides to restore the defaults. |
-| Plugins in source | Oneko followed the pointer on Phoenix 2.0.101321. Search, enable and reload [local plugins](docs/LOCAL_PLUGINS.md). Edit [plugin-defined settings](docs/LOCAL_PLUGINS.md#change-plugin-settings). Each enabled JS plugin runs in a separate QuickJS worker. Full BetterDiscord and Vencord compatibility remains open. |
+| Change the background | Quit Discord from the tray. Choose **Client → Connect Phoenix**, then paste or drop a photo in **Background**. Choose **Fill** or **Fit**, position the image and select **Save and apply**. [Setup guide](docs/GETTING_STARTED.md#make-it-yours) |
+| Try a theme | Open **Quick CSS** and drop in [Lagoon.theme.css](examples/Lagoon.theme.css) or a [theme folder](docs/GETTING_STARTED.md#import-a-theme-folder). Review the supported properties before saving. |
+| Try Oneko | Open Phoenix normally. In **Plugins**, wait for **Plugins ready**, then select **Oneko → Enable**. Keep BetterPhoenix open. |
+| Import a plugin | Drop a trusted [Vencord repository ZIP](docs/LOCAL_PLUGINS.md#install-from-a-zip) or [BetterDiscord script](docs/LOCAL_PLUGINS.md) onto the app. Review permissions before enabling. |
+| Update an existing copy | From v0.1.4 or earlier, [move to the new ZIP once](docs/UPDATES.md#upgrade-from-v014-or-earlier). For later updates, use **Updates → Check now** and **Restart to update**. |
 
-Desktop updates are checked automatically, staged with SHA-256 verification, and applied through a separate helper on restart. See [Update behavior and release setup](docs/UPDATES.md).
+> [!IMPORTANT]
+> **Windows 10/11 x64 preview.** You need Discord’s native Phoenix desktop client to apply themes and use plugin panels. Mobile access alone is insufficient. Binaries are unsigned. [Check the download](docs/GETTING_STARTED.md#verify-the-download) before running it.
 
-## Native extension roadmap
+## Plugin compatibility
 
-See the [implementation plan](PLAN.md) for native performance targets and release checks. Track planned coverage in the [Vencord worklist](docs/COMPATIBILITY_BACKLOG.csv) and [BetterDiscord worklist](docs/BETTERDISCORD_BACKLOG.csv).
+The goal is to run original Vencord and BetterDiscord plugins with their own UI, styles and behavior. A repository ZIP lets the importer include shared Vencord components directly. Each enabled JavaScript plugin has its own QuickJS worker.
 
-1. **Native desktop app and reliable appearance:** a clean desktop manager, consistent controls, usable photos and acknowledged native application.
-2. **Custom-plugin foundation:** local packages, settings, lifecycle, cleanup, capabilities and native UI surfaces.
-3. **Oneko:** a pointer-following cat in the real Phoenix window.
-4. **SpotifyControls and SpotifyCrack:** real player controls and separately verified Discord policy hooks.
-5. **Broader parity:** semantic theming, commands, menus, message utilities, voice, profiles, developer tools and recovery.
+- **Oneko** followed the pointer on Phoenix 2.0.101321. The bundled version is available immediately.
+- **[SpotifyControls](docs/LOCAL_PLUGINS.md#choose-a-music-source)** rendered above the account controls. Pause, seek and resume were tested with a local Windows player. The overlay can cover sidebar content. Real Spotify playback and a pixel match with Vencord remain unverified.
+- **[Quick CSS](docs/GETTING_STARTED.md#style-a-plugin-panel)** supports native palette variables and a subset of CSS for plugin panels. Discord’s original browser selectors have limited coverage.
+- **SpotifyCrack** and plugins requiring unsupported Discord internals remain unavailable.
 
-The [SDK design](docs/PLUGIN_PLATFORM.md) and [current support](docs/COMPATIBILITY.md) distinguish planned, source-assessed and natively verified work.
-
-## Documentation
-
-| Guide | Use it for |
-| --- | --- |
-| [Getting started](docs/GETTING_STARTED.md) | Download and set up the app, launch Phoenix and export themes |
-| [Updates](docs/UPDATES.md) | Automatic checks, verified staging, restart and release setup |
-| [Current support](docs/COMPATIBILITY.md) | Tested scope, preview-only controls and known limitations |
-| [Troubleshooting](docs/TROUBLESHOOTING.md) | Build errors, client paths, ports and image problems |
-| [Contributing](CONTRIBUTING.md) | Development checks, native verification and source conventions |
-| [Plugin platform](docs/PLUGIN_PLATFORM.md) | SDK design, interfaces and first plugin priorities |
-| [Brand](docs/BRAND.md) | Name, original artwork and visual conventions |
+See [verified results](docs/IMPLEMENTATION_STATUS.md), [the import report](docs/research/PARITY_CATALOG.md) and [the compatibility plan](PLAN.md#what-counts-as-compatible). Compiling a plugin alone does not establish that it works.
 
 ## Development
 
-```sh
+Install [the Windows build prerequisites](docs/GETTING_STARTED.md#build-from-source), then run the following from the checkout.
+
+~~~powershell
 npm run check
 npm run docs:check
 npm test
-```
-
-Windows native build and checks:
-
-```sh
 npm run build:desktop
-```
+npm run package:desktop
+npm run package:check
+npm run upgrade:check
+~~~
 
-GitHub Actions checks JavaScript on Windows/Linux with Node 22/26, documentation links and the inventory, plus the Windows desktop and renderer build. `npm run studio` opens the optional browser development prototype; `npm run smoke` checks that prototype with an existing Chrome installation. See [Contributing](CONTRIBUTING.md) for details.
+The portable ZIP and checksums appear in **build/desktop/releases**. [Contributing](CONTRIBUTING.md) covers development checks. See the [plugin API guide](docs/LOCAL_PLUGINS.md) and [examples](examples) to write your own plugin.
 
-## Credits and licensing
+## Help and attribution
 
-The native appearance adapter is based on [Phoenix Themes](https://github.com/sh-ayu/phoenix-themes), pinned with its MIT notice and bundled MinHook licence. [BetterDiscord](https://github.com/BetterDiscord/BetterDiscord) and [Vencord](https://github.com/Vendicated/Vencord) are feature and documentation references; their plugins require native ports or explicit compatibility work.
+For help with installation, detection or rendering, see [Troubleshooting](docs/TROUBLESHOOTING.md). Include the BetterPhoenix version, Phoenix build and steps to reproduce when [reporting an issue](https://github.com/Ludoonus/BetterPhoenix/issues).
 
-Original BetterPhoenix code, documentation and branding are licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) and the [third-party notices](THIRD_PARTY_NOTICES.md) for retained attribution and dependency licences. The package is marked private to prevent accidental npm publication.
+Original BetterPhoenix code, documentation and [branding](docs/BRAND.md) use the [Apache 2.0 license](LICENSE). The renderer builds on [Phoenix Themes](https://github.com/sh-ayu/phoenix-themes). See [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md) for dependency licenses.
 
-BetterPhoenix is independent of Discord, BetterDiscord, Vencord and Sunbird. Their names identify the related platforms and references; no affiliation or endorsement is implied.
+BetterPhoenix is independent of Discord, [BetterDiscord](https://github.com/BetterDiscord/BetterDiscord) and [Vencord](https://github.com/Vendicated/Vencord).

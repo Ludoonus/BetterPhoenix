@@ -1,6 +1,6 @@
 # Current support
 
-BetterPhoenix is an **early source preview**. Its Windows desktop app runs natively with Win32/GDI+ and Windows image/JSON APIs. It has no embedded browser or Node.js runtime dependency. The optional browser studio is development tooling.
+BetterPhoenix is a **Windows desktop preview**. Its Windows desktop app runs natively with Win32/GDI+ and Windows image/JSON APIs. It has no embedded browser or Node.js runtime dependency. The optional browser studio is development tooling.
 
 ## Platform scope
 
@@ -13,7 +13,7 @@ BetterPhoenix is an **early source preview**. Its Windows desktop app runs nativ
 
 | Feature | Implemented behavior | Scope / remaining gap |
 | --- | --- | --- |
-| Desktop controls | Native preset/color dialogs, name, rounding, image picker, drop, paste, undo, opacity, save/export and client discovery | Plugins can be toggled. Per-plugin settings remain in development. |
+| Desktop controls | Native preset/color dialogs, name, rounding, image picker, drop, paste, undo, opacity, save/export and client discovery | Plugin settings depend on the controls exposed by the addon. [Supported settings](LOCAL_PLUGINS.md#change-plugin-settings) |
 | Eight palette colors | Shared versioned theme document and native tokens | Graphics matching/geometry heuristics can miss or group elements; no semantic selectors |
 | Local wallpaper | Full desktop WIC decode; normalized PNG; source-name/dimension metadata; preview | Fit, Fill, drag, Ctrl + arrows and 100–400% zoom. Placement travels in the native configuration. |
 | Background opacity | 0–1 inclusive, including explicit zero | Visual coverage across all client surfaces is incomplete |
@@ -35,7 +35,7 @@ A stale status file or historical screenshot cannot establish a live connection.
 
 ## Plugins
 
-The source build runs one QuickJS worker per enabled JS package and exposes [a subset of the BetterDiscord API](LOCAL_PLUGINS.md). [Automatic plugin windows](GETTING_STARTED.md#start-a-plugin) can use a visible installed Phoenix client without connecting the theme renderer. Oneko is embedded in the manager. Test coverage includes startup, timers, rescan, shutdown and isolated surface rendering. [Oneko followed the pointer](IMPLEMENTATION_STATUS.md) on Phoenix 2.0.101321 at 96 DPI. Other builds and scales need independent confirmation. [SpotifyControls](VENCORD_COMPAT.md) rendered above the account controls on that build with a silent test player. The overlay can cover the sidebar. Real Spotify playback and exact visual parity remain unverified. SpotifyCrack requires unsupported Webpack patches.
+BetterPhoenix v0.1.5 runs one QuickJS worker per enabled JS package and exposes [a subset of the BetterDiscord API](LOCAL_PLUGINS.md). [Automatic plugin windows](GETTING_STARTED.md#start-a-plugin) can use a visible installed Phoenix client without connecting the theme renderer. Oneko is embedded in the manager. Test coverage includes startup, timers, rescan, shutdown and isolated surface rendering. [Oneko followed the pointer](IMPLEMENTATION_STATUS.md) on Phoenix 2.0.101321 at 96 DPI. Other builds and scales need independent confirmation. [SpotifyControls](VENCORD_COMPAT.md) rendered above the account controls on that build with a silent test player. The overlay can cover the sidebar. Real Spotify playback and exact visual parity remain unverified. SpotifyCrack requires unsupported Webpack patches.
 
 Quick CSS supports eight native palette slots and a [separate subset for plugin panels](VENCORD_COMPAT.md#quick-css-on-plugin-panels). See [setup](GETTING_STARTED.md) for supported input and [the implementation plan](../PLAN.md) for remaining work.
 

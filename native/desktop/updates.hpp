@@ -15,7 +15,7 @@ inline constexpr const char* releaseEndpoint = "https://api.github.com/repos/Lud
 inline constexpr const char* manifestAssetName = "betterphoenix-update.json";
 struct Settings { bool automatic = true; std::uint64_t lastCheckUnixMs = 0; };
 struct Asset { std::string name, url; std::uint64_t bytes = 0; };
-struct Release { std::string version, tag, manifestAssetUrl, releaseUrl; std::vector<Asset> assets; };
+struct Release { std::string version, tag, manifestAssetUrl, releaseUrl; std::vector<Asset> assets; std::string archiveSha256; };
 enum class State { NoRelease, UpToDate, Available };
 struct CheckResult { State state = State::NoRelease; Release release; std::wstring message; };
 struct File { std::string path, asset; std::uint64_t bytes = 0; std::string sha256; };

@@ -1,17 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.1.5 — 2026-12-12
 
-- Rehearse upgrades from the public v0.1.4 archive before publishing. Retire the temporary updater after a confirmed restart and preserve unrelated files.
-
-- Add trusted `.plugin.js` files from the Plugins page. Search and reload installed plugins, save settings and display manager notices. Remove a script with a backup and undo the last removal.
-- Run each enabled script in its own worker. Re-enable existing third-party packages once after upgrading.
-
-- Find completed Phoenix installations automatically and start Discord with or without the theme.
-- Paste or drop an image, drag to reposition it, switch between Fill and Fit, zoom and undo a replacement.
-- Import local Quick CSS and see which color variables the native palette supports.
-- Run bundled Oneko and the Local clock example in passive native layers. Disabling a plugin removes its layer without requiring a Discord redraw.
-- Reduce repeated status writes and add a client performance probe. See [measurements and limits](docs/IMPLEMENTATION_STATUS.md).
+- Download one portable Windows ZIP. The in-app updater checks GitHub’s ZIP digest and verifies each file before offering a restart. [Upgrade manually once from v0.1.4 and earlier](docs/UPDATES.md#upgrade-from-v014-or-earlier).
+- Install original Vencord source from a repository ZIP, including shared components and styles. Import trusted BetterDiscord scripts and local packages. Search, configure, reload, disable or remove plugins.
+- Find an open Phoenix window automatically, enable bundled Oneko and choose a Windows media source for SpotifyControls. [Tested capabilities and limits](docs/COMPATIBILITY.md).
+- Paste, drop, crop and undo wallpaper changes. Import theme folders, edit Quick CSS and preview supported styles on plugin panels.
+- Honor reduced motion and verify both animation preferences in native tests.
 
 ## 0.1.4 — 2026-12-11
 
