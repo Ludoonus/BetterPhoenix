@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Evaluated once per styled document. Only the runtime holds this closure.
-R"panel((() => {
+R"panel((nativeColor => {
     const defaults = {
         "--text-strong": "#f2f3f5", "--text-default": "#dbdee1",
         "--interactive-icon-default": "#b5bac1", "--interactive-icon-hover": "#fff",
@@ -28,7 +28,7 @@ R"panel((() => {
             value = String(value).trim();
             const result=/!important$/i.test(value) ? important : normal;
             value=value.replace(/\s*!important$/i,"");
-            if (name==="background" && (value.startsWith("#") || value.startsWith("var("))) name="background-color";
+            if (name==="background" && /^(?:#|var\(|rgba?\(|hsla?\(|transparent$)/i.test(value)) name="background-color";
             if (name === "margin" || name === "padding") {
                 const [t, r=t, b=t, l=r] = value.split(/\s+/);
                 sides.forEach((side, i) => result[name + "-" + side] = [t,r,b,l][i]);
@@ -123,20 +123,35 @@ R"panel((() => {
     }
     function resolve(s, value) {
         if (!value?.includes("var(")) return value;
-        // Expand the innermost fallback first. Bound both work and output
-        // even when a variable refers to itself more than once.
-        let substitutions=0;
-        for (let i=0;i<16 && value.includes("var(");i++) {
-            let length=0;
-            const next=value.replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*))?\)/g, (_,name,alt) => {
-                const v=s[name] ?? alt ?? "";
-                length+=v.length;
-                return ++substitutions<=64 && length<=2048 ? v : "";
-            });
-            if (next===value || next.length>2048 || length>2048 || substitutions>64) return "";
-            value=next;
+        let remaining=64;
+        function expand(input,depth) {
+            if (depth>24 || input.length>2048) return null;
+            let out="", pos=0;
+            while (true) {
+                const start=input.indexOf("var(",pos);
+                if (start<0) break;
+                if (--remaining<0) return null;
+                let end=start+4, level=1;
+                for (;end<input.length;end++) {
+                    if (input[end]==="(") level++;
+                    if (input[end]===")" && !--level) break;
+                }
+                if (end===input.length) return null;
+                const body=input.slice(start+4,end), comma=body.indexOf(",");
+                const name=(comma<0 ? body : body.slice(0,comma)).trim();
+                if (!/^--[\w-]+$/.test(name)) return null;
+                const raw=s[name] ?? (comma<0 ? null : body.slice(comma+1).trim());
+                if (raw==null) return null;
+                const replacement=expand(raw,depth+1);
+                if (replacement==null) return null;
+                out+=input.slice(pos,start)+replacement;
+                if (out.length>2048) return null;
+                pos=end+1;
+            }
+            out+=input.slice(pos);
+            return out.length<=2048 ? out : null;
         }
-        return value.includes("var(") ? "" : value;
+        return expand(value,0) ?? "";
     }
     function pixels(v, em, basis, fallback=0) {
         // Evaluate a bounded sum of lengths with scalar factors. Unsupported
@@ -160,12 +175,28 @@ R"panel((() => {
         const value = v.endsWith("%") ? n*basis/100 : v.endsWith("rem") ? n*16 : v.endsWith("em") ? n*em : n;
         return Math.max(-4096, Math.min(4096,value));
     }
+    const colors=new Map();
     function color(v) {
-        const mix = /^color-mix\(in \w+,\s*(#[a-f\d]+),\s*transparent (\d+)%\)$/i.exec(v);
-        if (mix) return (color(mix[1]) & 0xffffff) + Math.round(255*(1-Number(mix[2])/100))*16777216;
-        if (!/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(v)) return 0;
-        const hex = v.length<=5 ? v.slice(1).replace(/./g,"$&$&") : v.slice(1);
-        return parseInt((hex.slice(6)||"ff")+hex.slice(0,6),16);
+        if (!v || v.length>512) return;
+        if (v==="transparent") return 0;
+        if (v[0]==="#") {
+            if (!/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(v)) return;
+            const hex = v.length<=5 ? v.slice(1).replace(/./g,"$&$&") : v.slice(1);
+            return parseInt((hex.slice(6)||"ff")+hex.slice(0,6),16);
+        }
+        if (colors.has(v)) return colors.get(v);
+        let result;
+        if (/^rgba?\(|^hsla?\(/i.test(v)) result=nativeColor(v);
+        else {
+            const mix=/^color-mix\(in \w+,\s*(#[a-f\d]+|(?:rgba?|hsla?)\([^()]+\)),\s*transparent (\d+)%\)$/i.exec(v);
+            if (mix && +mix[2]<=100) {
+                const ink=color(mix[1]);
+                if (ink!=null) result=(ink & 0xffffff)+Math.round((ink>>>24)*(1-Number(mix[2])/100))*16777216;
+            }
+        }
+        if (colors.size>=256) colors.clear();
+        colors.set(v,result);
+        return result;
     }
 )panel"
 #include "panel_motion.inc"
@@ -183,14 +214,14 @@ R"panel(    function tree(node, parent, depth, budget) {
         if (style.display==="none") return;
         const vars = Object.create(parent?.vars ?? defaults);
         for (const k of Object.keys(style)) {
-            if (k.startsWith("--")) vars[k] = style[k];
+            if (k.startsWith("--")) vars[k] = resolve(style,style[k]) || null;
             else style[k] = resolve(style,style[k]);
         }
         const base = parent?.fs ?? 16;
         const item = {node,style,vars,tag:node.tagName,props:node.props||node,children:[],
             pointer:style["pointer-events"] ?? parent?.pointer,
             fs:Math.max(1,Math.min(128,pixels(style["font-size"],base,base,base))),
-            fg:color(style.color) || parent?.fg || color(defaults["--text-default"]),
+            fg:color(style.color) ?? parent?.fg ?? color(defaults["--text-default"]),
             weight:Number(style["font-weight"])||parent?.weight||400,
             mono:style["font-family"]==="monospace"||parent?.mono,
             underline:style["text-decoration"]==="underline"||parent?.underline};
@@ -298,7 +329,7 @@ R"panel(    function tree(node, parent, depth, budget) {
             const vb=(props.viewBox||"0 0 24 24").split(/[ ,]+/).map(Number);
             for (const c of children) if(c.tag==="PATH" && typeof c.props.d==="string") {
                 const fill=c.props.fill||props.fill;
-                if(fill!=="none") ops.push([2,...rect,color(fill)||fg,c.props.d,...vb]);
+                if(fill!=="none") ops.push([2,...rect,color(fill)??fg,c.props.d,...vb]);
             }
         } else if (tag==="IMG") {
             if(props.src==="betterphoenix:media/cover") ops.push([3,...rect,0,radius,item.brightness]);
@@ -351,6 +382,7 @@ R"panel(    function tree(node, parent, depth, budget) {
         if(css.length>131072) throw Error("Stylesheet too large");
         if(css!==sheet || overrides!==userSheet) {
             rules=parse(css).concat(overrides ? parse(overrides) : []).sort((a,b)=>a.score-b.score);
+            colors.clear();
             userSheet=overrides;
             hoverSelectors=[...new Set(rules.flatMap(r=>r.parts).filter(p=>p.wantsHover))];
             sheet=css;
@@ -504,4 +536,4 @@ R"panel(    function send(node,prop,value) {
              clientX:x,clientY:y,preventDefault(){this.defaultPrevented=true;},stopPropagation(){}});
     }
     return {paint,event};
-})())panel"
+}))panel"

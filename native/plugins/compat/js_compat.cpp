@@ -1716,8 +1716,7 @@ bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& wid
     if (JS_IsObject(i->panelLayout) || JS_ToBool(i->context, document.get("interactive").v) || document.get("head").get("childNodes").get("length").u32()) {
         i->budget(50);
         if (JS_IsUndefined(i->panelLayout)) {
-            i->panelLayout = JS_Eval(i->context, panel::layout, sizeof(panel::layout) - 1,
-                "<panel-layout>", JS_EVAL_TYPE_GLOBAL);
+            i->panelLayout = panel::createLayout(i->context,"<panel-layout>");
         }
         const bool painted = JS_IsObject(i->panelLayout) &&
             panel::paint(i->context, i->panelLayout, i->availableWidth, i->snapshot.cover.get(), out, width, height, i->hitRegions, i->userCss, false, &i->animating, &i->hint);

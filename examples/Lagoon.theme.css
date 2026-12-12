@@ -1,0 +1,25 @@
+/**
+ * @name Lagoon
+ * @description Deep blue chat with mint accents and warm playback controls.
+ * @version 1.0.0
+ * @author BetterPhoenix
+ */
+:root {
+    --lagoon-chat: 14 26 39;
+    --lagoon-mint: 165 70% 70%;
+    --lagoon-gold: 255, 220, 145;
+
+    --background-primary: rgb(var(--lagoon-chat));
+    --accent-color: hsl(var(--lagoon-mint));
+}
+
+#vc-spotify-player {
+    background-color: rgb(15 44 53);
+    --interactive-icon-default: hsl(var(--lagoon-mint) / 90%);
+    --text-strong: rgb(var(--lagoon-gold));
+}
+
+#vc-spotify-player [aria-label="play"],
+#vc-spotify-player [aria-label="pause"] {
+    color: rgba(var(--lagoon-gold), 1) !important;
+}

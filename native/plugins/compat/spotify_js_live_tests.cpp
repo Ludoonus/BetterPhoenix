@@ -366,6 +366,17 @@ int main(int argc, char** argv) {
     if (!verifyOverride()) {
         std::puts("FAIL Quick CSS SVG scope, priority or custom property"); return 1;
     }
+    const auto greenPixels=tinted;
+    for (const auto* style : {
+            R"CSS(:root{--channels:24 219 130;}[aria-label="pause"]{color:rgb(var(--channels))!important;})CSS",
+            R"CSS([aria-label="pause"]{color:var(--missing,rgba(var(--ink,24,219,130),1))!important;})CSS"}) {
+        host.setPanelCss(style);
+        runtime->tick();
+        if (!verifyOverride() || tinted!=greenPixels) {
+            std::puts("FAIL functional channel override differs from the equivalent hex color"); return 1;
+        }
+    }
+    std::puts("PASS original SVG channel variables and nested RGB fallback exact pixels");
     host.setPanelCss("");
     runtime->tick();
     if (!runtime->paintCompositorSurface(tinted,width,height) || tinted!=baseline ||

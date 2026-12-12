@@ -13,6 +13,7 @@
 #include <oleacc.h>
 #include <wrl/client.h>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <chrono>
 #include <thread>
@@ -710,6 +711,24 @@ int main(int argc, char** argv) {
             std::puts("FAIL React patch restoration"); return 1;
         }
         std::puts("PASS BetterDiscord React Patcher button text pixels state restoration");
+        // Exercise injected CSS without going through the desktop normalizer.
+        const auto colorPixel = [&](const char* expression, unsigned expected) {
+            probe.debugRun(expression);
+            probe.tick();
+            std::vector<uint8_t> image;
+            int w{}, h{};
+            if (!probe.paintCompositorSurface(image,w,h) || w!=320 || h!=60) return false;
+            unsigned pixel{};
+            std::memcpy(&pixel,image.data()+4*(320*8+295),4);
+            if (pixel!=expected) std::printf("FAIL color pixel %08x expected %08x\n",pixel,expected);
+            return pixel==expected;
+        };
+        if (!colorPixel(R"JS(BdApi.DOM.addStyle("channels",":root{--ink:240 100% 50%}.counter{background:hsl(var(--ink) / 50%)}"))JS",0x80000080) ||
+            !colorPixel(R"JS(BdApi.DOM.addStyle("channels",".counter{background:var(--miss,rgba(var(--raw, 17, 34, 51),1))}"))JS",0xff112233) ||
+            // Interactive pixels retain alpha 1 so Windows still hit-tests the button.
+            !colorPixel(R"JS(BdApi.DOM.addStyle("channels",".counter{--a:var(--a);background:rgb(var(--a))}"))JS",0x01000000) ||
+            !colorPixel(R"JS(BdApi.DOM.removeStyle("channels"))JS",0xffaabbcc)) return 1;
+        std::puts("PASS BetterDiscord computed RGB HSL channels alpha cycle and removal pixels");
         if (probe.debugRun("unmount();unmount();cleanups")!="1" ||
             probe.debugRun("document.querySelector('.portal') === null")!="true" ||
             !probe.invokeLifecycle("stop") || !probe.invokeLifecycle("start") ||

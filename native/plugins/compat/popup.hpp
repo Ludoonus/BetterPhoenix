@@ -211,7 +211,7 @@ public:
         }
         if (!requested_ && input_.empty() && !dirty) return false;
         if (JS_IsUndefined(layout_))
-            layout_ = JS_Eval(ctx, layout, sizeof(layout)-1, "<popup-layout>", JS_EVAL_TYPE_GLOBAL);
+            layout_ = createLayout(ctx,"<popup-layout>");
         if (!JS_IsObject(layout_)) { close(ctx,global); return true; }
         Value doc(ctx,JS_GetPropertyStr(ctx,global,"document"));
         Value fn(ctx,JS_GetPropertyStr(ctx,layout_,"event"));

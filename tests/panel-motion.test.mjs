@@ -16,13 +16,13 @@ const upstream = 'plugins/spotify-controls-js/upstream/';
 const player = await file(upstream + 'spotifyStyles.css');
 const controls = await file(upstream + 'hoverOnly.css');
 
-function create(css, props = {}, children = []) {
+function create(css, props = {}, children = [], parseColor = () => assert.fail("unexpected native color")) {
   const target = { tagName: 'DIV', ...props, childNodes: children };
   for (const child of children) child.parentNode = target;
   const body = { tagName: 'BODY', childNodes: [target] };
   target.parentNode = body;
   const document = { body, head: { childNodes: [{ tagName: 'STYLE', textContent: css }] } };
-  const renderer = runInNewContext(source(layout), { document }, { timeout: 1000 });
+  const renderer = runInNewContext(source(layout), { document }, { timeout: 1000 })(parseColor);
   return {
     paint(time, reduced = false) { return renderer.paint(320, false, '', time, reduced); },
     hover(on, y = 15) { renderer.event(on ? 15 : -1, on ? y : -1, 'hover'); }
@@ -124,4 +124,29 @@ test('moving within a group sends one enter and leave to the parent', () => {
   panel.hover(false);
   assert.deepEqual(events, ['parent:mouseenter', 'one:mouseenter', 'one:mouseleave',
     'two:mouseenter', 'two:mouseleave', 'parent:mouseleave']);
+});
+
+test('computed channels inherit at the declaring element and cache by resolved value', () => {
+  const calls = [];
+  const panel = create(
+    ':root{--h:120;--tone:var(--h) 100% 50%}' +
+    'div{--h:240;height:24px;background:var(--missing,hsl(var(--tone) / 50%))}' +
+    'div:hover{--tone:var(--h) 100% 50%}', {}, [], value => {
+      calls.push(value);
+      return 0x8000ff00;
+    });
+  for (let i = 0; i < 30; i++) panel.paint(i);
+  assert.deepEqual(calls, ['hsl(120 100% 50% / 50%)']);
+  panel.hover(true);
+  panel.paint(50);
+  panel.hover(false);
+  panel.paint(60);
+  assert.deepEqual(calls, ['hsl(120 100% 50% / 50%)', 'hsl(240 100% 50% / 50%)']);
+});
+
+test('invalid channel references cannot expand unboundedly or turn into a different color', () => {
+  for (const vars of ['--a:var(--a) var(--a);', '--a:var(--b);--b:var(--a);', '']) {
+    const panel = create('div{' + vars + 'height:24px;background:rgb(var(--a) 10 20 30)}');
+    assert.equal(panel.paint(0)[1].length, 0);
+  }
 });

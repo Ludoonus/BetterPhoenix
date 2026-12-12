@@ -25,18 +25,42 @@ struct Declaration {
 using Variables = std::map<std::string, Declaration>;
 inline std::string trim(const std::string& value) { return phoenix_theme::TrimAscii(value); }
 
-inline std::string resolve(std::string value, const Variables& vars, unsigned depth = 0) {
-    if (depth > 24) throw std::runtime_error("Circular or deeply nested CSS variables.");
-    if (value.rfind("var(", 0) != 0 || value.back() != ')') return value;
-    const auto inside = value.substr(4, value.size() - 5);
-    const auto split = inside.find(',');
-    const auto key = trim(inside.substr(0, split));
-    if (auto it = vars.find(key); it != vars.end()) {
-        it->second.consumed = true;
-        return resolve(it->second.value, vars, depth + 1);
-    }
-    if (split != std::string::npos) return resolve(trim(inside.substr(split + 1)), vars, depth + 1);
-    throw std::runtime_error("Missing CSS variable " + key);
+// Resolve references inside functions as well as standalone var() values.
+// Account for total substitutions across siblings to cap repeated expansion.
+inline std::string resolve(const std::string& value, const Variables& vars) {
+    unsigned substitutions=0;
+    const auto expand=[&](auto&& self, const std::string& input, unsigned depth) -> std::string {
+        if (depth>24) throw std::runtime_error("Circular or deeply nested CSS variables.");
+        if (input.size()>8192) throw std::runtime_error("CSS color expression is too long.");
+        std::string out;
+        size_t pos=0;
+        for (;;) {
+            const auto open=input.find("var(",pos);
+            out.append(input,pos,open-pos);
+            if (open==input.npos) break;
+            if (++substitutions>64) throw std::runtime_error("Too many CSS variable substitutions.");
+            size_t close=open+4;
+            int level=1;
+            for (;close<input.size();++close) {
+                if (input[close]=='(') ++level;
+                if (input[close]==')' && !--level) break;
+            }
+            if (close==input.size()) throw std::runtime_error("Incomplete CSS variable.");
+            const auto body=input.substr(open+4,close-open-4);
+            const auto comma=body.find(',');
+            const auto key=trim(body.substr(0,comma));
+            if (!panel::variable(key)) throw std::runtime_error("Invalid CSS variable name.");
+            if (auto it=vars.find(key);it!=vars.end()) {
+                it->second.consumed=true;
+                out+=self(self,it->second.value,depth+1);
+            } else if (comma!=body.npos) out+=self(self,trim(body.substr(comma+1)),depth+1);
+            else throw std::runtime_error("Missing CSS variable "+key);
+            if (out.size()>2048) throw std::runtime_error("CSS color expansion is too long.");
+            pos=close+1;
+        }
+        return out;
+    };
+    return expand(expand,value,0);
 }
 
 enum class Target { desktop, paletteOnly };
@@ -176,14 +200,13 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
             if (it == vars.end()) continue;
             it->second.consumed = true;
             start = it->second.line;
-            const auto value = resolve(it->second.value, vars);
-            phoenix_theme::Hsla color{};
-            if (!phoenix_theme::ParseCssColor(value, color) || !std::isfinite(color.a) || color.a != 1.0f)
+            std::string value;
+            try { value=resolve(it->second.value,vars); }
+            catch (const std::runtime_error& e) { fail(e.what()); }
+            const auto color=bp::css::parse(value);
+            if (!color || !color->opaque)
                 fail(std::string(key) + " needs an opaque hex, RGB or HSL color.");
-            float r = 0, g = 0, b = 0;
-            phoenix_theme::HslaToRgb(color, r, g, b);
-            if (!std::isfinite(r) || !std::isfinite(g) || !std::isfinite(b)) fail("Invalid color.");
-            result.theme.colors[slot] = RGB(std::lround(r * 255), std::lround(g * 255), std::lround(b * 255));
+            result.theme.colors[slot] = RGB(color->r,color->g,color->b);
             ++result.mapped;
             break;
         }

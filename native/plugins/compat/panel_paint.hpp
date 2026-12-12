@@ -6,6 +6,7 @@
 #include <cmath>
 #include <gdiplus.h>
 #include "js_compat.hpp"
+#include "../../css_color.hpp"
 #include "panel_tooltip.hpp"
 #include "../music.hpp"
 #include "../../../vendor/quickjs-ng/quickjs.h"
@@ -54,6 +55,32 @@ struct Value {
         return result;
     }
 };
+
+// Bind once to the layout closure. Only resolved functional colors cross
+// the boundary. No browser, global JS API or per-frame function allocation.
+inline JSValue parseColor(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc!=1 || !JS_IsString(argv[0])) return JS_UNDEFINED;
+    size_t size{};
+    const auto* text=JS_ToCStringLen(ctx,&size,argv[0]);
+    if (!text) return JS_EXCEPTION;
+    std::optional<bp::css::Color> parsed;
+    try {
+        if (size<=512) parsed=bp::css::parse(std::string(text,size));
+    } catch (...) {
+        JS_FreeCString(ctx,text);
+        return JS_ThrowOutOfMemory(ctx);
+    }
+    JS_FreeCString(ctx,text);
+    return parsed ? JS_NewUint32(ctx,parsed->argb()) : JS_UNDEFINED;
+}
+
+inline JSValue createLayout(JSContext* ctx,const char* name) {
+    Value factory(ctx,JS_Eval(ctx,layout,sizeof(layout)-1,name,JS_EVAL_TYPE_GLOBAL));
+    if (JS_IsException(factory.v)) return JS_EXCEPTION;
+    Value convert(ctx,JS_NewCFunction(ctx,parseColor,"parseColor",1));
+    if (JS_IsException(convert.v)) return JS_EXCEPTION;
+    return JS_Call(ctx,factory.v,JS_UNDEFINED,1,&convert.v);
+}
 
 // SVG path data. Unsupported commands discard the path instead of drawing
 // the remainder with an incorrect current point.

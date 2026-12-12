@@ -407,6 +407,8 @@ async function build(config) {
           if (!entry) {
             if (!result.stdout.includes('PASS playback promises wait for confirmation and reject declined commands'))
               throw Error('The host did not propagate playback responses.');
+            if (!result.stdout.includes('PASS original SVG channel variables and nested RGB fallback exact pixels'))
+              throw Error('CSS variables inside color functions produced different pixels.');
             if (!result.stdout.includes('PASS original SVG Quick CSS scoped pixels important nested fallback clear'))
               throw Error('Quick CSS failed to style and restore the original plugin.');
             if (!result.stdout.includes('PASS original keyboard SVG names MSAA bounds timeline menu Tab Enter repeat Escape'))
@@ -473,6 +475,7 @@ async function build(config) {
             !bd.stdout.includes('PASS BetterDiscord tooltips enter leave disabled manual placement pixels removal cleanup') ||
             !bd.stdout.includes('PASS BetterDiscord CSS grouped opacity reversal preferences idle timer cleanup') ||
             !bd.stdout.includes('PASS BetterDiscord React Patcher button text pixels state restoration') ||
+            !bd.stdout.includes('PASS BetterDiscord computed RGB HSL channels alpha cycle and removal pixels') ||
             !bd.stdout.includes('PASS betterdiscord-react native-click state CSS portal rerender effect-cleanup') ||
             !bd.stdout.includes('PASS independent BetterDiscord menu group disabled toggle callbacks hide stop') ||
             !bd.stdout.includes('PASS bd-package-discovery')) throw new Error('Incomplete package checks.');
@@ -518,7 +521,8 @@ async function build(config) {
         await run('compile-desktop-core-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-core-tests.obj'), path.join(desktopSource, 'core_tests.cpp'), ...desktopObjects.slice(0, 2), '/Fe' + tests, ...desktopLibs]);
         const testWorkspace = await safeDirectory(stage, path.join(stage, 'desktop-test-workspace'));
         const result = await run('test-desktop-model-and-images', tests, [testWorkspace, path.join(project, 'tests', 'fixtures', 'theme-contract.json')], [0], 30000);
-        if (!result.stdout.includes('PASS plugin window discovery identity selection isolation restart and update') || !result.stdout.includes('PASS: Native desktop core:'))
+        if (!result.stdout.includes('PASS native RGB HSL channel variables palette panel fallback alpha and invalid syntax') ||
+            !result.stdout.includes('PASS plugin window discovery identity selection isolation restart and update') || !result.stdout.includes('PASS: Native desktop core:'))
           throw new Error('Desktop model or window selection tests did not report PASS.');
         receipt.checks.push({ name: 'desktop-model-and-images', passed: true });
         const updateTests = path.join(stage, 'desktop-update-tests.exe');

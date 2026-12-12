@@ -3,6 +3,7 @@
 #include "plugin_client.hpp"
 #include "quick_css.hpp"
 #include <cstring>
+#include <cstdio>
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <wincodec.h>
@@ -151,6 +152,41 @@ void testQuickCss(const fs::path& root) {
         plugin.panelCss.find("var(--absent,var(--ink,#0c2238))!important")!=std::string::npos &&
         plugin.panelCss.find("#aabbccdd")!=std::string::npos && plugin.panelCss.find("https")==std::string::npos &&
         plugin.panelCss.find(".other")==std::string::npos,"Plugin CSS targets, nested fallback or diagnostics");
+    const auto channels=R"CSS(
+        :root {
+            --channels: 20 80 240;
+            --hue: .5turn;
+            --sat: 100%; --light: 50%;
+            --seed: var(--hue) var(--sat) var(--light);
+            --green: 0, 255, 0;
+            --accent: hsl(var(--seed) / 100%);
+            --chat-bg: rgb(var(--channels));
+            --sidebar-bg: rgba(var(--green), var(--alpha, 1));
+            --text-muted: var(--missing, rgb(var(--absent, 12 34 56)));
+        }
+        .icon { color:hsl(var(--hue) 100% 50% / 25%); }
+    )CSS";
+    const auto resolved=quick_css::compile(base,channels);
+    const auto palette=quick_css::compile(base,channels,quick_css::Target::paletteOnly);
+    require(resolved.theme.colors==palette.theme.colors && resolved.mapped==4 &&
+            resolved.theme.colors[1]==RGB(0,255,0) && resolved.theme.colors[2]==RGB(20,80,240) &&
+            resolved.theme.colors[4]==RGB(0,255,255) && resolved.theme.colors[7]==RGB(12,34,56),
+            "Computed RGB/HSL channels disagree between desktop and command line");
+    require(resolved.panelSelectors==2 && !resolved.skipped &&
+            resolved.panelCss.find("--channels:20 80 240;")!=std::string::npos &&
+            resolved.panelCss.find("--seed:var(--hue) var(--sat) var(--light);")!=std::string::npos &&
+            resolved.panelCss.find("color:hsl(var(--hue) 100% 50% / 25%);")!=std::string::npos,
+            "Panel channel references missing");
+    for (const auto* bad : {"rgb(1 2 3 4)", "rgb(0,1,2,1,5)", "rgb(0 1 2)junk", "hsl(120% 100% 50%)",
+                            "rgb(1 2 3 / .9999)", "rgba(0,,0,1)", "rgb(- 1 2 3)", "rgb(1turn 0 0)",
+                            "rgb(var(--missing) 0 0)", "rgb(var(--accent) 0 0)"}) {
+        rejects([&]{quick_css::compile(base,std::string(":root{--accent:")+bad+"}");},"Invalid channel expression");
+    }
+    for (const auto* bad : {"rgb(var(--x, url(bad)))", "hsl(var(--x) 1% 2%);background-image:url(bad)",
+                            "rgb(var(--x,1);height:10px)", "var(--x,expression(1))"}) {
+        require(quick_css::panel::value("color",bad).empty(),"Unsafe channel token");
+    }
+    std::puts("PASS native RGB HSL channel variables palette panel fallback alpha and invalid syntax");
     const auto motion=quick_css::compile(base,R"CSS(
         .card { opacity: 35%; transition: opacity .2s ease-out, height 400ms linear -40ms; }
         .card:hover { opacity: 1; text-decoration: underline; }

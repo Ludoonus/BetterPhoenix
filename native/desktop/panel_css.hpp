@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "../plugins/panel_limits.hpp"
-#include "../../vendor/phoenix-themes/src/theme_css.hpp"
+#include "../css_color.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -73,25 +73,53 @@ inline bool length(std::string_view v) {
     return unit=="px" || unit=="em" || unit=="rem" || unit=="%" || (unit.empty() && !n);
 }
 
-inline std::string color(std::string v) {
-    if (v=="transparent") return "#00000000";
-    if (v.starts_with('#') && v.size()==5)
-        v=v.substr(0,1)+v[1]+v[1]+v[2]+v[2]+v[3]+v[3]+v[4]+v[4];
-    if (!v.starts_with('#') && (!v.ends_with(')') || v.find(')')!=v.size()-1)) return {};
-    phoenix_theme::Hsla hsla{};
-    if (!phoenix_theme::ParseCssColor(v,hsla)) return {};
-    float r{},g{},b{};
-    phoenix_theme::HslaToRgb(hsla,r,g,b);
-    constexpr char hex[]="0123456789abcdef";
-    std::string result="#";
-    for (const float channel : {r,g,b,hsla.a}) {
-        if (!std::isfinite(channel)) return {};
-        const auto n=std::lround(std::clamp(channel,0.f,1.f)*255);
-        result+=hex[n>>4];
-        result+=hex[n&15];
+// Validate only numeric channel tokens and var() references here. Channel
+// count, units and alpha are checked again after per-element substitution.
+inline bool channels(std::string_view s, unsigned depth=0) {
+    if (depth>12) return false;
+    bp::css::space(s);
+    for (unsigned count=0;count<4;++count) {
+        if (s.starts_with("var(")) {
+            s.remove_prefix(4);
+            const auto stop=s.find_first_of(",)");
+            if (stop==s.npos || !variable(phoenix_theme::TrimAscii(std::string(s.substr(0,stop))))) return false;
+            s.remove_prefix(stop);
+            if (s.front()==',') {
+                s.remove_prefix(1);
+                unsigned level=0;
+                size_t i=0;
+                for (;i<s.size();++i) {
+                    if (s[i]=='(') ++level;
+                    if (s[i]==')') {
+                        if (!level) break;
+                        --level;
+                    }
+                }
+                if (i==s.size() || !channels(s.substr(0,i),depth+1)) return false;
+                s.remove_prefix(i);
+            }
+            s.remove_prefix(1);
+        } else {
+            bp::css::Channel number;
+            if (!bp::css::channel(s,number)) return false;
+        }
+        const bool separated=bp::css::space(s);
+        if (s.empty()) return true;
+        if (s.front()==',' || s.front()=='/') {
+            s.remove_prefix(1);
+            bp::css::space(s);
+        } else if (!separated) return false;
     }
-    if (result.ends_with("ff")) result.resize(7);
-    return result;
+    return false;
+}
+
+inline std::string color(const std::string& v) {
+    if (const auto parsed=bp::css::parse(v)) return parsed->hex();
+    if (!v.ends_with(')') || v.find("var(")==v.npos) return {};
+    const auto open=v.find('(');
+    const auto fn=phoenix_theme::LowerAscii(v.substr(0,open));
+    if (fn!="rgb" && fn!="rgba" && fn!="hsl" && fn!="hsla") return {};
+    return channels(std::string_view(v).substr(open+1,v.size()-open-2)) ? v : "";
 }
 
 inline bool decimal(std::string_view text, double maximum) {
@@ -158,6 +186,7 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     const bool size=spacing || edge || key=="width" || key=="height" || key=="font-size" ||
         key=="gap" || key=="border-radius";
     if (!custom && !ink && !size && key!="font-weight") return {};
+    if (custom && channels(text)) return text;
     if (text.starts_with("var(") && text.ends_with(')')) {
         const auto body=text.substr(4,text.size()-5);
         const auto comma=body.find(',');

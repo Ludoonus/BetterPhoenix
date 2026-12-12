@@ -50,6 +50,18 @@ Open **Quick CSS** to paste a snippet, choose **Import CSS**, or drop a local UT
 
 Overrides sit above your Appearance palette. **Clear CSS** and save to return to that palette. Import copies the text into the editor and leaves the original file unchanged. The editor reports mapped colors and skipped rules or variables. It reads supported opaque color variables under `:root` and `html`. It does not fetch imports, follow external edits or apply arbitrary layout selectors. A failed save preserves the previous theme.
 
+To try a complete local example, download [Lagoon.theme.css](../examples/Lagoon.theme.css) and drop it into **Quick CSS**. The chat turns dark blue and the accent turns mint. The optional SpotifyControls rules use the same mint color at 90% opacity and give the Play and Pause icons a gold fill.
+
+You can define color channels once and reuse them in `rgb()` and `hsl()`. Use opaque colors for the Phoenix palette. Plugin panels can also use transparency.
+
+```css
+:root {
+  --mint: 165 70% 70%;
+  --accent-color: hsl(var(--mint));
+}
+.example { background-color: hsl(var(--mint) / 25%); }
+```
+
 ### Style a plugin panel
 
 With [SpotifyControls](LOCAL_PLUGINS.md#install-a-vencord-plugin) running and the player visible, paste this into **Quick CSS**. The player should turn teal, with mint controls and a gold Pause icon.
