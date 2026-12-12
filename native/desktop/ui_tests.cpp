@@ -632,9 +632,20 @@ int wmain(int argc, wchar_t** argv) {
                 !refresh::matches(appPid, created + 1, executable.native()) &&
                 !refresh::matches(appPid, created, L"C:\\wrong.exe"), "Window identity mismatch");
         require(!refresh::redraw(app.window, GetCurrentProcessId()), "Wrong PID accepted");
+        // Leave room for the two-pixel resize on small virtual displays.
+        const auto dpi = GetDpiForWindow(app.window);
+        require(SetWindowPos(app.window, nullptr, 16, 16, MulDiv(940, dpi, 96), MulDiv(730, dpi, 96),
+                             SWP_NOACTIVATE | SWP_NOZORDER) != FALSE, "Cannot position the refresh fixture");
         RECT original{}, after{};
-        require(GetWindowRect(app.window, &original) && refresh::redraw(app.window, appPid) &&
-                GetWindowRect(app.window, &after) && EqualRect(&original, &after), "Refresh did not restore the window");
+        require(GetWindowRect(app.window, &original) != FALSE, "Cannot read initial window bounds");
+        if (GetProcAddress(GetModuleHandleW(L"user32.dll"), "IsWindowArranged")) {
+            require(refresh::redraw(app.window, appPid), "Refresh rejected the normal, resizable window");
+        } else {
+            require(!refresh::redraw(app.window, appPid), "Refresh must decline when snap state is unavailable");
+            require(GetWindowRect(app.window, &after) && EqualRect(&original, &after), "Unsupported refresh moved the window");
+            require(refresh::detail::resizeAndRestore(app.window, appPid), "Owned window resize failed");
+        }
+        require(GetWindowRect(app.window, &after) && EqualRect(&original, &after), "Refresh did not restore the window");
 
         require(IsWindowVisible(control(app, 120)) && !IsWindowVisible(control(app, 400)), "Appearance controls should be visible at startup");
         click(app, 131);

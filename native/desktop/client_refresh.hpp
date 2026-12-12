@@ -29,6 +29,26 @@ inline bool matches(DWORD pid, std::uint64_t created, const std::wstring& execut
     return same;
 }
 
+namespace detail {
+inline bool resizeAndRestore(HWND window, DWORD pid) {
+    DWORD owner = 0;
+    RECT original{};
+    if (!GetWindowRect(window, &original)) return false;
+    const auto width = original.right - original.left, height = original.bottom - original.top;
+    if (width < 600 || height < 400) return false;
+    constexpr UINT flags = SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    if (!SetWindowPos(window, nullptr, 0, 0, width + 2, height, flags)) return false;
+    Sleep(100);
+    RECT current{};
+    GetWindowThreadProcessId(window, &owner);
+    // Respect any concurrent user resize, close, or change of window state.
+    if (owner != pid || !GetWindowRect(window, &current) || IsZoomed(window) || IsIconic(window) ||
+        current.right - current.left != width + 2 || current.bottom - current.top != height) return false;
+    if (!SetWindowPos(window, nullptr, 0, 0, width, height, flags)) return false;
+    return GetWindowRect(window, &current) && EqualRect(&current, &original);
+}
+} // namespace detail
+
 inline bool redraw(HWND window, DWORD pid) {
     DWORD owner = 0;
     const DWORD thread = GetWindowThreadProcessId(window, &owner);
@@ -44,19 +64,6 @@ inline bool redraw(HWND window, DWORD pid) {
     static_assert(sizeof(arranged) == sizeof(address));
     std::memcpy(&arranged, &address, sizeof(address));
     if (!arranged || arranged(window)) return false;
-    RECT original{};
-    if (!GetWindowRect(window, &original)) return false;
-    const auto width = original.right - original.left, height = original.bottom - original.top;
-    if (width < 600 || height < 400) return false;
-    constexpr UINT flags = SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
-    if (!SetWindowPos(window, nullptr, 0, 0, width + 2, height, flags)) return false;
-    Sleep(100);
-    RECT current{};
-    GetWindowThreadProcessId(window, &owner);
-    // Respect any concurrent user resize, close, or change of window state.
-    if (owner != pid || !GetWindowRect(window, &current) || IsZoomed(window) || IsIconic(window) ||
-        current.right - current.left != width + 2 || current.bottom - current.top != height) return false;
-    if (!SetWindowPos(window, nullptr, 0, 0, width, height, flags)) return false;
-    return GetWindowRect(window, &current) && EqualRect(&current, &original);
+    return detail::resizeAndRestore(window, pid);
 }
 }
