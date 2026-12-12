@@ -13,7 +13,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
   };
   const upstream = [
     ...['Button.tsx', 'Button.css', 'Link.tsx', 'Icons.tsx', 'iconStyles.css'].map(name => 'src/components/' + name),
-    ...['types', 'text', 'constants', 'guards', 'css', 'misc'].map(name => 'src/utils/' + name + '.ts'),
+    ...['types', 'text', 'constants', 'guards', 'css', 'misc', 'intlHash'].map(name => 'src/utils/' + name + '.ts'),
     'src/shared/debounce.ts', 'src/api/DataStore/index.ts',
     ...['index', 'activity', 'application', 'channel', 'commands', 'guild', 'messages', 'misc', 'settings', 'user', 'voice']
       .map(name => 'packages/discord-types/enums/' + name + '.ts'),
@@ -31,6 +31,11 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
     import { Link } from "@components/Link";
     import "./Link";
     import "@plugins/probe/Link";
+    import { runtimeHashMessageKey } from "@utils/intlHash";
+    // Expected values from the pinned library with Node's native TextEncoder.
+    if (runtimeHashMessageKey("ABC_TEST") !== "wZSHhn" ||
+        runtimeHashMessageKey("español_😺") !== "CmOHxJ" ||
+        runtimeHashMessageKey("12345678".repeat(7)) !== "k/9ULv") throw Error("Original message key hash");
     import { formatDuration } from "@utils/text";
     import { Devs, IS_WINDOWS, IS_MOBILE } from "@utils/constants";
     import { Devs as same } from "@utils/constants.js";

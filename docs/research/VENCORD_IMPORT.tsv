@@ -63,7 +63,7 @@ imageFilename	compiled
 imageLink	compiled
 imageZoom	compiled
 implicitRelationships	compiled
-ircColors	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @intrnl/xxhash64
+ircColors	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @plugins/editUsers
 jumpToTop	compiled
 keepCurrentChannel	compiled
 loadingQuotes	compiled
@@ -78,7 +78,7 @@ musicRichPresence	blocked	Vencord import failed. Error: @shared/vencordUserAgent
 mutedServersActivityBadge	compiled
 mutualGroupDMs	compiled
 newGuildSettings	compiled
-noBlockedMessages	blocked	Vencord import failed. Error: @utils/intlHash.ts needs an unsupported import: @intrnl/xxhash64
+noBlockedMessages	compiled
 noDeepLinks.web	compiled
 noDevtoolsWarning	compiled
 noF1	compiled
@@ -128,7 +128,7 @@ showConnections	compiled
 showHiddenChannels	compiled
 showHiddenThings	compiled
 showMeYourName	compiled
-showTimeoutDuration	blocked	Vencord import failed. Error: @utils/intlHash.ts needs an unsupported import: @intrnl/xxhash64
+showTimeoutDuration	compiled
 silentMessageToggle	compiled
 silentTyping	compiled
 sortFriendRequests	compiled

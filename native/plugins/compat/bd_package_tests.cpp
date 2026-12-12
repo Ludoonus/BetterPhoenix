@@ -103,6 +103,18 @@ int main(int argc, char** argv) {
         probe.setClientWindowResolver([client] { return client; });
         if (!probe.start()) { std::printf("FAIL: probe start: %ls\n", probe.error().c_str()); return 1; }
         pumpFor(std::chrono::milliseconds(700));
+        if (probe.debugRun(R"JS((() => {
+            const encoder = new window.TextEncoder();
+            if (encoder.encoding !== "utf-8" || encoder.encode().length ||
+                encoder.encode("A\u00e9\u20ac\ud83d\ude3a\ud800").join() !== "65,195,169,226,130,172,240,159,152,186,239,191,189")
+                return false;
+            const target = new Uint8Array(7).fill(42);
+            const a = encoder.encodeInto("x\ud83d\ude3a", target.subarray(1,5));
+            if (a.read !== 1 || a.written !== 1 || target.join() !== "42,120,42,42,42,42,42") return false;
+            const b = encoder.encodeInto("\ud83d\ude3a",target.subarray(2,6));
+            return b.read === 2 && b.written === 4 && target.join() === "42,120,240,159,152,186,42";
+        })())JS") != "true") { std::puts("FAIL UTF-8 TextEncoder"); return 1; }
+        std::puts("PASS BetterDiscord TextEncoder Unicode, malformed input and partial output");
         // Repeated input frames cannot advance a debounce deadline.
         probe.debugRun("globalThis.timerResult = 0; setTimeout(()=>timerResult++,200)");
         const auto then = std::chrono::steady_clock::now();
@@ -395,6 +407,11 @@ int main(int argc, char** argv) {
         std::ofstream(entry) << R"TS(
             import definePlugin from "@utils/types";
             import { value } from "./library/message";
+            import { hash, XXH64 } from "@intrnl/xxhash64";
+            if (hash("") !== 0xef46db3751d8e999n || hash("Pi\u00f1ata \ud83d\ude3a") !== 0x79abca33e4d78bafn ||
+                hash("a".repeat(120), 17) !== 0x985bd76a26eec7dan ||
+                new XXH64(17).update("a".repeat(32)).update("a".repeat(32)).digest() !== 0x2b1dfdb51e75bae4n)
+                throw Error("Shared hash dependency failed");
             import { isPluginEnabled } from "@api/PluginManager";
             if (!isPluginEnabled("SourceSample") || isPluginEnabled("Absent")) throw Error("Registry unavailable");
             if (!globalThis.document) throw Error("Importer ran the plugin");
@@ -412,12 +429,16 @@ int main(int argc, char** argv) {
         if (!duplicate) return 1;
         std::ofstream(root / L"library" / L"message.ts") << "throw Error('Unexpected external read');";
         imported.scan();
-        if (!imported.setEnabled(id, true)) return 1;
+        if (!imported.setEnabled(id, true)) {
+            std::printf("FAIL enabled source package: %ls\n", imported.status(id).c_str());
+            return 1;
+        }
         bp::compat::JsCompatRuntime* script = nullptr;
         for (const auto& plugin : imported.scan()) if (plugin.id == id && plugin.running)
             script = static_cast<bp::compat::JsCompatRuntime*>(plugin.jsRuntime);
         if (!script || script->debugRun("localValue") != "42" ||
             script->debugRun("typeof BetterPhoenixMedia") != "undefined") return 1;
+        std::puts("PASS Vencord upstream xxHash64 Unicode and seeded incremental input");
         imported.archiveScript(id);
         for (const auto spec : {"../other", "./missing", "@api/Unknown", "node:fs", "https://invalid.example/module.js"}) {
             std::ofstream(entry) << "import '" << spec << "'; export default definePlugin({name:'Unsupported'});";

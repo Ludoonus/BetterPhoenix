@@ -1002,6 +1002,41 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
         clear() { for (const key of keys()) put('L' + key); }
     };
     globalThis.localStorage = window.localStorage = local;
+
+    // Web TextEncoder for both plugin formats. Never split a UTF-8 sequence
+    // when the destination fills. The read count is in UTF-16 code units.
+    function encodeUtf8(text, target) {
+        let read = 0, written = 0;
+        while (read < text.length) {
+            let cp = text.codePointAt(read);
+            if (cp >= 0xd800 && cp <= 0xdfff) cp = 0xfffd;
+            const width = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+            if (width > target.length - written) break;
+            read += width === 4 ? 2 : 1;
+            if (width === 1) {
+                target[written++] = cp;
+                continue;
+            }
+            const prefix = width === 2 ? 0xc0 : width === 3 ? 0xe0 : 0xf0;
+            target[written++] = prefix | (cp >> (6 * (width - 1)));
+            for (let remaining = width - 2; remaining >= 0; --remaining)
+                target[written++] = 0x80 | ((cp >> (6 * remaining)) & 63);
+        }
+        return { read, written };
+    }
+    globalThis.TextEncoder = window.TextEncoder = class TextEncoder {
+        get encoding() { return "utf-8"; }
+        encode(input = "") {
+            const text = "" + input;
+            const bytes = new Uint8Array(text.length * 3);
+            const { written } = encodeUtf8(text, bytes);
+            return written === bytes.length ? bytes : bytes.slice(0, written);
+        }
+        encodeInto(input, destination) {
+            if (!(destination instanceof Uint8Array)) throw new TypeError("Expected a Uint8Array");
+            return encodeUtf8("" + input, destination);
+        }
+    };
 )JS"
 #include "indexeddb.inc"
 R"JS(

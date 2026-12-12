@@ -13,7 +13,7 @@ const shim = path.join(root, "native/plugins/compat/vencord");
 const tools = path.resolve(process.argv[2] || here);
 const modules = path.join(tools, "node_modules");
 const { build } = createRequire(path.join(tools, "package.json"))("esbuild");
-const supported = [...Object.keys(aliases), "react", "react/jsx-runtime"];
+const supported = [...Object.keys(aliases), "@intrnl/xxhash64", "react", "react/jsx-runtime"];
 const imports = supported.map((key,i) => "import * as m" + i + " from " + JSON.stringify(key) + ";").join("\n")
     + "\nexport const hostImports = new Map([" + supported.map((key,i) =>
         "[" + JSON.stringify(key) + ",Object.assign({__esModule:true},m" + i + ")]").join(",") + "]);";
