@@ -257,6 +257,89 @@ void testLinkedCss() {
     std::puts("PASS linked CSS explicit hosts relative cache limits denial and offline palette");
 }
 
+void testCssCascade(const fs::path& root) {
+    auto base=preset(0);
+    const auto sheet=R"CSS(
+        @container page style(--enabled: yes) {
+            body, .theme-light:not(.custom) {
+                --background-base-lowest: var(--deep);
+                --background-base-lower: #223344;
+                --chat-background-default: var(--main);
+                --bg-surface-raised: #445566;
+                --brand-500: var(--inherited);
+                --border-subtle: rgba(10,20,30,0.25);
+                --text-default: var(--copy);
+                --text-muted: var(--secondary);
+            }
+            :root { --accent-color: #bad; }
+        }
+        :root {
+            container-name: page;
+            --deep: #112233; --main: #334455;
+            --toggle: yes; --enabled: var(--toggle);
+            --inherited: var(--local); --local: #556677;
+        }
+        body { --local: #f00; }
+        :is(.theme-dark, .theme-light .theme-dark) { --copy: #667788; }
+        .theme-dark { --copy: #010101; }
+        .theme-light { --copy: #878787; }
+        .theme-darker { --copy: #aabbcc; }
+        .theme-midnight { --copy: #ddeeff; }
+        @media (prefers-color-scheme: dark) { :root { --secondary: #778899; } }
+        @media (prefers-color-scheme: light) { :root { --secondary: #998877; } }
+        .theme-dark .nested { --text-muted: #bad; }
+        @container wrong style(--enabled: yes) { body { --accent-color: #bad; } }
+        @supports (color: red) { body { --accent-color: #bad; } }
+        .unsupported[data-test="};,"] { content: "}"; }
+    )CSS";
+    const auto computed=quick_css::compile(base,sheet);
+    const std::array<COLORREF,8> expected={RGB(17,34,51),RGB(34,51,68),RGB(51,68,85),RGB(68,85,102),
+        RGB(85,102,119),base.colors[5],RGB(102,119,136),RGB(119,136,153)};
+    require(computed.mapped==7 && computed.translucent==1 && computed.theme.colors==expected &&
+        quick_css::compile(base,sheet,quick_css::Target::paletteOnly).theme.colors==expected,
+        "Named style query, inheritance, selector specificity or transparent role");
+    const auto off=quick_css::compile(base,std::string(sheet)+":root {--toggle: no; --accent: #123;}");
+    require(off.mapped==1 && off.theme.colors[4]==RGB(17,34,51) && off.theme.colors[0]==base.colors[0],
+            "Inactive query changed the palette");
+    for (const auto& [mode,ink]:std::array<std::pair<const wchar_t*,int>,3>{{{L"light",135},{L"darker",170},{L"midnight",221}}}) {
+        auto variant=base;
+        variant.cssMode=mode;
+        const auto result=quick_css::compile(variant,sheet);
+        require(GetRValue(result.theme.colors[6])==ink && GetRValue(result.theme.colors[7])==(ink==135?153:119) &&
+                parseTheme(serializeTheme(variant)).cssMode==mode,"Wrong CSS mode or preference persistence");
+    }
+    const auto priority=quick_css::compile(base,R"CSS(
+        :where(.theme-dark) { --accent: #fff; }
+        :root { --accent: #abc ! important; --main-color: #010101; }
+        html.theme-dark { --accent: #bad; }
+        body { --text-default: #123; --text-default: #234; }
+        html { --text-default: #bad !important; }
+        @media print { :root { --accent: #bad !important; } }
+    )CSS");
+    require(priority.theme.colors[4]==RGB(170,187,204) && priority.theme.colors[6]==RGB(34,51,68),
+            "Specificity, inheritance, source order and importance");
+    rejects([&]{auto invalid=base; invalid.cssMode=L"unknown"; serializeTheme(invalid);},"Invalid mode");
+    for (const auto* bad : {"@media (prefers-color-scheme: light) { body{ --accent:#bad; }",
+            "body{--accent:var(--missing] }",":root{--accent:#abc;} .item[ {color:red}"})
+        rejects([&]{quick_css::compile(base,bad);},"Unbalanced CSS components");
+
+    const auto dir=root/L"cascade";
+    fs::create_directory(dir);
+    Model model(dir);
+    base.quickCss=sheet;
+    model.save(base);
+    const auto parsed=phoenix_theme::ParseThemeCss(read(dir/L".local/native/themes/betterphoenix.theme.css"));
+    const std::array stops={parsed.bg_tertiary,parsed.bg_secondary,parsed.bg_primary,parsed.bg_elevated,
+                            parsed.accent,parsed.ui_border,parsed.text_normal,parsed.text_muted};
+    for (size_t i=0;i<stops.size();++i) {
+        float r{},g{},b{};
+        phoenix_theme::HslaToRgb(stops[i].color,r,g,b);
+        require(stops[i].set && RGB(std::lround(r*255),std::lround(g*255),std::lround(b*255))==expected[i],
+                "Saved palette differs at the renderer boundary");
+    }
+    std::puts("PASS native CSS cascade theme modes container inheritance alpha and renderer colors");
+}
+
 void testQuickCss(const fs::path& root) {
     const auto dir = root / L"quick-css";
     fs::create_directory(dir);
@@ -633,7 +716,7 @@ int wmain(int argc, wchar_t** argv) {
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
         testContract(fs::path(argv[2]));
-        testThemeSource(testRoot); testLinkedCss(); testQuickCss(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
+        testThemeSource(testRoot); testLinkedCss(); testCssCascade(testRoot); testQuickCss(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
         std::cout << "PASS: Native desktop core: " << checks << " checks passed (shared theme contract, WIC images, persistence, receipts, portable export).\n";
         // This unique task-owned directory is the only recursive cleanup target.
         const auto physical = fs::canonical(testRoot);

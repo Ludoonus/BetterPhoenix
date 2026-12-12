@@ -5,6 +5,7 @@
 // CPU-time and working-set deltas honestly. Exit 0 + PASS on stdout is the
 // gate; metrics are printed, never faked.
 #include "../host.hpp"
+#include "../../desktop/quick_css.hpp"
 #include "js_compat.hpp"
 #include "player_frame_test.hpp"
 #include <objbase.h>
@@ -319,6 +320,45 @@ int main(int argc, char** argv) {
         host.stopAll(); DestroyWindow(client); CoUninitialize(); return 1;
     }
     std::puts("PASS original keyboard SVG names MSAA bounds timeline menu Tab Enter repeat Escape");
+    // The unmodified component reads a Discord variable from its inherited
+    // environment. A mode and a named container must reach the same native
+    // pixels as an equivalent root declaration, without editing the plugin.
+    const auto inheritedIcons=[&] {
+        auto frame=[&](const std::string& sheet) {
+            host.setPanelCss(sheet);
+            runtime->tick();
+            int w{},h{};
+            std::vector<uint8_t> pixels;
+            if (!runtime->paintCompositorSurface(pixels,w,h) || w!=320 || h!=155) pixels.clear();
+            return pixels;
+        };
+        const auto original=frame("");
+        const auto reference=frame(":root{--interactive-icon-default:#18db82;}");
+        auto variant=bp::preset(0);
+        const auto source=R"CSS(
+            @container page style(--controls: yes) {
+                body { --interactive-icon-default:var(--ink); }
+            }
+            :root { container-name:page; --controls:yes; }
+            :is(.theme-dark,.theme-light .theme-dark) { --ink:#18db82; }
+            .theme-light { --ink:#de6140; }
+        )CSS";
+        const auto dark=frame(bp::quick_css::compile(variant,source).panelCss);
+        variant.cssMode=L"light";
+        const auto light=frame(bp::quick_css::compile(variant,source).panelCss);
+        const auto alternate=frame(":root{--interactive-icon-default:#de6140;}");
+        const auto cleared=frame("");
+        if (original.empty() || original!=cleared || dark!=reference || light!=alternate ||
+            reference.size()!=original.size() || alternate.size()!=original.size() || light==dark) return false;
+        int changed=0;
+        for (int y=115;y<139;++y) for (int x=148;x<172;++x) {
+            const size_t offset=4*(320*y+x);
+            if (std::memcmp(&dark[offset],&original[offset],4)!=0 && dark[offset+1]>190) ++changed;
+        }
+        return changed>=25;
+    };
+    if (!inheritedIcons()) { std::puts("FAIL theme variable inheritance in original controls"); return 1; }
+    std::puts("PASS original controls inherit theme variables exact dark light and restored pixels");
     // Mutating a runtime stylesheet must change the native pixels without
     // replacing the component, changing its SVG path, or rebuilding a bundle.
     const auto css = runtime->debugRun(R"JS((() => {

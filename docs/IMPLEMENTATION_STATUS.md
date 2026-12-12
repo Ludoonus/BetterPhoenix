@@ -19,7 +19,7 @@ The [pinned source check](../scripts/check-theme-sources.mjs) verifies SHA-256 b
 
 | Original entry | Palette colors mapped | Accent after restart | Unverified or missing |
 | --- | --- | --- | --- |
-| [ClearVision 7.0.1](https://github.com/ClearVision/ClearVision-v7/blob/81822515a91db4b821e2573f635e80fec3e763a0/ClearVision-v7-BetterDiscord.theme.css) | 1 of 8 | `#2780e6` from `--main-color` | Two remote stylesheets and mode-specific styles |
+| [ClearVision 7.0.1](https://github.com/ClearVision/ClearVision-v7/blob/81822515a91db4b821e2573f635e80fec3e763a0/ClearVision-v7-BetterDiscord.theme.css) | 3 of 8 | `#2780e6` from `--main-color` | Two remote stylesheets and layout |
 | [Frosted Glass 2.0.0](https://github.com/DiscordStyles/FrostedGlass/blob/c87ce3498268bdb3757f20858365c1f4f505cec3/dist/FrostedGlass.theme.css) | 0 of 8 | Existing accent retained | Three remote stylesheets, background and blur |
 | [midnight 2.1.1](https://github.com/refact0r/midnight-discord/blob/fe87a21144207852cdfe382af32bdf05eda1cfb8/themes/midnight.theme.css) | 1 of 8 | `#58bed5` from `--accent-1` via `--blue-1` | Remote stylesheet and layout |
 
@@ -31,7 +31,25 @@ After `npm run build:desktop`, run `node scripts/check-theme-sources.mjs --downl
 
 With [Load linked CSS](GETTING_STARTED.md#load-linked-css), the Windows manager fetched two stylesheets for ClearVision, seven for Frosted Glass and one for midnight. Each saved snapshot reopened offline. The nested title bar and font imports pointed outside the approved sites or supported URL format and were skipped. The live dependencies can change independently of their pinned entry files.
 
-The palette counts stayed at 1, 0 and 1 respectively. ClearVision and Frosted Glass exceeded the plugin selector budget, so only their root rules went to plugin panels. Midnight compiled 96 plugin selectors. This counts eligible selectors, with no visual credit for a selector until it matches and renders on the intended surface.
+ClearVision and Frosted Glass exceeded the plugin selector budget, so only their root rules went to plugin panels. Midnight compiled 97 plugin selectors, including a root rule with the inherited theme variables. This counts eligible selectors, with no visual credit for a selector until it matches and renders on the intended surface.
+
+### CSS modes and palette coverage
+
+The [component reader](../native/desktop/css_rules.hpp) keeps quoted delimiters, comments, balanced function arguments and selector lists separate. The [native compiler](../native/desktop/quick_css.hpp) projects a document element and its body. It applies importance, specificity and source order per custom property before resolving aliases for the eight native roles. The body inherits root values in their original scope.
+
+[Choose a mode](GETTING_STARTED.md#choose-a-theme-mode) to match one of `.theme-dark`, `.theme-light`, `.theme-darker` or `.theme-midnight`. The latter two use dark media queries. The selector subset includes `html`, `:root`, `body`, single mode classes, simple `:is()` and `:where()` lists and direct `prefers-color-scheme` tests. Named root containers support one equality test such as `@container page style(--enabled: yes)` on body variables. The condition uses the final root value, even if it appears later in the file.
+
+The reader implements part of [CSS Syntax](https://www.w3.org/TR/css-syntax-3/). Arbitrary selector matching, full CSS nesting, relative color calculations and compound media or container conditions remain open. The eight native palette roles require opaque colors. Translucent scoped surfaces keep the underlying palette color. Mode selection is local to BetterPhoenix.
+
+| Original with linked CSS, Dark mode | Before | Now | Roles mapped |
+| --- | --- | --- | --- |
+| ClearVision | 1/8 | 3/8 | Accent, text, muted text |
+| Frosted Glass | 0/8 | 2/8 | Text and muted text. Its transparent surfaces, image and blur remain unsupported. |
+| midnight | 1/8 | 7/8 | Rail, sidebar, chat, cards, accent, text, muted text. The border is translucent. |
+
+The manager projects supported mode and body variables onto the plugin document root. The original SpotifyControls test compares the complete native frame for a named query and equivalent root variables in two modes. It also checks the original pixels after clearing CSS.
+
+The native regression suite passes the saved file through the renderer’s `ParseThemeCss` function and checks all eight roles. The manager preview shows the effective palette. These checks leave actual Discord pixel placement, contrast, text clipping and layout unverified.
 
 ## Plugin windows without a theme connection
 

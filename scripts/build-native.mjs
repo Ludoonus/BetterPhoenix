@@ -396,7 +396,7 @@ async function build(config) {
         await safeFile(output, path.join(output, 'music-tests.exe'));
         await fs.copyFile(musicTests, path.join(output, 'music-tests.exe'));
         const spotifyLiveTests = path.join(stage, 'spotify-js-live-tests.exe');
-        await run('compile-spotify-js-live-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'spotify-js-live-tests.obj'), path.join(project, 'native', 'plugins', 'compat', 'spotify_js_live_tests.cpp'), '/Fe' + spotifyLiveTests, ...desktopObjects.slice(4), ...desktopLibs]);
+        await run('compile-spotify-js-live-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'spotify-js-live-tests.obj'), path.join(project, 'native', 'plugins', 'compat', 'spotify_js_live_tests.cpp'), '/Fe' + spotifyLiveTests, ...desktopObjects.slice(0, 2), ...desktopObjects.slice(4), ...desktopLibs]);
         for (const [id, pkg, entry] of [['SpotifyControls', 'spotify-controls-js', ''], ['SpotifyCrack', 'spotify-crack-js', 'index.ts']]) {
           const folder = await safeDirectory(stage, path.join(stage, 'source-' + pkg));
           const result = await run('test-source-' + pkg, spotifyLiveTests,
@@ -407,6 +407,8 @@ async function build(config) {
           if (!entry) {
             if (!result.stdout.includes('PASS playback promises wait for confirmation and reject declined commands'))
               throw Error('The host did not propagate playback responses.');
+            if (!result.stdout.includes('PASS original controls inherit theme variables exact dark light and restored pixels'))
+              throw Error('The original controls did not inherit mode-specific CSS variables.');
             if (!result.stdout.includes('PASS original SVG OKLab OKLCH channel variables and nested RGB fallback exact pixels'))
               throw Error('CSS variables inside color functions produced different pixels.');
             if (!result.stdout.includes('PASS original SVG Quick CSS scoped pixels important nested fallback clear'))
@@ -526,7 +528,8 @@ async function build(config) {
         await run('compile-desktop-core-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-core-tests.obj'), path.join(desktopSource, 'core_tests.cpp'), ...desktopObjects.slice(0, 2), '/Fe' + tests, ...desktopLibs]);
         const testWorkspace = await safeDirectory(stage, path.join(stage, 'desktop-test-workspace'));
         const result = await run('test-desktop-model-and-images', tests, [testWorkspace, path.join(project, 'tests', 'fixtures', 'theme-contract.json')], [0], 30000);
-        if (!result.stdout.includes('PASS linked CSS explicit hosts relative cache limits denial and offline palette') ||
+        if (!result.stdout.includes('PASS native CSS cascade theme modes container inheritance alpha and renderer colors') ||
+            !result.stdout.includes('PASS linked CSS explicit hosts relative cache limits denial and offline palette') ||
             !result.stdout.includes('PASS local CSS imports nested order repeats comments offline limits containment and cycles') ||
             !result.stdout.includes('PASS native OKLab OKLCH sRGB gamut hue alpha variables and accent priority') ||
             !result.stdout.includes('PASS native RGB HSL channel variables palette panel fallback alpha and invalid syntax') ||
@@ -557,7 +560,8 @@ async function build(config) {
         await fs.cp(path.join(project, 'plugins', 'spotify-controls-js', 'upstream'),
           path.join(uiWorkspace, 'original player'), { recursive: true });
         const uiResult = await run('test-desktop-window-controls', uiTests, [path.join(stageDist, 'betterphoenix.exe'), uiWorkspace], [0], 35000);
-        if (!uiResult.stdout.includes('PASS desktop linked CSS named host default deny editor preserved') ||
+        if (!uiResult.stdout.includes('PASS desktop CSS mode selection saved renderer color and source restart') ||
+            !uiResult.stdout.includes('PASS desktop linked CSS named host default deny editor preserved') ||
             !uiResult.stdout.includes('PASS desktop theme folder preview save restart missing import recovery and clear') ||
             !uiResult.stdout.includes('Native desktop UI: PASS'))
           throw new Error('Desktop UI or theme folder tests failed. Inspect the retained log.');

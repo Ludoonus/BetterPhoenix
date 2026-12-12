@@ -6,6 +6,10 @@ import { validateTheme } from '../src/theme.mjs';
 
 const contract = JSON.parse(await readFile(new URL('./fixtures/theme-contract.json', import.meta.url), 'utf8'));
 test('JavaScript accepts the same versioned native-manager theme contract fixtures', () => {
+  const base = contract.cases.find(item => item.valid).theme;
+  for (const cssMode of ['light', 'darker', 'midnight'])
+    assert.equal(validateTheme({ ...base, cssMode }).cssMode, cssMode);
+  assert.throws(() => validateTheme({ ...base, cssMode: 'unknown' }));
   for (const item of contract.cases) {
     if (item.valid) assert.doesNotThrow(() => validateTheme(item.theme), item.name);
     else assert.throws(() => validateTheme(item.theme), undefined, item.name);

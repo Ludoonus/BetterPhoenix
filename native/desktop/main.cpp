@@ -22,6 +22,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cwctype>
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -92,7 +93,8 @@ constexpr int kPluginRemove = 816, kPluginUndo = 817;
 constexpr int kPluginFocus = 819;
 constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOptionsNext = 832;
 constexpr int kOptionAction = 840, kOptionText = 843, kOptionChoice = 846;
-constexpr int kCss = 820, kImportCss = 821, kClearCss = 822, kLinkedCss = 823;
+constexpr int kCss = 820, kImportCss = 821, kClearCss = 822, kLinkedCss = 823, kCssMode = 824;
+constexpr std::array<const wchar_t*,4> kCssModes={L"dark",L"light",L"darker",L"midnight"};
 constexpr std::array<const wchar_t*, 8> kColorNames = {
     L"Server rail", L"Sidebar", L"Chat", L"Cards", L"Accent", L"Borders", L"Text", L"Muted text"
 };
@@ -450,6 +452,7 @@ private:
     std::string pendingRevision_;
     std::wstring nativeFeedback_;
     std::wstring cssSummary_;
+    std::optional<std::array<COLORREF,8>> cssPalette_;
     std::wstring message_ = L"Ready. Choose a theme and save when you are happy with it.";
     bool messageError_ = false;
     bool dirty_ = false;
@@ -508,6 +511,8 @@ private:
         deleteFonts(); body_ = font(14, FW_NORMAL); small_ = font(12, FW_NORMAL);
         strong_ = font(14, FW_SEMIBOLD); heading_ = font(27, FW_SEMIBOLD);
         for (HWND child : controls_) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(body_), TRUE);
+        SendMessageW(control(kCssMode),CB_SETITEMHEIGHT,0,scale(28));
+        SendMessageW(control(kCssMode),CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),scale(29));
         SendMessageW(control(kMessage), WM_SETFONT, reinterpret_cast<WPARAM>(small_), TRUE);
         SendMessageW(control(kConnection), WM_SETFONT, reinterpret_cast<WPARAM>(small_), TRUE);
     }
@@ -583,6 +588,13 @@ private:
         button(L"Import CSS...", kImportCss);
         button(L"Load linked CSS...", kLinkedCss);
         button(L"Clear CSS", kClearCss);
+        add(L"COMBOBOX",L"",CBS_DROPDOWNLIST | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL,kCssMode);
+        for (auto mode:kCssModes) {
+            std::wstring name(mode);
+            name[0]=static_cast<wchar_t>(std::towupper(name[0]));
+            const auto label=L"Mode  ·  "+name;
+            SendMessageW(control(kCssMode),CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+        }
         refreshFonts(); syncControls(); DragAcceptFiles(hwnd_, TRUE);
         showCssSummary();
     }
@@ -595,6 +607,8 @@ private:
         syncFrame();
         updating_ = true;
         SetWindowTextW(control(kThemeName), theme_.name.c_str());
+        const auto mode=std::find(kCssModes.begin(),kCssModes.end(),theme_.cssMode);
+        SendMessageW(control(kCssMode),CB_SETCURSEL,static_cast<WPARAM>(mode-kCssModes.begin()),0);
         SendMessageW(control(kRadius), TBM_SETPOS, TRUE, static_cast<LPARAM>(std::lround(theme_.radiusScale * 100)));
         SendMessageW(control(kOpacity), TBM_SETPOS, TRUE, static_cast<LPARAM>(std::lround(theme_.wallpaperOpacity * 100)));
         SendMessageW(control(kPanelOpacity), TBM_SETPOS, TRUE, static_cast<LPARAM>(std::lround(theme_.panelOpacity * 100)));
@@ -614,7 +628,8 @@ private:
         move(kImportCss, left, 120, 150, 36); show(kImportCss, page_ == 5);
         move(kLinkedCss, left + 162, 120, 172, 36); show(kLinkedCss, page_ == 5);
         move(kClearCss, left + 346, 120, 120, 36); show(kClearCss, page_ == 5);
-        move(kCss, left, 176, content, height_ - 355); show(kCss, page_ == 5);
+        move(kCssMode, left + content - 166, 121, 166, 210); show(kCssMode, page_ == 5);
+        move(kCss, left, 176, content, height_ - 364); show(kCss, page_ == 5);
         move(kThemeName, left, 128, 246, 34); show(kThemeName, page_ == 0);
         const int presetLeft = left + 274, presetWidth = std::max(90, (content - 274 - 16) / 3);
         for (int i = 0; i < 3; ++i) { move(kPresetFirst + i, presetLeft + i * (presetWidth + 8), 128, presetWidth, 34); show(kPresetFirst + i, page_ == 0); }
@@ -1101,6 +1116,7 @@ private:
         }
     }
     void showCssSummary() {
+        cssPalette_.reset();
         try {
             const auto input=bp::linked_css::stylesheet(theme_.quickCss);
             if (input!=theme_.quickCss) {
@@ -1115,12 +1131,14 @@ private:
                 return;
             }
             plugins_.setPanelCss(result.panelCss);
+            cssPalette_=result.theme.colors;
             cssSummary_ = result.mapped ? std::to_wstring(result.mapped) + L" of 8 colors overridden." : L"Using your Appearance colors.";
+            if (result.translucent) cssSummary_+=L"  Translucent colors skipped.";
             if (result.panelLimited) cssSummary_+=L"  Plugin limit reached. Only root styles sent.";
             else if (result.panelSelectors)
                 cssSummary_+=L"  Sent "+std::to_wstring(result.panelSelectors)+
                     (result.panelSelectors==1 ? L" selector to plugins." : L" selectors to plugins.");
-            if (result.skipped && !result.panelLimited) cssSummary_ += L"  " + bp::wide(result.firstGap) + L".";
+            if (result.skipped && !result.panelLimited && !result.translucent) cssSummary_ += L"  " + bp::wide(result.firstGap) + L".";
         } catch (const std::exception& error) {
             cssSummary_ = bp::wide(error.what());
         }
@@ -1487,6 +1505,7 @@ private:
             closeOptions();
             page_ = static_cast<unsigned>(id - kNavFirst); layout();
             if (page_ == 1) updatePreviewAspect();
+            if (page_ == 5) showCssSummary();
             if (page_ == 3 && selectedClient_.empty() && !scanned_ && !busy_) scanClients();
             if (page_ == 2) refreshPlugins();
             updatePluginWindow();
@@ -1495,6 +1514,15 @@ private:
         if (updateRestarting_ && id != kOpenFiles) return;
         if (id == kPluginSearch && notification == EN_CHANGE && !updating_) { refreshPlugins({}, false); return; }
         if (id == kPluginList && notification == LBN_SELCHANGE) { refreshEnabled(); return; }
+        if (id==kCssMode && notification==CBN_SELCHANGE && !updating_ && !busy_) {
+            const auto selection=static_cast<size_t>(SendMessageW(control(kCssMode),CB_GETCURSEL,0,0));
+            if (selection<kCssModes.size() && theme_.cssMode!=kCssModes[selection]) {
+                theme_.cssMode=kCssModes[selection];
+                changed();
+                showCssSummary();
+            }
+            return;
+        }
         if (id == kCss && notification == EN_CHANGE && !updating_) { readCssEditor(); return; }
         if (id == kThemeName && notification == EN_CHANGE && !updating_) {
             wchar_t value[161]{}; GetWindowTextW(control(kThemeName), value, static_cast<int>(std::size(value))); theme_.name = value; changed(); return;
@@ -1512,10 +1540,11 @@ private:
         if (id >= kOptionAction && id < kOptionAction+3) { applyOption(id-kOptionAction); return; }
         if (id >= kPresetFirst && id < kPresetFirst + 3) {
             const auto overrides = theme_.quickCss;
+            const auto mode=theme_.cssMode;
             const auto framing = theme_.framing;
             const auto wallpaper = theme_.wallpaperAsset;
             const double opacity = theme_.wallpaperOpacity, panelOpacity = theme_.panelOpacity;
-            theme_ = bp::preset(static_cast<unsigned>(id - kPresetFirst)); theme_.wallpaperAsset = wallpaper; theme_.quickCss = overrides;
+            theme_ = bp::preset(static_cast<unsigned>(id - kPresetFirst)); theme_.wallpaperAsset = wallpaper; theme_.quickCss = overrides; theme_.cssMode=mode;
             theme_.framing = framing;
             theme_.wallpaperOpacity = opacity; theme_.panelOpacity = panelOpacity; syncControls(); changed(); return;
         }
@@ -1602,6 +1631,19 @@ private:
         const bool disabled = (item.itemState & ODS_DISABLED) != 0;
         const bool pressed = (item.itemState & ODS_SELECTED) != 0;
         const bool focused = (item.itemState & ODS_FOCUS) != 0;
+        if (id==kCssMode) {
+            const bool highlight=pressed && !(item.itemState & ODS_COMBOBOXEDIT);
+            auto bounds=item.rcItem;
+            fillRect(item.hDC,bounds,highlight ? kAccent : kControl);
+            if (item.itemID<kCssModes.size()) {
+                wchar_t value[48]{};
+                SendMessageW(item.hwndItem,CB_GETLBTEXT,item.itemID,reinterpret_cast<LPARAM>(value));
+                bounds.left+=scale(8);
+                text(item.hDC,value,bounds,body_,disabled ? kMuted : highlight ? kBackground : kText);
+            }
+            if (focused) DrawFocusRect(item.hDC,&item.rcItem);
+            return;
+        }
         const bool nav = id >= kNavFirst && id < kNavFirst + static_cast<int>(kPageNames.size());
         const bool selectedNav = nav && static_cast<unsigned>(id - kNavFirst) == page_;
         const bool primary = id == kSave || id == kLaunch || id == kApplyUpdate;
@@ -1700,7 +1742,7 @@ private:
         text(dc, L"DESKTOP", rect(26, 68, 158, 18), small_, kMuted);
         const int left = 230, content = std::max(600, width_ - 262);
         text(dc, optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, 30, content - 215, 39), heading_, kText);
-        const std::array<const wchar_t*, 6> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", L"Paste CSS or drop a theme file here. Save to apply supported colors." };
+        const std::array<const wchar_t*, 6> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", L"Drop a theme or paste a CSS link. Choose its mode and save to apply colors." };
         label(dc, optionsId_.empty() ? descriptions[page_] : L"Plugin settings", left, 76, content);
         if (page_ == 0) {
             label(dc, L"Theme name", left, 103, 246, 20);
@@ -1750,9 +1792,14 @@ private:
                 label(dc, native_.message, left + 170, 548, content - 180, 44);
             }
         } else if (page_ == 5) {
-            label(dc, L"Drop a theme or paste a CSS link. Save to apply Discord colors.",
-                  left, height_ - 163, content, 26, false, kMuted);
-            label(dc, cssSummary_, left, height_ - 131, content, 30, true, kText);
+            if (cssPalette_) {
+                for (int i=0;i<8;++i) {
+                    const int x=left+i*(content+8)/8, end=left+(i+1)*(content+8)/8-8;
+                    roundedRect(dc,rect(x,height_-173,end-x,20),(*cssPalette_)[i],kBorder,scale(6));
+                    text(dc,kColorNames[i],rect(x,height_-151,end-x,20),small_,kMuted);
+                }
+            }
+            label(dc, cssSummary_, left, height_ - 127, content, 30, true, kText);
         } else if (page_ == 4) {
             roundedRect(dc, rect(left, 118, content, 444), kCard, kBorder, scale(14));
             label(dc, L"BetterPhoenix " + bp::wide(BETTERPHOENIX_VERSION), left + 20, 139, content - 40, 28, true, kText);

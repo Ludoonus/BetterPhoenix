@@ -55,10 +55,13 @@ export function validateTheme(input) {
   if (typeof imagePath !== 'string' || imagePath.length > 2048 || /[\x00-\x1f\x7f]/.test(imagePath) || /^(?:https?:|data:|javascript:|file:)/i.test(imagePath)) {
     throw new Error('Wallpaper path must be a local filename or an empty string.');
   }
+  if (input.cssMode !== undefined && !['light', 'dark', 'darker', 'midnight'].includes(input.cssMode))
+    throw new Error('Invalid CSS theme mode.');
   object(input.preview, 'Preview');
   if (!['comfortable', 'compact'].includes(input.preview.density)) throw new Error('Message density must be comfortable or compact.');
   return {
     schemaVersion: SCHEMA_VERSION, name: input.name.trim(), colors,
+    ...(input.cssMode && input.cssMode !== 'dark' ? { cssMode: input.cssMode } : {}),
     radiusScale: number(input.radiusScale, 0, 2, 'Corner radius scale'),
     wallpaper: {
       path: imagePath,

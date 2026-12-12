@@ -2,6 +2,7 @@
 #pragma once
 #include "core.hpp"
 #include "panel_css.hpp"
+#include "css_rules.hpp"
 #include "../../vendor/phoenix-themes/src/theme_css.hpp"
 #include <map>
 #include <optional>
@@ -16,21 +17,24 @@ struct Result {
     std::string panelCss;
     unsigned panelSelectors = 0;
     bool panelLimited = false;
+    unsigned translucent = 0;
 };
 struct Declaration {
     std::string value;
     unsigned line = 0;
     bool important = false;
     mutable bool consumed = false;
+    unsigned rank = 0;
+    bool scoped = false;
 };
 using Variables = std::map<std::string, Declaration>;
 inline std::string trim(const std::string& value) { return phoenix_theme::TrimAscii(value); }
 
 // Resolve references inside functions as well as standalone var() values.
 // Account for total substitutions across siblings to cap repeated expansion.
-inline std::string resolve(const std::string& value, const Variables& vars) {
+inline std::string resolve(const std::string& value, const Variables& vars,const Variables* inherited=nullptr) {
     unsigned substitutions=0;
-    const auto expand=[&](auto&& self, const std::string& input, unsigned depth) -> std::string {
+    const auto expand=[&](auto&& self, const std::string& input, unsigned depth,const Variables& scope) -> std::string {
         if (depth>24) throw std::runtime_error("Circular or deeply nested CSS variables.");
         if (input.size()>8192) throw std::runtime_error("CSS color expression is too long.");
         std::string out;
@@ -51,22 +55,25 @@ inline std::string resolve(const std::string& value, const Variables& vars) {
             const auto comma=body.find(',');
             const auto key=trim(body.substr(0,comma));
             if (!panel::variable(key)) throw std::runtime_error("Invalid CSS variable name.");
-            if (auto it=vars.find(key);it!=vars.end()) {
+            // Compute inherited values in the ancestor scope. Descendants cannot
+            // change the variables that were used to compute an inherited token.
+            const auto& owner=inherited && !scope.contains(key) ? *inherited : scope;
+            if (auto it=owner.find(key);it!=owner.end()) {
                 it->second.consumed=true;
-                out+=self(self,it->second.value,depth+1);
-            } else if (comma!=body.npos) out+=self(self,trim(body.substr(comma+1)),depth+1);
+                out+=self(self,it->second.value,depth+1,owner);
+            } else if (comma!=body.npos) out+=self(self,trim(body.substr(comma+1)),depth+1,scope);
             else throw std::runtime_error("Missing CSS variable "+key);
             if (out.size()>2048) throw std::runtime_error("CSS color expansion is too long.");
             pos=close+1;
         }
         return out;
     };
-    return expand(expand,value,0);
+    return expand(expand,value,0,vars);
 }
 
 enum class Target { desktop, paletteOnly, linkedPreview };
 inline Result compile(const Theme& base, std::string source, Target target=Target::desktop) {
-    Result result{base, 0, 0, {}, {}, 0, false};
+    Result result{base, 0, 0, {}, {}, 0, false, 0};
     if (source.size() > 512 * 1024 || source.find('\0') != std::string::npos)
         throw std::runtime_error("Use a UTF-8 CSS file up to 512 KiB.");
     if (source.rfind("\xef\xbb\xbf", 0) == 0) source.erase(0, 3);
@@ -76,133 +83,201 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
         ++result.skipped;
         if (result.firstGap.empty()) result.firstGap = "Line " + std::to_string(line) + " skipped " + name.substr(0, 60);
     };
-    unsigned line = 1, start = 1;
-    auto fail = [&](const std::string& reason) {
-        throw std::runtime_error("CSS line " + std::to_string(start) + ". " + reason);
+    unsigned start=1;
+    auto fail=[&](const std::string& reason) {
+        throw std::runtime_error("CSS line "+std::to_string(start)+". "+reason);
     };
-    int depth = 0, parens = 0;
-    char quote = 0;
-    std::string token;
-    bool active = false, skippedImport = false;
-    std::string selectors, properties;
-    unsigned selectorCount=0;
+    const auto mode=".theme-"+utf8(base.cssMode);
+    const bool light=base.cssMode==L"light";
+    bool skippedImport=false;
     std::set<std::string> forwarded;
-    auto beginRule = [&] {
-        const auto raw=trim(token);
-        active=raw==":root" || raw=="html";
-        selectors.clear();
-        properties.clear();
-        selectorCount=0;
-        if (target==Target::paletteOnly) {
-            if (!active) gap(start,raw);
-            else selectors=raw;
-            return;
-        }
-        std::istringstream list(raw);
-        std::string part;
-        if (raw.empty() || raw.back()==',') fail("Missing selector.");
-        while (std::getline(list,part,',')) {
-            part=trim(part);
-            if (part.empty()) fail("Missing selector.");
-            if (!panel::selector(part)) { gap(start,raw); selectors.clear(); return; }
-            if (!selectors.empty()) selectors+=',';
-            selectors+=part=="html" ? ":root" : part;
-            ++selectorCount;
-        }
-    };
-    // Oversized Discord stylesheets often contain hundreds of selectors that
-    // have no corresponding plugin node. Keep the entire root cascade or fail.
-    // Never send a truncated prefix of the selector list to a worker.
     unsigned roots=0;
     std::string rootCss;
-    auto endRule = [&] {
+    Variables bodyVars;
+    // Resolve style queries after the full root cascade. A later :root rule
+    // can enable an earlier @container. Keep body declarations in source order.
+    struct BodyRule { size_t group; std::string key; Declaration declaration; };
+    std::vector<BodyRule> body;
+    std::vector<syntax::Query> queries(1);
+    auto assign=[](Variables& into,const std::string& name,Declaration value) {
+        auto [it,created]=into.try_emplace(name,std::move(value));
+        if (created) return;
+        const auto& old=it->second;
+        if (value.important!=old.important ? value.important : value.rank>=old.rank)
+            it->second=std::move(value);
+    };
+    auto emitPanel=[&](const std::string& selectors,const std::string& properties,unsigned count,bool root) {
         if (properties.empty()) return;
         const auto rule=selectors+"{"+properties+"}\n";
-        if (active) {
+        if (root) {
             if (++roots>128 || rootCss.size()+rule.size()>maxPanelCssBytes)
                 fail("Use up to 128 root rules and 32 KiB of compiled root styles.");
             rootCss+=rule;
         }
-        if (result.panelLimited || result.panelSelectors+selectorCount>128 || result.panelCss.size()+rule.size()>maxPanelCssBytes) {
+        if (result.panelLimited || result.panelSelectors+count>128 || result.panelCss.size()+rule.size()>maxPanelCssBytes) {
             result.panelLimited=true;
             return;
         }
-        result.panelSelectors+=selectorCount;
+        result.panelSelectors+=count;
         result.panelCss+=rule;
     };
-    auto declaration = [&] {
-        auto text = trim(token);
-        if (text.empty()) return;
-        const auto colon = text.find(':');
-        if (colon == std::string::npos) fail("Expected a property and value.");
-        auto key = trim(text.substr(0, colon));
-        auto value = trim(text.substr(colon + 1));
-        if (key.empty() || value.empty()) fail("Missing property or value.");
-        constexpr size_t importantLength = 10;
-        const bool important = value.size() >= importantLength &&
-            phoenix_theme::LowerAscii(value.substr(value.size() - importantLength)) == "!important";
-        if (important) value = trim(value.substr(0, value.size() - importantLength));
-        if (value.empty()) fail("Missing value before !important.");
-        if (!key.starts_with("--")) key=phoenix_theme::LowerAscii(key);
-        const auto normalized=target!=Target::paletteOnly ? panel::value(key,value) : std::string{};
-        if (!normalized.empty()) {
-            properties+=key+":"+normalized+(important ? "!important;" : ";");
-            if (active) forwarded.insert(key);
-        } else if (!active || !key.starts_with("--")) {
-            gap(start,key);
+
+    syntax::Reader reader(source);
+    auto styleRule=[&](const std::string& raw,size_t group) {
+        syntax::Scope match;
+        std::string selectors,properties;
+        unsigned count=0;
+        bool panelEligible=!group && target!=Target::paletteOnly;
+        syntax::selectors(raw,[&](std::string_view part) {
+            if (part.empty()) fail("Missing selector.");
+            if (!group) match.root=std::max(match.root,syntax::rootMatch(part,mode));
+            if (part=="body") match.body=2;
+            if (!panelEligible) return;
+            if (!panel::selector(part)) { panelEligible=false; return; }
+            if (!selectors.empty()) selectors+=',';
+            selectors+=part=="html" ? ":root" : part;
+            ++count;
+        });
+        if (!panelEligible && !match.root && !match.body) {
+            gap(start,raw);
+            reader.skipBlock();
+            return;
         }
-        if (!active || !key.starts_with("--")) return;
-        const auto prior = vars.find(key);
-        if (prior == vars.end() || important || !prior->second.important) vars[key] = {value, start, important};
-    };
-    for (size_t i = 0; i < source.size(); ++i) {
-        const char c = source[i];
-        if (c == '\n') ++line;
-        if (quote) {
-            token += c;
-            if (c == '\\' && i + 1 < source.size()) token += source[++i];
-            else if (c == quote) quote = 0;
-            continue;
-        }
-        if (c == '/' && i + 1 < source.size() && source[i + 1] == '*') {
-            const auto end = source.find("*/", i + 2);
-            if (end == std::string::npos) fail("Unclosed comment.");
-            for (; i < end; ++i) if (source[i] == '\n') ++line;
-            ++i;
-            if (!token.empty()) token += ' ';
-            continue;
-        }
-        if (token.empty()) {
-            if (c == ' ' || c == '\r' || c == '\n' || c == '\t') continue;
-            start = line;
-        }
-        if (c == '"' || c == '\'') quote = c;
-        if (c == '(') ++parens;
-        if (c == ')' && --parens < 0) fail("Unexpected closing parenthesis.");
-        if (quote || parens || (c != '{' && c != '}' && c != ';')) { token += c; continue; }
-        if (c == '{') {
-            if (depth == 0) beginRule();
-            else if (depth==1 && !selectors.empty()) gap(start,trim(token));
-            ++depth;
-        } else {
-            if (depth==1 && !selectors.empty()) {
-                declaration();
-                if (c=='}') endRule();
+        const bool root=raw==":root" || raw=="html";
+        for (;;) {
+            const auto item=reader.next();
+            if (!item.end) fail("Unclosed CSS rule.");
+            start=item.line;
+            if (item.end=='{') {
+                gap(start,trim(item.text));
+                reader.skipBlock();
+                continue;
             }
-            if (depth == 0 && !token.empty()) {
-                if (token.front() != '@') fail("Expected a CSS rule.");
-                const auto rule=phoenix_theme::LowerAscii(trim(token));
-                const auto name=rule.substr(0,rule.find_first_of(" \t\r\n\'\""));
+            const auto text=trim(item.text);
+            if (!text.empty()) {
+                const auto colon=text.find(':');
+                if (colon==text.npos) fail("Expected a property and value.");
+                auto key=trim(text.substr(0,colon));
+                auto value=trim(text.substr(colon+1));
+                const auto bang=value.rfind('!');
+                const bool important=bang!=value.npos && phoenix_theme::LowerAscii(trim(value.substr(bang+1)))=="important";
+                if (important) value=trim(value.substr(0,bang));
+                if (key.empty() || value.empty()) fail("Missing property or value.");
+                if (!key.starts_with("--")) key=phoenix_theme::LowerAscii(key);
+                const bool custom=panel::variable(key);
+                const bool global=match.root && (custom || key=="container-name");
+                if (global) assign(vars,key,{value,start,important,false,match.root,!root});
+                if (match.body && custom) {
+                    if (body.size()>=16384) fail("Too many body variables.");
+                    body.push_back({group,key,{value,start,important,false,match.body,true}});
+                }
+                const auto normalized=panelEligible ? panel::value(key,value) : std::string{};
+                if (!normalized.empty()) {
+                    properties+=key+":"+normalized+(important ? "!important;" : ";");
+                    if (root) forwarded.insert(key);
+                } else if (!global && !(match.body && custom)) gap(start,key);
+            }
+            if (item.end=='}') break;
+        }
+        emitPanel(selectors,properties,count,root);
+    };
+    const auto rules=[&](auto&& self,unsigned depth,size_t group)->void {
+        if (depth>16) fail("Too many nested CSS groups.");
+        for (;;) {
+            const auto head=reader.next();
+            if (!head.end) {
+                if (depth) fail("Unclosed CSS group.");
+                return;
+            }
+            start=head.line;
+            const auto raw=trim(head.text);
+            if (head.end=='}') {
+                if (!depth || !raw.empty()) fail("Unexpected closing brace.");
+                return;
+            }
+            if (head.end==';' && raw.empty()) continue;
+            if (raw.empty()) fail("Missing selector.");
+            if (raw.front()!='@') {
+                if (head.end!='{') fail("Expected a CSS rule.");
+                styleRule(raw,group);
+                continue;
+            }
+            const auto lower=phoenix_theme::LowerAscii(raw);
+            const auto name=lower.substr(0,lower.find_first_of(" \t\r\n\'\"("));
+            if (head.end==';') {
                 if (name=="@import") {
                     skippedImport=true;
                     gap(start,"@import (use a local CSS file without conditions)");
-                } else if (rule!="@charset \"utf-8\"" && rule!="@charset \'utf-8\'") gap(start,name);
+                } else if (lower!="@charset \"utf-8\"" && lower!="@charset \'utf-8\'") gap(start,name);
+                continue;
             }
-            if (c == '}' && --depth < 0) fail("Unexpected closing brace.");
+            if (name=="@media") {
+                const auto test=syntax::strip(std::string_view(lower).substr(6));
+                if (test.starts_with('(') && test.ends_with(')')) {
+                    const auto pair=test.substr(1,test.size()-2);
+                    const auto colon=pair.find(':');
+                    if (colon!=pair.npos && syntax::strip(pair.substr(0,colon))=="prefers-color-scheme") {
+                        const auto scheme=syntax::strip(pair.substr(colon+1));
+                        if (scheme=="dark" || scheme=="light") {
+                            if (light==(scheme=="light")) self(self,depth+1,group);
+                            else reader.skipBlock();
+                            continue;
+                        }
+                    }
+                }
+            }
+            if (!group && name=="@container") {
+                const auto q=syntax::query(raw);
+                if (panel::variable(q.property)) {
+                    if (queries.size()>256) fail("Too many container queries.");
+                    queries.push_back(q);
+                    self(self,depth+1,queries.size()-1);
+                    continue;
+                }
+            }
+            gap(start,raw);
+            reader.skipBlock();
         }
-        token.clear();
+    };
+    rules(rules,0,0);
+    std::vector<bool> enabled(queries.size());
+    enabled[0]=true;
+    const auto container=vars.find("container-name");
+    for (size_t i=1;i<queries.size();++i) {
+        const auto& q=queries[i];
+        if (container==vars.end() || container->second.value!=q.container) continue;
+        container->second.consumed=true;
+        const auto it=vars.find(q.property);
+        if (it==vars.end()) continue;
+        it->second.consumed=true;
+        try { enabled[i]=trim(resolve(it->second.value,vars))==q.expected; }
+        catch (const std::runtime_error&) { gap(it->second.line,q.property); }
     }
-    if (quote || depth || parens || !trim(token).empty()) fail("Incomplete CSS rule.");
+    for (auto& item:body)
+        if (enabled[item.group]) assign(bodyVars,item.key,std::move(item.declaration));
+    // The plugin document has no Discord html element or host containers.
+    // Supply the computed custom properties on its root so original styles
+    // can inherit them without knowing how the user selected this variant.
+    if (target!=Target::paletteOnly) {
+        std::string inherited;
+        auto project=[&](const Variables& scope,bool child) {
+            for (const auto& [key,value]:scope) {
+                if (!value.scoped || !panel::variable(key) || (!child && bodyVars.contains(key))) continue;
+                std::string computed;
+                try { computed=resolve(value.value,scope,child ? &vars : nullptr); }
+                catch (const std::runtime_error&) { gap(value.line,key); continue; }
+                const auto normalized=panel::value(key,computed);
+                if (normalized.empty()) { gap(value.line,key); continue; }
+                const bool important=value.important || (child && vars.contains(key) && vars.at(key).important);
+                inherited+=key+":"+normalized+(important ? "!important;" : ";");
+                if (inherited.size()>maxPanelCssBytes) fail("Computed plugin variables exceed 32 KiB.");
+                forwarded.insert(key);
+            }
+        };
+        project(vars,false);
+        project(bodyVars,true);
+        emitPanel(":root",inherited,1,true);
+    }
     if (result.panelLimited) {
         if (!roots) fail("Use up to 128 plugin selectors and 32 KiB of compiled plugin styles.");
         result.panelCss=std::move(rootCss);
@@ -210,36 +285,45 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
         gap(1,"plugin selector limit");
     }
     const std::initializer_list<const char*> aliases[] = {
-        {"--bg-tertiary","--background-tertiary","--bg-base-tertiary","--guildlist-bg","--bg-rail"},
-        {"--bg-secondary","--background-secondary","--bg-base-secondary","--sidebar-bg","--bg-sidebar","--sidebar"},
-        {"--bg-primary","--background-primary","--bg-base-primary","--chat-bg","--bg-chat","--background"},
-        {"--bg-elevated","--background-floating","--popover-bg","--background-elevated"},
+        {"--bg-tertiary","--background-tertiary","--bg-base-tertiary","--guildlist-bg","--bg-rail","--background-base-lowest"},
+        {"--bg-secondary","--background-secondary","--bg-base-secondary","--sidebar-bg","--bg-sidebar","--sidebar","--background-base-lower"},
+        {"--bg-primary","--background-primary","--bg-base-primary","--chat-bg","--bg-chat","--background","--chat-background-default","--background-base-low"},
+        {"--bg-elevated","--background-floating","--popover-bg","--background-elevated","--bg-surface-raised","--background-surface-high"},
         {"--accent-color","--brand-experiment","--brand-500","--accent-1","--accent","--main-color"},
-        {"--ui-border-color","--background-modifier-accent","--border-subtle","--border-color","--divider"},
-        {"--text-normal","--text-primary","--header-primary","--foreground"},
-        {"--text-muted","--text-secondary","--header-secondary","--muted"}
+        {"--ui-border-color","--background-modifier-accent","--border-subtle","--border-color","--divider","--border-normal"},
+        {"--text-normal","--text-default","--text-primary","--header-primary","--foreground","--normal-text"},
+        {"--text-muted","--text-secondary","--header-secondary","--muted","--muted-text"}
     };
-    for (size_t slot = 0; slot < std::size(aliases); ++slot) {
-        for (const auto* key : aliases[slot]) {
-            const auto it = vars.find(key);
-            if (it == vars.end()) continue;
-            // A generic variable can be a channel list or a translucent overlay.
-            // Only claim it as a palette alias if it resolves to an opaque color.
+    for (size_t slot=0;slot<std::size(aliases);++slot) {
+        for (const auto* key:aliases[slot]) {
+            const bool onBody=bodyVars.contains(key);
+            const auto& scope=onBody ? bodyVars : vars;
+            const auto it=scope.find(key);
+            if (it==scope.end()) continue;
+            const auto& declaration=it->second;
+            start=declaration.line;
             const bool optional=std::string_view(key)=="--main-color";
-            start = it->second.line;
             std::string value;
-            try { value=resolve(it->second.value,vars); }
+            try { value=resolve(declaration.value,scope,onBody ? &vars : nullptr); }
             catch (const std::runtime_error& e) {
+                if (declaration.scoped) { gap(start,key); continue; }
                 if (optional) continue;
                 fail(e.what());
             }
             const auto color=bp::css::parse(value);
             if (!color || !color->opaque) {
+                // A Discord scope frequently defines transparent surfaces.
+                // Leave those roles alone. Explicit root overrides stay strict.
+                if (declaration.scoped) {
+                    if (color) ++result.translucent;
+                    gap(start,key);
+                    continue;
+                }
                 if (optional || (color && std::string_view(key)=="--foreground")) continue;
-                fail(std::string(key) + " needs an opaque color (hex, RGB, HSL, OKLab or OKLCH).");
+                fail(std::string(key)+" needs an opaque color (hex, RGB, HSL, OKLab or OKLCH).");
             }
-            it->second.consumed = true;
-            result.theme.colors[slot] = RGB(color->r,color->g,color->b);
+            declaration.consumed=true;
+            result.theme.colors[slot]=RGB(color->r,color->g,color->b);
             ++result.mapped;
             break;
         }

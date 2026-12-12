@@ -394,6 +394,8 @@ void validateTheme(const Theme& theme) {
     range(theme.framing.y, 0, 1, "Vertical alignment");
     range(theme.previewBlur, 0, 32, "Preview blur"); range(theme.previewFontSize, 12, 22, "Preview text size");
     if (theme.previewDensity != L"comfortable" && theme.previewDensity != L"compact") throw std::runtime_error("Invalid preview density.");
+    if (theme.cssMode!=L"dark" && theme.cssMode!=L"light" && theme.cssMode!=L"darker" && theme.cssMode!=L"midnight")
+        throw std::runtime_error("Invalid CSS theme mode.");
     const auto asset = lower(theme.wallpaperAsset);
     if (asset.size() > 2048 || controls(asset) || asset.rfind(L"http:", 0) == 0 || asset.rfind(L"https:", 0) == 0 || asset.rfind(L"data:", 0) == 0 || asset.rfind(L"javascript:", 0) == 0 || asset.rfind(L"file:", 0) == 0) throw std::runtime_error("A background must be a local project asset.");
 }
@@ -411,6 +413,7 @@ std::string serializeTheme(const Theme& theme) {
             wallpaper.Insert(L"y", number(theme.framing.y));
         }
         preview.Insert(L"blur", number(theme.previewBlur)); preview.Insert(L"density", string(theme.previewDensity)); preview.Insert(L"fontSize", number(theme.previewFontSize));
+        if (theme.cssMode!=L"dark") document.Insert(L"cssMode",string(theme.cssMode));
         document.Insert(L"colors", colors); document.Insert(L"radiusScale", number(theme.radiusScale)); document.Insert(L"wallpaper", wallpaper); document.Insert(L"preview", preview);
         return utf8(document.Stringify().c_str()) + "\n";
     });
@@ -420,6 +423,7 @@ Theme parseTheme(const std::string& document) {
         const auto object = JsonObject::Parse(winrt::hstring(wide(document)));
         if (requiredNumber(object, L"schemaVersion") != 1) throw std::runtime_error("Unsupported theme document version.");
         Theme theme; theme.name = requiredString(object, L"name");
+        if (object.HasKey(L"cssMode")) theme.cssMode=requiredString(object,L"cssMode");
         const auto colors = requiredObject(object, L"colors");
         for (std::size_t i = 0; i < theme.colors.size(); ++i) theme.colors[i] = parseColor(requiredString(colors, colorKeys[i]));
         theme.radiusScale = requiredNumber(object, L"radiusScale");

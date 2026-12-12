@@ -12,7 +12,7 @@ const sources = [
     name: 'ClearVision',
     url: 'https://raw.githubusercontent.com/ClearVision/ClearVision-v7/81822515a91db4b821e2573f635e80fec3e763a0/ClearVision-v7-BetterDiscord.theme.css',
     hash: '6d9970c318c8aa457cf082d2737c174459bf49e2921f7d35cadad4476e531204',
-    accent: '#2780e6'
+    accent: '#2780e6', text: '#d8d8db', muted: '#aeaeb4'
   },
   {
     name: 'Frosted Glass',
@@ -47,7 +47,7 @@ if (args.length !== 1 || (args[0].startsWith('-') && args[0] !== '--download'))
 const build = await realpath(path.dirname(compiler));
 const folder = await mkdtemp(path.join(build, 'pinned-themes-'));
 try {
-  for (const { name, url, hash, accent } of sources) {
+  for (const { name, url, hash, accent, text, muted } of sources) {
     const file = path.basename(new URL(url).pathname);
     const bytes = args[0] === '--download' ? await download(url) : await readFile(path.join(args[0], file));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), hash, name + ' source mismatch');
@@ -60,7 +60,12 @@ try {
     }
     const { theme, summary } = compileFile(compiler, input);
     assert.equal(theme.colors.accent, accent, name + ' accent');
-    assert.match(summary, /^1\/8 colors, \d+ skipped.*skipped @import/);
+    if (text) {
+      assert.equal(theme.colors.text, text, name + ' normal text');
+      assert.equal(theme.colors.muted, muted, name + ' muted text');
+    }
+    assert.ok(summary.startsWith((text ? '3' : '1') + '/8 colors,'));
+    assert.match(summary, /skipped @import/);
     console.log(name + ' | accent ' + accent + ' | ' + summary);
   }
 } finally {

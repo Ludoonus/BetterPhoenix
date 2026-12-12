@@ -48,7 +48,7 @@ Open **Quick CSS** to paste a snippet, choose **Import CSS**, or drop a local UT
 }
 ```
 
-Overrides sit above your Appearance palette. **Clear CSS** and save to return to that palette. Import copies the text into the editor and leaves the original file unchanged. The editor reports mapped colors and skipped rules or variables. It reads supported opaque color variables under `:root` and `html`. Local imports are copied on open. For themes that rely on external stylesheets, check the palette count before saving. [See the results for three original themes](IMPLEMENTATION_STATUS.md#unmodified-theme-entry-files). External edits do not change the saved copy. A failed save preserves the previous theme.
+Overrides sit above your Appearance palette. **Clear CSS** and save to return to that palette. Import copies the text into the editor and leaves the original file unchanged. The editor reports mapped colors and skipped rules or variables. The eight swatches show the palette that will be saved. They include your existing colors wherever a theme has no supported override. Local imports are copied on open. For themes that rely on external stylesheets, check the palette count before saving. [See the results for three original themes](IMPLEMENTATION_STATUS.md#unmodified-theme-entry-files). External edits do not change the saved copy. A failed save preserves the previous theme.
 
 To try a complete local example, download [Lagoon.theme.css](../examples/Lagoon.theme.css) and drop it into **Quick CSS**. The chat turns dark blue and the accent turns mint. The optional SpotifyControls rules use the same mint color at 90% opacity and give the Play and Pause icons a gold fill.
 
@@ -61,6 +61,12 @@ You can define color channels once and reuse them in `rgb()`, `hsl()`, `oklab()`
 }
 .example { background-color: hsl(var(--mint) / 25%); color: oklch(75% 0.1 215); }
 ```
+
+### Choose a theme mode
+
+Use the **Mode** menu in **Quick CSS** to select Dark, Light, Darker or Midnight. This selects the matching Discord class in the stylesheet. It leaves Discord’s own appearance preference alone. Dark is the default for older profiles. **Save and apply** remembers your selection, and changing the mode leaves the CSS text intact.
+
+BetterPhoenix reads supported palette variables from `html`, `:root`, `body` and the selected theme class. It handles simple `:is()` and `:where()` lists, light and dark `prefers-color-scheme` queries and a named root container with one custom property test. [See the exact coverage](IMPLEMENTATION_STATUS.md#css-modes-and-palette-coverage). If a theme sets a translucent surface under a mode or body rule, the manager keeps the underlying palette color and reports the skipped value. Direct palette overrides under `:root` still require opaque colors.
 
 ### Import a theme folder
 

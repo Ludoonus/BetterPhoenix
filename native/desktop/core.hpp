@@ -39,6 +39,7 @@ struct Theme {
     double previewBlur = 0;
     double previewFontSize = 15;
     std::wstring previewDensity = L"comfortable";
+    std::wstring cssMode = L"dark";
     std::string quickCss; // Source is stored separately from the base palette.
 };
 

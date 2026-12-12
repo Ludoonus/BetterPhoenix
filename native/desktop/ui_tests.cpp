@@ -375,10 +375,14 @@ int wmain(int argc, wchar_t** argv) {
 
         click(app, 105);
         require(IsWindowVisible(control(app, 820)), "Quick CSS editor not visible");
-        const std::wstring channelSheet = L":root { --tone: 180 100% 50%; --accent: hsl(var(--tone)); } .example { color: hsl(var(--tone) / 50%); }";
+        const auto mode=control(app,824);
+        require(IsWindowVisible(mode) && send(mode,CB_GETCURSEL)==0,"Expected dark CSS mode by default");
+        const std::wstring channelSheet = L":root { --tone: 180 100% 50%; --accent: #abc; } .theme-light { --accent: hsl(var(--tone)); } .example { color: hsl(var(--tone) / 50%); }";
         send(control(app, 820), WM_SETTEXT, 0, reinterpret_cast<LPARAM>(channelSheet.c_str()));
+        send(mode,CB_SETCURSEL,1);
+        send(app.window,WM_COMMAND,MAKEWPARAM(824,CBN_SELCHANGE),reinterpret_cast<LPARAM>(mode));
         save(app, model, [&](const Theme& theme) {
-            if (wide(theme.quickCss)!=channelSheet || theme.colors!=preset(1).colors) return false;
+            if (wide(theme.quickCss)!=channelSheet || theme.cssMode!=L"light" || theme.colors!=preset(1).colors) return false;
             std::ifstream file(model.root() / L".local/native/themes/betterphoenix.theme.css");
             std::string line;
             while (std::getline(file,line)) if (line.find("--accent-color: #00ffff")!=std::string::npos) return true;
@@ -388,6 +392,8 @@ int wmain(int argc, wchar_t** argv) {
         launch(app, executable, workspace);
         click(app, 105);
         require(text(control(app, 820)) == channelSheet, "Quick CSS source lost across restart");
+        require(send(control(app,824),CB_GETCURSEL)==1,"CSS mode lost across restart");
+        std::puts("PASS desktop CSS mode selection saved renderer color and source restart");
         send(control(app, 820), WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L".example { color: #101010; }"));
         save(app, model, [](const Theme& theme) { return theme.quickCss == ".example { color: #101010; }"; });
         click(app, 822);

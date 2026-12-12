@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <algorithm>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// CSS Syntax 3 component values for the native compiler's supported subset.
+// A delimiter is structural only outside strings, escapes and simple blocks.
+// Unknown group rules are consumed whole. Never lift their children to :root.
+namespace bp::quick_css::syntax {
+inline std::string_view strip(std::string_view s) {
+    const auto a=s.find_first_not_of(" \r\n\t\f");
+    return a==s.npos ? std::string_view{} : s.substr(a,s.find_last_not_of(" \r\n\t\f")-a+1);
+}
+struct Statement {
+    std::string text;
+    unsigned line{};
+    char end{};
+};
+
+class Reader {
+    std::string_view source;
+    size_t pos=0;
+    unsigned line=1;
+    [[noreturn]] void error(const char* reason) const {
+        throw std::runtime_error("CSS line "+std::to_string(line)+". "+reason);
+    }
+    char take() {
+        const char c=source[pos++];
+        if (c=='\n' || c=='\f' || (c=='\r' && (pos==source.size() || source[pos]!='\n'))) ++line;
+        return c;
+    }
+public:
+    explicit Reader(std::string_view css):source(css) {}
+    Statement next() {
+        Statement item;
+        std::string stack;
+        char quote=0;
+        while (pos<source.size()) {
+            const char c=take();
+            if (item.text.empty()) {
+                if (c==' ' || c=='\n' || c=='\t' || c=='\r' || c=='\f') continue;
+                item.line=line;
+            }
+            if (c=='\\') {
+                if (pos==source.size()) error("Unfinished escape.");
+                item.text+=c;
+                item.text+=take();
+                continue;
+            }
+            if (quote) {
+                if (c==quote) quote=0;
+            } else if (c=='/' && pos<source.size() && source[pos]=='*') {
+                const auto end=source.find("*/",pos+1);
+                if (end==source.npos) error("Unclosed comment.");
+                while (pos<end+2) take();
+                if (!item.text.empty()) item.text+=' ';
+                continue;
+            } else if (c=='"' || c=='\'') quote=c;
+            else if (stack.empty() && (c=='{' || c=='}' || c==';')) {
+                item.end=c;
+                return item;
+            } else if (c=='(' || c=='[' || c=='{') {
+                if (stack.size()>=64) error("Too many nested CSS components.");
+                stack+=c=='(' ? ')' : c=='[' ? ']' : '}';
+            } else if (c==')' || c==']' || c=='}') {
+                if (stack.empty() || stack.back()!=c) error("Mismatched CSS delimiter.");
+                stack.pop_back();
+            }
+            item.text+=c;
+        }
+        if (quote || !stack.empty() || !item.text.empty()) error("Incomplete CSS rule.");
+        return item;
+    }
+    void skipBlock() {
+        unsigned depth=1;
+        while (depth) {
+            const auto part=next();
+            if (!part.end) error("Unclosed CSS block.");
+            if (part.end=='{') {
+                if (++depth>64) error("Too many nested CSS blocks.");
+            } else if (part.end=='}') --depth;
+        }
+    }
+};
+
+// Split only outer commas, including when a sibling selector is unsupported.
+template<class Visit> inline void selectors(std::string_view list,Visit visit) {
+    unsigned depth=0;
+    char quote=0;
+    size_t begin=0;
+    for (size_t i=0;i<list.size();++i) {
+        const char c=list[i];
+        if (c=='\\') { ++i; continue; }
+        if (quote) { if (c==quote) quote=0; continue; }
+        if (c=='\'' || c=='"') quote=c;
+        else if (c=='(' || c=='[') ++depth;
+        else if (c==')' || c==']') { if (!depth) return; --depth; }
+        else if (!depth && c==',') {
+            visit(strip(list.substr(begin,i-begin)));
+            begin=i+1;
+        }
+    }
+    visit(strip(list.substr(begin)));
+}
+
+// Project two elements only: html with the selected Discord theme class, and
+// its body child. Keep specificity separate from inheritance. A matched arm
+// of :is() uses the highest specificity of the supported argument list.
+struct Scope { unsigned root{}, body{}; };
+inline bool modeClass(std::string_view s) {
+    return s==".theme-dark" || s==".theme-light" || s==".theme-darker" || s==".theme-midnight";
+}
+inline unsigned rootMatch(std::string_view s,std::string_view mode) {
+    if (s=="html") return 2;
+    if (s==":root" || s==mode) return 101;
+    if (s.starts_with("html") && s.substr(4)==mode) return 102;
+    if (s.starts_with(":root") && s.substr(5)==mode) return 201;
+    const bool where=s.starts_with(":where(");
+    if ((!where && !s.starts_with(":is(")) || !s.ends_with(')')) return 0;
+    s.remove_prefix(where?7:4);
+    s.remove_suffix(1);
+    unsigned highest=1;
+    bool matched=false, valid=true;
+    selectors(s,[&](std::string_view arm) {
+        if (arm=="html") { matched=true; highest=std::max(highest,2u); }
+        else if (arm==":root" || modeClass(arm)) {
+            if (arm==":root" || arm==mode) matched=true;
+            highest=std::max(highest,101u);
+        } else {
+            // An ancestor branch contributes specificity, but cannot itself
+            // match the document element.
+            const auto sep=arm.find_first_of(" \r\n\t\f");
+            if (sep==arm.npos || !modeClass(arm.substr(0,sep)) || !modeClass(strip(arm.substr(sep)))) valid=false;
+            else highest=201;
+        }
+    });
+    return valid && matched ? (where ? 1 : highest) : 0;
+}
+
+struct Query {
+    std::string container, property, expected;
+};
+inline Query query(std::string_view rule) {
+    if (!rule.starts_with("@container") || rule.size()>512) return {};
+    rule=strip(rule.substr(10));
+    const auto at=rule.find_first_of(" \n\r\t\f");
+    if (at==rule.npos) return {};
+    const std::string name(rule.substr(0,at));
+    auto body=strip(rule.substr(at));
+    if (!body.starts_with("style(") || !body.ends_with(')')) return {};
+    body.remove_prefix(6); body.remove_suffix(1);
+    const auto colon=body.find(':');
+    if (colon==body.npos) return {};
+    const auto property=strip(body.substr(0,colon)), value=strip(body.substr(colon+1));
+    if (!property.starts_with("--") || value.empty() || value.find_first_of("()")!=value.npos) return {};
+    return {name,std::string(property),std::string(value)};
+}
+} // namespace bp::quick_css::syntax
