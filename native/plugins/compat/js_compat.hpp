@@ -90,6 +90,8 @@ public:
     void publishCompositorSurface();
     // Optional resolver for the live client window (host supplies it).
     void setClientWindowResolver(std::function<HWND()> resolver) { resolver_ = std::move(resolver); }
+    void setMotionPreference(std::function<bool()> reduced) { motionPreference_ = std::move(reduced); }
+    bool prefersReducedMotion() const;
     // Stops the timer, destroys the overlay and frees the JS context.
     void stop();
 
@@ -119,6 +121,7 @@ private:
     std::wstring error_;
     std::wstring lastError_;
     std::function<HWND()> resolver_;
+    std::function<bool()> motionPreference_;
 };
 
 } // namespace bp::compat

@@ -116,6 +116,24 @@ int main(int argc, char** argv) {
     for (const auto& p : host.scan()) if (p.id == L"oneko-js") found = true;
     if (!found) { std::printf("FAIL: oneko-js not scanned\n"); return 1; }
 
+    // The upstream script exits before creating a sprite on reduced-motion
+    // desktops. Exercise both branches on every runner without touching SPI.
+    host.setMotionPreference([] { return true; });
+    if (!host.setEnabled(L"oneko-js", true)) return 1;
+    pumpFor(std::chrono::milliseconds(350));
+    bool reducedObserved = false;
+    for (const auto& p : host.scan()) {
+        if (p.id != L"oneko-js" || !p.running || !p.jsRuntime) continue;
+        auto* quiet = static_cast<bp::compat::JsCompatRuntime*>(p.jsRuntime);
+        reducedObserved = quiet->tickCount() && !quiet->overlayVisible() && !quiet->framesRendered() &&
+            quiet->lastError().empty() && quiet->debugRun(
+                "matchMedia('(prefers-reduced-motion: reduce)').matches && !document.getElementById('oneko')") == "true";
+    }
+    if (!reducedObserved || !host.setEnabled(L"oneko-js", false)) {
+        std::puts("FAIL: reduced-motion Oneko must stay inactive"); return 1;
+    }
+    std::puts("PASS Oneko respects reduced motion without a sprite");
+    host.setMotionPreference([] { return false; });
     const auto memBaseline = workingSetKb();
     host.setEnabled(L"oneko-js", true);
     if (!host.start(L"oneko-js")) { std::printf("FAIL: host start\n"); return 1; }
@@ -133,7 +151,9 @@ int main(int argc, char** argv) {
     };
     auto* runtime = active();
     if (!runtime || !runtime->overlayVisible() || !runtime->framesRendered()) {
-        std::printf("FAIL: enabled package did not present a sprite\n"); return 1;
+        std::printf("FAIL: enabled package did not present a sprite (active=%d ticks=%llu frames=%llu visible=%d)\n",
+            runtime!=nullptr, runtime ? runtime->tickCount() : 0ull, runtime ? runtime->framesRendered() : 0ull,
+            runtime && runtime->overlayVisible()); return 1;
     }
     const auto frameDir = workspace / L".local/native";
     if (bp::fs::exists(frameDir / L"plugin-surface-oneko-js.json") ||

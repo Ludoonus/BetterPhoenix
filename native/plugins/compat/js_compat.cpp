@@ -639,6 +639,10 @@ static JSValue bpCancelAnimationFrame(JSContext* ctx, JSValueConst, int argc, JS
     return JS_UNDEFINED;
 }
 
+bool JsCompatRuntime::prefersReducedMotion() const {
+    return motionPreference_ ? motionPreference_() : panel::reducedMotion();
+}
+
 static JSValue bpMatchMedia(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     size_t length{};
     const char* raw = argc ? JS_ToCStringLen(ctx, &length, argv[0]) : nullptr;
@@ -653,7 +657,8 @@ static JSValue bpMatchMedia(JSContext* ctx, JSValueConst, int argc, JSValueConst
     }
     JSValue media = JS_NewStringLen(ctx, raw ? raw : "", length);
     if (raw) JS_FreeCString(ctx, raw);
-    const bool reduced = panel::reducedMotion();
+    const auto* runtime = JsCompatRuntime::fromContext(ctx);
+    const bool reduced = runtime ? runtime->prefersReducedMotion() : panel::reducedMotion();
     const bool matches = query == "(prefers-reduced-motion:no-preference)" ? !reduced :
         reduced && (query == "(prefers-reduced-motion:reduce)" || query == "(prefers-reduced-motion)");
     JSValue result = JS_NewObject(ctx);

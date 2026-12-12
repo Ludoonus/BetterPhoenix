@@ -432,6 +432,7 @@ bool PluginHost::start(const std::wstring& id) {
             runtime->setPackageRoot(p->directory);
         runtime->setPluginLookup([this](const std::string& key) { return impl_->enabledKeys.contains(key); });
         runtime->setClientWindowResolver([this] { return clientWindow(); });
+        runtime->setMotionPreference(motionPreference_);
         // Use one passive, in-memory layer per visual JS package. Discord's
         // partial redraws cannot reliably retire a stale text row or sprite.
         if (p->spriteFile.empty() && (p->capabilities & BPH_CAP_OVERLAY)) runtime->enableNativePanel();

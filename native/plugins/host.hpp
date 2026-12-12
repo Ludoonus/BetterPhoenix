@@ -93,6 +93,7 @@ public:
     HWND clientWindow() const;
     // Sets the resolver callback (the desktop manager).
     void setClientWindowResolver(std::function<HWND()> resolver) { resolver_ = std::move(resolver); }
+    void setMotionPreference(std::function<bool()> reduced) { motionPreference_ = std::move(reduced); }
     bool getSetting(const std::wstring& id, const std::wstring& key, std::wstring& out) const;
     bool setSetting(const std::wstring& id, const std::wstring& key, const std::wstring& value);
     // Persists the enabled flag and starts/stops the plugin immediately.
@@ -104,6 +105,7 @@ private:
     struct Impl;
     Impl* impl_;
     std::function<HWND()> resolver_;
+    std::function<bool()> motionPreference_;
 };
 
 } // namespace bp
