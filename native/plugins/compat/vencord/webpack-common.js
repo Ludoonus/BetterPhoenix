@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import React from "react";
+import { useStateFromStores } from "./hooks";
 import { components as Menu } from "./menu";
 export { React };
 export const {
@@ -21,21 +22,7 @@ export const Flux = {
     }
 };
 
-export function useStateFromStores(stores, read, dependencies, equal = Object.is) {
-    const current = React.useRef();
-    const [, redraw] = React.useReducer(x => x + 1, 0);
-    current.current = { read, equal, value: read() };
-    React.useLayoutEffect(() => {
-        function update() {
-            const { read, equal, value } = current.current;
-            if (!equal(value, read())) redraw();
-        }
-        for (const store of stores) store.addChangeListener(update);
-        update();
-        return () => { for (const store of stores) store.removeChangeListener(update); };
-    }, stores);
-    return current.current.value;
-}
+export { useStateFromStores };
 
 // The Discord component exposes these parts to plugin styles. The range
 // input owns the hit area, including the unfilled part of the track.

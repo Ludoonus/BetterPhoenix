@@ -978,6 +978,25 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
         clear() { for (const key of keys()) put('L' + key); }
     };
     globalThis.localStorage = window.localStorage = local;
+    // The native store is already scoped to this plugin. Use the same
+    // composite key for bound, static and legacy BdApi data calls.
+    const dataListeners = new Map();
+    function watchData(id, listener) {
+        let group = dataListeners.get(id);
+        if (!group) dataListeners.set(id, group = new Set());
+        group.add(listener);
+        return () => {
+            group.delete(listener);
+            if (!group.size && dataListeners.get(id) === group) dataListeners.delete(id);
+        };
+    }
+    function changeData(id, encoded) {
+        // A rejected write must leave subscribers on the previous snapshot.
+        if (encoded === undefined) put(id);
+        else put(id, encoded);
+        const group = dataListeners.get(id);
+        if (group) for (const listener of [...group]) listener();
+    }
     const data = {
         load(name, key) {
             const encoded = get(scoped('D', name, key));
@@ -986,9 +1005,9 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
         save(name, key, value) {
             const encoded = stringify(value);
             if (encoded === undefined) throw new TypeError('Settings must be JSON serializable');
-            put(scoped('D', name, key), encoded);
+            changeData(scoped('D', name, key), encoded);
         },
-        delete(name, key) { put(scoped('D', name, key)); }
+        delete(name, key) { changeData(scoped('D', name, key)); }
     };
     const legacy = {
         get(name, key) { return get(scoped('S', name, key)); },
@@ -1052,6 +1071,16 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
 )JS"
 #include "patcher.inc"
 R"JS(
+    function hookScope(name) {
+        return {
+            get useStateFromStores() { return react().hooks.useStateFromStores; },
+            get useForceUpdate() { return react().hooks.useForceUpdate; },
+            useData(caller, key) {
+                const id = name === undefined ? scoped('D', caller, key) : scoped('D', name, caller);
+                return react().hooks.useData(id, get, watchData);
+            }
+        };
+    }
     function Api(name) {
         if (!new.target || typeof name !== 'string' || !name) throw new TypeError('Use new BdApi(pluginName)');
         this.Data = {
@@ -1059,13 +1088,14 @@ R"JS(
             save: (key, value) => data.save(name, key, value),
             delete: key => data.delete(name, key)
         };
+        this.Hooks = hookScope(name);
         this.UI = ui;
         this.Plugins = plugins;
         this.Patcher = patches.scope(name);
         this.ContextMenu = menu;
         this.DOM = dom.scope(name);
     }
-    Object.assign(Api, {Plugins: plugins, Patcher: patches.scope(), Data: data, DataStore: legacy, UI: ui, ContextMenu: menu,
+    Object.assign(Api, {Plugins: plugins, Hooks: hookScope(), Patcher: patches.scope(), Data: data, DataStore: legacy, UI: ui, ContextMenu: menu,
         loadData: data.load, saveData: data.save, deleteData: data.delete});
     for (const name of ['Components','Alerts','Modal','webpack','Logger','Notifier']) {
         const descriptor = {get() { throw new Error('unsupported contract: BdApi.' + name + ' is unavailable in native Phoenix'); }};
@@ -1107,7 +1137,7 @@ R"JS(
     globalThis.BdApi = window.BdApi = Api;
     const dispose = () => {
         try { renderer?.dispose(); }
-        finally { patches.clear(); flux.clear(); dom.dispose(); }
+        finally { dataListeners.clear(); patches.clear(); flux.clear(); dom.dispose(); }
     };
     dispose.media = flux.media;
     return dispose;

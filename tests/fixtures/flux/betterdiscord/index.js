@@ -37,6 +37,54 @@ globalThis.testModules = () => {
     return "ok";
 };
 
+globalThis.testStores = () => {
+    const { React, ReactDOM, Hooks, Data } = new BdApi("DispatcherObserver");
+    const node = document.createElement("div");
+    const root = ReactDOM.createRoot(node);
+    const listeners = new Set();
+    const store = {
+        count: 0,
+        addChangeListener: listener => listeners.add(listener),
+        removeChangeListener: listener => listeners.delete(listener)
+    };
+    let refresh, renders = 0;
+    function Label({ field }) {
+        renders++;
+        const [version, update] = Hooks.useForceUpdate();
+        refresh = update;
+        const own = Hooks.useData(field);
+        const other = BdApi.Hooks.useData("Other", field);
+        const count = Hooks.useStateFromStores(store, () => store.count);
+        return React.createElement("span", null, [own?.n, other?.n, version, count].join("/"));
+    }
+    const change = ReactDOM.flushSync;
+    const draw = field => root.render(React.createElement(Label, { field }));
+    const text = () => node.firstChild.textContent;
+    try {
+        draw("value");
+        if (listeners.size !== 1 || text() !== "//0/0") return "initial";
+        change(() => Data.save("value", { n: 7 }));
+        change(() => BdApi.saveData("Other", "value", { n: 9 }));
+        if (text() !== "7/9/0/0" || renders !== 3) return "save " + text() + " " + renders;
+        change(() => Data.save("value", { n: 7 }));
+        change(() => Data.save("other", { n: 3 }));
+        try { Data.save("value", "x".repeat(1024 * 1024)); return "quota"; } catch {}
+        if (renders !== 3 || Data.load("value").n !== 7) return "rejected write";
+        change(() => refresh());
+        change(() => { store.count++; for (const listener of listeners) listener(); });
+        if (text() !== "7/9/1/1" || renders !== 5) return "refresh";
+        draw("other");
+        change(() => BdApi.Data.delete("DispatcherObserver", "value"));
+        if (text() !== "3//1/1" || renders !== 6) return "key switch";
+        change(() => Data.delete("other"));
+        if (text() !== "//1/1" || renders !== 7) return "delete";
+    } finally {
+        root.unmount();
+        BdApi.Data.delete("Other", "value");
+    }
+    return listeners.size === 0 && renders === 7 ? "ok" : "leak";
+};
+
 globalThis.observed = [];
 globalThis.emitLocal = event => bus.dispatch(event);
 

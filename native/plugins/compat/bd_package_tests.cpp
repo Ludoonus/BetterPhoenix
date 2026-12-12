@@ -386,6 +386,12 @@ int main(int argc, char** argv) {
             return 1;
         }
         std::puts("PASS shared module discovery Vencord lazy hooks BetterDiscord keyed patch bulk missing and isolation");
+        const auto vcStores = a.debugRun("testStores()");
+        const auto bdStores = b.debugRun("testStores()");
+        if (vcStores != "ok" || bdStores != "ok") {
+            std::printf("FAIL reactive stores VC %.180s BD %.180s\n", vcStores.c_str(), bdStores.c_str());
+            return 1;
+        }
         const auto sequence = a.debugRun(R"JS(
             emitLocal({type:"THROW_SYNC"});
             emitLocal({type:"THROW_ASYNC"});
@@ -419,6 +425,82 @@ int main(int argc, char** argv) {
         if (!a.invokeLifecycle("start") || a.debugRun(player) != R"([["FluxObserver",null,false]])" ||
             !a.invokeLifecycle("stop")) { std::puts("FAIL Flux restart"); return 1; }
         std::puts("PASS Flux declarations shared lookup order mutation isolation errors cleanup restart read-only media");
+    }
+
+    if (argc >= 6) {
+        const auto sample = bp::fs::path(argv[5]);
+        ShowWindow(client, SW_SHOWNOACTIVATE);
+        // Install the actual example. A press changes storage, which must
+        // update both the label and the native surface without a rerender call.
+        bp::PluginHost timers(workspace, client);
+        timers.setClientWindowResolver([client] { return client; });
+        const auto id = timers.installScript(sample);
+        timers.scan();
+        if (!timers.setEnabled(id, true)) {
+            std::printf("FAIL timer startup %ls\n", timers.status(id).c_str()); return 1;
+        }
+        const auto locate = [&]() -> bp::compat::JsCompatRuntime* {
+            for (const auto& plugin : timers.scan())
+                if (plugin.id == id && plugin.running)
+                    return static_cast<bp::compat::JsCompatRuntime*>(plugin.jsRuntime);
+            return nullptr;
+        };
+        auto* timer = locate();
+        const auto shown = [&](bool running) {
+            if (!timer) return false;
+            timer->tick();
+            std::vector<uint8_t> image;
+            int w{}, h{};
+            const auto text = timer->debugRun("document.querySelector('.focus-button')?.textContent");
+            if (!timer->paintCompositorSurface(image, w, h) || w != 320 || h != (running ? 58 : 36) ||
+                text != (running ? "Cancel focus timer" : "Focus for 25 minutes") ||
+                image[4*(320*(h-8)+290)] != (running ? 0x29 : 0x43)) {
+                std::printf("FAIL timer view %dx%d %.80s %ls\n", w, h, text.c_str(), timer->lastError().c_str());
+                return false;
+            }
+            return true;
+        };
+        if (!shown(false) || !bp::test::clickPanel(*timer, client, 18, 14) || !shown(true)) return 1;
+        const auto deadline = timer->debugRun("BdApi.Data.load('FocusTimer','deadline')");
+        if (!timers.reload(id) || !(timer = locate()) || !shown(true) ||
+            timer->debugRun("BdApi.Data.load('FocusTimer','deadline')") != deadline) {
+            std::puts("FAIL timer deadline after reload"); return 1;
+        }
+        // Shorten the saved deadline through the public API for the expiry test.
+        timer->debugRun("BdApi.Data.save('FocusTimer','deadline',Date.now()+80)");
+        pumpFor(std::chrono::milliseconds(320));
+        if (!shown(false) || timers.takeNotice().find(L"finished") == std::wstring::npos ||
+            !timers.setEnabled(id, false) || bp::test::panelFor(client)) {
+            std::puts("FAIL timer expiry or cleanup"); return 1;
+        }
+
+        bp::PluginHost isolated(workspace, client);
+        isolated.setClientWindowResolver([client] { return client; });
+        isolated.isolateScripts(bp::fs::path(argv[2]));
+        isolated.scan();
+        const auto panel = [&](int height) -> HWND {
+            for (int i=0; i<80; ++i) {
+                pumpFor(std::chrono::milliseconds(40));
+                if (!isolated.stopTimedOut().empty()) break;
+                HWND current = isolated.keyboardPanel(id);
+                RECT r{};
+                DWORD pid{};
+                if (current && GetWindowThreadProcessId(current, &pid) && pid != GetCurrentProcessId() &&
+                    GetClientRect(current, &r) && r.bottom == height) return current;
+            }
+            std::printf("FAIL timer worker expected height %d %ls\n", height, isolated.status(id).c_str());
+            return nullptr;
+        };
+        const auto press = [](HWND window) {
+            return window && SendMessageTimeoutW(window, WM_SETFOCUS, 0, 0, SMTO_ABORTIFHUNG, 1000, nullptr) &&
+                SendMessageTimeoutW(window, WM_KEYDOWN, VK_SPACE, 0, SMTO_ABORTIFHUNG, 1000, nullptr);
+        };
+        if (!isolated.setEnabled(id, true) || !press(panel(36)) || !panel(58) || !isolated.reload(id) ||
+            !press(panel(58)) || !panel(36) || !isolated.setEnabled(id, false) || isolated.keyboardPanel(id)) {
+            std::puts("FAIL timer isolated worker cycle"); return 1;
+        }
+        ShowWindow(client, SW_HIDE);
+        std::puts("PASS reactive hooks single update equality key switch cleanup timer native click expiry worker reload");
     }
 
     // Dependency order is independent of discovery order. Import a real

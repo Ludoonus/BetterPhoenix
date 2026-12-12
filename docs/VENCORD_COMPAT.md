@@ -29,6 +29,18 @@ Accessing `BdApi.React` or `BdApi.ReactDOM` starts the [shared renderer](../nati
 
 The [plugin tree](../native/plugins/compat/addon_dom.inc) supports basic elements, class lists, simple tag, ID and class queries, child moves and scoped styles. It contains only the plugin's nodes. `Webpack.getModule` and `getByKeys` can resolve the [Flux dispatcher](LOCAL_PLUGINS.md#plugin-events), React and ReactDOM. Looking up the dispatcher by its keys alone does not load the BetterDiscord React renderer. Discord's private modules and document are unavailable.
 
+### Reactive hooks
+
+The [shared hooks](../native/plugins/compat/vencord/hooks.js) support the [BetterDiscord Hooks interface](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/hooks.ts). Call them inside a component rendered by the plugin.
+
+| Call | Behavior |
+| --- | --- |
+| `new BdApi(name).Hooks.useData(key)` or `BdApi.Hooks.useData(name, key)` | Read a JSON value in this worker. A missing or deleted value gives `undefined`. Saving through the bound, static or legacy `BdApi.saveData` method updates the matching subscription. The snapshot compares serialized values. |
+| `useStateFromStores(stores, select, dependencies, compare)` | Accept one local store or a list with `addChangeListener` and `removeChangeListener`. The selector runs when a store signals a change. Pass a comparison function or `true` for a shallow comparison. A change of stores retires the old subscriptions. Vencord can import this hook from `@webpack/common`. |
+| `useForceUpdate()` | Return a render counter and an update function. |
+
+The [FocusTimer example](../examples/FocusTimer.plugin.js) uses its deadline as the source of truth. The native tests shorten that deadline through the public data API, check expiry and then restart a separate worker with a running timer. The [two plugin fixtures](../tests/fixtures/flux/) check key changes, rejected writes, equality, listener counts and unmount. Data notifications are local to the worker. Other plugins, external edits and Discord internal stores do not deliver changes through these hooks.
+
 ### Module discovery
 
 The [worker registry](../native/plugins/compat/webpack.inc) supplies a local event dispatcher and the renderer's React and ReactDOM objects. A BetterDiscord dispatcher lookup can finish before loading React. In a Vencord worker, [the resolver](../native/plugins/compat/vencord/webpack.js) also sees the available Flux, menu, slider, store hook and media adapters. Both APIs in that worker return the same objects. Enabling a second plugin gives it a separate registry.

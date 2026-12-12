@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Loaded on first access to React, in the same worker as the original plugin.
 import * as React from "react";
+import * as hooks from "./hooks";
 import { createRendererRoot, createPortal, commit } from "./renderer";
 
 const roots = new Map();
@@ -58,7 +59,7 @@ export function load(installEventHandler = true) {
         return true;
     };
     return {
-        React, ReactDOM,
+        React, ReactDOM, hooks,
         dispose() {
             let error;
             for (const root of [...roots.values()]) {

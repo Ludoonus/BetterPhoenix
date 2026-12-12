@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { filters, find, findAll, findBulk, findByProps, findByPropsLazy, findLazy, proxyLazyWebpack } from "@webpack";
-import { FluxDispatcher, React, ReactDOM, useState, useLayoutEffect, ContextMenuApi } from "@webpack/common";
+import { FluxDispatcher, React, ReactDOM, useState, useLayoutEffect, ContextMenuApi, Flux, useStateFromStores } from "@webpack/common";
 import definePlugin from "@utils/types";
 
 // This observer only needs metadata. A comment mentioning
@@ -48,6 +48,37 @@ globalThis.testModules = () => {
     } finally { root.unmount(); }
     if (text !== "Ready" || !disposed || container.childNodes.length) return "hooks";
     return "ok";
+};
+
+globalThis.testStores = () => {
+    const makeStore = () => Object.assign(new Flux.Store(FluxDispatcher, {}), { count: 2 });
+    const left = makeStore(), right = makeStore();
+    let renders = 0;
+    const node = document.createElement("div");
+    const root = ReactDOM.createRoot(node);
+    function Total({ store, factor }) {
+        renders++;
+        const result = useStateFromStores([store, store], () => ({ total: store.count * factor }), [store, factor], true);
+        return React.createElement("span", null, String(result.total));
+    }
+    const draw = (store, factor) => root.render(React.createElement(Total, { store, factor }));
+    const update = (store, count) => ReactDOM.flushSync(() => { store.count = count; store.emitChange(); });
+    try {
+        draw(left, 3);
+        if (left.listeners.size !== 1 || node.firstChild.textContent !== "6") return "attach";
+        update(left, 2);
+        if (renders !== 1) return "equal";
+        update(left, 4);
+        if (renders !== 2 || node.firstChild.textContent !== "12") return "single update";
+        draw(left, 4);
+        if (node.firstChild.textContent !== "16") return "dependency";
+        draw(right, 4);
+        if (left.listeners.size || right.listeners.size !== 1 || node.firstChild.textContent !== "8") return "swap";
+        update(left, 5);
+        if (renders !== 4) return "retired";
+    } finally { root.unmount(); }
+    update(right, 5);
+    return renders === 4 && !right.listeners.size ? "ok" : "unmount";
 };
 
 globalThis.observed = [];

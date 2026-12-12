@@ -460,13 +460,14 @@ async function build(config) {
         await fs.copyFile(path.join(project, 'examples', 'WelcomeBack.plugin.js'), path.join(stage, 'bd-package-workspace', 'WelcomeBack.plugin.js'));
         const bd = await run('test-bd-package-discovery', bdTests, [path.join(stage, 'bd-package-workspace'),
           path.join(stage, 'dist', 'betterphoenix.exe'), path.join(project, 'examples', 'click-counter'),
-          path.join(project, 'tests', 'fixtures', 'flux')], [0], 60000);
+          path.join(project, 'tests', 'fixtures', 'flux'), path.join(project, 'examples', 'FocusTimer.plugin.js')], [0], 60000);
         if (!bd.stdout.includes('PASS')) throw new Error('BD package discovery gate did not report PASS; inspect the retained log.');
         if (!bd.stdout.includes('PASS source-graph independent local-only duplicate rejection cached-modules') ||
             !bd.stdout.includes('PASS folder modules cache cycles JSON CSS disabled local copy limits reload archive undo') ||
             !bd.stdout.includes('PASS folder example original CSS pixels click notice persisted count cleanup') ||
             !bd.stdout.includes('PASS elapsed timer independent of input frames') ||
             !bd.stdout.includes('PASS BetterDiscord key cancellation focus CSS range accessibility replacement cleanup') ||
+            !bd.stdout.includes('PASS reactive hooks single update equality key switch cleanup timer native click expiry worker reload') ||
             !bd.stdout.includes('PASS shared module discovery Vencord lazy hooks BetterDiscord keyed patch bulk missing and isolation') ||
             !bd.stdout.includes('PASS Flux declarations shared lookup order mutation isolation errors cleanup restart read-only media') ||
             !bd.stdout.includes('PASS BetterDiscord Patcher bound static ordering dispatcher cleanup isolation reload') ||

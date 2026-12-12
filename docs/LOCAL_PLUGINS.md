@@ -72,6 +72,14 @@ A single file needs a `/** ... */` metadata comment with `@name` in its first 8 
 
 To try an unchanged BetterDiscord plugin, disable the other Oneko copies first. Choose **Plugins → Add plugin...**, select [oneko.plugin.js](../tests/fixtures/oneko-betterdiscord/oneko.plugin.js), then select **OnekoPlugin → Enable**. This version uses a cached script and GIF. Choose **Disable** to remove the cat.
 
+## Try a live React panel
+
+1. Download [FocusTimer.plugin.js](../examples/FocusTimer.plugin.js) with its full filename. In a build with [reactive hooks](VENCORD_COMPAT.md#reactive-hooks), choose **Plugins → Add plugin...**, select the file and enable **FocusTimer**.
+2. With Phoenix visible, press **Focus for 25 minutes**. The next row shows the local end time. You can also use **Focus controls**, then press Space.
+3. Choose **Reload** in the manager. The same end time should appear. Press **Cancel focus timer** to clear the deadline.
+
+The example stores one local deadline and schedules one timeout. Disabling it removes the panel and cancels the timeout. The saved deadline survives. Enabling the plugin again resumes the timer or shows a completion notice if the time has passed.
+
 ## Try a folder
 
 1. Extract the plugin if it arrived in a ZIP. Pick the individual folder that contains `plugin.json` or `manifest.json`. For a working example, try [Click counter](../examples/click-counter/) or [Local clock](../examples/local-clock/).
