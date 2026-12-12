@@ -115,6 +115,8 @@ A `plugin.json` package declares its own relative JavaScript entry. A `manifest.
 
 ## Plugin events
 
+See [module discovery](VENCORD_COMPAT.md#module-discovery) for supported lookup methods, lazy resolution and missing-module behavior.
+
 Vencord plugins can declare a `flux` object or import `FluxDispatcher` from `@webpack/common`. BetterDiscord plugins can use `BdApi.Webpack.getByKeys("dispatch", "subscribe")`. Both expose the same dispatcher inside a worker. An event sent by one worker stays there. The host delivers native events separately to each eligible plugin.
 
 The dispatcher supports `subscribe`, `unsubscribe`, `dispatch`, `wait` and `isDispatching`. It takes a snapshot of listeners for each event, runs them in registration order and queues nested dispatches. A handler added during a callback starts receiving subsequent events. Removing a handler leaves the current snapshot intact. The host logs synchronous errors and rejected handler promises and clears subscriptions on shutdown. A worker can register up to 4,096 subscriptions and process up to 1,024 actions and deferred callbacks per dispatch chain.

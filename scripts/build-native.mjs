@@ -467,6 +467,7 @@ async function build(config) {
             !bd.stdout.includes('PASS folder example original CSS pixels click notice persisted count cleanup') ||
             !bd.stdout.includes('PASS elapsed timer independent of input frames') ||
             !bd.stdout.includes('PASS BetterDiscord key cancellation focus CSS range accessibility replacement cleanup') ||
+            !bd.stdout.includes('PASS shared module discovery Vencord lazy hooks BetterDiscord keyed patch bulk missing and isolation') ||
             !bd.stdout.includes('PASS Flux declarations shared lookup order mutation isolation errors cleanup restart read-only media') ||
             !bd.stdout.includes('PASS BetterDiscord Patcher bound static ordering dispatcher cleanup isolation reload') ||
             !bd.stdout.includes('PASS linked plugins metadata missing cycle approval rollback restart reverse shutdown removal') ||

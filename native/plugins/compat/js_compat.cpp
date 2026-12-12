@@ -1075,7 +1075,7 @@ R"JS(
     let renderer;
     const react = () => {
         if (!renderer) {
-            renderer = loadReact();
+            renderer = globalThis.VencordHost?.loadReact?.() ?? loadReact();
             // The bundler's namespace contains read-only getters. Expose
             // the actual worker-local module to Patcher and Webpack lookups.
             const exports = renderer.React.default;
@@ -1089,19 +1089,8 @@ R"JS(
     };
 )JS"
 #include "flux.inc"
+#include "webpack.inc"
 R"JS(
-    const byKeys = (...keys) => obj => obj != null && keys.every(key => key in obj);
-    const webpack = {
-        Filters: { byKeys },
-        getModule(filter) {
-            if (filter(flux.dispatcher)) return flux.dispatcher;
-            return [react().React, react().ReactDOM].find(m => filter(m));
-        },
-        getByKeys(...keys) {
-            if (typeof keys.at(-1) === "object") keys.pop();
-            return webpack.getModule(byKeys(...keys));
-        }
-    };
     window.fetch = globalThis.fetch = async input => {
         const body = resource(String(input));
         if (body === undefined) throw TypeError("This resource is unavailable offline.");

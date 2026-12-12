@@ -376,6 +376,16 @@ int main(int argc, char** argv) {
             std::printf("FAIL Flux startup %ls %ls %ls %ls\n", a.error().c_str(), b.error().c_str(),
                         a.lastError().c_str(), b.lastError().c_str()); return 1;
         }
+        const auto vcModules = a.debugRun("testModules()");
+        const auto bdModules = b.debugRun("testModules()");
+        if (vcModules != "ok" || bdModules != "ok" ||
+            a.debugRun("BdApi.React.workerTag = 1; BdApi.Webpack.getByKeys('createElement').workerTag") != "1" ||
+            b.debugRun("typeof BdApi.React.workerTag") != "undefined") {
+            std::printf("FAIL module discovery Vencord %.160s BetterDiscord %.160s\n",
+                        vcModules.c_str(), bdModules.c_str());
+            return 1;
+        }
+        std::puts("PASS shared module discovery Vencord lazy hooks BetterDiscord keyed patch bulk missing and isolation");
         const auto sequence = a.debugRun(R"JS(
             emitLocal({type:"THROW_SYNC"});
             emitLocal({type:"THROW_ASYNC"});
@@ -500,7 +510,10 @@ int main(int argc, char** argv) {
     if (argc >= 3) {
         const auto watcher = workspace / L"Observe.plugin.js";
         std::ofstream(watcher) << R"JS(/** @name Observer */
-            const plugins = new BdApi("Observer").Plugins;
+            const { Plugins: plugins, Webpack } = new BdApi("Observer");
+            const [owner, key] = Webpack.getWithKey(m => m === BdApi.React.createElement, {searchExports:true});
+            if (owner !== BdApi.React || key !== "createElement") throw Error("Wrong React owner");
+            owner.worker = "observer";
             if (!BdApi.Plugins.isEnabled("Observer") || !plugins.isEnabled("Observe.plugin.js") ||
                 plugins.isEnabled("Observer\0suffix") || plugins.isEnabled("../Observe.plugin.js") ||
                 plugins.isEnabled("missing") || plugins.isEnabled(null))
@@ -521,6 +534,12 @@ int main(int argc, char** argv) {
         std::ofstream(root / L"index.ts") << R"TS(
             import definePlugin from "@utils/types";
             import { isPluginEnabled } from "@api/PluginManager";
+            import { findByPropsLazy, findBulk, filters } from "@webpack";
+            import { React, FluxDispatcher } from "@webpack/common";
+            const ui = findByPropsLazy("createElement", "useState");
+            const [dispatcher, library] = findBulk(filters.byProps("subscribe", "dispatch"), filters.byProps("useMemo"));
+            if (dispatcher !== FluxDispatcher || library !== React || ui.createElement !== React.createElement || ui.worker)
+                throw Error("Wrong modules in Vencord worker");
             const ready = isPluginEnabled("IndependentPeer") && isPluginEnabled("Observer");
             export default definePlugin({
                 name: "IndependentPeer",

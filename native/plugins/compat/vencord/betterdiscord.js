@@ -52,8 +52,8 @@ const ReactDOM = {
     }
 };
 
-export function load() {
-    document.commitEvent = (node, prop, value) => {
+export function load(installEventHandler = true) {
+    if (installEventHandler) document.commitEvent = (node, prop, value) => {
         commit(() => node.props[prop](value));
         return true;
     };

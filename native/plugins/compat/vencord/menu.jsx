@@ -38,7 +38,9 @@ function MenuControlItem({ id, label, control, disabled }) {
 const MenuSliderControl = React.forwardRef(({ value, minValue = 0, maxValue = 100,
     onChange, disabled }, ref) => {
     const [draft, setDraft] = React.useState(value);
-    React.useEffect(() => setDraft(value), [value]);
+    // Commit a host value before the next pointer event. A delayed effect
+    // can otherwise overwrite a drag in progress with the previous value.
+    React.useLayoutEffect(() => setDraft(value), [value]);
     return <input ref={ref} type="range" min={minValue} max={maxValue} value={draft}
         disabled={disabled} onChange={event => {
             const next = event.currentTarget.valueAsNumber;

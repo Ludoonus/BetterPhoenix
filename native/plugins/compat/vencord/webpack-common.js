@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import * as React from "react";
+import React from "react";
+import { components as Menu } from "./menu";
 export { React };
-export const { useEffect, useState } = React;
+export const {
+    useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState
+} = React;
+export const ReactDOM = globalThis.BdApi.ReactDOM;
 export const FluxDispatcher = globalThis.BdApi.Webpack.getByKeys("dispatch", "subscribe");
 
 export const Flux = {
@@ -74,4 +78,11 @@ export const ContextMenuApi = {
     openContextMenu(...args) { globalThis.VencordHost.openContextMenu(...args); },
     closeContextMenu() { globalThis.VencordHost.closeContextMenu(); }
 };
-export { components as Menu } from "./menu";
+export { Menu };
+
+// Register the actual exports. Lookups and named imports share identity.
+const modules = globalThis.VencordHost.modules;
+modules.set("flux", Flux);
+modules.set("context-menu", ContextMenuApi);
+modules.set("menu-components", Menu);
+modules.set("common", { Slider, useStateFromStores });

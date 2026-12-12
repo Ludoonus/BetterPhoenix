@@ -29,6 +29,19 @@ Accessing `BdApi.React` or `BdApi.ReactDOM` starts the [shared renderer](../nati
 
 The [plugin tree](../native/plugins/compat/addon_dom.inc) supports basic elements, class lists, simple tag, ID and class queries, child moves and scoped styles. It contains only the plugin's nodes. `Webpack.getModule` and `getByKeys` can resolve the [Flux dispatcher](LOCAL_PLUGINS.md#plugin-events), React and ReactDOM. Looking up the dispatcher by its keys alone does not load the BetterDiscord React renderer. Discord's private modules and document are unavailable.
 
+### Module discovery
+
+The [worker registry](../native/plugins/compat/webpack.inc) supplies a local event dispatcher and the renderer's React and ReactDOM objects. A BetterDiscord dispatcher lookup can finish before loading React. In a Vencord worker, [the resolver](../native/plugins/compat/vencord/webpack.js) also sees the available Flux, menu, slider, store hook and media adapters. Both APIs in that worker return the same objects. Enabling a second plugin gives it a separate registry.
+
+| Interface | Supported lookups |
+| --- | --- |
+| [BetterDiscord](https://github.com/BetterDiscord/BetterDiscord/blob/main/src/betterdiscord/api/webpack.ts) | `getModule`, `getModules`, `getByKeys`, `getAllByKeys`, `getByPrototypeKeys`, `getAllByPrototypeKeys`, `getWithKey`, `getBulk` and `getBulkKeyed`. Combine key, prototype or display name filters with `combine` and `not`. |
+| [Vencord](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/webpack/webpack.ts) | `filters.byProps`, `find`, `findAll`, `findBulk`, `findByProps`, `findLazy`, `findByPropsLazy` and `proxyLazyWebpack`. |
+
+Use `searchExports: true` to search one level of named exports in BetterDiscord. Vencord searches this level by default. Use `topLevelOnly: true` to restrict `find` or `findAll`. Missing single lookups return `undefined` in BetterDiscord or `null` in Vencord. BetterDiscord's `fatal: true` throws on a missing single result. A missing lazy export fails on use. No lookup grants extra permissions.
+
+Only the listed worker capabilities are available. Native Discord stores, Webpack factory source, source-code filters, chunk loading, declaration maps and arbitrary Discord patches remain unsupported. Module identifiers describe local adapters. They do not correspond to Discord build IDs.
+
 ### BetterDiscord method patches
 
 Use `BdApi.Patcher.before(caller, object, method, callback)` or `new BdApi(caller).Patcher.before(object, method, callback)`. Both forms support `before`, `instead`, `after`, `getPatchesByCaller` and `unpatchAll`. Each successful registration returns a function that removes just that callback. The [fixture](../tests/fixtures/bd-package/bd-probe/patcher.js) shows both forms on prototype methods and the local dispatcher.
@@ -111,6 +124,7 @@ node scripts/build-native.mjs --desktop --test --out-dir build/native/verify-dis
 
 Must exit 0 with:
 
+- The module test renders and unmounts a hooked Vencord component through the shared renderer, patches a discovered BetterDiscord export and restores it. Two separate workers check object identity and isolation during startup and restart.
 - The package test imports both [event observers](../tests/fixtures/flux/). It checks ordered delivery, nested dispatch, listener mutation, worker isolation, error handling, cleanup, restart and read-only access.
 - The desktop controls test starts two worker processes, forces one test worker to exit and checks recovery and persistence after a manager restart.
 - `isolated-plugin-surface` verifies two concurrent fake-window runtimes, exact pixels, sequence numbers, stale-output rejection and cleanup.

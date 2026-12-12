@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Initialize before importing any plugin modules. The registry exposes local
 // capabilities only. No network, Discord account or Spotify token is needed.
+import { load as loadReact } from "./betterdiscord";
+import { findByProps, findByPropsLazy } from "./webpack";
+
 const styles = new Map();
 const unavailable = feature => () => { throw new Error(feature + " is unavailable in this build"); };
 function mediaRequest(_account, _unused, { url, query = {} }) {
@@ -27,18 +30,13 @@ globalThis.VencordNative = {
         }
     }
 };
-const modules = [
-    globalThis.BdApi.Webpack.getByKeys("dispatch", "subscribe"),
-    { getActiveSocketAndDevice: () => ({ socket: {} }) },
-    { vcSpotifyMarker: true, get: unavailable("Player requests"), post: mediaRequest, put: mediaRequest }
-];
 globalThis.VencordHost = {
-    findByProps(...props) {
-        const resolved = modules.find(entry => props.every(key => key in entry));
-        if (!resolved) throw new Error("Missing host module for " + props.join(", "));
-        return resolved;
-    },
-    findByPropsLazy(...props) { return this.findByProps(...props); },
+    loadReact: () => loadReact(false),
+    modules: new Map([
+        ["device", { getActiveSocketAndDevice: () => ({ socket: {} }) }],
+        ["player", { vcSpotifyMarker: true, get: unavailable("Player requests"), post: mediaRequest, put: mediaRequest }]
+    ]),
+    findByProps, findByPropsLazy,
     isPluginEnabled: name => globalThis.BdApi.Plugins.isEnabled(name),
     enableStyle(css) {
         if (styles.has(css)) return;
