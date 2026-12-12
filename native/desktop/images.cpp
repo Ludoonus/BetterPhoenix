@@ -315,6 +315,15 @@ ImageInfo importImageAsset(const fs::path& inputRoot, const fs::path& source) {
     return normalizeImage(inputRoot, source.filename().wstring(), read(source, sourceLimit));
 }
 
+ImageInfo importLinkedImage(const fs::path& root, const std::wstring& host, const std::string& bytes) {
+    if (bytes.size()>maxLinkedImageBytes)
+        throw std::runtime_error("Use a background up to 20 MiB.");
+    if (!bytes.starts_with("\x89PNG\r\n\x1a\n") && !bytes.starts_with("\xff\xd8\xff") &&
+        !(bytes.starts_with("RIFF") && bytes.size()>=12 && bytes.compare(8,4,"WEBP")==0))
+        throw std::runtime_error("The linked file is not a JPEG, PNG or WebP image.");
+    return normalizeImage(root,host,Bytes(bytes.begin(),bytes.end()));
+}
+
 ImageInfo importPastedImage(const fs::path& root, std::vector<BYTE> bytes, bool dib) {
     if (bytes.empty() || bytes.size() > sourceLimit)
         throw std::runtime_error("Paste an image up to 20 MiB.");

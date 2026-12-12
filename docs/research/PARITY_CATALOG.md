@@ -4,9 +4,9 @@ As of **2026-12-10, America/New_York**. This is a planning snapshot, not a claim
 
 ## Windows compiler check
 
-The [native import report](VENCORD_IMPORT.tsv) covers the 168 top-level entries in the pinned Vencord ZIP. The Windows importer compiled 100 entry points and stopped on an unsupported import for 68. This check only parses and compiles. It cannot establish activation, UI parity or correct behavior in Discord.
+The [native import report](VENCORD_IMPORT.tsv) covers the 168 top-level entries in the pinned Vencord ZIP. The Windows importer compiled 127 entry points and stopped on 41. This check only parses and compiles. It cannot establish activation, UI parity or correct behavior in Discord.
 
-The most frequent first missing imports were `@api/UserSettings` (7), `@api/ChatButtons` (5), `@vencord/discord-types/enums` (5) and `@utils/guards` (5). A plugin can need more than the first missing dependency. Use the [repository ZIP check](../VENCORD_COMPAT.md#verify-the-repository-zip) to reproduce the full report.
+The most frequent first missing imports were `@api/UserSettings` (7), `@api/Notices` (3) and `@intrnl/xxhash64` (3). A plugin can need more than the first missing dependency. Use the [repository ZIP check](../VENCORD_COMPAT.md#verify-the-repository-zip) to reproduce the full report.
 
 ## Scope and evidence
 

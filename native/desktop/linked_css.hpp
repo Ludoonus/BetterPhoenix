@@ -9,14 +9,16 @@
 namespace bp::linked_css {
 using theme_source::maxBytes;
 using theme_source::detail::word;
+enum class Resource { css, image };
 struct Link {
     std::string host, path;
+    Resource resource=Resource::css;
     std::string url() const { return "https://"+host+path; }
 };
 
 // Keep the authority displayed for consent identical to the DNS name handed
-// to WinHTTP. Only unambiguous HTTPS CSS paths on the default port qualify.
-inline std::optional<Link> link(std::string_view name,const Link* parent=nullptr) {
+// to WinHTTP. Only unambiguous HTTPS paths on the default port qualify.
+inline std::optional<Link> link(std::string_view name,const Link* parent=nullptr,Resource resource=Resource::css) {
     if (name.empty() || name.size()>2048) return {};
     std::string host, path;
     if (word(name,"https://")) {
@@ -48,7 +50,12 @@ inline std::optional<Link> link(std::string_view name,const Link* parent=nullptr
     if (name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/_.-~")!=name.npos)
         return {};
     path+=name;
-    if (path.size()>2048 || path.size()<5 || !word(std::string_view(path).substr(path.size()-4),".css")) return {};
+    if (path.size()>2048 || path.ends_with('/')) return {};
+    const auto suffix=[&](std::string_view ext) {
+        return path.size()>ext.size() && word(std::string_view(path).substr(path.size()-ext.size()),ext);
+    };
+    if (resource==Resource::css ? !suffix(".css") :
+        !(suffix(".jpg") || suffix(".jpeg") || suffix(".png") || suffix(".webp"))) return {};
     std::string normalized;
     for (size_t pos=1;pos<path.size();) {
         const auto stop=path.find('/',pos);
@@ -61,7 +68,19 @@ inline std::optional<Link> link(std::string_view name,const Link* parent=nullptr
         if (stop==path.npos) break;
         pos=stop+1;
     }
-    return Link{host,normalized};
+    return Link{host,normalized,resource};
+}
+
+// Accept a single complete CSS image token. Do not scan arbitrary declarations,
+// comments, gradients or multiple layers for URLs.
+inline std::optional<Link> wallpaper(std::string_view value) {
+    theme_source::detail::Prelude token(value);
+    token.trivia();
+    if (!word(value.substr(token.pos),"url(")) return {};
+    const auto name=token.path();
+    token.trivia();
+    if (token.peek()) return {};
+    return link(name,nullptr,Resource::image);
 }
 
 using Hosts=std::set<std::string>;

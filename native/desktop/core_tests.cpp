@@ -285,6 +285,46 @@ void testLinkedCss() {
     std::puts("PASS linked CSS explicit hosts relative cache limits denial and offline palette");
 }
 
+void testWallpaperCss() {
+    auto base=preset(0);
+    const auto sheet=R"CSS(
+        :root { --art: url('https://Images.example/sky.JPG'); --background-image: var(--art); }
+        .theme-light { --background-image: url(https://light.example/day.png) !important; }
+        :root { --background-image: var(--art); }
+        .avatar { background-image:url(https://ignored.example/avatar.png) }
+    )CSS";
+    const auto dark=quick_css::compile(base,sheet);
+    require(dark.wallpaper && dark.wallpaper->url()=="https://images.example/sky.JPG" &&
+        dark.wallpaper->resource==linked_css::Resource::image && dark.panelCss.find("https:")==std::string::npos &&
+        dark.theme.wallpaperAsset.empty(),"CSS should only offer a wallpaper for review");
+    base.cssMode=L"light";
+    const auto light=quick_css::compile(base,sheet);
+    require(light.wallpaper && light.wallpaper->host=="light.example","CSS mode or priority ignored");
+    const auto body=quick_css::compile(base,std::string(sheet)+R"CSS(
+        body { background-image:var(--missing,URL("https://body.example/hero.webp")) !important;
+               background:url(https://later.example/ignored.jpg) }
+    )CSS");
+    require(body.wallpaper && body.wallpaper->host=="body.example","Body image cascade and fallback");
+    const auto layered=quick_css::compile(base,std::string(sheet)+R"CSS(
+        .window, body { background: transparent; }
+        #app .layer { background: var( --background-image ) center/cover no-repeat; }
+    )CSS");
+    require(layered.wallpaper && layered.wallpaper->host=="light.example","Transparent body suppressed separate image layer");
+    const auto lone=quick_css::compile(base,":root{--background-image:url(https://art.example/a.png)}");
+    require(lone.wallpaper && !lone.mapped && lone.panelCss.empty(),"Wallpaper-only theme");
+    require(!quick_css::compile(base,std::string(sheet)+"body{background:none;--accent:#abc}").wallpaper,
+            "Explicit none must suppress wallpaper");
+    for (const auto* value:{"url(http://site.example/w.png)", "url(https://user@site.example/w.jpg)",
+                            "url(https://site.example/w.jpg?a=1)", "url(https://site.example/w.svg)",
+                            "url(https://site.example/w.css)", "url(https://localhost/w.jpg)", "url(file:///w.jpg)",
+                            "url(https://127.0.0.1/w.png)", "url(//site.example/w.png)", "url(../w.png)",
+                            "url(https://site.example/w.png),url(https://other.example/w.jpg)", "var(--background-image)"}) {
+        require(!quick_css::compile(base,std::string(":root{--accent:#abc;--background-image:")+value+"}").wallpaper,
+                "Unreviewable or unsupported wallpaper offered");
+    }
+    std::puts("PASS theme wallpaper cascade mode scopes priority URL boundaries and no implicit load");
+}
+
 void testCssCascade(const fs::path& root) {
     auto base=preset(0);
     const auto sheet=R"CSS(
@@ -679,6 +719,14 @@ void testImages(const fs::path& root) {
     const auto reopened = Model(root).imageInfo(image.assetPath);
     require(reopened.displayName == image.displayName && reopened.sourceBytes == image.sourceBytes, "Image details must survive reopening");
     require(model.importImage(source).assetPath == image.assetPath, "Identical images should reuse one content-addressed asset");
+    const auto linked=importLinkedImage(root,L"images.example",original);
+    require(linked.assetPath==image.assetPath && Model(root).imageInfo(linked.assetPath).displayName==L"images.example",
+            "Linked background failed native normalization or offline reopen");
+    const auto goodBytes=read(image.file);
+    rejects([&]{importLinkedImage(root,L"images.example","<html>error</html>");},"Linked non-image");
+    rejects([&]{importLinkedImage(root,L"images.example",original.substr(0,10));},"Truncated linked image");
+    rejects([&]{importLinkedImage(root,L"images.example",std::string(maxLinkedImageBytes+1,'a'));},"Oversize linked image");
+    require(read(image.file)==goodBytes && model.imageInfo(image.assetPath).width==5,"Failed import damaged asset");
     const auto pasted = importPastedImage(root, std::vector<BYTE>(original.begin(), original.end()), false);
     require(pasted.assetPath == image.assetPath && pasted.displayName == L"Pasted image", "Pasted PNG should use the normal importer");
     BITMAPINFOHEADER dibHeader{};
@@ -744,7 +792,7 @@ int wmain(int argc, wchar_t** argv) {
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
         testContract(fs::path(argv[2]));
-        testThemeSource(testRoot); testLinkedCss(); testCssCascade(testRoot); testQuickCss(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
+        testThemeSource(testRoot); testLinkedCss(); testWallpaperCss(); testCssCascade(testRoot); testQuickCss(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
         std::cout << "PASS: Native desktop core: " << checks << " checks passed (shared theme contract, WIC images, persistence, receipts, portable export).\n";
         // This unique task-owned directory is the only recursive cleanup target.
         const auto physical = fs::canonical(testRoot);

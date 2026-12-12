@@ -4,6 +4,7 @@
 #include "css_media.hpp"
 #include "panel_css.hpp"
 #include "css_rules.hpp"
+#include "linked_css.hpp"
 #include "../../vendor/phoenix-themes/src/theme_css.hpp"
 #include <map>
 #include <optional>
@@ -19,6 +20,7 @@ struct Result {
     unsigned panelSelectors = 0;
     bool panelLimited = false;
     unsigned translucent = 0;
+    std::optional<linked_css::Link> wallpaper;
 };
 struct Declaration {
     std::string value;
@@ -74,7 +76,7 @@ inline std::string resolve(const std::string& value, const Variables& vars,const
 
 enum class Target { desktop, paletteOnly, linkedPreview };
 inline Result compile(const Theme& base, std::string source, Target target=Target::desktop) {
-    Result result{base, 0, 0, {}, {}, 0, false, 0};
+    Result result{base, 0, 0, {}, {}, 0, false, 0, {}};
     if (source.size() > 512 * 1024 || source.find('\0') != std::string::npos)
         throw std::runtime_error("Use a UTF-8 CSS file up to 512 KiB.");
     if (source.rfind("\xef\xbb\xbf", 0) == 0) source.erase(0, 3);
@@ -94,6 +96,8 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
     std::set<std::string> forwarded;
     unsigned roots=0;
     std::string rootCss;
+    bool separateWallpaperLayer=false;
+    const std::string imageKey="background-image";
     Variables bodyVars;
     // Resolve style queries after the full root cascade. A later :root rule
     // can enable an earlier @container. Keep body declarations in source order.
@@ -166,17 +170,26 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
                 if (key.empty() || value.empty()) fail("Missing property or value.");
                 if (!key.starts_with("--")) key=phoenix_theme::LowerAscii(key);
                 const bool custom=panel::variable(key);
-                const bool global=match.root && (custom || key=="container-name");
-                if (global) assign(vars,key,{value,start,important,false,match.root,!root});
-                if (match.body && custom) {
+                const bool image=target!=Target::paletteOnly && (key=="background-image" || key=="background");
+                // Some themes clear the page canvas and paint the wallpaper
+                // on a separate layer. Only inspect actual background declarations.
+                if (image && !match.root && !match.body && !group && value.starts_with("var(")) {
+                    const auto end=value.find_first_of(",)",4);
+                    if (end!=value.npos && syntax::strip(std::string_view(value).substr(4,end-4))=="--background-image")
+                        separateWallpaperLayer=true;
+                }
+                const auto& property=image ? imageKey : key;
+                const bool global=match.root && (custom || image || key=="container-name");
+                if (global) assign(vars,property,{value,start,important,false,match.root,!root});
+                if (match.body && (custom || image)) {
                     if (body.size()>=16384) fail("Too many body variables.");
-                    body.push_back({group,key,{value,start,important,false,match.body,true}});
+                    body.push_back({group,property,{value,start,important,false,match.body,true}});
                 }
                 const auto normalized=panelEligible ? panel::value(key,value) : std::string{};
                 if (!normalized.empty()) {
                     properties+=key+":"+normalized+(important ? "!important;" : ";");
                     if (root) forwarded.insert(key);
-                } else if (!global && !(match.body && custom)) gap(start,key);
+                } else if (!global && !(match.body && (custom || image))) gap(start,key);
             }
             if (item.end=='}') break;
         }
@@ -250,6 +263,24 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
     }
     for (auto& item:body)
         if (enabled[item.group]) assign(bodyVars,item.key,std::move(item.declaration));
+    // Prefer a direct image over a theme variable. A reset on the page does
+    // not reset a different layer. Compiling and saving never fetch images.
+    if (target!=Target::paletteOnly) {
+        for (const auto* key:{"background-image","--background-image"}) {
+            const bool child=bodyVars.contains(key);
+            const auto& scope=child ? bodyVars : vars;
+            const auto it=scope.find(key);
+            if (it==scope.end()) continue;
+            const auto& decl=it->second;
+            try {
+                const auto value=resolve(decl.value,scope,child ? &vars : nullptr);
+                result.wallpaper=linked_css::wallpaper(value);
+            } catch (const std::runtime_error&) { /* Unsupported CSS image expression. */ }
+            if (result.wallpaper) decl.consumed=true;
+            else if (child) gap(decl.line,key);
+            if (result.wallpaper || !separateWallpaperLayer) break;
+        }
+    }
     // The plugin document has no Discord html element or host containers.
     // Supply the computed custom properties on its root so original styles
     // can inherit them without knowing how the user selected this variant.
@@ -325,10 +356,10 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
     }
     for (const auto& [key, variable] : vars)
         if (!variable.consumed && !forwarded.contains(key)) gap(variable.line,key);
-    if (!result.mapped && result.panelCss.empty() && skippedImport && target==Target::linkedPreview) return result;
-    if (!result.mapped && result.panelCss.empty() && skippedImport)
+    if (!result.mapped && !result.wallpaper && result.panelCss.empty() && skippedImport && target==Target::linkedPreview) return result;
+    if (!result.mapped && !result.wallpaper && result.panelCss.empty() && skippedImport)
         throw std::runtime_error("No local styles found. Drop the main CSS file with its imports. Remote and conditional imports are skipped.");
-    if (!result.mapped && result.panelCss.empty() && (!vars.empty() || result.skipped))
+    if (!result.mapped && !result.wallpaper && result.panelCss.empty() && (!vars.empty() || result.skipped))
         throw std::runtime_error("No supported palette or plugin styles found. Use :root { --accent-color: #f4a77f; }");
     return result;
 }

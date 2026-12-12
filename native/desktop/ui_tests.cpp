@@ -698,13 +698,19 @@ int wmain(int argc, wchar_t** argv) {
         const auto themeFolder=workspace/L"Local theme";
         fs::create_directories(themeFolder/L"parts");
         std::ofstream(themeFolder/L"Sky.theme.css") << "/* @name Sky */\n@import 'https://example.invalid/remote.css';\n@import 'parts/colors.css';\n:root{--accent:rgb(var(--sky));}";
-        std::ofstream(themeFolder/L"parts/colors.css") << ":root{--sky:10 20 30;}";
+        std::ofstream(themeFolder/L"parts/colors.css") << ":root{--sky:10 20 30;--background-image:url(https://art.example/cloud.png);}";
         launch(app,executable,workspace,{},{},PluginWindows::Isolated,themeFolder);
         wait(app,[&]{return IsWindowVisible(control(app,820)) && text(control(app,820)).find(L"--sky:10 20 30")!=std::wstring::npos;},
             "Imported folder did not open in the editor");
         wait(app,[&]{return text(control(app,700)).find(L"1 of 8 palette colors found. Choose Load linked CSS to review sites.")!=std::wstring::npos;},
             "A partial theme import must explain how much of the palette it can change");
         const auto snapshot=text(control(app,820));
+        wait(app,[&]{return IsWindowVisible(control(app,834));},"No theme background action");
+        const auto beforeImage=model.load().wallpaperAsset;
+        answerPrompt(app,834,L"Use theme background",L"https://art.example/cloud.png",IDNO);
+        require(text(control(app,820))==snapshot && text(control(app,700)).find(L"No sites contacted")!=std::wstring::npos &&
+                model.load().wallpaperAsset==beforeImage,"Declined image changed the editor or wallpaper");
+        std::puts("PASS desktop theme background separate URL consent and decline");
         answerPrompt(app,823,L"Load linked CSS",L"https://example.invalid",IDNO);
         require(text(control(app,820))==snapshot && text(control(app,700)).find(L"No sites contacted")!=std::wstring::npos,
                 "Declining linked CSS changed the editor");

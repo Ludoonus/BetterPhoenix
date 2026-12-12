@@ -96,7 +96,7 @@ constexpr int kPluginLog = 828, kLogText = 829, kLogRefresh = 833;
 constexpr int kPluginFocus = 819, kMusicSource = 825;
 constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOptionsNext = 832;
 constexpr int kOptionAction = 840, kOptionText = 843, kOptionChoice = 846;
-constexpr int kCss = 820, kImportCss = 821, kClearCss = 822, kLinkedCss = 823, kCssMode = 824;
+constexpr int kCss = 820, kImportCss = 821, kClearCss = 822, kLinkedCss = 823, kCssMode = 824, kWallpaper = 834;
 constexpr std::array<const wchar_t*,4> kCssModes={L"dark",L"light",L"darker",L"midnight"};
 constexpr std::array<const wchar_t*, 8> kColorNames = {
     L"Server rail", L"Sidebar", L"Chat", L"Cards", L"Accent", L"Borders", L"Text", L"Muted text"
@@ -467,6 +467,8 @@ private:
     std::vector<std::wstring> musicChoices_;
     bool busy_ = false;
     bool loadingLinks_ = false;
+    bool loadingWallpaper_ = false;
+    bool hasWallpaper_ = false;
     std::atomic<bool> cancelLinks_{false};
     bool scanned_ = false;
     bool advancedClient_ = false;
@@ -606,6 +608,7 @@ private:
         button(L"Import CSS...", kImportCss);
         button(L"Load linked CSS...", kLinkedCss);
         button(L"Clear CSS", kClearCss);
+        button(L"Use background...", kWallpaper);
         add(L"COMBOBOX",L"",CBS_DROPDOWNLIST | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL,kCssMode);
         for (auto mode:kCssModes) {
             std::wstring name(mode);
@@ -647,6 +650,8 @@ private:
         move(kLinkedCss, left + 162, 120, 172, 36); show(kLinkedCss, page_ == 5);
         move(kClearCss, left + 346, 120, 120, 36); show(kClearCss, page_ == 5);
         move(kCssMode, left + content - 166, 121, 166, 210); show(kCssMode, page_ == 5);
+        move(kWallpaper, left + content - 174, height_ - 131, 174, 36);
+        show(kWallpaper, page_ == 5 && hasWallpaper_);
         move(kCss, left, 176, content, height_ - 364); show(kCss, page_ == 5);
         move(kThemeName, left, 128, 246, 34); show(kThemeName, page_ == 0);
         const int presetLeft = left + 274, presetWidth = std::max(90, (content - 274 - 16) / 3);
@@ -751,6 +756,10 @@ private:
             const int id = GetDlgCtrlID(child);
             const bool permanent = (id >= kNavFirst && id < kNavFirst + static_cast<int>(kPageNames.size())) || id == kOpenFiles || id == kMessage || id == kConnection;
             bool enabled = !busy_ || permanent;
+            if (id==kWallpaper) {
+                if (loadingWallpaper_) enabled=!cancelLinks_.load();
+                SetWindowTextW(child,loadingWallpaper_ ? L"Cancel download" : L"Use background...");
+            }
             if (id==kLinkedCss) {
                 if (loadingLinks_) enabled=!cancelLinks_.load();
                 SetWindowTextW(child,loadingLinks_ ? L"Cancel download" : L"Load linked CSS...");
@@ -929,6 +938,10 @@ private:
     void complete(std::unique_ptr<Result> result) {
         if (worker_.joinable()) worker_.join();
         busy_ = false;
+        if (loadingWallpaper_) {
+            loadingWallpaper_=false;
+            if (cancelLinks_.load()) result->error=L"Download cancelled. Your background is unchanged.";
+        }
         if (result->kind==ResultKind::Links) {
             loadingLinks_=false;
             if (cancelLinks_.load()) result->error=L"Download cancelled. Your CSS is unchanged.";
@@ -966,7 +979,8 @@ private:
                 }
                 syncFrame();
                 theme_.wallpaperAsset = image_.assetPath;
-                if (result->markChanged) { changed(); setMessage(L"Image ready: " + image_.displayName + L". Save to apply this background."); }
+                if (!result->message.empty()) { changed(); setMessage(result->message); }
+                else if (result->markChanged) { changed(); setMessage(L"Image ready: " + image_.displayName + L". Save to apply this background."); }
                 else setMessage(L"Saved background loaded.");
                 break;
             case ResultKind::Refresh:
@@ -1184,6 +1198,8 @@ private:
     }
     void showCssSummary() {
         cssPalette_.reset();
+        hasWallpaper_=false;
+        show(kWallpaper,false);
         try {
             const auto input=bp::linked_css::stylesheet(theme_.quickCss);
             if (input!=theme_.quickCss) {
@@ -1192,7 +1208,9 @@ private:
                 return;
             }
             const auto result = bp::quick_css::compile(theme_,input,bp::quick_css::Target::linkedPreview);
-            if (!result.mapped && !result.panelSelectors && result.skipped) {
+            hasWallpaper_=result.wallpaper.has_value();
+            show(kWallpaper,page_==5 && hasWallpaper_);
+            if (!result.mapped && !result.panelSelectors && result.skipped && !hasWallpaper_) {
                 cssSummary_=L"No local styles. Choose Load linked CSS for direct HTTPS imports.";
                 invalidate();
                 return;
@@ -1205,7 +1223,8 @@ private:
             else if (result.panelSelectors)
                 cssSummary_+=L"  Sent "+std::to_wstring(result.panelSelectors)+
                     (result.panelSelectors==1 ? L" selector to plugins." : L" selectors to plugins.");
-            if (result.skipped && !result.panelLimited && !result.translucent) cssSummary_ += L"  " + bp::wide(result.firstGap) + L".";
+            if (hasWallpaper_) cssSummary_=std::to_wstring(result.mapped)+L" of 8 colors. Background from "+bp::wide(result.wallpaper->host)+L".";
+            else if (result.skipped && !result.panelLimited && !result.translucent) cssSummary_ += L"  " + bp::wide(result.firstGap) + L".";
         } catch (const std::exception& error) {
             cssSummary_ = bp::wide(error.what());
         }
@@ -1234,6 +1253,40 @@ private:
         if (bp::utf8(editor).size()>bp::theme_source::maxBytes)
             throw std::runtime_error("The imported CSS is too large for the editor.");
         return editor;
+    }
+    void loadWallpaper() {
+        if (loadingWallpaper_) {
+            cancelLinks_.store(true);
+            refreshEnabled();
+            setMessage(L"Cancelling image download...");
+            return;
+        }
+        if (busy_ || !readCssEditor()) return;
+        try {
+            // Recompile the current editor contents, even during the preview debounce.
+            const auto target=bp::quick_css::compile(theme_,theme_.quickCss,bp::quick_css::Target::linkedPreview).wallpaper;
+            if (!target) {
+                showCssSummary();
+                setMessage(L"No supported HTTPS background found in this CSS.",true);
+                return;
+            }
+            const auto prompt=L"Download this image once?\n\n"+bp::wide(target->url())+
+                L"\n\nThe site will see the request. Preview the local copy under Background before saving.";
+            if (MessageBoxW(hwnd_,prompt.c_str(),L"Use theme background",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES) {
+                setMessage(L"No sites contacted. Your background is unchanged.");
+                return;
+            }
+            if (busy_ || closing_ || updateRestarting_) return;
+            loadingWallpaper_=true;
+            cancelLinks_.store(false);
+            startJob(ResultKind::Image,L"Preparing theme background...",[this,link=*target](Result& result) {
+                bp::linked_css::Download download(cancelLinks_);
+                const auto bytes=download(link,bp::maxLinkedImageBytes);
+                if (cancelLinks_.load()) return;
+                result.image=bp::importLinkedImage(model_.root(),bp::wide(link.host),bytes);
+                result.message=L"Image ready. Open Background to preview or undo. Save to apply.";
+            });
+        } catch (const std::exception& error) { setMessage(bp::wide(error.what()),true); }
     }
     void loadLinks() {
         if (loadingLinks_) {
@@ -1727,6 +1780,7 @@ private:
         case kRemoveImage: removeBackground(); break;
         case kSave: save(); break;
         case kImportCss: loadCss(); break;
+        case kWallpaper: loadWallpaper(); break;
         case kLinkedCss: loadLinks(); break;
         case kClearCss: SetWindowTextW(control(kCss), L""); readCssEditor(); break;
         case kExport: exportTheme(); break;
@@ -2015,7 +2069,7 @@ private:
                     text(dc,kColorNames[i],rect(x,height_-151,end-x,20),small_,kMuted);
                 }
             }
-            label(dc, cssSummary_, left, height_ - 127, content, 30, true, kText);
+            label(dc, cssSummary_, left, height_ - 127, content - (hasWallpaper_ ? 186 : 0), 30, true, kText);
         } else if (page_ == 4) {
             roundedRect(dc, rect(left, 118, content, 444), kCard, kBorder, scale(14));
             label(dc, L"BetterPhoenix " + bp::wide(BETTERPHOENIX_VERSION), left + 20, 139, content - 40, 28, true, kText);

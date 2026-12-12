@@ -22,12 +22,25 @@ The [pinned source check](../scripts/check-theme-sources.mjs) verifies SHA-256 b
 | Original entry | Palette colors mapped | Accent after restart | Unverified or missing |
 | --- | --- | --- | --- |
 | [ClearVision 7.0.1](https://github.com/ClearVision/ClearVision-v7/blob/81822515a91db4b821e2573f635e80fec3e763a0/ClearVision-v7-BetterDiscord.theme.css) | 3 of 8 | `#2780e6` from `--main-color` | Two remote stylesheets and layout |
-| [Frosted Glass 2.0.0](https://github.com/DiscordStyles/FrostedGlass/blob/c87ce3498268bdb3757f20858365c1f4f505cec3/dist/FrostedGlass.theme.css) | 0 of 8 | Existing accent retained | Three remote stylesheets, background and blur |
+| [Frosted Glass 2.0.0](https://github.com/DiscordStyles/FrostedGlass/blob/c87ce3498268bdb3757f20858365c1f4f505cec3/dist/FrostedGlass.theme.css) | 0 of 8 | Existing accent retained | Three remote stylesheets and blur |
 | [midnight 2.1.1](https://github.com/refact0r/midnight-discord/blob/fe87a21144207852cdfe382af32bdf05eda1cfb8/themes/midnight.theme.css) | 1 of 8 | `#58bed5` from `--accent-1` via `--blue-1` | Remote stylesheet and layout |
 
 These measurements cover the original files only. Adapted copies and visual comparisons against Discord remain open. Frosted Glass is an expected gap in the palette check. Its original file can still be edited and saved in the manager.
 
 After `npm run build:desktop`, run `node scripts/check-theme-sources.mjs --download` to fetch just the three pinned files. For an offline check, replace `--download` with a directory containing the three unchanged files under their original names.
+
+### Theme backgrounds
+
+In source builds after v0.1.6 the desktop app can [import a wallpaper](GETTING_STARTED.md#use-a-theme-background) from the original CSS. Both pinned entry files below were tested in fresh Windows profiles, first alone and then with their linked stylesheets. Each test declined the initial image request, approved the exact URL on a second attempt, verified the preview controls and saved and reopened the local PNG. The original files kept their SHA-256 hashes.
+
+| Theme | Image size | With linked stylesheets |
+| --- | --- | --- |
+| ClearVision | 1920 × 1080 | Same PNG, 3 of 8 palette colors |
+| Frosted Glass | 3840 × 2160 | Same PNG, 2 of 8 palette colors |
+
+On one Windows machine the native compiler processed the linked snapshots in 1.32 ms median for ClearVision and 1.95 ms for Frosted Glass. The 95th percentiles were 1.53 ms and 2.22 ms. Each run used 50 warmups and 2,000 measured compilations from memory. These timings exclude downloads, image decoding and rendering.
+
+Midnight's default configuration offers no wallpaper. These results cover native image import and persistence. CSS blur, positioning, multi-layer composition and a visual match inside Phoenix remain unverified.
 
 ### Linked stylesheet check
 

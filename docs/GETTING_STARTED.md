@@ -92,13 +92,23 @@ Try the [Dusk folder](../examples/Dusk/Dusk.theme.css) from the source download.
 
 Use relative paths such as `@import "colors/palette.css";` or `@import url("player.css");` before the first style rule. Imports resolve from the file containing them. Each imported section is marked in the editor. The loader accepts up to 64 file reads, 12 levels including the entry, and 512 KiB total including editor formatting. Repeated imports count each time. Missing files, circular imports, links and paths outside the entry folder stop the import before the editor changes.
 
-Opening a file skips network access. Use [Load linked CSS](#load-linked-css) for supported external stylesheets. Pasted CSS has no folder to resolve imports against. Drop the main file to load its local dependencies. Image URLs and arbitrary Discord layout rules remain unsupported.
+Opening a file skips network access. Use [Load linked CSS](#load-linked-css) for supported external stylesheets. Pasted CSS has no folder to resolve imports against. Drop the main file to load its local dependencies. For a theme with an HTTPS wallpaper, see [Use a theme background](#use-a-theme-background). Arbitrary Discord layout rules remain unsupported.
 
 You can also open a theme from PowerShell in the extracted app directory. Supply the absolute path to a file or folder.
 
 ```powershell
 .\betterphoenix.exe --import-css "D:\Themes\Dusk"
 ```
+
+### Use a theme background
+
+This feature is in source builds after v0.1.6.
+
+1. Drop the original theme into **Quick CSS**. If the background lives in a separate stylesheet, [load linked CSS](#load-linked-css) first.
+2. Choose **Use background…** below the editor and check the full image URL. **Yes** downloads that image once. The site will see your request. Approving a stylesheet never approves an image.
+3. Open **Background** to preview, crop or undo the change. **Save and apply** keeps a local PNG. Reopening the app uses that copy offline. Clearing CSS leaves the chosen image in place. Use **Background → Remove** to clear it.
+
+The button appears for one direct HTTPS JPEG, PNG or WebP URL in a global `background-image`, a URL-only `background` or the `--background-image` variable. The editor resolves supported variables and the selected theme mode. Changing modes never replaces the saved image automatically. Relative files, redirects, query strings, animated images, gradients, multiple layers and CSS filters are unsupported. Images are limited to 20 MiB and 32 megapixels.
 
 ### Load linked CSS
 
