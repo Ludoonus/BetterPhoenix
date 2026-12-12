@@ -14,6 +14,13 @@
 namespace bp {
 namespace fs = std::filesystem;
 
+struct MusicSources {
+    std::vector<std::wstring> available;
+    std::wstring selected;
+    bool connected = false;
+    bool operator==(const MusicSources&) const = default;
+};
+
 struct PluginInfo {
     std::wstring id;
     std::wstring name;
@@ -63,6 +70,8 @@ public:
     std::wstring stopTimedOut();
     std::wstring takeNotice();
     HWND keyboardPanel(const std::wstring& id);
+    MusicSources musicSources(const std::wstring& id);
+    bool selectMusicSource(const std::wstring& id, const std::wstring& source);
     bool hasSettings(const std::wstring& id);
     std::string editSettings(const std::wstring& id, const std::string& request);
     bool requestSettings(const std::wstring& id, const std::string& request);

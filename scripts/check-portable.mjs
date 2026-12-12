@@ -105,6 +105,31 @@ try {
       throw Error('Incomplete offline command checks.');
     console.log(result.stdout.trim());
   }
+  if (args.includes('--managed-media')) {
+    const testDir = path.resolve(project, option('--test-dir', 'build/desktop'));
+    const probe = path.join(testDir, 'music-tests.exe'), ui = path.join(testDir, 'desktop-ui-tests.exe');
+    for (const file of [probe, ui]) {
+      if (await realpath(file) !== file || !file.startsWith(path.join(project, 'build') + path.sep))
+        throw Error('Expected unlinked desktop test tools in the project build directory.');
+    }
+    const options = { cwd: temporary, env: environment, windowsHide: true, timeout: 60000, maxBuffer: 65536 };
+    const other = execute(probe, ['--other-player'], options);
+    const result = other.then(value => ({ value }), error => ({ error }));
+    try {
+      const managed = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--managed-media=' + other.child.pid], options);
+      if (!managed.stdout.includes('PASS managed music original plugin two players pause seek resume persisted source retirement explicit reconnect cleanup'))
+        throw Error('Missing manager playback or session lifetime verification.');
+      console.log(managed.stdout.trim());
+    } finally {
+      other.child.stdin?.end();
+      await result;
+    }
+    const { value, error } = await result;
+    if (error) throw error;
+    if (!value.stdout.includes('PASS second player kept playing')) throw Error('Unselected player stopped.');
+    console.log(value.stdout.trim());
+    if (await readFile(player, 'utf8') !== imported) throw Error('Player selection changed the plugin source.');
+  }
   if (args.includes('--live-media') || args.includes('--phoenix-panel')) {
     // The interactive Windows test uses only a muted player owned by this
     // process. The executable is a build artifact outside the release ZIP.

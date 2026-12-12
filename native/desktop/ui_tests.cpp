@@ -3,6 +3,7 @@
 #include "client_refresh.hpp"
 #include "plugin_client.hpp"
 #include "updates.hpp"
+#include "../probe/media_fixture.hpp"
 #include <commctrl.h>
 #include <psapi.h>
 #include <tlhelp32.h>
@@ -233,7 +234,7 @@ void makeBmp(const fs::path& path) {
 struct LayerProbe {
     DWORD worker;
     HWND client;
-    HWND sprite{};
+    HWND sprite{}, player{};
     unsigned count{};
 };
 BOOL CALLBACK findLayer(HWND window, LPARAM value) {
@@ -247,6 +248,8 @@ BOOL CALLBACK findLayer(HWND window, LPARAM value) {
     RECT bounds{},area{};
     POINT origin{};
     const auto flags=GetWindowLongPtrW(window,GWL_EXSTYLE);
+    if (client==probe.client && !(flags&WS_EX_TRANSPARENT) && GetWindowRect(window,&bounds) &&
+        bounds.right-bounds.left>=200 && bounds.bottom-bounds.top==155) probe.player=window;
     if (client==probe.client && (flags&WS_EX_TRANSPARENT) && (flags&WS_EX_NOACTIVATE) &&
         GetWindowRect(window,&bounds) && bounds.right-bounds.left==32 && bounds.bottom-bounds.top==32 &&
         GetClientRect(client,&area) && ClientToScreen(client,&origin) &&
@@ -254,6 +257,106 @@ BOOL CALLBACK findLayer(HWND window, LPARAM value) {
         bounds.right<=origin.x+area.right && bounds.bottom<=origin.y+area.bottom) probe.sprite=window;
     return TRUE;
 }
+// Uses only the disposable manager, its JS worker and two muted test players.
+// Nothing is sent to Discord or to a player outside this test.
+void verifyManagedMusic(const fs::path& exe, DWORD secondPid) {
+    using Playback = winrt::Windows::Media::Playback::MediaPlaybackState;
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    const auto folder = exe.parent_path(), data = folder / L"data";
+    require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder) == folder &&
+        fs::is_regular_file(folder / L"portable.flag") && fs::is_regular_file(data / L"plugins/vc-SpotifyControls.vencord.js"),
+        "Managed music checks require a disposable extracted app with the original source installed");
+    auto fixture = test::mutedPlayer();
+    const auto first = test::testPlayerId(GetCurrentProcessId()), second = test::testPlayerId(secondPid);
+    fixture.Play();
+    const auto actual = fixture.PlaybackSession();
+    OwnedApp app;
+    const auto open = [&] {
+        launch(app, exe, {}, {}, {}, PluginWindows::Automatic);
+        wait(app, [&]{ return text(control(app,701)) == L"Plugins ready"; }, "Open a supported Phoenix window");
+        send(control(app,813), WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"SpotifyControls"));
+        require(send(control(app,810), LB_GETCOUNT) == 1, "Missing original plugin");
+    };
+    open();
+    const auto target = plugin_client::choose(Model(data).inspectClients(), plugin_client::visible(), {}, {}).target;
+    const auto client = target.current();
+    require(client && workers(app,exe).empty() && text(control(app,811)) == L"Enable", "Expected disabled plugin");
+    click(app,811);
+    auto picker = [&]{ return control(app,825); };
+    auto find = [&](const std::wstring& name) {
+        const auto count = send(picker(), CB_GETCOUNT);
+        for (int i = 1; i < count; ++i) {
+            wchar_t label[321]{};
+            const auto n = send(picker(), CB_GETLBTEXTLEN, i);
+            if (n < 0 || n > 320) continue;
+            send(picker(), CB_GETLBTEXT, i, reinterpret_cast<LPARAM>(label));
+            if (name == label || std::wstring(label).starts_with(name + L"  ·  ")) return i;
+        }
+        return -1;
+    };
+    auto select = [&](int index) {
+        require(index >= 0 && send(picker(), CB_SETCURSEL, index) == index, "Select the requested source");
+        send(app.window, WM_COMMAND, MAKEWPARAM(825, CBN_SELENDOK), reinterpret_cast<LPARAM>(picker()));
+    };
+    auto worker = [&] {
+        const auto children = workers(app,exe);
+        require(children.size() == 1, "Missing or duplicate media workers");
+        return GetProcessId(children.front().get());
+    };
+    auto layer = [&](DWORD pid) {
+        LayerProbe result{pid,client};
+        require(target.current() == client && EnumWindows(findLayer, reinterpret_cast<LPARAM>(&result)),
+                "Cannot observe the owned panel");
+        return result.count == 1 ? result.player : nullptr;
+    };
+    auto connected = [&](const std::wstring& name) {
+        return text(picker()) == name + L"  ·  Connected";
+    };
+    wait(app, [&]{ return find(first) > 0 && find(second) > 0; }, "Both test sources must appear", 8000);
+    require(send(picker(), CB_GETCURSEL) == 0, "Automatic Spotify must be the initial choice");
+    const DWORD original = worker();
+    select(find(first));
+    wait(app, [&]{ return connected(first) && layer(original) && actual.PlaybackState() == Playback::Playing; },
+         "The original plugin did not connect to the selected test source", 8000);
+    auto press = [&](int y) {
+        const auto panel = layer(original);
+        RECT bounds{};
+        require(panel && connected(first) && GetClientRect(panel,&bounds), "Lost the owned session or layer");
+        POINT pos{bounds.right / 2, y};
+        const auto point = MAKELPARAM(pos.x,pos.y);
+        require(ClientToScreen(panel,&pos) && send(panel, WM_NCHITTEST, 0, MAKELPARAM(pos.x,pos.y)) == HTCLIENT,
+                "Original control was not interactive");
+        send(panel, WM_LBUTTONDOWN, MK_LBUTTON, point);
+        send(panel, WM_LBUTTONUP, 0, point);
+    };
+    press(127);
+    wait(app,[&]{ return actual.PlaybackState() == Playback::Paused; }, "Selected player did not pause");
+    Sleep(300);
+    press(80);
+    wait(app,[&]{ const auto ticks=actual.Position().count(); return ticks>580000000 && ticks<620000000; },
+         "Selected player did not seek");
+    Sleep(300);
+    press(127);
+    wait(app,[&]{ return actual.PlaybackState() == Playback::Playing; }, "Selected player did not resume");
+    require(worker() == original, "Changing source restarted the worker");
+    close(app);
+    open();
+    const DWORD resumed = worker();
+    wait(app,[&]{ return connected(first) && layer(resumed); }, "Restart lost the selected source", 8000);
+    fixture.Close();
+    wait(app,[&]{ return text(picker()) == first + L"  ·  Waiting for playback" && find(second)>0 && !layer(resumed); },
+         "A missing source must stay selected without controlling the other player", 8000);
+    select(find(second));
+    wait(app,[&]{ return connected(second) && layer(resumed); }, "Explicit source change did not reconnect", 8000);
+    select(0);
+    wait(app,[&]{ return send(picker(),CB_GETCURSEL) == 0 && text(picker()).starts_with(L"Spotify (automatic)"); },
+         "Automatic mode did not return");
+    click(app,811);
+    require(!IsWindowVisible(picker()) && workers(app,exe).empty(), "Disabled player retained its worker or picker");
+    close(app);
+    std::cout << "PASS managed music original plugin two players pause seek resume persisted source retirement explicit reconnect cleanup\n";
+}
+
 void verifyLivePlugins(const fs::path& exe) {
     const auto folder=exe.parent_path(), data=folder/L"data";
     require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
@@ -336,6 +439,10 @@ int wmain(int argc, wchar_t** argv) {
     try {
         const fs::path executable(argv[1]), inputWorkspace(argv[2]);
         require(executable.is_absolute() && fs::is_regular_file(executable), "Pass the absolute built desktop executable");
+        if (inputWorkspace.wstring().starts_with(L"--managed-media=")) {
+            verifyManagedMusic(executable, std::stoul(inputWorkspace.wstring().substr(16)));
+            return 0;
+        }
         if (inputWorkspace==L"--live-plugins") { verifyLivePlugins(executable); return 0; }
         require(inputWorkspace.is_absolute() && fs::is_directory(inputWorkspace), "Pass an existing absolute project-owned test workspace");
         const auto parent = fs::canonical(inputWorkspace);
@@ -629,9 +736,12 @@ int wmain(int argc, wchar_t** argv) {
                 "The portable app did not install the original TSX entry");
         require(workers(app,portableExecutable).empty() && text(control(app,811)) == L"Enable",
                 "Imported source ran before Enable");
+        require(!IsWindowVisible(control(app,825)), "Disabled plugin exposed the music picker");
         click(app,811);
         require(text(control(app,811)) == L"Disable" && workers(app,portableExecutable).size() == 1,
                 "Imported source did not start in a worker");
+        require(IsWindowVisible(control(app,825)) && send(control(app,825), CB_GETCURSEL) == 0 &&
+                text(control(app,825)).starts_with(L"Spotify (automatic)"), "Default music source is missing");
         const auto openSettings = [&] {
             require(IsWindowEnabled(control(app,818)), "No settings for an enabled plugin with declarations");
             click(app,818);
@@ -645,6 +755,7 @@ int wmain(int argc, wchar_t** argv) {
                 "The worker did not acknowledge the change");
         };
         openSettings();
+        require(!IsWindowVisible(control(app,825)), "App source selection overlapped the plugin settings");
         require(text(control(app,840)) == L"Off" && text(control(app,841)) == L"Off" && text(control(app,842)) == L"On",
                 "The plugin's three original defaults were lost");
         changeOption(842);

@@ -61,6 +61,7 @@ public:
     // Drives one tick: refreshes the viewport, dispatches mousemove and
     // requestAnimationFrame, then renders the styled element.
     void tick();
+    music::Player* mediaPlayer() const;
     void connectMedia(std::shared_ptr<music::Player> player, bool control);
     // True when module.exports exposed function-typed start/stop (the
     // classic BetterDiscord plugin contract). The host invokes them.

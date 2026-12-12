@@ -19,6 +19,30 @@ struct Channel {
     // State 0 is idle, 1 gives the worker ownership, 2 returns it to the manager.
     volatile LONG settingsState;
     char settings[65536];
+    // Only the selected media plugin is queried, on the existing manager
+    // status timer. The worker sends app identities, never track contents.
+    volatile LONG sourceQuery, sourceChange;
+    wchar_t requested[256], selected[256], sources[32][256];
+    DWORD sourceCount, connected;
+    void updateSources(PluginHost& host, const std::wstring& plugin) {
+        if (InterlockedCompareExchange(&sourceChange, 0, 0)) {
+            const std::wstring source(requested, wcsnlen_s(requested, std::size(requested)));
+            if (!host.selectMusicSource(plugin, source))
+                publish(L"Could not switch players. Start playback and select the app again.");
+            InterlockedExchange(&sourceChange, 0);
+        }
+        if (InterlockedCompareExchange(&sourceQuery, 0, 0) != 1) return;
+        const auto list = host.musicSources(plugin);
+        sourceCount = 0;
+        for (const auto& name : list.available) {
+            if (sourceCount == std::size(sources)) break;
+            if (name.empty() || name.size() >= std::size(sources[0]) || name.find(L'\0') != std::wstring::npos) continue;
+            wcscpy_s(sources[sourceCount++], name.c_str());
+        }
+        wcsncpy_s(selected, list.selected.c_str(), _TRUNCATE);
+        connected = list.connected;
+        InterlockedExchange(&sourceQuery, 2);
+    }
     // A single writer and a single reader. A newer preview may replace an
     // unread one. Neither process waits on a suspended or exiting peer.
     enum : LONG { idle, writing, readyCss, reading };
@@ -99,6 +123,7 @@ struct Mapping {
 
 class Worker {
     Mapping mapping_;
+    MusicSources lastSources_;
     std::optional<std::string> pendingCss_, pendingRegistry_;
     HANDLE job_ = nullptr, process_ = nullptr;
 public:
@@ -125,7 +150,7 @@ public:
         if (!mapping_.attach(CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE,
                 0, sizeof(Channel), nullptr))) return false;
         auto& channel = *mapping_.data;
-        channel.protocol = 5;
+        channel.protocol = 6;
         if (!channel.publishRegistry(registry)) {
             p.status = L"Enabled plugin names exceed the 64 KiB worker limit.";
             return false;
@@ -194,6 +219,27 @@ public:
         return panel;
     }
 
+    MusicSources musicSources() {
+        auto& c = *mapping_.data;
+        if (InterlockedCompareExchange(&c.sourceQuery, 0, 0) == 2) {
+            lastSources_.available.clear();
+            const size_t count = (std::min)(std::size(c.sources), static_cast<size_t>(c.sourceCount));
+            for (size_t i = 0; i < count; ++i)
+                lastSources_.available.emplace_back(c.sources[i], wcsnlen_s(c.sources[i], std::size(c.sources[i])));
+            lastSources_.selected.assign(c.selected, wcsnlen_s(c.selected, std::size(c.selected)));
+            lastSources_.connected = c.connected != 0;
+        }
+        InterlockedExchange(&c.sourceQuery, 1);
+        return lastSources_;
+    }
+    bool selectMusicSource(const std::wstring& source) {
+        auto& c = *mapping_.data;
+        if (source.size() >= std::size(c.requested) || InterlockedCompareExchange(&c.sourceChange,0,0)) return false;
+        wcscpy_s(c.requested, source.c_str());
+        InterlockedExchange(&c.sourceChange, 1);
+        InterlockedExchange(&c.sourceQuery, 1);
+        return true;
+    }
     bool hasSettings() const { return mapping_.data->hasSettings != 0; }
 
     bool requestSettings(const std::string& request) {
@@ -245,7 +291,7 @@ inline int runWorker(HANDLE handle) {
     Mapping mapping;
     if (!mapping.attach(handle)) return 2;
     auto& c = *mapping.data;
-    if (c.protocol != 5 || c.id[std::size(c.id) - 1] || c.entry[std::size(c.entry) - 1]) return 2;
+    if (c.protocol != 6 || c.id[std::size(c.id) - 1] || c.entry[std::size(c.entry) - 1]) return 2;
     const auto fail = [&](const std::wstring& message) {
         wcsncpy_s(c.error, message.c_str(), _TRUNCATE);
         InterlockedExchange(&c.ready, -1);
@@ -266,6 +312,7 @@ inline int runWorker(HANDLE handle) {
         c.receiveCss(host);
         if (!host.start(id)) return fail(host.status(id));
         c.hasSettings = host.hasSettings(id);
+        if (c.capabilities & BPH_CAP_MEDIA_READ) { c.sourceQuery = 1; c.updateSources(host,id); }
         c.publish(host.takeNotice());
         InterlockedExchange64(&c.lastTick, GetTickCount64());
         InterlockedExchange(&c.ready, 1);
@@ -278,6 +325,7 @@ inline int runWorker(HANDLE handle) {
             InterlockedExchange64(&c.lastTick, GetTickCount64());
             if (!host.stopTimedOut().empty()) return 3;
             c.receiveCss(host);
+            if (c.capabilities & BPH_CAP_MEDIA_READ) c.updateSources(host,id);
             InterlockedExchange(&c.panel,HandleToLong(host.keyboardPanel(id)));
             if (InterlockedCompareExchange(&c.settingsState, 0, 0) == 1) {
                 const std::string request(c.settings, strnlen_s(c.settings, sizeof(c.settings)));

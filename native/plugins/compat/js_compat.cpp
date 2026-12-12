@@ -1272,6 +1272,10 @@ static JSValue mediaRequest(JSContext* ctx, JSValueConst, int argc, JSValueConst
     return JS_TRUE;
 }
 
+music::Player* JsCompatRuntime::mediaPlayer() const {
+    return impl_ ? impl_->media.get() : nullptr;
+}
+
 void JsCompatRuntime::connectMedia(std::shared_ptr<music::Player> player, bool control) {
     auto* i = impl_;
     JS_FreeValue(i->context, i->mediaReply);

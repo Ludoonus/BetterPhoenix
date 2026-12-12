@@ -62,7 +62,7 @@ std::wstring clockText(int64_t milliseconds);
 // The manager gets a wakeup and reads a snapshot, never a player pointer.
 class Player {
 public:
-    explicit Player(HWND notify);
+    explicit Player(HWND notify, std::wstring selected = {});
     ~Player();
     Player(const Player&) = delete;
     Player& operator=(const Player&) = delete;

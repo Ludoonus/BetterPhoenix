@@ -17,6 +17,16 @@ For a first test, use [Oneko's original wrapper](../tests/fixtures/bd-package/ts
 
 The importer compiles local static imports once and stores a compiled `vc-<name>.vencord.js` copy under **Open folder**. The source remains untouched. Changes to the source folder require a new import. A missing module, unsupported alias or import outside the chosen folder stops installation. A plugin can also fail when enabled if it needs unsupported runtime APIs. Only a small part of the Vencord API is implemented.
 
+### Choose a music source
+
+1. Start playback in the app you want to use. Keep the Phoenix account row visible.
+2. Open **Plugins**, enable the media plugin, and select it in the list.
+3. Under **Music source**, leave **Spotify (automatic)** selected for Spotify desktop, or choose the Windows media app you want. Look for **Connected**. The list updates while this page is open.
+
+**Waiting for playback** means the chosen source has no unique Windows session. Start playback or close duplicate sessions for that app. Some players, including some Spotify installations, never publish a Windows media session. BetterPhoenix cannot control those installations through this provider. You can explicitly select a supported browser session for web playback. A browser can change its active tab, so check the track before using the controls.
+
+BetterPhoenix remembers your choice separately for each installed plugin. If playback disappears, it waits for the same app. Select **Spotify (automatic)** to reset. Read-only plugins still cannot control playback. Windows supplies local metadata and supported transport controls. Volume currently needs the automatic Spotify mixer, and sharing needs Spotify identifiers that Windows does not provide.
+
 ### Change plugin settings
 
 Go to **Plugins**, select an enabled plugin and choose **Settings**. The button becomes available when a running plugin exposes settings through Vencord’s `definePluginSettings` API. Click **On** or **Off** to change a switch. For text, numbers and menus, change one field and choose **Apply**. If the plugin requests a restart, choose **Back to plugins → Reload**.

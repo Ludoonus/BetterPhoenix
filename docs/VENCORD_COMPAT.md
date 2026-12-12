@@ -203,6 +203,18 @@ npm run package:check -- --live-media
 
 The ordinary package check imports the original player and both observer fixtures with the extracted manager. It checks the media access headers and the BetterDiscord file contents. The optional live step runs those installed files in separate QuickJS contexts in the native test executable. The original player controls a muted Windows test session. Both observers receive playback and retirement events, and their pause requests must fail. The test uses no Discord account or real Spotify device.
 
+### Verify the managed music source
+
+Leave one supported native Phoenix window open with its account row visible. From a packaged Windows test build, run the following.
+
+~~~powershell
+node scripts/check-portable.mjs --managed-media
+~~~
+
+The extracted manager imports the original SpotifyControls folder and starts a normal isolated plugin worker. The check creates two muted Windows players in separate test processes. It selects one through [Music source](LOCAL_PLUGINS.md#choose-a-music-source), sends mouse input only to the worker's panel, and reads back pause, seek and resume from the selected player. It restarts the manager, closes the selected session, checks that the panel disappears while the other player remains available, then explicitly selects the second source. The test also compares the installed plugin bytes before and after. It cannot verify an actual Spotify account or exact visual parity with Vencord.
+
+Source selection belongs to the host. Only an enabled media plugin can use the picker. The manager requests app identities on its existing status tick while that plugin is selected. The worker returns up to 32 source identifiers of at most 255 UTF-16 code units. It stores the selection with the installation's enable switch. Plugin settings and the plugin's UI stay independent of this choice.
+
 ### Placement in Phoenix
 
 With exactly one supported native Phoenix client open and the English account row visible, run this after building and packaging the desktop app.

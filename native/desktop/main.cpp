@@ -90,7 +90,7 @@ constexpr int kPluginList = 810;
 constexpr int kPluginToggle = 811;
 constexpr int kPluginAdd = 812, kPluginSearch = 813, kPluginReload = 814, kPluginFolder = 815;
 constexpr int kPluginRemove = 816, kPluginUndo = 817;
-constexpr int kPluginFocus = 819;
+constexpr int kPluginFocus = 819, kMusicSource = 825;
 constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOptionsNext = 832;
 constexpr int kOptionAction = 840, kOptionText = 843, kOptionChoice = 846;
 constexpr int kCss = 820, kImportCss = 821, kClearCss = 822, kLinkedCss = 823, kCssMode = 824;
@@ -457,6 +457,10 @@ private:
     bool messageError_ = false;
     bool dirty_ = false;
     bool updating_ = false;
+    std::wstring musicOwner_;
+    bool musicDirty_ = false;
+    bp::MusicSources musicSources_;
+    std::vector<std::wstring> musicChoices_;
     bool busy_ = false;
     bool loadingLinks_ = false;
     std::atomic<bool> cancelLinks_{false};
@@ -511,6 +515,8 @@ private:
         deleteFonts(); body_ = font(14, FW_NORMAL); small_ = font(12, FW_NORMAL);
         strong_ = font(14, FW_SEMIBOLD); heading_ = font(27, FW_SEMIBOLD);
         for (HWND child : controls_) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(body_), TRUE);
+        SendMessageW(control(kMusicSource),CB_SETITEMHEIGHT,0,scale(28));
+        SendMessageW(control(kMusicSource),CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),scale(29));
         SendMessageW(control(kCssMode),CB_SETITEMHEIGHT,0,scale(28));
         SendMessageW(control(kCssMode),CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),scale(29));
         SendMessageW(control(kMessage), WM_SETFONT, reinterpret_cast<WPARAM>(small_), TRUE);
@@ -568,6 +574,7 @@ private:
         add(L"LISTBOX", L"Installed plugins", LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL, kPluginList, WS_EX_CLIENTEDGE);
         button(L"Enable / Disable", kPluginToggle);
         button(L"Settings", kPluginSettings);
+        add(L"COMBOBOX", L"Music source", CBS_DROPDOWNLIST | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL, kMusicSource);
         button(L"Focus controls", kPluginFocus);
         button(L"Back to plugins", kOptionsBack);
         button(L"Previous", kOptionsPrev);
@@ -670,12 +677,52 @@ private:
         move(kPluginReload, left + 236, 490, 96, 38); show(kPluginReload, listing);
         move(kPluginRemove, left + 344, 490, 100, 38); show(kPluginRemove, listing);
         move(kPluginUndo, left + 456, 490, 144, 38); show(kPluginUndo, listing);
+        move(kMusicSource, left + 106, 536, content - 274, 222);
         move(kPluginFocus, left + content - 154, 536, 154, 34);
         layoutOptions(left, content);
         refreshEnabled(); invalidate();
     }
+    void refreshMusic(const bp::PluginInfo* plugin) {
+        const auto picker = control(kMusicSource);
+        if (!plugin || !plugin->running || plugin->runtime != L"js" || !(plugin->capabilities & BPH_CAP_MEDIA_READ)) {
+            if (!musicOwner_.empty()) {
+                musicOwner_.clear();
+                musicChoices_.clear();
+                SendMessageW(picker, CB_RESETCONTENT, 0, 0);
+                show(kMusicSource, false);
+                invalidate();
+            }
+            return;
+        }
+        if (musicOwner_ == plugin->id && SendMessageW(picker, CB_GETDROPPEDSTATE, 0, 0)) return;
+        auto state = plugins_.musicSources(plugin->id);
+        if (!musicDirty_ && musicOwner_ == plugin->id && state == musicSources_) return;
+        musicDirty_ = false;
+        musicOwner_ = plugin->id;
+        musicSources_ = std::move(state);
+        musicChoices_ = {L""};
+        musicChoices_.insert(musicChoices_.end(), musicSources_.available.begin(), musicSources_.available.end());
+        const auto& selected = musicSources_.selected;
+        if (std::find(musicChoices_.begin(), musicChoices_.end(), selected) == musicChoices_.end())
+            musicChoices_.push_back(selected);
+        SendMessageW(picker, CB_RESETCONTENT, 0, 0);
+        size_t active = 0;
+        for (size_t i = 0; i < musicChoices_.size(); ++i) {
+            const auto& source = musicChoices_[i];
+            std::wstring label = source.empty() ? L"Spotify (automatic)" : source;
+            if (source == selected) {
+                active = i;
+                label += musicSources_.connected ? L"  ·  Connected" : L"  ·  Waiting for playback";
+            }
+            SendMessageW(picker, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+        }
+        SendMessageW(picker, CB_SETCURSEL, active, 0);
+        show(kMusicSource, true);
+        invalidate();
+    }
     void refreshPanelAction() {
         const auto* plugin = page_==2 && optionsId_.empty() ? selectedPlugin() : nullptr;
+        refreshMusic(plugin);
         const bool available = plugin && plugin->running && plugins_.keyboardPanel(plugin->id);
         const HWND buttonWindow=control(kPluginFocus);
         if (available != ((GetWindowLongPtrW(buttonWindow,GWL_STYLE)&WS_VISIBLE)!=0)) {
@@ -1514,6 +1561,20 @@ private:
         if (updateRestarting_ && id != kOpenFiles) return;
         if (id == kPluginSearch && notification == EN_CHANGE && !updating_) { refreshPlugins({}, false); return; }
         if (id == kPluginList && notification == LBN_SELCHANGE) { refreshEnabled(); return; }
+        if (id == kMusicSource && notification == CBN_SELENDOK && !busy_) {
+            const auto index = static_cast<size_t>(SendMessageW(control(kMusicSource), CB_GETCURSEL, 0, 0));
+            const auto* plugin = selectedPlugin();
+            if (!plugin || plugin->id != musicOwner_ || index >= musicChoices_.size()) return;
+            const auto& source = musicChoices_[index];
+            if (source == musicSources_.selected) return;
+            if (plugins_.selectMusicSource(plugin->id, source)) {
+                musicSources_.selected = source;
+                musicSources_.connected = false;
+                setMessage(L"");
+            } else setMessage(L"Could not switch players. Try again.", true);
+            musicDirty_ = true;
+            return;
+        }
         if (id==kCssMode && notification==CBN_SELCHANGE && !updating_ && !busy_) {
             const auto selection=static_cast<size_t>(SendMessageW(control(kCssMode),CB_GETCURSEL,0,0));
             if (selection<kCssModes.size() && theme_.cssMode!=kCssModes[selection]) {
@@ -1631,12 +1692,14 @@ private:
         const bool disabled = (item.itemState & ODS_DISABLED) != 0;
         const bool pressed = (item.itemState & ODS_SELECTED) != 0;
         const bool focused = (item.itemState & ODS_FOCUS) != 0;
-        if (id==kCssMode) {
+        if (id==kCssMode || id==kMusicSource) {
             const bool highlight=pressed && !(item.itemState & ODS_COMBOBOXEDIT);
             auto bounds=item.rcItem;
             fillRect(item.hDC,bounds,highlight ? kAccent : kControl);
-            if (item.itemID<kCssModes.size()) {
-                wchar_t value[48]{};
+            if (item.itemID != static_cast<UINT>(-1)) {
+                const auto size = SendMessageW(item.hwndItem,CB_GETLBTEXTLEN,item.itemID,0);
+                if (size<0 || size>320) return;
+                wchar_t value[321]{};
                 SendMessageW(item.hwndItem,CB_GETLBTEXT,item.itemID,reinterpret_cast<LPARAM>(value));
                 bounds.left+=scale(8);
                 text(item.hDC,value,bounds,body_,disabled ? kMuted : highlight ? kBackground : kText);
@@ -1769,7 +1832,8 @@ private:
             paintOptions(dc, left, content);
         } else if (page_ == 2) {
             const bool empty = SendMessageW(control(kPluginList), LB_GETCOUNT, 0, 0) == 0;
-            label(dc, empty ? L"No matches. Clear the search or add a plugin."
+            if (!musicOwner_.empty()) label(dc, L"Music source", left, 542, 102, 24, true, kText);
+            else label(dc, empty ? L"No matches. Clear the search or add a plugin."
                             : L"Drop a plugin folder or .plugin.js file here.", left, 542, content - 164, 24);
             label(dc, L"Keep BetterPhoenix open while using plugins. Native DLLs have full app access.", left, 570, content, 24);
         } else if (page_ == 3) {

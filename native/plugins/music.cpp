@@ -56,6 +56,7 @@ std::shared_ptr<const Cover> artwork(const winrt::Windows::Storage::Streams::IRa
 
 struct Command { Action action; int64_t value; uint64_t revision; };
 struct Queue {
+    explicit Queue(std::wstring source) : selected(std::move(source)) { shown.selected = selected; }
     std::mutex lock;
     std::condition_variable wake;
     bool closing{}, list = true, update = true, metadata = true;
@@ -172,10 +173,10 @@ std::wstring clockText(int64_t milliseconds) {
 
 struct Player::Impl {
     HWND notify;
-    std::shared_ptr<Queue> queue = std::make_shared<Queue>();
+    std::shared_ptr<Queue> queue;
     std::thread worker;
 
-    explicit Impl(HWND window) : notify(window), worker([this] {
+    Impl(HWND window, std::wstring selected) : notify(window), queue(std::make_shared<Queue>(std::move(selected))), worker([this] {
         try {
             winrt::init_apartment(winrt::apartment_type::multi_threaded);
             try { monitor(); } catch (...) { unavailable(); }
@@ -334,15 +335,20 @@ struct Player::Impl {
     }
 };
 
-Player::Player(HWND notify) : impl_(std::make_unique<Impl>(notify)) {}
+Player::Player(HWND notify, std::wstring selected) : impl_(std::make_unique<Impl>(notify, std::move(selected))) {}
 Player::~Player() = default;
 
 void Player::select(std::wstring source) {
     auto& q = *impl_->queue;
     std::lock_guard guard(q.lock);
     q.selected = std::move(source);
-    // A selected source must publish a fresh snapshot before accepting actions.
-    q.shown.pending = true;
+    // Retire the old source immediately, even if the next player takes
+    // several seconds to deliver metadata. Reject old command receipts.
+    State cleared;
+    cleared.revision = q.shown.revision + 1;
+    cleared.selected = q.selected;
+    cleared.sources = std::move(q.shown.sources);
+    q.shown = std::move(cleared);
     q.command.reset();
     q.list = q.update = q.metadata = true;
     q.wake.notify_one();

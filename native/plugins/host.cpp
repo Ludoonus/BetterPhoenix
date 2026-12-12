@@ -332,6 +332,44 @@ HWND PluginHost::keyboardPanel(const std::wstring& id) {
     return p && p->jsRuntime ? static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->keyboardPanel() : nullptr;
 }
 
+MusicSources PluginHost::musicSources(const std::wstring& id) {
+    const auto* p = impl_->byId(id);
+    if (!p || !p->running || !(p->capabilities & BPH_CAP_MEDIA_READ)) return {};
+    if (auto it = impl_->workers.find(id); it != impl_->workers.end()) return it->second->musicSources();
+    if (!p->jsRuntime) return {};
+    auto* player = static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->mediaPlayer();
+    if (!player) return {};
+    const auto state = player->state();
+    return {state.sources, state.selected, !state.source.empty()};
+}
+
+bool PluginHost::selectMusicSource(const std::wstring& id, const std::wstring& source) {
+    const auto* p = impl_->byId(id);
+    if (!p || !p->running || !(p->capabilities & BPH_CAP_MEDIA_READ) ||
+        source.size() > 255 || source.find(L'\0') != std::wstring::npos) return false;
+    if (auto it = impl_->workers.find(id); it != impl_->workers.end()) return it->second->selectMusicSource(source);
+    if (!p->jsRuntime) return false;
+    auto* player = static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->mediaPlayer();
+    if (!player) return false;
+    const auto state = player->state();
+    if (state.selected == source) return true;
+    if (!source.empty() && std::find(state.sources.begin(), state.sources.end(), source) == state.sources.end())
+        return false;
+    try {
+        // Keep the user's choice separate from plugin-writable settings.
+        // The same installation and capability set own the enable switch.
+        addon::Store store(impl_->workspace);
+        const auto owner = switchOwner(*p, impl_->workspace);
+        const auto before = store.load(owner);
+        auto next = before;
+        if (source.empty()) next.erase("player");
+        else next["player"] = wideToNarrow(source);
+        if (!store.save(owner, before, next)) return false;
+        player->select(source);
+        return true;
+    } catch (...) { return false; }
+}
+
 bool PluginHost::hasSettings(const std::wstring& id) {
     const auto it = impl_->workers.find(id);
     if (it != impl_->workers.end()) return it->second->hasSettings();
@@ -388,7 +426,10 @@ bool PluginHost::start(const std::wstring& id) {
         }
         if (p->capabilities & BPH_CAP_MEDIA_READ) {
             try {
-                runtime->connectMedia(std::make_shared<music::Player>(nullptr), (p->capabilities & BPH_CAP_MEDIA_CONTROL) != 0);
+                const auto saved = addon::Store(impl_->workspace).load(switchOwner(*p, impl_->workspace));
+                const auto source = saved.contains("player") ? narrowToWide(saved.at("player")) : std::wstring{};
+                auto media = std::make_shared<music::Player>(nullptr, source);
+                runtime->connectMedia(std::move(media), (p->capabilities & BPH_CAP_MEDIA_CONTROL) != 0);
             } catch (...) {
                 delete runtime;
                 p->status = L"Could not start the Windows media service";
