@@ -23,10 +23,18 @@ struct MusicSources {
     bool operator==(const MusicSources&) const = default;
 };
 
+// Only enabled keys cross the worker channel. A changed catalog revision
+// tells an existing worker when its locally scanned metadata needs refreshing.
+struct PluginRegistrySnapshot {
+    std::string keys;
+    uint32_t revision = 0;
+    bool operator==(const PluginRegistrySnapshot&) const = default;
+};
+
 struct PluginInfo {
     std::wstring id;
     std::wstring name;
-    std::wstring version, author;
+    std::wstring version, author, description;
     std::vector<std::wstring> dependencies;
     bool singleFile = false;
     bool folderPackage = false;
@@ -81,7 +89,7 @@ public:
     bool requestSettings(const std::wstring& id, const std::string& request);
     bool pollView(const std::wstring& id, std::string& response);
     void setPanelCss(const std::string& css);
-    void adoptWorkerRegistry(const std::string& keys);
+    void adoptWorkerRegistry(const PluginRegistrySnapshot& snapshot);
     void isolateScripts(const fs::path& executable);
     std::wstring status(const std::wstring& id) const;
     std::wstring installScript(const fs::path& source, bool undoRemoval = false);

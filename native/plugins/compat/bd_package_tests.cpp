@@ -906,7 +906,12 @@ int main(int argc, char** argv) {
     // transitions from a second process using only public plugin APIs.
     if (argc >= 3) {
         const auto watcher = workspace / L"Observe.plugin.js";
-        std::ofstream(watcher) << R"JS(/** @name Observer */
+        std::ofstream(watcher) << R"JS(/**
+             * @name Observer
+             * @author Worker test
+             * @version 2.3
+             * @description Local metadata
+             */
             const { Plugins: plugins, Webpack } = new BdApi("Observer");
             const [owner, key] = Webpack.getWithKey(m => m === BdApi.React.createElement, {searchExports:true});
             if (owner !== BdApi.React || key !== "createElement") throw Error("Wrong React owner");
@@ -915,8 +920,28 @@ int main(int argc, char** argv) {
                 plugins.isEnabled("Observer\0suffix") || plugins.isEnabled("../Observe.plugin.js") ||
                 plugins.isEnabled("missing") || plugins.isEnabled(null))
                 throw Error("Bad registry during module initialization");
+            const self = plugins.get("Observer");
+            const records = BdApi.Plugins.getAll();
+            if (!self || self !== BdApi.Plugins.get("Observe.plugin.js") ||
+                self.id !== "Observer" || self.name !== "Observer" || self.filename !== "Observe.plugin.js" ||
+                self.author !== "Worker test" || self.version !== "2.3" || self.description !== "Local metadata" ||
+                !Object.isFrozen(self) || "instance" in self || "path" in self ||
+                records.filter(row => row === self).length !== 1 || !records.includes(plugins.get("IndependentPeer")) ||
+                plugins.get("../Observe.plugin.js") || plugins.get(null) || plugins.get("Observer\0suffix"))
+                throw Error("Bad installed plugin metadata");
+            records.length = 0;
+            if (!plugins.getAll().includes(self)) throw Error("Mutable plugin list");
+            let extra = false;
             let previous;
             const check = () => {
+                const discovered = plugins.get("Extra.plugin.js");
+                if (!!discovered !== extra) {
+                    extra = !!discovered;
+                    if (discovered !== plugins.get("DisabledPeer") || plugins.isEnabled("DisabledPeer") ||
+                        plugins.getAll().some(row => row.id === "DisabledPeer") !== extra)
+                        throw Error("Inconsistent disabled plugin lookup");
+                    BdApi.UI.showToast(extra ? "extra-added" : "extra-removed");
+                }
                 const enabled = plugins.isEnabled("IndependentPeer");
                 if (enabled !== previous) BdApi.UI.showToast(enabled ? "peer-on" : "peer-off");
                 previous = enabled;
@@ -969,6 +994,15 @@ int main(int argc, char** argv) {
             std::printf("FAIL plugin registry %ls / %ls\n", registry.status(observer).c_str(), registry.status(peer).c_str());
             return 1;
         }
+        const auto extra = workspace / L"Extra.plugin.js";
+        std::ofstream(extra) << "/** @name DisabledPeer */\nthrow Error('Discovery must never run this file');";
+        const auto extraId = registry.installScript(extra);
+        registry.scan();
+        if (!notice(L"extra-added")) { std::puts("FAIL disabled registry addition"); return 1; }
+        registry.archiveScript(extraId);
+        registry.scan();
+        if (!notice(L"extra-removed")) { std::puts("FAIL disabled registry removal"); return 1; }
+        std::puts("PASS installed plugin metadata aliases immutable list disabled discovery and removal");
         registry.stopAll();
         registry.scan();
         // Start the Vencord worker first. The observer is enabled but has

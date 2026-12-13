@@ -166,6 +166,7 @@ A `plugin.json` package declares its own relative JavaScript entry. A `manifest.
 | `indexedDB` (v0.1.7 and later) | Per-plugin version 1 databases with explicit keys, single-store transactions and up to 64 KiB per serialized database. See [supported operations](VENCORD_COMPAT.md#plugin-databases). |
 | [`BdApi.Utils`](#betterdiscord-utilities) | Search component trees, merge settings and debounce callbacks in v0.1.8 and later. |
 | `BdApi.DataStore` | Legacy string access using `get`, `set` and `delete`. |
+| `BdApi.Plugins.get(idOrFile)` and `getAll()` | Read metadata for installed plugins, including disabled ones. Available on main after v0.1.11. |
 | `BdApi.Plugins.isEnabled(idOrFile)` | Check an enabled plugin by ID or an installed script by filename. Also available on `new BdApi(name).Plugins`. |
 | [`BdApi.UI.showToast(message, options)`](VENCORD_COMPAT.md#toast-messages) | The manager shows a short message. Versions 0.1.8 and later also show a temporary, click-through message over Phoenix with plugin windows enabled. |
 | `BdApi.UI.showNotice(content, options)` | [Native notice](VENCORD_COMPAT.md#notices) with buttons, timeout, close callback and a returned close function. |
@@ -206,6 +207,19 @@ The manager starts shared requirements once, before the plugins that use them. I
 Vencord source imports read a literal `dependencies: ["Example"]` array on `definePlugin`. Reimport older sources to add the dependency list to their local metadata. A JavaScript folder can declare `"dependencies": ["Example"]` in `plugin.json`. Use exact plugin IDs, including case. An installed BetterDiscord script can satisfy a dependency through its `@name`.
 
 Limits are 32 direct IDs, 64 levels and 128 plugins in one startup plan. Cycles, missing IDs and native DLL requirements stop activation. The manager does not download missing plugins or share JavaScript objects across workers. Plugins that need a specific Discord service still require its API to be available.
+
+## Find installed plugins
+
+**On main after v0.1.11**, `BdApi.Plugins.get("Example")` returns a read-only record or `undefined`. You can use the installed filename for a single-file addon. `BdApi.Plugins.getAll()` returns a fresh array of records for available plugins, including disabled ones. Both methods also work on `new BdApi(name).Plugins`.
+
+```js
+const installed = BdApi.Plugins.get("Example.plugin.js");
+if (installed && BdApi.Plugins.isEnabled(installed.id)) {
+    console.log(installed.name, installed.version);
+}
+```
+
+The record includes `id`, `name`, `version`, `author` and `description`, plus `filename` for single-file addons. Missing text fields are empty. A refresh picks up installed and removed files. Call `get` again after a refresh to see updated metadata. Addons that need another worker's live `instance`, settings or files remain unsupported.
 
 ## Check whether another plugin is enabled
 

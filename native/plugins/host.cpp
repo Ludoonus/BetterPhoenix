@@ -98,6 +98,7 @@ PluginInfo scriptInfo(const fs::path& file, const std::string* packaged = nullpt
         info.id=narrowToWide(tags.first("name"));
         info.version=narrowToWide(tags.first("version"));
         info.author=narrowToWide(tags.first("author"));
+        info.description=narrowToWide(tags.first("description"));
     } else {
         info.id = field("@name ");
         info.version = field("@version ");
@@ -153,8 +154,23 @@ struct PluginHost::Impl {
     std::map<std::wstring, std::unique_ptr<addon::Worker>> workers;
 
     std::set<std::string> enabledKeys;
-    std::string packedKeys, lastPublished;
+    PluginRegistrySnapshot snapshot, lastPublished;
+    compat::PluginCatalog catalog;
     bool workerRegistry = false;
+
+    void refreshCatalog() {
+        std::vector<compat::PluginRecord> entries;
+        for (const auto& p : plugins) {
+            if (!p.available) continue;
+            entries.push_back({wideToNarrow(p.id), wideToNarrow(p.name),
+                p.singleFile ? wideToNarrow(p.entryFile.filename().wstring()) : std::string{},
+                wideToNarrow(p.version), wideToNarrow(p.author), wideToNarrow(p.description)});
+        }
+        if (entries == catalog.entries) return;
+        catalog.entries.swap(entries);
+        ++catalog.revision;
+        if (!workerRegistry) snapshot.revision = catalog.revision;
+    }
 
     // Snapshot configuration, independent of the order in which workers
     // start. Only single-file addons have an unambiguous file alias.
@@ -173,15 +189,15 @@ struct PluginHost::Impl {
         }
         if (enabledKeys != keys) {
             enabledKeys.swap(keys);
-            packedKeys.clear();
+            snapshot.keys.clear();
             for (const auto& key : enabledKeys) {
-                packedKeys.append(key);
-                packedKeys.push_back('\0');
+                snapshot.keys.append(key);
+                snapshot.keys.push_back('\0');
             }
         }
-        if (publish && packedKeys != lastPublished) {
-            for (auto& [id, worker] : workers) worker->setRegistry(packedKeys);
-            lastPublished = packedKeys;
+        if (publish && snapshot != lastPublished) {
+            for (auto& [id, worker] : workers) worker->setRegistry(snapshot);
+            lastPublished = snapshot;
         }
     }
 
@@ -206,8 +222,13 @@ void PluginHost::setPanelCss(const std::string& css) {
         if (p.jsRuntime) static_cast<compat::JsCompatRuntime*>(p.jsRuntime)->setPanelCss(css);
 }
 
-void PluginHost::adoptWorkerRegistry(const std::string& keys) {
+void PluginHost::adoptWorkerRegistry(const PluginRegistrySnapshot& snapshot) {
+    // Worker startup already scanned the same workspace. Ordinary switches
+    // only update enabled keys and never trigger another filesystem scan.
+    if (impl_->workerRegistry && impl_->snapshot.revision != snapshot.revision) scan();
     impl_->workerRegistry = true;
+    impl_->snapshot.revision = snapshot.revision;
+    const auto& keys = snapshot.keys;
     impl_->enabledKeys.clear();
     for (size_t start = 0; start < keys.size();) {
         const auto end = keys.find('\0', start);
@@ -299,6 +320,9 @@ std::vector<PluginInfo> PluginHost::scan() {
             return p.running && p.id == item.id;
         });
         if (old != impl_->plugins.end()) {
+            old->name = item.name;
+            old->author = item.author;
+            old->description = item.description;
             next.splice(next.end(), impl_->plugins, old);
             discovered.pop_front();
         } else {
@@ -306,6 +330,7 @@ std::vector<PluginInfo> PluginHost::scan() {
         }
     }
     impl_->plugins.swap(next);
+    impl_->refreshCatalog();
     // A package can disappear or change while its consumers are running.
     // Never leave a live consumer pointing at a retired prerequisite.
     if (!impl_->workerRegistry) {
@@ -423,7 +448,7 @@ bool PluginHost::start(const std::wstring& id) {
         if (!fs::exists(p->entryFile) || (!p->spriteFile.empty() && !fs::exists(p->spriteFile))) { p->status = L"Plugin source or sprite is missing"; return false; }
         if (!impl_->workerApp.empty()) {
             auto worker = std::make_unique<addon::Worker>();
-            if (!worker->launch(impl_->workerApp, impl_->workspace, *p, clientWindow(), impl_->panelCss, impl_->packedKeys)) return false;
+            if (!worker->launch(impl_->workerApp, impl_->workspace, *p, clientWindow(), impl_->panelCss, impl_->snapshot)) return false;
             impl_->workers[id] = std::move(worker);
             p->running = true;
             p->status = L"Running in a separate process";
@@ -432,6 +457,7 @@ bool PluginHost::start(const std::wstring& id) {
         auto* runtime = new bp::compat::JsCompatRuntime(clientWindow(), p->spriteFile, p->entryFile);
         if (p->folderPackage && p->spriteFile.empty() && !vencord::generated(p->entryFile))
             runtime->setPackageRoot(p->directory);
+        runtime->setPluginCatalog(impl_->catalog);
         runtime->setPluginLookup([this](const std::string& key) { return impl_->enabledKeys.contains(key); });
         runtime->setClientWindowResolver([this] { return clientWindow(); });
         runtime->setMotionPreference(motionPreference_);
@@ -673,7 +699,7 @@ bool PluginHost::setEnabled(const std::wstring& id, bool enabled, const std::vec
     if (enabled) {
         for (auto* p : changed) p->enabled = true;
         impl_->refreshRegistry(false);
-        if (impl_->packedKeys.size() > sizeof(addon::Channel::registry))
+        if (impl_->snapshot.keys.size() > sizeof(addon::Channel::registry))
             return rollback(L"Enabled plugin names exceed the 64 KiB worker limit.");
         for (const auto& key : changes.order) {
             auto* p = impl_->byId(key);

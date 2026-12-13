@@ -68,12 +68,14 @@ struct Channel {
     // pending snapshot as a unit, never block the UI waiting for a reader.
     enum : LONG { registryIdle, registryWriting, registryReady, registryReading };
     volatile LONG registryState;
-    DWORD registrySize;
+    DWORD registrySize, catalogRevision;
     char registry[64 * 1024];
-    bool publishRegistry(const std::string& keys) {
+    bool publishRegistry(const PluginRegistrySnapshot& snapshot) {
+        const auto& keys = snapshot.keys;
         if (keys.size() > sizeof(registry)) return false;
         if (InterlockedCompareExchange(&registryState, registryWriting, registryIdle) != registryIdle &&
             InterlockedCompareExchange(&registryState, registryWriting, registryReady) != registryReady) return false;
+        catalogRevision = snapshot.revision;
         registrySize = static_cast<DWORD>(keys.size());
         memcpy(registry, keys.data(), keys.size());
         InterlockedExchange(&registryState, registryReady);
@@ -82,9 +84,11 @@ struct Channel {
     void receiveRegistry(PluginHost& host) {
         if (registryState != registryReady ||
             InterlockedCompareExchange(&registryState, registryReading, registryReady) != registryReady) return;
-        std::string keys(registry, (std::min)(sizeof(registry), static_cast<size_t>(registrySize)));
+        PluginRegistrySnapshot snapshot;
+        snapshot.revision = catalogRevision;
+        snapshot.keys.assign(registry, (std::min)(sizeof(registry), static_cast<size_t>(registrySize)));
         InterlockedExchange(&registryState, registryIdle);
-        host.adoptWorkerRegistry(keys);
+        host.adoptWorkerRegistry(snapshot);
     }
     volatile LONG ready, stopping, hasNotice, panel;
     volatile LONG64 client, lastTick;
@@ -126,7 +130,8 @@ struct Mapping {
 class Worker {
     Mapping mapping_;
     MusicSources lastSources_;
-    std::optional<std::string> pendingCss_, pendingRegistry_;
+    std::optional<std::string> pendingCss_;
+    std::optional<PluginRegistrySnapshot> pendingRegistry_;
     HANDLE job_ = nullptr, process_ = nullptr;
 public:
     Worker() = default;
@@ -146,13 +151,13 @@ public:
     }
 
     bool launch(const fs::path& app, const fs::path& workspace, PluginInfo& p, HWND client,
-                const std::string& css, const std::string& registry) {
+                const std::string& css, const PluginRegistrySnapshot& registry) {
         p.status = L"Could not start an isolated plugin process.";
         SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
         if (!mapping_.attach(CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE,
                 0, sizeof(Channel), nullptr))) return false;
         auto& channel = *mapping_.data;
-        channel.protocol = 7;
+        channel.protocol = 8;
         if (!channel.publishRegistry(registry)) {
             p.status = L"Enabled plugin names exceed the 64 KiB worker limit.";
             return false;
@@ -267,9 +272,9 @@ public:
         if (mapping_.data->publishCss(css)) pendingCss_.reset();
         else pendingCss_=css;
     }
-    void setRegistry(const std::string& keys) {
-        if (mapping_.data->publishRegistry(keys)) pendingRegistry_.reset();
-        else pendingRegistry_ = keys;
+    void setRegistry(const PluginRegistrySnapshot& snapshot) {
+        if (mapping_.data->publishRegistry(snapshot)) pendingRegistry_.reset();
+        else pendingRegistry_ = snapshot;
     }
     bool healthy(HWND client) {
         if (WaitForSingleObject(process_, 0) != WAIT_TIMEOUT) return false;
@@ -294,7 +299,7 @@ inline int runWorker(HANDLE handle) {
     Mapping mapping;
     if (!mapping.attach(handle)) return 2;
     auto& c = *mapping.data;
-    if (c.protocol != 7 || c.id[std::size(c.id) - 1] || c.entry[std::size(c.entry) - 1]) return 2;
+    if (c.protocol != 8 || c.id[std::size(c.id) - 1] || c.entry[std::size(c.entry) - 1]) return 2;
     const auto fail = [&](const std::wstring& message) {
         wcsncpy_s(c.error, message.c_str(), _TRUNCATE);
         InterlockedExchange(&c.ready, -1);

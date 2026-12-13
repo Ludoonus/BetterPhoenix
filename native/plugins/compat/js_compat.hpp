@@ -27,6 +27,16 @@ namespace bp::music { class Player; }
 
 namespace bp::compat {
 
+// No workspaces, state, scripts or cross-worker references are exposed.
+struct PluginRecord {
+    std::string id, name, filename, version, author, description;
+    bool operator==(const PluginRecord&) const = default;
+};
+struct PluginCatalog {
+    std::vector<PluginRecord> entries;
+    uint32_t revision = 0;
+};
+
 class JsCompatRuntime {
 public:
     // clientWindow: native Phoenix window used for cursor sampling and
@@ -76,6 +86,8 @@ public:
     // set when the callback threw; the runtime stays usable.
     bool invokeLifecycle(const char* which);
     // Native text or styled panels for packages granted the overlay capability.
+    void setPluginCatalog(const PluginCatalog& catalog) { catalog_ = &catalog; }
+    const PluginCatalog* pluginCatalog() const { return catalog_; }
     void setPluginLookup(std::function<bool(const std::string&)> lookup) { lookup_ = std::move(lookup); }
     bool pluginEnabled(const std::string& name) const { return lookup_ && lookup_(name); }
     void setPackageRoot(const std::filesystem::path& root) { packageRoot_ = root; }
@@ -119,6 +131,7 @@ public:
 
 private:
     void deliverMedia();
+    const PluginCatalog* catalog_ = nullptr;
     std::function<bool(const std::string&)> lookup_;
     Impl* impl_ = nullptr;
     bool nativePanel_ = false;

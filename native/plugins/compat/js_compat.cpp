@@ -914,6 +914,39 @@ static JSValue storageKeys(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     return result;
 }
 
+static JSValue pluginCatalogQuery(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* self = JsCompatRuntime::fromContext(ctx);
+    const auto* catalog = self ? self->pluginCatalog() : nullptr;
+    uint32_t seen{};
+    if (!catalog || (argc && JS_IsNumber(argv[0]) && !JS_ToUint32(ctx, &seen, argv[0]) &&
+            seen == catalog->revision)) return JS_UNDEFINED;
+    JSValue result = JS_NewArray(ctx);
+    if (JS_IsException(result)) return JS_EXCEPTION;
+    const auto fail = [&]() {
+        JS_FreeValue(ctx, result);
+        return JS_EXCEPTION;
+    };
+    if (JS_SetPropertyStr(ctx, result, "revision", JS_NewUint32(ctx, catalog->revision)) < 0) return fail();
+    uint32_t index = 0;
+    for (const auto& entry : catalog->entries) {
+        JSValue row = JS_NewObject(ctx);
+        if (JS_IsException(row)) return fail();
+        const auto field = [&](const char* key, const std::string& value) {
+            JSValue text = JS_NewStringLen(ctx, value.data(), value.size());
+            return !JS_IsException(text) && JS_DefinePropertyValueStr(ctx, row, key, text, JS_PROP_C_W_E) >= 0;
+        };
+        if (!field("id", entry.id) || !field("name", entry.name) ||
+            (!entry.filename.empty() && !field("filename", entry.filename)) ||
+            !field("version", entry.version) || !field("author", entry.author) ||
+            !field("description", entry.description)) {
+            JS_FreeValue(ctx, row);
+            return fail();
+        }
+        if (JS_SetPropertyUint32(ctx, result, index++, row) < 0) return fail();
+    }
+    return result;
+}
+
 static JSValue pluginEnabledQuery(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* self = JsCompatRuntime::fromContext(ctx);
     if (!self || !argc || !JS_IsString(argv[0])) return JS_FALSE;
@@ -1029,7 +1062,7 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     if (JS_IsException(dom)) return false;
     pluginTree = JS_DupValue(ctx, dom);
     static const char source[] = R"JS(
-((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls, loadServerList) => {
+((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls, loadServerList, pluginCatalog) => {
     const stringify = JSON.stringify, parse = JSON.parse;
     const scoped = (type, name, key) => type + stringify([String(name), String(key)]);
     const local = {
@@ -1209,7 +1242,31 @@ R"JS(
         showToast,
         showNotice(...args) { return react().showNotice(...args); }
     };
-    const plugins = Object.freeze({isEnabled});
+    let revision, installed = [], byKey = new Map();
+    function refreshPlugins() {
+        const rows = pluginCatalog(revision);
+        if (!rows) return;
+        const lookup = new Map();
+        for (const row of rows) lookup.set(row.id, Object.freeze(row));
+        for (const row of rows) {
+            if (row.filename && !lookup.has(row.filename)) lookup.set(row.filename, row);
+        }
+        revision = rows.revision;
+        installed = rows;
+        byKey = lookup;
+    }
+    const plugins = Object.freeze({
+        isEnabled,
+        get(key) {
+            if (typeof key !== "string" || !key || key.includes("\0")) return undefined;
+            refreshPlugins();
+            return byKey.get(key);
+        },
+        getAll() {
+            refreshPlugins();
+            return installed.slice();
+        }
+    });
 )JS"
 #include "patcher.inc"
 #include "bd_utils.inc"
@@ -1318,7 +1375,8 @@ R"JS(
         JS_NewCFunction(ctx, localResource, "resource", 1),
         JS_NewCFunction(ctx, pluginEnabledQuery, "isEnabled", 1),
         JS_NewCFunction(ctx, loadUrlApi, "loadUrls", 0),
-        JS_NewCFunction(ctx, loadServerListActions, "loadServerList", 0)
+        JS_NewCFunction(ctx, loadServerListActions, "loadServerList", 0),
+        JS_NewCFunction(ctx, pluginCatalogQuery, "pluginCatalog", 1)
     };
     JSValue result = JS_Call(ctx, factory, JS_UNDEFINED, static_cast<int>(std::size(args)), args);
     for (auto& arg : args) JS_FreeValue(ctx, arg);
