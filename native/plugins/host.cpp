@@ -3,6 +3,7 @@
 #include "music.hpp"
 #include "plugin_store.hpp"
 #include "folder_package.hpp"
+#include "bd_metadata.hpp"
 #include "worker.hpp"
 #include <memory>
 #include "compat/js_compat.hpp"
@@ -53,11 +54,7 @@ void copyWide(wchar_t* dst, size_t dstChars, const wchar_t* src) {
 }
 
 bool isScript(const fs::path& file) {
-    if (vencord::generated(file)) return true;
-    const auto name = file.filename().wstring();
-    constexpr wchar_t suffix[] = L".plugin.js";
-    return name.size() > std::size(suffix) - 1 &&
-        !_wcsicmp(name.c_str() + name.size() - (std::size(suffix) - 1), suffix);
+    return vencord::generated(file) || bd::script(file);
 }
 
 PluginInfo scriptInfo(const fs::path& file, const std::string* packaged = nullptr) {
@@ -96,10 +93,15 @@ PluginInfo scriptInfo(const fs::path& file, const std::string* packaged = nullpt
         part.erase(part.find_last_not_of(" \t") + 1);
         return narrowToWide(part);
     };
-    info.id = field("@name ");
-    info.version = field("@version ");
-    info.author = field("@author ");
-    if (vencord::generated(file)) {
+    if (!vencord::generated(file)) {
+        const auto tags=bd::parse(header);
+        info.id=narrowToWide(tags.first("name"));
+        info.version=narrowToWide(tags.first("version"));
+        info.author=narrowToWide(tags.first("author"));
+    } else {
+        info.id = field("@name ");
+        info.version = field("@version ");
+        info.author = field("@author ");
         const auto names = field("@dependencies ");
         for (size_t first = 0; first < names.size();) {
             const auto comma = names.find(L',', first);

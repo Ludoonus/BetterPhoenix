@@ -2,6 +2,7 @@
 #include "js_compat.hpp"
 #include "../plugin_store.hpp"
 #include "../package_files.hpp"
+#include "../bd_metadata.hpp"
 #include "../music.hpp"
 #include "../../../vendor/quickjs-ng/quickjs.h"
 #include <algorithm>
@@ -1508,6 +1509,45 @@ void JsCompatRuntime::deliverMedia() {
     JS_FreeValue(ctx, api);
 }
 
+static JSValue evaluateBetterDiscord(JSContext* ctx,const std::filesystem::path& file,const std::string& source) {
+    static constexpr char loader[] =
+#include "betterdiscord.inc"
+    ;
+    panel::Value run(ctx,JS_Eval(ctx,loader,sizeof(loader)-1,"<BetterDiscord loader>",JS_EVAL_TYPE_GLOBAL));
+    if (JS_IsException(run.v)) return JS_EXCEPTION;
+    panel::Value tags(ctx,JS_NewObjectProto(ctx,JS_NULL));
+    if (JS_IsException(tags.v)) return JS_EXCEPTION;
+    const auto text=[ctx](const std::string& s) { return JS_NewStringLen(ctx,s.data(),s.size()); };
+    const auto header=bd::parse(source);
+    for (const auto& [key,items]:header.fields) {
+        panel::Value value(ctx,items.size()==1 ? text(items.front()) : JS_NewArray(ctx));
+        if (JS_IsException(value.v)) return JS_EXCEPTION;
+        if (items.size()>1) {
+            uint32_t index=0;
+            for (const auto& item:items) {
+                JSValue part=text(item);
+                if (JS_IsException(part) || JS_SetPropertyUint32(ctx,value.v,index++,part)<0) return JS_EXCEPTION;
+            }
+        }
+        if (JS_SetPropertyStr(ctx,tags.v,key.c_str(),JS_DupValue(ctx,value.v))<0) return JS_EXCEPTION;
+    }
+    panel::Value name(ctx,text(wideToNarrow(file.filename().wstring())));
+    panel::Value body(ctx,text(source));
+    if (JS_IsException(name.v) || JS_IsException(body.v)) return JS_EXCEPTION;
+    WIN32_FILE_ATTRIBUTE_DATA attrs{};
+    if (!GetFileAttributesExW(file.c_str(),GetFileExInfoStandard,&attrs))
+        return JS_ThrowTypeError(ctx,"Plugin metadata is unavailable.");
+    const auto milliseconds=[](FILETIME t) {
+        ULARGE_INTEGER ticks{};
+        ticks.LowPart=t.dwLowDateTime;
+        ticks.HighPart=t.dwHighDateTime;
+        return static_cast<double>(ticks.QuadPart)/10000.0-11644473600000.0;
+    };
+    JSValue args[]{body.v,tags.v,name.v,JS_NewUint32(ctx,static_cast<uint32_t>(source.size())),
+        JS_NewFloat64(ctx,milliseconds(attrs.ftLastAccessTime)),JS_NewFloat64(ctx,milliseconds(attrs.ftLastWriteTime))};
+    return JS_Call(ctx,run.v,JS_UNDEFINED,static_cast<int>(std::size(args)),args);
+}
+
 static JSValue evaluatePackage(JSContext* ctx,JSValue global,const std::filesystem::path& root,
                                const std::filesystem::path& entry) {
     static constexpr char loader[] =
@@ -1537,7 +1577,7 @@ static JSValue evaluatePackage(JSContext* ctx,JSValue global,const std::filesyst
     return JS_Call(ctx,run.v,JS_UNDEFINED,3,args);
 }
 
-bool JsCompatRuntime::start() {
+bool JsCompatRuntime::start(Prepare prepare) {
     auto* i = impl_;
     if (i->started) return true;
     i->startedAt = std::chrono::steady_clock::now();
@@ -1700,6 +1740,12 @@ bool JsCompatRuntime::start() {
         JS_FreeAtom(i->context, key);
     }
 
+    if (prepare && !prepare(*this)) {
+        error_=L"Could not prepare the plugin environment.";
+        stop();
+        return false;
+    }
+    const bool betterDiscord=packageRoot_.empty() && bd::script(i->sourceFile);
     JSValue result;
     if (!packageRoot_.empty()) {
         i->budget(500);
@@ -1720,7 +1766,8 @@ bool JsCompatRuntime::start() {
         }
 
         i->budget(500);
-        result = JS_Eval(i->context, text.c_str(), text.size(), "<plugin>", JS_EVAL_TYPE_GLOBAL);
+        result = betterDiscord ? evaluateBetterDiscord(i->context,i->sourceFile,text)
+            : JS_Eval(i->context, text.c_str(), text.size(), "<plugin>", JS_EVAL_TYPE_GLOBAL);
     }
     if (JS_IsException(result)) {
         JSValue exception = JS_GetException(i->context);
@@ -1732,16 +1779,19 @@ bool JsCompatRuntime::start() {
         stop();
         return false;
     }
-    JS_FreeValue(i->context, result);
-
-    // BetterDiscord accepts both a CommonJS lifecycle object and a class.
-    JSValue moduleVal = JS_GetPropertyStr(i->context, i->global, "module");
-    JSValue exportsVal = JS_GetPropertyStr(i->context, moduleVal, "exports");
-    JS_FreeValue(i->context, moduleVal);
-    if (JS_IsConstructor(i->context, exportsVal)) {
-        JSValue instance = JS_CallConstructor(i->context, exportsVal, 0, nullptr);
-        JS_FreeValue(i->context, exportsVal);
-        exportsVal = instance;
+    // The single-file loader has already resolved the instance. Other
+    // runtimes publish their exports through the worker's module object.
+    JSValue exportsVal=result;
+    if (!betterDiscord) {
+        JS_FreeValue(i->context,result);
+        JSValue moduleVal = JS_GetPropertyStr(i->context, i->global, "module");
+        exportsVal = JS_GetPropertyStr(i->context, moduleVal, "exports");
+        JS_FreeValue(i->context, moduleVal);
+        if (JS_IsConstructor(i->context, exportsVal)) {
+            JSValue instance = JS_CallConstructor(i->context, exportsVal, 0, nullptr);
+            JS_FreeValue(i->context, exportsVal);
+            exportsVal = instance;
+        }
     }
     if (JS_IsException(exportsVal)) {
         JSValue detail = JS_GetException(i->context);

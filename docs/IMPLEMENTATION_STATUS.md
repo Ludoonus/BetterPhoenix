@@ -15,6 +15,10 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 - The [event tests](VENCORD_COMPAT.md#check-event-delivery-from-the-portable-zip) cover declared Vencord handlers and BetterDiscord dispatcher lookup against the same Windows media session. They establish the dispatcher and media source only.
 - Isolated tests exercise overlapping independent probes, stale output rejection, JS timers and lifecycle, package reloads, GPU readback, file transactions, native desktop controls and updater rollback. A green run establishes those behaviors only.
 
+### BetterDiscord startup
+
+The [single-file worker](LOCAL_PLUGINS.md#betterdiscord-entry-points) resolves constructor, factory, static and default exports. The [native tests](../native/plugins/compat/bd_export_tests.hpp) exercise metadata, module scope, instance identity, activation failures and teardown. The optional published-plugin check covers a local reply action only. The live Phoenix reply target remains unavailable.
+
 ### User settings
 
 The [compiler report](research/VENCORD_IMPORT.tsv) records **148 of 168** original entries compiling on the current branch. Loading the [original settings API](VENCORD_COMPAT.md#user-settings) adds AutoDNDWhilePlaying, BetterRoleContext, CustomRPC, IgnoreActivities, PermissionsViewer and UserMessagesPronouns. The Windows test exercises AutoDNDWhilePlaying with local events. Live account settings and game events are still unavailable.

@@ -490,6 +490,7 @@ async function build(config) {
             !bd.stdout.includes('PASS BetterDiscord computed RGB HSL OKLab OKLCH channels alpha cycle and removal pixels') ||
             !bd.stdout.includes('PASS betterdiscord-react native-click state CSS portal rerender effect-cleanup') ||
             !bd.stdout.includes('PASS independent BetterDiscord menu group disabled toggle callbacks hide stop') ||
+            !bd.stdout.includes('PASS BetterDiscord original source scope metadata classes factories default exports static lifecycle rollback') ||
             !bd.stdout.includes('PASS bd-package-discovery')) throw new Error('Incomplete package checks.');
         receipt.checks.push({ name: 'bd-package-discovery', passed: true, metrics: bd.stdout.trim() });
         await fs.copyFile(bdTests, path.join(output, 'bd-package-tests.exe'));

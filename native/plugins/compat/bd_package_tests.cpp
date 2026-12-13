@@ -13,6 +13,7 @@
 #include "notice_tests.hpp"
 #include "toast_tests.hpp"
 #include "bd_utils_tests.hpp"
+#include "bd_export_tests.hpp"
 #include "component_tests.hpp"
 #include "composer_tests.hpp"
 #include "server_list_tests.hpp"
@@ -84,6 +85,13 @@ int main(int argc, char** argv) {
         -30000, -30000, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!client) { std::printf("FAIL: client window\n"); return 1; }
 
+    if (argc==2 && std::strcmp(argv[1],"--test-reply-factory")==0) {
+        const auto ok=bp::test::originalReplyFactory(client);
+        DestroyWindow(client);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
+
     const bool components=argc==2 && std::strcmp(argv[1],"--test-components")==0;
     const bool composer=argc==2 && std::strcmp(argv[1],"--test-composer")==0;
     const bool serverList=argc==2 && std::strcmp(argv[1],"--test-server-list")==0;
@@ -96,6 +104,8 @@ int main(int argc, char** argv) {
         CoUninitialize();
         return ok ? 0 : 1;
     }
+
+    if (!bp::test::betterDiscordExports(client,workspace)) return 1;
 
     // ---- Generic discovery: BD/Vencord-style packages are found by the
     // ---- shared scanner, not a Oneko-specific loader.

@@ -215,6 +215,25 @@ try {
       throw Error('Original menu probe did not exercise the search action.');
     console.log(search.stdout.trim());
   }
+  if (args.includes('--reply-factory')) {
+    const bytes = await readFile(option('--reply-factory'));
+    if (sha256(bytes) !== 'de1e0e150271014fca31870043fc3d0200eb106f6bc85564e16cecb7c2edf448')
+      throw Error('Expected the pinned NoReplyMention plugin. See docs/LOCAL_PLUGINS.md.');
+    const entry = 'NoReplyMention.plugin.js';
+    const source = path.join(temporary, entry);
+    await writeFile(source, bytes, { flag: 'wx' });
+    await install(source);
+    const installed = path.join(data, 'plugins', entry);
+    if (!(await readFile(installed)).equals(bytes)) throw Error('Changed BetterDiscord source during install.');
+    const probe = path.resolve(project, option('--test-dir', 'build/desktop'), 'bd-package-tests.exe');
+    if (await realpath(probe) !== probe || !probe.startsWith(path.join(project, 'build') + path.sep))
+      throw Error('Expected the native package probe from this build.');
+    const result = await execute(probe, ['--test-reply-factory'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 15000, maxBuffer: 65536 });
+    if (!result.stdout.includes('PASS original NoReplyMention factory metadata local action patch restore repeat and unavailable target') ||
+        !(await readFile(installed)).equals(bytes)) throw Error('Original factory lifecycle or source identity failed.');
+    console.log(result.stdout.trim());
+  }
   const fixtures = path.join(project, 'tests', 'fixtures', 'flux');
   await install(path.join(fixtures, 'vencord'));
   await install(path.join(fixtures, 'betterdiscord'));

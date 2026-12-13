@@ -58,7 +58,10 @@ public:
     // Creates the runtime, evaluates the original source and starts the
     // 100ms message-queue tick timer. Returns false without side effects on
     // evaluation failure.
-    bool start();
+    // Optional native bindings must be available before a module looks
+    // them up at file scope. The callback belongs to the embedding host.
+    using Prepare = bool (*)(JsCompatRuntime&);
+    bool start(Prepare prepare = nullptr);
     // Drives one tick: refreshes the viewport, dispatches mousemove and
     // requestAnimationFrame, then renders the styled element.
     void tick();
