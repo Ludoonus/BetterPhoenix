@@ -20,7 +20,9 @@ The [pinned catalog](research/VENCORD_IMPORT.tsv) records 150 successful compila
 
 When you enable a plugin, the imported modules’ top-level code runs in its worker with its permissions. Only the selected plugin receives lifecycle calls. Imported definitions do not automatically enable plugins, register their patches or satisfy [declared plugin dependencies](LOCAL_PLUGINS.md#linked-plugins). Each imported folder has a separate settings key within the selected worker. The helper’s copy does not synchronize with a separately installed plugin. A top-level `migratePluginSetting` can move an old key before startup when the owner matches and the new key has no saved value.
 
-SpotifyControls now imports the original OpenInApp definition from the ZIP. A standalone folder still uses the older name-only adapter. Native redirect helpers remain unavailable. QuickReply and MessageClickActions resolve their imported definitions but need client-wide keyboard and message connections. The manager leaves them disabled and explains what is missing.
+On main after v0.1.11, selecting the whole extracted repository uses the same resolver for source files. The desktop test imports SpotifyControls from both formats and compares the complete generated graph. The picker reads referenced files on demand, skips linked folders and rejects hard-linked source files. Folder imports have no Git archive comment. Use the original download for `~git-hash`.
+
+SpotifyControls imports the original OpenInApp definition from the full repository. A standalone folder still uses the older name-only adapter. Native redirect helpers remain unavailable. QuickReply and MessageClickActions resolve their imported definitions but need client-wide keyboard and message connections. The manager leaves them disabled and explains what is missing.
 
 ### Worker utilities
 

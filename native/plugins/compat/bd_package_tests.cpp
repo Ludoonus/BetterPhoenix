@@ -91,6 +91,37 @@ int main(int argc, char** argv) {
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) { std::printf("FAIL: CoInitializeEx\n"); return 1; }
     const bp::fs::path workspace = bp::fs::path(argv[1]);
 
+    // Other invocations use argv[1] as a probe selector, not a workspace.
+    if (argc >= 3 && bp::fs::path(argv[1]).is_absolute()) {
+        const auto root = workspace / L"source repo";
+        if (!bp::fs::create_directory(root)) {
+            std::puts("FAIL expected a fresh repository workspace"); return 1;
+        }
+        const auto item = root / L"src/plugins/example/index.ts";
+        bp::fs::create_directories(item.parent_path());
+        bp::fs::create_directories(root / L"src/plugins/sibling");
+        bp::fs::create_directories(root / L"src/plugins/node_modules");
+        std::ofstream(root / L"src/plugins/node_modules/index.ts") << "throw Error('never run');";
+        std::ofstream(item) << "import a from '@plugins/sibling'; export default definePlugin({name:'Local', a});";
+        const auto sibling = root / L"src/plugins/sibling/index.ts";
+        std::ofstream(sibling) << "export default { name:'Other' };";
+        bp::PluginArchive folder(root);
+        if (!folder.isFolder() || folder.entries().size()!=2 ||
+            bp::vencord::compile(folder,folder.entries().front()).script.find("@plugins/sibling/index.ts")==std::string::npos)
+            return 1;
+        const auto outside = root / L"outside.ts";
+        std::ofstream(outside) << "export default 12;";
+        bp::fs::remove(sibling);
+        bp::fs::create_hard_link(outside,sibling);
+        try {
+            bp::vencord::compile(folder,folder.entries().front());
+            std::puts("FAIL repository linked file accepted"); return 1;
+        } catch (const std::runtime_error& e) {
+            if (std::string(e.what()).find("unlinked files")==std::string::npos) return 1;
+        }
+        std::puts("PASS repository folder sibling discovery and linked source rejection");
+    }
+
     // Dummy client window (overlay coordinates resolve to a real rect).
     WNDCLASSEXW wc{ sizeof(WNDCLASSEXW) };
     wc.lpfnWndProc = dummyProc;

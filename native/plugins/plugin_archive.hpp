@@ -17,8 +17,8 @@
 #include "../../vendor/miniz/miniz.h"
 
 namespace bp {
-// The archive owns its input buffer for the lifetime of the picker. Reading
-// the selected graph uses exact ZIP keys, never paths in the working tree.
+// ZIP inputs own their bytes. Explicitly selected repository folders resolve
+// modules under that folder only. Neither mode falls back to the other.
 class PluginArchive {
     struct Reader {
         mz_zip_archive zip{};
@@ -55,6 +55,62 @@ public:
     };
 private:
     std::vector<Entry> entries_;
+    bool folder_ = false;
+
+    // Never enumerate a checkout recursively. The chooser inspects entry files
+    // only. The compiler requests referenced modules under known source roots.
+    static bool ordinary(const std::filesystem::path& path, bool directory) {
+        const auto attr = GetFileAttributesW(path.c_str());
+        return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_REPARSE_POINT) &&
+            static_cast<bool>(attr & FILE_ATTRIBUTE_DIRECTORY) == directory;
+    }
+    void indexFolder() {
+        namespace fs = std::filesystem;
+        path_ = fs::absolute(path_).lexically_normal();
+        const auto src = path_ / L"src", plugins = src / L"plugins";
+        if (!ordinary(path_,true) || fs::canonical(path_) != path_ ||
+            !ordinary(src,true) || !ordinary(plugins,true))
+            throw std::runtime_error("Choose the Vencord folder containing src/plugins, without linked folders.");
+        size_t visited = 0;
+        for (const auto& folder : fs::directory_iterator(plugins)) {
+            if (++visited > 4096) throw std::runtime_error("Too many folders in src/plugins.");
+            if (!ordinary(folder.path(),true)) continue;
+            const auto utf8 = folder.path().filename().u8string();
+            const std::string name(utf8.begin(),utf8.end());
+            if (name.empty() || name.front()=='.' || name.back()=='.' || name=="node_modules" ||
+                name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != name.npos) continue;
+            for (const auto file : {"index.tsx","index.ts","index.jsx","index.js"}) {
+                if (!ordinary(folder.path()/file,false)) continue;
+                entries_.push_back({"src/plugins/"+name+"/"+file,name,false,std::string{}});
+                if (entries_.size()>512) throw std::runtime_error("Choose a repository with at most 512 plugins.");
+                break;
+            }
+        }
+        if (entries_.empty()) throw std::runtime_error("No Vencord plugin entry points found under src/plugins.");
+        std::sort(entries_.begin(),entries_.end(),[](const Entry& a,const Entry& b){return a.key < b.key;});
+    }
+    std::optional<std::string> readFolder(const std::string& key, size_t limit) const {
+        namespace fs = std::filesystem;
+        if (!(key.starts_with("src/") || key.starts_with("packages/discord-types/enums/") || key=="package.json"))
+            throw std::runtime_error("Module outside repository source folders.");
+        if (!ordinary(path_,true)) throw std::runtime_error("Reopen the original Vencord folder.");
+        auto path = path_;
+        const fs::path relative(key);
+        for (const auto& part : relative.parent_path()) {
+            path /= part;
+            if (!ordinary(path,true)) return {};
+        }
+        path /= relative.filename();
+        if (!ordinary(path,false)) return {};
+        if (!fs::is_regular_file(path) || fs::canonical(path)!=path || fs::hard_link_count(path)!=1)
+            throw std::runtime_error("Choose regular unlinked files inside the repository.");
+        const auto length = fs::file_size(path);
+        if (length > limit) throw std::runtime_error("Repository file exceeds the import size limit.");
+        std::string text(static_cast<size_t>(length),'\0');
+        if (!std::ifstream(path,std::ios::binary).read(text.data(),static_cast<std::streamsize>(length)))
+            throw std::runtime_error("Could not read a repository source file.");
+        return text;
+    }
     void index(Filter filter) {
         auto* zip = &reader_.zip;
         const auto count = mz_zip_reader_get_num_files(zip);
@@ -118,6 +174,11 @@ public:
     explicit PluginArchive(const std::filesystem::path& path, Filter filter=Filter::plugins) : path_(path) {
         if (path.native().starts_with(L"\\\\") || GetDriveTypeW(path.root_path().c_str())==DRIVE_REMOTE)
             throw std::runtime_error("Choose a ZIP on a local drive.");
+        if (filter!=Filter::themes && std::filesystem::is_directory(path)) {
+            folder_ = true;
+            indexFolder();
+            return;
+        }
         const auto size = std::filesystem::file_size(path);
         if (!size || size>32*1024*1024 || !std::filesystem::is_regular_file(path) ||
             (GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT))
@@ -130,12 +191,14 @@ public:
     }
     PluginArchive(const PluginArchive&) = delete;
     PluginArchive& operator=(const PluginArchive&) = delete;
+    bool isFolder() const { return folder_; }
     const std::vector<Entry>& entries() const { return entries_; }
     const std::filesystem::path& path() const { return path_; }
     std::string_view bytes() const { return {bytes_.data(),bytes_.size()}; }
 
     std::optional<std::string> read(const std::string& key, size_t limit) {
         if (!safe(key)) throw std::runtime_error("Invalid module path in ZIP.");
+        if (folder_) return readFolder(key,limit);
         const auto found = files_.find(key);
         if (found==files_.end()) return {};
         mz_zip_archive_file_stat stat{};

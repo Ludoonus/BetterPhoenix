@@ -218,6 +218,8 @@ Built-in code is restored from the executable under `data/.local/bundled/`. For 
 
 The latest source build accepts the [tested Vencord ZIP](https://codeload.github.com/Vendicated/Vencord/zip/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2) directly. Drop it onto BetterPhoenix, search for **SpotifyControls**, and choose **Add selected**. Select the installed plugin, check its media access and choose **Enable**. Start playback and [choose the player](LOCAL_PLUGINS.md#choose-a-music-source) if Spotify is unavailable. The ZIP list shows source entries, including plugins with unsupported dependencies or Discord features.
 
+On main after v0.1.11, drop the complete Vencord checkout on **Plugins** to include shared components and sibling plugins. You can also select its root `package.json` with **Add plugin...**. Plugins that use the Git revision still require the original ZIP.
+
 You can also drop a Vencord plugin folder onto the manager or use **Plugins → Add plugin...** to choose `index.ts`, `index.tsx` or a BetterDiscord `.plugin.js` file. The manager imports locally and leaves the plugin disabled. Read [plugin setup and current limits](LOCAL_PLUGINS.md#install-a-vencord-plugin) before enabling it.
 
 ## Use the native Windows renderer

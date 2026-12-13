@@ -144,8 +144,18 @@ try {
       throw Error('Vencord compiler results changed. Review docs/research/VENCORD_IMPORT.tsv.\n' + changed.join('\n'));
     }
     console.log('PASS compile-only catalogue %d compiled, %d blocked, %d checked', compiled.size, entries.size - compiled.size, entries.size);
+    // The SHA-256 above pins the full inventory before extracting any source.
+    // Never unpack an arbitrary user-supplied repository here.
+    const checkout = path.join(temporary, 'Source checkout');
+    await mkdir(checkout);
+    const prefix = 'Vencord-d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/';
+    // Windows tar can lose non-ASCII characters in an absolute -C argument.
+    // Keep the Unicode parent as the native process working directory.
+    await execute(tar, ['-xf', 'Vencord.zip', '-C', path.basename(checkout), '--strip-components', '1',
+      prefix + 'src/', prefix + 'packages/discord-types/enums/', prefix + 'package.json'],
+    { cwd: temporary, env: environment, windowsHide: true, timeout: 15000 });
     const source = async file => (await execute(tar, ['-xOf', 'Vencord.zip',
-      'Vencord-d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/' + file],
+      prefix + 'src/plugins/' + file],
     { cwd: temporary, env: environment, windowsHide: true, timeout: 15000, maxBuffer: 256 * 1024 })).stdout;
     const input = path.join(temporary, 'settings-test');
     await mkdir(input);
@@ -156,7 +166,8 @@ try {
     await writeFile(path.join(rules, 'index.ts'), ruleProbe(await source('textReplace/index.tsx')), { flag: 'wx' });
     const result = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--vencord-zip'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
-    if (!result.stdout.includes('PASS original cross-plugin ZIP imports, dependency isolation and unavailable client rollback') ||
+    if (!result.stdout.includes('PASS original repository folder and ZIP produced identical player modules') ||
+        !result.stdout.includes('PASS original cross-plugin ZIP imports, dependency isolation and unavailable client rollback') ||
         !result.stdout.includes('PASS original server list ZIP import and unavailable connection rollback') ||
         !result.stdout.includes('PASS original user settings ZIP import and unavailable connection rollback') ||
         !result.stdout.includes('PASS original ReplaceGoogleSearch import and unavailable Phoenix menu rollback') ||

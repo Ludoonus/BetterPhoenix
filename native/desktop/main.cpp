@@ -1619,7 +1619,7 @@ private:
         archive_ = std::move(archive);
         const auto search = control(kPluginSearch);
         SendMessageW(search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(
-            archive_ ? L"Search this ZIP" : L"Search plugins or authors"));
+            archive_ ? (archive_->isFolder() ? L"Search this repository" : L"Search this ZIP") : L"Search plugins or authors"));
         SetWindowTextW(search,L"");
         layout();
     }
@@ -1740,13 +1740,17 @@ private:
         }
         catch (const std::exception& error) { setMessage(bp::wide(error.what()),true); }
     }
+    static bool repositoryFolder(const bp::fs::path& path) {
+        std::error_code error;
+        return bp::fs::is_directory(path / L"src" / L"plugins",error);
+    }
     void installScript(bp::fs::path source = {}) {
         if (source.empty()) {
             wchar_t filename[32768]{};
             OPENFILENAMEW picker{};
             picker.lStructSize = sizeof(picker);
             picker.hwndOwner = hwnd_;
-            picker.lpstrFilter = L"Plugin files\0*.zip;*.plugin.js;index.ts;index.tsx;index.js;index.jsx;manifest.json;plugin.json\0Plugin ZIPs\0*.zip\0Folder manifests\0manifest.json;plugin.json\0BetterDiscord plugins\0*.plugin.js\0Vencord entry points\0index.ts;index.tsx;index.jsx;index.js\0\0";
+            picker.lpstrFilter = L"Plugin files\0*.zip;*.plugin.js;index.ts;index.tsx;index.js;index.jsx;manifest.json;plugin.json;package.json\0Vencord repository\0package.json\0Plugin ZIPs\0*.zip\0Folder manifests\0manifest.json;plugin.json\0BetterDiscord plugins\0*.plugin.js\0Vencord entry points\0index.ts;index.tsx;index.jsx;index.js\0\0";
             picker.lpstrFile = filename;
             picker.nMaxFile = static_cast<DWORD>(std::size(filename));
             picker.lpstrTitle = L"Add a local plugin";
@@ -1755,7 +1759,12 @@ private:
             source = filename;
         }
         try {
-            if (!_wcsicmp(source.extension().c_str(), L".zip")) {
+            if (source.filename()==L"package.json") {
+                if (!repositoryFolder(source.parent_path()))
+                    throw std::runtime_error("Choose package.json at the root of the Vencord repository.");
+                source=source.parent_path();
+            }
+            if (!_wcsicmp(source.extension().c_str(), L".zip") || repositoryFolder(source)) {
                 openArchive(source,bp::PluginArchive::Filter::addons);
                 return;
             }
@@ -2104,10 +2113,11 @@ private:
         text(dc, L"BetterPhoenix", rect(57, 31, 132, 28), strong_, kText);
         text(dc, L"DESKTOP", rect(26, 68, 158, 18), small_, kMuted);
         const int left = 230, content = std::max(600, width_ - 262);
-        text(dc, page_==2 && archive_ ? L"Choose from ZIP" : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, 30, content - 215, 39), heading_, kText);
+        text(dc, page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, 30, content - 215, 39), heading_, kText);
         const std::array<const wchar_t*, 6> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", L"Drop a theme or paste a CSS link. Choose its mode and save to apply colors." };
         if (page_==2 && archive_) label(dc, std::to_wstring(archive_->entries().size()) +
-            (archiveFromCss_ ? L" stylesheets found. Choose a theme to preview." :
+            (archive_->isFolder() ? L" plugins found. Choose one to install." :
+             archiveFromCss_ ? L" stylesheets found. Choose a theme to preview." :
                 L" items found. Choose a theme to preview or a plugin to install."), left, 76, content);
         else label(dc, optionsId_.empty() ? descriptions[page_] : viewingLog_ ? L"Recent messages from this plugin. Reloading or disabling it clears the log." : L"Plugin settings", left, 76, content);
         if (page_ == 0) {
@@ -2274,10 +2284,10 @@ private:
                 std::error_code ec;
                 const bool folder=bp::fs::is_directory(file,ec);
                 if (page_==5 && !_wcsicmp(file.extension().c_str(),L".zip")) loadCss(file);
-                else if (folder && (page_==5 || (page_!=2 && !bp::theme_source::pluginFolder(file)))) loadCss(file);
+                else if (folder && (page_==5 || (page_!=2 && !repositoryFolder(file) && !bp::theme_source::pluginFolder(file)))) loadCss(file);
                 else if ((droppedName.size() >= 10 && !_wcsicmp(filename + droppedName.size() - 10, L".plugin.js")) ||
                     folder || !_wcsicmp(file.extension().c_str(), L".zip") || base == L"index.ts" || base == L"index.tsx" ||
-                    base == L"index.js" || base == L"index.jsx" || base == L"manifest.json" || base == L"plugin.json") installScript(file);
+                    base == L"index.js" || base == L"index.jsx" || base == L"manifest.json" || base == L"plugin.json" || base == L"package.json") installScript(file);
                 else if (_wcsicmp(bp::fs::path(filename).extension().c_str(), L".css") == 0) loadCss(filename);
                 else { page_ = 1; layout(); importImage(filename); }
             }

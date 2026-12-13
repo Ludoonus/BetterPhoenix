@@ -233,6 +233,12 @@ With the black theme, manager minimized and both plugins visible, four concurren
 | Oneko | Below resolution | 2.28 | 13.59 | 0 |
 | Phoenix | 4.30% | 157.99 | 256.95 | 455,551 |
 
+## Verified public update to v0.1.11
+
+On December 13, 2026, the published v0.1.10 manager automatically staged [v0.1.11](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.11) from GitHub in a disposable portable profile. The [update check](UPDATES.md#check-the-published-automatic-update) verified a visible desktop window after restart, all eight installed hashes, the saved wallpaper, Quick CSS, plugin data, a Vencord setting and a second BetterDiscord start. The sole uploaded ZIP matched GitHub’s SHA-256 of `045de0ba63c5270f049cf39ad3fa19206deb27120926fbe90ed5fa85a645aa71`.
+
+The extracted app ran on Windows x64 with native Phoenix 2.0.101321 at 96 DPI. The current-page Quick CSS test checked a peer link, click-through and removal. The Oneko test checked placement, rescan, restart and cleanup. The original SpotifyControls component rendered artwork and handled pause, seek and play against a muted Windows test player. This leaves real Spotify playback and exact visual parity unverified. The original BetterDiscord NoReplyMention plugin patched and restored a test action twice. Live Discord replies remain unavailable.
+
 ## Verified public update to v0.1.7
 
 The published v0.1.6 manager started with a fresh portable profile, checked GitHub automatically and staged [v0.1.7](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.7) without a manual check. The [Windows test](UPDATES.md#check-the-published-automatic-update) confirmed tamper rejection and used **Restart to update**. All eight installed hashes matched an independent download. The restarted app preserved the wallpaper, Quick CSS, settings and plugin data. The test enabled and disabled the saved plugin, checked its storage and verified updater cleanup.
@@ -246,6 +252,15 @@ The [Windows upgrade test](UPDATES.md#rehearse-an-upgrade-before-release) used t
 A regression check found a detached helper left behind on successful restart. The new manager waits on its update worker for the identified process to finish, verifies the completed transaction belongs to the current GUI and removes that temporary executable. A lookalike file survived. This run used local candidate responses. The public release channel was tested separately with v0.1.6 and v0.1.7.
 
 ## Build and manager measurements
+
+On December 13, 2026, the [manager probe](../native/probe/manager_idle.cpp) sampled two fresh portable profiles with updates off and no active plugins. Each run settled for four seconds and sampled once per second for 20 seconds.
+
+| Manager | Peak private memory | Peak working set | CPU time | Write bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Published v0.1.11 | 2.64 MiB | 18.07 MiB | 0 ms | 0 |
+| [Installed-plugin registry](https://github.com/Ludoonus/BetterPhoenix/commit/ca7f51376e42c27de13284035c3a0ae167517db0) | 2.71 MiB | 18.17 MiB | 15.625 ms | 0 |
+
+Neither sample gained handles. These short runs measure only the manager. One CPU tick is too little to establish a trend. Measuring total overhead requires Phoenix and active workers under matched workloads.
 
 The earlier panel preview ZIP had SHA-256 `f9111461b631dc75afc602854c76f0850d4586a4925511bd36c8a1de537ba0ec`. It is an unsigned development build with the existing 0.1.4 version. It passed 26 recorded native checks, including 80 GUI checks, hardware and WARP pixel readback, and 240 offline updater transaction assertions. The packaging check verified all 11 files, launched a clean extraction and confirmed the bundled Oneko files. Offline transactions do not establish an upgrade from a published release.
 

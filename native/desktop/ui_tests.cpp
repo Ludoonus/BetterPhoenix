@@ -461,6 +461,20 @@ void verifyVencordZip(const fs::path& exe) {
     require(!fs::exists(cat) && workers(app,exe).empty() && original==pluginBytes(file),
         "Removing the original Oneko affected another plugin");
     close(app);
+    launch(app,exe);
+    send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"SpotifyControls"));
+    require(send(control(app,810),LB_GETCOUNT)==1,"Expected the original ZIP installation");
+    click(app,816);
+    require(!fs::exists(file),"Could not clear the ZIP installation");
+    close(app);
+    launch(app,exe,{},{},folder/L"Source checkout");
+    wait(app,[&]{return IsWindowVisible(control(app,826));},"Expected repository folder chooser");
+    require(send(control(app,810),LB_GETCOUNT)==168,"Extracted repository plugin count");
+    chooseFromZip(app,L"spotifyControls");
+    require(pluginBytes(file)==original && workers(app,exe).empty() && text(control(app,811))==L"Enable",
+        "Repository folder must match the original ZIP module graph and remain disabled");
+    close(app);
+    std::puts("PASS original repository folder and ZIP produced identical player modules");
     launch(app,exe,{},{},folder/L"Vencord.zip");
     chooseFromZip(app,L"musicRichPresence");
     const auto presence=pluginBytes(plugins/L"vc-MusicRichPresence.vencord.js");

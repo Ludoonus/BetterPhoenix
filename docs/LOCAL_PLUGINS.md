@@ -11,6 +11,8 @@ Windows plugin panels follow the [open Phoenix window](GETTING_STARTED.md#start-
 3. Choose **Add selected**. The app imports that entry only and returns to your library. **Cancel** leaves the library unchanged.
 4. Review the plugin and its permissions. Choose **Enable** when ready. SpotifyControls looks for Spotify desktop automatically. See [music source availability](#choose-a-music-source) if the panel stays hidden. For Oneko, disable the bundled cat first.
 
+**On main after v0.1.11**, you can also drop the complete Vencord repository folder on **Plugins** or choose its root `package.json` through **Add plugin...**. Search for a plugin and choose **Add selected**. The picker lists the top-level entries under `src/plugins`. It reads shared modules from the selected tree when you install a plugin. Select the root again to import changed source. Keep the original ZIP for plugins that need a Git revision.
+
 **For the closest match to Vencord, choose the full repository ZIP.** BetterPhoenix follows the selected plugin’s imports into the same archive’s `src/components` folder. For example, SpotifyControls can use Vencord’s own Flex, Icons, Paragraph, Span and Text files and styles. A standalone folder can use only its own files and the built-in adapters. If you see a missing component error, try the complete ZIP.
 
 **Versions 0.1.11 and later** also follow [imports from other plugins](VENCORD_COMPAT.md#imports-from-other-plugins) inside the selected repository ZIP. Review the whole source you are importing. Referenced modules run inside the selected plugin’s worker when you enable it. Other plugins keep their own switches and saved settings.
