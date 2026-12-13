@@ -540,6 +540,8 @@ async function build(config) {
         const result = await run('test-desktop-model-and-images', tests, [testWorkspace, path.join(project, 'tests', 'fixtures', 'theme-contract.json')], [0], 30000);
         if (!result.stdout.includes('PASS native CSS cascade theme modes container inheritance alpha and renderer colors') ||
             !result.stdout.includes('PASS linked CSS explicit hosts relative cache limits denial and offline palette') ||
+            !result.stdout.includes('PASS native CSS background shorthand alignment size projection and reset') ||
+            !result.stdout.includes('PASS relative images nested source bases modes local boundaries and separate remote approval') ||
             !result.stdout.includes('PASS local CSS imports nested order repeats comments offline limits containment and cycles') ||
             !result.stdout.includes('PASS native OKLab OKLCH sRGB gamut hue alpha variables and accent priority') ||
             !result.stdout.includes('PASS native RGB HSL channel variables palette panel fallback alpha and invalid syntax') ||
@@ -574,6 +576,7 @@ async function build(config) {
         if (!uiResult.stdout.includes('PASS ZIP selection cancel original TSX CSS BetterDiscord source identity limits duplicates') ||
             !uiResult.stdout.includes('PASS desktop CSS mode selection saved renderer color and source restart') ||
             !uiResult.stdout.includes('PASS desktop linked CSS named host default deny editor preserved') ||
+            !uiResult.stdout.includes('PASS desktop relative theme image consent source preservation offline restart and clear') ||
             !uiResult.stdout.includes('PASS desktop theme folder preview save restart missing import recovery and clear') ||
             !uiResult.stdout.includes('Native desktop UI: PASS'))
           throw new Error('Desktop UI or theme folder tests failed. Inspect the retained log.');

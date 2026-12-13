@@ -105,10 +105,26 @@ You can also open a theme from PowerShell in the extracted app directory. Supply
 Available in v0.1.7 and later.
 
 1. Drop the original theme into **Quick CSS**. If the background lives in a separate stylesheet, [load linked CSS](#load-linked-css) first.
-2. Choose **Use background…** below the editor and check the full image URL. **Yes** downloads that image once. The site will see your request. Approving a stylesheet never approves an image.
+2. Choose **Use background…** below the editor. Review the full path or URL before choosing **Yes**. A local image stays on your computer. For a web image the site sees one download request. Approving a stylesheet never approves an image.
 3. Open **Background** to preview, crop or undo the change. **Save and apply** keeps a local PNG. Reopening the app uses that copy offline. Clearing CSS leaves the chosen image in place. Use **Background → Remove** to clear it.
 
-The button appears for one direct HTTPS JPEG, PNG or WebP URL in a global `background-image`, a URL-only `background` or the `--background-image` variable. The editor resolves supported variables and the selected theme mode. Changing modes never replaces the saved image automatically. Relative files, redirects, query strings, animated images, gradients, multiple layers and CSS filters are unsupported. Images are limited to 20 MiB and 32 megapixels.
+The button appears for one supported JPEG, PNG or WebP image in a global `background-image`, a URL-only `background` or the `--background-image` variable. The editor resolves supported variables and the selected theme mode. Changing modes never replaces the saved image automatically. Images are limited to 20 MiB and 32 megapixels. Redirects, query strings, animated backgrounds, gradients, multiple layers and CSS filters are unsupported.
+
+#### Relative images and placement
+
+Available in source builds after v0.1.7. Drop the main stylesheet or its folder so BetterPhoenix knows where the image belongs. For example, `parts/colors.css` can point at `url("../images/sky.png")` inside the same theme folder. The combined editor copy adjusts the path and leaves the source files alone. You can use up to 512 distinct image references. Links to other folders, absolute file paths and encoded paths are unsupported.
+
+Pasting CSS does not grant access to files. Clearing the editor or restarting forgets the folder. The saved PNG still works offline. Reopen the original theme to pick another local image. In a linked stylesheet a relative image resolves against the stylesheet’s HTTPS URL and still requires your approval.
+
+The editor can also use size and alignment from a single background layer. For example, a theme folder containing a stylesheet and an `images` subfolder can use this rule.
+
+```css
+body {
+    background: url("images/sky.png") right top / contain no-repeat;
+}
+```
+
+Choosing **Use background…** in this example fits the entire image against the upper right corner. `contain` selects **Fit** and `cover` selects **Fill**. Separate `background-size` and `background-position` declarations also work. Use one or two alignment keywords or percentages from 0% to 100%. Pixel offsets, tiling and scrolling effects are unavailable. Reapply the background to use later CSS placement changes. Manual changes in **Background** still work.
 
 ### Load linked CSS
 

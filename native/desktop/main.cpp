@@ -290,6 +290,7 @@ struct Result {
     bp::ImageInfo image;
     std::wstring editor;
     bp::ImageInfo fallbackImage;
+    std::optional<phoenix_wallpaper::Framing> importedFrame;
     std::vector<bp::ClientInfo> clients;
     bp::Theme savedTheme;
     bp::fs::path output;
@@ -469,6 +470,7 @@ private:
     bool loadingLinks_ = false;
     bool loadingWallpaper_ = false;
     bool hasWallpaper_ = false;
+    bp::theme_source::ImageFiles themeImages_;
     std::atomic<bool> cancelLinks_{false};
     bool scanned_ = false;
     bool advancedClient_ = false;
@@ -972,10 +974,10 @@ private:
                 if (result->undoImage) {
                     theme_.framing = undoFrame_;
                     undoAsset_.reset();
-                } else if (result->markChanged && theme_.wallpaperAsset != image_.assetPath) {
+                } else if (result->markChanged && (theme_.wallpaperAsset != image_.assetPath || result->importedFrame)) {
                     undoAsset_ = theme_.wallpaperAsset;
                     undoFrame_ = theme_.framing;
-                    theme_.framing = {};
+                    theme_.framing = result->importedFrame.value_or(phoenix_wallpaper::Framing{});
                 }
                 syncFrame();
                 theme_.wallpaperAsset = image_.assetPath;
@@ -1154,9 +1156,11 @@ private:
             result.undoImage = true;
         });
     }
-    void importImage(const bp::fs::path& source, bool paste = false) {
+    void importImage(const bp::fs::path& source, bool paste = false,
+                     std::optional<phoenix_wallpaper::Framing> frame = {}) {
         const std::wstring fallbackAsset = theme_.wallpaperAsset;
-        startJob(ResultKind::Image, L"Decoding and preparing your image...", [this, source, fallbackAsset, paste](Result& result) {
+        startJob(ResultKind::Image, L"Decoding and preparing your image...", [this, source, fallbackAsset, paste, frame](Result& result) {
+            result.importedFrame=frame;
             try { result.image = paste ? model_.pasteImage() : model_.importImage(source); }
             catch (...) {
                 if (!fallbackAsset.empty()) {
@@ -1186,6 +1190,7 @@ private:
         try {
             auto source = bp::utf8(value);
             if (theme_.quickCss != source) {
+                if (source.empty()) themeImages_={};
                 theme_.quickCss = std::move(source);
                 changed();
                 SetTimer(hwnd_, kCssTimer, 250, nullptr);
@@ -1208,9 +1213,9 @@ private:
                 return;
             }
             const auto result = bp::quick_css::compile(theme_,input,bp::quick_css::Target::linkedPreview);
-            hasWallpaper_=result.wallpaper.has_value();
+            hasWallpaper_=result.wallpaper.has_value() || themeImages_.contains(result.localImage);
             show(kWallpaper,page_==5 && hasWallpaper_);
-            if (!result.mapped && !result.panelSelectors && result.skipped && !hasWallpaper_) {
+            if (!result.mapped && !result.panelSelectors && result.skipped && !result.hasImage()) {
                 cssSummary_=L"No local styles. Choose Load linked CSS for direct HTTPS imports.";
                 invalidate();
                 return;
@@ -1223,7 +1228,11 @@ private:
             else if (result.panelSelectors)
                 cssSummary_+=L"  Sent "+std::to_wstring(result.panelSelectors)+
                     (result.panelSelectors==1 ? L" selector to plugins." : L" selectors to plugins.");
-            if (hasWallpaper_) cssSummary_=std::to_wstring(result.mapped)+L" of 8 colors. Background from "+bp::wide(result.wallpaper->host)+L".";
+            if (result.wallpaper) cssSummary_=std::to_wstring(result.mapped)+L" of 8 colors. Background from "+bp::wide(result.wallpaper->host)+L".";
+            else if (!result.localImage.empty()) {
+                if (hasWallpaper_) cssSummary_+=L"  Image: "+bp::wide(result.localImage);
+                else if (theme_.wallpaperAsset.empty()) cssSummary_+=L"  Open the theme folder to use its image.";
+            }
             else if (result.skipped && !result.panelLimited && !result.translucent) cssSummary_ += L"  " + bp::wide(result.firstGap) + L".";
         } catch (const std::exception& error) {
             cssSummary_ = bp::wide(error.what());
@@ -1264,10 +1273,26 @@ private:
         if (busy_ || !readCssEditor()) return;
         try {
             // Recompile the current editor contents, even during the preview debounce.
-            const auto target=bp::quick_css::compile(theme_,theme_.quickCss,bp::quick_css::Target::linkedPreview).wallpaper;
+            const auto sheet=bp::quick_css::compile(theme_,theme_.quickCss,bp::quick_css::Target::linkedPreview);
+            if (!sheet.localImage.empty()) {
+                const auto image=themeImages_.checked(sheet.localImage);
+                const auto prompt=L"Use this local image?\n\n"+image.wstring()+
+                    L"\n\nBetterPhoenix will keep a copy. Preview it under Background before saving.";
+                if (MessageBoxW(hwnd_,prompt.c_str(),L"Use theme background",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES) {
+                    setMessage(L"Your background is unchanged.");
+                    return;
+                }
+                if (busy_ || closing_ || updateRestarting_) return;
+                // Recheck after the modal prompt, before opening the file.
+                if (themeImages_.checked(sheet.localImage)!=image)
+                    throw std::runtime_error("The theme folder changed. Reopen the theme.");
+                importImage(image,false,sheet.imageFrame);
+                return;
+            }
+            const auto& target=sheet.wallpaper;
             if (!target) {
                 showCssSummary();
-                setMessage(L"No supported HTTPS background found in this CSS.",true);
+                setMessage(L"No supported background found in this CSS.",true);
                 return;
             }
             const auto prompt=L"Download this image once?\n\n"+bp::wide(target->url())+
@@ -1279,7 +1304,8 @@ private:
             if (busy_ || closing_ || updateRestarting_) return;
             loadingWallpaper_=true;
             cancelLinks_.store(false);
-            startJob(ResultKind::Image,L"Preparing theme background...",[this,link=*target](Result& result) {
+            startJob(ResultKind::Image,L"Preparing theme background...",[this,link=*target,frame=sheet.imageFrame](Result& result) {
+                result.importedFrame=frame;
                 bp::linked_css::Download download(cancelLinks_);
                 const auto bytes=download(link,bp::maxLinkedImageBytes);
                 if (cancelLinks_.load()) return;
@@ -1335,7 +1361,7 @@ private:
             file = filename;
         }
         try {
-            const auto sheet=bp::theme_source::read(file);
+            auto sheet=bp::theme_source::read(file);
             const bool linked=sheet.skipped && !bp::linked_css::origins(sheet.css).empty();
             const auto mapped=bp::quick_css::compile(theme_,sheet.css,linked ? bp::quick_css::Target::linkedPreview : bp::quick_css::Target::desktop).mapped;
             const auto editor=cssForEditor(sheet.css);
@@ -1343,8 +1369,9 @@ private:
                     L"Import CSS", MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
             page_ = 5;
             layout();
-            SetWindowTextW(control(kCss), editor.c_str());
-            if (!readCssEditor()) return;
+            if (!SetWindowTextW(control(kCss), editor.c_str()) || !readCssEditor()) return;
+            themeImages_=std::move(sheet.images);
+            showCssSummary();
             if (sheet.skipped) {
                 const std::wstring summary=mapped ? std::to_wstring(mapped)+L" of 8 palette colors found." : L"No palette changes.";
                 setMessage(summary+(linked ? L" Choose Load linked CSS to review sites." : L" External or conditional imports skipped."),true);

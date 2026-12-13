@@ -285,6 +285,67 @@ void testLinkedCss() {
     std::puts("PASS linked CSS explicit hosts relative cache limits denial and offline palette");
 }
 
+void testRelativeImages(const fs::path& root) {
+    const auto folder=root/L"Theme pictures";
+    const auto entry=folder/L"Theme.theme.css";
+    const std::string original=R"CSS(@import "dark/colors.css";
+        @import "light/colors.css" (prefers-color-scheme: light);
+        body{background-image:var(--picture)})CSS";
+    const std::string child=R"CSS(/* url(ghost.png) */
+        :root{--label:"url(ghost.png)";--picture:URL('art/blue sky.PNG')})CSS";
+    write(entry,original);
+    write(folder/L"dark/colors.css",child);
+    write(folder/L"light/colors.css",child);
+    const auto sheet=theme_source::read(folder);
+    auto base=preset(0);
+    const auto dark=quick_css::compile(base,sheet.css);
+    base.cssMode=L"light";
+    const auto light=quick_css::compile(base,sheet.css);
+    require(dark.localImage=="dark/art/blue sky.PNG" && light.localImage=="light/art/blue sky.PNG" &&
+            !dark.wallpaper && sheet.images.names.size()==2 && sheet.images.contains(dark.localImage) &&
+            sheet.images.contains(light.localImage) && sheet.css.find("/* url(ghost.png) */")!=sheet.css.npos &&
+            read(entry)==original && read(folder/L"dark/colors.css")==child && read(folder/L"light/colors.css")==child,
+            "Nested image references lost source scope or changed an original");
+    rejects([&]{sheet.images.checked(dark.localImage);},"Missing image");
+    write(folder/wide(dark.localImage),"image placeholder");
+    require(sheet.images.checked(dark.localImage)==fs::canonical(folder/wide(dark.localImage)),
+            "Referenced local image path");
+    rejects([&]{sheet.images.checked("light/unlisted.png");},"Unlisted path");
+    rejects([&]{theme_source::ImageFiles{}.checked(dark.localImage);},"No folder after restart");
+    write(entry,"@import 'dark/colors.css';");
+    write(folder/L"dark/colors.css",":root{--background-image:url(../art/sky.jpg)}");
+    const auto shared=theme_source::read(entry);
+    require(quick_css::compile(base,shared.css).localImage=="art/sky.jpg","Parent folder in selected theme");
+    const std::string direct=":root{--background-image:url('./art/sky.jpg')}";
+    write(entry,direct);
+    const auto single=theme_source::read(entry);
+    require(single.css==direct && single.images.contains(quick_css::compile(base,direct).localImage),
+            "Top-level stylesheet changed or lost its base");
+    write(entry,"@import 'dark/colors.css';");
+    for (auto name:{"../../outside.png","/root.png","//network/art.jpg","C:/outside.png","file:///sky.jpg",
+                    "image.jpg?query","dir./x.png","x.svg","stream:photo.png","a%2fb.png","~/../outside.txt"}) {
+        write(folder/L"dark/colors.css",std::string(":root{--accent:#abc;--background-image:url(")+name+")}");
+        const auto invalid=theme_source::read(entry);
+        require(invalid.images.names.empty() && !quick_css::compile(base,invalid.css).hasImage(),
+                "An unsupported file escaped the selected theme");
+    }
+    namespace links=bp::linked_css;
+    const auto source=links::stylesheet("https://themes.example.org/themes/start.css");
+    unsigned requests=0;
+    const auto remote=links::expand(source,links::origins(source),[&](const links::Link& ref,size_t)->std::string {
+        ++requests;
+        require(ref.resource==links::Resource::css,"Fetching CSS must not load an image");
+        if (ref.path=="/themes/start.css") return "@import 'parts/colors.css';body{background:var(--photo)}";
+        require(ref.path=="/themes/parts/colors.css","Relative stylesheet URL");
+        return ":root{--photo:/* hero */url(../art/bg.webp);--light:url(/cover.png)}";
+    });
+    const auto linked=quick_css::compile(base,remote.css);
+    require(requests==2 && linked.wallpaper && linked.wallpaper->url()=="https://themes.example.org/themes/art/bg.webp" &&
+            linked.localImage.empty() && remote.css.find("https://themes.example.org/cover.png")!=remote.css.npos,
+            "Resolve images against the linked file without a download");
+    std::puts("PASS relative images nested source bases modes local boundaries and separate remote approval");
+}
+
 void testWallpaperCss() {
     auto base=preset(0);
     const auto sheet=R"CSS(
@@ -322,6 +383,36 @@ void testWallpaperCss() {
         require(!quick_css::compile(base,std::string(":root{--accent:#abc;--background-image:")+value+"}").wallpaper,
                 "Unreviewable or unsupported wallpaper offered");
     }
+    const auto framed=quick_css::compile(base,R"CSS(
+        :root { --art:url("https://images.example/a.jpg"); --x:25%; --fit:contain; }
+        body { background-size:cover; background:var(--art) var(--x) bottom / var(--fit) no-repeat fixed; }
+    )CSS");
+    const auto bounds=phoenix_wallpaper::place(framed.imageFrame,300,100,100,100);
+    require(framed.wallpaper && framed.imageFrame.fit && framed.imageFrame.x==0.25 && framed.imageFrame.y==1 &&
+            bounds.left==50 && bounds.width==100,"Shorthand URL, position, size or native projection");
+    const auto later=quick_css::compile(base,R"CSS(
+        body { background-position:top left !important; background:url("dark/art/blue sky.PNG") right bottom/contain;
+               background-size:cover; }
+    )CSS");
+    require(later.localImage=="dark/art/blue sky.PNG" && !later.imageFrame.fit &&
+            later.imageFrame.x==0 && later.imageFrame.y==0,"Shorthand priority and subsequent size override");
+    const auto reset=quick_css::compile(base,R"CSS(
+        :root { background-position:right; background-size:contain; background:url(art/sun.png); }
+    )CSS");
+    require(reset.localImage=="art/sun.png" && reset.imageFrame.centeredFill(),"Shorthand did not reset layout");
+    const auto fill=quick_css::compile(base,"body{background:url(art/sky.jpg) right center/cover}");
+    require(fill.hasImage() && !fill.imageFrame.fit && fill.imageFrame.x==1 && fill.imageFrame.y==0.5,
+            "Explicit cover must use fill");
+    const auto aligned=quick_css::compile(base,R"CSS(
+        :root { --align: bottom; background-image:url(art/moon.png); background-position:var(--align); }
+    )CSS");
+    require(aligned.imageFrame.y==1 && aligned.imageFrame.x==0.5 && base.framing.centeredFill(),
+            "One-axis keyword or preview changed existing framing");
+    for (auto bad:{"url(x.png),url(y.jpg)","url(x.png) 200% 0/contain","url(x.png) left/cover/cover",
+                   "url(x.png) repeat","url(x.png) top/unknown","url(x.png) url(y.jpg)"})
+        require(!quick_css::compile(base,std::string("body{--accent:#ace;background:")+bad+"}").hasImage(),
+                std::string("Invalid or unsupported shorthand was offered as a single picture ")+bad);
+    std::puts("PASS native CSS background shorthand alignment size projection and reset");
     std::puts("PASS theme wallpaper cascade mode scopes priority URL boundaries and no implicit load");
 }
 
@@ -792,7 +883,7 @@ int wmain(int argc, wchar_t** argv) {
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
         testContract(fs::path(argv[2]));
-        testThemeSource(testRoot); testLinkedCss(); testWallpaperCss(); testCssCascade(testRoot); testQuickCss(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
+        testThemeSource(testRoot); testLinkedCss(); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testQuickCss(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
         std::cout << "PASS: Native desktop core: " << checks << " checks passed (shared theme contract, WIC images, persistence, receipts, portable export).\n";
         // This unique task-owned directory is the only recursive cleanup target.
         const auto physical = fs::canonical(testRoot);

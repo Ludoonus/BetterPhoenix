@@ -5,6 +5,7 @@
 #include "panel_css.hpp"
 #include "css_rules.hpp"
 #include "linked_css.hpp"
+#include "background_css.hpp"
 #include "../../vendor/phoenix-themes/src/theme_css.hpp"
 #include <map>
 #include <optional>
@@ -21,6 +22,9 @@ struct Result {
     bool panelLimited = false;
     unsigned translucent = 0;
     std::optional<linked_css::Link> wallpaper;
+    std::string localImage;
+    phoenix_wallpaper::Framing imageFrame;
+    bool hasImage() const { return wallpaper.has_value() || !localImage.empty(); }
 };
 struct Declaration {
     std::string value;
@@ -29,6 +33,7 @@ struct Declaration {
     mutable bool consumed = false;
     unsigned rank = 0;
     bool scoped = false;
+    bool shorthand = false;
 };
 using Variables = std::map<std::string, Declaration>;
 inline std::string trim(const std::string& value) { return phoenix_theme::TrimAscii(value); }
@@ -76,7 +81,7 @@ inline std::string resolve(const std::string& value, const Variables& vars,const
 
 enum class Target { desktop, paletteOnly, linkedPreview };
 inline Result compile(const Theme& base, std::string source, Target target=Target::desktop) {
-    Result result{base, 0, 0, {}, {}, 0, false, 0, {}};
+    Result result{base, 0, 0, {}, {}, 0, false, 0, {}, {}, {}};
     if (source.size() > 512 * 1024 || source.find('\0') != std::string::npos)
         throw std::runtime_error("Use a UTF-8 CSS file up to 512 KiB.");
     if (source.rfind("\xef\xbb\xbf", 0) == 0) source.erase(0, 3);
@@ -178,18 +183,27 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
                     if (end!=value.npos && syntax::strip(std::string_view(value).substr(4,end-4))=="--background-image")
                         separateWallpaperLayer=true;
                 }
-                const auto& property=image ? imageKey : key;
-                const bool global=match.root && (custom || image || key=="container-name");
-                if (global) assign(vars,property,{value,start,important,false,match.root,!root});
-                if (match.body && (custom || image)) {
-                    if (body.size()>=16384) fail("Too many body variables.");
-                    body.push_back({group,property,{value,start,important,false,match.body,true}});
+                const bool layout=target!=Target::paletteOnly && (key=="background-position" || key=="background-size");
+                const bool global=match.root && (custom || image || layout || key=="container-name");
+                const bool onBody=match.body && (custom || image || layout);
+                const bool shorthand=image && key=="background";
+                const auto store=[&](const std::string& name) {
+                    if (global) assign(vars,name,{value,start,important,false,match.root,!root,shorthand});
+                    if (onBody) {
+                        if (body.size()>=16384) fail("Too many body variables.");
+                        body.push_back({group,name,{value,start,important,false,match.body,true,shorthand}});
+                    }
+                };
+                store(image ? imageKey : key);
+                if (shorthand) {
+                    store("background-position");
+                    store("background-size");
                 }
                 const auto normalized=panelEligible ? panel::value(key,value) : std::string{};
                 if (!normalized.empty()) {
                     properties+=key+":"+normalized+(important ? "!important;" : ";");
                     if (root) forwarded.insert(key);
-                } else if (!global && !(match.body && (custom || image))) gap(start,key);
+                } else if (!global && !onBody) gap(start,key);
             }
             if (item.end=='}') break;
         }
@@ -274,11 +288,42 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
             const auto& decl=it->second;
             try {
                 const auto value=resolve(decl.value,scope,child ? &vars : nullptr);
-                result.wallpaper=linked_css::wallpaper(value);
+                std::string name;
+                if (decl.shorthand) {
+                    if (auto layer=background_css::parse(value,true)) name=std::move(layer->image);
+                } else name=linked_css::wallpaperToken(value);
+                result.wallpaper=linked_css::link(name,nullptr,linked_css::Resource::image);
+                if (!result.wallpaper) result.localImage=theme_source::detail::imagePath(name);
             } catch (const std::runtime_error&) { /* Unsupported CSS image expression. */ }
-            if (result.wallpaper) decl.consumed=true;
+            if (result.hasImage()) {
+                decl.consumed=true;
+                // Layout properties do not inherit. Use the scope that supplied
+                // the image and the same priority/order rules as every color.
+                for (const auto* property:{"background-size","background-position"}) {
+                    auto layout=scope.find(property);
+                    if (layout==scope.end()) continue;
+                    const auto& item=layout->second;
+                    try {
+                        const auto text=resolve(item.value,scope,child ? &vars : nullptr);
+                        const bool size=std::string_view(property)=="background-size";
+                        background_css::Layer layer;
+                        if (item.shorthand || !size) {
+                            const auto parsed=background_css::parse(text,item.shorthand);
+                            if (!parsed) { if (child) gap(item.line,property); continue; }
+                            layer=*parsed;
+                        } else layer.fit=background_css::parseSize(phoenix_theme::LowerAscii(trim(text)));
+                        if (size && layer.fit) result.imageFrame.fit=*layer.fit;
+                        if (!size && layer.position) {
+                            result.imageFrame.x=layer.position->x;
+                            result.imageFrame.y=layer.position->y;
+                        }
+                        item.consumed=item.shorthand || (size ? layer.fit.has_value() : layer.position.has_value());
+                    } catch (const std::runtime_error&) { /* Unresolved layout variable. */ }
+                    if (!item.consumed && child) gap(item.line,property);
+                }
+            }
             else if (child) gap(decl.line,key);
-            if (result.wallpaper || !separateWallpaperLayer) break;
+            if (result.hasImage() || !separateWallpaperLayer) break;
         }
     }
     // The plugin document has no Discord html element or host containers.
@@ -356,10 +401,10 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
     }
     for (const auto& [key, variable] : vars)
         if (!variable.consumed && !forwarded.contains(key)) gap(variable.line,key);
-    if (!result.mapped && !result.wallpaper && result.panelCss.empty() && skippedImport && target==Target::linkedPreview) return result;
-    if (!result.mapped && !result.wallpaper && result.panelCss.empty() && skippedImport)
+    if (!result.mapped && !result.hasImage() && result.panelCss.empty() && skippedImport && target==Target::linkedPreview) return result;
+    if (!result.mapped && !result.hasImage() && result.panelCss.empty() && skippedImport)
         throw std::runtime_error("No local styles found. Drop the main CSS file with its imports. Remote and conditional imports are skipped.");
-    if (!result.mapped && !result.wallpaper && result.panelCss.empty() && (!vars.empty() || result.skipped))
+    if (!result.mapped && !result.hasImage() && result.panelCss.empty() && (!vars.empty() || result.skipped))
         throw std::runtime_error("No supported palette or plugin styles found. Use :root { --accent-color: #f4a77f; }");
     return result;
 }

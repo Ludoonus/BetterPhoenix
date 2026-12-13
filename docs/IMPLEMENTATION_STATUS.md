@@ -35,6 +35,10 @@ After `npm run build:desktop`, run `node scripts/check-theme-sources.mjs --downl
 
 ### Theme backgrounds
 
+Source builds after v0.1.7 resolve local and HTTPS image paths against the stylesheet that contains them. The [Windows model checks](../native/desktop/core_tests.cpp) cover duplicate names in light and dark subfolders, local path boundaries, nested HTTPS bases, CSS shorthand, priority and native crop coordinates. The [desktop test](../native/desktop/ui_tests.cpp) declines then approves a nested local image, verifies both original files, saves the top-right Fit placement and reopens the saved image after the source PNG is removed. The editor forgets the imported folder on restart.
+
+These checks use controlled fixtures. The linked image test verifies URL resolution without downloading a picture. A full visual comparison of positioned backgrounds inside Phoenix remains open. See [relative images and placement](GETTING_STARTED.md#relative-images-and-placement).
+
 In v0.1.7 the desktop app can [import a wallpaper](GETTING_STARTED.md#use-a-theme-background) from the original CSS. Both pinned entry files below were tested in fresh Windows profiles, first alone and then with their linked stylesheets. Each test declined the initial image request, approved the exact URL on a second attempt, verified the preview controls and saved and reopened the local PNG. The original files kept their SHA-256 hashes.
 
 | Theme | Image size | With linked stylesheets |

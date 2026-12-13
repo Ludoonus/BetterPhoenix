@@ -73,14 +73,14 @@ inline std::optional<Link> link(std::string_view name,const Link* parent=nullptr
 
 // Accept a single complete CSS image token. Do not scan arbitrary declarations,
 // comments, gradients or multiple layers for URLs.
-inline std::optional<Link> wallpaper(std::string_view value) {
+inline std::string wallpaperToken(std::string_view value) {
     theme_source::detail::Prelude token(value);
     token.trivia();
     if (!word(value.substr(token.pos),"url(")) return {};
     const auto name=token.path();
     token.trivia();
     if (token.peek()) return {};
-    return link(name,nullptr,Resource::image);
+    return name;
 }
 
 using Hosts=std::set<std::string>;
@@ -161,7 +161,14 @@ inline Snapshot expand(const std::string& source,const Hosts& approved,const Fet
             active.erase(url);
             copied=end;
         });
-        append(std::string_view(text).substr(copied));
+        const auto tail=std::string_view(text).substr(copied);
+        if (!parent) append(tail);
+        else theme_source::detail::appendImages(tail,append,[&](const std::string& name) {
+            if (const auto image=link(name,parent,Resource::image)) return image->url();
+            // A remote URL must never resolve against a local theme folder.
+            if (!theme_source::detail::imagePath(name).empty()) { ++result.skipped; return std::string{}; }
+            return name;
+        });
     };
     visit(visit,source,nullptr);
     if (!result.loaded) throw std::runtime_error("No approved CSS links found.");

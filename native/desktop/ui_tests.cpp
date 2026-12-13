@@ -781,6 +781,50 @@ int wmain(int argc, wchar_t** argv) {
         click(app,822);
         save(app,model,[](const Theme& theme){return theme.quickCss.empty();});
         std::puts("PASS desktop theme folder preview save restart missing import recovery and clear");
+        close(app);
+        {
+            const auto picture=themeFolder/L"sky photo.png";
+            const auto nested=themeFolder/L"parts/colors.css";
+            const std::string originalSheet=":root{--art:url('../sky photo.png')}body{background:var(--art) right top/contain no-repeat}";
+            const auto fixture=workspace/L"theme sample.bmp";
+            makeBmp(fixture);
+            fs::create_directory(workspace/L"fixture-output");
+            const Model generator(workspace/L"fixture-output");
+            fs::copy_file(generator.importImage(fixture).file,picture);
+            const auto originalImage=pluginBytes(picture);
+            std::ofstream(themeFolder/L"Sky.theme.css") << "@import 'parts/colors.css';";
+            std::ofstream(nested) << originalSheet;
+            launch(app,executable,workspace,{},{},PluginWindows::Isolated,themeFolder);
+            wait(app,[&]{return IsWindowVisible(control(app,834));},"Missing relative wallpaper action");
+            const auto editor=text(control(app,820));
+            require(editor.find(L"sky photo.png")!=editor.npos && editor.find(workspace.wstring())==editor.npos,
+                    "Editor lost the relative image or exposed an absolute path");
+            answerPrompt(app,834,L"Use theme background",picture.c_str(),IDNO);
+            require(text(control(app,700)).find(L"unchanged")!=std::wstring::npos &&
+                    model.load().wallpaperAsset.empty(),"Declining a local wallpaper changed the saved theme");
+            answerPrompt(app,834,L"Use theme background",picture.c_str(),IDYES);
+            wait(app,[&]{return IsWindowEnabled(control(app,500)) &&
+                text(control(app,700)).find(L"Image ready: sky photo.png")!=std::wstring::npos;},"Local wallpaper did not decode");
+            save(app,model,[&](const Theme& t){return !t.wallpaperAsset.empty() && wide(t.quickCss)==editor &&
+                t.framing.fit && t.framing.x==1 && t.framing.y==0;});
+            const auto saved=model.load().wallpaperAsset;
+            require(pluginBytes(nested)==originalSheet && pluginBytes(picture)==originalImage,
+                    "A source stylesheet or image was modified");
+            close(app);
+            fs::remove(picture);
+            launch(app,executable,workspace);
+            wait(app,[&]{return IsWindowEnabled(control(app,500)) && IsWindowEnabled(control(app,401));},
+                    "Saved background failed offline");
+            click(app,105);
+            require(!IsWindowVisible(control(app,834)) && text(control(app,820))==editor &&
+                    model.imageInfo(saved).width==8 && model.load().framing.fit && model.load().framing.x==1 &&
+                    model.load().framing.y==0,"Restart retained folder access or lost wallpaper placement");
+            click(app,822);
+            click(app,101);
+            click(app,401);
+            save(app,model,[](const Theme& t){return t.wallpaperAsset.empty() && t.quickCss.empty();});
+            std::puts("PASS desktop relative theme image consent source preservation offline restart and clear");
+        }
         click(app, 101);
         require(IsWindowVisible(control(app, 400)) && !IsWindowVisible(control(app, 120)), "Background navigation should switch native controls");
         const auto bmp = workspace / L"native image fixture.bmp"; makeBmp(bmp);

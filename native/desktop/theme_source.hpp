@@ -5,10 +5,37 @@
 #include <algorithm>
 #include <fstream>
 #include <string_view>
+#include <set>
 
 namespace bp::theme_source {
 inline constexpr size_t maxBytes=512*1024;
+// Keep access to the selected folder in memory only. Pasting a path into the
+// editor or reopening quick.css cannot grant permission to open local files.
+struct ImageFiles {
+    fs::path root;
+    std::set<std::string> names;
+    bool contains(const std::string& name) const { return !root.empty() && names.contains(name); }
+    fs::path checked(const std::string& name) const {
+        if (!contains(name)) throw std::runtime_error("Reopen the original theme folder to use its images.");
+        auto path=root;
+        const auto check=[](const fs::path& item) {
+            const auto flags=GetFileAttributesW(extendedFilePath(item).c_str());
+            if (flags==INVALID_FILE_ATTRIBUTES) throw std::runtime_error("Cannot find this theme image. Check the original folder.");
+            if (flags&FILE_ATTRIBUTE_REPARSE_POINT) throw std::runtime_error("Copy the image into your theme folder instead of linking it.");
+        };
+        check(root);
+        for (const auto& part:fs::path(wide(name))) {
+            path/=part;
+            check(path);
+        }
+        if (!fs::is_regular_file(path) || fs::canonical(path)!=path)
+            throw std::runtime_error("Choose an image file inside the theme folder.");
+        return path;
+    }
+};
+
 struct Sheet {
+    ImageFiles images;
     fs::path entry;
     std::string css;
     unsigned files{}, skipped{};
@@ -153,6 +180,69 @@ inline void imports(std::string_view source,Visit visit) {
     }
 }
 
+// Only the combined editor copy needs a new base. Keep each source file
+// intact, including URL-like text inside comments and quoted CSS strings.
+template<class Append, class Resolve>
+inline void appendImages(std::string_view css, Append append, Resolve resolve) {
+    size_t copied=0;
+    for (size_t i=0;i<css.size();) {
+        if (css.substr(i).starts_with("/*")) {
+            const auto end=css.find("*/",i+2);
+            if (end==css.npos) break;
+            i=end+2;
+            continue;
+        }
+        const char c=css[i];
+        if (c=='"' || c=='\'') {
+            ++i;
+            while (i<css.size()) {
+                const char next=css[i++];
+                if (next==c) break;
+                if (next=='\\' && i<css.size()) ++i;
+            }
+            continue;
+        }
+        if (c=='\\') { i+=2; continue; }
+        const bool afterComment=i>=2 && css.substr(i-2,2)=="*/";
+        if (!word(css.substr(i),"url(") || (i && !afterComment && !space(css[i-1]) &&
+                std::string_view(":,(").find(css[i-1])==css.npos)) { ++i; continue; }
+        Prelude token(css.substr(i));
+        std::string name;
+        try { name=token.path(); }
+        catch (const std::runtime_error&) { break; }
+        if (!name.empty() && name.size()<=2048 && !name.starts_with("//") &&
+            name.find(':')==name.npos) {
+            const auto replacement=resolve(name);
+            if (replacement!=name) {
+                append(css.substr(copied,i-copied));
+                append("url(\""); append(replacement); append("\")");
+                copied=i+token.pos;
+            }
+        }
+        i+=token.pos;
+    }
+    append(css.substr(copied));
+}
+
+// Resolve from the declaring file, allowing ../ only inside the selected
+// folder. No filesystem access occurs while inspecting a stylesheet.
+inline std::string imagePath(std::string_view name, const fs::path& base={}) {
+    if (name.empty() || name.size()>1024 || name.front()=='/' ||
+        name.find_first_of("\\:*?\"<>|#%")!=name.npos ||
+        std::any_of(name.begin(),name.end(),[](unsigned char c){return c<32;})) return {};
+    auto relative=(base/wide(std::string(name))).lexically_normal();
+    if (relative.empty() || relative.has_root_path() || *relative.begin()==L"..") return {};
+    const auto ext=relative.extension().wstring();
+    if (_wcsicmp(ext.c_str(),L".jpg") && _wcsicmp(ext.c_str(),L".jpeg") &&
+        _wcsicmp(ext.c_str(),L".png") && _wcsicmp(ext.c_str(),L".webp")) return {};
+    for (const auto& part:relative) {
+        const auto& segment=part.native();
+        if (segment.empty() || segment.back()==L'.' || segment.back()==L' ') return {};
+    }
+    const auto path=utf8(relative.generic_wstring());
+    return path.size()<=1024 ? path : std::string{};
+}
+
 struct Reader {
     Sheet sheet;
     fs::path root;
@@ -226,7 +316,16 @@ struct Reader {
                 copied=end;
             }
         });
-        append(std::string_view(source).substr(copied));
+        const auto base=file.parent_path().lexically_relative(root);
+        appendImages(std::string_view(source).substr(copied),[&](std::string_view part){append(part);},
+            [&](const std::string& name) {
+                auto path=imagePath(name,base);
+                if (path.empty()) return name;
+                if (sheet.images.names.size()>=512 && !sheet.images.names.contains(path))
+                    throw std::runtime_error("Keep local themes within 512 image references.");
+                sheet.images.names.insert(path);
+                return file==sheet.entry ? name : path;
+            });
         stack.pop_back();
     }
 };
@@ -245,6 +344,7 @@ inline Sheet read(const fs::path& path) {
         throw std::runtime_error("Choose a local CSS file that exists and is not a link.");
     reader.sheet.entry=fs::canonical(entry);
     reader.root=reader.sheet.entry.parent_path();
+    reader.sheet.images.root=reader.root;
     reader.load(reader.sheet.entry);
     return std::move(reader.sheet);
 }
