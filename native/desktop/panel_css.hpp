@@ -251,11 +251,11 @@ inline bool imageValue(const std::string& text,unsigned depth) {
         return bp::css::Color{};
     },[](std::string_view token) {
         if (!token.starts_with("var(") || !token.ends_with(')')) return false;
-        token=token.substr(4,token.size()-5);
-        const auto comma=token.find(',');
-        if (comma==token.npos || !variable(bp::css::trimToken(token.substr(0,comma)))) return false;
+        const auto arguments=token.substr(4,token.size()-5);
+        const auto comma=arguments.find(',');
+        if (comma==arguments.npos || !variable(bp::css::trimToken(arguments.substr(0,comma)))) return false;
         bp::css::Gradient direction;
-        return bp::css::gradientDirection(bp::css::trimToken(token.substr(comma+1)),direction);
+        return bp::css::gradientDirection(bp::css::trimToken(arguments.substr(comma+1)),direction);
     }).has_value();
 }
 
