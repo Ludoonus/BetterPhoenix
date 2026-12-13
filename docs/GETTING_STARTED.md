@@ -208,7 +208,13 @@ To reveal the buttons only when the pointer is over the player, go to **Plugins 
 
 1. Start Discord Phoenix normally and leave its window visible. You can also open BetterPhoenix first.
 2. Open **Plugins**. When you see **Plugins ready**, select **Oneko** and choose **Enable**. You can skip **Connect Phoenix** for plugins.
-3. Bring Phoenix to the foreground and move the pointer inside the window. The cat follows without intercepting clicks. Minimize BetterPhoenix to keep plugins running. Closing it stops them.
+3. Bring Phoenix to the foreground and move the pointer inside the window. The cat follows without intercepting clicks. On v0.1.11 and earlier, minimize BetterPhoenix to keep plugins running.
+
+**On main after v0.1.11**
+
+With active plugins or a current-page CSS outline, **×** and **Alt+F4** hide the editor in the Windows notification area. Click its icon or run the same copy again to return to your edits. Right-click the icon and choose **Quit BetterPhoenix** to stop the plugins. You can also press **Alt+Space** in the editor and choose **Quit BetterPhoenix**. With no active plugins or outline, closing the editor exits normally.
+
+If Windows has no notification area, the editor minimizes instead. Each data folder runs one manager. To open a file in an existing session, drop it onto the editor. Quit first if you need to relaunch with different command-line options.
 
 If several clients are open, use **Client → Advanced** to select one. If the same build has two active processes, leave just one visible. **Find again** clears a manual selection. After an update, BetterPhoenix checks for the new installation when it sees the new window. To troubleshoot, restore minimized windows and check the selected version.
 
@@ -270,7 +276,7 @@ Portable releases use the adjacent data directory as their workspace. Source lau
 | .local/updates/ | Update preferences, verified staging and update receipts |
 | exports/ | Exported native theme directory |
 
-Updates replace the fixed program files and preserve the workspace. Before updating, close both apps and [back up the whole portable folder](UPDATES.md#back-up-or-roll-back-a-portable-install). Keep an exported bundle's directory structure together; theme JSON alone does not contain image bytes. A portable uninstall consists of closing BetterPhoenix and its themed Discord instance, then removing the extracted folder; copy data elsewhere first if you want to retain settings and photos.
+Updates replace the fixed program files and preserve the workspace. Before updating manually, quit both apps from the notification area and [back up the whole portable folder](UPDATES.md#back-up-or-roll-back-a-portable-install). Keep an exported bundle's directory structure together; theme JSON alone does not contain image bytes. A portable uninstall consists of quitting BetterPhoenix and its themed Discord instance, then removing the extracted folder; copy data elsewhere first if you want to retain settings and photos.
 
 Advanced users can select an existing workspace on the same physical volume explicitly:
 

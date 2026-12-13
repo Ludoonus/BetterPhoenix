@@ -1,6 +1,6 @@
 # Install or write a local plugin
 
-Use [BetterPhoenix v0.1.6 or newer for Windows](GETTING_STARTED.md) for these steps. Install only plugins you trust. You can minimize BetterPhoenix while using plugins. Closing the manager stops them.
+Use [BetterPhoenix v0.1.6 or newer for Windows](GETTING_STARTED.md) for these steps. Install only plugins you trust. On main after v0.1.11, closing the editor keeps plugins running in the [notification area](GETTING_STARTED.md#start-a-plugin). Right-click its icon and choose **Quit BetterPhoenix** to stop them. On earlier releases, minimize the editor instead.
 
 Windows plugin panels follow the [open Phoenix window](GETTING_STARTED.md#start-a-plugin). You can start an addon before Discord. If you minimize or close the client, its overlays hide until a matching visible window returns.
 
@@ -140,7 +140,7 @@ The example stores one local deadline and schedules one timeout. Disabling it re
 
 The source you selected stays untouched. Editing the source outside BetterPhoenix has no effect on an installed copy. To replace an installed version, remove it and add the revised folder. Keep the plugin ID stable to retain settings.
 
-`Running` means the script started. Local clock and Oneko draw click-through layers over the visible client. They cannot add interactive Discord controls. Multiple text panels can overlap. If a package interferes with startup, close the manager and move that package out of the plugins folder.
+`Running` means the script started. Local clock and Oneko draw click-through layers over the visible client. They cannot add interactive Discord controls. Multiple text panels can overlap. If a package interferes with startup, quit the manager and move that package out of the plugins folder.
 
 ## Create your own folder package
 
@@ -231,7 +231,7 @@ An exact ID takes precedence over a filename. The result follows the manager swi
 
 ## Settings and recovery
 
-Each plugin has its own storage keyed by ID. BetterDiscord files use `@name`. Vencord sources use the literal `name` in `definePlugin`. Data and activation switches live in `data/.local/plugins.sqlite3` beside the portable app. With `--workspace`, look in `.local` under that folder. Close BetterPhoenix before copying the profile. The manager ignores enable flags shipped in third-party `state.json` files. Enable previously installed third-party packages once after upgrading. Legacy DLL settings files need manual migration.
+Each plugin has its own storage keyed by ID. BetterDiscord files use `@name`. Vencord sources use the literal `name` in `definePlugin`. Data and activation switches live in `data/.local/plugins.sqlite3` beside the portable app. With `--workspace`, look in `.local` under that folder. Quit BetterPhoenix before copying the profile. The manager ignores enable flags shipped in third-party `state.json` files. Enable previously installed third-party packages once after upgrading. Legacy DLL settings files need manual migration.
 
 The script store allows 1,024 entries, 512 bytes per encoded key, 64 KiB per value and 1 MiB total per plugin. Changes are batched during execution and saved on normal shutdown. A crash can lose recent changes.
 

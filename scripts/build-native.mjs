@@ -583,6 +583,7 @@ async function build(config) {
             !uiResult.stdout.includes('PASS theme wallpaper blur approval and saved PNG hash') ||
             !uiResult.stdout.includes('PASS desktop relative theme image consent source preservation offline restart and clear') ||
             !uiResult.stdout.includes('PASS desktop theme folder preview save restart missing import recovery and clear') ||
+            !uiResult.stdout.includes('PASS desktop close and reopen retains one worker') ||
             !uiResult.stdout.includes('Native desktop UI: PASS'))
           throw new Error('Desktop UI or theme folder tests failed. Inspect the retained log.');
         receipt.checks.push({ name: 'desktop-window-controls', passed: true });

@@ -612,6 +612,10 @@ void PluginHost::startEnabled() {
     }
 }
 
+bool PluginHost::hasRunning() const {
+    return std::any_of(impl_->plugins.begin(), impl_->plugins.end(), [](const auto& plugin) { return plugin.running; });
+}
+
 void PluginHost::stopAll() {
     for (const auto& p : impl_->plugins) {
         if (!p.running) continue;

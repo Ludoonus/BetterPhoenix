@@ -77,6 +77,7 @@ public:
     // Stops one plugin by id; idempotent.
     void stop(const std::wstring& id);
     void startEnabled();
+    bool hasRunning() const;
     std::wstring stopTimedOut();
     std::wstring takeNotice();
     HWND keyboardPanel(const std::wstring& id);

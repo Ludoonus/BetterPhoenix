@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "navigation_target.hpp"
+#include "desktop_session.hpp"
 #include "core.hpp"
 #include "theme_source.hpp"
 #include "client_refresh.hpp"
@@ -196,9 +197,44 @@ ULONGLONG launch(OwnedApp& app, const fs::path& executable, const fs::path& work
     }, "The portable Plugins page did not become ready");
     return GetTickCount64() - started;
 }
-void close(OwnedApp& app) {
+void reopenProfile(OwnedApp& app, const fs::path& exe, const fs::path& profile, bool expectTray) {
+    require(GetMenuState(GetSystemMenu(app.window, FALSE), desktop::quitCommand, MF_BYCOMMAND) != static_cast<UINT>(-1),
+        "Missing Quit BetterPhoenix system menu command");
+    const auto prior = workers(app, exe);
+    require(prior.size() == 1, "Expected a single plugin worker before closing the editor");
+    const DWORD worker = GetProcessId(prior.front().get());
+    send(app.window, WM_SYSCOMMAND, SC_CLOSE);
+    wait(app, [&] { return !IsWindowVisible(app.window) || IsIconic(app.window); }, "Closing the editor did not hide it");
+    if (expectTray) require(!IsWindowVisible(app.window), "The live shell did not accept the notification icon");
+
+    // Use an explicit data path to reopen a portable session that was
+    // initially launched without --workspace. No duplicate host may start.
+    OwnedApp second;
+    auto command = quote(exe.wstring()) + L" --no-update-check --workspace " + quote((profile / L".").wstring());
+    STARTUPINFOW startup{}; startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    require(CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
+        profile.c_str(), &startup, &process) != FALSE, "Could not start a second copy of the owned manager");
+    CloseHandle(process.hThread);
+    second.process = process.hProcess;
+    second.pid = process.dwProcessId;
+    DWORD result{};
+    require(WaitForSingleObject(second.process, 5000) == WAIT_OBJECT_0 &&
+        GetExitCodeProcess(second.process, &result) && result == 0, "Second launch did not hand off to the existing editor");
+    wait(app, [&] { return IsWindowVisible(app.window) && !IsIconic(app.window); }, "Relaunch did not restore the first editor");
+    if (expectTray) {
+        send(app.window, WM_SYSCOMMAND, SC_CLOSE);
+        require(!IsWindowVisible(app.window), "Closing the restored editor did not return to the tray");
+        send(app.window, desktop::trayEvent, 0, MAKELPARAM(NIN_KEYSELECT, 1));
+        wait(app, [&] { return IsWindowVisible(app.window) != FALSE; }, "Keyboard tray activation did not restore the editor");
+    }
+    const auto after = workers(app, exe);
+    require(after.size() == 1 && GetProcessId(after.front().get()) == worker &&
+        WaitForSingleObject(prior.front().get(), 0) == WAIT_TIMEOUT, "Reopening replaced or duplicated a running plugin");
+}
+void close(OwnedApp& app, UINT command = 0) {
     require(app.process && app.window, "Only the current owned desktop process can be closed");
-    PostMessageW(app.window, WM_CLOSE, 0, 0);
+    PostMessageW(app.window, command ? WM_SYSCOMMAND : WM_CLOSE, command, 0);
     require(WaitForSingleObject(app.process, 4000) == WAIT_OBJECT_0, "The owned desktop app did not close cleanly");
     DWORD exit = 1; GetExitCodeProcess(app.process, &exit); require(exit == 0, "The owned desktop app returned an error");
     CloseHandle(app.process); app.process = nullptr; app.window = nullptr; app.pid = 0;
@@ -828,6 +864,9 @@ void verifyLivePlugins(const fs::path& exe) {
         "The fresh package should list just the disabled bundled plugin");
     click(app,811);
     const HWND first=checkSprite();
+    reopenProfile(app, exe, data, true);
+    require(checkSprite()==first,"Reopening changed the live plugin surface");
+    std::puts("PASS live tray reopen keyboard session and sprite continuity");
     click(app,103);
     click(app,600);
     wait(app,[&]{return IsWindowEnabled(control(app,600))!=FALSE;},"Rescan did not finish");
@@ -835,7 +874,7 @@ void verifyLivePlugins(const fs::path& exe) {
     require(checkSprite()==first,"Rescan replaced or duplicated the running sprite");
     click(app,100);
     require(text(control(app,701))==L"Theme off","An overlay incorrectly reported theme activation");
-    close(app);
+    close(app, desktop::quitCommand);
     require(!IsWindow(first),"Sprite survived manager shutdown");
 
     launch(app,exe,{},{},{},PluginWindows::MissingSelection);
@@ -858,7 +897,7 @@ void verifyLivePlugins(const fs::path& exe) {
     const auto resumed=checkSprite();
     click(app,811);
     wait(app,[&]{return !IsWindow(resumed) && workers(app,exe).empty();},"Disable left an overlay or worker running");
-    close(app);
+    close(app, SC_CLOSE);
     // Send input only to the isolated plugin worker, never to Discord.
     const auto source=folder/L"NoticeCheck.plugin.js";
     std::ofstream(source)<<R"JS(
@@ -1431,6 +1470,8 @@ export default definePlugin({ name: "SettingsProbe", description: "Shared API te
         require(send(control(app,810), LB_GETCOUNT) == 1 && !IsWindowEnabled(control(app,818)),
                 "A new plugin must begin disabled");
         click(app,811);
+        reopenProfile(app, portableExecutable, portableExecutable.parent_path() / L"data", false);
+        std::puts("PASS desktop close and reopen retains one worker");
         inspectLog(L"error: [Vencord] Probe: Sample details",L"WelcomeBack");
         std::cout << "PASS desktop plugin log refresh isolation reload and Vencord formatting\n";
         openSettings();

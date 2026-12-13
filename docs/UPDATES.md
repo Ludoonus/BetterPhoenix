@@ -6,7 +6,7 @@ BetterPhoenix v0.1.6 and newer use the single **BetterPhoenix-windows-x64.zip** 
 
 The earlier updater requires separate release files. It cannot read a ZIP-only release. If it reports a missing asset, use these steps once.
 
-1. Save your work, close BetterPhoenix and quit themed Discord from the tray.
+1. Save your work and quit both BetterPhoenix and themed Discord. If BetterPhoenix is in the notification area, right-click its icon and choose **Quit BetterPhoenix**.
 2. Back up the complete app folder, including **data**. Keep the backup separate.
 3. [Download and verify the new ZIP](GETTING_STARTED.md#verify-the-download). Extract it into a new writable folder.
 4. Copy your old **data** folder beside the new **betterphoenix.exe** before opening it. Leave old binaries in the backup.
@@ -30,9 +30,9 @@ The manager checks the official repository, tag, platform, asset URL and size. I
 
 ## Back up or roll back a portable install
 
-1. Save your edits. Close BetterPhoenix and the Discord window it launched. Copy the entire extracted folder, including `data`, to a separate backup before updating.
+1. Save your edits. Quit BetterPhoenix and the Discord instance it launched, including any notification area icons. Copy the entire extracted folder, including `data`, to a separate backup before updating.
 2. Reopen the original copy and choose **Updates → Check now**. When **Restart to update** becomes available, select it once. Wait for the manager to reopen. If a file is in use, close the themed Discord instance and retry.
-3. To return to the previous version after a successful upgrade, close both apps. Keep the upgraded folder for recovery. Reopen the complete pre-update backup at its original path and turn off automatic checks while testing. If you moved the folder, save the theme again to refresh the absolute background path. Avoid combining executables and DLLs from different releases.
+3. To return to the previous version after a successful upgrade, quit both apps. Keep the upgraded folder for recovery. Reopen the complete pre-update backup at its original path and turn off automatic checks while testing. If you moved the folder, save the theme again to refresh the absolute background path. Avoid combining executables and DLLs from different releases.
 
 The helper records its last transaction in `data/.local/updates/apply-last.json`. A completed transaction has phase `complete` and the installed version. The manifest and readme in the root of an extracted ZIP describe the original download. Only the eight files in the update contract are replaced. A pre-update backup is needed for a manual downgrade after successful cleanup.
 

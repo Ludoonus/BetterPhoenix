@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "navigation_layer.hpp"
+#include "desktop_session.hpp"
 #include "core.hpp"
 #include "client_refresh.hpp"
 #include "plugin_client.hpp"
@@ -39,7 +40,7 @@
 
 
 namespace {
-constexpr wchar_t kWindowClass[] = L"BetterPhoenix.Desktop";
+constexpr auto kWindowClass = bp::desktop::windowClass;
 constexpr UINT kWorkerResult = WM_APP + 1;
 constexpr UINT kRefreshResult = WM_APP + 3;
 constexpr UINT kUpdateResult = WM_APP + 2;
@@ -341,7 +342,7 @@ struct UpdateResult {
 
 class App {
 public:
-    App(bp::fs::path workspace, Options options) : workspace_(std::move(workspace)), model_(workspace_, physicalDirectory(executablePath().parent_path())), updates_(model_.root(), executablePath().parent_path(), BETTERPHOENIX_VERSION), plugins_(workspace_), options_(std::move(options)), page_(options_.importImage.empty() ? (options_.clientPath.empty() ? options_.page : 3) : 1) {
+    App(bp::fs::path workspace, Options options, const bp::desktop::Session& session) : session_(session), workspace_(std::move(workspace)), model_(workspace_, physicalDirectory(executablePath().parent_path())), updates_(model_.root(), executablePath().parent_path(), BETTERPHOENIX_VERSION), plugins_(workspace_), options_(std::move(options)), page_(options_.importImage.empty() ? (options_.clientPath.empty() ? options_.page : 3) : 1) {
         model_.prepareBundledPlugins();
         theme_ = model_.load();
         selectedClient_ = options_.clientPath;
@@ -393,6 +394,11 @@ public:
             CW_USEDEFAULT, CW_USEDEFAULT, bounds.right - bounds.left, bounds.bottom - bounds.top,
             nullptr, nullptr, instance, this);
         if (!hwnd_) throw std::runtime_error("Cannot create the desktop window.");
+        session_.attach(hwnd_);
+        if (const auto menu = GetSystemMenu(hwnd_, FALSE)) {
+            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+            AppendMenuW(menu, MF_STRING, bp::desktop::quitCommand, L"&Quit BetterPhoenix");
+        }
         BOOL dark = TRUE; DwmSetWindowAttribute(hwnd_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
         const COLORREF caption = kSidebar; DwmSetWindowAttribute(hwnd_, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
         const DWM_WINDOW_CORNER_PREFERENCE corners = DWMWCP_ROUND; DwmSetWindowAttribute(hwnd_, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners));
@@ -433,6 +439,8 @@ public:
     }
 
 private:
+    const bp::desktop::Session& session_;
+    bp::desktop::Tray tray_;
     bp::fs::path workspace_;
     bp::Model model_;
     bp::updates::Manager updates_;
@@ -873,8 +881,8 @@ private:
         const auto before=pluginClient_.target.handle;
         const bool ambiguous=pluginClient_.ambiguous;
         // Only inspect windows when the manager or a running addon needs one.
-        const bool needed=outline_.width || page_==2 || page_==3 || std::any_of(pluginList_.begin(),pluginList_.end(),
-            [](const auto& plugin){ return plugin.running; });
+        const bool needed=outline_.width || plugins_.hasRunning() ||
+            ((page_==2 || page_==3) && IsWindowVisible(hwnd_));
         if (scanned_ && needed && !options_.noPluginWindows) {
             pluginClient_=bp::plugin_client::choose(clients_,bp::plugin_client::visible(),manualClient_,native_);
             if (allowRescan && pluginClient_.unknownBuild && !busy_ && !updateRestarting_ &&
@@ -2153,7 +2161,7 @@ private:
             if (!musicOwner_.empty()) label(dc, L"Music source", left, 542, 102, 24, true, kText);
             else label(dc, empty ? L"No matches. Clear the search or add a plugin."
                             : L"Drop a ZIP, plugin folder or .plugin.js file here.", left, 542, content - 164, 24);
-            label(dc, L"Keep BetterPhoenix open while using plugins. Native DLLs have full app access.", left, 570, content, 24);
+            label(dc, L"Close to tray while plugins run. Native DLLs have full app access.", left, 570, content, 24);
         } else if (page_ == 3) {
             roundedRect(dc, rect(left, 118, content, 178), kCard, kBorder, scale(14));
             std::wstring title = !scanned_ && selectedClient_.empty() ? L"Looking for Phoenix..." :
@@ -2193,8 +2201,46 @@ private:
         BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
         SelectObject(dc, previous); DeleteObject(bitmap); DeleteDC(dc); EndPaint(hwnd_, &painting);
     }
+    void showEditor() {
+        tray_.remove();
+        ShowWindow(hwnd_, IsIconic(hwnd_) ? SW_RESTORE : SW_SHOW);
+        SetForegroundWindow(GetLastActivePopup(hwnd_));
+    }
+
     LRESULT handle(UINT message, WPARAM wparam, LPARAM lparam) {
+        if (tray_.restarted(message)) {
+            if (!tray_.add(hwnd_, icon_)) showEditor();
+            return 0;
+        }
         switch (message) {
+        case bp::desktop::reopen:
+            if (!closing_.load() && !updateRestarting_) {
+                showEditor();
+                if (wparam) setMessage(L"Already running. Drop your file here, or quit BetterPhoenix before changing startup options.", true);
+            }
+            return 0;
+        case bp::desktop::trayEvent:
+            tray_.event(hwnd_, wparam, lparam);
+            return 0;
+        case WM_SYSCOMMAND:
+            if ((wparam & 0xfff0) == bp::desktop::quitCommand) {
+                PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+                return 0;
+            }
+            // Only a user's title-bar close goes to the notification area.
+            // Explicit quit, updates, timed runs and shutdown still use WM_CLOSE.
+            if ((wparam & 0xfff0) == SC_CLOSE && !updateRestarting_ &&
+                (plugins_.hasRunning() || outline_.width)) {
+                if (IsWindowVisible(hwnd_)) {
+                    if (tray_.add(hwnd_, icon_)) ShowWindow(hwnd_, SW_HIDE);
+                    else {
+                        setMessage(L"No notification area. Use Alt+Space and Quit BetterPhoenix to stop plugins.");
+                        ShowWindow(hwnd_, SW_MINIMIZE);
+                    }
+                }
+                return 0;
+            }
+            break;
         case WM_CREATE: createControls(); layout(); return 0;
         case WM_SIZE: if (wparam != SIZE_MINIMIZED) layout(); return 0;
         case WM_GETMINMAXINFO: {
@@ -2318,11 +2364,14 @@ private:
             else if (wparam == kQuitTimer) { KillTimer(hwnd_, kQuitTimer); PostMessageW(hwnd_, WM_CLOSE, 0, 0); }
             return 0;
         case WM_CLOSE:
+            if (dirty_ && !options_.quitAfterMs && !IsWindowVisible(hwnd_)) showEditor();
             if (dirty_ && !options_.quitAfterMs && MessageBoxW(hwnd_, L"There are unsaved theme changes. Close without saving?", L"BetterPhoenix", MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) != IDYES) return 0;
             closing_.store(true); cancelLinks_.store(true); updates_.cancel();
             if (updateWorker_.joinable()) updateWorker_.join();
             if (worker_.joinable()) worker_.join(); DestroyWindow(hwnd_); return 0;
         case WM_DESTROY: {
+            session_.detach(hwnd_);
+            tray_.remove();
             KillTimer(hwnd_,kNavigationTimer);
             navigation_.reset();
             closing_.store(true); cancelLinks_.store(true); KillTimer(hwnd_, kStatusTimer); KillTimer(hwnd_, kQuitTimer);
@@ -2372,7 +2421,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR commandLine, i
                 result = 0;
             } else {
                 if (options.workspace.empty()) options.workspace = findWorkspace();
-                App app(options.workspace, options); result = app.run(instance, show);
+                bp::desktop::Session session(physicalDirectory(options.workspace));
+                const bool hasRequest = !options.importImage.empty() || !options.installPlugin.empty() ||
+                    !options.importCss.empty() || !options.clientPath.empty();
+                if (session.acquire(hasRequest)) {
+                    App app(options.workspace, options, session);
+                    result = app.run(instance, show);
+                } else result = hasRequest ? 2 : 0;
             }
         }
     } catch (const std::exception& error) {
