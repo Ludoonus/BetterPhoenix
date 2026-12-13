@@ -15,6 +15,8 @@ Windows plugin panels follow the [open Phoenix window](GETTING_STARTED.md#start-
 
 **Source builds after v0.1.10** also follow [imports from other plugins](VENCORD_COMPAT.md#imports-from-other-plugins) inside the selected repository ZIP. Review the whole source you are importing. Referenced modules run inside the selected plugin’s worker when you enable it. Other plugins keep their own switches and saved settings.
 
+Source builds after v0.1.10 also list [themes in mixed ZIPs](GETTING_STARTED.md#open-a-theme-zip). Choosing a theme opens Quick CSS. It never starts a plugin.
+
 The picker lists source files. A listed plugin can still need modules, Discord features or patches that the native runtime lacks. If import fails, the picker stays open so you can choose another plugin. Reopen the ZIP to add more.
 
 The importer recognizes the Vencord repository layout, individual plugin folders with an index file, and standalone BetterDiscord `.plugin.js` files. For a multi-file BetterDiscord package with a manifest, [install the extracted folder](#try-a-folder). Use ordinary, unencrypted ZIPs up to 32 MiB with at most 16,384 entries and 512 candidates. Vencord source limits are 1 MiB per module and 4 MiB per import. Standalone BetterDiscord scripts can be up to 8 MiB. Keep script filenames to letters, digits, spaces, underscores, periods and hyphens.

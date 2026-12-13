@@ -5,6 +5,7 @@
 #include "plugin_client.hpp"
 #include "quick_css.hpp"
 #include "theme_source.hpp"
+#include "theme_archive.hpp"
 #include "linked_download.hpp"
 #include "plugin_options.hpp"
 #include <fstream>
@@ -469,6 +470,7 @@ private:
     bool dirty_ = false;
     bool updating_ = false;
     std::unique_ptr<bp::PluginArchive> archive_;
+    bool archiveFromCss_ = false;
     std::wstring musicOwner_;
     bool musicDirty_ = false;
     bp::MusicSources musicSources_;
@@ -1305,6 +1307,23 @@ private:
                 amount << L"\n\nThe saved copy will have a " << sheet.blur << L" px blur.";
                 effect=amount.str();
             }
+            if (!sheet.localImage.empty() && themeImages_.archiveImage) {
+                if (!themeImages_.contains(sheet.localImage)) throw std::runtime_error("Reopen the original theme ZIP to use its images.");
+                const auto prompt=L"Use this image from the theme ZIP?\n\n"+themeImages_.root.wstring()+L"\n"+
+                    bp::wide(sheet.localImage)+effect+L"\n\nPreview the copy under Background before saving.";
+                auto read=themeImages_.archiveImage;
+                if (MessageBoxW(hwnd_,prompt.c_str(),L"Use theme background",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES) {
+                    setMessage(L"Your background is unchanged.");
+                    return;
+                }
+                if (busy_ || closing_ || updateRestarting_) return;
+                startJob(ResultKind::Image,L"Preparing theme background...",
+                    [this,read,name=sheet.localImage,frame=sheet.imageFrame,blur=sheet.blur](Result& result) {
+                        result.importedFrame=frame;
+                        result.image=bp::importLinkedImage(model_.root(),bp::fs::path(bp::wide(name)).filename().wstring(),read(name),blur);
+                    });
+                return;
+            }
             if (!sheet.localImage.empty()) {
                 const auto image=themeImages_.checked(sheet.localImage);
                 const auto prompt=L"Use this local image?\n\n"+image.wstring()+effect+
@@ -1387,32 +1406,38 @@ private:
         if (file.empty()) {
             wchar_t filename[32768]{};
             OPENFILENAMEW picker{}; picker.lStructSize = sizeof(picker); picker.hwndOwner = hwnd_;
-            picker.lpstrFilter = L"CSS themes\0*.css\0\0"; picker.lpstrFile = filename;
+            picker.lpstrFilter = L"CSS themes and ZIPs\0*.css;*.zip\0\0"; picker.lpstrFile = filename;
             picker.nMaxFile = static_cast<DWORD>(std::size(filename));
             picker.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
             if (!GetOpenFileNameW(&picker)) return;
             file = filename;
         }
         try {
-            auto sheet=bp::theme_source::read(file);
-            const bool linked=sheet.skipped && !bp::linked_css::origins(sheet.css,sheet.imports).empty();
-            const auto mapped=bp::quick_css::compile(theme_,sheet.css,linked ? bp::quick_css::Target::linkedPreview : bp::quick_css::Target::desktop).mapped;
-            const auto editor=bp::wide(bp::theme_source::editorText(sheet.css,&sheet.imports));
-            if (!theme_.quickCss.empty() && MessageBoxW(hwnd_, L"Replace the current CSS in the editor? Your saved theme stays unchanged until you save.",
-                    L"Import CSS", MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
-            page_ = 5;
-            layout();
-            if (!SetWindowTextW(control(kCss), editor.c_str()) || !readCssEditor()) return;
-            themeImages_=std::move(sheet.images);
-            themeImports_=std::move(sheet.imports);
-            showCssSummary();
-            if (sheet.skipped) {
-                const std::wstring summary=mapped ? std::to_wstring(mapped)+L" of 8 palette colors found." : L"No palette changes.";
-                setMessage(summary+(linked ? L" Choose Load linked CSS to review sites." : L" External or conditional imports skipped."),true);
-            }
-            else if (sheet.files>1) setMessage(std::to_wstring(sheet.files)+L" CSS files combined. Review the preview, then save.");
-            else setMessage(L"CSS imported. Review the preview, then save.");
+            if (!_wcsicmp(file.extension().c_str(),L".zip")) openArchive(file,bp::PluginArchive::Filter::themes);
+            else previewCss(bp::theme_source::read(file));
         } catch (const std::exception& error) { setMessage(bp::wide(error.what()), true); }
+    }
+    void previewCss(bp::theme_source::Sheet sheet) {
+        const bool linked=sheet.skipped && !bp::linked_css::origins(sheet.css,sheet.imports).empty();
+        const auto mapped=bp::quick_css::compile(theme_,sheet.css,linked ? bp::quick_css::Target::linkedPreview : bp::quick_css::Target::desktop).mapped;
+        const auto editor=bp::wide(bp::theme_source::editorText(sheet.css,&sheet.imports));
+        if (!theme_.quickCss.empty() && MessageBoxW(hwnd_, L"Replace the current CSS in the editor? Your saved theme stays unchanged until you save.",
+                L"Import CSS", MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
+        closeOptions();
+        page_ = 5;
+        if (archive_) { showArchive(nullptr); refreshPlugins(); }
+        else layout();
+        if (!SetWindowTextW(control(kCss), editor.c_str()) || !readCssEditor()) return;
+        themeImages_=std::move(sheet.images);
+        themeImports_=std::move(sheet.imports);
+        showCssSummary();
+        if (sheet.skipped) {
+            const std::wstring summary=mapped ? std::to_wstring(mapped)+L" of 8 palette colors found." : L"No palette changes.";
+            setMessage(summary+(linked ? L" Choose Load linked CSS to review sites." : L" External or conditional imports skipped."),true);
+        }
+        else if (sheet.files>1) setMessage(std::to_wstring(sheet.files)+L" CSS files combined. Review the preview, then save.");
+        else setMessage(L"CSS imported. Review the preview, then save.");
+        SetFocus(control(kCss));
     }
     void browseClient() {
         wchar_t filename[32768]{};
@@ -1575,11 +1600,26 @@ private:
         }
     }
 
+    void openArchive(const bp::fs::path& source,bp::PluginArchive::Filter filter) {
+        auto archive=std::make_unique<bp::PluginArchive>(source,filter);
+        const auto& entries=archive->entries();
+        if (entries.size()==1 && entries.front().theme) {
+            previewCss(bp::theme_archive::read(*archive,0));
+            return;
+        }
+        closeOptions();
+        archiveFromCss_=filter==bp::PluginArchive::Filter::themes;
+        page_=2;
+        showArchive(std::move(archive));
+        refreshArchive();
+        setMessage(archiveFromCss_ ? L"Choose a stylesheet to preview." : L"Themes open in Quick CSS. Plugins start disabled.");
+        SetFocus(control(kPluginSearch));
+    }
     void showArchive(std::unique_ptr<bp::PluginArchive> archive) {
         archive_ = std::move(archive);
         const auto search = control(kPluginSearch);
         SendMessageW(search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(
-            archive_ ? L"Search plugins in this ZIP" : L"Search plugins or authors"));
+            archive_ ? L"Search this ZIP" : L"Search plugins or authors"));
         SetWindowTextW(search,L"");
         layout();
     }
@@ -1593,7 +1633,7 @@ private:
             const auto& item = entries[i];
             const auto name = bp::wide(item.label);
             if (filter[0] && FindStringOrdinal(FIND_FROMSTART,name.c_str(),-1,filter,-1,TRUE)<0) continue;
-            const auto row = L"  " + name + (item.betterDiscord ? L"   ·   BetterDiscord" : L"   ·   Vencord");
+            const auto row = L"  " + name + L"   ·   " + item.type();
             const auto at = SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(row.c_str()));
             if (at>=0) SendMessageW(list,LB_SETITEMDATA,at,static_cast<LPARAM>(i));
         }
@@ -1694,7 +1734,10 @@ private:
         const auto row = SendMessageW(list, LB_GETCURSEL, 0, 0);
         if (row == LB_ERR) return;
         const auto index = static_cast<size_t>(SendMessageW(list, LB_GETITEMDATA, row, 0));
-        try { pluginAdded(plugins_.installArchive(*archive_,index)); }
+        try {
+            if (archive_->entries().at(index).theme) previewCss(bp::theme_archive::read(*archive_,index));
+            else pluginAdded(plugins_.installArchive(*archive_,index));
+        }
         catch (const std::exception& error) { setMessage(bp::wide(error.what()),true); }
     }
     void installScript(bp::fs::path source = {}) {
@@ -1713,13 +1756,7 @@ private:
         }
         try {
             if (!_wcsicmp(source.extension().c_str(), L".zip")) {
-                auto archive = std::make_unique<bp::PluginArchive>(source);
-                closeOptions();
-                page_ = 2;
-                showArchive(std::move(archive));
-                refreshArchive();
-                setMessage(L"Choose a plugin to install. Nothing runs until you enable it.");
-                SetFocus(control(kPluginSearch));
+                openArchive(source,bp::PluginArchive::Filter::addons);
                 return;
             }
             const auto id = plugins_.installScript(source, source == removedScript_);
@@ -1897,7 +1934,9 @@ private:
         case kOptionsNext: if (firstOption_+3 < optionsRows_.size()) { firstOption_ += 3; displayOptions(); } break;
         case kArchiveAdd: addSelected(); break;
         case kArchiveBack:
-            showArchive(nullptr); refreshPlugins(); setMessage(L""); SetFocus(control(kPluginSearch)); break;
+            if (archiveFromCss_) page_=5;
+            showArchive(nullptr); refreshPlugins(); setMessage(L"");
+            SetFocus(control(page_==5 ? kCss : kPluginSearch)); break;
         case kPluginAdd: installScript(); break;
         case kPluginFolder: {
             const auto folder = workspace_ / L"plugins";
@@ -1932,9 +1971,9 @@ private:
             if (archive_ && index<archive_->entries().size()) {
                 const auto& source=archive_->entries()[index];
                 name=bp::wide(source.label);
-                if (!source.betterDiscord && !name.empty() && name[0]>=L'a' && name[0]<=L'z')
+                if (!source.theme && !source.betterDiscord && !name.empty() && name[0]>=L'a' && name[0]<=L'z')
                     name[0]=static_cast<wchar_t>(name[0]-L'a'+L'A');
-                detail=source.betterDiscord ? L"BetterDiscord" : L"Vencord";
+                detail=source.type();
             } else if (!archive_ && index<pluginList_.size()) {
                 const auto& plugin=pluginList_[index];
                 name=plugin.name.empty()?plugin.id:plugin.name;
@@ -2065,10 +2104,11 @@ private:
         text(dc, L"BetterPhoenix", rect(57, 31, 132, 28), strong_, kText);
         text(dc, L"DESKTOP", rect(26, 68, 158, 18), small_, kMuted);
         const int left = 230, content = std::max(600, width_ - 262);
-        text(dc, page_==2 && archive_ ? L"Choose a plugin" : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, 30, content - 215, 39), heading_, kText);
+        text(dc, page_==2 && archive_ ? L"Choose from ZIP" : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, 30, content - 215, 39), heading_, kText);
         const std::array<const wchar_t*, 6> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", L"Drop a theme or paste a CSS link. Choose its mode and save to apply colors." };
         if (page_==2 && archive_) label(dc, std::to_wstring(archive_->entries().size()) +
-            L" found in this ZIP. Select a plugin to add it to your library.", left, 76, content);
+            (archiveFromCss_ ? L" stylesheets found. Choose a theme to preview." :
+                L" items found. Choose a theme to preview or a plugin to install."), left, 76, content);
         else label(dc, optionsId_.empty() ? descriptions[page_] : viewingLog_ ? L"Recent messages from this plugin. Reloading or disabling it clears the log." : L"Plugin settings", left, 76, content);
         if (page_ == 0) {
             label(dc, L"Theme name", left, 103, 246, 20);
@@ -2094,7 +2134,8 @@ private:
         } else if (page_ == 2 && archive_) {
             const bool empty = SendMessageW(control(kPluginList),LB_GETCOUNT,0,0)==0;
             label(dc, empty ? L"No matches. Try a different name." :
-                L"Some plugins use Discord features that Phoenix doesn't support yet.",left,545,content,26);
+                archiveFromCss_ ? L"Your saved theme stays unchanged until you save." :
+                L"You can review themes before saving. Plugins start disabled.",left,545,content,26);
         } else if (page_ == 2 && !optionsId_.empty()) {
             if (!viewingLog_) paintOptions(dc, left, content);
         } else if (page_ == 2) {
@@ -2232,7 +2273,8 @@ private:
                 const auto base = file.filename();
                 std::error_code ec;
                 const bool folder=bp::fs::is_directory(file,ec);
-                if (folder && (page_==5 || (page_!=2 && !bp::theme_source::pluginFolder(file)))) loadCss(file);
+                if (page_==5 && !_wcsicmp(file.extension().c_str(),L".zip")) loadCss(file);
+                else if (folder && (page_==5 || (page_!=2 && !bp::theme_source::pluginFolder(file)))) loadCss(file);
                 else if ((droppedName.size() >= 10 && !_wcsicmp(filename + droppedName.size() - 10, L".plugin.js")) ||
                     folder || !_wcsicmp(file.extension().c_str(), L".zip") || base == L"index.ts" || base == L"index.tsx" ||
                     base == L"index.js" || base == L"index.jsx" || base == L"manifest.json" || base == L"plugin.json") installScript(file);

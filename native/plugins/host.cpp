@@ -797,6 +797,7 @@ std::wstring PluginHost::installArchive(PluginArchive& archive, size_t index) {
 
 std::wstring PluginHost::installInput(const fs::path& source, bool undoRemoval, PluginArchive* archive, size_t index) {
     const auto* item = archive ? &archive->entries().at(index) : nullptr;
+    if (item && item->theme) throw std::runtime_error("Open themes in Quick CSS.");
     vencord::Output compiled;
     PluginInfo candidate;
     auto filename = source.filename();

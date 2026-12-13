@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "navigation_target.hpp"
 #include "core.hpp"
+#include "theme_source.hpp"
 #include "client_refresh.hpp"
 #include "plugin_client.hpp"
 #include "updates.hpp"
@@ -88,7 +89,8 @@ HWND control(const OwnedApp& app, int id) {
 }
 std::wstring text(HWND window) {
     const auto length = send(window, WM_GETTEXTLENGTH);
-    if (length < 0 || length > 8192) throw std::runtime_error("Unexpected desktop control text length");
+    const auto limit=GetDlgCtrlID(window)==820 ? theme_source::maxBytes : size_t{8192};
+    if (length < 0 || static_cast<size_t>(length)>limit) throw std::runtime_error("Unexpected desktop control text length");
     std::wstring value(static_cast<std::size_t>(length) + 1, L'\0');
     const auto copied = send(window, WM_GETTEXT, value.size(), reinterpret_cast<LPARAM>(value.data()));
     if (copied < 0) throw std::runtime_error("Desktop control text could not be read");
@@ -287,6 +289,87 @@ void chooseFromZip(OwnedApp& app, const wchar_t* query) {
     require(send(control(app,810),LB_GETCOUNT)==1 && IsWindowEnabled(control(app,826)), "Search must select one plugin");
     click(app,826);
 }
+void verifyThemeZip(const fs::path& exe,const fs::path& parent,const fs::path& input) {
+    const auto root=parent/L"ZIP theme profile";
+    require(fs::create_directory(root),"Expected fresh ZIP theme profile");
+    const Model model(root);
+    const auto bundle=root/L"collection.zip";
+    fs::copy_file(input/L"collection.zip",bundle);
+    const auto original=pluginBytes(bundle);
+    std::ofstream(root/L"nearby.css")<<":root{--accent:#f00}";
+    OwnedApp app;
+    launch(app,exe,root,{},{},PluginWindows::Isolated,bundle);
+    wait(app,[&]{return IsWindowVisible(control(app,826));},"Expected theme ZIP picker");
+    require(send(control(app,810),LB_GETCOUNT)==5,"CSS picker listed scripts or helper CSS");
+    click(app,827);
+    require(IsWindowVisible(control(app,820)) && text(control(app,820)).empty(),"ZIP cancel did not return to Quick CSS");
+    close(app);
+    launch(app,exe,root,{},bundle);
+    wait(app,[&]{return IsWindowVisible(control(app,826));},"Expected mixed ZIP picker");
+    require(send(control(app,810),LB_GETCOUNT)==6,"Expected a plugin and five themes without helper sheets");
+    for (auto query:{L"Escape",L"Missing",L"Circular",L"Large"}) {
+        chooseFromZip(app,query);
+        require(IsWindowVisible(control(app,826)) && text(control(app,820)).empty() && !text(control(app,700)).empty(),
+            "Invalid theme changed the editor or escaped its ZIP");
+    }
+    chooseFromZip(app,L"Snow");
+    wait(app,[&]{return IsWindowVisible(control(app,834));},"Expected ZIP theme background");
+    const auto css=text(control(app,820));
+    require(css.find(L"@name Snow")!=css.npos && css.find(L"--tint:#123456")<css.find(L"--accent:var(--tint)") &&
+        css.find(L"bundle/art/sky photo.png")!=css.npos && css.find(root.wstring())==css.npos &&
+        model.load().quickCss.empty() && workers(app,exe).empty() && !fs::exists(root/L"bundle"),
+        "Preview lost ZIP path, order or isolation");
+    require(pluginBytes(bundle)==original,"Preview changed the original archive");
+    answerPrompt(app,834,L"Use theme background",L"bundle/art/sky photo.png",IDNO);
+    require(model.load().wallpaperAsset.empty(),"Declining the ZIP wallpaper changed the profile");
+    fs::copy_file(input/L"snow.zip",bundle,fs::copy_options::overwrite_existing);
+    answerPrompt(app,834,L"Use theme background",L"collection.zip",IDYES);
+    wait(app,[&]{return text(control(app,700)).find(L"ZIP changed")!=std::wstring::npos;},
+         "Changed ZIP was accepted after preview");
+    require(text(control(app,820))==css && model.load().wallpaperAsset.empty(),"Changed ZIP replaced the preview");
+    close(app);
+    launch(app,exe,root,{},{},PluginWindows::Isolated,bundle);
+    wait(app,[&]{return IsWindowVisible(control(app,834));},"Single theme ZIP failed to open automatically");
+    require(text(control(app,820))==css,"Single theme ZIP changed the stylesheet");
+    answerPrompt(app,834,L"Use theme background",L"sky photo.png",IDYES);
+    wait(app,[&]{return IsWindowEnabled(control(app,500)) && text(control(app,700)).find(L"Image ready")!=std::wstring::npos;},
+        "ZIP image worker failed");
+    save(app,model,[&](const Theme& t){
+        return !t.wallpaperAsset.empty() && wide(t.quickCss)==css && t.framing.fit && t.framing.x==1 && t.framing.y==0;
+    });
+    require(pluginBytes(root/L".local/native/themes/betterphoenix.theme.css").find("--accent-color: #123456")!=std::string::npos,
+        "ZIP palette did not reach the native theme");
+    close(app);
+    require(pluginBytes(bundle)==pluginBytes(input/L"snow.zip"),"Saving modified the archive");
+    fs::remove(bundle);
+    launch(app,exe,root);
+    click(app,105);
+    require(!IsWindowVisible(control(app,834)) && text(control(app,820))==css &&
+        model.imageInfo(model.load().wallpaperAsset).width==8,"Offline restart lost ZIP theme or retained archive access");
+    close(app);
+    std::puts("PASS theme ZIP mixed picker nested CSS limits image consent changed archive and offline restart");
+}
+
+void verifyOriginalTheme(const fs::path& exe) {
+    const auto folder=fs::canonical(fs::current_path());
+    require(folder.filename().wstring().starts_with(L"pinned-themes-"),"Use an isolated theme test folder");
+    const auto root=folder/L"preview";
+    require(fs::create_directory(root),"Original theme test requires an empty profile");
+    const auto archive=folder/L"Original.zip";
+    const auto bytes=pluginBytes(archive);
+    auto source=pluginBytes(folder/L"Original.theme.css");
+    if (source.starts_with("\xef\xbb\xbf")) source.erase(0,3);
+    const auto expected=wide(theme_source::editorText(source));
+    OwnedApp app;
+    launch(app,exe,root,{},{},PluginWindows::Isolated,archive);
+    wait(app,[&]{return IsWindowVisible(control(app,820)) && text(control(app,820))==expected;},
+        "Original ZIP did not open with the expected editor text");
+    require(workers(app,exe).empty() && Model(root).load().quickCss.empty(),"Theme preview changed the profile");
+    close(app);
+    require(pluginBytes(archive)==bytes,"Original theme ZIP changed");
+    std::puts("PASS original theme ZIP preview matched source");
+}
+
 void verifyPluginZip(const fs::path& executable, const fs::path& workspace, const fs::path& input) {
     const auto folder = workspace / L"archive install";
     require(fs::create_directory(folder), "Use a fresh ZIP test directory");
@@ -817,6 +900,7 @@ int wmain(int argc, wchar_t** argv) {
             verifyManagedMusic(executable, std::stoul(inputWorkspace.wstring().substr(16)));
             return 0;
         }
+        if (inputWorkspace==L"--theme-zip") { verifyOriginalTheme(executable); return 0; }
         if (inputWorkspace==L"--vencord-zip") { verifyVencordZip(executable); return 0; }
         if (inputWorkspace==L"--live-navigation") { verifyCurrentLink(executable); return 0; }
         if (inputWorkspace==L"--live-plugins") { verifyLivePlugins(executable); return 0; }
@@ -1053,6 +1137,7 @@ int wmain(int argc, wchar_t** argv) {
 
         // A release archive has no checkout metadata. Its marker must also win
         // over this test install's enclosing developer checkout.
+        verifyThemeZip(executable, workspace, inputWorkspace);
         verifyPluginZip(executable, workspace, inputWorkspace);
         const auto portableInstall = workspace / L"portable install";
         require(fs::create_directory(portableInstall), "The isolated portable install already exists");

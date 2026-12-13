@@ -2,9 +2,9 @@
 // Small deterministic ZIPs for the native Windows installer tests.
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { crc32, deflateRawSync } from 'node:zlib';
+import { crc32, deflateRawSync, deflateSync } from 'node:zlib';
 
-function zip(entries) {
+export function zip(entries) {
   const parts = [], index = [];
   let offset = 0;
   for (const [file, data, store = false] of entries) {
@@ -35,6 +35,22 @@ function zip(entries) {
   return Buffer.concat([...parts, directory, end]);
 }
 
+function sampleImage() {
+  const chunk = (type, bytes) => {
+    const output = Buffer.alloc(12 + bytes.length);
+    output.writeUInt32BE(bytes.length);
+    output.write(type, 4);
+    bytes.copy(output, 8);
+    output.writeUInt32BE(crc32(output.subarray(4, -4)), output.length - 4);
+    return output;
+  };
+  const header = Buffer.from('00000008000000040802000000', 'hex');
+  const rows = Buffer.alloc(4 * 25, 119);
+  for (let i = 0; i < rows.length; i += 25) rows[i] = 0;
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header),
+    chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+
 export async function pluginZipFixtures(folder) {
   const source = path.join(folder, 'original player');
   const player = await Promise.all(['index.tsx', 'spotifyStyles.css', 'hoverOnly.css', 'PlayerComponent.tsx', 'SpotifyStore.ts', 'SeekBar.ts']
@@ -44,6 +60,18 @@ export async function pluginZipFixtures(folder) {
   const missing = ['collection/missing/index.ts', 'import "./absent"; export default {};'];
   const save = (name, entries) => writeFile(path.join(folder, name + '.zip'), zip(entries), { flag: 'wx' });
   await save('plugins', [script, ...player, huge, missing]);
+  const theme = [
+    ['bundle/themes/Snow.theme.css', "/* @name Snow */\n@import '../parts/ice.css';\n:root{--accent:var(--tint)}"],
+    ['bundle/parts/ice.css', "@import './tone.css';body{background:url('../art/sky photo.png') right top/contain no-repeat}"],
+    ['bundle/parts/tone.css', ':root{--tint:#123456}'],
+    ['bundle/art/sky photo.png', sampleImage()]
+  ];
+  await save('snow', theme);
+  await save('collection', [script, ...theme,
+    ['bundle/themes/Missing.theme.css', "@import '../../nearby.css';"],
+    ['bundle/themes/Circular.theme.css', "@import './Circular.theme.css';"],
+    ['Escape.theme.css', "@import '../nearby.css';"],
+    ['Large.theme.css', Buffer.alloc(512 * 1024 + 1, 32)]]);
   await save('duplicate', [script, script]);
   await save('invalid', [['../WelcomeBack.plugin.js', script[1]]]);
 }

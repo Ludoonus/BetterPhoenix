@@ -4,6 +4,7 @@
 #include "css_media.hpp"
 #include <algorithm>
 #include <fstream>
+#include <functional>
 #include <string_view>
 #include <set>
 
@@ -14,9 +15,10 @@ inline constexpr size_t maxBytes=512*1024;
 struct ImageFiles {
     fs::path root;
     std::set<std::string> names;
+    std::function<std::string(const std::string&)> archiveImage;
     bool contains(const std::string& name) const { return !root.empty() && names.contains(name); }
     fs::path checked(const std::string& name) const {
-        if (!contains(name)) throw std::runtime_error("Reopen the original theme folder to use its images.");
+        if (archiveImage || !contains(name)) throw std::runtime_error("Reopen the original theme folder to use its images.");
         auto path=root;
         const auto check=[](const fs::path& item) {
             const auto flags=GetFileAttributesW(extendedFilePath(item).c_str());
@@ -287,6 +289,7 @@ struct Reader {
     fs::path root;
     size_t bytes{};
     std::vector<fs::path> stack;
+    std::function<std::string(const fs::path&,size_t)> archiveCss;
 
     void append(std::string_view s) {
         if (s.size()>maxBytes-sheet.css.size()) throw std::runtime_error("Combined CSS exceeds 512 KiB.");
@@ -301,6 +304,7 @@ struct Reader {
         const auto relative=target.lexically_relative(root);
         if (relative.empty() || *relative.begin()==L".." || _wcsicmp(target.extension().c_str(),L".css"))
             throw std::runtime_error("Imports must be .css files inside the theme folder.");
+        if (archiveCss) return target;
         auto path=root;
         for (const auto& part : relative) {
             const auto& segment=part.native();
@@ -316,6 +320,20 @@ struct Reader {
         return target;
     }
 
+    static std::string localCss(const fs::path& file,size_t limit) {
+        const auto physical=extendedFilePath(file);
+        if (!fs::is_regular_file(physical)) throw std::runtime_error("Expected a local CSS file.");
+        std::ifstream input(physical,std::ios::binary|std::ios::ate);
+        const auto size=input.tellg();
+        if (size<0) throw std::runtime_error("Cannot read "+utf8(file.filename().wstring()));
+        if (static_cast<size_t>(size)>limit) throw std::runtime_error("Keep all imported CSS within 512 KiB.");
+        std::string source(static_cast<size_t>(size),'\0');
+        input.seekg(0);
+        if (!input.read(source.data(),static_cast<std::streamsize>(size)))
+            throw std::runtime_error("Could not read the theme file.");
+        return source;
+    }
+
     void load(const fs::path& file) {
         if (stack.size()>=12 || ++sheet.files>64)
             throw std::runtime_error("Keep CSS imports within 12 levels and 64 files.");
@@ -323,16 +341,9 @@ struct Reader {
             if (!_wcsicmp(file.c_str(),ancestor.c_str())) throw std::runtime_error("Circular CSS import at "+utf8(file.filename().wstring()));
         stack.push_back(file);
         if (file.native().size()>32760) throw std::runtime_error("Theme file path is too long.");
-        const auto physical=extendedFilePath(file);
-        if (!fs::is_regular_file(physical)) throw std::runtime_error("Expected a local CSS file.");
-        std::ifstream input(physical,std::ios::binary|std::ios::ate);
-        const auto size=input.tellg();
-        if (size<0) throw std::runtime_error("Cannot read "+utf8(file.filename().wstring()));
-        if (static_cast<size_t>(size)>maxBytes-bytes) throw std::runtime_error("Keep all imported CSS within 512 KiB.");
-        bytes+=static_cast<size_t>(size);
-        std::string source(static_cast<size_t>(size),'\0');
-        input.seekg(0);
-        if (!input.read(source.data(),static_cast<std::streamsize>(size)) || source.find('\0')!=source.npos)
+        auto source=archiveCss ? archiveCss(file,maxBytes-bytes) : localCss(file,maxBytes-bytes);
+        bytes+=source.size();
+        if (source.find('\0')!=source.npos)
             throw std::runtime_error("Expected UTF-8 CSS without null characters.");
         if (source.starts_with("\xef\xbb\xbf")) source.erase(0,3);
         (void)wide(source);
@@ -366,9 +377,17 @@ struct Reader {
                 if (sheet.images.names.size()>=512 && !sheet.images.names.contains(path))
                     throw std::runtime_error("Keep local themes within 512 image references.");
                 sheet.images.names.insert(path);
-                return file==sheet.entry ? name : path;
+                return !archiveCss && file==sheet.entry ? name : path;
             });
         stack.pop_back();
+    }
+
+    Sheet finish() {
+        load(sheet.entry);
+        auto& plan=sheet.imports;
+        plan.files=sheet.files;
+        if (!plan.pending.empty()) plan.prefix=sheet.css.substr(0,plan.pending.back().end);
+        return std::move(sheet);
     }
 };
 } // namespace detail
@@ -387,10 +406,6 @@ inline Sheet read(const fs::path& path) {
     reader.sheet.entry=fs::canonical(entry);
     reader.root=reader.sheet.entry.parent_path();
     reader.sheet.images.root=reader.root;
-    reader.load(reader.sheet.entry);
-    auto& plan=reader.sheet.imports;
-    plan.files=reader.sheet.files;
-    if (!plan.pending.empty()) plan.prefix=reader.sheet.css.substr(0,plan.pending.back().end);
-    return std::move(reader.sheet);
+    return reader.finish();
 }
 } // namespace bp::theme_source

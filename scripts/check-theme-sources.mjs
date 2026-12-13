@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { zip } from './lib/plugin-zip-fixtures.mjs';
 import { compileFile, compilerOptions } from './lib/theme-compiler.mjs';
 
 const sources = [
@@ -64,8 +65,10 @@ const args = process.argv.slice(2);
 const compiler = compilerOptions(args);
 const wallpapers = args[0] === '--wallpapers';
 if (wallpapers) args.shift();
+const preview = args[0] === '--zip-preview';
+if (preview) args.shift();
 if (args.length !== 1 || (args[0].startsWith('-') && args[0] !== '--download'))
-  throw Error('Usage: node scripts/check-theme-sources.mjs [--build-dir DIR] [--wallpapers] (--download | SOURCE_DIR)');
+  throw Error('Usage: node scripts/check-theme-sources.mjs [--build-dir DIR] [--wallpapers] [--zip-preview] (--download | SOURCE_DIR)');
 const build = await realpath(path.dirname(compiler));
 const folder = await mkdtemp(path.join(build, 'pinned-themes-'));
 try {
@@ -75,6 +78,20 @@ try {
     assert.equal(createHash('sha256').update(bytes).digest('hex'), hash, name + ' source mismatch');
     const input = path.join(folder, file);
     await writeFile(input, bytes, { flag: 'wx' });
+    if (preview) {
+      const sandbox = await mkdtemp(path.join(folder, 'pinned-themes-'));
+      const archive = zip([['source/' + file, bytes]]);
+      await writeFile(path.join(sandbox, 'Original.zip'), archive, { flag: 'wx' });
+      await writeFile(path.join(sandbox, 'Original.theme.css'), bytes, { flag: 'wx' });
+      const result = spawnSync(path.join(build, 'desktop-ui-tests.exe'),
+        [path.join(build, 'dist', 'betterphoenix.exe'), '--theme-zip'],
+        { cwd: sandbox, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+      if (result.error) throw result.error;
+      assert.equal(result.status, 0, result.stderr + result.stdout);
+      assert.match(result.stdout, /PASS original theme ZIP preview matched source/);
+      assert.deepEqual(await readFile(path.join(sandbox, 'Original.zip')), archive);
+      console.log(name + ' | native ZIP preview matched the full entry stylesheet');
+    }
     if (wallpapers && wallpaper) {
       const options = ['--wallpaper', input];
       for (const [filename, address, expectedHash] of wallpaper.sheets) {

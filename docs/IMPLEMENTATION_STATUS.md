@@ -51,6 +51,12 @@ These measurements cover the original files only. Adapted copies and visual comp
 
 After `npm run build:desktop`, run `node scripts/check-theme-sources.mjs --download` to fetch just the three pinned files. For an offline check, replace `--download` with a directory containing the three unchanged files under their original names.
 
+### Theme ZIPs
+
+Source builds after v0.1.10 read [theme ZIPs](GETTING_STARTED.md#open-a-theme-zip) through the [native archive adapter](../native/desktop/theme_archive.hpp). The picker reads only the selected CSS graph. An approved local background is read on a worker after verifying the ZIP against its preview hash. The [desktop test](../native/desktop/ui_tests.cpp) covers a mixed collection, missing and circular imports, limits, a changed archive, declined and approved images, the saved native accent and offline restart.
+
+The native editor matched all three original entry stylesheets in individual ZIPs after Windows line ending normalization. Run `node scripts/check-theme-sources.mjs --zip-preview --download` after a desktop build to repeat the comparison. It covers source loading and preview. Layout parity and linked styles require separate checks.
+
 ### Theme backgrounds
 
 Versions 0.1.8 and later resolve local and HTTPS image paths against the stylesheet that contains them. The [Windows model checks](../native/desktop/core_tests.cpp) cover duplicate names in light and dark subfolders, local path boundaries, nested HTTPS bases, CSS shorthand, priority and native crop coordinates. The [desktop test](../native/desktop/ui_tests.cpp) declines then approves a nested local image, verifies both original files, saves the top-right Fit placement and reopens the saved image after the source PNG is removed. The editor forgets the imported folder on restart.

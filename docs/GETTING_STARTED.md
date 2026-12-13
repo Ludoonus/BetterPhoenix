@@ -80,9 +80,21 @@ Use the **Mode** menu in **Quick CSS** to select Dark, Light, Darker or Midnight
 
 BetterPhoenix reads supported palette variables from `html`, `:root`, `body` and the selected theme class. It handles simple `:is()` and `:where()` lists, light and dark `prefers-color-scheme` queries and a named root container with one custom property test. [See the exact coverage](IMPLEMENTATION_STATUS.md#css-modes-and-palette-coverage). If a theme sets a translucent surface under a mode or body rule, the manager keeps the underlying palette color and reports the skipped value. Direct palette overrides under `:root` still require opaque colors.
 
+### Open a theme ZIP
+
+**Source builds after v0.1.10** can open a ZIP directly. On v0.1.10, extract the theme and [open its folder](#import-a-theme-folder).
+
+1. Open **Quick CSS → Import CSS** and choose the ZIP, or drop it onto **Quick CSS**. A single theme opens in the editor. For a collection, search the filenames, select the theme and choose **Add selected**.
+2. Review the preview. **Load linked CSS** lets you review external sites separately. To use an included wallpaper, select **Use background** and check the ZIP and image paths before approving.
+3. Choose **Save and apply**. The combined CSS and any approved wallpaper are saved locally. You can close the app and move the ZIP. Reopen the original ZIP to select another image or pick up changes.
+
+BetterPhoenix prefers `.theme.css` files. If a ZIP has none, the CSS picker lists plain `.css` files. Relative imports and backgrounds resolve against their own stylesheet inside the archive. Paths are case sensitive. No files are unpacked beside the ZIP. If the ZIP changes after preview, reopen it before approving a background.
+
+Use a local ZIP up to 32 MiB with at most 16,384 entries and 512 candidates. The [folder import limits](#import-a-theme-folder) also apply to the combined CSS. Backgrounds can be PNG, JPEG or WebP up to 20 MiB.
+
 ### Import a theme folder
 
-1. Extract the theme if it came in a ZIP. Keep the CSS files and subfolders together.
+1. Keep the CSS files and subfolders together.
 2. Open **Quick CSS** and drop the folder there. BetterPhoenix picks the single `.theme.css` file at the top level, or a single plain `.css` file. If there are several candidates, drop the main file instead.
 3. Review the combined stylesheet and the preview. **Save and apply** stores an editable copy in your profile. You can then move the original folder. To pick up later changes, import it again.
 

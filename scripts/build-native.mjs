@@ -574,6 +574,7 @@ async function build(config) {
         await pluginZipFixtures(uiWorkspace);
         const uiResult = await run('test-desktop-window-controls', uiTests, [path.join(stageDist, 'betterphoenix.exe'), uiWorkspace], [0], 50000);
         if (!uiResult.stdout.includes('PASS ZIP selection cancel original TSX CSS BetterDiscord source identity limits duplicates') ||
+            !uiResult.stdout.includes('PASS theme ZIP mixed picker nested CSS limits image consent changed archive and offline restart') ||
             !uiResult.stdout.includes('PASS desktop CSS mode selection saved renderer color and source restart') ||
             !uiResult.stdout.includes('PASS desktop linked CSS named host default deny editor preserved') ||
             !uiResult.stdout.includes('PASS theme wallpaper blur approval and saved PNG hash') ||
