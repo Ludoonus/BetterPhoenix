@@ -10,7 +10,7 @@ const maxModules = 96;
 // platform APIs and the error boundary stay under host control.
 const packages = new Set(["@vencord/discord-types/enums", "@api/DataStore"]);
 const roots = ["@components/", "@utils/", "@shared/", ...Array.from(packages, id => id + "/")];
-const sourceApis = new Set(["@api/ChatButtons", "@api/MessageEvents"]);
+const sourceApis = new Set(["@api/ChatButtons", "@api/MessageEvents", "@api/Notices"]);
 const rootFor = id => roots.find(root => id.startsWith(root)) || (id.startsWith("@api/") ? "@api/" : undefined);
 const hostOnly = new Set(["@components/ErrorBoundary", "@utils/discord", "@utils/Logger"]);
 function local(from, request, textOnly = false) {
@@ -51,7 +51,7 @@ function definition(source, file, tokens) {
     if (start < 0) fail("Expected export default definePlugin");
     const owner = tokens[start+2].contextId;
     const literal = i => {
-        const match = /^(["'])([A-Za-z0-9][\w .-]{0,79})\1$/.exec(text(i));
+        const match = /^(["'])([A-Za-z0-9][\w .()-]{0,79})\1$/.exec(text(i));
         if (!match || /[. ]$/.test(match[2])) fail("Expected a literal plugin ID");
         return match[2];
     };

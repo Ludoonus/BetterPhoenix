@@ -9,6 +9,7 @@
 #include "source_import.hpp"
 #include "player_frame_test.hpp"
 #include "menu_patch_tests.hpp"
+#include "notice_tests.hpp"
 #include "component_tests.hpp"
 #include "composer_tests.hpp"
 #include <objbase.h>
@@ -95,6 +96,10 @@ int main(int argc, char** argv) {
         if (p.id == L"SharedContractProbe" && p.runtime == L"js") jsPackageFound = true;
     }
     if (!jsPackageFound) { std::printf("FAIL: BD-style package not discovered\n"); return 1; }
+
+    if (!bp::test::betterDiscordNotices(client,workspace)) {
+        std::puts("FAIL BetterDiscord notice UI"); return 1;
+    }
 
     // ---- Shared contracts on the original fixture source (no sprite).
     {
@@ -725,19 +730,25 @@ int main(int argc, char** argv) {
                    "', dependencies: " << deps << ", start() {" << start << "}, stop() {} });";
             return linked.installScript(folder);
         };
-        const auto root = add("AConsumer", "['Middle', /*shared*/ 'ZBase', 'Middle',]",
-            "if(!isPluginEnabled('ZBase') || !isPluginEnabled('Middle')) throw Error('Incomplete registry');");
+        const auto root = add("AConsumer", "['Middle', /*shared*/ 'ZBase (shared)', 'Middle',]",
+            "if(!isPluginEnabled('ZBase (shared)') || !isPluginEnabled('Middle')) throw Error('Incomplete registry');");
         linked.scan();
         if (linked.setEnabled(root, true) || linked.status(root).find(L"needs Middle") == std::wstring::npos)
             { std::puts("FAIL missing dependency diagnostic"); return 1; }
-        const auto mid = add("Middle", "[\"ZBase\"]");
-        const auto base = add("ZBase", "[]");
+        const auto mid = add("Middle", "[\"ZBase (shared)\"]");
+        const auto base = add("ZBase (shared)", "[]");
         const auto bad = add("BrokenStart", "['Middle']", "throw Error('intentional failure');");
         const auto first = add("CycleOne", "['CycleTwo']");
         add("CycleTwo", "['CycleOne']");
         bool rejected = false;
         try { add("Dynamic", "['Middle'].slice()"); } catch (const std::exception&) { rejected = true; }
         if (!rejected || fs::exists(data / L"plugins/vc-Dynamic.vencord.js")) return 1;
+        for (const auto invalid:{"BadPath","BadSeparator"}) {
+            bool refused=false;
+            try { add(invalid,std::string(invalid)=="BadPath" ? "['../Peer']" : "['One,Two']"); }
+            catch (const std::exception&) { refused=true; }
+            if (!refused) { std::puts("FAIL unsafe dependency name"); return 1; }
+        }
         const auto active = [&]() {
             std::set<std::wstring> names;
             for (const auto& item : linked.scan()) {
@@ -785,7 +796,7 @@ int main(int argc, char** argv) {
             std::puts("FAIL dependency restart or reverse shutdown"); return 1;
         }
         if (!linked.setEnabled(root, true, prerequisites)) return 1;
-        fs::rename(data / L"plugins/vc-ZBase.vencord.js", data / L"retired.js");
+        fs::rename(data / L"plugins/vc-ZBase (shared).vencord.js", data / L"retired.js");
         if (!active().empty()) { std::puts("FAIL missing dependency after refresh"); return 1; }
         std::puts("PASS linked plugins metadata missing cycle approval rollback restart reverse shutdown removal");
     }

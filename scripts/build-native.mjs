@@ -470,6 +470,7 @@ async function build(config) {
         if (!bd.stdout.includes('PASS source-graph independent local-only duplicate rejection cached-modules') ||
             !bd.stdout.includes('PASS folder modules cache cycles JSON CSS disabled local copy limits reload archive undo') ||
             !bd.stdout.includes('PASS folder example original CSS pixels click notice persisted count cleanup') ||
+            !bd.stdout.includes('PASS BetterDiscord notice pixels native action close timeout idempotence and shutdown') ||
             !bd.stdout.includes('PASS elapsed timer independent of input frames') ||
             !bd.stdout.includes('PASS BetterDiscord key cancellation focus CSS range accessibility replacement cleanup') ||
             !bd.stdout.includes('PASS native store identity isolation immutable track stop read-only imports command rejection rollback') ||
@@ -583,21 +584,6 @@ async function build(config) {
           path.join(desktopSource, 'upgrade_probe.cpp'), desktopObjects[2], zipObject, '/Fe' + upgrade, ...desktopLibs]);
         await safeFile(output, path.join(output, 'upgrade-probe.exe'));
         await fs.copyFile(upgrade, path.join(output, 'upgrade-probe.exe'));
-        // Exercise ZIP migration with the real manager and helper, reporting
-        // an older version. These test binaries never enter dist or the ZIP.
-        const baseline = desktopCommon.map(flag => flag.startsWith('/DBETTERPHOENIX_VERSION=')
-          ? '/DBETTERPHOENIX_VERSION="0.1.4"' : flag);
-        for (const [name, source, deps] of [
-          ['zip-manager', 'main.cpp', [...desktopObjects.slice(0, 3), ...desktopObjects.slice(4), resourceObject]],
-          ['zip-helper', 'update_apply.cpp', [...desktopObjects.slice(0, 3), zipObject]]
-        ]) {
-          const exe = path.join(stage, name + '.exe');
-          await run('compile-' + name, cl, [...baseline, '/Fo' + path.join(obj, name + '.obj'),
-            path.join(desktopSource, source), ...deps, '/Fe' + exe, ...desktopLibs,
-            '/link', '/SUBSYSTEM:WINDOWS', '/DYNAMICBASE', '/NXCOMPAT', '/MANIFEST:EMBED', commonControlsDependency]);
-          await safeFile(output, path.join(output, name + '.exe'));
-          await fs.copyFile(exe, path.join(output, name + '.exe'));
-        }
       }
     }
     if (config.test) {

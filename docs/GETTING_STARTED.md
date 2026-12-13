@@ -102,7 +102,7 @@ You can also open a theme from PowerShell in the extracted app directory. Supply
 
 ### Use a theme background
 
-This feature is in source builds after v0.1.6.
+Available in v0.1.7 and later.
 
 1. Drop the original theme into **Quick CSS**. If the background lives in a separate stylesheet, [load linked CSS](#load-linked-css) first.
 2. Choose **Use background…** below the editor and check the full image URL. **Yes** downloads that image once. The site will see your request. Approving a stylesheet never approves an image.

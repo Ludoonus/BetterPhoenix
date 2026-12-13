@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.7 — 2026-12-12
+
+- Import supported wallpapers from unchanged theme CSS. Approve remote images separately and keep the imported background available offline.
+- Show native notices through BetterDiscord and Vencord APIs. Vencord’s original module manages the queue and the plugin supplies its actions.
+- Reuse more upstream modules and keep plugin data in small, isolated IndexedDB databases. [131 of 168 Vencord entries compile](docs/research/PARITY_CATALOG.md). Runtime support varies.
+- Rehearse ZIP upgrades using the published v0.1.6 manager and helper, including a restart and checks for preserved settings.
+
 ## 0.1.6 — 2026-12-12
 
 - Download one portable Windows ZIP. The in-app updater checks GitHub’s ZIP digest and verifies each file before offering a restart. [Upgrade manually once from v0.1.4 and earlier](docs/UPDATES.md#upgrade-from-v014-or-earlier).

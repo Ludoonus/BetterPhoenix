@@ -10,14 +10,13 @@
 namespace {
 namespace fs = std::filesystem;
 using namespace bp::updates;
-constexpr auto previous = "0.1.4";
 constexpr auto theme = L"Upgrade rehearsal";
 constexpr auto sheet = L":root { --accent: #aabbcc; }";
 void require(bool ok, const char* reason) {
     if (!ok) throw std::runtime_error(reason);
 }
 
-void stage(const fs::path& app, const fs::path& build) {
+void stage(const fs::path& app, const fs::path& build, const std::string& previous) {
     const auto data = app / L"data";
     const std::string prefix = "https://github.com/Ludoonus/BetterPhoenix/releases/download/v"
         BETTERPHOENIX_VERSION "/";
@@ -117,7 +116,7 @@ struct Desktop {
         require(PostMessageW(window, WM_CLOSE, 0, 0) && WaitForSingleObject(process, 6000) == WAIT_OBJECT_0,
                 "Could not close test desktop");
     }
-    void save(const fs::path& app) const {
+    void save(const fs::path& app, const std::string& previous) const {
         wait([&] { return enabled(401) && enabled(500); }, "Published app failed to import the background");
         click(100);
         set(120, theme);
@@ -172,17 +171,26 @@ int wmain(int argc, wchar_t** argv) {
                 test.parent_path() == build / L"verification" && fs::is_regular_file(app / L"portable.flag") &&
                 fs::canonical(app / L"data") == app / L"data", "Expected an isolated portable workspace");
         const std::wstring action(argv[1]);
+        const auto sourceVersion = [&](int index) {
+            require(argc == index + 1, "Missing verified previous version");
+            const std::wstring version(argv[index]);
+            require(!version.empty() && version.size() <= 32 &&
+                    version.find_first_not_of(L"0123456789.") == std::wstring::npos, "Invalid previous version");
+            std::string result;
+            for (wchar_t c : version) result.push_back(static_cast<char>(c));
+            return result;
+        };
         if (action == L"stage" || action == L"seed") {
-            if (action == L"stage") stage(app, build);
+            if (action == L"stage") stage(app, build, sourceVersion(2));
             seedPlugin(app / L"data");
             return 0;
         }
-        require(argc == 3, "Missing owned PID");
+        require(argc == (action == L"save" ? 4 : 3), "Missing owned PID or version");
         const DWORD pid = std::stoul(argv[2]);
         Desktop desktop{pid, OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid)};
         desktop.connect(app);
         if (action == L"restart") { desktop.restart(); return 0; }
-        if (action == L"save") desktop.save(app);
+        if (action == L"save") desktop.save(app, sourceVersion(3));
         else if (action == L"inspect") desktop.inspect(app);
         else require(action == L"close", "Unknown probe action");
         desktop.close();

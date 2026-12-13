@@ -57,7 +57,8 @@ try {
       throw Error('Expected an unlinked desktop UI probe in the project build directory.');
     const live = await execute(probe, [path.join(temporary, 'betterphoenix.exe'), '--live-plugins'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
-    if (!live.stdout.includes('PASS live Phoenix automatic plugin window Oneko bounds click-through rescan manual selection restart cleanup'))
+    if (!live.stdout.includes('PASS live Phoenix BetterDiscord notice width placement native action dismissal cleanup') ||
+        !live.stdout.includes('PASS live Phoenix automatic plugin window Oneko bounds click-through rescan manual selection restart cleanup'))
       throw Error('Incomplete live plugin window checks.');
     console.log(live.stdout.trim());
   }

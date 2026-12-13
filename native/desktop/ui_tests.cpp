@@ -234,7 +234,7 @@ void makeBmp(const fs::path& path) {
 struct LayerProbe {
     DWORD worker;
     HWND client;
-    HWND sprite{}, player{};
+    HWND sprite{}, player{}, notice{};
     unsigned count{};
 };
 BOOL CALLBACK findLayer(HWND window, LPARAM value) {
@@ -250,6 +250,11 @@ BOOL CALLBACK findLayer(HWND window, LPARAM value) {
     const auto flags=GetWindowLongPtrW(window,GWL_EXSTYLE);
     if (client==probe.client && !(flags&WS_EX_TRANSPARENT) && GetWindowRect(window,&bounds) &&
         bounds.right-bounds.left>=200 && bounds.bottom-bounds.top==155) probe.player=window;
+    if (client==probe.client && !(flags&WS_EX_TRANSPARENT) && (flags&WS_EX_NOACTIVATE) &&
+        GetClientRect(client,&area) && ClientToScreen(client,&origin) && GetWindowRect(window,&bounds) &&
+        bounds.right-bounds.left==std::min(2048L,area.right) && bounds.bottom-bounds.top==36 &&
+        bounds.left==origin.x+(area.right-(bounds.right-bounds.left))/2 && bounds.top==origin.y+36)
+        probe.notice=window;
     if (client==probe.client && (flags&WS_EX_TRANSPARENT) && (flags&WS_EX_NOACTIVATE) &&
         GetWindowRect(window,&bounds) && bounds.right-bounds.left==32 && bounds.bottom-bounds.top==32 &&
         GetClientRect(client,&area) && ClientToScreen(client,&origin) &&
@@ -604,6 +609,48 @@ void verifyLivePlugins(const fs::path& exe) {
     click(app,811);
     wait(app,[&]{return !IsWindow(resumed) && workers(app,exe).empty();},"Disable left an overlay or worker running");
     close(app);
+    // Send input only to the isolated plugin worker, never to Discord.
+    const auto source=folder/L"NoticeCheck.plugin.js";
+    std::ofstream(source)<<R"JS(
+        /** @name NoticeCheck */
+        module.exports = {
+            start() {
+                this.close = BdApi.UI.showNotice("BetterPhoenix notice test", {
+                    type: "info", buttons: [{label: "Dismiss", onClick: close => close(true)}]
+                });
+            },
+            stop() { this.close?.(true); }
+        };
+    )JS";
+    launch(app,exe,{},{},source,PluginWindows::Automatic);
+    ready();
+    send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"NoticeCheck"));
+    require(send(control(app,810),LB_GETCOUNT)==1 && text(control(app,811))==L"Enable","Missing notice test plugin");
+    click(app,811);
+    HWND bar{};
+    auto children=workers(app,exe);
+    require(children.size()==1,"Expected a single notice worker");
+    const DWORD pid=GetProcessId(children.front().get());
+    wait(app,[&]{
+        const auto sample=layer(pid);
+        bar=sample.notice;
+        return bar && sample.count==1 && choice.target.current()==client;
+    },"Missing notice at the top of Phoenix");
+    RECT area{};
+    require(GetClientRect(bar,&area)!=FALSE,"Lost the notice layer");
+    POINT pos{area.right-84,18};
+    const auto point=MAKELPARAM(pos.x,pos.y);
+    require(ClientToScreen(bar,&pos) && send(bar,WM_NCHITTEST,0,MAKELPARAM(pos.x,pos.y))==HTCLIENT &&
+            bar==layer(pid).notice,"Missing notice action");
+    send(bar,WM_LBUTTONDOWN,MK_LBUTTON,point);
+    send(bar,WM_LBUTTONUP,0,point);
+    wait(app,[&]{return !IsWindow(bar) && !layer(pid).count;},"Notice survived dismissal");
+    require(WaitForSingleObject(children.front().get(),0)==WAIT_TIMEOUT,"Dismissal stopped the worker");
+    click(app,811);
+    wait(app,[&]{return workers(app,exe).empty();},"Notice worker survived disable");
+    click(app,816);
+    close(app);
+    std::puts("PASS live Phoenix BetterDiscord notice width placement native action dismissal cleanup");
     std::cout<<"PASS live Phoenix automatic plugin window Oneko bounds click-through rescan manual selection restart cleanup "
              <<utf8(choice.target.executable.parent_path().filename().wstring())<<" dpi="<<GetDpiForWindow(client)<<"\n";
 }

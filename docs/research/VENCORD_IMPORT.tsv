@@ -5,7 +5,7 @@ alwaysAnimate	compiled
 alwaysExpandRoles	compiled
 alwaysTrust	compiled
 anonymiseFileNames	compiled
-arRPC.web	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/Notices
+arRPC.web	compiled
 autoDndWhilePlaying.discordDesktop	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @api/UserSettings
 betterFolders	compiled
 betterGifAltText	compiled
@@ -31,7 +31,7 @@ copyFileContents	compiled
 copyUserURLs	compiled
 crashHandler	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @api/index
 customCommands	compiled
-customIdle	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @api/Notices
+customIdle	compiled
 customRPC	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/UserSettings
 dearrow	compiled
 decor	compiled
@@ -111,7 +111,7 @@ quickMention	compiled
 quickReply	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @plugins/noBlockedMessages
 reactErrorDecoder	compiled
 readAllNotificationsButton	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/ServerList
-relationshipNotifier	blocked	Vencord import failed. Error: utils.ts needs an unsupported import: @api/Notices
+relationshipNotifier	blocked	Vencord import failed. Error: utils.ts needs an unsupported import: @api/Notifications
 replaceGoogleSearch	compiled
 replyTimestamp	compiled
 revealAllSpoilers	compiled

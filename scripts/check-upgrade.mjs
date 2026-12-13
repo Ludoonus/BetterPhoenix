@@ -16,9 +16,6 @@ const { values } = parseArgs({ options: {
   'published-dist': { type: 'string' },
   zip: { type: 'boolean' }
 } });
-const previous = '0.1.4';
-const archiveSize = 1616444;
-const archiveDigest = 'c495122805831d66c550bebc23528d1ca710916459779812f7b3f8bf760e8c2c';
 const releases = 'https://github.com/Ludoonus/BetterPhoenix/releases';
 const archiveName = 'BetterPhoenix-windows-x64.zip';
 const build = await outputDirectory(values['test-dir']);
@@ -28,6 +25,10 @@ assert.equal(await realpath(probe), probe, 'Build the desktop tests first.');
 // by the old app. A local rebuild may differ from the release runner.
 const live = values['published-dist'] !== undefined;
 const zipMode = live || values.zip;
+// Exercise each update format with an intact published manager and helper.
+const [previous, archiveSize, archiveDigest] = zipMode
+  ? ['0.1.6', 2096991, '48c66ab83551ae666a1cf81f94187769429da2018d16f6aa9ee9241ebee7901a']
+  : ['0.1.4', 1616444, 'c495122805831d66c550bebc23528d1ca710916459779812f7b3f8bf760e8c2c'];
 if (live && !values['published-dist'].trim()) throw Error('Pass the extracted official ZIP folder.');
 const candidate = await verifyDistribution(values['published-dist'] ?? path.join(build, 'dist'));
 const base = await outputDirectory(path.join(build, 'verification'));
@@ -72,16 +73,6 @@ async function extractPublished() {
   assert.equal(manifest.version, previous);
   assert.deepEqual(manifest.files.map(f => f.path).sort(), [...distribution].sort());
   for (const file of manifest.files) assert.equal(await digest(path.join(app, file.path)), file.sha256);
-  if (zipMode) {
-    // v0.1.4 predates ZIP support. Only the disposable manager and helper
-    // are replaced with the current updater built at the old version.
-    for (const [test, name] of [['zip-manager.exe', 'betterphoenix.exe'], ['zip-helper.exe', 'betterphoenix-update.exe']]) {
-      const source = path.join(build, test);
-      assert.equal(await realpath(source), source);
-      await writeFile(path.join(app, name), await readFile(source));
-      assert.equal(await digest(path.join(app, name)), await digest(source));
-    }
-  }
   await mkdir(data);
   return extras.map(name => path.join(app, name));
 }
@@ -111,7 +102,7 @@ async function drivePublished(action, args) {
       const prefs = await json(path.join(updates, 'settings.json'));
       assert.ok(prefs.automatic && prefs.lastCheckUnixMs > 0, 'Startup check did not run');
     }
-    await run(probe, [action, String(child.pid)]);
+    await run(probe, [action, String(child.pid), ...(action === 'save' ? [previous] : [])]);
     const controller = new AbortController();
     try {
       const code = await Promise.race([exit, delay(15000, 'timeout', { signal: controller.signal })]);
@@ -145,7 +136,7 @@ async function saveProfile() {
   const preferences = path.join(updates, 'settings.json');
   assert.equal((await json(preferences)).automatic, false);
 
-  // These formats postdate the published app. Seed them separately, including
+  // These formats postdate the legacy v0.1.4 app. Seed them separately, including
   // a user plugin with the same ID as the incoming embedded package.
   const custom = path.join(data, 'plugins/oneko-js');
   await mkdir(custom, { recursive: true });
@@ -164,7 +155,7 @@ async function saveProfile() {
   ];
   for (const [file, value] of files) {
     if (zipMode && file === path.join(local, 'quick.css')) {
-      // Unlike the legacy manager, the ZIP test build saves a blank sheet.
+      // Unlike the legacy manager, the v0.1.6 manager saves a blank sheet.
       assert.equal(await realpath(file), file);
       assert.equal(await readFile(file, 'utf8'), '');
       await writeFile(file, value);
@@ -182,7 +173,7 @@ async function stageLocalCandidate() {
       name, size: bytes.length, browser_download_url: releases + '/download/' + tag + '/' + name
     }))
   }));
-  await run(probe, ['stage']);
+  await run(probe, ['stage', previous]);
 }
 
 async function stageZipCandidate() {
@@ -196,7 +187,7 @@ async function stageZipCandidate() {
     await writeFile(path.join(work, 'release.json'), JSON.stringify({
       tag_name: tag, html_url: releases + '/tag/' + tag, draft: false, prerelease: false, assets: [asset]
     }));
-    await run(probe, ['stage']);
+    await run(probe, ['stage', previous]);
   };
   const reject = async (request, reason) => {
     await assert.rejects(request, error => error.code === 1 && reason.test(error.stderr));
@@ -300,7 +291,7 @@ try {
     assert.equal(await digest(path.join(local, 'bundled/oneko-js', name)), await digest(path.join(root, 'plugins/oneko-js', name)));
   const evidence = {
     from: previous, archiveDigest, to: candidate.version, transport: live ? 'automatic startup via GitHub Releases' : zipMode ? 'local ZIP responses' : 'local candidate responses',
-    appliedBy: zipMode ? 'ZIP-capable test build at v0.1.4' : 'published updater', startupProof: receipt.startupProof, inspectedVisibleWindow: true,
+    appliedBy: 'published updater', startupProof: receipt.startupProof, inspectedVisibleWindow: true,
     installed: candidate.manifest.files.map(({ path, sha256 }) => ({ path, sha256 })),
     preserved: [...preserved.keys()].map(file => path.relative(app, file).replaceAll('\\', '/')),
     pluginDataVerified: true, pluginStartedAndDisabled: true, bundledResources: resources, rejectedTampering: true,
@@ -310,7 +301,7 @@ try {
     JSON.stringify(evidence, null, 2) + '\n');
   success = true;
   if (live) console.log('PASS automatic GitHub staging and verified restart from the published desktop');
-  console.log((zipMode ? 'PASS ZIP-capable test build v' : 'PASS published v') + previous + ' to v' + candidate.version +
+  console.log('PASS published v' + previous + ' to v' + candidate.version +
     ' desktop restart, eight installed hashes, profile, wallpaper, Quick CSS, plugin data and cleanup');
 } catch (error) {
   if (process.env.GITHUB_ACTIONS === 'true') {

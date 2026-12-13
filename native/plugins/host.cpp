@@ -105,7 +105,7 @@ PluginInfo scriptInfo(const fs::path& file, const std::string* packaged = nullpt
             const auto comma = names.find(L',', first);
             const auto name = names.substr(first, comma - first);
             if (name.empty() || name.size() > 80 || info.dependencies.size() >= 32 ||
-                name.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.- ") != name.npos) {
+                name.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.- ()") != name.npos) {
                 info.status = L"Invalid dependency list. Import the original source again.";
                 return info;
             }

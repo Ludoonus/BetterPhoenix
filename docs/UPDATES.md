@@ -48,7 +48,7 @@ npm run upgrade:check
 npm run upgrade:check -- --zip
 ```
 
-The [upgrade check](../scripts/check-upgrade.mjs) downloads the published v0.1.4 ZIP from the official release and verifies its pinned length and SHA-256 before extracting it. To use a previously downloaded copy offline, run `npm run upgrade:check -- --previous-zip "D:\Downloads\BetterPhoenix-windows-x64.zip"`. The same checks apply. The test opens temporary windows in a unique portable installation under `build/desktop/verification`.
+The [upgrade check](../scripts/check-upgrade.mjs) downloads the official v0.1.4 ZIP by default or v0.1.6 with **--zip** and verifies its pinned length and SHA-256 before extracting it. To use a previously downloaded copy offline, run `npm run upgrade:check -- --previous-zip "D:\Downloads\BetterPhoenix-windows-x64.zip"`. Add **--zip** when supplying v0.1.6. The same checks apply. The test opens temporary windows in a unique portable installation under `build/desktop/verification`.
 
 The published app imports a photo, saves a named theme and turns off automatic checks. The test separately adds Quick CSS, a disabled user package sharing the built-in Oneko ID, and a SQLite setting. These formats were added after v0.1.4. The current production staging code reads local candidate files through a test transport. The published helper must reject a changed byte, accept the restored file and apply the update through the published manager's **Restart to update** button.
 
@@ -56,7 +56,7 @@ The [test-only probe](../native/desktop/upgrade_probe.cpp) checks the visible re
 
 ## Verification and remaining scope
 
-Offline tests also cover version ordering, manifest and URL validation, tampering, pending-update retention, locked files and rollback. A live upgrade between two published releases and recovery after a Discord Phoenix update still need separate checks. Automatic desktop updates leave user-installed plugin source files alone.
+Offline tests also cover version ordering, manifest and URL validation, tampering, pending-update retention, locked files and rollback. The live test below covers the published update. Recovery after a Discord Phoenix update needs a separate check. Automatic desktop updates leave user-installed plugin source files alone.
 
 ## Check the published automatic update
 
@@ -66,6 +66,6 @@ After publication, extract the new official ZIP in a **fresh** directory under t
 npm run upgrade:check -- --published-dist build/verified-release
 ~~~
 
-The **--zip** rehearsal uses the current manager and helper compiled with an older version number in a disposable copy. It tests a valid ZIP and rejects missing or wrong digests, an incomplete inventory and an altered payload. The original v0.1.4 binaries only support the legacy rehearsal.
+The **--zip** rehearsal runs the original published v0.1.6 manager and helper in a disposable installation. It tests a valid ZIP and rejects missing or wrong digests, an incomplete inventory and an altered payload. The original v0.1.4 binaries only support the legacy rehearsal.
 
-The **--published-dist** test uses this same ZIP-capable test build with default automatic checks enabled. It waits for the app to download the current GitHub release on startup, compares staged files with the independently extracted distribution and exercises the same tamper, restart and preservation checks. It saves **published-upgrade-receipt.json** beside the local rehearsal receipt. Run this while the latest release matches the checkout version. The test uses a disposable profile and requires an interactive Windows desktop.
+The **--published-dist** test uses the published v0.1.6 manager with default automatic checks enabled. It waits for the app to download the current GitHub release on startup, compares staged files with the independently extracted distribution and exercises the same tamper, restart and preservation checks. It saves **published-upgrade-receipt.json** beside the local rehearsal receipt. Run this while the latest release matches the checkout version. The test uses a disposable profile and requires an interactive Windows desktop.

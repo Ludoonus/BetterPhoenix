@@ -4,8 +4,27 @@
 const registry = globalThis.BdApi.Webpack;
 export const filters = {
     byProps: registry.Filters.byKeys,
+    byCode: (...tokens) => value => {
+        if (typeof value !== "function") return false;
+        const source = Function.prototype.toString.call(value);
+        return tokens.every(token => typeof token === "string" ? source.includes(token) : token.test(source));
+    },
     byStoreName: registry.Filters.byStoreName
 };
+
+// The native registry has stable export names instead of minified keys.
+// Only resolve a complete named interface from one registered module.
+export function mapMangledModuleLazy(_search, mapping) {
+    const names = Object.keys(mapping);
+    if (!names.length) throw TypeError("Expected named module exports");
+    return proxyLazyWebpack(() => {
+        for (const candidate of globalThis.VencordHost.components.values()) {
+            if (names.every(name => Object.hasOwn(candidate, name)))
+                return Object.fromEntries(names.map(name => [name, candidate[name]]));
+        }
+        throw Error("Unavailable native exports: " + names.join(", "));
+    });
+}
 
 export function findStore(name) {
     return registry.getStore(name) ?? null;

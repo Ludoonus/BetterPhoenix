@@ -89,7 +89,7 @@ Right-click an interactive element that the plugin owns. Use the arrow keys and 
 
 Vencord plugins can [modify their own menus](VENCORD_COMPAT.md#plugin-owned-context-menus). If you see **Phoenix menu unavailable**, the plugin requires a built-in Discord menu that BetterPhoenix cannot connect to yet. It stays disabled. Reinstalling the plugin will not add that connection.
 
-In source builds after 0.1.6, **No Phoenix composer connection** means the plugin needs Discord’s chat bar or message events. BetterPhoenix can import these files but cannot connect them to a live draft yet. The plugin stays disabled and your messages are unchanged.
+In v0.1.7, **No Phoenix composer connection** means the plugin needs Discord’s chat bar or message events. BetterPhoenix can import these files but cannot connect them to a live draft yet. The plugin stays disabled and your messages are unchanged.
 
 In SpotifyControls, right-click the cover for **Open Album**, **View Album Cover** and **Volume**. The viewer uses the local artwork thumbnail. The volume request needs a supported Windows mixer session. The original plugin only attaches its song and artist menus when it receives IDs. The Windows media source currently supplies names without those IDs. Album links can also be incomplete. The **Use Spotify URIs** preference changes the original plugin’s link format when a link is available.
 
@@ -149,10 +149,12 @@ A `plugin.json` package declares its own relative JavaScript entry. A `manifest.
 | `requestAnimationFrame`, `cancelAnimationFrame` | One-shot callbacks on host ticks. Multiple callbacks can run in order, and each is cancellable. |
 | `localStorage`, `window.localStorage` | Persistent strings with `getItem`, `setItem`, `removeItem`, `key`, `length` and `clear`. |
 | `BdApi.Data` | Use `save(name, key, value)`, `load(name, key)` and `delete(name, key)` for JSON values. With `new BdApi(name).Data`, omit the name argument. |
-| `indexedDB` (source builds after 0.1.6) | Per-plugin version 1 databases with explicit keys, single-store transactions and up to 64 KiB per serialized database. See [supported operations](VENCORD_COMPAT.md#plugin-databases). |
+| `indexedDB` (v0.1.7 and later) | Per-plugin version 1 databases with explicit keys, single-store transactions and up to 64 KiB per serialized database. See [supported operations](VENCORD_COMPAT.md#plugin-databases). |
 | `BdApi.DataStore` | Legacy string access using `get`, `set` and `delete`. |
 | `BdApi.Plugins.isEnabled(idOrFile)` | Check an enabled plugin by ID or an installed script by filename. Also available on `new BdApi(name).Plugins`. |
 | `BdApi.UI.showToast(message)` | A short message in the manager footer. |
+| `BdApi.UI.showNotice(content, options)` | [Native notice](VENCORD_COMPAT.md#notices) with buttons, timeout, close callback and a returned close function. |
+| `crypto.randomUUID()` | Generates a fresh UUID in the worker. |
 | [`BdApi.UI.createTooltip(node, text, options)`](#tooltips) | Display a text hint on hover or call `show()` and `hide()`. |
 | [`BdApi.Patcher`](VENCORD_COMPAT.md#betterdiscord-method-patches) | Wrap JavaScript methods inside the current worker with `before`, `instead` and `after`. Supports individual removal, `getPatchesByCaller` and `unpatchAll`. |
 | `BdApi.ContextMenu` | `buildItem`, `buildMenu`, `open` and `close` for plugin-owned elements. Supports text, groups, separators, toggles and radio items. Native Discord menu patching is unavailable. |

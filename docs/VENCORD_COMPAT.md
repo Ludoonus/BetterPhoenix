@@ -10,7 +10,7 @@ Supported entries have a literal `definePlugin` name. The importer reads the nam
 
 In version 0.1.6, the importer follows static references into the same repository ZIP. It reads `@components/`, `@utils/` and `@shared/` from the corresponding folders under `src/` and `@vencord/discord-types/enums` from `packages/discord-types/enums/`. The host supplies the error boundary, Discord operations and logging. A registered adapter can fill a missing import, including in a standalone folder. A standalone import never searches parent folders.
 
-Each root has its own path boundary. All roots share the module cache, size limits and deadline. An explicit `.js` reference can resolve to a TypeScript source file if JavaScript is absent. Import the ZIP again to pick up upstream changes. A source build after 0.1.6 resolves both `@plugins/<selected-folder>` and its subpaths against the selected plugin only, sharing module identity with relative imports. A `file://` import reads a relative text resource under the same path and size limits. The importer keeps the text separate from executable modules, even for a TSX example. The [pinned catalog](research/VENCORD_IMPORT.tsv) records 129 successful compilations and 39 blocked entries in that build. Version 0.1.6 compiled 113. The compiler does not run their code.
+Each root has its own path boundary. All roots share the module cache, size limits and deadline. An explicit `.js` reference can resolve to a TypeScript source file if JavaScript is absent. Import the ZIP again to pick up upstream changes. A source build after 0.1.6 resolves both `@plugins/<selected-folder>` and its subpaths against the selected plugin only, sharing module identity with relative imports. A `file://` import reads a relative text resource under the same path and size limits. The importer keeps the text separate from executable modules, even for a TSX example. The [pinned catalog](research/VENCORD_IMPORT.tsv) records 131 successful compilations and 37 blocked entries in that build. Version 0.1.6 compiled 113. The compiler does not run their code.
 
 Both plugin formats have a UTF-8 `TextEncoder` with `encode` and `encodeInto`. The Vencord worker bundles the original `@intrnl/xxhash64` 0.1.2 package pinned by [Vencord's lockfile](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/pnpm-lock.yaml). The [portable check](../scripts/lib/vencord-component-probe.mjs) runs the repository's original `@utils/intlHash` against ASCII, Unicode and multi-block inputs. The one-shot `hash` function is the path used by that helper. Two successive 60-byte updates can throw in the upstream streaming API, also reproduced under Node.
 
@@ -47,7 +47,7 @@ The [repository ZIP check](#verify-the-repository-zip) runs the original [TextRe
 
 ### Chat buttons and message events
 
-Source builds after 0.1.6 load the repository’s own `@api/ChatButtons`, its stylesheet and `@api/MessageEvents` when requested. The [composer adapter](../native/plugins/compat/vencord/composer.js) connects the exported button registry and listeners to the worker’s native React renderer. Each plugin gets its own registrations and cleanup. The shared SVG renderer handles inherited fill variables, centered numeric scale and local black-and-white path masks, including simple stroke cutouts.
+Versions 0.1.7 and later load the repository’s own `@api/ChatButtons`, its stylesheet and `@api/MessageEvents` when requested. The [composer adapter](../native/plugins/compat/vencord/composer.js) connects the exported button registry and listeners to the worker’s native React renderer. Each plugin gets its own registrations and cleanup. The shared SVG renderer handles inherited fill variables, centered numeric scale and local black-and-white path masks, including simple stroke cutouts.
 
 **Live Phoenix message composition remains unavailable.** The app keeps these plugins disabled and reports the missing connection. No channel ID, draft, recipient, send operation or edit callback is inferred from an arbitrary text field.
 
@@ -55,9 +55,19 @@ The [native test](../native/plugins/compat/composer_tests.hpp) uses the original
 
 ### Plugin databases
 
-Source builds after 0.1.6 expose a small [IndexedDB implementation](../native/plugins/compat/indexeddb.inc) in each QuickJS worker. Vencord ZIP imports follow `@api/DataStore` into the repository’s own `src/api/DataStore/index.ts`. This module needs the repository ZIP. BetterDiscord scripts can use `window.indexedDB` directly. Each plugin has its own database namespace in its existing SQLite-backed settings, separate from `localStorage` and `BdApi.Data`.
+Versions 0.1.7 and later expose a small [IndexedDB implementation](../native/plugins/compat/indexeddb.inc) in each QuickJS worker. Vencord ZIP imports follow `@api/DataStore` into the repository’s own `src/api/DataStore/index.ts`. This module needs the repository ZIP. BetterDiscord scripts can use `window.indexedDB` directly. Each plugin has its own database namespace in its existing SQLite-backed settings, separate from `localStorage` and `BdApi.Data`.
 
 The supported path is version 1, explicit string or finite number keys and a single object store per transaction. It includes `get`, `put`, `delete`, `clear` and unfiltered `count`, `getAllKeys` and `getAll`. A write transaction serializes the whole database once. The encoded limit is 64 KiB per database within the 1 MiB plugin budget. A failed write leaves the previous database intact. Values support plain data, arrays, dates, big integers, maps and sets. Cycles, binary data, indexes, cursors and schema migrations are unsupported. Loading a storage dependency does not provide channel, navigation or message APIs.
+
+### Notices
+
+Versions 0.1.7 and later support [BetterDiscord notices](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/ui/notices.ts) through both `BdApi.UI.showNotice` and `new BdApi(name).UI.showNotice`. Pass text and optional `type`, `buttons`, `timeout` and `onClose`. A button receives a close function. The returned close function accepts `true` for immediate removal. A zero timeout leaves the notice open.
+
+Import from the complete Vencord ZIP to use its [original notice module](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/api/Notices.tsx). The original module manages the queue and dismissal. The plugin supplies the message and actions. The worker supplies `crypto.randomUUID()`, a local Flux dispatcher and React components for the native panel. The native module lookup resolves complete named interfaces from the component registry. Arbitrary minified Discord modules are unavailable.
+
+A standalone notice appears 36 pixels below the top of the Phoenix client, up to 2,048 pixels wide. Notices share a worker's panel if it already has other controls. Each worker can display up to 16 rows. Different plugins can overlap, long labels may be clipped and the native styling and animations can differ. The overlay cannot move the underlying chat.
+
+The [integration check](../native/plugins/compat/notice_tests.hpp) imports the unchanged CustomIdle source into a disposable test plugin and calls its return handler twice. The original handler queues one notice. Clicking **Exit idle** sends one worker-local event. Discord account status stays untouched. CustomIdle still needs an idle patch to run normally. WebRichPresence (arRPC) also compiles, but its connection is unavailable.
 
 ### BetterDiscord rendering
 

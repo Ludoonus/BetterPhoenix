@@ -15,6 +15,10 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 - The [event tests](VENCORD_COMPAT.md#check-event-delivery-from-the-portable-zip) cover declared Vencord handlers and BetterDiscord dispatcher lookup against the same Windows media session. They establish the dispatcher and media source only.
 - Isolated tests exercise overlapping independent probes, stale output rejection, JS timers and lifecycle, package reloads, GPU readback, file transactions, native desktop controls and updater rollback. A green run establishes those behaviors only.
 
+### Plugin notices
+
+The extracted Windows app displayed a BetterDiscord test notice on Phoenix 2.0.101321 at 96 DPI. The test checked client-relative placement, sent a click to the worker-owned button and confirmed that the notice disappeared while the worker stayed running. Separate offscreen tests verified the original [Vencord notice queue and CustomIdle callback](VENCORD_COMPAT.md#notices). Exact appearance, other DPI settings and automatic Discord idle events remain open.
+
 ## Unmodified theme entry files
 
 The [pinned source check](../scripts/check-theme-sources.mjs) verifies SHA-256 before running the palette compiler. The Windows manager also opened, saved and reopened each entry in a separate profile. All three retained the original CSS text after line ending normalization. These entry-only results use the default offline path. The manager can also [load linked styles](GETTING_STARTED.md#load-linked-css) on request.
@@ -31,7 +35,7 @@ After `npm run build:desktop`, run `node scripts/check-theme-sources.mjs --downl
 
 ### Theme backgrounds
 
-In source builds after v0.1.6 the desktop app can [import a wallpaper](GETTING_STARTED.md#use-a-theme-background) from the original CSS. Both pinned entry files below were tested in fresh Windows profiles, first alone and then with their linked stylesheets. Each test declined the initial image request, approved the exact URL on a second attempt, verified the preview controls and saved and reopened the local PNG. The original files kept their SHA-256 hashes.
+In v0.1.7 the desktop app can [import a wallpaper](GETTING_STARTED.md#use-a-theme-background) from the original CSS. Both pinned entry files below were tested in fresh Windows profiles, first alone and then with their linked stylesheets. Each test declined the initial image request, approved the exact URL on a second attempt, verified the preview controls and saved and reopened the local PNG. The original files kept their SHA-256 hashes.
 
 | Theme | Image size | With linked stylesheets |
 | --- | --- | --- |

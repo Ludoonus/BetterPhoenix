@@ -274,6 +274,8 @@ R"panel(    function tree(node, parent, depth, budget) {
             pointer:style["pointer-events"] ?? parent?.pointer,
             fs:Math.max(1,Math.min(128,pixels(style["font-size"],base,base,base))),
             fg:color(style.color) ?? parent?.fg ?? color(defaults["--text-default"]),
+            align:style["text-align"]==="center" ? 1 : style["text-align"]==="right" ? 2 :
+                style["text-align"]==="left" ? 0 : parent?.align ?? 0,
             weight:Number(style["font-weight"])||parent?.weight||400,
             mono:style["font-family"]==="monospace"||parent?.mono,
             underline:style["text-decoration"]==="underline"||parent?.underline};

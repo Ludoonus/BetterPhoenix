@@ -982,6 +982,15 @@ static JSValue localResource(JSContext* ctx, JSValueConst, int argc, JSValueCons
     return data.empty() ? JS_UNDEFINED : JS_NewStringLen(ctx, data.data(), data.size());
 }
 
+static JSValue randomUUID(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    GUID id{};
+    wchar_t text[39]{};
+    if (FAILED(CoCreateGuid(&id)) || StringFromGUID2(id,text,39)!=39)
+        return JS_ThrowInternalError(ctx,"Could not create a UUID.");
+    CharLowerBuffW(text+1,36);
+    return JS_NewString(ctx,wideToNarrow(std::wstring(text+1,36)).c_str());
+}
+
 static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTree) {
     static const char tree[] =
 #include "addon_dom.inc"
@@ -1128,7 +1137,11 @@ R"JS(
         },
         close() { document.popup?.close(); }
     };
-    const ui = { createTooltip: dom.createTooltip, showToast(message) { toast(String(message)); } };
+    const ui = {
+        createTooltip: dom.createTooltip,
+        showToast(message) { toast(String(message)); },
+        showNotice(...args) { return react().showNotice(...args); }
+    };
     const plugins = Object.freeze({isEnabled});
 )JS"
 #include "patcher.inc"
@@ -1507,6 +1520,10 @@ bool JsCompatRuntime::start() {
     JS_SetPropertyStr(i->context, doc, "currentScript", currentScript);
     JS_SetPropertyStr(i->context, win, "innerWidth", JS_NewInt32(i->context, 800));
     JS_SetPropertyStr(i->context, win, "innerHeight", JS_NewInt32(i->context, 600));
+    JSValue crypto = JS_NewObject(i->context);
+    JS_SetPropertyStr(i->context, crypto, "randomUUID", JS_NewCFunction(i->context,randomUUID,"randomUUID",0));
+    JS_SetPropertyStr(i->context, win, "crypto", JS_DupValue(i->context,crypto));
+    JS_SetPropertyStr(i->context, i->global, "crypto", crypto);
     JS_SetPropertyStr(i->context, i->global, "window", win);
     JS_SetPropertyStr(i->context, i->global, "document", doc);
     constexpr char lookup[] = R"JS(
@@ -2177,11 +2194,14 @@ void JsCompatRuntime::tick() {
         RECT account{};
         DWORD clientPid{};
         GetWindowThreadProcessId(client, &clientPid);
-        bool needsAccount = false;
-        if (clientPid != GetCurrentProcessId()) {
+        bool needsAccount = false, notice = false;
+        {
             const panel::Value doc(i->context, JS_GetPropertyStr(i->context, i->global, "document"));
-            auto root = doc.get("body").get("childNodes").at(0);
-            needsAccount = JS_IsObject(root.v) && root.get("slot").text() == "accountPanel" &&
+            const auto nodes = doc.get("body").get("childNodes");
+            auto root = nodes.at(0);
+            const auto slot = JS_IsObject(root.v) ? root.get("slot").text() : std::string{};
+            notice = slot == "notice" && nodes.get("length").u32()==1;
+            needsAccount = clientPid != GetCurrentProcessId() && slot == "accountPanel" &&
                 root.get("childNodes").get("length").u32() != 0;
         }
         if (needsAccount) {
@@ -2200,7 +2220,7 @@ void JsCompatRuntime::tick() {
             if (!i->popup.active() && i->keyboard && clientPid!=GetCurrentProcessId() && GetFocus()!=i->overlay)
                 i->endFocus();
         }
-        const int available = needsAccount ? account.right - account.left : 320;
+        const int available = needsAccount ? account.right - account.left : notice ? std::min(width,2048) : 320;
         if (i->availableWidth != available) {
             i->availableWidth = available;
             i->panelDirty = true;
@@ -2254,6 +2274,7 @@ void JsCompatRuntime::tick() {
             if (needsAccount && account.top < i->layerHeight) { i->hideLayer(); return; }
             const POINT target = needsAccount ?
                 POINT{origin.x + account.left, origin.y + account.top - i->layerHeight} :
+                notice ? POINT{origin.x + (width - i->layerWidth)/2, origin.y + std::min(36,height-i->layerHeight)} :
                 POINT{origin.x + std::min(i->surfaceX, width - i->layerWidth),
                       origin.y + std::min(i->surfaceY, height - i->layerHeight)};
             if (!i->presentLayer(client, target, changed)) {

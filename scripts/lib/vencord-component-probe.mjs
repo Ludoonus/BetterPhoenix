@@ -14,7 +14,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
   const upstream = [
     ...['Button.tsx', 'Button.css', 'Link.tsx', 'Icons.tsx', 'iconStyles.css'].map(name => 'src/components/' + name),
     ...['types', 'text', 'constants', 'guards', 'css', 'misc', 'intlHash'].map(name => 'src/utils/' + name + '.ts'),
-    'src/shared/debounce.ts', 'src/api/DataStore/index.ts',
+    'src/api/Notices.tsx', 'src/utils/react.tsx', 'src/utils/lazyReact.tsx', 'src/utils/lazy.ts', 'src/shared/debounce.ts', 'src/api/DataStore/index.ts',
     ...['index', 'activity', 'application', 'channel', 'commands', 'guild', 'messages', 'misc', 'settings', 'user', 'voice']
       .map(name => 'packages/discord-types/enums/' + name + '.ts'),
   ];
@@ -86,6 +86,34 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
       }
     });
   `);
+  // Exercise the real callback independently of its unsupported idle patch.
+  // Keep the upstream file byte-for-byte and invoke it only in this worker.
+  const idle = await execute(tar, ['-xOf', 'Vencord.zip',
+    'Vencord-d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/customIdle/index.ts'],
+  { ...options, encoding: 'buffer' });
+  await write('src/plugins/notice/original.ts', idle.stdout);
+  await write('src/plugins/notice/index.tsx', `
+    import definePlugin from "@utils/types";
+    import original from "./original";
+    import { currentNotice, noticesQueue, showNotice, NoticeColors } from "@api/Notices";
+    let calls = 0;
+    globalThis.idleActions = [];
+    globalThis.checkReturn = () => { original.handleOnline(); original.handleOnline(); };
+    globalThis.noticeState = () => [currentNotice?.message ?? "empty", noticesQueue.length, calls].join(":");
+    globalThis.showAgain = () => showNotice({
+      message: "First", color: NoticeColors.WARNING, buttonText: "Next",
+      callback({ event, dismiss }) { if (event.type === "click") calls++; dismiss(); }
+    });
+    export default definePlugin({
+      name: "QueueProbe",
+      flux: { IDLE(event) { idleActions.push(event.idle); } },
+      start() {
+        showAgain();
+        showNotice({ message: "Second", color: NoticeColors.DANGER });
+        if (!currentNotice.id || currentNotice.id === noticesQueue[0].id) throw Error("Notice identity");
+      }
+    });
+  `);
   // The plugin imports its CSS first. Its own rules still follow the shared base styles.
   await write('src/plugins/probe/local.css', '.custom { background-color: #123478; }');
   await write('src/plugins/probe/Link.ts', 'globalThis.localLink = (globalThis.localLink || 0) + 1;');
@@ -98,7 +126,9 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
   await write('src/plugins/backtrack/index.ts', 'import "@plugins/backtrack/../probe/Link";' + plugin);
   await execute(tar, ['-acf', 'components.zip', 'src', 'packages'], options);
   const probe = await execute(audit, ['--test-components'], options);
-  if (!probe.stdout.includes('PASS original DataStore transactions') ||
+  if (!probe.stdout.includes('PASS original CustomIdle handler deduplication action and worker-local event') ||
+      !probe.stdout.includes('PASS original Vencord Notices queue') ||
+      !probe.stdout.includes('PASS original DataStore transactions') ||
       !probe.stdout.includes('PASS original repository components TSX CSS nested hover mouse keyboard disabled isolation teardown'))
     throw Error('Incomplete component import checks.');
   console.log(probe.stdout.trim());
