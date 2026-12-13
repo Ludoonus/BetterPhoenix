@@ -21,7 +21,7 @@ The [single-file worker](LOCAL_PLUGINS.md#betterdiscord-entry-points) resolves c
 
 ### User settings
 
-The [compiler report](research/VENCORD_IMPORT.tsv) records **167 of 168** original entries compiling on main. The [shared plugin registry](VENCORD_COMPAT.md#plugin-registry), original API imports, optional libraries and TypeScript type handling account for 17 more entries. The remaining entry, `shikiCodeblocks.desktop`, requires a worker module. The count measures compilation only. MusicRichPresence and DevCompanion now compile from the original repository ZIP. The desktop test installs MusicRichPresence disabled and checks its source metadata. Neither entry has a verified live integration. Version 0.1.11 compiled 148 entries. Loading the [original settings API](VENCORD_COMPAT.md#user-settings) adds AutoDNDWhilePlaying, BetterRoleContext, CustomRPC, IgnoreActivities, PermissionsViewer and UserMessagesPronouns. The Windows test exercises AutoDNDWhilePlaying with local events. Live account settings and game events are still unavailable.
+The [compiler report](research/VENCORD_IMPORT.tsv) records **167 of 168** original entries compiling in v0.1.12. The [shared plugin registry](VENCORD_COMPAT.md#plugin-registry), original API imports, optional libraries and TypeScript type handling account for 17 more entries. The remaining entry, `shikiCodeblocks.desktop`, requires a worker module. The count measures compilation only. MusicRichPresence and DevCompanion now compile from the original repository ZIP. The desktop test installs MusicRichPresence disabled and checks its source metadata. Neither entry has a verified live integration. Version 0.1.11 compiled 148 entries. Loading the [original settings API](VENCORD_COMPAT.md#user-settings) adds AutoDNDWhilePlaying, BetterRoleContext, CustomRPC, IgnoreActivities, PermissionsViewer and UserMessagesPronouns. The Windows test exercises AutoDNDWhilePlaying with local events. Live account settings and game events are still unavailable.
 
 ### Imports from other plugins
 
@@ -126,9 +126,9 @@ The reader implements part of [CSS Syntax](https://www.w3.org/TR/css-syntax-3/).
 
 The Windows check uses the exact entry files and ten SHA-256-pinned dependencies. It runs the desktop parser and compares every emitted color, including alpha. After a desktop build, run `node scripts/check-theme-sources.mjs --wallpapers --linked-palettes --zip-preview --download`. Supply a folder of the same snapshots instead of `--download` to repeat it offline.
 
-On main after v0.1.11, neutral borders retain their opacity. The native tests also cover solid fallback, a wallpaper with different rail, sidebar and chat opacity, the slider cap, saved source, exported CSS, and clearing all overrides. When a background is present, opacity applies to identified panels. Without one, the compiler blends over Appearance. Text and accents still need opaque values. See [panel and border transparency](GETTING_STARTED.md#panel-and-border-transparency).
+In v0.1.12 and later, neutral borders retain their opacity. The native tests also cover solid fallback, a wallpaper with different rail, sidebar and chat opacity, the slider cap, saved source, exported CSS, and clearing all overrides. When a background is present, opacity applies to identified panels. Without one, the compiler blends over Appearance. Text and accents still need opaque values. See [panel and border transparency](GETTING_STARTED.md#panel-and-border-transparency).
 
-| Original with linked CSS, Dark mode | v0.1.11 | Main | Roles mapped |
+| Original with linked CSS, Dark mode | v0.1.11 | v0.1.12 | Roles mapped |
 | --- | --- | --- | --- |
 | ClearVision | 3/8 | 3/8 | Accent, text, muted text |
 | Frosted Glass | 2/8 | 7/8 | Four surfaces, border (`#ffffff1a`), text and muted text. A fully transparent panel over a solid color can look unchanged. |

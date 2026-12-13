@@ -1,6 +1,6 @@
 # Install or write a local plugin
 
-Use [BetterPhoenix v0.1.6 or newer for Windows](GETTING_STARTED.md) for these steps. Install only plugins you trust. On main after v0.1.11, closing the editor keeps plugins running in the [notification area](GETTING_STARTED.md#start-a-plugin). Right-click its icon and choose **Quit BetterPhoenix** to stop them. On earlier releases, minimize the editor instead.
+Use [BetterPhoenix v0.1.6 or newer for Windows](GETTING_STARTED.md) for these steps. Install only plugins you trust. In v0.1.12 and later, closing the editor keeps plugins running in the [notification area](GETTING_STARTED.md#start-a-plugin). Right-click its icon and choose **Quit BetterPhoenix** to stop them. On earlier releases, minimize the editor instead.
 
 Windows plugin panels follow the [open Phoenix window](GETTING_STARTED.md#start-a-plugin). You can start an addon before Discord. If you minimize or close the client, its overlays hide until a matching visible window returns.
 
@@ -11,9 +11,9 @@ Windows plugin panels follow the [open Phoenix window](GETTING_STARTED.md#start-
 3. Choose **Add selected**. The app imports that entry only and returns to your library. **Cancel** leaves the library unchanged.
 4. Review the plugin and its permissions. Choose **Enable** when ready. SpotifyControls looks for Spotify desktop automatically. See [music source availability](#choose-a-music-source) if the panel stays hidden. For Oneko, disable the bundled cat first.
 
-**On main after v0.1.11**, you can also drop the complete Vencord repository folder on **Plugins** or choose its root `package.json` through **Add plugin...**. Search for a plugin and choose **Add selected**. The picker lists the top-level entries under `src/plugins`. It reads shared modules from the selected tree when you install a plugin. Select the root again to import changed source. Keep the original ZIP for plugins that need a Git revision.
+**In v0.1.12 and later**, you can also drop the complete Vencord repository folder on **Plugins** or choose its root `package.json` through **Add plugin...**. Search for a plugin and choose **Add selected**. The picker lists the top-level entries under `src/plugins`. It reads shared modules from the selected tree when you install a plugin. Select the root again to import changed source. Keep the original ZIP for plugins that need a Git revision.
 
-**For the closest match to Vencord, choose the full repository ZIP.** BetterPhoenix follows the selected plugin’s imports into the same archive’s `src/components` folder. For example, SpotifyControls can use Vencord’s own Flex, Icons, Paragraph, Span and Text files and styles. A standalone folder can use its own files, the shared APIs and, on main after v0.1.11, the declared names of known sibling plugins. Choose the full repository when the plugin uses a sibling’s functions or settings.
+**For the closest match to Vencord, choose the full repository ZIP.** BetterPhoenix follows the selected plugin’s imports into the same archive’s `src/components` folder. For example, SpotifyControls can use Vencord’s own Flex, Icons, Paragraph, Span and Text files and styles. A standalone folder can use its own files, the shared APIs and, in v0.1.12 and later, the declared names of known sibling plugins. Choose the full repository when the plugin uses a sibling’s functions or settings.
 
 **Versions 0.1.11 and later** also follow [imports from other plugins](VENCORD_COMPAT.md#imports-from-other-plugins) inside the selected repository ZIP. Review the whole source you are importing. Referenced modules run inside the selected plugin’s worker when you enable it. Other plugins keep their own switches and saved settings.
 
@@ -168,7 +168,7 @@ A `plugin.json` package declares its own relative JavaScript entry. A `manifest.
 | `indexedDB` (v0.1.7 and later) | Per-plugin version 1 databases with explicit keys, single-store transactions and up to 64 KiB per serialized database. See [supported operations](VENCORD_COMPAT.md#plugin-databases). |
 | [`BdApi.Utils`](#betterdiscord-utilities) | Search component trees, merge settings and debounce callbacks in v0.1.8 and later. |
 | `BdApi.DataStore` | Legacy string access using `get`, `set` and `delete`. |
-| `BdApi.Plugins.get(idOrFile)` and `getAll()` | Read metadata for installed plugins, including disabled ones. Available on main after v0.1.11. |
+| `BdApi.Plugins.get(idOrFile)` and `getAll()` | Read metadata for installed plugins, including disabled ones. Available in v0.1.12 and later. |
 | `BdApi.Plugins.isEnabled(idOrFile)` | Check an enabled plugin by ID or an installed script by filename. Also available on `new BdApi(name).Plugins`. |
 | [`BdApi.UI.showToast(message, options)`](VENCORD_COMPAT.md#toast-messages) | The manager shows a short message. Versions 0.1.8 and later also show a temporary, click-through message over Phoenix with plugin windows enabled. |
 | `BdApi.UI.showNotice(content, options)` | [Native notice](VENCORD_COMPAT.md#notices) with buttons, timeout, close callback and a returned close function. |
@@ -212,7 +212,7 @@ Limits are 32 direct IDs, 64 levels and 128 plugins in one startup plan. Cycles,
 
 ## Find installed plugins
 
-**On main after v0.1.11**, `BdApi.Plugins.get("Example")` returns a read-only record or `undefined`. You can use the installed filename for a single-file addon. `BdApi.Plugins.getAll()` returns a fresh array of records for available plugins, including disabled ones. Both methods also work on `new BdApi(name).Plugins`.
+**In v0.1.12 and later**, `BdApi.Plugins.get("Example")` returns a read-only record or `undefined`. You can use the installed filename for a single-file addon. `BdApi.Plugins.getAll()` returns a fresh array of records for available plugins, including disabled ones. Both methods also work on `new BdApi(name).Plugins`.
 
 ```js
 const installed = BdApi.Plugins.get("Example.plugin.js");
@@ -223,7 +223,7 @@ if (installed && BdApi.Plugins.isEnabled(installed.id)) {
 
 The record includes `id`, `name`, `version`, `author` and `description`, plus `filename` for single-file addons. Missing text fields are empty. A refresh picks up installed and removed files. Call `get` again after a refresh to see updated metadata. Addons that need another worker's live `instance`, settings or files remain unsupported.
 
-Vencord plugins can use the [plugin registry](VENCORD_COMPAT.md#plugin-registry) on main after v0.1.11. An installed peer is visible even when disabled. Looking it up does not execute it or share its settings.
+Vencord plugins can use the [plugin registry](VENCORD_COMPAT.md#plugin-registry) in v0.1.12 and later. An installed peer is visible even when disabled. Looking it up does not execute it or share its settings.
 
 ## Check whether another plugin is enabled
 

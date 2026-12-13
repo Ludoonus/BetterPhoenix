@@ -343,6 +343,10 @@ try {
     throw Error('The portable importer must use the shared app runtime.');
   if (!imported.includes('@source Vencord') || !imported.includes('vc-spotify-player') ||
       !imported.includes('PlayerComponent.tsx')) throw Error('Portable source import failed.');
+  const guide = await readFile(path.join(temporary, 'README-PORTABLE.txt'), 'utf8');
+  if (!guide.includes('Windows notification area') || !guide.includes('Quit BetterPhoenix') ||
+      !guide.includes('Restart to update') || !guide.includes('/blob/v' + receipt.version + '/docs/GETTING_STARTED.md'))
+    throw Error('The portable guide lacks setup, tray or update instructions for this version.');
   const notice = (await readFile(path.join(temporary, 'NOTICE-BetterPhoenix.txt'), 'utf8')).replaceAll('\r\n', '\n');
   for (const license of ['vendor/quickjs-ng/LICENSE', 'plugins/oneko-js/assets/oneko-LICENSE.txt', 'scripts/vencord-tools/NOTICE.txt', 'vendor/miniz/LICENSE']) {
     const text = (await readFile(path.join(project, license), 'utf8')).replaceAll('\r\n', '\n');

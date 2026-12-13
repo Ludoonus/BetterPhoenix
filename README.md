@@ -29,8 +29,8 @@ BetterPhoenix is a portable Windows app for customizing Discord Phoenix. Set a w
 | --- | --- |
 | Change the background | Quit Discord from the tray. Choose **Client → Connect Phoenix**, then paste or drop a photo in **Background**. Choose **Fill** or **Fit**, position the image and select **Save and apply**. [Setup guide](docs/GETTING_STARTED.md#make-it-yours) |
 | Try a theme | Open **Quick CSS** and drop a [theme ZIP](docs/GETTING_STARTED.md#open-a-theme-zip), [folder](docs/GETTING_STARTED.md#import-a-theme-folder) or [Lagoon.theme.css](examples/Lagoon.theme.css) into the editor. For a [theme wallpaper](docs/GETTING_STARTED.md#use-a-theme-background), review **Load linked CSS** and **Use background…** before saving. |
-| Try Oneko | Open Phoenix normally. In **Plugins**, wait for **Plugins ready**, then select **Oneko → Enable**. On main you can close the editor to the [system tray](docs/GETTING_STARTED.md#start-a-plugin). |
-| Import a plugin | Drop a trusted [Vencord repository ZIP](docs/LOCAL_PLUGINS.md#install-from-a-zip) or [BetterDiscord script](docs/LOCAL_PLUGINS.md) onto the app. Review permissions before enabling. |
+| Try Oneko | Open Phoenix normally. In **Plugins**, wait for **Plugins ready**, then select **Oneko → Enable**. You can close the editor to the [system tray](docs/GETTING_STARTED.md#start-a-plugin). |
+| Import a plugin | Drop a trusted [Vencord repository ZIP](docs/LOCAL_PLUGINS.md#install-from-a-zip), [extracted folder](docs/LOCAL_PLUGINS.md#install-a-vencord-plugin) or [BetterDiscord script](docs/LOCAL_PLUGINS.md) onto **Plugins**. Review permissions before enabling. |
 | Update an existing copy | From v0.1.4 or earlier, [move to the new ZIP once](docs/UPDATES.md#upgrade-from-v014-or-earlier). For later updates, use **Updates → Check now** and **Restart to update**. |
 
 > [!IMPORTANT]
@@ -42,12 +42,12 @@ The goal is to run original Vencord and BetterDiscord plugins with their own UI,
 
 - **Oneko** followed the pointer on Phoenix 2.0.101321. The bundled version is available immediately.
 - **[SpotifyControls](docs/LOCAL_PLUGINS.md#choose-a-music-source)** rendered above the account controls. Pause, seek and resume were tested with a local Windows player. Artwork and controls scale with the Phoenix window. The overlay can cover sidebar content. Real Spotify playback and a pixel match with Vencord remain unverified.
-- **[Quick CSS](docs/GETTING_STARTED.md#outline-the-current-page-link)** can outline the current navigation link, style supported plugin panels and change native palette colors. [Theme folders](docs/GETTING_STARTED.md#import-a-theme-folder) can mix local files and approved HTTPS imports. Most Discord layout selectors remain unsupported.
+- **[Quick CSS](docs/GETTING_STARTED.md#outline-the-current-page-link)** can outline the current navigation link, style supported plugin panels and apply [translucent panel colors](docs/GETTING_STARTED.md#panel-and-border-transparency). [Theme folders](docs/GETTING_STARTED.md#import-a-theme-folder) can mix local files and approved HTTPS imports. Most Discord layout selectors remain unsupported.
 - **[BetterDiscord plugins](docs/LOCAL_PLUGINS.md#betterdiscord-entry-points)** can export a class or factory that receives its original header metadata. Plugins that need Discord’s internal modules may still fail to start.
 - **Plugin notices** support buttons and dismissal through [BetterDiscord and Vencord APIs](docs/VENCORD_COMPAT.md#notices). Vencord’s own module handles its queue. [Toasts](docs/VENCORD_COMPAT.md#toast-messages) and [in-app notifications](docs/VENCORD_COMPAT.md#in-app-notifications) also work on supported surfaces.
 - **SpotifyCrack** and plugins requiring unsupported Discord internals remain unavailable.
 
-The pinned Vencord ZIP has 168 entries. The v0.1.11 Windows importer compiles 148. See [verified results](docs/IMPLEMENTATION_STATUS.md), [the import report](docs/research/PARITY_CATALOG.md) and [the compatibility plan](PLAN.md#what-counts-as-compatible). Compiling a plugin alone does not establish that it works.
+The pinned Vencord ZIP has 168 entries. The v0.1.12 Windows importer compiles 167. See [verified results](docs/IMPLEMENTATION_STATUS.md), [the import report](docs/research/PARITY_CATALOG.md) and [the compatibility plan](PLAN.md#what-counts-as-compatible). Compiling a plugin alone does not establish that it works.
 
 ## Development
 

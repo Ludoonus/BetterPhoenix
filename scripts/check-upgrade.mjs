@@ -27,7 +27,7 @@ const live = values['published-dist'] !== undefined;
 const zipMode = live || values.zip;
 // Exercise each update format with an intact published manager and helper.
 const [previous, archiveSize, archiveDigest] = zipMode
-  ? ['0.1.10', 2185556, '1ee2b20fff1a251f869993ccca7835d4fec4d41da963da314d5e36441e6c72c8']
+  ? ['0.1.11', 2201618, '045de0ba63c5270f049cf39ad3fa19206deb27120926fbe90ed5fa85a645aa71']
   : ['0.1.4', 1616444, 'c495122805831d66c550bebc23528d1ca710916459779812f7b3f8bf760e8c2c'];
 if (live && !values['published-dist'].trim()) throw Error('Pass the extracted official ZIP folder.');
 const candidate = await verifyDistribution(values['published-dist'] ?? path.join(build, 'dist'));

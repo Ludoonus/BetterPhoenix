@@ -70,6 +70,12 @@ In v0.1.10 or later, reopen the original theme and choose **Quick CSS → Load l
 
 In v0.1.11 or later, open **Quick CSS → Import CSS** and select the ZIP there to see only stylesheets. The picker prefers `.theme.css` entries. If an import is missing, check its spelling and capitalization inside the archive. If the ZIP changed after preview, reopen it before approving a background. See [theme ZIPs](GETTING_STARTED.md#open-a-theme-zip).
 
+## The editor closes but BetterPhoenix is still running
+
+From v0.1.12, closing the editor keeps active plugins and the current-page outline running. Click the BetterPhoenix icon in the Windows notification area or open the same executable again. Your edits should still be there.
+
+To exit, right-click the icon and choose **Quit BetterPhoenix**. You can also reopen the editor, press **Alt+Space** and choose **Quit BetterPhoenix**. Quit before copying your profile or replacing files manually.
+
 ## A plugin imports but stays disabled
 
 A plugin can load its source and still need a connection the client lacks. **No Phoenix user settings connection** means the plugin cannot read or change real account preferences. A plugin that needs Discord’s internal reply actions also cannot run yet. [BetterDiscord entry points](LOCAL_PLUGINS.md#betterdiscord-entry-points) describes what the worker can load.

@@ -20,7 +20,7 @@ the DOM painter contract, and the verification gates.
 | `document.body.appendChild` | adds the child to the native tree | |
 | `console.{log,warn,error,info,debug}` | per-plugin ordered log | observed in the package gate |
 | `setTimeout` / `setInterval` / `clear*` | same 100ms message-queue tick | no extra threads, no busy polling |
-| `BdApi.Plugins.get` and `getAll` | [Installed metadata](LOCAL_PLUGINS.md#find-installed-plugins) for available plugins, including disabled entries | Read-only records on main after v0.1.11. Cross-worker instances remain unavailable. |
+| `BdApi.Plugins.get` and `getAll` | [Installed metadata](LOCAL_PLUGINS.md#find-installed-plugins) for available plugins, including disabled entries | Read-only records in v0.1.12 and later. Cross-worker instances remain unavailable. |
 | `BdApi.Plugins.isEnabled` and Vencord `isPluginEnabled` | [Manager switch state](LOCAL_PLUGINS.md#check-whether-another-plugin-is-enabled) in each worker | Tested before module initialization completes, on live changes, after a failed start, after restart and on removal |
 | `localStorage` / `window.localStorage` | persistent strings scoped to the plugin ID | restart, Unicode and clearing covered |
 | `window.addEventListener` / `removeEventListener` | per-runtime listener list; aborted `signal` removes the entry | `beforeunload` is dispatched once during stop() |

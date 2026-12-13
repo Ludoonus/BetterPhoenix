@@ -99,7 +99,45 @@ export async function packageDesktop({ directory, output } = {}) {
   const checked = await verifyDistribution(directory), folder = await outputDirectory(output);
   const free = await statfs(folder, { bigint: true });
   if (free.bavail * free.bsize < BigInt(checked.total * 3 + 8 * 1024 * 1024)) throw new Error('Insufficient space on the physical project drive for the portable package.');
-  const readme = Buffer.from('BetterPhoenix ' + checked.version + ' - portable Windows x64 desktop\r\n\r\n1. Extract the entire ZIP to a writable folder.\r\n2. Run betterphoenix.exe. No Node.js, browser or developer tools are needed.\r\n3. For plugins, open Phoenix normally. In Plugins, wait for Plugins ready and enable Oneko. If several clients are open, choose one under Client > Advanced.\r\n4. For themes, quit Discord from its tray icon. Open Client and choose Connect Phoenix. In Background, choose or paste an image. Adjust Fit or Fill and lower panel opacity. Choose Save and apply.\r\n5. In Plugins, drop a trusted Vencord repository ZIP or source folder or choose Add plugin... for index.ts, index.tsx or a BetterDiscord .plugin.js. Enable only trusted plugins. Keep BetterPhoenix open.\r\n6. To turn off the theme, quit Discord from the tray and choose Open Discord normally. Close BetterPhoenix to stop plugins.\r\n\r\nSettings, images, plugins and backups stay in the adjacent data folder. Keep it when updating.\r\nRemove archives a script under data/.local/removed-plugins. Undo remove restores the latest one during this session.\r\nFor future ZIP releases, the app checks automatically. Choose Restart to update after verification.\r\nMoving from v0.1.4 or earlier? Keep your backup and copy its data folder beside the new app before first launch.\r\nThis is an early, unsigned preview. Plugin and theme support varies by Phoenix build.\r\n\r\nSetup: https://github.com/Ludoonus/BetterPhoenix/blob/main/docs/GETTING_STARTED.md\r\nPlugins: https://github.com/Ludoonus/BetterPhoenix/blob/main/docs/LOCAL_PLUGINS.md\r\nUpdates: https://github.com/Ludoonus/BetterPhoenix/blob/main/docs/UPDATES.md\r\n', 'utf8');
+  const docs = 'https://github.com/Ludoonus/BetterPhoenix/blob/v' + checked.version + '/docs/';
+  const readme = Buffer.from([
+    'BetterPhoenix ' + checked.version + ' - Windows x64 portable preview',
+    '',
+    'Get started',
+    '1. Extract the whole ZIP to a writable folder and open betterphoenix.exe.',
+    '2. Keep the data folder beside the app. It contains your settings, plugins and images.',
+    '3. BetterPhoenix looks for the native Discord Phoenix desktop client automatically.',
+    '   If multiple copies are open, select one under Client > Advanced.',
+    '',
+    'Plugins',
+    '- Open Phoenix normally. Under Plugins, wait for Plugins ready and enable Oneko.',
+    '- Drop a Vencord repository ZIP, source folder or BetterDiscord .plugin.js onto Plugins.',
+    '  Review permissions and enable only plugins you trust. Support varies by plugin.',
+    '- Close the editor to keep active plugins running in the Windows notification area.',
+    '  Open the app again to return. To stop plugins, right-click its notification icon',
+    '  and choose Quit BetterPhoenix, or press Alt+Space in the editor and choose Quit BetterPhoenix.',
+    '',
+    'Appearance',
+    '- Quit Discord from its tray icon. In Client, choose Connect Phoenix.',
+    '- In Background, paste or drop a picture and choose Fit or Fill. Lower panel opacity',
+    '  to see the picture through chat. Choose Save and apply.',
+    '- Drop a theme ZIP, folder or CSS file onto Quick CSS. Review linked stylesheets',
+    '  and images before loading them. Choose Save and apply.',
+    '- To turn off the theme, quit Discord from the tray and choose Open Discord normally.',
+    '',
+    'Updates',
+    '- Save your edits, quit both apps and back up the entire portable folder first.',
+    '- Open BetterPhoenix. Automatic checks run at startup when enabled and due.',
+    '  You can also choose Updates > Check now. Choose Restart to update when ready.',
+    '- Moving from v0.1.4 or earlier? Copy the data folder from your backup beside',
+    '  the new app before its first launch.',
+    '',
+    'This preview is unsigned. No Node.js, browser or developer tools are required.',
+    docs + 'GETTING_STARTED.md',
+    docs + 'LOCAL_PLUGINS.md',
+    docs + 'UPDATES.md',
+    ''
+  ].join('\r\n'), 'utf8');
   const entries = [...checked.files, { name: 'portable.flag', bytes: Buffer.from('BetterPhoenix portable workspace mode v1\n') }, { name: 'README-PORTABLE.txt', bytes: readme }];
   const archiveName = 'BetterPhoenix-windows-x64.zip', archiveBytes = portableZip(entries);
   const archive = await writeOwned(folder, archiveName, archiveBytes);

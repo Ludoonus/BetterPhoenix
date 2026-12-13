@@ -68,7 +68,7 @@ You can define color channels once and reuse them in `rgb()`, `hsl()`, `oklab()`
 
 ### Panel and border transparency
 
-On main after v0.1.11, the **Panel opacity** slider sets an upper limit when a wallpaper is active. The theme can make individual panels more transparent. Without a wallpaper, BetterPhoenix blends translucent surfaces with your original **Appearance** colors. A border can use transparency in either case. Text and accents still need opaque colors.
+In v0.1.12 and later, the **Panel opacity** slider sets an upper limit when a wallpaper is active. The theme can make individual panels more transparent. Without a wallpaper, BetterPhoenix blends translucent surfaces with your original **Appearance** colors. A border can use transparency in either case. Text and accents still need opaque colors.
 
 Try these rules in **Quick CSS**. The sidebar is set to 25%, the chat to 50% and neutral borders to 20%.
 
@@ -226,9 +226,9 @@ To reveal the buttons only when the pointer is over the player, go to **Plugins 
 2. Open **Plugins**. When you see **Plugins ready**, select **Oneko** and choose **Enable**. You can skip **Connect Phoenix** for plugins.
 3. Bring Phoenix to the foreground and move the pointer inside the window. The cat follows without intercepting clicks. On v0.1.11 and earlier, minimize BetterPhoenix to keep plugins running.
 
-**On main after v0.1.11**
+**Closing and reopening BetterPhoenix**
 
-With active plugins or a current-page CSS outline, **×** and **Alt+F4** hide the editor in the Windows notification area. Click its icon or run the same copy again to return to your edits. Right-click the icon and choose **Quit BetterPhoenix** to stop the plugins. You can also press **Alt+Space** in the editor and choose **Quit BetterPhoenix**. With no active plugins or outline, closing the editor exits normally.
+In v0.1.12 and later, with active plugins or a current-page CSS outline, **×** and **Alt+F4** hide the editor in the Windows notification area. Click its icon or run the same copy again to return to your edits. Right-click the icon and choose **Quit BetterPhoenix** to stop the plugins. You can also press **Alt+Space** in the editor and choose **Quit BetterPhoenix**. With no active plugins or outline, closing the editor exits normally.
 
 If Windows has no notification area, the editor minimizes instead. Each data folder runs one manager. To open a file in an existing session, drop it onto the editor. Quit first if you need to relaunch with different command-line options.
 
@@ -240,7 +240,7 @@ Built-in code is restored from the executable under `data/.local/bundled/`. For 
 
 The latest source build accepts the [tested Vencord ZIP](https://codeload.github.com/Vendicated/Vencord/zip/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2) directly. Drop it onto BetterPhoenix, search for **SpotifyControls**, and choose **Add selected**. Select the installed plugin, check its media access and choose **Enable**. Start playback and [choose the player](LOCAL_PLUGINS.md#choose-a-music-source) if Spotify is unavailable. The ZIP list shows source entries, including plugins with unsupported dependencies or Discord features.
 
-On main after v0.1.11, drop the complete Vencord checkout on **Plugins** to include shared components and sibling plugins. You can also select its root `package.json` with **Add plugin...**. Plugins that use the Git revision still require the original ZIP.
+In v0.1.12 and later, drop the complete Vencord checkout on **Plugins** to include shared components and sibling plugins. You can also select its root `package.json` with **Add plugin...**. Plugins that use the Git revision still require the original ZIP.
 
 You can also drop a Vencord plugin folder onto the manager or use **Plugins → Add plugin...** to choose `index.ts`, `index.tsx` or a BetterDiscord `.plugin.js` file. The manager imports locally and leaves the plugin disabled. Read [plugin setup and current limits](LOCAL_PLUGINS.md#install-a-vencord-plugin) before enabling it.
 
