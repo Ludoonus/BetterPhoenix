@@ -20,6 +20,14 @@ function load(key) {
     if (hostImports.has(key)) return hostImports.get(key);
     if (cache.has(key)) return cache.get(key).exports;
     const record = files.get(key);
+    // Full repositories always contain the original module record. A bare
+    // ID here is an identity-only import, including older saved graphs.
+    if (!record && key.startsWith("@plugins/") && Object.hasOwn(BP_PLUGIN_IDS, key.slice(9))) {
+        const metadata = Object.freeze({ name: BP_PLUGIN_IDS[key.slice(9)] });
+        const exports = Object.freeze({ __esModule: true, default: metadata });
+        cache.set(key, { exports });
+        return exports;
+    }
     if (!record) throw Error("Missing plugin module " + key);
     const [dependencies, init] = record;
     const module = { exports: {} };

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { readFile, writeFile, readdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { toolHashes } from "./integrity.mjs";
+import { pluginIds } from "./catalog.mjs";
 import { aliases } from "../vencord-aliases.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -18,6 +19,7 @@ const imports = supported.map((key,i) => "import * as m" + i + " from " + JSON.s
     + "\nexport const hostImports = new Map([" + supported.map((key,i) =>
         "[" + JSON.stringify(key) + ",Object.assign({__esModule:true},m" + i + ")]").join(",") + "]);";
 
+const ids = await pluginIds();
 const resources = JSON.parse(await readFile(path.join(here,"assets.json"),"utf8"));
 
 const packages = new Set();
@@ -31,7 +33,8 @@ for (const [file, source, globalName] of [
         entryPoints: [source], bundle: true, write: false, format: "iife", minify: true,
         absWorkingDir: root, platform: "neutral", mainFields: ["module","main"],
         charset: "ascii", jsx: "automatic", metafile: true, legalComments: "none",
-        define: { global:"globalThis", "process.env.NODE_ENV": '"production"', BP_IMPORTS: JSON.stringify(supported), BP_RESOURCES: JSON.stringify(resources.filter(asset => asset.sprite)) },
+        define: { global:"globalThis", "process.env.NODE_ENV": '"production"', ...(file === "url" ? {} : { BP_PLUGIN_IDS: JSON.stringify(ids) }),
+            BP_IMPORTS: JSON.stringify(supported), BP_RESOURCES: JSON.stringify(resources.filter(asset => asset.sprite)) },
         nodePaths: [modules],
         plugins: [{name:"host-imports", setup(b) {
             b.onResolve({filter:/^betterphoenix:imports$/}, () => ({path:"imports", namespace:"host"}));

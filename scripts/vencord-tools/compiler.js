@@ -87,6 +87,44 @@ function definition(source, file, tokens) {
     return { name, dependencies: (dependencies || []).join(",") };
 }
 
+// Standalone imports may only read a known sibling's declared name.
+// A method, settings object, named export or side-effect import needs the
+// real module and its dependencies from the user-selected repository.
+function readsNameOnly(source, ref, tokens) {
+    const text = i => tokens[i] ? source.slice(tokens[i].start, tokens[i].end) : "";
+    const start = tokens.findIndex(t => t.start === ref.ss);
+    if (start < 0 || text(start) !== "import" || text(start+2) !== "from" ||
+        tokens[start+3]?.start !== ref.s - 1) return false;
+    const binding = text(start+1);
+    if (!/^[a-zA-Z_$][\w$]*$/.test(binding)) return false;
+    let used = false;
+    for (let i = 0; i < tokens.length; ++i) {
+        if (i === start+1 || text(i) !== binding) continue;
+        if ((text(i+1) !== "." && text(i+1) !== "?.") || text(i+2) !== "name") return false;
+        used = true;
+    }
+    return used;
+}
+
+// Used by the offline catalog check. The compiler realm is separate from
+// the worker that runs the installed addon.
+function transpile(source, file) {
+    const transforms = file.endsWith("x") ? ["typescript", "jsx"] : ["typescript"];
+    return transform(source, { transforms, disableESTransforms: true,
+        production: true, jsxRuntime: "automatic", filePath: file }).code;
+}
+
+globalThis.pluginId = function(source, file) {
+    const esm = transpile(source, file);
+    return definition(esm, file, parseSyntax(esm, false, false, false).tokens).name;
+};
+globalThis.onlyNameImports = function(source, file, specifier) {
+    const esm = transpile(source, file);
+    const refs = parse(esm, file)[0].filter(ref => ref.n === specifier);
+    const tokens = parseSyntax(esm, false, false, false).tokens;
+    return refs.length > 0 && refs.every(ref => ref.d === -1 && readsNameOnly(esm, ref, tokens));
+};
+
 globalThis.compilePlugin = function(entry, folder = "", repository = false, revision) {
     // Keep each plugin a separate root even when following a relative
     // import from a helper. Each explicit alias stays in the same ZIP.
@@ -167,20 +205,26 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
                 const text = JSON.stringify(source);
                 item.code = managed ? "module.exports=" + text : "globalThis.VencordHost.enableStyle(" + text + ")";
             } else {
-                const options = { transforms: ["typescript"], disableESTransforms: true,
-                    production: true, jsxRuntime: "automatic", filePath: file };
-                if (file.endsWith("x")) options.transforms.push("jsx");
-                const esm = transform(source, options).code;
+                const esm = transpile(source, file);
                 // Preserve cycles by registering the record before descending.
                 const imports = parse(esm, file)[0];
+                let tokens;
                 for (const ref of imports) {
                     if (ref.d !== -1 || typeof ref.n !== "string")
                         throw Error(file + " uses a dynamic import or import.meta.");
+                    if (!repository && ref.n.startsWith("@plugins/") && ref.n + "/" !== self &&
+                        Object.hasOwn(BP_PLUGIN_IDS, ref.n.slice(9))) {
+                        tokens ??= parseSyntax(esm, false, false, false).tokens;
+                        if (!readsNameOnly(esm, ref, tokens))
+                            throw Error(file + " needs the original " + ref.n + " module. Choose the complete Vencord repository ZIP or folder.");
+                        item.deps[ref.n] = ref.n;
+                        continue;
+                    }
                     item.deps[ref.n] = resolve(file, ref.n);
                 }
                 item.code = transform(esm, { transforms: ["imports"], disableESTransforms: true, filePath: file }).code;
                 if (file === entry || /\b(?:SPOTIFY_PLAYER_STATE|vcSpotifyMarker|SpotifyStore)\b/.test(esm)) {
-                    const { tokens } = parseSyntax(esm, false, false, false);
+                    tokens ??= parseSyntax(esm, false, false, false).tokens;
                     if (file === entry) metadata = definition(esm, file, tokens);
                     const token = i => tokens[i] ? esm.slice(tokens[i].start, tokens[i].end) : "";
                     for (let i = 0; i < tokens.length; ++i) {

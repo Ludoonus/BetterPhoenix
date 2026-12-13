@@ -987,12 +987,17 @@ int main(int argc, char** argv) {
         std::ofstream(root / L"index.ts") << R"TS(
             import definePlugin from "@utils/types";
             import { isPluginEnabled } from "@api/PluginManager";
+            import PeerId from "@plugins/openInApp";
+            import AnotherId from "@plugins/showHiddenChannels";
             import { findByPropsLazy, findBulk, filters } from "@webpack";
             import { React, FluxDispatcher } from "@webpack/common";
             const ui = findByPropsLazy("createElement", "useState");
             const [dispatcher, library] = findBulk(filters.byProps("subscribe", "dispatch"), filters.byProps("useMemo"));
             if (dispatcher !== FluxDispatcher || library !== React || ui.createElement !== React.createElement || ui.worker)
                 throw Error("Wrong modules in Vencord worker");
+            if (PeerId.name !== "OpenInApp" || AnotherId.name !== "ShowHiddenChannels" ||
+                isPluginEnabled(PeerId.name) || isPluginEnabled(AnotherId.name))
+                throw Error("Expected the original catalog IDs without activating a sibling");
             const ready = isPluginEnabled("IndependentPeer") && isPluginEnabled("Observer");
             export default definePlugin({
                 name: "IndependentPeer",

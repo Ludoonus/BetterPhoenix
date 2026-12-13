@@ -5,6 +5,8 @@
 // install (path via --esbuild-root or $VENCORD_ESBUILD_ROOT). Nothing npm is
 // shipped in the distribution; the bundle output is checked in.
 import { aliases } from "./vencord-aliases.mjs";
+import { pluginIds } from "./vencord-tools/catalog.mjs";
+import { runInNewContext } from "node:vm";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
@@ -31,6 +33,9 @@ if (args.includes("--source") && !args.includes("--out")) throw new Error("Suppl
 const source = path.resolve(read("--source", path.join(project, "plugins", pluginId, "upstream")));
 const shim = path.join(project, "native", "plugins", "compat", "vencord");
 const entry = path.join(source, "index");
+const ids = await pluginIds();
+const compiler = {};
+runInNewContext(await readFile(path.join(project, "scripts/vencord-tools/compiler.min.js"), "utf8"), compiler);
 const alias = Object.fromEntries(Object.entries(aliases).map(([id, file]) => [id, path.join(shim, file)]));
 function shimPlugin() {
     return [
@@ -52,7 +57,18 @@ function shimPlugin() {
                         : "globalThis.VencordHost.enableStyle(" + text + ");" };
                 });
             }
-            builder.onResolve({ filter: /^@(api|utils|components|webpack|plugins|shared)\// }, a => {
+            builder.onResolve({ filter: /^@plugins\/[\w.-]+$/ }, async request => {
+                const folder = request.path.slice(9);
+                if (!Object.hasOwn(ids, folder)) return null;
+                const code = await readFile(request.importer, "utf8");
+                if (!compiler.onlyNameImports(code, request.importer, request.path))
+                    throw Error("Choose a complete repository for " + request.path);
+                return { namespace: "identity", path: folder };
+            });
+            builder.onLoad({ filter: /.*/, namespace: "identity" }, args => ({
+                loader: "js", contents: "export default Object.freeze({ name: " + JSON.stringify(ids[args.path]) + " });"
+            }));
+            builder.onResolve({ filter: /^@(api|utils|components|webpack|shared)\// }, a => {
                 const target = alias[a.path];
                 if (!target) return null;
                 return { path: target };

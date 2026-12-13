@@ -22,7 +22,9 @@ When you enable a plugin, the imported modules’ top-level code runs in its wor
 
 On main after v0.1.11, selecting the whole extracted repository uses the same resolver for source files. The desktop test imports SpotifyControls from both formats and compares the complete generated graph. The picker reads referenced files on demand, skips linked folders and rejects hard-linked source files. Folder imports have no Git archive comment. Use the original download for `~git-hash`.
 
-SpotifyControls imports the original OpenInApp definition from the full repository. A standalone folder still uses the older name-only adapter. Native redirect helpers remain unavailable. QuickReply and MessageClickActions resolve their imported definitions but need client-wide keyboard and message connections. The manager leaves them disabled and explains what is missing.
+SpotifyControls imports the original OpenInApp definition from the full repository. On main after v0.1.11, a standalone folder can also read a sibling’s exported name. The compiler permits that shortcut only for a default import whose uses are all direct `.name` reads. The [inventory](COMPATIBILITY_BACKLOG.csv) supplies the exact spelling. The portable test parses every original entry and compares all 168 names with the inventory. A name lookup never installs or starts another plugin.
+
+Choose the complete repository for code, settings and named exports. For example, ShowConnections calls `handleLink` on OpenInApp. It needs the original module even though SpotifyControls only checks its name. Repository imports never fall back to metadata if a sibling source file is missing. Native redirect helpers remain unavailable. QuickReply and MessageClickActions resolve their imported definitions but need client-wide keyboard and message connections. The manager leaves them disabled and explains what is missing.
 
 ### Worker utilities
 

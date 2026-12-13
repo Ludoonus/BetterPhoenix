@@ -123,6 +123,38 @@ test('repository remote is declared by the selected archive and exposed only as 
     }
 });
 
+test('standalone identity reads require a known sibling and only its exported name', () => {
+    const src = new Map();
+    const realm = { readSource(key) { return src.get(key); } };
+    runInNewContext(compiler, realm);
+    function compile(code, repository = false) {
+        src.set('index.ts', code + '\nexport default definePlugin({ name: "Reader" });');
+        return realm.compilePlugin('index.ts', 'reader', repository);
+    }
+    const query = 'import Peer from "@plugins/openInApp";';
+    const reference = query + ' console.log(Peer.name);';
+    assert.match(compile(reference).body, /"@plugins\/openInApp":"@plugins\/openInApp"/);
+    const nested = 'import AnyName from "@plugins/vencordToolbox"; console.log(AnyName?.name);';
+    assert.equal(realm.onlyNameImports(nested, 'index.ts', '@plugins/vencordToolbox'), true);
+    assert.match(compile(nested).body, /"@plugins\/vencordToolbox":"@plugins\/vencordToolbox"/);
+    for (const importCode of [
+        query + ' use(Peer);', query + ' use(Peer.name, Peer.settings);',
+        query + ' use(Peer["handleLink"]);', query + ' Peer.handleLink();',
+        query + ' const { name } = Peer;', query + ' export default Peer;',
+        'import { settings } from "@plugins/openInApp"; use(settings);',
+        'import "@plugins/openInApp";', 'export * from "@plugins/openInApp";'
+    ]) {
+        assert.throws(() => compile(importCode), /original @plugins\/openInApp module/);
+        assert.equal(realm.onlyNameImports(importCode, 'index.ts', '@plugins/openInApp'), false);
+    }
+    for (const folder of ['unknown', 'constructor', 'openInApp/index', '__proto__'])
+        assert.throws(() => compile(reference.replace('openInApp', folder)), /unsupported import/);
+    assert.throws(() => compile(reference, true), /Missing @plugins\/openInApp/);
+    src.set('@plugins/openInApp/index.ts', 'export default { name: "Renamed", handleLink() {} };');
+    assert.match(compile(reference, true).body, /Renamed/);
+    assert.match(compile(query + ' Peer.handleLink();', true).body, /handleLink/);
+});
+
 test('repository imports stay within each plugin root and preserve cycles and managed CSS identity', () => {
     const seen = [];
     const source = new Map([

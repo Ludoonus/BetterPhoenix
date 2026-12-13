@@ -7,6 +7,7 @@ import { root, distribution, outputDirectory, sha256, verifyDistribution } from 
 import { checkComponents } from './lib/vencord-component-probe.mjs';
 import { ruleProbe } from './lib/vencord-rule-probe.mjs';
 import { settingsProbe } from './lib/vencord-settings-probe.mjs';
+import { verifyPluginIds } from './vencord-tools/catalog.mjs';
 const execute = promisify(execFile);
 if (process.platform !== 'win32') throw new Error('Portable first-launch checks require Windows.');
 const args = process.argv.slice(2);
@@ -154,6 +155,7 @@ try {
     await execute(tar, ['-xf', 'Vencord.zip', '-C', path.basename(checkout), '--strip-components', '1',
       prefix + 'src/', prefix + 'packages/discord-types/enums/', prefix + 'package.json'],
     { cwd: temporary, env: environment, windowsHide: true, timeout: 15000 });
+    await verifyPluginIds(checkout, entries);
     const source = async file => (await execute(tar, ['-xOf', 'Vencord.zip',
       prefix + 'src/plugins/' + file],
     { cwd: temporary, env: environment, windowsHide: true, timeout: 15000, maxBuffer: 256 * 1024 })).stdout;

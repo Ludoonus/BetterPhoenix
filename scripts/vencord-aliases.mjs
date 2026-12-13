@@ -22,5 +22,4 @@ export const aliases = {
     "@utils/types": "utils-types.js",
     "@webpack/common": "webpack-common.js",
     "@webpack": "webpack.js",
-    "@plugins/openInApp": "plugins-openInApp.js",
 };
