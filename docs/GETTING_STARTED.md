@@ -110,7 +110,9 @@ Available in v0.1.7 and later.
 
 The button appears for one supported JPEG, PNG or WebP image in a global `background-image`, a URL-only `background` or the `--background-image` variable. The editor resolves supported variables and the selected theme mode. Changing modes never replaces the saved image automatically. Images are limited to 20 MiB and 32 megapixels. Redirects, query strings, animated backgrounds, gradients and multiple image layers are unsupported.
 
-#### Wallpaper blur in development builds
+#### Wallpaper blur
+
+Available in v0.1.10 and later.
 
 If the original theme sets a single `filter: blur(5px)` on its wallpaper, **Use background…** shows the amount before you approve. BetterPhoenix also recognizes a single dedicated layer that uses `var(--background-image)` with a matching empty `::before` or `::after` backdrop. Choose **Load linked CSS** first if those rules are in an imported stylesheet. For example, the original Frosted Glass entry specifies a radius, and its linked stylesheet supplies the effect.
 

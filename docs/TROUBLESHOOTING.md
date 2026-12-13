@@ -62,6 +62,14 @@ Use the desktop picker or drop a local image. It fully decodes sources up to 20 
 
 A failed replacement keeps the prior valid selection/resources. Re-select the same file after fixing it, or remove the background and save. Do not submit personal photos in bug reports—format, dimensions, settings and an error are usually enough to begin diagnosing the issue.
 
+## A theme wallpaper looks sharp
+
+In v0.1.10 or later, reopen the original theme and choose **Quick CSS → Load linked CSS** if it uses imports. Review the sites before approving. Then choose **Use background…** again. The prompt lists the blur amount if BetterPhoenix can apply it. Check [supported wallpaper effects](GETTING_STARTED.md#wallpaper-blur) if the amount is missing. Changing the CSS alone leaves your existing saved PNG unchanged.
+
+## A plugin imports but stays disabled
+
+Check the message under **Plugins**. If it says **No Phoenix server list connection**, BetterPhoenix can read the plugin but cannot connect it to the live server rail. Reinstalling the plugin or downloading a separate API file will not fix that limitation. See [server list support](VENCORD_COMPAT.md#server-list-extensions).
+
 ## Where are settings and logs?
 
 | Location | Contents |

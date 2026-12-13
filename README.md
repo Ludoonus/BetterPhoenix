@@ -28,7 +28,7 @@ BetterPhoenix is a portable Windows app for customizing Discord Phoenix. Set a w
 | I want to… | First steps |
 | --- | --- |
 | Change the background | Quit Discord from the tray. Choose **Client → Connect Phoenix**, then paste or drop a photo in **Background**. Choose **Fill** or **Fit**, position the image and select **Save and apply**. [Setup guide](docs/GETTING_STARTED.md#make-it-yours) |
-| Try a theme | Open **Quick CSS** and drop in [Lagoon.theme.css](examples/Lagoon.theme.css) or a [theme folder](docs/GETTING_STARTED.md#import-a-theme-folder). Review the supported properties before saving. |
+| Try a theme | Open **Quick CSS** and drop in [Lagoon.theme.css](examples/Lagoon.theme.css) or a [theme folder](docs/GETTING_STARTED.md#import-a-theme-folder). For a [theme wallpaper](docs/GETTING_STARTED.md#use-a-theme-background), review **Load linked CSS** and **Use background…** before saving. |
 | Try Oneko | Open Phoenix normally. In **Plugins**, wait for **Plugins ready**, then select **Oneko → Enable**. Keep BetterPhoenix open. |
 | Import a plugin | Drop a trusted [Vencord repository ZIP](docs/LOCAL_PLUGINS.md#install-from-a-zip) or [BetterDiscord script](docs/LOCAL_PLUGINS.md) onto the app. Review permissions before enabling. |
 | Update an existing copy | From v0.1.4 or earlier, [move to the new ZIP once](docs/UPDATES.md#upgrade-from-v014-or-earlier). For later updates, use **Updates → Check now** and **Restart to update**. |
@@ -41,12 +41,12 @@ BetterPhoenix is a portable Windows app for customizing Discord Phoenix. Set a w
 The goal is to run original Vencord and BetterDiscord plugins with their own UI, styles and behavior. A repository ZIP lets the importer include shared Vencord components directly. Each enabled JavaScript plugin has its own QuickJS worker.
 
 - **Oneko** followed the pointer on Phoenix 2.0.101321. The bundled version is available immediately.
-- **[SpotifyControls](docs/LOCAL_PLUGINS.md#choose-a-music-source)** rendered above the account controls. Pause, seek and resume were tested with a local Windows player. The overlay can cover sidebar content. Real Spotify playback and a pixel match with Vencord remain unverified.
+- **[SpotifyControls](docs/LOCAL_PLUGINS.md#choose-a-music-source)** rendered above the account controls. Pause, seek and resume were tested with a local Windows player. Artwork and controls scale with the Phoenix window. The overlay can cover sidebar content. Real Spotify playback and a pixel match with Vencord remain unverified.
 - **[Quick CSS](docs/GETTING_STARTED.md#outline-the-current-page-link)** can outline the current navigation link, style supported plugin panels and change native palette colors. [Theme folders](docs/GETTING_STARTED.md#import-a-theme-folder) can mix local files and approved HTTPS imports. Most Discord layout selectors remain unsupported.
 - **Plugin notices** support buttons and dismissal through [BetterDiscord and Vencord APIs](docs/VENCORD_COMPAT.md#notices). Vencord’s own module handles its queue. [Toasts](docs/VENCORD_COMPAT.md#toast-messages) and [in-app notifications](docs/VENCORD_COMPAT.md#in-app-notifications) also work on supported surfaces.
 - **SpotifyCrack** and plugins requiring unsupported Discord internals remain unavailable.
 
-See [verified results](docs/IMPLEMENTATION_STATUS.md), [the import report](docs/research/PARITY_CATALOG.md) and [the compatibility plan](PLAN.md#what-counts-as-compatible). Compiling a plugin alone does not establish that it works.
+The pinned Vencord ZIP has 168 entries. The Windows importer compiles 135. See [verified results](docs/IMPLEMENTATION_STATUS.md), [the import report](docs/research/PARITY_CATALOG.md) and [the compatibility plan](PLAN.md#what-counts-as-compatible). Compiling a plugin alone does not establish that it works.
 
 ## Development
 

@@ -27,7 +27,7 @@ const live = values['published-dist'] !== undefined;
 const zipMode = live || values.zip;
 // Exercise each update format with an intact published manager and helper.
 const [previous, archiveSize, archiveDigest] = zipMode
-  ? ['0.1.8', 2147708, '21c93f6792cb96aba96c1ce7661d26262e91d78a9d5a3dcb97363dca3b49b2fb']
+  ? ['0.1.9', 2176009, '1a266a4b7eed222c14c8e5e156d9c382de4c3203d327f0c93aebc550c44cfb81']
   : ['0.1.4', 1616444, 'c495122805831d66c550bebc23528d1ca710916459779812f7b3f8bf760e8c2c'];
 if (live && !values['published-dist'].trim()) throw Error('Pass the extracted official ZIP folder.');
 const candidate = await verifyDistribution(values['published-dist'] ?? path.join(build, 'dist'));
@@ -112,6 +112,26 @@ async function drivePublished(action, args) {
   } finally {
     if (child.exitCode === null) await run(probe, ['close', String(child.pid)]).catch(() => {});
   }
+}
+
+// Let the previous manager compile the upstream source. Never rebuild it
+// with the candidate, even when checking a published automatic upgrade.
+const isolatedPlugins = ['--page', 'plugins', '--no-plugin-windows'];
+async function prepareAddons() {
+  const plugins = path.join(data, 'plugins');
+  const script = path.join(plugins, 'WelcomeBack.plugin.js');
+  const player = path.join(plugins, 'vc-SpotifyControls.vencord.js');
+  await mkdir(plugins);
+  await write(script, await readFile(path.join(root, 'examples/WelcomeBack.plugin.js')));
+  await run(path.join(app, 'betterphoenix.exe'), [...isolatedPlugins, '--no-update-check',
+    '--install-plugin', path.join(root, 'plugins/spotify-controls-js/upstream'), '--quit-after-ms', '1800']);
+  const installed = await readFile(player, 'utf8');
+  assert.ok(installed.includes('@betterphoenix-host 1') && installed.includes('PlayerComponent.tsx'),
+    'Previous manager did not import the original Vencord plugin');
+  const originals = new Map([[script, await digest(script)], [player, await digest(player)]]);
+  await drivePublished('addons-before', isolatedPlugins);
+  for (const [file, hash] of originals) assert.equal(await digest(file), hash, 'Plugin changed at first launch');
+  return originals;
 }
 
 async function saveProfile() {
@@ -252,8 +272,8 @@ let success = false;
 try {
   const extras = await extractPublished();
   if (live) await absent(path.join(updates, 'pending.json'));
+  const preserved = zipMode ? await prepareAddons() : new Map();
   const profile = await saveProfile();
-  const preserved = new Map();
   for (const file of [...extras, ...profile]) preserved.set(file, await digest(file));
   const unrelated = 'runner-01234567-89AB-CDEF-0123-456789ABCDEF.exe';
   const sentinel = path.join(updates, unrelated);
@@ -281,6 +301,11 @@ try {
     await run(probe, ['close', String(pid)]).catch(() => {});
     throw error;
   }
+  if (zipMode) {
+    for (const [file, hash] of preserved) assert.equal(await digest(file), hash, 'Changed before plugin restart: ' + path.relative(app, file));
+    await drivePublished('addons-after', isolatedPlugins);
+    console.log('PASS retained Vencord setting and BetterDiscord second start after ZIP upgrade');
+  }
   for (const file of [path.join(updates, 'pending.json'), receipt.stageDirectory,
     receipt.backupDirectory, receipt.installTemporary]) await absent(file);
   assert.deepEqual((await readdir(updates)).filter(name => /^runner-.*\.exe$/i.test(name)), [unrelated],
@@ -295,6 +320,7 @@ try {
     installed: candidate.manifest.files.map(({ path, sha256 }) => ({ path, sha256 })),
     preserved: [...preserved.keys()].map(file => path.relative(app, file).replaceAll('\\', '/')),
     pluginDataVerified: true, pluginStartedAndDisabled: true, bundledResources: resources, rejectedTampering: true,
+    ...(zipMode ? { originalVencordImportReused: true, originalSettingVerified: true, betterDiscordStartCount: 2 } : {}),
     cleanupVerified: true, runnerRetired: true, unrelatedFilePreserved: true
   };
   await writeOwned(await outputDirectory(path.join(build, 'releases')), live ? 'published-upgrade-receipt.json' : zipMode ? 'zip-upgrade-receipt.json' : 'upgrade-receipt.json',

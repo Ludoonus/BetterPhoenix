@@ -17,7 +17,7 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 
 ### Server list extensions
 
-The [compiler report](research/VENCORD_IMPORT.tsv) records **135 of 168** Vencord entries compiling in source builds after v0.1.9. The two additions are [ServerListIndicators and ReadAllNotificationsButton](VENCORD_COMPAT.md#server-list-extensions). Both still need a live Phoenix data connection. The desktop picker test checks that each stays disabled with an explanation. In an isolated worker the original components react to local store events and the button emits a local read action. The test does not connect to a Discord account.
+The [compiler report](research/VENCORD_IMPORT.tsv) records **135 of 168** Vencord entries compiling in v0.1.10. The two additions are [ServerListIndicators and ReadAllNotificationsButton](VENCORD_COMPAT.md#server-list-extensions). Both still need a live Phoenix data connection. The desktop picker test checks that each stays disabled with an explanation. In an isolated worker the original components react to local store events and the button emits a local read action. The test does not connect to a Discord account.
 
 ### Plugin notices
 
@@ -58,7 +58,7 @@ On one Windows machine the native compiler processed the linked snapshots in 1.3
 
 Midnight's default configuration offers no wallpaper. These results cover native image import and persistence. Multi-layer composition and a visual match inside Phoenix remain unverified.
 
-In source builds after v0.1.9, the [wallpaper importer](../native/desktop/wallpaper_blur.hpp) resolves a single blur on the image or a matching generated backdrop. It approximates a Gaussian using three box averages per axis and premultiplied alpha. This runs on the image import worker before PNG encoding. There is no per-frame blur pass. The saved result covers the full normalized image. An inset, rounded or translucent panel can look different from the reference client.
+In v0.1.10, the [wallpaper importer](../native/desktop/wallpaper_blur.hpp) resolves a single blur on the image or a matching generated backdrop. It approximates a Gaussian using three box averages per axis and premultiplied alpha. This runs on the image import worker before PNG encoding. There is no per-frame blur pass. The saved result covers the full normalized image. An inset, rounded or translucent panel can look different from the reference client.
 
 The original Frosted Glass entry and seven linked stylesheets produced a centered cover image and a 5 px blur. In a fresh profile, declining the download left the wallpaper empty. Approving it produced a 3840 × 2160 PNG that survived restart. A second fresh profile used the same entry without linked styles and saved the sharp image. Applying a 5 px blur to that saved image through the native importer reproduced the linked result byte for byte. Both profiles used the extracted preview ZIP. The [desktop UI check](../native/desktop/ui_tests.cpp) separately compares the saved image hash with a filtered local fixture and checks that the source image and CSS are unchanged. The [core tests](../native/desktop/core_tests.cpp) check hidden and unrelated layers, alpha edges, color preservation and local and linked import equivalence.
 

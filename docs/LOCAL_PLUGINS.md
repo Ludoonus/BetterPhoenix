@@ -91,7 +91,7 @@ Vencord plugins can [modify their own menus](VENCORD_COMPAT.md#plugin-owned-cont
 
 In v0.1.7 and later, **No Phoenix composer connection** means the plugin needs Discord’s chat bar or message events. BetterPhoenix can import these files but cannot connect them to a live draft yet. The plugin stays disabled and your messages are unchanged.
 
-In source builds after v0.1.9, **No Phoenix server list connection** means a plugin needs the native server rail and Discord data. [Server list extensions](VENCORD_COMPAT.md#server-list-extensions) can be imported from the full repository ZIP but stay disabled until a live connection is available. There is no extra ServerListAPI download to install.
+In v0.1.10 and later, **No Phoenix server list connection** means a plugin needs the native server rail and Discord data. [Server list extensions](VENCORD_COMPAT.md#server-list-extensions) can be imported from the full repository ZIP but stay disabled until a live connection is available. There is no extra ServerListAPI download to install.
 
 In SpotifyControls, right-click the cover for **Open Album**, **View Album Cover** and **Volume**. The viewer uses the local artwork thumbnail. The volume request needs a supported Windows mixer session. The original plugin only attaches its song and artist menus when it receives IDs. The Windows media source currently supplies names without those IDs. Album links can also be incomplete. The **Use Spotify URIs** preference changes the original plugin’s link format when a link is available.
 

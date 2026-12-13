@@ -130,6 +130,42 @@ struct Desktop {
         Manager manager(app / L"data", app, previous);
         wait([&] { return enabled(800) && !manager.settings().automatic; }, "Opt-out did not persist");
     }
+    // Exercise the same installed files on both sides of the update in
+    // isolated workers. The test never mounts a panel over a real client.
+    void addons(bool upgraded) const {
+        wait([&] { return IsWindowVisible(control(813)) && enabled(813) && enabled(500); },
+             "Plugin page unavailable");
+        const auto start = [&](const wchar_t* name) {
+            set(813, name);
+            wait([&] { return send(810, LB_GETCOUNT) == 1 && enabled(811) && text(811) == L"Enable"; },
+                 "Expected a single disabled imported plugin");
+            click(811);
+            wait([&] { return enabled(811) && text(811) == L"Disable"; }, "Imported plugin did not start");
+        };
+        const auto stop = [&] {
+            click(811);
+            wait([&] { return enabled(811) && text(811) == L"Enable"; }, "Imported plugin did not stop");
+        };
+        start(L"SpotifyControls");
+        click(818);
+        wait([&] { return IsWindowVisible(control(842)) && enabled(842) && enabled(830); },
+             "Missing original Vencord settings");
+        require(text(842) == (upgraded ? L"Off" : L"On"), "Vencord setting was lost or not at its original default");
+        if (!upgraded) {
+            click(842);
+            wait([&] { return enabled(830) && text(842) == L"Off" && text(700) != L"Saving..."; },
+                 "Could not change Vencord setting");
+        }
+        click(830);
+        stop();
+        start(L"WelcomeBack");
+        click(828);
+        const auto message = upgraded ? L"[WelcomeBack] Started 2" : L"[WelcomeBack] Started 1";
+        wait([&] { return IsWindowVisible(control(829)) && text(829).find(message) != std::wstring::npos; },
+             "BetterDiscord start count did not survive the restart");
+        click(830);
+        stop();
+    }
     void restart() const {
         wait([&] { return enabled(802); }, "Published app rejected the staged update");
         require(send(800, BM_GETCHECK) == BST_UNCHECKED, "Update opt-out lost before restart");
@@ -192,6 +228,8 @@ int wmain(int argc, wchar_t** argv) {
         if (action == L"restart") { desktop.restart(); return 0; }
         if (action == L"save") desktop.save(app, sourceVersion(3));
         else if (action == L"inspect") desktop.inspect(app);
+        else if (action == L"addons-before" || action == L"addons-after")
+            desktop.addons(action == L"addons-after");
         else require(action == L"close", "Unknown probe action");
         desktop.close();
         return 0;
