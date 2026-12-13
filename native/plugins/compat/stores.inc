@@ -30,6 +30,65 @@ R"STORES(
             cleanups.push(() => { listeners.clear(); reset(); });
         }
 
+        const serverChange=Symbol();
+        let account;
+        function serverStore(name, store) {
+            register(name,serverChange,store,changes=>!changes || changes.has(name),()=>{account=undefined;});
+        }
+        function connected() {
+            if (!account) throw Error("No Phoenix server list connection.");
+            return account;
+        }
+        const empty=Object.freeze(Object.create(null));
+        const noChannels=Object.freeze({SELECTABLE:Object.freeze([]),VOCAL:Object.freeze([])});
+        serverStore("GuildStore",{
+            isReady:()=>!!account,
+            getGuilds:()=>connected().guilds,
+            getGuild:id=>connected().guilds[id],
+            getGuildCount:()=>connected().count
+        });
+        serverStore("RelationshipStore",{
+            getFriendIDs:()=>connected().friends,
+            isFriend:id=>connected().types.get(id)===1,
+            getRelationshipType:id=>connected().types.get(id)??0
+        });
+        serverStore("PresenceStore",{getStatus:id=>connected().presence.get(id)??"offline"});
+        serverStore("UserGuildJoinRequestStore",{computeGuildIds:()=>connected().requests});
+        serverStore("GuildChannelStore",{getChannels:id=>connected().channels.get(id)??noChannels});
+        serverStore("ActiveJoinedThreadsStore",{getActiveJoinedThreadsForGuild:id=>connected().threads.get(id)??empty});
+        serverStore("ReadStateStore",{
+            lastMessageId:id=>connected().last.get(id),
+            hasUnread(id) {
+                const {last,read}=connected();
+                return last.has(id) && read.has(id) && BigInt(last.get(id))>BigInt(read.get(id));
+            }
+        });
+
+        let serverActions;
+        function dispatchList(type,event) {
+            let changed=null;
+            if (type==="CONNECTION_OPEN") {
+                try {
+                    serverActions??=loadServerList();
+                    account=serverActions.snapshotList(event);
+                } catch (error) {
+                    // A replacement may belong to another account. Never
+                    // show stale rows when the new snapshot is malformed.
+                    if (account) {
+                        account=undefined;
+                        for (const notify of reducers.get(serverChange)) notify(null);
+                    }
+                    throw error;
+                }
+            } else if (type==="LOGOUT" || type==="CONNECTION_CLOSED") {
+                account=undefined;
+            } else {
+                changed=serverActions.reduce(account,type,event);
+                if (!changed) return;
+            }
+            for (const notify of reducers.get(serverChange)) notify(changed);
+        }
+
         let focused = false;
         const focusChange = Symbol();
         class WindowStore {
@@ -83,6 +142,7 @@ R"STORES(
             entries: Object.freeze(entries),
             focus(value) { this.dispatch(focusChange, value); },
             dispatch(type, event) {
+                if (account || type==="CONNECTION_OPEN") dispatchList(type,event);
                 const reduce = reducers.get(type);
                 if (reduce) for (const update of reduce) update(event);
             },

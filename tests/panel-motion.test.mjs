@@ -407,3 +407,19 @@ test('invalid channel references cannot expand unboundedly or turn into a differ
     assert.equal(panel.paint(0)[1].length, 0);
   }
 });
+
+test('React text runs use parent alignment and full-width inline siblings wrap without clipping', () => {
+  const row = (value, label) => ({
+    tagName: 'SPAN', style: { display: 'inline-block', width: '100%', textAlign: 'center',
+      fontSize: '12px', textTransform: 'uppercase' },
+    childNodes: [value, label].map(textContent => ({ nodeType: 3, tagName: 'SPAN', textContent }))
+  });
+  const panel = create('', {}, [row('8', ' active'), row('23', ' total')]);
+  const [height, ops] = panel.paint(0);
+  assert.equal(height, 32);
+  assert.deepEqual(Array.from(ops, op => [op[1], op[2], op[3], op[6], op[10]]),
+    [[0, 0, 320, '8 ACTIVE', 1], [0, 16, 320, '23 TOTAL', 1]]);
+  const action = create('button{display:inline-flex;justify-content:center;text-align:start}',
+    { tagName: 'BUTTON', textContent: 'Continue' });
+  assert.equal(action.paint(0)[1][0][10], 1);
+});

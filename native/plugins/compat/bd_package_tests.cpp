@@ -15,6 +15,7 @@
 #include "bd_utils_tests.hpp"
 #include "component_tests.hpp"
 #include "composer_tests.hpp"
+#include "server_list_tests.hpp"
 #include <objbase.h>
 #include <winsqlite/winsqlite3.h>
 #pragma comment(lib, "winsqlite3.lib")
@@ -84,8 +85,10 @@ int main(int argc, char** argv) {
 
     const bool components=argc==2 && std::strcmp(argv[1],"--test-components")==0;
     const bool composer=argc==2 && std::strcmp(argv[1],"--test-composer")==0;
-    if (components || composer || (argc == 2 && std::strcmp(argv[1],"--test-search-menu")==0)) {
-        const bool ok=composer ? bp::test::originalChatButton(client) : components ? bp::test::originalComponents(client) : bp::test::originalSearchMenu(client);
+    const bool serverList=argc==2 && std::strcmp(argv[1],"--test-server-list")==0;
+    if (components || composer || serverList || (argc == 2 && std::strcmp(argv[1],"--test-search-menu")==0)) {
+        const bool ok=serverList ? bp::test::originalServerList(client) :
+            composer ? bp::test::originalChatButton(client) : components ? bp::test::originalComponents(client) : bp::test::originalSearchMenu(client);
         DestroyWindow(client);
         CoUninitialize();
         return ok ? 0 : 1;

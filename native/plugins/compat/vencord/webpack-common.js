@@ -16,6 +16,13 @@ export function showToast({ text, variant, position, duration, icon, iconColor }
         position, timeout: duration, icon, iconColor
     });
 }
+export const GuildStore = globalThis.BdApi.Webpack.getStore("GuildStore");
+export const RelationshipStore = globalThis.BdApi.Webpack.getStore("RelationshipStore");
+export const PresenceStore = globalThis.BdApi.Webpack.getStore("PresenceStore");
+export const UserGuildJoinRequestStore = globalThis.BdApi.Webpack.getStore("UserGuildJoinRequestStore");
+export const GuildChannelStore = globalThis.BdApi.Webpack.getStore("GuildChannelStore");
+export const ActiveJoinedThreadsStore = globalThis.BdApi.Webpack.getStore("ActiveJoinedThreadsStore");
+export const ReadStateStore = globalThis.BdApi.Webpack.getStore("ReadStateStore");
 export const WindowStore = globalThis.BdApi.Webpack.getStore("WindowStore");
 export const FluxDispatcher = globalThis.BdApi.Webpack.getByKeys("dispatch", "subscribe");
 

@@ -10,7 +10,7 @@ const maxModules = 96;
 // platform APIs and the error boundary stay under host control.
 const packages = new Set(["@vencord/discord-types/enums", "@api/DataStore", "@api/Notifications"]);
 const roots = ["@components/", "@utils/", "@shared/", ...Array.from(packages, id => id + "/")];
-const sourceApis = new Set(["@api/ChatButtons", "@api/MessageEvents", "@api/Notices", "@api/Notifications/notificationLog"]);
+const sourceApis = new Set(["@api/ServerList", "@api/ChatButtons", "@api/MessageEvents", "@api/Notices", "@api/Notifications/notificationLog"]);
 const rootFor = id => roots.find(root => id.startsWith(root)) || (id.startsWith("@api/") ? "@api/" : undefined);
 const hostOnly = new Set(["@components/ErrorBoundary", "@utils/discord", "@utils/Logger"]);
 function local(from, request, textOnly = false) {
@@ -173,6 +173,10 @@ globalThis.compilePlugin = function(entry, folder = "") {
         throw Error("Missing " + request + " imported from " + from + ".");
     }
     const main = resolve("root", "./" + entry);
+    // A framework dependency is supplied only when the original API is
+    // actually present in this graph. Other plugin IDs still need a worker.
+    if (modules.has("@api/ServerList.tsx"))
+        metadata.dependencies = metadata.dependencies.split(",").filter(id => id !== "ServerListAPI").join(",");
     const files = [...modules].map(([key, { code, deps }]) =>
         "[" + JSON.stringify(key) + ",[" + JSON.stringify(deps) +
         ",function(module,exports,require){\n" + code + "\n}]]");

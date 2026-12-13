@@ -110,7 +110,7 @@ top,PreviewMessage,M7a,Composer and commands,unassessed,webpack flux,https://raw
 top,QuickMention,M7a,Composer and commands,unassessed,webpack,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/quickMention/index.tsx,,
 top,QuickReply,M7a,Composer and commands,unassessed,webpack flux settings document,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/quickReply/index.ts,,
 top,ReactErrorDecoder,M7i,Browser or host-specific,unassessed,patch webpack,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/reactErrorDecoder/index.ts,,
-top,ReadAllNotificationsButton,M7c,"Servers, channels and DMs",unassessed,webpack css,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/readAllNotificationsButton/index.tsx,,
+top,ReadAllNotificationsButton,M7c,"Servers, channels and DMs",prototype,webpack css,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/readAllNotificationsButton/index.tsx,,docs/IMPLEMENTATION_STATUS.md
 top,RelationshipNotifier,M7d,Profiles and presence,unassessed,patch flux,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/relationshipNotifier/index.ts,,
 top,ReplaceGoogleSearch,M7b,Message display and actions,unassessed,webpack settings document menu,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/replaceGoogleSearch/index.tsx,,
 top,ReplyTimestamp,M7b,Message display and actions,unassessed,patch webpack css,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/replyTimestamp/index.tsx,,
@@ -121,7 +121,7 @@ top,RoleColorEverywhere,M7d,Profiles and presence,unassessed,patch webpack setti
 top,SecretRingToneEnabler,M7f,Voice and notifications,unassessed,patch settings,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/secretRingTone/index.ts,,
 top,SendTimestamps,M7a,Composer and commands,unassessed,webpack settings css,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/sendTimestamps/index.tsx,,
 top,ServerInfo,M7c,"Servers, channels and DMs",unassessed,webpack menu,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/serverInfo/index.tsx,,
-top,ServerListIndicators,M7c,"Servers, channels and DMs",unassessed,webpack settings,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/serverListIndicators/index.tsx,,
+top,ServerListIndicators,M7c,"Servers, channels and DMs",prototype,webpack settings,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/serverListIndicators/index.tsx,,docs/IMPLEMENTATION_STATUS.md
 top,ShikiCodeblocks,M7b,Message display and actions,unassessed,patch css,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/shikiCodeblocks.desktop/index.tsx,,
 top,ShowAllMessageButtons,M7b,Message display and actions,unassessed,patch,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/showAllMessageButtons/index.ts,,
 top,ShowConnections,M7d,Profiles and presence,unassessed,patch webpack settings css,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/showConnections/index.tsx,,
@@ -185,5 +185,5 @@ api,MessageEventsAPI,M7a,Extension API,unassessed,patch,https://raw.githubuserco
 api,MessagePopoverAPI,M7b,Extension API,unassessed,patch,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/_api/messagePopover.ts,,
 api,MessageUpdaterAPI,M7b,Extension API,unassessed,patch,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/_api/messageUpdater.ts,,
 api,NoticesAPI,M5,Extension API,unassessed,patch,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/_api/notices.ts,,
-api,ServerListAPI,M7c,Extension API,unassessed,patch,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/_api/serverList.ts,,
+api,ServerListAPI,M7c,Extension API,prototype,patch,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/_api/serverList.ts,,docs/IMPLEMENTATION_STATUS.md
 api,UserSettingsAPI,M5,Extension API,unassessed,patch,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/_api/userSettings.ts,,

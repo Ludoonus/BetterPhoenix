@@ -35,9 +35,7 @@ const renderer = Reconciler({
         return node;
     },
     createTextInstance(text) {
-        const node = document.createElement("span");
-        node.textContent = text;
-        return node;
+        return document.createTextNode(text);
     },
     shouldSetTextContent: (_, props) => ["string", "number"].includes(typeof props.children),
     commitUpdate: (node, type, oldProps, props) => update(node, props),
@@ -75,6 +73,8 @@ export function createPortal(child, container, key = null) {
 }
 
 export function createRendererRoot(container) {
+    // Inline styles and text layout still apply without a stylesheet or buttons.
+    document.hasReactRoot = true;
     let failure;
     const error = e => { failure = e; };
     const root = renderer.createContainer(container, 0, null, false, null, "", error, error, error, null);

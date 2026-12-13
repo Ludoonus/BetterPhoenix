@@ -110,7 +110,7 @@ previewMessage	compiled
 quickMention	compiled
 quickReply	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @plugins/noBlockedMessages
 reactErrorDecoder	compiled
-readAllNotificationsButton	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/ServerList
+readAllNotificationsButton	compiled
 relationshipNotifier	compiled
 replaceGoogleSearch	compiled
 replyTimestamp	compiled
@@ -121,7 +121,7 @@ roleColorEverywhere	blocked	Vencord import failed. Error: index.tsx needs an uns
 secretRingTone	compiled
 sendTimestamps	compiled
 serverInfo	compiled
-serverListIndicators	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/ServerList
+serverListIndicators	compiled
 shikiCodeblocks.desktop	blocked	Vencord import failed. Error: api/shiki.ts needs an unsupported import: @vap/core/ipc
 showAllMessageButtons	compiled
 showConnections	compiled

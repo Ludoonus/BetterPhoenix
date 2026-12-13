@@ -971,6 +971,13 @@ static JSValue loadReactHost(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     return JS_Eval(ctx, source.c_str(), source.size(), "<shared-react-host>", JS_EVAL_TYPE_GLOBAL);
 }
 
+static JSValue loadServerListActions(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    static constexpr char source[] =
+#include "server_stores.inc"
+    ;
+    return JS_Eval(ctx,source,sizeof(source)-1,"<server-list-actions>",JS_EVAL_TYPE_GLOBAL);
+}
+
 static JSValue loadUrlApi(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     const auto source = vencord::urlCode();
     return JS_Eval(ctx, source.c_str(), source.size(), "<worker-url>", JS_EVAL_TYPE_GLOBAL);
@@ -1001,7 +1008,7 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     if (JS_IsException(dom)) return false;
     pluginTree = JS_DupValue(ctx, dom);
     static const char source[] = R"JS(
-((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls) => {
+((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls, loadServerList) => {
     const stringify = JSON.stringify, parse = JSON.parse;
     const scoped = (type, name, key) => type + stringify([String(name), String(key)]);
     const local = {
@@ -1289,7 +1296,8 @@ R"JS(
         JS_NewCFunction(ctx, loadReactHost, "loadReact", 0),
         JS_NewCFunction(ctx, localResource, "resource", 1),
         JS_NewCFunction(ctx, pluginEnabledQuery, "isEnabled", 1),
-        JS_NewCFunction(ctx, loadUrlApi, "loadUrls", 0)
+        JS_NewCFunction(ctx, loadUrlApi, "loadUrls", 0),
+        JS_NewCFunction(ctx, loadServerListActions, "loadServerList", 0)
     };
     JSValue result = JS_Call(ctx, factory, JS_UNDEFINED, static_cast<int>(std::size(args)), args);
     for (auto& arg : args) JS_FreeValue(ctx, arg);
@@ -1876,7 +1884,9 @@ bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& wid
     }
     // Keep sprite and unstyled plugin costs independent of the CSS engine.
     const panel::Value document(i->context, JS_GetPropertyStr(i->context, i->global, "document"));
-    if (JS_IsObject(i->panelLayout) || JS_ToBool(i->context, document.get("interactive").v) || document.get("head").get("childNodes").get("length").u32()) {
+    if (JS_IsObject(i->panelLayout) || !JS_IsUndefined(i->userCss) ||
+        JS_ToBool(i->context, document.get("hasReactRoot").v) ||
+        JS_ToBool(i->context, document.get("interactive").v) || document.get("head").get("childNodes").get("length").u32()) {
         i->budget(50);
         if (JS_IsUndefined(i->panelLayout)) {
             i->panelLayout = panel::createLayout(i->context,"<panel-layout>");

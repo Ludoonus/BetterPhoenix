@@ -154,7 +154,8 @@ try {
     await writeFile(path.join(rules, 'index.ts'), ruleProbe(await source('textReplace/index.tsx')), { flag: 'wx' });
     const result = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--vencord-zip'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
-    if (!result.stdout.includes('PASS original ReplaceGoogleSearch import and unavailable Phoenix menu rollback') ||
+    if (!result.stdout.includes('PASS original server list ZIP import and unavailable connection rollback') ||
+        !result.stdout.includes('PASS original ReplaceGoogleSearch import and unavailable Phoenix menu rollback') ||
         !result.stdout.includes('PASS original TextReplace multiline conditional exempt channel and invalid regex log') ||
         !result.stdout.includes('PASS original CustomCommands and IgnoreActivities settings add delete push splice rerender reload') ||
         !result.stdout.includes('PASS Vencord repository ZIP 168 entries original SpotifyControls shared components disabled Oneko lifecycle'))
@@ -181,6 +182,11 @@ try {
     if (local !== imported) throw Error('ZIP import changed the original player modules.');
     imported = repositoryPlayer;
     console.log(result.stdout.trim());
+    const list = await execute(audit, ['--test-server-list'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+    if (!list.stdout.includes('PASS original server list indicators and read button native pixels settings local dispatch reconnect and teardown'))
+      throw Error('Unverified server list integration.');
+    console.log(list.stdout.trim());
     const composer = await execute(audit, ['--test-composer'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
     if (!composer.stdout.includes('PASS original chat button native input keyboard multiline submit disabled cleanup reload'))

@@ -43,7 +43,10 @@ globalThis.VencordHost = {
         ["player", { vcSpotifyMarker: true, get: unavailable("Player requests"), post: mediaRequest, put: mediaRequest }]
     ]),
     findByProps, findByPropsLazy,
-    isPluginEnabled: name => globalThis.BdApi.Plugins.isEnabled(name),
+    isPluginEnabled(name) {
+        if (name === "ServerListAPI" && this.serverList) return BdApi.Webpack.getStore("GuildStore").isReady();
+        return globalThis.BdApi.Plugins.isEnabled(name);
+    },
     registerStyle(name, source) {
         if (!styleMap.has(name)) styleMap.set(name, { name, source, classNames: {}, dom: null });
         return name;

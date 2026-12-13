@@ -15,11 +15,15 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 - The [event tests](VENCORD_COMPAT.md#check-event-delivery-from-the-portable-zip) cover declared Vencord handlers and BetterDiscord dispatcher lookup against the same Windows media session. They establish the dispatcher and media source only.
 - Isolated tests exercise overlapping independent probes, stale output rejection, JS timers and lifecycle, package reloads, GPU readback, file transactions, native desktop controls and updater rollback. A green run establishes those behaviors only.
 
+### Server list extensions
+
+The [compiler report](research/VENCORD_IMPORT.tsv) records **135 of 168** Vencord entries compiling in source builds after v0.1.9. The two additions are [ServerListIndicators and ReadAllNotificationsButton](VENCORD_COMPAT.md#server-list-extensions). Both still need a live Phoenix data connection. The desktop picker test checks that each stays disabled with an explanation. In an isolated worker the original components react to local store events and the button emits a local read action. The test does not connect to a Discord account.
+
 ### Plugin notices
 
 The extracted source build displayed a [BetterDiscord toast](VENCORD_COMPAT.md#toast-messages) on Phoenix 2.0.101321 at 96 DPI after the test worker's notice was dismissed. The test checked its bottom-center position, click-through window flags, expiry and worker cleanup. A separate isolated test invokes ViewRaw's original empty-message action. The shared renderer now handles the SVG arcs and even-odd fills in Vencord's ClockIcon.
 
-Version 0.1.8 loads Vencord's [in-app notification code and stylesheet](VENCORD_COMPAT.md#in-app-notifications) from the original ZIP. In a local test window, RelationshipNotifier's unchanged helper displayed a notification, its click callback ran and the next queued item appeared. The [compiler report](research/VENCORD_IMPORT.tsv) now records 133 of 168 entries compiling. This test does not supply Discord relationship or session events.
+Version 0.1.8 loads Vencord's [in-app notification code and stylesheet](VENCORD_COMPAT.md#in-app-notifications) from the original ZIP. In a local test window, RelationshipNotifier's unchanged helper displayed a notification, its click callback ran and the next queued item appeared. This test does not supply Discord relationship or session events.
 
 The extracted Windows app displayed a BetterDiscord test notice on Phoenix 2.0.101321 at 96 DPI. The test checked client-relative placement, sent a click to the worker-owned button and confirmed that the notice disappeared while the worker stayed running. Separate offscreen tests verified the original [Vencord notice queue and CustomIdle callback](VENCORD_COMPAT.md#notices). Exact appearance, other DPI settings and automatic Discord idle events remain open.
 

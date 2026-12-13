@@ -234,6 +234,17 @@ R"panel(    function tree(node, parent, depth, budget) {
             mono:style["font-family"]==="monospace"||parent?.mono,
             underline:style["text-decoration"]==="underline"||parent?.underline};
         applyMotion(item);
+        // A label such as {count} followed by a literal is a single text
+        // run. Keep the DOM intact for queries and React reconciliation.
+        if (node.childNodes?.length && node.childNodes.every(c=>c.nodeType===3)) {
+            if ((budget.nodes-=node.childNodes.length)<0) throw Error("Panel tree limit");
+            item.run="";
+            for (const child of node.childNodes) {
+                item.run+=String(child.textContent??"").slice(0,2048-item.run.length);
+                if (item.run.length===2048) break;
+            }
+            return item;
+        }
         for (const child of node.childNodes||[]) {
             if (popupRoot && item.props.role==="menuitem" && (child.props||child).role==="menu") {
                 item.branch=true;
@@ -250,10 +261,11 @@ R"panel(    function tree(node, parent, depth, budget) {
         const px=(v,basis=width,fallback=0)=>pixels(v,fs,basis,fallback);
         const [mt,mr,mb,ml]=sides.map(k=>px(s["margin-"+k]));
         const [pt,pr,pb,pl]=sides.map(k=>px(s["padding-"+k]));
-        const row=s.display==="flex" ? s["flex-direction"]!=="column" :
+        const flex=s.display==="flex" || s.display==="inline-flex";
+        const row=flex ? s["flex-direction"]!=="column" :
             children.length>0 && children.every(c=>c.tag==="SPAN");
         const gap=px(s.gap??props.gap?.toString());
-        let text=String(node.textContent||"").slice(0,2048);
+        let text=item.run ?? String(node.textContent??"").slice(0,2048);
         if (s["text-transform"]==="uppercase") text=text.toUpperCase();
         const img=tag==="IMG"||tag==="SVG";
         const range=tag==="INPUT"&&props.type==="range";
@@ -296,13 +308,28 @@ R"panel(    function tree(node, parent, depth, budget) {
                 used=measured;
             }
         }
+        // A flex container's direct text is an anonymous flex item. Its
+        // position follows the main axis even when text-align is start.
+        if (flex && row && text && !flow.length) {
+            if (s["justify-content"]==="center") item.align=1;
+            else if (["end","flex-end"].includes(s["justify-content"])) item.align=2;
+        }
+        const wrapInline=row && !flex && s["white-space"]!=="nowrap";
+        let lineTop=0;
         if (!img) for (let i=0;i<flow.length;i++) {
             const c=flow[i];
-            layout(c,row ? (fixed[i]<0?space/auto:fixed[i]) : inside,h);
+            // Percentage widths use the containing block as their basis,
+            // not the already resolved width from the sizing pass.
+            const basis=c.style.width?.endsWith("%") ? inside : fixed[i];
+            layout(c,row ? (fixed[i]<0?space/auto:basis) : inside,h);
+            if (wrapInline && offset>0 && offset+c.outerW>inside) {
+                lineTop=used;
+                offset=0;
+            }
             c.x+=pl+(row ? offset : s["align-items"]==="center" ? (inside-c.outerW)/2 : 0);
-            c.y+=pt+(row?0:offset);
+            c.y+=pt+(row?lineTop:offset);
             if (row) {
-                used=Math.max(used,c.outerH);
+                used=Math.max(used,lineTop+c.outerH);
                 offset+=c.outerW+gap;
             } else {
                 offset+=c.outerH+gap;

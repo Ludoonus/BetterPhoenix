@@ -387,6 +387,22 @@ void verifyVencordZip(const fs::path& exe) {
     require(text(control(app,811))==L"Enable" && workers(app,exe).empty(),
         "Failed chat activation left an active worker");
     close(app);
+    for (const auto* query : {L"serverListIndicators", L"readAllNotificationsButton"}) {
+        launch(app,exe,{},{},folder/L"Vencord.zip");
+        chooseFromZip(app,query);
+        const auto addon=plugins/(std::wstring_view(query)==L"serverListIndicators" ?
+            L"vc-ServerListIndicators.vencord.js" : L"vc-ReadAllNotificationsButton.vencord.js");
+        const auto script=pluginBytes(addon);
+        require(script.find("@api/ServerList.tsx")!=std::string::npos &&
+            script.find("@dependencies ServerListAPI")==std::string::npos && workers(app,exe).empty(),
+            "Server list import must include the original framework registry and stay disabled");
+        click(app,811);
+        wait(app,[&]{return text(control(app,700)).find(L"No Phoenix server list connection")!=std::wstring::npos;},
+            "Missing server list connection was not explained");
+        require(text(control(app,811))==L"Enable" && workers(app,exe).empty(),"Disconnected server list left a worker");
+        close(app);
+    }
+    std::puts("PASS original server list ZIP import and unavailable connection rollback");
     // These handlers come from the pinned repository, with command delivery
     // and activity events isolated to the disposable test worker.
     launch(app,exe,{},{},folder/L"settings-test"/L"index.ts");

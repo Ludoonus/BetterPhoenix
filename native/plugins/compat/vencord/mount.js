@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import "./bootstrap";
 import { connectNotices } from "./notices";
+import { connectServerList } from "./server-list";
 import { connectComposer } from "./composer";
 import { registerCommand, clearCommands } from "./api-Commands";
 import { installMenus, registerMenus, clearPatches } from "./menu";
 import { editor } from "./api-Settings";
-import { React, FluxDispatcher } from "@webpack/common";
+import { React, FluxDispatcher, GuildStore } from "@webpack/common";
 import { commit, mount } from "./renderer";
 import plugin from "betterphoenix:entry";
 
@@ -62,6 +63,8 @@ host.event = (node, prop, value) => {
 globalThis.module.exports = {
     editSettings: editor(plugin.settings, commit),
     start() {
+        if (host.serverList && !GuildStore.isReady())
+            throw Error("No Phoenix server list connection. Server list extensions are unavailable.");
         for (const id of plugin.dependencies ?? []) {
             if (!host.isPluginEnabled(id))
                 throw Error("Enable " + id + " first or import this plugin again to resolve dependencies.");
@@ -80,6 +83,7 @@ globalThis.module.exports = {
             connectComposer(plugin, host, disposers);
             plugin.start?.();
             started = true;
+            if (host.serverList) connectServerList(host.serverList, plugin.settings, disposers);
             for (const [type, handler] of handlers) {
                 const listener = handler.bind(plugin);
                 FluxDispatcher.subscribe(type, listener);

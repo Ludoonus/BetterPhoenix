@@ -36,6 +36,7 @@ if (!plugin || typeof plugin.name !== "string") throw Error("Missing Vencord plu
 // Reuse the original API modules instantiated by this graph. Never evaluate
 // another copy of a registry that already owns the plugin's listeners.
 const api = globalThis.VencordHost;
+api.serverList = cache.get("@api/ServerList.tsx")?.exports;
 api.notices = cache.get("@api/Notices.tsx")?.exports;
 api.chatButtons = cache.get("@api/ChatButtons.tsx")?.exports;
 api.messageEvents = cache.get("@api/MessageEvents.ts")?.exports;
