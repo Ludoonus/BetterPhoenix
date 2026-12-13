@@ -69,6 +69,16 @@ A standalone notice appears 36 pixels below the top of the Phoenix client, up to
 
 The [integration check](../native/plugins/compat/notice_tests.hpp) imports the unchanged CustomIdle source into a disposable test plugin and calls its return handler twice. The original handler queues one notice. Clicking **Exit idle** sends one worker-local event. Discord account status stays untouched. CustomIdle still needs an idle patch to run normally. WebRichPresence (arRPC) also compiles, but its connection is unavailable.
 
+### Toast messages
+
+Source builds after 0.1.7 show transient messages over the selected Phoenix window when plugin windows are enabled. Each worker has independent top and bottom stacks. The messages ignore pointer input and leave the existing interactive panel and keyboard focus alone.
+
+- [BetterDiscord's toast API](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/stores/toasts.ts) accepts `BdApi.UI.showToast(text, options)` and the bound equivalent. The host reads `type`, `icon` and `timeout`. The default duration is three seconds. There is no global BetterDiscord notification preference, so `forceShow` has no additional effect.
+- Vencord plugins can import [`showToast` from `@webpack/common`](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/packages/discord-types/src/toasts.d.ts). The adapter accepts `text`, `variant`, `position`, `duration`, `icon` and `iconColor`. Custom icon components use the native React renderer.
+- Quick CSS can target `#bd-toasts`, `.bd-toast` and type selectors such as `.bd-toast.toast-success`. The worker keeps up to five messages per edge and limits each message to 512 UTF-8 bytes and one minute. Separate workers can overlap. Native symbols and fonts can differ from Discord's. Entry and exit animations are not implemented.
+
+The [portable component check](../scripts/lib/vencord-component-probe.mjs) invokes the original [ViewRaw](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/viewRaw/index.tsx) right-click callback on an empty local message. It checks the plugin's own warning, positioning, styling and cleanup. The real message popover and raw-data modal still need integration.
+
 ### In-app notifications
 
 In a source build after 0.1.7, import the complete Vencord repository ZIP so the compiler can follow `@api/Notifications` into the [original queue and component](https://github.com/Vendicated/Vencord/tree/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/api/Notifications). The component owns its timer, hover behavior and dismissal. The worker supplies `createRoot`, `WindowStore.isFocused()`, `document.hasFocus()` and per-plugin notification preferences. The original log writes to the plugin's private database. No browser or Windows desktop notification service is used.
@@ -351,7 +361,7 @@ Other API notes that cost time:
 
 ## Native layers
 
-Sprites and unstyled text remain passive Windows layers. For documents with stylesheets, the shared renderer handles a subset of CSS variables, selectors, flex rows and columns, spacing, positioning, text and colors. It supports local media cover art, range controls and filled SVG paths using M, L, H, V, C, S and Z commands. Only hit-tested controls receive pointer events. CSS transitions, arbitrary image URLs, full browser layout, keyboard text input and drag gestures outside range inputs remain incomplete. No browser engine ships with the app.
+Sprites and unstyled text remain passive Windows layers. For documents with stylesheets, the shared renderer handles a subset of CSS variables, selectors, flex rows and columns, spacing, positioning, text and colors. It supports local media cover art, range controls and filled SVG paths using M, L, H, V, C, S and Z commands. Source builds after 0.1.7 also handle elliptical arcs (A), quadratic curves (Q and T), relative commands and even-odd fills. A native pixel test checks that the hands of the original ClockIcon remain visible inside the clock face. Only hit-tested controls receive pointer events. CSS transitions, arbitrary image URLs, full browser layout, keyboard text input and drag gestures outside range inputs remain incomplete. No browser engine ships with the app.
 
 Text layout is limited to 2,048 nodes, 48 levels and 2,048 pixels of height. Oversized panels are hidden when they cannot fit the window. Multiple text panels share a fixed origin and can overlap. The [live checks](IMPLEMENTATION_STATUS.md) cover Oneko and the [Local clock](LOCAL_PLUGINS.md) fixture.
 

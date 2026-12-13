@@ -10,6 +10,7 @@
 #include "player_frame_test.hpp"
 #include "menu_patch_tests.hpp"
 #include "notice_tests.hpp"
+#include "toast_tests.hpp"
 #include "bd_utils_tests.hpp"
 #include "component_tests.hpp"
 #include "composer_tests.hpp"
@@ -100,6 +101,9 @@ int main(int argc, char** argv) {
 
     if (!bp::test::betterDiscordUtils(client,workspace)) {
         std::puts("FAIL BetterDiscord utilities"); return 1;
+    }
+    if (!bp::test::betterDiscordToasts(client,workspace)) {
+        std::puts("FAIL BetterDiscord toast UI"); return 1;
     }
     if (!bp::test::betterDiscordNotices(client,workspace)) {
         std::puts("FAIL BetterDiscord notice UI"); return 1;

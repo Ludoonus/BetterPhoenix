@@ -153,7 +153,7 @@ A `plugin.json` package declares its own relative JavaScript entry. A `manifest.
 | [`BdApi.Utils`](#betterdiscord-utilities) | Search component trees, merge settings and debounce callbacks in source builds after v0.1.7. |
 | `BdApi.DataStore` | Legacy string access using `get`, `set` and `delete`. |
 | `BdApi.Plugins.isEnabled(idOrFile)` | Check an enabled plugin by ID or an installed script by filename. Also available on `new BdApi(name).Plugins`. |
-| `BdApi.UI.showToast(message)` | A short message in the manager footer. |
+| [`BdApi.UI.showToast(message, options)`](VENCORD_COMPAT.md#toast-messages) | The manager shows a short message. Source builds after v0.1.7 also show a temporary, click-through message over Phoenix with plugin windows enabled. |
 | `BdApi.UI.showNotice(content, options)` | [Native notice](VENCORD_COMPAT.md#notices) with buttons, timeout, close callback and a returned close function. |
 | `crypto.randomUUID()` | Generates a fresh UUID in the worker. |
 | [`BdApi.UI.createTooltip(node, text, options)`](#tooltips) | Display a text hint on hover or call `show()` and `hide()`. |

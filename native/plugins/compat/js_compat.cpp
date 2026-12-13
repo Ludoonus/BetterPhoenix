@@ -16,6 +16,7 @@
 #include <dwmapi.h>
 #include <commctrl.h>
 #include "panel_paint.hpp"
+#include "toast_layer.hpp"
 #include "panel_access.hpp"
 #include "popup.hpp"
 #include <shellapi.h>
@@ -205,6 +206,7 @@ struct JsCompatRuntime::Impl {
     panel::Hint hint;
     POINT cssPosition{-1,-1};
     panel::Tooltip tooltip;
+    panel::ToastLayer toasts[2];
     uint32_t activeRange = 0;
     int pressed = -1;
     int hovered = -1;
@@ -501,21 +503,7 @@ struct JsCompatRuntime::Impl {
             }
             ++framesRendered;
         }
-        // Keep sibling layers together without reordering them on every tick.
-        if (GetPropW(overlay, L"BetterPhoenix.LayerClient") != client)
-            SetPropW(overlay, L"BetterPhoenix.LayerClient", client);
-        HWND before = GetWindow(client, GW_HWNDPREV);
-        HWND sibling = before;
-        for (unsigned n = 0; sibling && sibling != overlay && n < 64; ++n) {
-            if (GetPropW(sibling, L"BetterPhoenix.LayerClient") != client) break;
-            sibling = GetWindow(sibling, GW_HWNDPREV);
-        }
-        const bool reorder = sibling != overlay && !(keyboard && GetForegroundWindow()==overlay);
-        if (!reorder && !moved && IsWindowVisible(overlay)) return true;
-        if (!before || (GetWindowLongPtrW(before, GWL_EXSTYLE) & WS_EX_TOPMOST)) before = HWND_TOP;
-        const UINT flags = SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSIZE |
-            (reorder ? 0u : SWP_NOZORDER);
-        if (!SetWindowPos(overlay, before, target.x, target.y, 0, 0, flags)) { hideLayer(); return false; }
+        if (!panel::placeLayer(overlay,client,target,moved,keyboard)) { hideLayer(); return false; }
         lastPosition = target;
         return true;
     }
@@ -591,6 +579,7 @@ void JsCompatRuntime::setPanelCss(const std::string& css) {
     }
     JS_FreeValue(i->context,i->userCss);
     i->userCss=next;
+    for (auto& stack:i->toasts) stack.invalidate();
     i->panelDirty=true;
     i->requestInputFrame();
 }
@@ -915,11 +904,17 @@ static JSValue pluginEnabledQuery(JSContext* ctx, JSValueConst, int argc, JSValu
 
 static JSValue notifyHost(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* self = JsCompatRuntime::fromContext(ctx);
-    if (!self || !argc) return JS_ThrowTypeError(ctx, "Missing notice text");
+    if (!self || argc!=3) return JS_ThrowTypeError(ctx, "Invalid toast");
+    auto& stack=self->impl()->toasts[JS_ToBool(ctx,argv[1]) ? 1 : 0];
+    if (JS_IsUndefined(argv[0])) {
+        stack.change(ctx,argv[2]);
+        return JS_UNDEFINED;
+    }
     std::string text;
     if (!readString(ctx, argv[0], text)) return JS_EXCEPTION;
     if (text.size() > 512) return JS_ThrowRangeError(ctx, "Notice exceeds 512 UTF-8 bytes");
     self->impl()->notice = narrowToWide(text);
+    stack.change(ctx,argv[2]);
     return JS_UNDEFINED;
 }
 
@@ -1139,9 +1134,12 @@ R"JS(
         },
         close() { document.popup?.close(); }
     };
+)JS"
+#include "toasts.inc"
+R"JS(
     const ui = {
         createTooltip: dom.createTooltip,
-        showToast(message) { toast(String(message)); },
+        showToast,
         showNotice(...args) { return react().showNotice(...args); }
     };
     const plugins = Object.freeze({isEnabled});
@@ -1247,7 +1245,7 @@ R"JS(
         JS_NewCFunction(ctx, storageRead, "get", 1),
         JS_NewCFunction(ctx, storageWrite, "put", 2),
         JS_NewCFunction(ctx, storageKeys, "keys", 0),
-        JS_NewCFunction(ctx, notifyHost, "notice", 1),
+        JS_NewCFunction(ctx, notifyHost, "notice", 3),
         dom,
         JS_NewCFunction(ctx, loadReactHost, "loadReact", 0),
         JS_NewCFunction(ctx, localResource, "resource", 1),
@@ -2091,6 +2089,7 @@ void JsCompatRuntime::tick() {
         DWORD cloaked = 0;
         if (!client || !IsWindow(client) || !IsWindowVisible(client) || IsIconic(client) ||
             (SUCCEEDED(DwmGetWindowAttribute(client, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)) {
+            for (auto& stack:i->toasts) stack.hide();
             i->hideLayer();
             return;
         }
@@ -2215,6 +2214,16 @@ void JsCompatRuntime::tick() {
         JS_FreeValue(i->context, returned);
     }
     if (nativePanel_) {
+        for (int edge=0;edge<2;++edge) {
+            auto& stack=i->toasts[edge];
+            if (!stack.active()) continue;
+            i->budget(50);
+            if (!stack.update(i->context,client,origin,width,height,i->userCss,edge!=0)) {
+                if (JS_HasException(i->context)) JS_FreeValue(i->context,JS_GetException(i->context));
+                stack.reset(i->context);
+                lastError_=L"Could not display the plugin toast.";
+            }
+        }
         RECT account{};
         DWORD clientPid{};
         GetWindowThreadProcessId(client, &clientPid);
@@ -2498,6 +2507,7 @@ void JsCompatRuntime::stop() {
         i->hitRegions.clear();
         JS_FreeValue(i->context, i->userCss);
         i->userCss=JS_UNDEFINED;
+        for (auto& stack:i->toasts) stack.reset(i->context);
         JS_FreeValue(i->context, i->panelLayout);
         i->panelLayout = JS_UNDEFINED;
         JS_FreeValue(i->context, i->global);

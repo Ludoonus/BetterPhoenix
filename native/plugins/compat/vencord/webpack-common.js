@@ -9,6 +9,13 @@ export const {
 } = React;
 export const ReactDOM = globalThis.BdApi.ReactDOM;
 export const createRoot = ReactDOM.createRoot;
+
+export function showToast({ text, variant, position, duration, icon, iconColor }) {
+    globalThis.BdApi.UI.showToast(text, {
+        type: variant === "critical" ? "error" : variant === "success" ? "success" : "default",
+        position, timeout: duration, icon, iconColor
+    });
+}
 export const WindowStore = globalThis.BdApi.Webpack.getStore("WindowStore");
 export const FluxDispatcher = globalThis.BdApi.Webpack.getByKeys("dispatch", "subscribe");
 
@@ -99,7 +106,7 @@ const modules = globalThis.VencordHost.modules;
 modules.set("flux", Flux);
 modules.set("context-menu", ContextMenuApi);
 modules.set("menu-components", Menu);
-modules.set("common", { Clickable, Tooltip, Slider, useStateFromStores });
+modules.set("common", { showToast, Clickable, Tooltip, Slider, useStateFromStores });
 modules.set("button-classes", {
     button: "bp-button", buttonWrapper: "bp-button-wrapper", notificationDot: "bp-notification-dot"
 });

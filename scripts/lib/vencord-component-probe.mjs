@@ -16,7 +16,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
     ...['types', 'text', 'constants', 'guards', 'css', 'misc', 'intlHash'].map(name => 'src/utils/' + name + '.ts'),
     ...['index.ts', 'NotificationComponent.tsx', 'Notifications.tsx', 'notificationLog.tsx', 'styles.css']
       .map(name => 'src/api/Notifications/' + name),
-    ...['Paragraph.tsx', 'Text.tsx', 'Text.css', 'settings/tabs/vencord/NotificationSettings.tsx',
+    ...['CodeBlock.tsx', 'Paragraph.tsx', 'Text.tsx', 'Text.css', 'settings/tabs/vencord/NotificationSettings.tsx',
       'ErrorCard.tsx', 'ErrorCard.css', 'Flex.tsx', 'Heading.tsx', 'margins.ts'].map(name => 'src/components/' + name),
     'src/utils/Queue.ts', 'src/api/Notices.tsx', 'src/utils/react.tsx', 'src/utils/lazyReact.tsx', 'src/utils/lazy.ts', 'src/shared/debounce.ts', 'src/api/DataStore/index.ts',
     ...['index', 'activity', 'application', 'channel', 'commands', 'guild', 'messages', 'misc', 'settings', 'user', 'voice']
@@ -151,6 +151,42 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
       }
     });
   `);
+  for (const [file, dest] of [['index.tsx', 'original.tsx'], ['style.css', 'style.css']]) {
+    const source = await execute(tar, ['-xOf', 'Vencord.zip',
+      'Vencord-d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/viewRaw/' + file],
+      { ...options, encoding: 'buffer' });
+    await write('src/plugins/feedback/' + dest, source.stdout);
+  }
+  await write('src/plugins/feedback/index.tsx', `
+    import definePlugin from "@utils/types";
+    import { createRoot, showToast } from "@webpack/common";
+    import viewRaw from "./original";
+    import { ClockIcon } from "@components/Icons";
+    export default definePlugin({
+      name: "FeedbackProbe",
+      start() {
+        const action = viewRaw.messagePopoverButton.render({content:""});
+        action.onContextMenu({preventDefault(){}, stopPropagation(){}});
+        globalThis.renderPaths = () => {
+          const holder = document.createElement("div");
+          document.body.append(holder);
+          createRoot(holder).render(<div style={{display:"flex"}}>
+            <ClockIcon height={24} width={24} fill="#5edca1" />
+            <svg width="24" height="24" viewBox="0 0 24 24">
+              <path fill="#ff0000" d="M2 12 Q7 0 12 12 T22 12 L22 22 H2 Z" />
+            </svg>
+            <svg width="24" height="24" viewBox="0 0 24 24">
+              <path fill="#ff0000" d="M2 2 H20 V20 H2 Z M1 1 A8 8 0 2 1 8 8" />
+            </svg>
+          </div>);
+        };
+        globalThis.topFeedback = () => showToast({
+          text:"Ready", variant:"success", position:"top", duration:260,
+          icon:ClockIcon, iconColor:"#5edca1"
+        });
+      }
+    });
+  `);
   // The plugin imports its CSS first. Its own rules still follow the shared base styles.
   await write('src/plugins/probe/local.css', '.custom { background-color: #123478; }');
   await write('src/plugins/probe/Link.ts', 'globalThis.localLink = (globalThis.localLink || 0) + 1;');
@@ -165,6 +201,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
   const probe = await execute(audit, ['--test-components'], options);
   if (!probe.stdout.includes('PASS original CustomIdle handler deduplication action and worker-local event') ||
       !probe.stdout.includes('PASS original Vencord Notices queue') ||
+      !probe.stdout.includes('PASS original ViewRaw empty message toast') ||
       !probe.stdout.includes('PASS original Vencord Notifications') ||
       !probe.stdout.includes('PASS original DataStore transactions') ||
       !probe.stdout.includes('PASS original repository components TSX CSS nested hover mouse keyboard disabled isolation teardown'))

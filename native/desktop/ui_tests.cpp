@@ -234,7 +234,7 @@ void makeBmp(const fs::path& path) {
 struct LayerProbe {
     DWORD worker;
     HWND client;
-    HWND sprite{}, player{}, notice{};
+    HWND sprite{}, player{}, notice{}, toast{};
     unsigned count{};
 };
 BOOL CALLBACK findLayer(HWND window, LPARAM value) {
@@ -243,7 +243,18 @@ BOOL CALLBACK findLayer(HWND window, LPARAM value) {
     GetWindowThreadProcessId(window,&pid);
     if (pid!=probe.worker || !IsWindowVisible(window)) return TRUE;
     const auto client=static_cast<HWND>(GetPropW(window,L"BetterPhoenix.LayerClient"));
-    if (!client) return TRUE;
+    if (!client) {
+        constexpr auto required=WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_NOACTIVATE;
+        RECT frame{}, view{};
+        POINT start{};
+        if (GetPropW(window,L"BetterPhoenix.ToastClient")==probe.client &&
+            (GetWindowLongPtrW(window,GWL_EXSTYLE)&required)==required &&
+            GetClientRect(probe.client,&view) && ClientToScreen(probe.client,&start) &&
+            GetWindowRect(window,&frame) && frame.bottom==start.y+view.bottom-40 &&
+            frame.bottom-frame.top>=30 && frame.left>=start.x && frame.right<=start.x+view.right &&
+            frame.left==start.x+(view.right-(frame.right-frame.left))/2) probe.toast=window;
+        return TRUE;
+    }
     ++probe.count;
     RECT bounds{},area{};
     POINT origin{};
@@ -616,7 +627,10 @@ void verifyLivePlugins(const fs::path& exe) {
         module.exports = {
             start() {
                 this.close = BdApi.UI.showNotice("BetterPhoenix notice test", {
-                    type: "info", buttons: [{label: "Dismiss", onClick: close => close(true)}]
+                    type: "info", buttons: [{label: "Dismiss", onClick: close => {
+                        close(true);
+                        BdApi.UI.showToast("Notice dismissed", {type:"success",timeout:1200});
+                    }}]
                 });
             },
             stop() { this.close?.(true); }
@@ -645,11 +659,18 @@ void verifyLivePlugins(const fs::path& exe) {
     send(bar,WM_LBUTTONDOWN,MK_LBUTTON,point);
     send(bar,WM_LBUTTONUP,0,point);
     wait(app,[&]{return !IsWindow(bar) && !layer(pid).count;},"Notice survived dismissal");
+    HWND feedback{};
+    wait(app,[&]{
+        feedback=layer(pid).toast;
+        return feedback && choice.target.current()==client;
+    },"Missing click-through feedback on Phoenix");
+    wait(app,[&]{return !IsWindow(feedback) && !layer(pid).toast;},"Toast survived expiry");
     require(WaitForSingleObject(children.front().get(),0)==WAIT_TIMEOUT,"Dismissal stopped the worker");
     click(app,811);
     wait(app,[&]{return workers(app,exe).empty();},"Notice worker survived disable");
     click(app,816);
     close(app);
+    std::puts("PASS live Phoenix BetterDiscord toast after dismissal, placement, click-through and expiry");
     std::puts("PASS live Phoenix BetterDiscord notice width placement native action dismissal cleanup");
     std::cout<<"PASS live Phoenix automatic plugin window Oneko bounds click-through rescan manual selection restart cleanup "
              <<utf8(choice.target.executable.parent_path().filename().wstring())<<" dpi="<<GetDpiForWindow(client)<<"\n";

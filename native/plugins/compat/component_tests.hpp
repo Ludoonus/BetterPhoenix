@@ -10,7 +10,7 @@ inline bool originalComponents(HWND client) {
     if (!root.filename().wstring().starts_with(L"portable-") || !fs::is_regular_file(root/L"portable.flag")) return false;
     try {
         PluginArchive archive(root/L"components.zip");
-        if (archive.entries().size()!=7) return false;
+        if (archive.entries().size()!=8) return false;
         const auto reject=[](auto compile,const char* expected) {
             try { compile(); } catch (const std::runtime_error& e) {
                 return std::string(e.what()).find(expected)!=std::string::npos;
@@ -20,9 +20,10 @@ inline bool originalComponents(HWND client) {
         if (!reject([&]{vencord::compile(root/L"src/plugins/probe");},"full Vencord repository ZIP")) {
             std::puts("FAIL standalone component isolation"); return false;
         }
-        std::string script, notices, alerts;
+        std::string script, notices, alerts, feedback;
         for (const auto& e:archive.entries()) {
             if (e.label=="probe") script=vencord::compile(archive,e).script;
+            else if (e.label=="feedback") feedback=vencord::compile(archive,e).script;
             else if (e.label=="alerts") alerts=vencord::compile(archive,e).script;
             else if (e.label=="notice") notices=vencord::compile(archive,e).script;
             else if (!reject([&]{vencord::compile(archive,e);},
@@ -30,7 +31,8 @@ inline bool originalComponents(HWND client) {
                 std::puts("FAIL component root traversal"); return false;
             }
         }
-        if (!originalNotices(client,root,notices) || !originalNotifications(client,root,alerts)) return false;
+        if (!originalNotices(client,root,notices) || !originalNotifications(client,root,alerts) ||
+            !originalFeedback(client,root,feedback)) return false;
         if (script.find("@api/DataStore/index.ts")==std::string::npos ||
             script.find("@components/Button.tsx")==std::string::npos ||
             script.find("@components/Button.css")==std::string::npos ||

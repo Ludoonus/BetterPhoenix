@@ -29,6 +29,45 @@ function create(css, props = {}, children = [], parseColor = () => assert.fail("
   };
 }
 
+test('passive feedback uses measured text, isolated roots, theme colors and bounded timers', async () => {
+  const timers = new Map();
+  const document = {
+    head: { childNodes: [] }, body: { childNodes: [] },
+    createElement: tag => ({
+      tagName: tag.toUpperCase(), childNodes: [], style: {},
+      append(child) { child.parentNode = this; this.childNodes.push(child); },
+      remove() { this.parentNode.childNodes.splice(this.parentNode.childNodes.indexOf(this), 1); }
+    })
+  };
+  const stacks = [];
+  const toast = runInNewContext(source(await file(base + 'toasts.inc')) + '\nshowToast', {
+    document,
+    toast(_, top, root) { stacks[Number(top)] = root; },
+    setTimeout(fn, delay) { timers.set(fn, delay); return fn; },
+    clearTimeout(fn) { timers.delete(fn); }
+  }, { timeout: 1000 });
+  for (let i = 0; i < 9; ++i) toast('Saved' + i, { type: 'success' });
+  assert.equal(timers.size, 5);
+  assert.equal(stacks[0].childNodes.length, 5);
+  assert.equal(stacks[0].childNodes[0].childNodes[1].textContent, 'Saved4');
+  toast('Later', { position: 'top', type: 'info', icon: false, timeout: 400 });
+  assert.equal(document.body.childNodes.length, 0);
+  const measure = (text, width, size, mono, bold, intrinsic) => intrinsic ? text.length * 8 : undefined;
+  const panel = runInNewContext(source(layout), { document }, { timeout: 1000 })(undefined, measure);
+  const paint = css => panel.paint(320, false, css, 0, false, stacks[1]);
+  const [, ops, hits] = paint(':root{--brand:#271994}.bd-toast.toast-info{--toast-bg:var(--brand)}');
+  assert.deepEqual([...ops[0]].slice(0, 6), [0, 130, 0, 60, 41, 0xff271994]);
+  assert.equal(ops.filter(op => op[0] === 1).length, 1);
+  assert.equal(hits.length, 0);
+  assert.notEqual(paint('')[1][0][5], 0xff271994);
+  for (const [fn, delay] of timers) if (delay === 400) fn();
+  assert.equal(stacks[1], null);
+  assert.equal(stacks[0].childNodes.length, 5);
+  for (const fn of timers.keys()) fn();
+  assert.equal(timers.size, 0);
+  assert.equal(stacks[0], null);
+});
+
 test('a single panel uses viewport lengths and keeps the hit area local to the surface', () => {
   const panel = create(
     '.tile:not(.sidebar > .tile){position:fixed;right:1rem;bottom:2rem;width:min(40vw,370px);min-height:12vh;background:#fedabc}',

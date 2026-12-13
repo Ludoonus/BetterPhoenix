@@ -8,6 +8,7 @@
 #include "js_compat.hpp"
 #include "../../css_color.hpp"
 #include "panel_tooltip.hpp"
+#include "svg_arc.hpp"
 #include "../music.hpp"
 #include "../../../vendor/quickjs-ng/quickjs.h"
 
@@ -83,7 +84,7 @@ inline const wchar_t* textFamily(bool mono, bool bold) {
 inline JSValue wrappedHeight(JSContext* ctx, JSValueConst, int argc, JSValueConst* args) {
     using namespace Gdiplus;
     double width{}, size{};
-    if (argc!=5 || !JS_IsString(args[0]) || JS_ToFloat64(ctx,&width,args[1]) ||
+    if ((argc!=5 && argc!=6) || !JS_IsString(args[0]) || JS_ToFloat64(ctx,&width,args[1]) ||
         JS_ToFloat64(ctx,&size,args[2]) || !(width>=1 && width<=2048 && size>=1 && size<=128))
         return JS_UNDEFINED;
     size_t bytes{};
@@ -99,12 +100,14 @@ inline JSValue wrappedHeight(JSContext* ctx, JSValueConst, int argc, JSValueCons
     graphics.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
     Font font(textFamily(JS_ToBool(ctx,args[3])>0,JS_ToBool(ctx,args[4])>0),static_cast<float>(size),FontStyleRegular,UnitPixel);
     StringFormat format(StringFormat::GenericTypographic());
-    format.SetFormatFlags(StringFormatFlagsLineLimit);
+    const bool intrinsic=argc==6 && JS_ToBool(ctx,args[5])>0;
+    format.SetFormatFlags(intrinsic ? StringFormatFlagsNoWrap : StringFormatFlagsLineLimit);
     const RectF box(0,0,static_cast<float>(width),std::min(1024.f,12*font.GetHeight(&graphics)+1));
     RectF measured{};
     int lines{};
-    if (graphics.MeasureString(text,count,&font,box,&format,&measured,nullptr,&lines)!=Ok || lines<2)
-        return JS_UNDEFINED;
+    if (graphics.MeasureString(text,count,&font,box,&format,&measured,nullptr,&lines)!=Ok) return JS_UNDEFINED;
+    if (intrinsic) return JS_NewFloat64(ctx,std::ceil(measured.Width+2));
+    if (lines<2) return JS_UNDEFINED;
     return JS_NewFloat64(ctx,std::ceil(measured.Height+1));
 }
 
@@ -136,6 +139,13 @@ inline bool geometry(std::string_view d, Gdiplus::GraphicsPath& path) {
         d.remove_prefix(static_cast<size_t>(r.ptr - d.data()));
         return true;
     };
+    const auto flag=[&](bool& value) {
+        trim();
+        if (d.empty() || (d.front()!='0' && d.front()!='1')) return false;
+        value=d.front()=='1';
+        d.remove_prefix(1);
+        return true;
+    };
     trim();
     for (int i = 0; !d.empty() && i < 1024; ++i) {
         if ((d.front() >= 'a' && d.front() <= 'z') || (d.front() >= 'A' && d.front() <= 'Z')) {
@@ -157,6 +167,22 @@ inline bool geometry(std::string_view d, Gdiplus::GraphicsPath& path) {
             if (!point(q)) return false;
             path.StartFigure(); p = start = q;
             command = relative ? 'l' : 'L';
+        } else if (op=='A') {
+            float rx{},ry{},rotation{};
+            bool large{},sweep{};
+            if (!read(rx) || !read(ry) || !read(rotation) || !flag(large) || !flag(sweep) ||
+                !point(q) || !arc(path,p,q,rx,ry,rotation,large,sweep)) return false;
+            p=q;
+        } else if (op=='Q' || op=='T') {
+            if (op=='Q') { if (!point(a)) return false; }
+            else a=(previous=='Q'||previous=='T') ? p+(p-last) : p;
+            if (!point(q)) return false;
+            const auto control=[&](PointF end) {
+                return PointF((end.X+2*a.X)/3,(end.Y+2*a.Y)/3);
+            };
+            if (path.AddBezier(p,control(p),control(q),q)!=Gdiplus::Ok) return false;
+            last=a;
+            p=q;
         } else if (op == 'C' || op == 'S') {
             if (op == 'C') { if (!point(a)) return false; }
             else a = (previous == 'C' || previous == 'S') ? p + (p - last) : p;
@@ -216,7 +242,7 @@ inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cove
     } else if (kind == 2) {
         const float w = op.number(9), h = op.number(10);
         if (w < 1 || h < 1) return;
-        GraphicsPath path(FillModeWinding);
+        GraphicsPath path(op.at(12).u32() ? FillModeAlternate : FillModeWinding);
         if (!geometry(op.at(6).text(), path)) return;
         const float scale = std::min(rect.Width / w, rect.Height / h);
         Matrix matrix(scale, 0, 0, scale, rect.X + (rect.Width - w * scale)/2 - op.number(7)*scale,
@@ -291,14 +317,14 @@ inline bool reducedMotion() {
 }
 
 inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::Cover* cover,
-                  std::vector<uint8_t>& out, int& width, int& height, std::vector<HitArea>& regions, JSValue userCss, bool popup = false, bool* animating = nullptr, Hint* hint = nullptr, POINT* placement = nullptr) {
+                  std::vector<uint8_t>& out, int& width, int& height, std::vector<HitArea>& regions, JSValue userCss, bool popup = false, bool* animating = nullptr, Hint* hint = nullptr, POINT* placement = nullptr, JSValue detached = JS_UNDEFINED) {
     static GraphicsRuntime runtime;
     if (!runtime.token) return false;
     Value paintFn(ctx, JS_GetPropertyStr(ctx, renderer, "paint"));
     const auto now = std::chrono::steady_clock::now().time_since_epoch();
     JSValue args[]{JS_NewInt32(ctx, available), JS_NewBool(ctx, popup), userCss,
-        JS_NewFloat64(ctx, std::chrono::duration<double, std::milli>(now).count()), JS_NewBool(ctx, reducedMotion())};
-    Value frame(ctx, JS_Call(ctx, paintFn.v, renderer, 5, args));
+        JS_NewFloat64(ctx, std::chrono::duration<double, std::milli>(now).count()), JS_NewBool(ctx, reducedMotion()), detached};
+    Value frame(ctx, JS_Call(ctx, paintFn.v, renderer, 6, args));
     if (JS_IsException(frame.v)) return false;
     const int h = static_cast<int>(frame.number(0));
     if (h < 1 || h > 2048) return false;

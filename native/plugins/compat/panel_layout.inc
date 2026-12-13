@@ -22,7 +22,7 @@ R"panel(((nativeColor,wrappedHeight) => {
         defaults[prefix+"-background-hover"]=over;
         defaults[prefix+"-text-default"]=defaults[prefix+"-text-hover"]=text;
     }
-    let sheet, userSheet, rules, hoverSelectors, hits = [], hover, popupRoot;
+    let sheet, userSheet, rules, hoverSelectors, hits = [], hover, popupRoot, styleRoot;
     const controlIds = new WeakMap();
     let nextControlId = 1, focused = null;
     const menuCss = [
@@ -141,7 +141,7 @@ R"panel(((nativeColor,wrappedHeight) => {
             if (m[0] === "*") continue;
             if (m[0] === ":hover") wantsHover = true;
             else if (m[0] === ":disabled") checks.push(n => !!(n.props||n).disabled);
-            else if (m[0] === ":root") checks.push(n => n===(popupRoot||document.body));
+            else if (m[0] === ":root") checks.push(n => n===styleRoot);
             else if (m[0] === ":focus-within") checks.push(n => focused && n.contains(focused));
             else if (m[0] === ":focus" || m[0] === ":focus-visible") checks.push(n => n===focused);
             else if (attr) {
@@ -244,11 +244,11 @@ R"panel(((nativeColor,wrappedHeight) => {
     // Cache repeated labels across animation frames. Limit new font work per frame.
     const textHeights=new Map();
     let measures=0;
-    function wrap(item,text,width) {
-        const key=[width,item.fs,item.weight,item.mono,text].join("|");
+    function wrap(item,text,width,intrinsic=false) {
+        const key=[intrinsic,width,item.fs,item.weight,item.mono,text].join("|");
         if (textHeights.has(key)) return textHeights.get(key);
         if (++measures>32) return;
-        const height=wrappedHeight(text,width,item.fs,item.mono,item.weight>=600);
+        const height=wrappedHeight(text,width,item.fs,item.mono,item.weight>=600,intrinsic);
         if (textHeights.size>=64) textHeights.delete(textHeights.keys().next().value);
         textHeights.set(key,height);
         return height;
@@ -331,6 +331,18 @@ R"panel(    function tree(node, parent, depth, budget) {
         let w=px(s.width,width,img&&h ? h : width-ml-mr);
         if (img && !h) h=w;
         w=Math.max(0,px(s["min-width"]),Math.min(w,px(s["max-width"],width,Infinity)));
+        // Intrinsic sizing for a flex row of labels and fixed-width icons.
+        if (row && s.width==="fit-content" && children.length && wrappedHeight) {
+            let natural=pl+pr+gap*(children.length-1);
+            for (const c of children) {
+                const fixedWidth=pixels(c.style.width,c.fs,w,-1);
+                if (fixedWidth>=0) natural+=fixedWidth;
+                else if (c.node.textContent)
+                    natural+=wrap(c,String(c.node.textContent).slice(0,2048),w,true) ?? w;
+                else { natural=w; break; }
+            }
+            w=Math.min(w,natural);
+        }
         const inside=Math.max(0,w-pl-pr);
         const flow=children.filter(c=>c.style.position!=="absolute");
         const fixed=flow.map(c=>{
@@ -357,7 +369,7 @@ R"panel(    function tree(node, parent, depth, budget) {
         if (!img) for (let i=0;i<flow.length;i++) {
             const c=flow[i];
             layout(c,row ? (fixed[i]<0?space/auto:fixed[i]) : inside,h);
-            c.x+=pl+(row?offset:0);
+            c.x+=pl+(row ? offset : s["align-items"]==="center" ? (inside-c.outerW)/2 : 0);
             c.y+=pt+(row?0:offset);
             if (row) {
                 used=Math.max(used,c.outerH);
@@ -448,7 +460,8 @@ R"panel(    function tree(node, parent, depth, budget) {
                 [x+w*(1-scale)/2,y+h*(1-scale)/2,w*scale,h*scale] : rect;
             for (const c of children) if(c.tag==="PATH" && typeof c.props.d==="string") {
                 const fill=resolve(c.vars,c.style.fill??c.props.fill??s.fill??props.fill);
-                if(validViewBox && fill!=="none") ops.push([2,...bounds,color(fill)??c.fg,c.props.d,...vb,maskPaths(c.props.mask,children)]);
+                if(validViewBox && fill!=="none") ops.push([2,...bounds,color(fill)??c.fg,c.props.d,...vb,maskPaths(c.props.mask,children),
+                    (c.style["fill-rule"]??c.props.fillRule??s["fill-rule"]??props.fillRule)==="evenodd"?1:0]);
             }
         } else if (tag==="IMG") {
             if(props.src==="betterphoenix:media/cover") ops.push([3,...rect,0,radius,item.brightness]);
@@ -491,14 +504,14 @@ R"panel(    function tree(node, parent, depth, budget) {
         return [area.x,area.y,area.w,area.h,label.slice(0,1024),tip?.side??"top",
             tip?.style??"primary",tip?.preventFlip?1:0,tip?0:1];
     }
-    function paint(width, popup = false, overrides = "", now = 0, reduced = false) {
+    function paint(width, popup = false, overrides = "", now = 0, reduced = false, detached) {
         measures=0;
         frameTime=now;
         moving=false;
-        reduceMotion=reduced || popup;
+        reduceMotion=reduced || popup || !!detached;
         hits=[];
         if(popup && popupRoot!==document.popup) { popupRoot=document.popup; hover=undefined; }
-        const css=(popup?menuCss:"")+document.head.childNodes.filter(n=>n.tagName==="STYLE").map(n=>n.textContent).join("\n");
+        const css=(detached?detached.baseCss:popup?menuCss:"")+document.head.childNodes.filter(n=>n.tagName==="STYLE").map(n=>n.textContent).join("\n");
         if(css.length>131072) throw Error("Stylesheet too large");
         if(css!==sheet || overrides!==userSheet) {
             rules=parse(css).concat(overrides ? parse(overrides) : []).sort((a,b)=>a.score-b.score);
@@ -507,11 +520,12 @@ R"panel(    function tree(node, parent, depth, budget) {
             hoverSelectors=[...new Set(rules.flatMap(r=>r.excluded ? r.parts.concat(r.excluded) : r.parts).filter(p=>p.wantsHover))];
             sheet=css;
         }
-        let root=tree(popup?popupRoot:document.body,null,0,{nodes:2048});
+        styleRoot=detached || (popup?popupRoot:document.body);
+        let root=tree(styleRoot,null,0,{nodes:2048});
         // A single viewport-anchored surface only needs a bitmap of its own size.
         // Keep mixed content, named slots and positioned ancestors in normal layout.
         let placement;
-        if (!popup) for (let parent=root; parent.children.length===1; ) {
+        if (!popup && !detached) for (let parent=root; parent.children.length===1; ) {
             const child=parent.children[0], s=child.style;
             if (child.node.slot) break;
             if ((s.position==="absolute" || s.position==="fixed") &&
