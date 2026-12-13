@@ -489,6 +489,7 @@ inline void RemapQuadColor(const Theme& t, Hsla& c, bool isLargePanel = false,
 
     const bool isSurfaceCandidate = (forceBackground || isStructuralRole || isNeutralDark || isDeepThemeBg || isLargeDarkPanel);
 
+    float surfaceAlpha = 1.0f;
     if (t.bg_primary.set && isSurfaceCandidate) {
         Hsla mapped{};
         if (role == QuadRole::ServerRail || role == QuadRole::HeaderBar) {
@@ -523,6 +524,7 @@ inline void RemapQuadColor(const Theme& t, Hsla& c, bool isLargePanel = false,
         c.h = mapped.h;
         c.s = mapped.s;
         c.l = mapped.l;
+        if (isStructuralRole || isLargePanel || forceBackground) surfaceAlpha = Clamp01(mapped.a);
     }
 
     // Apply wallpaper glass translucency even for wallpaper-only / accent-only CSS themes (where bg_primary is unset!)
@@ -536,6 +538,9 @@ inline void RemapQuadColor(const Theme& t, Hsla& c, bool isLargePanel = false,
         } else if (isLargePanel && c.a >= 0.35f) {
             c.a = (std::min)(c.a, t.panel_opacity);
         }
+        // A stylesheet may make an identified panel more transparent. Keep
+        // the lower of its alpha, the native alpha and the global slider.
+        c.a = (std::min)(c.a, surfaceAlpha);
     } else if (!hasWallpaper && t.bg_primary.set && isSurfaceCandidate &&
                t.override_nitro && (isLargePanel || isStructuralRole) && c.a >= 0.45f) {
         // Seal off any Nitro gradient underneath when no wallpaper is active
@@ -555,6 +560,7 @@ inline void RemapBorderColor(const Theme& t, Hsla& c) {
         c.h = t.ui_border.color.h;
         c.s = t.ui_border.color.s;
         c.l = t.ui_border.color.l;
+        c.a = (std::min)(c.a, Clamp01(t.ui_border.color.a));
     }
 }
 

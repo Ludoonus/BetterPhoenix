@@ -542,7 +542,8 @@ async function build(config) {
         await run('compile-desktop-core-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-core-tests.obj'), path.join(desktopSource, 'core_tests.cpp'), ...desktopObjects.slice(0, 2), '/Fe' + tests, ...desktopLibs]);
         const testWorkspace = await safeDirectory(stage, path.join(stage, 'desktop-test-workspace'));
         const result = await run('test-desktop-model-and-images', tests, [testWorkspace, path.join(project, 'tests', 'fixtures', 'theme-contract.json')], [0], 30000);
-        if (!result.stdout.includes('PASS native CSS cascade theme modes container inheritance alpha and renderer colors') ||
+        if (!result.stdout.includes('PASS native CSS alpha surfaces borders slider solid fallback export and reset') ||
+            !result.stdout.includes('PASS native CSS cascade theme modes container inheritance alpha and renderer colors') ||
             !result.stdout.includes('PASS linked CSS explicit hosts relative cache limits denial and offline palette') ||
             !result.stdout.includes('PASS native CSS background shorthand alignment size projection and reset') ||
             !result.stdout.includes('PASS relative images nested source bases modes local boundaries and separate remote approval') ||

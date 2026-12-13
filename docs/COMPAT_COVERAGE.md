@@ -42,7 +42,7 @@ the DOM painter contract, and the verification gates.
 
 ## Native Quick CSS
 
-The native editor reads local UTF-8 CSS and applies a subset of opaque root-level colors to a copy of the base palette. Tests exercise variable aliases, lookups, fallback, removal, invalid edits and persistence. After a desktop test build, run `node scripts/validate-theme-css.mjs theme.css` for strict diagnostics or `node scripts/extract-theme-palette.mjs theme.css` to write a new JSON palette. Both tools run the same native compiler. The exporter preserves defaults for missing slots and refuses to overwrite an existing file. Their output alone cannot certify a theme in Phoenix. The build uses repository fixtures only.
+The native editor reads local UTF-8 CSS and applies supported palette variables to a copy of the base palette. Surface colors can blend against the base or set opacity on identified wallpaper panels. Neutral borders can have their own alpha. Text and accents require opaque colors. Tests exercise variable aliases, lookups, fallback, removal, invalid edits and persistence. After a desktop test build, run `node scripts/validate-theme-css.mjs theme.css` for strict diagnostics or `node scripts/extract-theme-palette.mjs theme.css` to write a new JSON palette. Both tools run the same native compiler. The exporter preserves defaults for missing slots and refuses to overwrite an existing file. Their output alone cannot certify a theme in Phoenix. The build uses repository fixtures only.
 
 ## Not supported (explicit gaps, not silently omitted)
 

@@ -1268,7 +1268,8 @@ private:
             cssPalette_=result.theme.colors;
             cssSummary_ = result.mapped ? std::to_wstring(result.mapped) + L" of 8 colors overridden." : L"Using your Appearance colors.";
             if (outline_.width) cssSummary_+=L"  Outline requested for the current page link.";
-            if (result.translucent) cssSummary_+=L"  Translucent colors skipped.";
+            if (result.translucent) cssSummary_+=L"  Translucent text or accents skipped.";
+            if (result.blended) cssSummary_+=L"  Panel colors blended with Appearance.";
             if (result.panelLimited) cssSummary_+=L"  Plugin limit reached. Only root styles sent.";
             else if (result.panelSelectors)
                 cssSummary_+=L"  Sent "+std::to_wstring(result.panelSelectors)+

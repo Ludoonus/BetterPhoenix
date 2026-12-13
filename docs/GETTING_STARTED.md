@@ -39,7 +39,7 @@ The manager can edit and export themes independently of Discord. Phoenix mobile 
 1. In **Appearance**, start with Ember, Midnight or Moss, name the theme and choose palette colors using the native dialogs.
 2. In **Background**, choose or drop a local image, or use **Ctrl+V** to paste a PNG or bitmap. **Ctrl+Z** restores the last image and its crop after replacement or removal.
 3. Choose **Fill** to cover the window or **Fit** to show the whole image. Drag the image or press **Ctrl + arrow keys** to move it. **Zoom** goes from 100% to 400%. If the picture already fits along an axis, zoom in to move it along that axis. **Reset crop** returns to centered Fill. Switching modes also resets zoom and position.
-4. Start with background opacity at 100% and panel opacity at 40% to see the image through chat. Raising panel opacity makes text easier to read. To hide the image everywhere, remove it.
+4. Start with background opacity at 100% and panel opacity at 40% to see the image through chat. Raising panel opacity can make text easier to read unless a stylesheet sets a lower limit. To hide the image everywhere, remove it.
 5. Choose **Save and apply**. The footer distinguishes saved files from live native renderer status.
 6. Use **Export theme** to create a portable theme directory. Keep the configuration and image together to preserve placement.
 
@@ -64,7 +64,23 @@ Overrides sit above your Appearance palette. **Clear CSS** and save to return to
 
 To try a complete local example, download [Lagoon.theme.css](../examples/Lagoon.theme.css) and drop it into **Quick CSS**. The chat turns dark blue and the accent turns mint. The optional SpotifyControls rules use the same mint color at 90% opacity and give the Play and Pause icons a gold fill.
 
-You can define color channels once and reuse them in `rgb()`, `hsl()`, `oklab()` and `oklch()`. Use opaque colors for the Phoenix palette. Plugin panels can also use transparency. If your theme has no explicit accent, the editor can use an opaque `--main-color`.
+You can define color channels once and reuse them in `rgb()`, `hsl()`, `oklab()` and `oklch()`. Plugin panels can also use transparency. If your theme has no explicit accent, the editor can use an opaque `--main-color`.
+
+### Panel and border transparency
+
+On main after v0.1.11, the **Panel opacity** slider sets an upper limit when a wallpaper is active. The theme can make individual panels more transparent. Without a wallpaper, BetterPhoenix blends translucent surfaces with your original **Appearance** colors. A border can use transparency in either case. Text and accents still need opaque colors.
+
+Try these rules in **Quick CSS**. The sidebar is set to 25%, the chat to 50% and neutral borders to 20%.
+
+```css
+:root {
+    --background-secondary: rgb(18 24 33 / 25%);
+    --background-primary: rgb(18 24 33 / 50%);
+    --border-subtle: rgb(215 225 255 / 20%);
+}
+```
+
+The renderer applies surface opacity to recognized panels. Buttons and small controls can keep their original opacity. **Clear CSS** restores the base palette. The native theme CSS in an export includes the compiled transparency. The standalone palette JSON contains RGB colors.
 
 ```css
 :root {

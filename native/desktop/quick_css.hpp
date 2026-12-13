@@ -23,11 +23,19 @@ struct Result {
     unsigned panelSelectors = 0;
     bool panelLimited = false;
     unsigned translucent = 0;
+    unsigned blended = 0;
+    // Alpha belongs to the compiled sheet. The editable base stays opaque.
+    std::array<unsigned,8> alpha{255,255,255,255,255,255,255,255};
     std::optional<linked_css::Link> wallpaper;
     std::string localImage;
     phoenix_wallpaper::Framing imageFrame;
     std::optional<navigation::Outline> currentLink;
     double blur = 0;
+    bp::css::Color nativeColor(size_t slot) const {
+        const auto rgb=theme.colors.at(slot);
+        const auto a=alpha.at(slot);
+        return {GetRValue(rgb),GetGValue(rgb),GetBValue(rgb),a,a==255};
+    }
     bool hasImage() const { return wallpaper.has_value() || !localImage.empty(); }
 };
 struct Declaration {
@@ -108,7 +116,8 @@ inline std::string resolve(const std::string& value, const Variables& vars,const
 
 enum class Target { desktop, paletteOnly, linkedPreview };
 inline Result compile(const Theme& base, std::string source, Target target=Target::desktop) {
-    Result result{base, 0, 0, {}, {}, 0, false, 0, {}, {}, {}, {}};
+    Result result{};
+    result.theme=base;
     if (source.size() > 512 * 1024 || source.find('\0') != std::string::npos)
         throw std::runtime_error("Use a UTF-8 CSS file up to 512 KiB.");
     if (source.rfind("\xef\xbb\xbf", 0) == 0) source.erase(0, 3);
@@ -483,9 +492,11 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
                 fail(e.what());
             }
             const auto color=bp::css::parse(value);
-            if (!color || !color->opaque) {
-                // A Discord scope frequently defines transparent surfaces.
-                // Leave those roles alone. Explicit root overrides stay strict.
+            const bool surface=slot<4;
+            const bool supportsAlpha=surface || slot==5;
+            if (!color || (!color->opaque && !supportsAlpha)) {
+                // Text and accents need an opaque value. Scoped themes can
+                // fall through to a lower-priority alias for those roles.
                 if (declaration.scoped) {
                     if (color) ++result.translucent;
                     gap(start,key);
@@ -495,7 +506,21 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
                 fail(std::string(key)+" needs an opaque color (hex, RGB, HSL, OKLab, OKLCH or color-mix).");
             }
             declaration.consumed=true;
-            result.theme.colors[slot]=RGB(color->r,color->g,color->b);
+            const auto previous=base.colors[slot];
+            const unsigned alpha=color->a;
+            if (surface && alpha<255 && base.wallpaperAsset.empty()) {
+                // Without an image the native window still needs a solid
+                // backing. Blend against the user's original palette once.
+                const auto mix=[alpha](unsigned front, unsigned back) {
+                    return (front*alpha + back*(255-alpha) + 127)/255;
+                };
+                result.theme.colors[slot]=RGB(mix(color->r,GetRValue(previous)),
+                    mix(color->g,GetGValue(previous)),mix(color->b,GetBValue(previous)));
+                ++result.blended;
+            } else {
+                result.alpha[slot]=alpha;
+                result.theme.colors[slot]=surface && !alpha ? previous : RGB(color->r,color->g,color->b);
+            }
             ++result.mapped;
             break;
         }

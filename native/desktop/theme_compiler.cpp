@@ -8,10 +8,11 @@ int wmain(int argc, wchar_t** argv) {
     try {
         const bool panel=argc==3 && std::wstring_view(argv[1])==L"--panel";
         const bool wallpaper=argc>=3 && std::wstring_view(argv[1])==L"--wallpaper";
-        if (!panel && !wallpaper && argc!=2)
-            throw std::runtime_error("Expected [--panel | --wallpaper] FILE [URL SNAPSHOT ...].");
-        auto sheet=bp::theme_source::read(argv[panel || wallpaper ? 2 : 1]);
-        if (wallpaper) {
+        const bool linkedPalette=argc>=3 && std::wstring_view(argv[1])==L"--linked-palette";
+        if (!panel && !wallpaper && !linkedPalette && argc!=2)
+            throw std::runtime_error("Expected [--panel | --wallpaper | --linked-palette] FILE [URL SNAPSHOT ...].");
+        auto sheet=bp::theme_source::read(argv[panel || wallpaper || linkedPalette ? 2 : 1]);
+        if (wallpaper || linkedPalette) {
             // Offline verification. Only caller-supplied snapshots can satisfy
             // an import, and a URL in the sheet never becomes a file path.
             bp::linked_css::Hosts hosts;
@@ -39,6 +40,13 @@ int wmain(int argc, wchar_t** argv) {
                 sheet.css=std::move(snapshot.css);
             }
             const auto result=bp::quick_css::compile(bp::preset(0),std::move(sheet.css));
+            if (linkedPalette) {
+                std::cout << result.mapped;
+                for (size_t i=0;i<result.theme.colors.size();++i)
+                    std::cout << ' ' << result.nativeColor(i).hex();
+                std::cout << '\n';
+                return 0;
+            }
             if (!result.hasImage()) throw std::runtime_error("No supported wallpaper.");
             std::cout << (result.wallpaper ? result.wallpaper->url() : result.localImage) << '\n'
                       << (result.imageFrame.fit ? "contain" : "cover") << ' '

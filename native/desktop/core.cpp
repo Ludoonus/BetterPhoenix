@@ -194,12 +194,14 @@ std::string cssString(const std::wstring& value) {
     }
     return result + '"';
 }
-std::string nativeCss(const Theme& theme, const std::wstring& wallpaper) {
+std::string nativeCss(const quick_css::Result& palette, const std::wstring& wallpaper) {
+    const auto& theme = palette.theme;
     std::string name = utf8(trim(theme.name));
     for (std::size_t at = 0; (at = name.find("*/", at)) != std::string::npos; at += 3) name.replace(at, 2, "* /");
     std::ostringstream css;
     css << "/* BetterPhoenix theme format v1\n   @name " << name << "\n*/\n:root {\n";
-    for (std::size_t i = 0; i < theme.colors.size(); ++i) css << "  --" << cssKeys[i] << ": " << utf8(colorString(theme.colors[i])) << ";\n";
+    for (std::size_t i = 0; i < theme.colors.size(); ++i)
+        css << "  --" << cssKeys[i] << ": " << palette.nativeColor(i).hex() << ";\n";
     css << "  --radius-scale: " << theme.radiusScale << ";\n  --background-opacity: " << theme.wallpaperOpacity
         << ";\n  --panel-opacity: " << theme.panelOpacity << ";\n";
     if (!wallpaper.empty()) css << "  --background-image: url(" << cssString(wallpaper) << ");\n";
@@ -481,7 +483,7 @@ Theme Model::load() const {
 }
 std::string Model::save(const Theme& theme) {
     validateTheme(theme);
-    const auto effective = quick_css::compile(theme, theme.quickCss).theme;
+    const auto effective = quick_css::compile(theme, theme.quickCss);
     std::wstring wallpaper;
     if (!theme.wallpaperAsset.empty()) wallpaper = imageInfo(theme.wallpaperAsset).file.wstring();
     const auto revision = guid();
@@ -490,14 +492,15 @@ std::string Model::save(const Theme& theme) {
         { native / L"themes" / L"betterphoenix.theme.css", nativeCss(effective, wallpaper) },
         { root_ / L".local" / L"quick.css", theme.quickCss },
         { root_ / L".local" / L"theme.json", serializeTheme(theme) },
-        { native / L"config.json", configJson(effective, wallpaper, revision) }
+        { native / L"config.json", configJson(effective.theme, wallpaper, revision) }
     });
     return revision;
 }
 ImageInfo Model::importImage(const fs::path& source, double blur) const { return importImageAsset(root_, source, blur); }
 ImageInfo Model::imageInfo(const std::wstring& asset) const { return inspectImageAsset(root_, asset); }
 fs::path Model::exportTheme(const Theme& base) const {
-    const auto theme = quick_css::compile(base, base.quickCss).theme;
+    const auto effective = quick_css::compile(base, base.quickCss);
+    const auto& theme = effective.theme;
     validateTheme(theme);
     std::optional<ImageInfo> image;
     if (!theme.wallpaperAsset.empty()) image = imageInfo(theme.wallpaperAsset);
@@ -510,7 +513,7 @@ fs::path Model::exportTheme(const Theme& base) const {
         relativeImage = L"./" + name;
         files.push_back({ themes / name, readBytes(image->file, 80 * 1024 * 1024) });
     }
-    files.push_back({ themes / L"betterphoenix.theme.css", nativeCss(theme, relativeImage) });
+    files.push_back({ themes / L"betterphoenix.theme.css", nativeCss(effective, relativeImage) });
     files.push_back({ output / L"config.json", configJson(theme, L"", "") });
     files.push_back({ output / L"betterphoenix.theme.json", serializeTheme(theme) });
     publish(root_, files); return output;

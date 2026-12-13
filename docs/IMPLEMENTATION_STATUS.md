@@ -122,13 +122,17 @@ The [native player test](../native/plugins/compat/spotify_js_live_tests.cpp) now
 
 In v0.1.11, a theme can define `--ink: var(--optional)` and use `color: var(--ink, #18db82)`. If the optional variable is missing, the plugin receives the fallback. The palette and panel resolvers also accept a fallback outside a cycle encountered during expansion. A fallback within the cycle cannot repair it. A defined value of the wrong type, such as a length used as a color, still fails color validation. The resolvers follow selected references only and do not analyze cycles through unused fallback branches.
 
-The reader implements part of [CSS Syntax](https://www.w3.org/TR/css-syntax-3/). Arbitrary selector matching, full CSS nesting, relative color calculations and more complex media or container conditions remain open. The eight native palette roles require opaque colors. Translucent scoped surfaces keep the underlying palette color. Mode selection is local to BetterPhoenix.
+The reader implements part of [CSS Syntax](https://www.w3.org/TR/css-syntax-3/). Arbitrary selector matching, full CSS nesting, relative color calculations and more complex media or container conditions remain open. Mode selection is local to BetterPhoenix.
 
-| Original with linked CSS, Dark mode | Before | Now | Roles mapped |
+The Windows check uses the exact entry files and ten SHA-256-pinned dependencies. It runs the desktop parser and compares every emitted color, including alpha. After a desktop build, run `node scripts/check-theme-sources.mjs --wallpapers --linked-palettes --zip-preview --download`. Supply a folder of the same snapshots instead of `--download` to repeat it offline.
+
+On main after v0.1.11, neutral borders retain their opacity. The native tests also cover solid fallback, a wallpaper with different rail, sidebar and chat opacity, the slider cap, saved source, exported CSS, and clearing all overrides. When a background is present, opacity applies to identified panels. Without one, the compiler blends over Appearance. Text and accents still need opaque values. See [panel and border transparency](GETTING_STARTED.md#panel-and-border-transparency).
+
+| Original with linked CSS, Dark mode | v0.1.11 | Main | Roles mapped |
 | --- | --- | --- | --- |
-| ClearVision | 1/8 | 3/8 | Accent, text, muted text |
-| Frosted Glass | 0/8 | 2/8 | Text and muted text. Wallpaper blur is tested separately. Transparent native surfaces remain open. |
-| midnight | 1/8 | 7/8 | Rail, sidebar, chat, cards, accent, text, muted text. The border is translucent. |
+| ClearVision | 3/8 | 3/8 | Accent, text, muted text |
+| Frosted Glass | 2/8 | 7/8 | Four surfaces, border (`#ffffff1a`), text and muted text. A fully transparent panel over a solid color can look unchanged. |
+| midnight | 7/8 | 8/8 | All eight roles, including the translucent border (`#53607933`). |
 
 The manager projects supported mode and body variables onto the plugin document root. The original SpotifyControls test compares the complete native frame for a named query and equivalent root variables in two modes. It also checks the original pixels after clearing CSS.
 

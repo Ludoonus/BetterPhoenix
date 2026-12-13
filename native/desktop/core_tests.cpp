@@ -541,8 +541,8 @@ void testCssCascade(const fs::path& root) {
     )CSS";
     const auto computed=quick_css::compile(base,sheet);
     const std::array<COLORREF,8> expected={RGB(17,34,51),RGB(34,51,68),RGB(51,68,85),RGB(68,85,102),
-        RGB(85,102,119),base.colors[5],RGB(102,119,136),RGB(119,136,153)};
-    require(computed.mapped==7 && computed.translucent==1 && computed.theme.colors==expected &&
+        RGB(85,102,119),RGB(10,20,30),RGB(102,119,136),RGB(119,136,153)};
+    require(computed.mapped==8 && !computed.translucent && computed.alpha[5]==64 && computed.theme.colors==expected &&
         quick_css::compile(base,sheet,quick_css::Target::paletteOnly).theme.colors==expected,
         "Named style query, inheritance, selector specificity or transparent role");
     const auto off=quick_css::compile(base,std::string(sheet)+":root {--toggle: no; --accent: #123;}");
@@ -585,6 +585,67 @@ void testCssCascade(const fs::path& root) {
                 "Saved palette differs at the renderer boundary");
     }
     std::puts("PASS native CSS cascade theme modes container inheritance alpha and renderer colors");
+}
+
+void testPaletteAlpha(const fs::path& root) {
+    namespace engine=phoenix_theme;
+    using Role=engine::QuadRole;
+    const auto dir=root/L"palette-alpha";
+    fs::create_directory(dir);
+    Model model(dir);
+    auto base=preset(0);
+    base.colors[2]=RGB(0,0,0);
+    base.panelOpacity=0.40;
+    base.quickCss=R"CSS(
+        :root {
+            --back: 40 80 120;
+            --bg-tertiary: transparent;
+            --bg-secondary: rgb(var(--back) / 25%);
+            --bg-primary: #ffffff80;
+            --bg-elevated: color-mix(in srgb, #06090c 30%, transparent);
+            --ui-border-color: #0a141e40;
+        }
+    )CSS";
+    const auto solid=quick_css::compile(base,base.quickCss);
+    require(solid.mapped==5 && solid.blended==4 && solid.alpha[2]==255 &&
+            solid.theme.colors[0]==base.colors[0] && solid.theme.colors[2]==RGB(128,128,128) &&
+            solid.alpha[5]==64, "Translucent panels must blend against the original palette without a wallpaper");
+    model.save(base);
+    const auto saved=dir/L".local/native/themes/betterphoenix.theme.css";
+    require(read(saved).find("--bg-primary: #808080;")!=std::string::npos, "Blended solid palette did not reach the renderer");
+    const auto image=dir/L"background.png";
+    makeImage(image,5,3);
+    base.wallpaperAsset=model.importImage(image).assetPath;
+    model.save(base);
+    const auto original=model.load();
+    require(original.colors==base.colors && original.quickCss==base.quickCss, "Saving mutated the original CSS or base palette");
+    const auto exported=model.exportTheme(original)/L"themes/betterphoenix.theme.css";
+    const auto matchesAlpha=[](float a,float b){return std::abs(a-b)<0.0021f;};
+    for (const auto& path:{saved,exported}) {
+        const auto sheet=engine::ParseThemeCss(read(path));
+        const auto check=[&](Role role,float sourceAlpha, bool wallpaper=true, bool large=true) {
+            auto sample=engine::RgbToHsla(0.27f,0.27f,0.27f,sourceAlpha);
+            engine::RemapQuadColor(sheet,sample,large,false,wallpaper,false,role);
+            return sample.a;
+        };
+        require(matchesAlpha(check(Role::FullWindowRoot,1),0) && matchesAlpha(check(Role::ServerRail,1),0) &&
+                matchesAlpha(check(Role::Sidebar,1),64/255.f) && matchesAlpha(check(Role::MainPane,1),0.4f) &&
+                matchesAlpha(check(Role::Default,1),0.30f), "Native role alpha, transparent backdrop or panel cap");
+        require(matchesAlpha(check(Role::Sidebar,0.1f),0.1f) && matchesAlpha(check(Role::MainPane,1,false),1) &&
+                matchesAlpha(check(Role::Default,1,true,false),1), "Alpha leaked to smaller controls, increased source alpha or erased the fallback");
+        auto border=engine::RgbToHsla(0.3f,0.3f,0.3f,1);
+        engine::RemapBorderColor(sheet,border);
+        require(matchesAlpha(border.a,64/255.f), "Border alpha dropped at the native draw boundary");
+        border=engine::RgbToHsla(0.3f,0.3f,0.3f,0.1f);
+        engine::RemapBorderColor(sheet,border);
+        require(matchesAlpha(border.a,0.1f), "Native border became more opaque");
+    }
+    base.quickCss.clear();
+    model.save(base);
+    const auto cleared=engine::ParseThemeCss(read(saved));
+    require(matchesAlpha(cleared.bg_secondary.color.a,1) && matchesAlpha(cleared.ui_border.color.a,1),
+            "Clearing CSS retained a stale border or surface opacity");
+    std::puts("PASS native CSS alpha surfaces borders slider solid fallback export and reset");
 }
 
 void testQuickCss(const fs::path& root) {
@@ -1094,7 +1155,7 @@ int wmain(int argc, wchar_t** argv) {
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
         testContract(fs::path(argv[2]));
-        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testQuickCss(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
+        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testPaletteAlpha(testRoot); testQuickCss(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
         std::cout << "PASS: Native desktop core: " << checks << " checks passed (shared theme contract, WIC images, persistence, receipts, portable export).\n";
         // This unique task-owned directory is the only recursive cleanup target.
         const auto physical = fs::canonical(testRoot);
