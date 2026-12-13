@@ -26,6 +26,8 @@ Theme documents, images, source files and Discord's installation are outside the
 
 The [release workflow](../.github/workflows/release.yml) verifies the tag, builds the native app, rehearses updates and publishes one ZIP. Its release notes include the SHA-256. A normal push to main does not publish a release.
 
+If publishing fails after tagging, select **Actions → Release desktop → Run workflow** on `main` while the version still matches the tag. Maintainers can also push the checked commit to `release-retry/vX.Y.Z`. Both paths repeat the checks against the exact existing tag. The publisher can resume its own empty draft or confirm its previous upload against the tagged notes and GitHub digest. It stops on conflicting files, changed notes, an unexpected author, or a newer public version. A successful retry never replaces a public ZIP.
+
 The manager checks the official repository, tag, platform, asset URL and size. It verifies the entire ZIP against the SHA-256 from GitHub’s release API before reading its contents. The ZIP contains an eight-file manifest, the eight payloads, a portable marker and a readme. Only the eight fixed application files are staged. Each must match its declared size and SHA-256 before restart. Checksums provide integrity checks. These preview builds are unsigned.
 
 ## Back up or roll back a portable install

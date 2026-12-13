@@ -1,7 +1,9 @@
 name: Release desktop
 
 on:
+  workflow_dispatch:
   push:
+    branches: ['release-retry/v[0-9]*.[0-9]*.[0-9]*']
     tags:
       - 'v[0-9]*.[0-9]*.[0-9]*'
 
@@ -9,11 +11,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: desktop-release
   cancel-in-progress: false
 
 jobs:
   release:
+    if: github.event.deleted != true && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
     name: Build and publish Windows x64
     runs-on: windows-latest
     timeout-minutes: 20
@@ -22,21 +25,44 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           package-manager-cache: false
+      - name: Select the immutable release source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = 'v' + (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw 'Expected a desktop version.' }
+          if ($env:GITHUB_REF -notin @("refs/tags/$tag", "refs/heads/release-retry/$tag", 'refs/heads/main')) {
+            throw 'This ref does not match the requested desktop version.'
+          }
+          $commit = git rev-parse --verify "refs/tags/$tag^0"
+          if ($LASTEXITCODE -ne 0) { throw 'Create the reviewed tag first.' }
+          git merge-base --is-ancestor $commit $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'The tagged commit is not on this branch.' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $commit -ne $env:GITHUB_SHA) { throw 'The tag moved.' }
+          Copy-Item -LiteralPath scripts/publish-release.mjs -Destination "$env:RUNNER_TEMP/publish-release.mjs"
+          git switch --detach $commit
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $commit) { throw 'Could not select the exact tagged source.' }
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+          "RELEASE_COMMIT=$commit" >> $env:GITHUB_ENV
+          Write-Host "Building $tag at $commit"
       - name: Require the tag to match the desktop version
         shell: pwsh
-        run: node scripts/verify-release.mjs --tag "$env:GITHUB_REF_NAME"
+        run: node scripts/verify-release.mjs --tag "$env:RELEASE_TAG"
       - name: Check source and documentation
         run: npm run check && npm run docs:check && npm test
       - name: Build and test native desktop, renderer and updater
         run: npm run build:desktop
       - name: Verify update assets
         shell: pwsh
-        run: node scripts/verify-release.mjs --tag "$env:GITHUB_REF_NAME" --dist build/desktop/dist
+        run: node scripts/verify-release.mjs --tag "$env:RELEASE_TAG" --dist build/desktop/dist
       - name: Package the portable desktop
         shell: pwsh
         run: node scripts/package-desktop.mjs
@@ -50,25 +76,4 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $tag = $env:GITHUB_REF_NAME
-          $archive = (Resolve-Path -LiteralPath 'build/desktop/releases/BetterPhoenix-windows-x64.zip').Path
-          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          $receipt = Get-Content -LiteralPath 'build/desktop/releases/package-receipt.json' -Raw | ConvertFrom-Json
-          if ($receipt.sha256 -ne $hash -or $receipt.sourceCommit -ne $env:GITHUB_SHA) {
-            throw 'The portable package differs from the checked build.'
-          }
-          $notes = Get-Content -LiteralPath "docs/releases/$tag.md" -Raw
-          $notes += [Environment]::NewLine + '## SHA-256' + [Environment]::NewLine + [Environment]::NewLine + '    ' + $hash
-          $notesFile = 'build/desktop/releases/notes.md'
-          Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8
-          gh release create $tag $archive --draft --verify-tag --notes-file $notesFile --title "BetterPhoenix $tag · Windows x64"
-          if ($LASTEXITCODE -ne 0) { throw 'Creating the draft failed.' }
-          $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases" | ConvertFrom-Json
-          $draft = $releases | Where-Object { $_.draft -and $_.tag_name -eq $tag }
-          if (!$draft -or $draft.assets.Count -ne 1 -or $draft.assets[0].name -ne 'BetterPhoenix-windows-x64.zip' -or $draft.assets[0].digest -ne "sha256:$hash") {
-            throw 'Expected one verified ZIP in the draft.'
-          }
-          gh release edit $tag --draft=false --latest
-          if ($LASTEXITCODE -ne 0) { throw 'Publishing the verified draft failed.' }
+        run: node "$env:RUNNER_TEMP/publish-release.mjs"
