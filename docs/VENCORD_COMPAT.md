@@ -35,6 +35,12 @@ The [settings API](../native/plugins/compat/vencord/api-Settings.js) reads Venco
 
 The [mount adapter](../native/plugins/compat/vencord/mount.js) recognizes one Discord surface, the account panel, by its localization key. It reads the component name and the prop for the original component from a plugin's wrapper replacement. The desktop UI test uses a different method and prop from SpotifyControls and includes an unrelated method that throws if called. The adapter treats the native account row as already present. It cannot supply a React representation of that row, execute arbitrary Webpack replacements or reserve space in the sidebar.
 
+### Managed plugin styles
+
+Source builds after v0.1.7 keep each `.css?managed` import separate by its module path. A plugin can enable, disable, toggle or query a stylesheet through [@api/Styles](../native/plugins/compat/vencord/api-Styles.js). Class substitutions can update immediately or wait for an explicit compilation. The worker also supports [dynamic style tags and class names](../native/plugins/compat/vencord/utils-css.js). Stopping the worker removes its styles.
+
+The [package test](../native/plugins/compat/bd_package_tests.cpp) toggles two identical files independently. The [original SpotifyControls test](../native/plugins/compat/spotify_js_live_tests.cpp) switches its own hover setting and checks panel size and pixels. These styles apply within a plugin’s own native panel. Selectors targeting Discord’s web document still need corresponding native surfaces.
+
 ### Plugin logging
 
 The Windows [log viewer](LOCAL_PLUGINS.md#view-a-plugin-log) reads the selected worker's current messages. Each worker keeps up to 256 recent entries and 60 KiB of UTF-8 text including line endings. An entry has a 4 KiB limit including the severity prefix. Older entries expire first. Refresh requests a snapshot through the existing settings channel. There is no continuous log stream or automatic file export.

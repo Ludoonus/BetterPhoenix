@@ -95,9 +95,27 @@ inline std::string stylesheet(std::string source) {
     return source;
 }
 
-inline Hosts origins(const std::string& source) {
+// Approval and expansion must see the same imports. For pasted or edited
+// sources only the current document's leading imports are eligible.
+template<class Visit>
+inline void eachImport(const std::string& source,const theme_source::ImportPlan* plan,Visit visit) {
+    if (!plan || !plan->matches(source)) {
+        theme_source::detail::imports(source,[&](size_t start,size_t end,const std::string& name,css_media::Scheme scheme) {
+            visit(start,end,name,scheme,0);
+        });
+        return;
+    }
+    for (const auto& span:plan->pending) {
+        const auto token=std::string_view(source).substr(span.start,span.end-span.start);
+        theme_source::detail::imports(token,[&](size_t,size_t,const std::string& name,css_media::Scheme scheme) {
+            visit(span.start,span.end,name,scheme,span.depth);
+        });
+    }
+}
+
+inline Hosts origins(const std::string& source,const theme_source::ImportPlan& plan={}) {
     Hosts hosts;
-    theme_source::detail::imports(source,[&](size_t,size_t,const std::string& name,css_media::Scheme scheme) {
+    eachImport(source,&plan,[&](size_t,size_t,const std::string& name,css_media::Scheme scheme,size_t) {
         if (scheme!=css_media::Scheme::unsupported) if (const auto target=link(name)) hosts.insert(target->host);
         if (hosts.size()>8) throw std::runtime_error("Load styles from up to eight sites at once.");
     });
@@ -110,20 +128,22 @@ struct Snapshot {
     unsigned loaded{}, skipped{};
 };
 
-inline Snapshot expand(const std::string& source,const Hosts& approved,const Fetch& fetch) {
+inline Snapshot expand(const std::string& source,const Hosts& approved,const Fetch& fetch,
+                       const theme_source::ImportPlan& plan={}) {
     if (source.size()>maxBytes || approved.empty() || approved.size()>8)
         throw std::runtime_error("Choose up to eight sites and 512 KiB of CSS.");
     Snapshot result;
     std::map<std::string,std::string> cache;
     std::set<std::string> active;
+    const auto localFiles=plan.matches(source) ? plan.files : 0;
     size_t received=source.size();
     auto append=[&](std::string_view part) {
         if (part.size()>maxBytes-result.css.size()) throw std::runtime_error("Combined CSS exceeds 512 KiB.");
         result.css+=part;
     };
-    const auto visit=[&](auto&& self,const std::string& text,const Link* parent)->void {
+    const auto visit=[&](auto&& self,const std::string& text,const Link* parent,size_t depth)->void {
         size_t copied=0;
-        theme_source::detail::imports(text,[&](size_t start,size_t end,const std::string& name,css_media::Scheme scheme) {
+        eachImport(text,parent ? nullptr : &plan,[&](size_t start,size_t end,const std::string& name,css_media::Scheme scheme,size_t localDepth) {
             const auto target=link(name,parent);
             if (scheme==css_media::Scheme::unsupported || !target || !approved.contains(target->host)) {
                 ++result.skipped;
@@ -138,7 +158,7 @@ inline Snapshot expand(const std::string& source,const Hosts& approved,const Fet
                 }
                 return;
             }
-            if (active.size()>=12 || ++result.loaded>64)
+            if (depth+localDepth>=12 || localFiles + ++result.loaded>64)
                 throw std::runtime_error("Keep linked CSS within 12 levels and 64 imports.");
             const auto url=target->url();
             if (!active.insert(url).second) throw std::runtime_error("Circular stylesheet import on "+target->host+".");
@@ -155,7 +175,7 @@ inline Snapshot expand(const std::string& source,const Hosts& approved,const Fet
             append(std::string_view(text).substr(copied,start-copied));
             append("/* Begin "); append(url); append(" */\n");
             append(css_media::open(scheme));
-            self(self,it->second,&*target);
+            self(self,it->second,&*target,depth+localDepth+1);
             append(css_media::close(scheme));
             append("\n/* End "); append(url); append(" */\n");
             active.erase(url);
@@ -170,7 +190,7 @@ inline Snapshot expand(const std::string& source,const Hosts& approved,const Fet
             return name;
         });
     };
-    visit(visit,source,nullptr);
+    visit(visit,source,nullptr,0);
     if (!result.loaded) throw std::runtime_error("No approved CSS links found.");
     return result;
 }

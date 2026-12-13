@@ -44,10 +44,11 @@ function shimPlugin() {
                 return { path: path.resolve(args.resolveDir, name), namespace: query || "stylesheet" };
             });
             for (const namespace of ["managed", "stylesheet"]) {
-                builder.onLoad({ filter: /.*/, namespace }, async ({ path }) => {
-                    const text = JSON.stringify(await readFile(path, "utf8"));
+                builder.onLoad({ filter: /.*/, namespace }, async ({ path: file }) => {
+                    const text = JSON.stringify(await readFile(file, "utf8"));
+                    const key = JSON.stringify(path.relative(source, file).split(path.sep).join("/") + "?managed");
                     return { loader: "js", contents: namespace === "managed"
-                        ? "export default " + text
+                        ? "export default globalThis.VencordHost.registerStyle(" + key + "," + text + ");"
                         : "globalThis.VencordHost.enableStyle(" + text + ");" };
                 });
             }

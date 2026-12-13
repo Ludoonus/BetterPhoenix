@@ -134,6 +134,8 @@ Choosing **Use background…** in this example fits the entire image against the
 
 The manager contacts only the listed sites. Each one can see your request. It downloads CSS over HTTPS on the default port and expects `text/css`. Use a direct file link without a query string or fragment. Redirects, cookies, automatic authentication, unsupported import conditions, images, fonts and new sites introduced by downloaded CSS are skipped or rejected. A failed request leaves the editor unchanged. The command-line palette tool stays offline.
 
+**Source builds after v0.1.7** also handle themes that mix local files and HTTPS imports. For example, a local palette can load first, a linked stylesheet second and the author’s overrides last. Drop the original file or folder and choose **Load linked CSS** before editing the imported sections. Local and linked files share the file and nesting limits. Reopen the original to review unresolved links after restarting or changing the imports.
+
 Each linked block shows its source URL in a comment. Relative CSS paths resolve from that URL. Place imports before the first style rule. The import allows eight sites, 64 imports, 12 levels and 512 KiB total. Repeated imports reuse the downloaded bytes and keep their position in the cascade.
 
 If a large theme exceeds 128 plugin selectors or 32 KiB of compiled plugin rules, the editor warns you and sends only the root rules when they fit. Without a usable root section, the import fails. The palette and plugin summary show what BetterPhoenix understood. Discord layout and visual effects can still differ.

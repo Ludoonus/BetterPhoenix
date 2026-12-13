@@ -212,6 +212,65 @@ void testThemeSource(const fs::path& root) {
     std::puts("PASS local CSS imports nested order repeats comments offline limits containment and cycles");
 }
 
+void testMixedImports(const fs::path& root) {
+    namespace links=bp::linked_css;
+    const auto folder=root/L"Mixed";
+    const auto entry=folder/L"Mixed.theme.css";
+    const std::string original="/* \xe2\x98\x85 */\n@import 'base.css';\r\n"
+        "@import 'light.css' (prefers-color-scheme: light);\n"
+        "@import 'https://styles.example.org/a/main.css';\n"
+        "@import 'https://ignored.example.org/print.css' print;\n"
+        ":root{--accent:var(--tone);}\n"
+        "/* @import 'https://ignored.example.org/comment.css'; */\n"
+        "@import 'https://ignored.example.org/late.css';";
+    write(entry,original);
+    write(folder/L"base.css",":root{--tone:#010101;--sidebar-bg:#111111;}");
+    write(folder/L"light.css","@import 'https://light.example.org/colors.css';\n@import 'https://styles.example.org/a/main.css';");
+    auto sheet=theme_source::read(entry);
+    const links::Hosts approved{"light.example.org","styles.example.org"};
+    require(links::origins(sheet.css).empty() && links::origins(sheet.css,sheet.imports)==approved,
+            "Only original leading imports are eligible after local rules");
+    const auto editor=theme_source::editorText(sheet.css,&sheet.imports)+"\r\n:root{--background-primary:#334455;}";
+    require(links::origins(editor,sheet.imports)==approved && editor.find("\r\r\n")==editor.npos,
+            "Windows formatting or a trailing edit lost the original imports");
+    std::vector<std::string> calls;
+    const auto fetch=[&](const links::Link& url,size_t)->std::string {
+        calls.push_back(url.url());
+        if (url.path=="/colors.css") return ":root{--sidebar-bg:#223344;}";
+        if (url.path=="/a/main.css") return "@import './tone.css';@import 'https://denied.example.org/no.css';";
+        if (url.path=="/a/tone.css") return ":root{--tone:#abcdef;--background-image:url(./sky.png);}";
+        throw std::runtime_error("Unexpected download");
+    };
+    const auto changed=std::string("/* changed */")+editor;
+    require(links::origins(changed,sheet.imports).empty(),"Stale positions after an edit");
+    rejects([&]{links::expand(changed,approved,fetch,sheet.imports);},"Edited imports cannot use stale approvals");
+    rejects([&]{links::expand(editor,{"other.example.org"},fetch,sheet.imports);},"Denied imports");
+    require(calls.empty(),"Contacted a site before approval");
+    const auto copy=links::expand(editor,approved,fetch,sheet.imports);
+    require(calls==std::vector<std::string>{"https://light.example.org/colors.css","https://styles.example.org/a/main.css",
+            "https://styles.example.org/a/tone.css"} && copy.loaded==5 && copy.skipped==3 &&
+            copy.css.find("https://styles.example.org/a/sky.png")!=copy.css.npos && read(entry)==original,
+            "Mixed import order, nested approval, URL resolution, cache or original file changed");
+    auto light=preset(0); light.cssMode=L"light";
+    const auto dark=quick_css::compile(preset(0),copy.css);
+    require(dark.theme.colors[1]==RGB(17,17,17) && dark.theme.colors[4]==RGB(171,205,239) &&
+            dark.theme.colors[2]==RGB(51,68,85) && quick_css::compile(light,copy.css).theme.colors[1]==RGB(34,51,68),
+            "Offline snapshot lost media scope or source order");
+
+    calls.clear();
+    std::string many;
+    for (int i=0;i<63;++i) many+="@import 'base.css';";
+    write(entry,many+"@import 'https://light.example.org/colors.css';");
+    const auto full=theme_source::read(entry);
+    rejects([&]{links::expand(full.css,approved,fetch,full.imports);},"Local and remote file counts must combine");
+    for (int i=0;i<12;++i) write(folder/(std::to_string(i)+".css"),
+        i==11 ? "@import 'https://light.example.org/colors.css';" : "@import '"+std::to_string(i+1)+".css';");
+    const auto deep=theme_source::read(folder/L"0.css");
+    rejects([&]{links::expand(deep.css,approved,fetch,deep.imports);},"Local and remote nesting must combine");
+    require(calls.empty(),"Over-budget links started downloads");
+    std::puts("PASS mixed CSS original imports approval CRLF cache media cascade and shared limits");
+}
+
 void testLinkedCss() {
     namespace links=bp::linked_css;
     const auto direct=links::stylesheet(" HTTPS://Themes.Example.org/styles/main.css\r\n");
@@ -892,7 +951,7 @@ int wmain(int argc, wchar_t** argv) {
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
         testContract(fs::path(argv[2]));
-        testThemeSource(testRoot); testLinkedCss(); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testQuickCss(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
+        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testQuickCss(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
         std::cout << "PASS: Native desktop core: " << checks << " checks passed (shared theme contract, WIC images, persistence, receipts, portable export).\n";
         // This unique task-owned directory is the only recursive cleanup target.
         const auto physical = fs::canonical(testRoot);

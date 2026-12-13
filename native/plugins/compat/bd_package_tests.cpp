@@ -417,9 +417,40 @@ int main(int argc, char** argv) {
         const auto entry = root / L"index.ts";
         bp::PluginHost imported(workspace, client);
         std::ofstream(root / L"library" / L"message.ts") << "export const value: number = 42;";
+        for (const auto* file:{L"one.css",L"two.css"})
+            std::ofstream(root / file) << "[--item]{color:red}";
         std::ofstream(entry) << R"TS(
             import definePlugin from "@utils/types";
             import { value } from "./library/message";
+            import { classNameFactory, createAndAppendStyle } from "@utils/css";
+            import { managedStyleRootNode, isStyleEnabled, enableStyle, disableStyle, toggleStyle,
+                     requireStyle, setStyleClassNames, compileStyle } from "@api/Styles";
+            import a from "./one.css?managed";
+            import b from "./two.css?managed";
+            function checkStyles() {
+                const classes = classNameFactory("test-")("item", ["item", "row"], { active:true, muted:false });
+                if (classes !== "test-item test-row test-active" || a === b || isStyleEnabled(a))
+                    throw Error("Managed style identity or initial state");
+                setStyleClassNames(a, {item:classes});
+                if (!enableStyle(a) || enableStyle(a) || !toggleStyle(b) || !isStyleEnabled(b))
+                    throw Error("Style activation");
+                const sheet = requireStyle(a);
+                const before = ".test-item.test-row.test-active{color:red}";
+                if (sheet.dom.textContent !== before || requireStyle(b).dom.textContent !== "[--item]{color:red}")
+                    throw Error("Stylesheets with matching bytes shared class substitutions");
+                setStyleClassNames(a, {item:"next"}, false);
+                if (sheet.dom.textContent !== before) throw Error("Premature recompile");
+                compileStyle(sheet);
+                if (sheet.dom.textContent !== ".next{color:red}") throw Error("Explicit recompile");
+                setStyleClassNames(a, {item:"updated"});
+                if (sheet.dom.textContent !== ".updated{color:red}" || !toggleStyle(a) || disableStyle(a) ||
+                    isStyleEnabled(a) || !isStyleEnabled(b)) throw Error("Style update or removal");
+                const tag = createAndAppendStyle("dynamic", managedStyleRootNode);
+                tag.textContent = ".dynamic{color:blue}";
+                if (document.getElementById("dynamic") !== tag) throw Error("Style detached");
+                tag.remove();
+                if (tag.isConnected) throw Error("Style retained");
+            }
             import { hash, XXH64 } from "@intrnl/xxhash64";
             if (hash("") !== 0xef46db3751d8e999n || hash("Pi\u00f1ata \ud83d\ude3a") !== 0x79abca33e4d78bafn ||
                 hash("a".repeat(120), 17) !== 0x985bd76a26eec7dan ||
@@ -431,7 +462,7 @@ int main(int argc, char** argv) {
             export default definePlugin({
                 name: "SourceSample",
                 PanelWrapper() { throw Error("No placement declared"); },
-                start() { globalThis.localValue = value; },
+                start() { checkStyles(); globalThis.localValue = value; },
                 stop() { delete globalThis.localValue; }
             });
         )TS";
@@ -451,6 +482,12 @@ int main(int argc, char** argv) {
             script = static_cast<bp::compat::JsCompatRuntime*>(plugin.jsRuntime);
         if (!script || script->debugRun("localValue") != "42" ||
             script->debugRun("typeof BetterPhoenixMedia") != "undefined") return 1;
+        if (script->debugRun("document.head.childNodes.some(n=>n.textContent==='[--item]{color:red}')") != "true" ||
+            script->debugRun("VencordHost.clearStyles(); !document.head.firstChild") != "true") {
+            std::puts("FAIL managed stylesheet teardown");
+            return 1;
+        }
+        std::puts("PASS Vencord managed CSS independent identity class changes toggles dynamic tags and teardown");
         std::puts("PASS Vencord upstream xxHash64 Unicode and seeded incremental input");
         imported.archiveScript(id);
         for (const auto spec : {"../other", "./missing", "@api/Unknown", "node:fs", "https://invalid.example/module.js"}) {

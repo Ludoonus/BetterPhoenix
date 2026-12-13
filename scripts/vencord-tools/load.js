@@ -19,6 +19,10 @@ function load(key) {
         if (!Object.hasOwn(dependencies, specifier)) throw Error("Unsupported require: " + specifier);
         return load(dependencies[specifier]);
     });
+    // Installed modules store the original CSS. Key by module path so two
+    // files with identical contents can be enabled independently.
+    if (key.endsWith(".css?managed"))
+        module.exports = globalThis.VencordHost.registerStyle(key, module.exports);
     return module.exports;
 }
 // Shared UI styles are the base layer even when the plugin imports its

@@ -471,6 +471,7 @@ private:
     bool loadingWallpaper_ = false;
     bool hasWallpaper_ = false;
     bp::theme_source::ImageFiles themeImages_;
+    bp::theme_source::ImportPlan themeImports_;
     std::atomic<bool> cancelLinks_{false};
     bool scanned_ = false;
     bool advancedClient_ = false;
@@ -967,6 +968,7 @@ private:
             case ResultKind::Links:
                 if (!SetWindowTextW(control(kCss),result->editor.c_str()) || !readCssEditor())
                     throw std::runtime_error("Could not load the downloaded CSS into the editor.");
+                themeImports_={};
                 setMessage(result->message);
                 break;
             case ResultKind::Image:
@@ -1190,7 +1192,7 @@ private:
         try {
             auto source = bp::utf8(value);
             if (theme_.quickCss != source) {
-                if (source.empty()) themeImages_={};
+                if (source.empty()) { themeImages_={}; themeImports_={}; }
                 theme_.quickCss = std::move(source);
                 changed();
                 SetTimer(hwnd_, kCssTimer, 250, nullptr);
@@ -1253,16 +1255,6 @@ private:
         file.swap(options_.importCss);
         loadCss(file);
     }
-    static std::wstring cssForEditor(const std::string& source) {
-        std::wstring editor;
-        for (wchar_t c:bp::wide(source)) {
-            if (c==L'\n' && !editor.empty() && editor.back()!=L'\r') editor+=L'\r';
-            editor+=c;
-        }
-        if (bp::utf8(editor).size()>bp::theme_source::maxBytes)
-            throw std::runtime_error("The imported CSS is too large for the editor.");
-        return editor;
-    }
     void loadWallpaper() {
         if (loadingWallpaper_) {
             cancelLinks_.store(true);
@@ -1324,9 +1316,11 @@ private:
         if (busy_ || !readCssEditor()) return;
         try {
             const auto source=bp::linked_css::stylesheet(theme_.quickCss);
-            const auto hosts=bp::linked_css::origins(source);
+            const auto hosts=bp::linked_css::origins(source,themeImports_);
             if (hosts.empty()) {
-                setMessage(L"Paste a direct HTTPS .css link or start the file with an HTTPS @import.",true);
+                setMessage(!themeImports_.pending.empty() && !themeImports_.matches(source)
+                    ? L"Reopen the original theme to review links after editing imports."
+                    : L"Paste a direct HTTPS .css link or start the file with an HTTPS @import.",true);
                 return;
             }
             std::wstring prompt=L"Download stylesheets from these sites once?\n";
@@ -1340,11 +1334,11 @@ private:
             if (busy_ || closing_ || updateRestarting_) return;
             loadingLinks_=true;
             cancelLinks_.store(false);
-            startJob(ResultKind::Links,L"Downloading linked CSS...",[this,source,hosts,base=theme_](Result& result) {
+            startJob(ResultKind::Links,L"Downloading linked CSS...",[this,source,hosts,base=theme_,plan=themeImports_](Result& result) {
                 bp::linked_css::Download download(cancelLinks_);
-                const auto snapshot=bp::linked_css::expand(source,hosts,std::cref(download));
+                const auto snapshot=bp::linked_css::expand(source,hosts,std::cref(download),plan);
                 const auto compiled=bp::quick_css::compile(base,snapshot.css);
-                result.editor=cssForEditor(snapshot.css);
+                result.editor=bp::wide(bp::theme_source::editorText(snapshot.css));
                 result.message=std::to_wstring(snapshot.loaded)+L" linked, "+std::to_wstring(snapshot.skipped)+
                     L" skipped. "+std::to_wstring(compiled.mapped)+L" of 8 colors. Review before saving.";
             });
@@ -1362,15 +1356,16 @@ private:
         }
         try {
             auto sheet=bp::theme_source::read(file);
-            const bool linked=sheet.skipped && !bp::linked_css::origins(sheet.css).empty();
+            const bool linked=sheet.skipped && !bp::linked_css::origins(sheet.css,sheet.imports).empty();
             const auto mapped=bp::quick_css::compile(theme_,sheet.css,linked ? bp::quick_css::Target::linkedPreview : bp::quick_css::Target::desktop).mapped;
-            const auto editor=cssForEditor(sheet.css);
+            const auto editor=bp::wide(bp::theme_source::editorText(sheet.css,&sheet.imports));
             if (!theme_.quickCss.empty() && MessageBoxW(hwnd_, L"Replace the current CSS in the editor? Your saved theme stays unchanged until you save.",
                     L"Import CSS", MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
             page_ = 5;
             layout();
             if (!SetWindowTextW(control(kCss), editor.c_str()) || !readCssEditor()) return;
             themeImages_=std::move(sheet.images);
+            themeImports_=std::move(sheet.imports);
             showCssSummary();
             if (sheet.skipped) {
                 const std::wstring summary=mapped ? std::to_wstring(mapped)+L" of 8 palette colors found." : L"No palette changes.";

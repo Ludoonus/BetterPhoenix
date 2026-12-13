@@ -34,7 +34,46 @@ struct ImageFiles {
     }
 };
 
+// A rule from an earlier file can hide later imports in flattened CSS.
+// Keep only imports parsed in each file's prelude, tied to the exact text.
+struct ImportPlan {
+    struct Span { size_t start, end, depth; };
+    std::vector<Span> pending;
+    std::string prefix;
+    unsigned files{};
+
+    bool matches(std::string_view source) const {
+        return !pending.empty() && source.starts_with(prefix);
+    }
+};
+
+// The multiline Windows editor uses CRLF. Translate byte offsets along with
+// the text so UTF-8 comments and mixed line endings cannot shift a link.
+inline std::string editorText(std::string_view source,ImportPlan* plan=nullptr) {
+    std::string text;
+    size_t pos=0;
+    auto copyTo=[&](size_t end) {
+        while (pos<end) {
+            const auto c=source[pos++];
+            if (c=='\n' && (text.empty() || text.back()!='\r')) text+='\r';
+            text+=c;
+        }
+        return text.size();
+    };
+    if (plan && plan->matches(source)) {
+        for (auto& span:plan->pending) {
+            span.start=copyTo(span.start);
+            span.end=copyTo(span.end);
+        }
+        plan->prefix=text;
+    }
+    copyTo(source.size());
+    if (text.size()>maxBytes) throw std::runtime_error("The imported CSS is too large for the editor.");
+    return text;
+}
+
 struct Sheet {
+    ImportPlan imports;
     ImageFiles images;
     fs::path entry;
     std::string css;
@@ -302,18 +341,21 @@ struct Reader {
             // Leave unsupported conditions and remote URLs intact. The
             // compiler reports them as skipped and never accesses a network.
             const bool remote=name.starts_with("//") || word(name,"https:") || word(name,"http:") || word(name,"data:");
+            append(std::string_view(source).substr(copied,start-copied));
+            copied=end;
             if (scheme==css_media::Scheme::unsupported || remote) {
+                const auto offset=sheet.css.size();
+                append(std::string_view(source).substr(start,end-start));
+                sheet.imports.pending.push_back({offset,sheet.css.size(),stack.size()});
                 ++sheet.skipped;
             } else {
                 const auto child=resolve(file,name);
                 const auto relative=utf8(child.lexically_relative(root).generic_wstring());
-                append(std::string_view(source).substr(copied,start-copied));
                 append("/* Begin "+relative+" */\n");
                 append(css_media::open(scheme));
                 load(child);
                 append(css_media::close(scheme));
                 append("\n/* End "+relative+" */\n");
-                copied=end;
             }
         });
         const auto base=file.parent_path().lexically_relative(root);
@@ -346,6 +388,9 @@ inline Sheet read(const fs::path& path) {
     reader.root=reader.sheet.entry.parent_path();
     reader.sheet.images.root=reader.root;
     reader.load(reader.sheet.entry);
+    auto& plan=reader.sheet.imports;
+    plan.files=reader.sheet.files;
+    if (!plan.pending.empty()) plan.prefix=reader.sheet.css.substr(0,plan.pending.back().end);
     return std::move(reader.sheet);
 }
 } // namespace bp::theme_source

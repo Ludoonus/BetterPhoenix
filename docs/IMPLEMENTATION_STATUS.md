@@ -56,6 +56,8 @@ Midnight's default configuration offers no wallpaper. These results cover native
 
 ### Linked stylesheet check
 
+Source builds after v0.1.7 track the leading imports of each local file while combining the theme. The [desktop test](../native/desktop/ui_tests.cpp) checks that the site prompt still appears after a local palette and that declining leaves the editor unchanged. The [compiler test](../native/desktop/core_tests.cpp) uses an in-memory download fixture to check nested imports, media conditions, ordering, repeated URLs and limits. Import positions stay in memory until the links are loaded or the editor is cleared. The saved result is a flat stylesheet.
+
 With [Load linked CSS](GETTING_STARTED.md#load-linked-css), the Windows manager fetched two stylesheets for ClearVision, seven for Frosted Glass and one for midnight. Each saved snapshot reopened offline. The nested title bar and font imports pointed outside the approved sites or supported URL format and were skipped. The live dependencies can change independently of their pinned entry files.
 
 ClearVision and Frosted Glass exceeded the plugin selector budget, so only their root rules went to plugin panels. Midnight compiled 97 plugin selectors, including a root rule with the inherited theme variables. This counts eligible selectors, with no visual credit for a selector until it matches and renders on the intended surface.

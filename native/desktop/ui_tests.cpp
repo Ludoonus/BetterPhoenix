@@ -765,7 +765,7 @@ int wmain(int argc, wchar_t** argv) {
         close(app);
         const auto themeFolder=workspace/L"Local theme";
         fs::create_directories(themeFolder/L"parts");
-        std::ofstream(themeFolder/L"Sky.theme.css") << "/* @name Sky */\n@import 'https://example.invalid/remote.css';\n@import 'parts/colors.css';\n:root{--accent:rgb(var(--sky));}";
+        std::ofstream(themeFolder/L"Sky.theme.css") << "/* @name Sky */\n@import 'parts/colors.css';\n@import 'https://example.invalid/remote.css';\n:root{--accent:rgb(var(--sky));}";
         std::ofstream(themeFolder/L"parts/colors.css") << ":root{--sky:10 20 30;--background-image:url(https://art.example/cloud.png);}";
         launch(app,executable,workspace,{},{},PluginWindows::Isolated,themeFolder);
         wait(app,[&]{return IsWindowVisible(control(app,820)) && text(control(app,820)).find(L"--sky:10 20 30")!=std::wstring::npos;},
@@ -785,6 +785,7 @@ int wmain(int argc, wchar_t** argv) {
         std::puts("PASS desktop linked CSS named host default deny editor preserved");
         require(snapshot.find(L"/* @name Sky */")!=snapshot.npos && snapshot.find(L"/* Begin parts/colors.css */")!=snapshot.npos &&
                 snapshot.find(L"https://example.invalid/remote.css")!=snapshot.npos &&
+                snapshot.find(L"--sky:10 20 30")<snapshot.find(L"https://example.invalid/remote.css") &&
                 model.load().quickCss.empty(),"Preview modified the profile or lost source context");
         save(app,model,[&](const Theme& theme) {
             if (wide(theme.quickCss)!=snapshot) return false;

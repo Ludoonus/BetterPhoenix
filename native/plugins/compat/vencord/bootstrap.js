@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Initialize before importing any plugin modules. The registry exposes local
 // capabilities only. No network, Discord account or Spotify token is needed.
+import { styleMap, disableStyle } from "./api-Styles";
 import { noticeComponents } from "./notices";
 import { load as loadReact } from "./betterdiscord";
 import { findByProps, findByPropsLazy } from "./webpack";
@@ -43,6 +44,10 @@ globalThis.VencordHost = {
     ]),
     findByProps, findByPropsLazy,
     isPluginEnabled: name => globalThis.BdApi.Plugins.isEnabled(name),
+    registerStyle(name, source) {
+        if (!styleMap.has(name)) styleMap.set(name, { name, source, classNames: {}, dom: null });
+        return name;
+    },
     enableStyle(css) {
         if (styles.has(css)) return;
         const tag = document.createElement("style");
@@ -54,7 +59,12 @@ globalThis.VencordHost = {
         const tag = styles.get(css);
         if (tag) { document.head.removeChild(tag); styles.delete(css); }
     },
-    clearStyles() { for (const css of styles.keys()) this.disableStyle(css); },
+    clearStyles() {
+        for (const name of styleMap.keys()) disableStyle(name);
+        styles.clear();
+        // Includes tags created directly by a plugin's createAndAppendStyle.
+        for (const node of [...document.head.childNodes]) if (node.tagName === "STYLE") node.remove();
+    },
     copyWithToast(text, message = "Copied to clipboard") {
         if (!globalThis.BetterPhoenixUI.copy(String(text))) throw Error("Could not copy text");
         BdApi.UI.showToast(message);
