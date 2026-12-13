@@ -431,6 +431,34 @@ void testWallpaperCss() {
         #app .layer { background: var( --background-image ) center/cover no-repeat; }
     )CSS");
     require(layered.wallpaper && layered.wallpaper->host=="light.example","Transparent body suppressed separate image layer");
+    const auto painted=R"CSS(
+        :root { --background-image:url(https://art.example/a.png); --soft:5px; --fit:contain; }
+        body { background:none; }
+        #shell .sky::before { content:""; backdrop-filter:blur(var(--soft)) !important; }
+        .avatar::before { content:""; backdrop-filter:blur(17px); }
+        #shell .sky { background:var(--background-image); background-position:25% bottom;
+                      background-size:var(--fit,cover); }
+        #shell .sky::before { backdrop-filter:blur(30px); display:var(--visible,block); }
+    )CSS";
+    const auto layeredEffect=quick_css::compile(base,painted);
+    require(layeredEffect.wallpaper && layeredEffect.blur==5 && layeredEffect.imageFrame.fit &&
+        layeredEffect.imageFrame.x==0.25 && layeredEffect.imageFrame.y==1,
+        "Wallpaper layer lost its framing or matched another backdrop");
+    for (const auto* overrideCss : {
+        "body{--visible:none}", "#shell .sky::before{content:none}",
+        "#shell .sky::before{backdrop-filter:none!important}",
+        "#shell .sky::after{content:'';backdrop-filter:blur(1px)}",
+        "body{background:url(other.png)}", "#shell .sky{background:none}",
+        ".other{background:var(--background-image)}" })
+        require(!quick_css::compile(base,std::string(painted)+overrideCss).blur,
+                "Ambiguous, overridden or hidden wallpaper blurred");
+    const auto directFilter=quick_css::compile(base,
+        "body{background-image:url(art.png);filter:blur(var(--size, 2.5px))} .card{filter:blur(17px)}");
+    require(directFilter.localImage=="art.png" && directFilter.blur==2.5,"Direct wallpaper filter");
+    for (const auto* effect:{"blur(-1px)","blur(infpx)","blur(33px)","blur(4%)","blur(2px) brightness(2)",
+                            "blur(3px) blur(1px)","url(unknown)","blur(var(--missing))"})
+        require(!quick_css::compile(base,std::string("body{background:url(test.png);filter:")+effect+"}").blur,
+                "Unsupported filter was partly applied");
     const auto lone=quick_css::compile(base,":root{--background-image:url(https://art.example/a.png)}");
     require(lone.wallpaper && !lone.mapped && lone.panelCss.empty(),"Wallpaper-only theme");
     require(!quick_css::compile(base,std::string(sheet)+"body{background:none;--accent:#abc}").wallpaper,
@@ -954,6 +982,22 @@ void testImages(const fs::path& root) {
     const auto reopened = Model(root).imageInfo(image.assetPath);
     require(reopened.displayName == image.displayName && reopened.sourceBytes == image.sourceBytes, "Image details must survive reopening");
     require(model.importImage(source).assetPath == image.assetPath, "Identical images should reuse one content-addressed asset");
+    // A transparent pixel's hidden RGB must never tint its opaque neighbors.
+    std::vector<std::uint8_t> row{255,0,0,0, 0,0,255,255, 255,0,0,0};
+    wallpaper::blur(row,3,1,1);
+    require(row[0]==0 && row[2]==255 && row[3]>0 && row[3]<255 &&
+            row[4]==0 && row[6]==255 && row[7]<255 && row[3]==row[11],
+            "Wallpaper blur lost alpha or introduced a colored fringe");
+    std::vector<std::uint8_t> solid(11*9*4,155);
+    const auto flat=solid;
+    wallpaper::blur(solid,11,9,32);
+    require(solid==flat,"Blur darkened a solid background or its edges");
+    const auto blurred=model.importImage(source,5);
+    require(blurred.assetPath!=image.assetPath && read(source)==original &&
+        importLinkedImage(root,L"images.example",original,5).assetPath==blurred.assetPath &&
+        Model(root).imageInfo(blurred.assetPath).width==5 &&
+        model.importImage(source).assetPath==image.assetPath,"Blur import, original or offline copy");
+    rejects([&] { model.importImage(source,100); },"Invalid wallpaper blur");
     // Exercise MAX_PATH on normal short CI checkouts as well as deep build trees.
     const auto deep = root / std::wstring(root.native().size()<186 ? 186-root.native().size() : 5,L'd');
     fs::create_directories(deep);

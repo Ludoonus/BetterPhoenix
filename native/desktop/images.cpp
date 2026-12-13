@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "core.hpp"
+#include "wallpaper_blur.hpp"
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <wincodec.h>
@@ -285,12 +286,13 @@ void readMetadata(const fs::path& path, ImageInfo& info) {
 }
 }
 
-static ImageInfo normalizeImage(const fs::path& inputRoot, const std::wstring& displayName, Bytes original) {
+static ImageInfo normalizeImage(const fs::path& inputRoot, const std::wstring& displayName, Bytes original, double blur = 0) {
     Apartment apartment;
     try {
         const auto root = fs::canonical(inputRoot);
         auto imaging = factory();
         auto pixels = decode(imaging.get(), original, true);
+        wallpaper::blur(pixels.rgba, pixels.width, pixels.height, blur);
         auto png = encodePng(imaging.get(), pixels);
         auto verified = decode(imaging.get(), png, false);
         if (verified.width != pixels.width || verified.height != pixels.height) throw std::runtime_error("The normalized image dimensions did not match.");
@@ -314,18 +316,18 @@ static ImageInfo normalizeImage(const fs::path& inputRoot, const std::wstring& d
     }
 }
 
-ImageInfo importImageAsset(const fs::path& inputRoot, const fs::path& source) {
+ImageInfo importImageAsset(const fs::path& inputRoot, const fs::path& source, double blur) {
     if (!source.is_absolute()) throw std::runtime_error("Choose an image using its absolute file path.");
-    return normalizeImage(inputRoot, source.filename().wstring(), read(source, sourceLimit));
+    return normalizeImage(inputRoot, source.filename().wstring(), read(source, sourceLimit), blur);
 }
 
-ImageInfo importLinkedImage(const fs::path& root, const std::wstring& host, const std::string& bytes) {
+ImageInfo importLinkedImage(const fs::path& root, const std::wstring& host, const std::string& bytes, double blur) {
     if (bytes.size()>maxLinkedImageBytes)
         throw std::runtime_error("Use a background up to 20 MiB.");
     if (!bytes.starts_with("\x89PNG\r\n\x1a\n") && !bytes.starts_with("\xff\xd8\xff") &&
         !(bytes.starts_with("RIFF") && bytes.size()>=12 && bytes.compare(8,4,"WEBP")==0))
         throw std::runtime_error("The linked file is not a JPEG, PNG or WebP image.");
-    return normalizeImage(root,host,Bytes(bytes.begin(),bytes.end()));
+    return normalizeImage(root,host,Bytes(bytes.begin(),bytes.end()),blur);
 }
 
 ImageInfo importPastedImage(const fs::path& root, std::vector<BYTE> bytes, bool dib) {

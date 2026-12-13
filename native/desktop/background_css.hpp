@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "theme_source.hpp"
+#include "wallpaper_blur.hpp"
+#include "../../vendor/phoenix-themes/src/theme_css.hpp"
 #include <charconv>
 #include <optional>
 
@@ -11,6 +13,22 @@ struct Layer {
     struct Position { double x, y; };
     std::optional<Position> position;
 };
+
+// Only a single blur can be baked into the saved image without changing
+// filter ordering. Leave combined or unsupported effects untouched.
+inline std::optional<double> blur(std::string text) {
+    text=phoenix_theme::LowerAscii(phoenix_theme::TrimAscii(text));
+    if (text=="none" || text=="blur()") return 0;
+    if (!text.starts_with("blur(") || !text.ends_with(')')) return {};
+    const auto value=phoenix_theme::TrimAscii(text.substr(5,text.size()-6));
+    if (value=="0") return 0;
+    if (!value.ends_with("px") || value.size()==2) return {};
+    double sigma{};
+    const auto end=value.data()+value.size()-2;
+    const auto n=std::from_chars(value.data(),end,sigma);
+    if (n.ec!=std::errc{} || n.ptr!=end || !(sigma==0 || (sigma>=1 && sigma<=wallpaper::maxBlur))) return {};
+    return sigma;
+}
 
 inline std::optional<bool> parseSize(std::string_view word) {
     if (word=="cover") return false;

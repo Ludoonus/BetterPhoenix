@@ -26,6 +26,7 @@ struct Result {
     std::string localImage;
     phoenix_wallpaper::Framing imageFrame;
     std::optional<navigation::Outline> currentLink;
+    double blur = 0;
     bool hasImage() const { return wallpaper.has_value() || !localImage.empty(); }
 };
 struct Declaration {
@@ -103,7 +104,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
     std::set<std::string> forwarded;
     unsigned roots=0;
     std::string rootCss;
-    bool separateWallpaperLayer=false;
+    std::map<std::string,Variables> layers;
     const std::string imageKey="background-image";
     Variables bodyVars, navigationRules;
     // Resolve style queries after the full root cascade. A later :root rule
@@ -151,7 +152,14 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
             selectors+=part=="html" ? ":root" : part;
             ++count;
         });
-        if (!panelEligible && !match.root && !match.body) {
+        // An image can be painted on a dedicated element. Match its own
+        // declarations and generated backdrop by exact selector, independently
+        // of whether the plugin renderer understands pseudo-elements.
+        const bool pseudo=raw.ends_with("::before") || raw.ends_with("::after");
+        const auto subject=std::string_view(raw).substr(0,pseudo ? raw.rfind("::") : raw.size());
+        const bool layer=!group && target!=Target::paletteOnly && raw.size()<=512 &&
+            subject.find_first_of(",:")==subject.npos && panel::selector(subject);
+        if (!panelEligible && !match.root && !match.body && !layer) {
             gap(start,raw);
             reader.skipBlock();
             return;
@@ -179,16 +187,23 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
                 if (!key.starts_with("--")) key=phoenix_theme::LowerAscii(key);
                 const bool custom=panel::variable(key);
                 const bool image=target!=Target::paletteOnly && (key=="background-image" || key=="background");
-                // Some themes clear the page canvas and paint the wallpaper
-                // on a separate layer. Only inspect actual background declarations.
-                if (image && !match.root && !match.body && !group && value.starts_with("var(")) {
-                    const auto end=value.find_first_of(",)",4);
-                    if (end!=value.npos && syntax::strip(std::string_view(value).substr(4,end-4))=="--background-image")
-                        separateWallpaperLayer=true;
-                }
+                // Keep separate cascades for layer properties. A blur on a
+                // menu or an avatar must never affect the wallpaper.
+                const bool filter=target!=Target::paletteOnly && key=="filter";
                 const bool layout=target!=Target::paletteOnly && (key=="background-position" || key=="background-size");
-                const bool global=match.root && (custom || image || layout || key=="container-name");
-                const bool onBody=match.body && (custom || image || layout);
+                if (layer && !match.root && !match.body &&
+                    (key=="display" || (pseudo ? key=="content" || key=="backdrop-filter" :
+                        image || layout || filter || key=="--background-image"))) {
+                    auto& propertiesForLayer=layers[raw];
+                    const Declaration declaration{value,start,important,false,1,true,image && key=="background"};
+                    assign(propertiesForLayer,image ? imageKey : key,declaration);
+                    if (declaration.shorthand) {
+                        assign(propertiesForLayer,"background-position",declaration);
+                        assign(propertiesForLayer,"background-size",declaration);
+                    }
+                }
+                const bool global=match.root && (custom || image || layout || filter || key=="container-name");
+                const bool onBody=match.body && (custom || image || layout || filter);
                 const bool shorthand=image && key=="background";
                 const auto store=[&](const std::string& name) {
                     if (global) assign(vars,name,{value,start,important,false,match.root,!root,shorthand});
@@ -290,6 +305,29 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
         } catch (const std::runtime_error&) { /* Report unsupported declarations with the source line. */ }
         if (!result.currentLink) gap(rule.line,"outline");
     }
+    // Only project a single unambiguous use of the wallpaper variable.
+    // Ignore reset declarations, hidden layers and unrelated pseudo-elements.
+    const Variables* separate=nullptr;
+    std::string selector;
+    const auto visible=[&](const Variables& style) {
+        if (auto it=style.find("display");it!=style.end()) {
+            try { return trim(resolve(it->second.value,bodyVars,&vars))!="none"; }
+            catch (const std::runtime_error&) { return false; }
+        }
+        return true;
+    };
+    for (const auto& [name,style]:layers) {
+        const auto it=style.find(imageKey);
+        if (it==style.end() || style.contains("--background-image")) continue;
+        const auto& value=it->second.value;
+        if (!value.starts_with("var(")) continue;
+        const auto end=value.find_first_of(",)",4);
+        if (end==value.npos || syntax::strip(std::string_view(value).substr(4,end-4))!="--background-image" ||
+            !visible(style)) continue;
+        if (separate) { separate=nullptr; break; }
+        separate=&style;
+        selector=name;
+    }
     // Prefer a direct image over a theme variable. A reset on the page does
     // not reset a different layer. Compiling and saving never fetch images.
     if (target!=Target::paletteOnly) {
@@ -310,14 +348,40 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
             } catch (const std::runtime_error&) { /* Unsupported CSS image expression. */ }
             if (result.hasImage()) {
                 decl.consumed=true;
+                const bool layered=separate && std::string_view(key)=="--background-image";
+                const auto& styles=layered ? *separate : scope;
+                const auto resolved=[&](const Declaration& item) {
+                    return layered ? resolve(item.value,bodyVars,&vars) :
+                        resolve(item.value,scope,child ? &vars : nullptr);
+                };
+                const Declaration* effect=nullptr;
+                if (auto direct=styles.find("filter");direct!=styles.end() && (layered || key==imageKey))
+                    effect=&direct->second;
+                if (layered) for (auto suffix:{"::before","::after"}) {
+                    auto part=layers.find(selector+suffix);
+                    if (part==layers.end() || !visible(part->second)) continue;
+                    const auto& props=part->second;
+                    const auto content=props.find("content"), backdrop=props.find("backdrop-filter");
+                    if (content==props.end() || backdrop==props.end() ||
+                        (content->second.value!="\"\"" && content->second.value!="''")) continue;
+                    if (effect) { gap(effect->line,"multiple wallpaper filters"); effect=nullptr; break; }
+                    effect=&backdrop->second;
+                }
+                if (effect) {
+                    try {
+                        const auto amount=background_css::blur(resolved(*effect));
+                        if (amount) { result.blur=*amount; effect->consumed=true; }
+                    } catch (const std::runtime_error&) { /* Unresolved filter expression. */ }
+                    if (!effect->consumed && (child || layered)) gap(effect->line,"wallpaper filter");
+                }
                 // Layout properties do not inherit. Use the scope that supplied
                 // the image and the same priority/order rules as every color.
                 for (const auto* property:{"background-size","background-position"}) {
-                    auto layout=scope.find(property);
-                    if (layout==scope.end()) continue;
+                    auto layout=styles.find(property);
+                    if (layout==styles.end()) continue;
                     const auto& item=layout->second;
                     try {
-                        const auto text=resolve(item.value,scope,child ? &vars : nullptr);
+                        const auto text=resolved(item);
                         const bool size=std::string_view(property)=="background-size";
                         background_css::Layer layer;
                         if (item.shorthand || !size) {
@@ -336,7 +400,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
                 }
             }
             else if (child) gap(decl.line,key);
-            if (result.hasImage() || !separateWallpaperLayer) break;
+            if (result.hasImage() || !separate) break;
         }
     }
     // The plugin document has no Discord html element or host containers.

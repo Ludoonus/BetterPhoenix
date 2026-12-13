@@ -576,6 +576,7 @@ async function build(config) {
         if (!uiResult.stdout.includes('PASS ZIP selection cancel original TSX CSS BetterDiscord source identity limits duplicates') ||
             !uiResult.stdout.includes('PASS desktop CSS mode selection saved renderer color and source restart') ||
             !uiResult.stdout.includes('PASS desktop linked CSS named host default deny editor preserved') ||
+            !uiResult.stdout.includes('PASS theme wallpaper blur approval and saved PNG hash') ||
             !uiResult.stdout.includes('PASS desktop relative theme image consent source preservation offline restart and clear') ||
             !uiResult.stdout.includes('PASS desktop theme folder preview save restart missing import recovery and clear') ||
             !uiResult.stdout.includes('Native desktop UI: PASS'))

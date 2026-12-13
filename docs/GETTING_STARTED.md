@@ -108,7 +108,13 @@ Available in v0.1.7 and later.
 2. Choose **Use background…** below the editor. Review the full path or URL before choosing **Yes**. A local image stays on your computer. For a web image the site sees one download request. Approving a stylesheet never approves an image.
 3. Open **Background** to preview, crop or undo the change. **Save and apply** keeps a local PNG. Reopening the app uses that copy offline. Clearing CSS leaves the chosen image in place. Use **Background → Remove** to clear it.
 
-The button appears for one supported JPEG, PNG or WebP image in a global `background-image`, a URL-only `background` or the `--background-image` variable. The editor resolves supported variables and the selected theme mode. Changing modes never replaces the saved image automatically. Images are limited to 20 MiB and 32 megapixels. Redirects, query strings, animated backgrounds, gradients, multiple layers and CSS filters are unsupported.
+The button appears for one supported JPEG, PNG or WebP image in a global `background-image`, a URL-only `background` or the `--background-image` variable. The editor resolves supported variables and the selected theme mode. Changing modes never replaces the saved image automatically. Images are limited to 20 MiB and 32 megapixels. Redirects, query strings, animated backgrounds, gradients and multiple image layers are unsupported.
+
+#### Wallpaper blur in development builds
+
+If the original theme sets a single `filter: blur(5px)` on its wallpaper, **Use background…** shows the amount before you approve. BetterPhoenix also recognizes a single dedicated layer that uses `var(--background-image)` with a matching empty `::before` or `::after` backdrop. Choose **Load linked CSS** first if those rules are in an imported stylesheet. For example, the original Frosted Glass entry specifies a radius, and its linked stylesheet supplies the effect.
+
+The importer applies the blur once to the whole saved PNG. The original stays unchanged. A radius of 1–32 px is measured in normalized image pixels, so zooming also scales the effect. Use `none` or `blur(0)` to disable it. Choose **Use background…** again after changing the CSS. Combined filters, selective blur behind individual panels and live backdrop updates remain unsupported.
 
 #### Relative images and placement
 

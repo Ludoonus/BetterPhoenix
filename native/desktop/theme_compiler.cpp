@@ -7,8 +7,44 @@
 int wmain(int argc, wchar_t** argv) {
     try {
         const bool panel=argc==3 && std::wstring_view(argv[1])==L"--panel";
-        if (!panel && argc!=2) throw std::runtime_error("Expected [--panel] and a local CSS file.");
-        auto sheet=bp::theme_source::read(argv[panel ? 2 : 1]);
+        const bool wallpaper=argc>=3 && std::wstring_view(argv[1])==L"--wallpaper";
+        if (!panel && !wallpaper && argc!=2)
+            throw std::runtime_error("Expected [--panel | --wallpaper] FILE [URL SNAPSHOT ...].");
+        auto sheet=bp::theme_source::read(argv[panel || wallpaper ? 2 : 1]);
+        if (wallpaper) {
+            // Offline verification. Only caller-supplied snapshots can satisfy
+            // an import, and a URL in the sheet never becomes a file path.
+            bp::linked_css::Hosts hosts;
+            std::map<std::string,bp::fs::path> files;
+            if ((argc-3)%2 || argc>131) throw std::runtime_error("Expected URL and snapshot pairs.");
+            for (int i=3;i<argc;i+=2) {
+                const auto link=bp::linked_css::link(bp::utf8(argv[i]));
+                if (!link || !files.emplace(link->url(),argv[i+1]).second)
+                    throw std::runtime_error("Invalid or duplicate stylesheet URL.");
+                hosts.insert(link->host);
+            }
+            if (!files.empty()) {
+                auto snapshot=bp::linked_css::expand(sheet.css,hosts,[&](const auto& link,size_t remaining) {
+                    const auto& path=files.at(link.url());
+                    if (!bp::fs::is_regular_file(path) || bp::fs::file_size(path)>remaining)
+                        throw std::runtime_error("Invalid stylesheet snapshot.");
+                    std::ifstream input(path,std::ios::binary|std::ios::ate);
+                    const auto size=input.tellg();
+                    if (size<0 || size_t(size)>remaining) throw std::runtime_error("Cannot read snapshot.");
+                    std::string text(size_t(size),'\0');
+                    input.seekg(0);
+                    if (!input.read(text.data(),size)) throw std::runtime_error("Incomplete stylesheet snapshot.");
+                    return text;
+                },sheet.imports);
+                sheet.css=std::move(snapshot.css);
+            }
+            const auto result=bp::quick_css::compile(bp::preset(0),std::move(sheet.css));
+            if (!result.hasImage()) throw std::runtime_error("No supported wallpaper.");
+            std::cout << (result.wallpaper ? result.wallpaper->url() : result.localImage) << '\n'
+                      << (result.imageFrame.fit ? "contain" : "cover") << ' '
+                      << result.imageFrame.x << ' ' << result.imageFrame.y << ' ' << result.blur << '\n';
+            return 0;
+        }
         const auto& file=sheet.entry;
         auto base = bp::preset(0);
         if (panel) {

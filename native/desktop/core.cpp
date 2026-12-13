@@ -494,7 +494,7 @@ std::string Model::save(const Theme& theme) {
     });
     return revision;
 }
-ImageInfo Model::importImage(const fs::path& source) const { return importImageAsset(root_, source); }
+ImageInfo Model::importImage(const fs::path& source, double blur) const { return importImageAsset(root_, source, blur); }
 ImageInfo Model::imageInfo(const std::wstring& asset) const { return inspectImageAsset(root_, asset); }
 fs::path Model::exportTheme(const Theme& base) const {
     const auto theme = quick_css::compile(base, base.quickCss).theme;

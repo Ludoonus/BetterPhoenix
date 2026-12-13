@@ -225,6 +225,7 @@ void makeBmp(const fs::path& path) {
     file.bfType = 0x4d42; file.bfOffBits = sizeof(file) + sizeof(image); file.bfSize = file.bfOffBits + pixelBytes;
     image.biSize = sizeof(image); image.biWidth = width; image.biHeight = height; image.biPlanes = 1; image.biBitCount = 24; image.biCompression = BI_RGB; image.biSizeImage = pixelBytes;
     std::string pixels(pixelBytes, static_cast<char>(160));
+    for (DWORD y=0; y<height; ++y) std::fill_n(pixels.begin()+y*width*3,width*3/2,'\0');
     std::ofstream output(path, std::ios::binary);
     if (!output || !output.write(reinterpret_cast<const char*>(&file), sizeof(file)) || !output.write(reinterpret_cast<const char*>(&image), sizeof(image)) || !output.write(pixels.data(), pixels.size()))
         throw std::runtime_error("The owned BMP fixture could not be written");
@@ -906,7 +907,8 @@ int wmain(int argc, wchar_t** argv) {
         {
             const auto picture=themeFolder/L"sky photo.png";
             const auto nested=themeFolder/L"parts/colors.css";
-            const std::string originalSheet=":root{--art:url('../sky photo.png')}body{background:var(--art) right top/contain no-repeat}";
+            const std::string originalSheet=":root{--art:url('../sky photo.png');--radius:5px}"
+                "body{background:var(--art) right top/contain no-repeat;filter:blur(var(--radius))}";
             const auto fixture=workspace/L"theme sample.bmp";
             makeBmp(fixture);
             fs::create_directory(workspace/L"fixture-output");
@@ -923,12 +925,14 @@ int wmain(int argc, wchar_t** argv) {
             answerPrompt(app,834,L"Use theme background",picture.c_str(),IDNO);
             require(text(control(app,700)).find(L"unchanged")!=std::wstring::npos &&
                     model.load().wallpaperAsset.empty(),"Declining a local wallpaper changed the saved theme");
-            answerPrompt(app,834,L"Use theme background",picture.c_str(),IDYES);
+            answerPrompt(app,834,L"Use theme background",L"5 px blur",IDYES);
             wait(app,[&]{return IsWindowEnabled(control(app,500)) &&
                 text(control(app,700)).find(L"Image ready: sky photo.png")!=std::wstring::npos;},"Local wallpaper did not decode");
             save(app,model,[&](const Theme& t){return !t.wallpaperAsset.empty() && wide(t.quickCss)==editor &&
                 t.framing.fit && t.framing.x==1 && t.framing.y==0;});
             const auto saved=model.load().wallpaperAsset;
+            require(saved==generator.importImage(picture,5).assetPath && pluginBytes(model.imageInfo(saved).file)!=originalImage,
+                    "Saved wallpaper was not the approved blurred copy");
             require(pluginBytes(nested)==originalSheet && pluginBytes(picture)==originalImage,
                     "A source stylesheet or image was modified");
             close(app);
@@ -944,6 +948,7 @@ int wmain(int argc, wchar_t** argv) {
             click(app,101);
             click(app,401);
             save(app,model,[](const Theme& t){return t.wallpaperAsset.empty() && t.quickCss.empty();});
+            std::puts("PASS theme wallpaper blur approval and saved PNG hash");
             std::puts("PASS desktop relative theme image consent source preservation offline restart and clear");
         }
         click(app, 101);
@@ -1324,7 +1329,9 @@ export default definePlugin({ name: "SettingsProbe", description: "Shared API te
             if (physical != workspace || physical.parent_path() != parent)
                 throw std::runtime_error("Owned-app cleanup left the isolated workspace");
             std::error_code error;
-            fs::remove_all(physical,error);
+            // Content-addressed PNG metadata can exceed MAX_PATH even when
+            // the test root fits. Extend only the verified absolute path.
+            fs::remove_all(bp::extendedFilePath(physical),error);
             if (!error) break;
             if (error != std::errc::directory_not_empty || attempt == 10)
                 throw fs::filesystem_error("Owned-app cleanup",physical,error);

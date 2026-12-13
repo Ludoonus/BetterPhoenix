@@ -56,7 +56,15 @@ In v0.1.7 the desktop app can [import a wallpaper](GETTING_STARTED.md#use-a-them
 
 On one Windows machine the native compiler processed the linked snapshots in 1.32 ms median for ClearVision and 1.95 ms for Frosted Glass. The 95th percentiles were 1.53 ms and 2.22 ms. Each run used 50 warmups and 2,000 measured compilations from memory. These timings exclude downloads, image decoding and rendering.
 
-Midnight's default configuration offers no wallpaper. These results cover native image import and persistence. CSS blur, positioning, multi-layer composition and a visual match inside Phoenix remain unverified.
+Midnight's default configuration offers no wallpaper. These results cover native image import and persistence. Multi-layer composition and a visual match inside Phoenix remain unverified.
+
+In source builds after v0.1.9, the [wallpaper importer](../native/desktop/wallpaper_blur.hpp) resolves a single blur on the image or a matching generated backdrop. It approximates a Gaussian using three box averages per axis and premultiplied alpha. This runs on the image import worker before PNG encoding. There is no per-frame blur pass. The saved result covers the full normalized image. An inset, rounded or translucent panel can look different from the reference client.
+
+The original Frosted Glass entry and seven linked stylesheets produced a centered cover image and a 5 px blur. In a fresh profile, declining the download left the wallpaper empty. Approving it produced a 3840 × 2160 PNG that survived restart. A second fresh profile used the same entry without linked styles and saved the sharp image. Applying a 5 px blur to that saved image through the native importer reproduced the linked result byte for byte. Both profiles used the extracted preview ZIP. The [desktop UI check](../native/desktop/ui_tests.cpp) separately compares the saved image hash with a filtered local fixture and checks that the source image and CSS are unchanged. The [core tests](../native/desktop/core_tests.cpp) check hidden and unrelated layers, alpha edges, color preservation and local and linked import equivalence.
+
+To repeat the CSS check after a desktop build, run `node scripts/check-theme-sources.mjs --wallpapers --download`. The [script](../scripts/check-theme-sources.mjs) verifies the SHA-256 hashes of three entries and seven linked CSS files. The native compiler resolves imports from those exact local snapshots. This command never requests a wallpaper. It fails if an upstream file changes.
+
+On this machine, five synthetic 5 px blur runs per size took a median 45.3 ms at 1920 × 1080 and 183.7 ms at 3840 × 2160. The two scanline buffers used 60 KiB and 120 KiB respectively. These measurements cover the blur alone and exclude network, decoding, encoding, saving and display. On a black-to-white edge the largest rounded difference from the analytic Gaussian was 2 of 255 at that radius.
 
 ### Linked stylesheet check
 
@@ -93,7 +101,7 @@ The reader implements part of [CSS Syntax](https://www.w3.org/TR/css-syntax-3/).
 | Original with linked CSS, Dark mode | Before | Now | Roles mapped |
 | --- | --- | --- | --- |
 | ClearVision | 1/8 | 3/8 | Accent, text, muted text |
-| Frosted Glass | 0/8 | 2/8 | Text and muted text. Its transparent surfaces, image and blur remain unsupported. |
+| Frosted Glass | 0/8 | 2/8 | Text and muted text. Wallpaper blur is tested separately. Transparent native surfaces remain open. |
 | midnight | 1/8 | 7/8 | Rail, sidebar, chat, cards, accent, text, muted text. The border is translucent. |
 
 The manager projects supported mode and body variables onto the plugin document root. The original SpotifyControls test compares the complete native frame for a named query and equivalent root variables in two modes. It also checks the original pixels after clearing CSS.

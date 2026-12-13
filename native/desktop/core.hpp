@@ -85,7 +85,7 @@ public:
     Theme load() const;
     std::string save(const Theme& theme);
     ImageInfo pasteImage() const;
-    ImageInfo importImage(const fs::path& source) const;
+    ImageInfo importImage(const fs::path& source, double blur = 0) const;
     ImageInfo imageInfo(const std::wstring& asset) const;
     fs::path exportTheme(const Theme& theme) const;
     std::vector<ClientInfo> inspectClients() const;
@@ -100,9 +100,9 @@ private:
 // Windows native decoding: enforce byte/pixel bounds, apply EXIF orientation,
 // normalize to a bounded PNG and publish only after a successful full decode.
 inline constexpr size_t maxLinkedImageBytes=20u*1024*1024;
-ImageInfo importLinkedImage(const fs::path& root, const std::wstring& host, const std::string& bytes);
+ImageInfo importLinkedImage(const fs::path& root, const std::wstring& host, const std::string& bytes, double blur = 0);
 ImageInfo importPastedImage(const fs::path& root, std::vector<BYTE> bytes, bool dib);
-ImageInfo importImageAsset(const fs::path& root, const fs::path& source);
+ImageInfo importImageAsset(const fs::path& root, const fs::path& source, double blur = 0);
 ImageInfo inspectImageAsset(const fs::path& root, const std::wstring& asset);
 
 } // namespace bp

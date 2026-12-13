@@ -559,11 +559,14 @@ int main(int argc, char** argv) {
         for (int x=90;x<=160;x++)
             SendMessageW(layer,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(x,80));
         runtime->tick();
-        if (runtime->debugRun("fixture.nodes().find(n=>n.props?.type==='range').props.value")!="90000")
+        const auto position=runtime->debugRun("fixture.nodes().find(n=>n.props?.type==='range').props.value");
+        if (position!="90000") {
+            std::printf("Slider midpoint expected 90000, received %.48s\n",position.c_str());
             return "intermediate value";
+        }
         if (pixelCount(20,145,76,84,0x1db954)<120) return "hover stylesheet";
         if (pixelCount(152,168,71,89,0xf2f3f5)<150) return "visible thumb";
-        if (runtime->debugRun("fixture.style.textContent += ' #vc-spotify-player { --spotify: #b510da; }'; true")!="true" ||
+        if (runtime->debugRun("fixture.previousCss = fixture.style.textContent; fixture.style.textContent += ' #vc-spotify-player { --spotify: #b510da; }'; true")!="true" ||
             pixelCount(20,145,76,84,0xb510da)<120) return "theme override";
         SendMessageW(layer,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(234,105));
         SendMessageW(layer,WM_LBUTTONUP,0,MAKELPARAM(234,105));
@@ -575,11 +578,21 @@ int main(int argc, char** argv) {
         SendMessageW(layer,WM_MOUSELEAVE,0,0);
         runtime->tick();
         if (pixelCount(20,145,76,84,0xb510da)!=0) return "hover cleanup";
+        if (runtime->debugRun("fixture.style.textContent=fixture.previousCss; true")!="true") return "restore CSS";
         return nullptr;
     };
-    if (const auto* failure = slider()) {
-        std::printf("FAIL native slider: %s\n",failure);
-        host.stopAll(); DestroyWindow(client); CoUninitialize(); return 1;
+    // A playing component advances its local timeline every second. Start
+    // with a paused source, then repeat immediately after the first test's
+    // playback readback starts a fresh interval. Keep both exact midpoints.
+    if (runtime->debugRun("fixture.host.dispatch({...fixture.state,isPlaying:false});true")!="true") return 1;
+    for (const bool playing : {false,true}) {
+        const auto icons=runtime->debugRun("fixture.icons()");
+        if (icons!=(playing ? "shuffle,previous,pause,next,repeat" : "shuffle,previous,play,next,repeat"))
+            return 1;
+        if (const auto* failure = slider()) {
+            std::printf("FAIL native slider (%s): %s\n",playing ? "playing" : "paused",failure);
+            host.stopAll(); DestroyWindow(client); CoUninitialize(); return 1;
+        }
     }
     std::puts("PASS original slider CSS hover thumb override captured-drag seek");
     const auto menus = [&]() -> const char* {

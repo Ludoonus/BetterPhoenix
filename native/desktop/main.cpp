@@ -8,6 +8,7 @@
 #include "linked_download.hpp"
 #include "plugin_options.hpp"
 #include <fstream>
+#include <sstream>
 #include "updates.hpp"
 #include "../plugins/host.hpp"
 #include "../plugins/worker.hpp"
@@ -1188,11 +1189,11 @@ private:
         });
     }
     void importImage(const bp::fs::path& source, bool paste = false,
-                     std::optional<phoenix_wallpaper::Framing> frame = {}) {
+                     std::optional<phoenix_wallpaper::Framing> frame = {}, double blur = 0) {
         const std::wstring fallbackAsset = theme_.wallpaperAsset;
-        startJob(ResultKind::Image, L"Decoding and preparing your image...", [this, source, fallbackAsset, paste, frame](Result& result) {
+        startJob(ResultKind::Image, L"Decoding and preparing your image...", [this, source, fallbackAsset, paste, frame, blur](Result& result) {
             result.importedFrame=frame;
-            try { result.image = paste ? model_.pasteImage() : model_.importImage(source); }
+            try { result.image = paste ? model_.pasteImage() : model_.importImage(source,blur); }
             catch (...) {
                 if (!fallbackAsset.empty()) {
                     try { result.fallbackImage = model_.imageInfo(fallbackAsset); }
@@ -1298,9 +1299,15 @@ private:
         try {
             // Recompile the current editor contents, even during the preview debounce.
             const auto sheet=bp::quick_css::compile(theme_,theme_.quickCss,bp::quick_css::Target::linkedPreview);
+            std::wstring effect;
+            if (sheet.blur) {
+                std::wostringstream amount;
+                amount << L"\n\nThe saved copy will have a " << sheet.blur << L" px blur.";
+                effect=amount.str();
+            }
             if (!sheet.localImage.empty()) {
                 const auto image=themeImages_.checked(sheet.localImage);
-                const auto prompt=L"Use this local image?\n\n"+image.wstring()+
+                const auto prompt=L"Use this local image?\n\n"+image.wstring()+effect+
                     L"\n\nBetterPhoenix will keep a copy. Preview it under Background before saving.";
                 if (MessageBoxW(hwnd_,prompt.c_str(),L"Use theme background",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES) {
                     setMessage(L"Your background is unchanged.");
@@ -1310,7 +1317,7 @@ private:
                 // Recheck after the modal prompt, before opening the file.
                 if (themeImages_.checked(sheet.localImage)!=image)
                     throw std::runtime_error("The theme folder changed. Reopen the theme.");
-                importImage(image,false,sheet.imageFrame);
+                importImage(image,false,sheet.imageFrame,sheet.blur);
                 return;
             }
             const auto& target=sheet.wallpaper;
@@ -1319,7 +1326,7 @@ private:
                 setMessage(L"No supported background found in this CSS.",true);
                 return;
             }
-            const auto prompt=L"Download this image once?\n\n"+bp::wide(target->url())+
+            const auto prompt=L"Download this image once?\n\n"+bp::wide(target->url())+effect+
                 L"\n\nThe site will see the request. Preview the local copy under Background before saving.";
             if (MessageBoxW(hwnd_,prompt.c_str(),L"Use theme background",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES) {
                 setMessage(L"No sites contacted. Your background is unchanged.");
@@ -1328,12 +1335,12 @@ private:
             if (busy_ || closing_ || updateRestarting_) return;
             loadingWallpaper_=true;
             cancelLinks_.store(false);
-            startJob(ResultKind::Image,L"Preparing theme background...",[this,link=*target,frame=sheet.imageFrame](Result& result) {
+            startJob(ResultKind::Image,L"Preparing theme background...",[this,link=*target,frame=sheet.imageFrame,blur=sheet.blur](Result& result) {
                 result.importedFrame=frame;
                 bp::linked_css::Download download(cancelLinks_);
                 const auto bytes=download(link,bp::maxLinkedImageBytes);
                 if (cancelLinks_.load()) return;
-                result.image=bp::importLinkedImage(model_.root(),bp::wide(link.host),bytes);
+                result.image=bp::importLinkedImage(model_.root(),bp::wide(link.host),bytes,blur);
                 result.message=L"Image ready. Open Background to preview or undo. Save to apply.";
             });
         } catch (const std::exception& error) { setMessage(bp::wide(error.what()),true); }
