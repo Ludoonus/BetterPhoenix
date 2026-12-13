@@ -14,7 +14,7 @@ betterRoleContext	blocked	Vencord import failed. Error: index.tsx needs an unsup
 betterRoleDot	compiled
 betterSearch	compiled
 betterSessions	compiled
-betterSettings	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @plugins/vencordToolbox/menu
+betterSettings	blocked	Vencord import failed. Error: @utils/updater.ts needs an unsupported import: ~git-hash
 betterUploadButton	compiled
 betterYoutubeEmbeds.desktop	compiled
 biggerStreamPreview	compiled
@@ -63,13 +63,13 @@ imageFilename	compiled
 imageLink	compiled
 imageZoom	compiled
 implicitRelationships	compiled
-ircColors	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @plugins/editUsers
+ircColors	blocked	Vencord import failed. Error: @utils/updater.ts needs an unsupported import: ~git-hash
 jumpToTop	compiled
 keepCurrentChannel	compiled
 loadingQuotes	compiled
 memberCount	compiled
-mentionAvatars	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @plugins/editUsers/images
-messageClickActions	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @plugins/noReplyMention
+mentionAvatars	compiled
+messageClickActions	compiled
 messageLatency	compiled
 messageLinkEmbeds	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/MessageAccessories
 messageLogger	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/MessageUpdater
@@ -100,7 +100,7 @@ openInApp	compiled
 overrideForumDefaults	compiled
 pauseInvitesForever	compiled
 permissionFreeWill	compiled
-permissionsViewer	blocked	Vencord import failed. Error: components/RolesAndUsersPermissions.tsx needs an unsupported import: @plugins/betterRoleContext
+permissionsViewer	blocked	Vencord import failed. Error: @plugins/betterRoleContext/index.tsx needs an unsupported import: @api/UserSettings
 petpet	blocked	Vencord import failed. Error: index.ts needs an unsupported import: gifenc
 pictureInPicture	compiled
 pinDms	compiled
@@ -108,7 +108,7 @@ plainFolderIcon	compiled
 platformIndicators	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/Badges
 previewMessage	compiled
 quickMention	compiled
-quickReply	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @plugins/noBlockedMessages
+quickReply	compiled
 reactErrorDecoder	compiled
 readAllNotificationsButton	compiled
 relationshipNotifier	compiled
@@ -117,7 +117,7 @@ replyTimestamp	compiled
 revealAllSpoilers	compiled
 reverseImageSearch	compiled
 reviewDB	compiled
-roleColorEverywhere	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @plugins/editUsers/data
+roleColorEverywhere	compiled
 secretRingTone	compiled
 sendTimestamps	compiled
 serverInfo	compiled
@@ -135,15 +135,15 @@ sortFriendRequests	compiled
 spotifyControls	compiled
 spotifyCrack	compiled
 spotifyShareCommands	compiled
-startupTimings	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @plugins/_core/settings
+startupTimings	blocked	Vencord import failed. Error: @utils/updater.ts needs an unsupported import: ~git-hash
 stickerPaste	compiled
 streamerModeOnStream	compiled
 superReactionTweaks	compiled
 textReplace	compiled
 themeAttributes	compiled
 translate	compiled
-typingIndicator	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @plugins/typingTweaks
-typingTweaks	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @plugins/editUsers/data
+typingIndicator	compiled
+typingTweaks	compiled
 unindent	compiled
 unlockedAvatarZoom	compiled
 unsuppressEmbeds	compiled
@@ -165,5 +165,5 @@ webKeybinds.web	compiled
 webPWA.browser	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/Themes
 webScreenShare.browser	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/UserSettings
 webScreenShareFixes.web	compiled
-whoReacted	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @plugins/noBlockedMessages
+whoReacted	compiled
 xsOverlay	compiled

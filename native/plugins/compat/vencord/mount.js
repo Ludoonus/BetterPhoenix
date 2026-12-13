@@ -63,6 +63,8 @@ host.event = (node, prop, value) => {
 globalThis.module.exports = {
     editSettings: editor(plugin.settings, commit),
     start() {
+        if (plugin.onMessageClick)
+            throw Error("No Phoenix message connection. Message clicks are unavailable.");
         if (host.serverList && !GuildStore.isReady())
             throw Error("No Phoenix server list connection. Server list extensions are unavailable.");
         for (const id of plugin.dependencies ?? []) {

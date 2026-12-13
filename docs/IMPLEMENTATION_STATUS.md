@@ -15,9 +15,15 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 - The [event tests](VENCORD_COMPAT.md#check-event-delivery-from-the-portable-zip) cover declared Vencord handlers and BetterDiscord dispatcher lookup against the same Windows media session. They establish the dispatcher and media source only.
 - Isolated tests exercise overlapping independent probes, stale output rejection, JS timers and lifecycle, package reloads, GPU readback, file transactions, native desktop controls and updater rollback. A green run establishes those behaviors only.
 
+### Imports from other plugins
+
+The [compiler report](research/VENCORD_IMPORT.tsv) records **142 of 168** original entries compiling on the current branch. [Repository imports](VENCORD_COMPAT.md#imports-from-other-plugins) add MentionAvatars, MessageClickActions, QuickReply, RoleColorEverywhere, TypingIndicator, TypingTweaks and WhoReacted. Their native message, shortcut and Webpack integrations remain incomplete.
+
+The [component probe](../scripts/lib/vencord-component-probe.mjs) imports the original ImageFilename, FixImagesQuality and NoBlockedMessages definitions by their repository paths. It checks the image helpers, a setting rename, isolated preferences and module identity in one worker. The [manager check](../native/desktop/ui_tests.cpp) also exercises two plugins that cannot activate without client events.
+
 ### Server list extensions
 
-The [compiler report](research/VENCORD_IMPORT.tsv) records **135 of 168** Vencord entries compiling in v0.1.10. The two additions are [ServerListIndicators and ReadAllNotificationsButton](VENCORD_COMPAT.md#server-list-extensions). Both still need a live Phoenix data connection. The desktop picker test checks that each stays disabled with an explanation. In an isolated worker the original components react to local store events and the button emits a local read action. The test does not connect to a Discord account.
+Version 0.1.10 compiled **135 of 168** Vencord entries. The two additions are [ServerListIndicators and ReadAllNotificationsButton](VENCORD_COMPAT.md#server-list-extensions). Both still need a live Phoenix data connection. The desktop picker test checks that each stays disabled with an explanation. In an isolated worker the original components react to local store events and the button emits a local read action. The test does not connect to a Discord account.
 
 ### Plugin notices
 

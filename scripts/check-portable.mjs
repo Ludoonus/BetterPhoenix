@@ -156,7 +156,8 @@ try {
     await writeFile(path.join(rules, 'index.ts'), ruleProbe(await source('textReplace/index.tsx')), { flag: 'wx' });
     const result = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--vencord-zip'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
-    if (!result.stdout.includes('PASS original server list ZIP import and unavailable connection rollback') ||
+    if (!result.stdout.includes('PASS original cross-plugin ZIP imports, dependency isolation and unavailable client rollback') ||
+        !result.stdout.includes('PASS original server list ZIP import and unavailable connection rollback') ||
         !result.stdout.includes('PASS original ReplaceGoogleSearch import and unavailable Phoenix menu rollback') ||
         !result.stdout.includes('PASS original TextReplace multiline conditional exempt channel and invalid regex log') ||
         !result.stdout.includes('PASS original CustomCommands and IgnoreActivities settings add delete push splice rerender reload') ||
@@ -166,11 +167,16 @@ try {
     // plugin module byte for byte after removing only those extra records
     // and normalizing resolved dependency IDs in their maps.
     const repositoryPlayer = await readFile(player, 'utf8');
-    const graph = repositoryPlayer.split(',\n["');
+    // The final record can itself be a shared import. Verify and split
+    // the graph terminator before discarding any extra records.
+    const endGraph = '\n])];\n';
+    if (!repositoryPlayer.endsWith(endGraph) || !imported.endsWith(endGraph))
+      throw Error('Missing Vencord source graph terminator.');
+    const graph = repositoryPlayer.slice(0, -endGraph.length).split(',\n["');
     const keys = graph.filter(record => record.startsWith('@')).map(record => record.split('"', 1)[0]).sort();
     const expected = [
       '@components/Flex.tsx', '@components/Icons.tsx', '@components/Paragraph.tsx', '@components/Span.tsx',
-      '@components/Text.css', '@components/Text.tsx', '@components/iconStyles.css', '@shared/debounce.ts',
+      '@components/Text.css', '@components/Text.tsx', '@components/iconStyles.css', '@plugins/openInApp/index.ts', '@shared/debounce.ts',
       '@utils/constants.ts', '@utils/css.ts', '@utils/guards.ts', '@utils/lazy.ts', '@utils/lazyReact.tsx',
       '@utils/misc.ts', '@utils/react.tsx', '@utils/text.ts', '@utils/types.ts',
     ];
@@ -178,9 +184,11 @@ try {
     const local = graph.filter(record => !record.startsWith('@')).map(record => {
       const end = record.indexOf(',function(module,exports,require)');
       if (end < 0) throw Error('Missing module function');
-      return record.slice(0, end).replace(/"(@(?:components|utils|shared)\/[\w/]+)":"\1\.tsx?"/g, '"$1":"$1"') +
+      return record.slice(0, end)
+        .replace(/"(@(?:components|utils|shared)\/[\w/]+)":"\1\.tsx?"/g, '"$1":"$1"')
+        .replace(/"(@plugins\/[\w.-]+)":"\1\/index\.tsx?"/g, '"$1":"$1"') +
         record.slice(end);
-    }).join(',\n["');
+    }).join(',\n["') + endGraph;
     if (local !== imported) throw Error('ZIP import changed the original player modules.');
     imported = repositoryPlayer;
     console.log(result.stdout.trim());

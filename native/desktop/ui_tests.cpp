@@ -361,6 +361,7 @@ void verifyVencordZip(const fs::path& exe) {
     const auto original=pluginBytes(file);
     require(original.size()>standalone.size() && original.find("@components/Flex.tsx")!=std::string::npos &&
         original.find("@components/Icons.tsx")!=std::string::npos && original.find("@components/Text.css")!=std::string::npos &&
+        original.find("@plugins/openInApp/index.ts")!=std::string::npos &&
         workers(app,exe).empty() && text(control(app,811))==L"Enable",
         "Repository import must include original shared components and stay disabled");
     close(app);
@@ -405,6 +406,24 @@ void verifyVencordZip(const fs::path& exe) {
         close(app);
     }
     std::puts("PASS original server list ZIP import and unavailable connection rollback");
+    for (const bool keys : {true, false}) {
+        launch(app,exe,{},{},folder/L"Vencord.zip");
+        chooseFromZip(app,keys ? L"quickReply" : L"messageClickActions");
+        const auto script=pluginBytes(plugins/(keys ? L"vc-QuickReply.vencord.js" : L"vc-MessageClickActions.vencord.js"));
+        require(script.find("@plugins/noReplyMention/index.tsx")!=std::string::npos &&
+            (script.find("@plugins/noBlockedMessages/index.ts")!=std::string::npos)==keys &&
+            workers(app,exe).empty() && text(control(app,811))==L"Enable",
+            "Sibling imports must include only referenced source and stay disabled");
+        click(app,811);
+        const auto reason=keys ? L"No Phoenix keyboard connection" : L"No Phoenix message connection";
+        wait(app,[&]{return text(control(app,700)).find(reason)!=std::wstring::npos;},
+            "Missing client connection was not explained for an original cross-plugin import");
+        require(text(control(app,811))==L"Enable" && workers(app,exe).empty() &&
+            !fs::exists(plugins/L"vc-NoReplyMention.vencord.js") && !fs::exists(plugins/L"vc-NoBlockedMessages.vencord.js"),
+            "Importing a definition must not install or start a second plugin");
+        close(app);
+    }
+    std::puts("PASS original cross-plugin ZIP imports, dependency isolation and unavailable client rollback");
     // These handlers come from the pinned repository, with command delivery
     // and activity events isolated to the disposable test worker.
     launch(app,exe,{},{},folder/L"settings-test"/L"index.ts");

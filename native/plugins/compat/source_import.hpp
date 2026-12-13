@@ -55,7 +55,7 @@ struct Source {
             if (!source.archive || !source.repositoryRoot) return JS_UNDEFINED;
             struct Root { std::string_view alias, folder; };
             constexpr Root roots[] = {
-                {"@api/", "src/api/"},
+                {"@api/", "src/api/"}, {"@plugins/", "src/plugins/"},
                 {"@components/", "src/components/"}, {"@utils/", "src/utils/"},
                 {"@shared/", "src/shared/"}, {"@vencord/discord-types/enums/", "packages/discord-types/enums/"}
             };
@@ -155,8 +155,9 @@ inline Output compileSource(Source& source, const std::string& filename, const s
     auto fn = global.get("compilePlugin");
     Value file(ctx, JS_NewString(ctx, filename.c_str()));
     Value selected(ctx, JS_NewStringLen(ctx, folder.data(), folder.size()));
-    JSValueConst args[] = {file.v, selected.v};
-    Value output(ctx, JS_Call(ctx, fn.v, JS_UNDEFINED, 2, args));
+    // Only a repository selected from an archive may resolve another plugin.
+    JSValueConst args[] = {file.v, selected.v, JS_NewBool(ctx, source.archive && source.repositoryRoot.has_value())};
+    Value output(ctx, JS_Call(ctx, fn.v, JS_UNDEFINED, 3, args));
     output.check();
     Output package;
     package.name = output.get("name").string();

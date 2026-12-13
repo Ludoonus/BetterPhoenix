@@ -27,11 +27,11 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
     const source = await execute(tar, ['-xOf', 'Vencord.zip', key], { ...options, encoding: 'buffer' });
     await write(file, source.stdout);
   }
-  // Only the probe calls these helpers. Neither image patch is installed.
-  for (const [folder, ext] of [['imageFilename', 'ts'], ['fixImagesQuality', 'tsx']]) {
+  // Keep original module paths and imports. Only the consumer is activated.
+  for (const [folder, ext] of [['imageFilename', 'ts'], ['fixImagesQuality', 'tsx'], ['noBlockedMessages', 'ts']]) {
     const key = 'Vencord-d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/' + folder + '/index.' + ext;
     const original = await execute(tar, ['-xOf', 'Vencord.zip', key], { ...options, encoding: 'buffer' });
-    await write('src/plugins/probe/' + folder + '.' + ext, original.stdout);
+    await write('src/plugins/' + folder + '/index.' + ext, original.stdout);
   }
   // Preserve the original CSS. These test rows supply the class names and
   // theme variables a host normally provides, without loading either plugin.
@@ -40,6 +40,20 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
     const original = await execute(tar, ['-xOf', 'Vencord.zip', key], { ...options, encoding: 'buffer' });
     await write('src/plugins/probe/' + name + '.css', original.stdout);
   }
+  await write('src/plugins/probe/seed.ts', `
+    localStorage.setItem("vencord.settings.v1", JSON.stringify({ showFullUrl: true, ignoreBlockedMessages: false }));
+    localStorage.setItem("vencord.import.noBlockedMessages.v1", JSON.stringify({ ignoreBlockedMessages: true }));
+  `);
+  await write('src/plugins/provider/index.ts', `
+    import definePlugin from "@utils/types";
+    import { marker } from "./nested";
+    export default definePlugin({name:"Provider", marker, start(){ throw Error("unexpected sibling startup"); }});
+  `);
+  await write('src/plugins/provider/nested.ts', `
+    import "@plugins/probe/Link";
+    globalThis.helperRuns = (globalThis.helperRuns || 0) + 1;
+    export const marker = {};
+  `);
   await write('src/plugins/probe/index.tsx', `
     import "./local.css";
     import "./plainFolderIcon.css";
@@ -64,8 +78,17 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
     if (same !== Devs || !IS_WINDOWS || IS_MOBILE || !isNonNullish(0) || isNonNullish(null) ||
         formatDuration(125999) !== "02:05" || PermissionOverwriteType.MEMBER !== 1 ||
         typeof debounce(() => {}) !== "function") throw Error("Repository helper behavior");
-    import filename from "./imageFilename";
-    import quality from "./fixImagesQuality";
+    import "./seed";
+    import filename from "@plugins/imageFilename";
+    import quality from "@plugins/fixImagesQuality";
+    import blocked from "@plugins/noBlockedMessages";
+    import provider from "@plugins/provider";
+    import sameProvider from "@plugins/provider/index";
+    import { marker } from "@plugins/provider/nested";
+    if (provider !== sameProvider || provider.marker !== marker || globalThis.helperRuns !== 1 ||
+        blocked.settings.store.ignoreMessages !== true || "ignoreBlockedMessages" in blocked.settings.store ||
+        blocked.settings.pluginName !== blocked.name || filename.settings.store.showFullUrl !== false)
+      throw Error("Sibling imports lost module or settings identity");
     const src = "https://media.example.org/attachments/123/456/snow.gif?x=1&animated=true";
     const image = { src, width: 4000, height: 2400, contentType: "image/gif" };
     if (filename.getTitle(src) !== "snow.gif" || filename.getTitle("invalid") !== undefined ||
@@ -77,6 +100,13 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
         original !== "https://cdn.discordapp.com/attachments/123/456/snow.gif?x=1&animated=true" ||
         quality.getSrc({ ...image, contentType: "video/webm" }) !== undefined)
       throw Error("Original image URL transformation: " + frozen + " / " + original);
+    filename.settings.store.showFullUrl = true;
+    const parent = JSON.parse(localStorage.getItem("vencord.settings.v1"));
+    const migrated = JSON.parse(localStorage.getItem("vencord.import.noBlockedMessages.v1"));
+    if (filename.getTitle(src) !== src || "showFullUrl" in quality.settings.store ||
+        parent.ignoreBlockedMessages !== false || "ignoreMessages" in parent ||
+        "ignoreBlockedMessages" in migrated || !migrated.ignoreMessages)
+      throw Error("Imported settings crossed plugin boundaries");
     globalThis.imageUrlChecks = true;
     import * as store from "@api/DataStore";
     globalThis.databaseResult = "pending";
@@ -227,7 +257,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
   const plugin = 'import definePlugin from "@utils/types"; export default definePlugin({name:"Invalid"});';
   await write('src/plugins/direct/index.ts', 'import "@components/../plugins/probe/Link";' + plugin);
   await write('src/plugins/transitive/index.ts', 'import "@components/Escape";' + plugin);
-  await write('src/plugins/outside/index.ts', 'import "@plugins/probe/Link";' + plugin);
+  await write('src/plugins/outside/index.ts', 'import "@plugins/probe/../feedback";' + plugin);
   await write('src/plugins/backtrack/index.ts', 'import "@plugins/backtrack/../probe/Link";' + plugin);
   await execute(tar, ['-acf', 'components.zip', 'src', 'packages'], options);
   const probe = await execute(audit, ['--test-components'], options);
@@ -236,6 +266,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
       !probe.stdout.includes('PASS original ViewRaw empty message toast') ||
       !probe.stdout.includes('PASS original Vencord Notifications') ||
       !probe.stdout.includes('PASS original ImageFilename and FixImagesQuality URL helpers') ||
+      !probe.stdout.includes('PASS repository sibling identity, settings migration and lifecycle isolation') ||
       !probe.stdout.includes('PASS original DataStore transactions') ||
       !probe.stdout.includes('PASS original PlainFolderIcon and ReviewDB color-mix pixels hover and restore') ||
       !probe.stdout.includes('PASS original repository components TSX CSS nested hover mouse keyboard disabled isolation teardown'))

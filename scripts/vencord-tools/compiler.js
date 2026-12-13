@@ -87,7 +87,16 @@ function definition(source, file, tokens) {
     return { name, dependencies: (dependencies || []).join(",") };
 }
 
-globalThis.compilePlugin = function(entry, folder = "") {
+globalThis.compilePlugin = function(entry, folder = "", repository = false) {
+    // Keep each plugin a separate root even when following a relative
+    // import from a helper. Each explicit alias stays in the same ZIP.
+    function pluginRoot(id) {
+        if (!repository || !id.startsWith("@plugins/")) return;
+        const label = id.split("/", 2)[1];
+        if (!/^[\w-][\w.-]*$/.test(label) || label.endsWith(".") || label === "node_modules")
+            throw Error("Unsupported plugin folder in " + id);
+        return "@plugins/" + label + "/";
+    }
     const self = folder && "@plugins/" + folder + "/";
     const sources = new Map();
     const modules = new Map();
@@ -103,17 +112,18 @@ globalThis.compilePlugin = function(entry, folder = "") {
         if (from.startsWith("@api/") && (request === "./ContextMenu" || request === "./Settings"))
             return "@api/" + request.slice(2);
         if (self && request + "/" === self) return resolve("root", "./" + entry);
-        // Self imports have the same identity and boundary as a local
-        // import from the entry. Never search a sibling plugin's files.
+        // Imports back into the selected folder reuse the original local records.
         if (self && request.startsWith(self)) return resolve("root", "./" + specifier.slice(self.length));
         const target = packages.has(request) ? request + "/index" : request;
-        const alias = rootFor(target);
+        const sibling = pluginRoot(target);
+        const alias = sibling || rootFor(target);
         if (!alias && allowed.has(specifier)) return specifier;
         if (!alias && !/^\.{1,2}(\/|$)/.test(request))
             throw Error(from + " needs an unsupported import: " + request);
-        const root = alias || rootFor(from) || "";
+        const root = alias || pluginRoot(from) || rootFor(from) || "";
         const parent = alias ? "root" : from.slice(root.length);
-        const path = alias ? target.slice(root.length) : request;
+        // Bare aliases and explicit /index imports share extension order.
+        const path = sibling && target + "/" === sibling ? "index" : alias ? target.slice(root.length) : request;
         for (const relative of local(parent, path, textOnly)) {
             const file = root + relative;
             let source = sources.get(file);
@@ -168,7 +178,7 @@ globalThis.compilePlugin = function(entry, folder = "") {
             }
             return key;
         }
-        if (alias && allowed.has(specifier)) return specifier;
+        if (alias && !sibling && allowed.has(specifier)) return specifier;
         if (root) throw Error("Missing " + request + " imported from " + from + ". Choose the full Vencord repository ZIP with " + root + " sources.");
         throw Error("Missing " + request + " imported from " + from + ".");
     }

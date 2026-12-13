@@ -64,6 +64,35 @@ test('self aliases reuse local modules and never load sibling source', () => {
     }
 });
 
+test('repository imports stay within each plugin root and preserve cycles and managed CSS identity', () => {
+    const seen = [];
+    const source = new Map([
+        ['index.ts', 'import "@plugins/library"; import "@plugins/library/index"; import "@plugins/library/unit"; export default definePlugin({name:"Main"});'],
+        ['@plugins/library/index.ts', 'import "./unit"; import "@plugins/main"; throw Error("never run during compile");'],
+        ['@plugins/library/unit.ts', 'import "./style.css?managed"; import "./sub/reexport";'],
+        ['@plugins/library/sub/reexport.ts', 'export * from "../unit";'],
+        ['@plugins/library/style.css', '.item { color:red; }']
+    ]);
+    const realm = {readSource(key) { seen.push(key); return source.get(key); }};
+    runInNewContext(compiler, realm);
+    const compile = () => realm.compilePlugin('index.ts', 'main', true);
+    const output = compile();
+    assert.equal(output.name, 'Main');
+    assert.equal(output.dependencies, '');
+    assert.ok(output.body.includes('"@plugins/main":"index.ts"'));
+    assert.ok(output.body.includes('"./style.css?managed":"@plugins/library/style.css?managed"'));
+    for (const file of source.keys()) assert.equal(seen.filter(n=>n===file).length, 1, file);
+    for (const specifier of ['../other/unit','@plugins/library/../other/unit','@plugins/../other/unit',
+        '@plugins/node_modules/file','@plugins//other/unit','file://../other/unit.ts']) {
+        source.set('@plugins/library/unit.ts', 'import "' + specifier + '";');
+        seen.length = 0;
+        assert.throws(compile, /leaves the selected|Unsupported plugin folder/);
+        assert.ok(!seen.some(n=>n.includes('other') || n.includes('node_modules')));
+    }
+    source.set('@plugins/library/unit.ts', 'import "@plugins/absent";');
+    assert.throws(compile, /Missing @plugins\/absent/);
+});
+
 test('a bare self import reuses the entry, and file resources stay inert', () => {
     const source = new Map([
         ['index.ts', 'import "./view"; export default definePlugin({ name: "Self" });'],

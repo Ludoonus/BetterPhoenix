@@ -9,6 +9,14 @@ import { findByProps, findByPropsLazy } from "./webpack";
 // Original platform checks need only these two desktop values.
 globalThis.IS_REPORTER = false;
 globalThis.navigator ??= Object.freeze({ platform: "Win32", userAgent: "BetterPhoenix/Windows" });
+// Plugin-panel key events are local to a focused control. A document
+// listener needs a client connection that the panel cannot provide.
+const listen = document.addEventListener.bind(document);
+document.addEventListener = (type, ...args) => {
+    if (type === "keydown" || type === "keyup" || type === "keypress")
+        throw Error("No Phoenix keyboard connection. Client-wide shortcuts are unavailable.");
+    return listen(type, ...args);
+};
 const styles = new Map();
 const unavailable = feature => () => { throw new Error(feature + " is unavailable in this build"); };
 function mediaRequest(_account, _unused, { url, query = {} }) {
@@ -27,6 +35,9 @@ function mediaRequest(_account, _unused, { url, query = {} }) {
     });
 }
 globalThis.VencordNative = {
+    // Repository plugins may look up optional helpers at module scope.
+    // Native helpers remain unavailable in the isolated worker.
+    pluginHelpers: Object.freeze(Object.create(null)),
     native: {
         openExternal(url) {
             const opened = globalThis.BetterPhoenixUI.open(String(url));

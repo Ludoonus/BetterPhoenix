@@ -41,7 +41,7 @@ BetterPhoenix runs one QuickJS worker per enabled JS package and exposes [a subs
 
 Quick CSS supports eight native palette slots and a [separate subset for plugin panels](VENCORD_COMPAT.md#quick-css-on-plugin-panels). See [setup](GETTING_STARTED.md) for supported input and [the implementation plan](../PLAN.md) for remaining work.
 
-The [Windows compiler report](research/PARITY_CATALOG.md#windows-compiler-check) records 135 successful imports and 33 blocked entries. Runtime and visual support vary by plugin. The inventory covers 168 top-level Vencord plugins, six core plugins and 14 internal API modules. See the [priority specifications](research/PRIORITY_PLUGINS.md) and [SDK design](PLUGIN_PLATFORM.md).
+The [Windows compiler report](research/PARITY_CATALOG.md#windows-compiler-check) records 142 successful compilations and 26 blocked entries on the current branch. The v0.1.10 download compiles 135. Runtime and visual support vary by plugin. The inventory covers 168 top-level Vencord plugins, six core plugins and 14 internal API modules. See the [priority specifications](research/PRIORITY_PLUGINS.md) and [SDK design](PLUGIN_PLATFORM.md).
 
 ## Interpreting checks
 

@@ -10,7 +10,17 @@ Supported entries have a literal `definePlugin` name. The importer reads the nam
 
 In version 0.1.6, the importer follows static references into the same repository ZIP. It reads `@components/`, `@utils/` and `@shared/` from the corresponding folders under `src/` and `@vencord/discord-types/enums` from `packages/discord-types/enums/`. The host supplies the error boundary, Discord operations and logging. A registered adapter can fill a missing import, including in a standalone folder. A standalone import never searches parent folders.
 
-Each root has its own path boundary. All roots share the module cache, size limits and deadline. An explicit `.js` reference can resolve to a TypeScript source file if JavaScript is absent. Import the ZIP again to pick up upstream changes. A source build after 0.1.6 resolves both `@plugins/<selected-folder>` and its subpaths against the selected plugin only, sharing module identity with relative imports. A `file://` import reads a relative text resource under the same path and size limits. The importer keeps the text separate from executable modules, even for a TSX example. The [pinned catalog](research/VENCORD_IMPORT.tsv) records 135 successful compilations and 33 blocked entries in v0.1.10. Versions 0.1.8 and 0.1.9 compiled 133. Version 0.1.7 compiled 131 and 0.1.6 compiled 113. The compiler does not run their code.
+Each root has its own path boundary. All roots share the module cache, size limits and deadline. An explicit `.js` reference can resolve to a TypeScript source file if JavaScript is absent. Import the ZIP again to pick up upstream changes. Imports of `@plugins/<selected-folder>` and its subpaths share module identity with relative imports. A `file://` import reads a relative text resource under the same path and size limits. The importer keeps the text separate from executable modules, even for a TSX example. The [pinned catalog](research/VENCORD_IMPORT.tsv) records 142 successful compilations and 26 blocked entries on the current branch. Version 0.1.10 compiled 135. Versions 0.1.8 and 0.1.9 compiled 133. Version 0.1.7 compiled 131 and 0.1.6 compiled 113. The compiler does not run their code.
+
+### Imports from other plugins
+
+**Source builds after v0.1.10.** Choose the full [repository ZIP](#verify-the-repository-zip). A static `@plugins/<folder>` import loads that folder’s index module. Paths such as `@plugins/<folder>/images` resolve inside the named folder. Relative paths cannot leave it. Imports back into the selected plugin reuse its module cache, including during cycles. All imports count toward the same size and execution limits. Loose folders and standalone archives cannot read sibling folders.
+
+When you enable a plugin, the imported modules’ top-level code runs in its worker with its permissions. Only the selected plugin receives lifecycle calls. Imported definitions do not automatically enable plugins, register their patches or satisfy [declared plugin dependencies](LOCAL_PLUGINS.md#linked-plugins). Each imported folder has a separate settings key within the selected worker. The helper’s copy does not synchronize with a separately installed plugin. A top-level `migratePluginSetting` can move an old key before startup when the owner matches and the new key has no saved value.
+
+SpotifyControls now imports the original OpenInApp definition from the ZIP. A standalone folder still uses the older name-only adapter. Native redirect helpers remain unavailable. QuickReply and MessageClickActions resolve their imported definitions but need client-wide keyboard and message connections. The manager leaves them disabled and explains what is missing.
+
+### Worker utilities
 
 **Versions 0.1.9 and later** expose `URL` and `URLSearchParams` on both the worker global and `window`. The [pinned pure JavaScript implementation](../scripts/vencord-tools/url.cjs) loads on first access. Plugins can resolve relative paths, parse hostnames, and edit repeated query parameters without starting React or a browser. Parsing a URL grants no network or navigation access.
 
@@ -18,7 +28,7 @@ The [component check](../scripts/lib/vencord-component-probe.mjs) imports unmodi
 
 Both plugin formats have a UTF-8 `TextEncoder` with `encode` and `encodeInto`. The Vencord worker bundles the original `@intrnl/xxhash64` 0.1.2 package pinned by [Vencord's lockfile](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/pnpm-lock.yaml). The [portable check](../scripts/lib/vencord-component-probe.mjs) runs the repository's original `@utils/intlHash` against ASCII, Unicode and multi-block inputs. The one-shot `hash` function is the path used by that helper. Two successive 60-byte updates can throw in the upstream streaming API, also reproduced under Node.
 
-`noBlockedMessages` and `showTimeoutDuration` now compile. Their Discord patches still need native equivalents. `ircColors` still needs `@plugins/editUsers`.
+`noBlockedMessages` and `showTimeoutDuration` now compile. Their Discord patches still need native equivalents. `ircColors` now reaches `@plugins/editUsers` and stops on the missing `~git-hash` build value.
 
 The worker loads ordinary shared stylesheets before plugin styles, so equal-specificity plugin rules win even when the entry point imports its CSS first. Managed stylesheets stay under plugin control.
 

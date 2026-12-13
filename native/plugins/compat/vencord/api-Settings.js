@@ -154,6 +154,51 @@ export function definePluginSettings(def, checks = {}) {
     return createSettings(def, checks, "vencord.settings.v1");
 }
 
+// A source import can evaluate settings declarations from several plugins
+// in one worker. Imported copies never read another installed worker's data.
+export function sourceSettings(folder) {
+    const key = folder ? "vencord.import." + folder + ".v1" : "vencord.settings.v1";
+    const pending = [];
+    let owner;
+    function migratePluginSetting(name, from, to) {
+        if (!owner) {
+            pending.push([name, from, to]);
+            return;
+        }
+        if (name !== owner.name || typeof from !== "string" || typeof to !== "string") return;
+        let saved;
+        try { saved = JSON.parse(localStorage.getItem(key)); } catch { return; }
+        if (!saved || typeof saved !== "object" || Array.isArray(saved) ||
+            !Object.hasOwn(saved, from) || Object.hasOwn(saved, to)) return;
+        const next = { ...saved, [to]: saved[from] };
+        delete next[from];
+        localStorage.setItem(key, JSON.stringify(next));
+        const settings = owner.settings;
+        if (settings?.plain) {
+            delete settings.plain[from];
+            const d = settings.def[to];
+            settings.plain[to] = d ? settingValue(d, next[to]) : next[to];
+        }
+    }
+    return {
+        definePluginSettings: (def, checks = {}) => createSettings(def, checks, key),
+        migratePluginSetting,
+        // The literal plugin name is available after module evaluation.
+        // Resolve top-level migrations before the first lifecycle callback.
+        bind(plugin) {
+            if (owner) return;
+            owner = plugin;
+            if (plugin.settings) plugin.settings.pluginName = plugin.name;
+            for (const args of pending.splice(0)) migratePluginSetting(...args);
+        }
+    };
+}
+
+function settingValue(d, value) {
+    if (d.type === T.BIGINT && typeof value === "string" && /^-?\d+$/.test(value)) value = BigInt(value);
+    return value !== undefined && validType(d, value) ? value : cloneDefault(initial(d));
+}
+
 function createSettings(def, checks, storageKey) {
     const data = Object.create(null);
     const listeners = new Set();
@@ -163,9 +208,7 @@ function createSettings(def, checks, storageKey) {
     try { saved = JSON.parse(localStorage.getItem(storageKey)) || {}; } catch {}
     for (const [key, d] of Object.entries(def)) {
         if (Object.hasOwn(checks, key)) Object.assign(d, checks[key]);
-        let value = Object.hasOwn(saved, key) ? saved[key] : undefined;
-        if (d.type === T.BIGINT && typeof value === "string" && /^-?\d+$/.test(value)) value = BigInt(value);
-        data[key] = value !== undefined && validType(d, value) ? value : cloneDefault(initial(d));
+        data[key] = settingValue(d, Object.hasOwn(saved, key) ? saved[key] : undefined);
     }
     for (const [key, value] of Object.entries(saved)) if (!Object.hasOwn(def, key)) data[key] = value;
 

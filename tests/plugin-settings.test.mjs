@@ -7,7 +7,7 @@ import { runInNewContext } from 'node:vm';
 const source = async file => readFile(new URL('../native/plugins/compat/vencord/' + file, import.meta.url), 'utf8');
 const code = (await source('utils-types.js')).replace('export const OptionType', 'const T').split('export default')[0]
     + (await source('api-Settings.js')).replace(/^import .*$/gm, '').replace(/^export (?=function |const )/gm, '')
-    + '\n({ definePluginSettings, useSettings, Settings, T })';
+    + '\n({ definePluginSettings, sourceSettings, useSettings, Settings, T })';
 
 function worker(saved = new Map()) {
     let writes = 0, full = false;
@@ -28,14 +28,41 @@ function worker(saved = new Map()) {
         });
         subscriptions.push(record);
     }
-    const { definePluginSettings, useSettings, Settings, T } = runInNewContext(code, { localStorage, useSyncExternalStore, Object, Array });
+    const { definePluginSettings, sourceSettings, useSettings, Settings, T } = runInNewContext(code, { localStorage, useSyncExternalStore, Object, Array });
     const def = {
         list: { type: T.CUSTOM, default: [{ id: 'a' }, { id: 'b' }] },
         labels: { type: T.CUSTOM, default: {} }
     };
-    return { open: () => definePluginSettings(def), def, subscriptions, useSettings, Settings,
+    return { open: () => definePluginSettings(def), def, subscriptions, useSettings, Settings, sourceSettings, T,
         writes: () => writes, saved: () => JSON.parse(localStorage.getItem("vencord.settings.v1")), quota: value => { full = value; } };
 }
+
+test('module settings migrations respect owner, existing values, storage failures and reload', () => {
+    const key = 'vencord.settings.v1';
+    const disk = new Map([[key, JSON.stringify({ old: false, keep: 2, already: 9, former: 7 })]]);
+    const w = worker(disk);
+    const def = { current: { type: w.T.BOOLEAN, default: true } };
+    const entry = w.sourceSettings('');
+    entry.migratePluginSetting('Main', 'old', 'current');
+    entry.migratePluginSetting('Main', 'former', 'already');
+    entry.migratePluginSetting('Other', 'keep', 'other');
+    const settings = entry.definePluginSettings(def);
+    assert.equal(w.writes(), 0);
+    entry.bind({ name:'Main', settings });
+    assert.equal(settings.store.current, false);
+    assert.equal('old' in settings.store, false);
+    assert.deepEqual(w.saved(), {current:false, keep:2, already:9, former:7});
+    assert.equal(w.writes(), 1);
+    const library = w.sourceSettings('helpers').definePluginSettings(def);
+    assert.equal(library.store.current, true);
+    library.store.current = false;
+    assert.equal(worker(disk).sourceSettings('helpers').definePluginSettings(def).store.current, false);
+    assert.equal(worker(disk).sourceSettings('other').definePluginSettings(def).store.current, true);
+    w.quota(true);
+    assert.throws(()=>entry.migratePluginSetting('Main','keep','renamed'), /quota/);
+    assert.equal(settings.store.keep, 2);
+    assert.equal(w.saved().keep, 2);
+});
 
 test('notification preferences persist without changing a plugin option of the same name', () => {
     const disk = new Map();
