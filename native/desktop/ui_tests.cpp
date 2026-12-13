@@ -276,6 +276,7 @@ struct LayerProbe {
     HWND client;
     HWND sprite{}, player{}, notice{}, toast{}, dialog{}, shade{};
     unsigned count{};
+    int dialogWidth=440;
 };
 BOOL CALLBACK findLayer(HWND window, LPARAM value) {
     auto& probe=*reinterpret_cast<LayerProbe*>(value);
@@ -313,7 +314,7 @@ BOOL CALLBACK findLayer(HWND window, LPARAM value) {
         bounds.left==origin.x+(area.right-(bounds.right-bounds.left))/2 && bounds.top==origin.y+36)
         probe.notice=window;
     if (!(flags&WS_EX_TRANSPARENT) &&
-        bounds.right-bounds.left==std::min({2048L,area.right-32,static_cast<LONG>(MulDiv(440,GetDpiForWindow(client),96))}) &&
+        bounds.right-bounds.left==std::min({2048L,area.right-32,static_cast<LONG>(MulDiv(probe.dialogWidth,GetDpiForWindow(client),96))}) &&
         bounds.bottom-bounds.top>80 && bounds.bottom-bounds.top<=area.bottom-32 &&
         bounds.left==origin.x+(area.right-(bounds.right-bounds.left))/2 &&
         bounds.top==origin.y+(area.bottom-(bounds.bottom-bounds.top))/2) probe.dialog=window;
@@ -838,6 +839,87 @@ void verifyCurrentLink(const fs::path& exe) {
              <<utf8(target.executable.parent_path().filename().wstring())<<" dpi="<<GetDpiForWindow(client)<<"\n";
 }
 
+void verifyLiveSettings(const fs::path& exe) {
+    const auto folder=exe.parent_path(), data=folder/L"data";
+    const auto source=data/L"plugins/DemoPlugin.plugin.js";
+    require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
+        fs::is_regular_file(folder/L"portable.flag") && fs::is_regular_file(source) &&
+        pluginBytes(folder/L"DemoPlugin.plugin.js")==pluginBytes(source),
+        "Expected a disposable package with the original settings demo installed");
+    OwnedApp app;
+    launch(app,exe,{},{},{},PluginWindows::Automatic);
+    Model model(data);
+    const auto choice=plugin_client::choose(model.inspectClients(),plugin_client::visible(),{},{});
+    const HWND client=choice.target.current();
+    require(client && !choice.ambiguous,"Open one native Phoenix client to check original plugin settings");
+    wait(app,[&]{return text(control(app,701))==L"Plugins ready";},"No native plugin target");
+    send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"Demo Plugin"));
+    require(send(control(app,810),LB_GETCOUNT)==1 && text(control(app,811))==L"Enable" && workers(app,exe).empty(),
+        "Expected a disabled original plugin and no workers");
+    const auto enable=[&] {
+        click(app,811);
+        wait(app,[&]{return IsWindowEnabled(control(app,818));},"No settings for the original plugin");
+        auto children=workers(app,exe);
+        require(children.size()==1,"Expected exactly one settings worker");
+        return GetProcessId(children.front().get());
+    };
+    auto pid=enable();
+    const auto layer=[&] {
+        LayerProbe result{pid,client};
+        result.dialogWidth=560;
+        require(choice.target.current()==client && EnumWindows(findLayer,reinterpret_cast<LPARAM>(&result)),
+            "Lost the selected Phoenix window");
+        return result;
+    };
+    const auto modal=[&] {
+        HWND panel{};
+        wait(app,[&]{
+            auto sample=layer();
+            panel=sample.dialog;
+            return sample.count==1 && panel && sample.shade && GetWindow(panel,GW_HWNDNEXT)==sample.shade;
+        },"No centered original plugin dialog on Phoenix");
+        return panel;
+    };
+    const auto dismiss=[&](HWND panel) {
+        require(layer().dialog==panel,"Unexpected settings window");
+        send(panel,WM_CLOSE);
+        wait(app,[&]{return !IsWindow(panel) && !layer().count && !layer().shade;},"Settings window did not close");
+    };
+    // Only send input to a window owned by this installation's worker.
+    dismiss(modal()); // changelog
+    click(app,818);
+    const auto panel=modal();
+    wait(app,[&]{return text(control(app,700))==L"Settings opened in Phoenix." && IsWindowVisible(control(app,818));},
+        "Settings did not return to the installed plugin");
+    require(layer().dialog==panel,"Lost the settings layer");
+    send(panel,WM_SETFOCUS);
+    send(panel,WM_KEYDOWN,VK_TAB);
+    send(panel,WM_KEYDOWN,VK_RETURN);
+    click(app,828);
+    wait(app,[&]{return IsWindowEnabled(control(app,833)) && IsWindowVisible(control(app,829));},"Missing settings log");
+    if (text(control(app,829)).find(L"grandOverride true")==std::wstring::npos) {
+        click(app,833);
+        wait(app,[&]{return text(control(app,829)).find(L"grandOverride true")!=std::wstring::npos;},
+            "The original switch callback was not observed");
+    }
+    click(app,830);
+    dismiss(panel);
+    click(app,811);
+    wait(app,[&]{return workers(app,exe).empty();},"Settings worker was not stopped");
+    pid=enable();
+    require(!layer().dialog && !layer().shade,"Changelog appeared again");
+    click(app,818);
+    const auto again=modal();
+    wait(app,[&]{return IsWindowVisible(control(app,811)) && IsWindowEnabled(control(app,811));},"Missing disable");
+    click(app,811);
+    wait(app,[&]{return !IsWindow(again) && !layer().shade && workers(app,exe).empty();},
+        "Worker or dialog survived disable");
+    require(pluginBytes(folder/L"DemoPlugin.plugin.js")==pluginBytes(source),"Installed source changed during settings test");
+    close(app);
+    std::cout<<"PASS live Phoenix original BetterDiscord settings startup switch callback reload cleanup "
+             <<utf8(choice.target.executable.parent_path().filename().wstring())<<" dpi="<<GetDpiForWindow(client)<<"\n";
+}
+
 void verifyLivePlugins(const fs::path& exe) {
     const auto folder=exe.parent_path(), data=folder/L"data";
     require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
@@ -1001,6 +1083,7 @@ int wmain(int argc, wchar_t** argv) {
         if (inputWorkspace==L"--vencord-zip") { verifyVencordZip(executable); return 0; }
         if (inputWorkspace==L"--live-navigation") { verifyCurrentLink(executable); return 0; }
         if (inputWorkspace==L"--live-plugins") { verifyLivePlugins(executable); return 0; }
+        if (inputWorkspace==L"--live-settings") { verifyLiveSettings(executable); return 0; }
         require(inputWorkspace.is_absolute() && fs::is_directory(inputWorkspace), "Pass an existing absolute project-owned test workspace");
         const auto parent = fs::canonical(inputWorkspace);
         const auto workspace = parent / (L"owned-ui-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));

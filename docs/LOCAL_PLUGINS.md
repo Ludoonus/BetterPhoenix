@@ -48,7 +48,7 @@ BetterPhoenix remembers your choice separately for each installed plugin. If pla
 
 ### Change plugin settings
 
-Go to **Plugins**, select an enabled plugin and choose **Settings**. The button becomes available when a running plugin exposes settings through Vencord’s `definePluginSettings` API. Click **On** or **Off** to change a switch. For text, numbers and menus, change one field and choose **Apply**. If the plugin requests a restart, choose **Back to plugins → Reload**.
+Go to **Plugins**, select an enabled plugin and choose **Settings**. For Vencord, the plugin declares its choices with `definePluginSettings`. Click **On** or **Off** to change a switch. For text, numbers and menus, change one field and choose **Apply**. If the plugin requests a restart, choose **Back to plugins → Reload**.
 
 For example, enable **Hover Controls** in SpotifyControls to collapse the playback buttons until the pointer enters the player. Turn off **Previous Button Restarts Track** to let the plugin request the previous track even after three seconds. Whether the player accepts the request depends on the active media session.
 
@@ -59,6 +59,31 @@ You can also open the manager with a local folder from PowerShell. The path must
 ```powershell
 .\betterphoenix.exe --install-plugin "D:\Plugins\spotifyControls"
 ```
+
+### BetterDiscord settings in Phoenix
+
+In the development build, **Settings** also works for enabled `.plugin.js` files that implement `getSettingsPanel()`. Open Phoenix, wait for **Plugins ready**, then choose **Plugins → Settings**. The plugin supplies the content and handles changes. Press **Esc** to close the panel.
+
+- Use **Tab** and **Shift+Tab** to move between controls. **Enter** and **Space** activate a button. Arrow keys change a slider.
+- Select a text or number field to edit it. **Enter** saves, **Tab** saves and advances, and **Esc** cancels the edit. Select the color swatch for RGB sliders or enter a hex color.
+- Select a shortcut field, press a combination and confirm it with **Enter**. Windows records one shortcut while that field has focus. A plugin still needs a supported action to use the shortcut.
+- The Windows file chooser shares the paths you select with the plugin. Cancel to share nothing. The picker grants no permission to read those files.
+
+![The original demo showing a switch, color, dropdown and file chooser](../assets/screenshots/betterdiscord-settings.png)
+
+*The original demo running in an isolated 800 × 600 native test window.*
+
+To try it, review [Demo Plugin 0.1.0 by Zerebos](https://gist.github.com/zerebos/b13adc05f22df008ee5d0411d9d18ff0/46f4c64a45090f80cf7042851ef59fd3d5603a69) and save the [original file](https://gist.githubusercontent.com/zerebos/b13adc05f22df008ee5d0411d9d18ff0/raw/d16539a772bb840bfc3a66a6560738f7a347ecd6/DemoPlugin.plugin.js) as `DemoPlugin.plugin.js`. Drop it on the manager and enable **Demo Plugin**. Dismiss the changelog and open **Settings**. Turn on **Panel Root Setting**. In **View log**, look for `grandOverride true`. The demo logs changes and saves its version. Its example switches reset on reopening.
+
+BetterPhoenix renders supported React elements and detached DOM elements in the plugin worker. Unsupported panel formats report an error. HTML strings, arbitrary browser APIs and full visual parity remain open work. [Compatibility details](VENCORD_COMPAT.md#betterdiscord-settings) list the current controls.
+
+After building and packaging on Windows, use the original file for the following check.
+
+```powershell
+npm run package:check -- --settings-demo "C:\path\to\DemoPlugin.plugin.js"
+```
+
+The check requires SHA-256 `60643ad0a76297afecd36177183eadb3c54f2fe0dee874467373d82398d24c6e`. It compares the installed bytes before and after two launches in a disposable profile. Add `--settings-picker` on an interactive desktop to test cancelling and selecting a generated PNG in the Windows picker. Add `--live-plugins` to exercise the portable manager against one open Phoenix window.
 
 ### View a plugin log
 

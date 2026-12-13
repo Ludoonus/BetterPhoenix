@@ -47,6 +47,14 @@ The [development build](VENCORD_COMPAT.md#plugin-dialogs) showed a BetterDiscord
 
 [ViewRaw's original action](VENCORD_COMPAT.md#example-from-the-original-viewraw-plugin) rendered the synthetic message, its JSON and both copy buttons. The test captured the plugin's outgoing text in memory. Live Discord message menus are still unavailable.
 
+### BetterDiscord settings
+
+On 13 December 2026 a disposable Windows installation loaded the [original BetterDiscord Demo Plugin 0.1.0](LOCAL_PLUGINS.md#betterdiscord-settings-in-phoenix) on native Phoenix 2.0.101321 at 96 DPI. The live test enabled the file through the manager, dismissed the changelog, opened **Settings**, toggled its root switch, and read `grandOverride true` from the original callback in **View log**. Re-enabling skipped the first-run dialog. Disabling the worker with settings open removed the panel and backdrop. The source hash was identical after installation and shutdown.
+
+A separate [isolated Windows check](../native/plugins/compat/bd_settings_tests.hpp) opened all three groups. It exercised the root and category callbacks, color normalization, numeric choices, a shortcut, decimal input, a slider, radio selection, Unicode text, cancellation, a step of five and a six-character limit. It compared switch pixels with the checked state reported by Windows. The 17 disabled rows stayed outside the tab order. The optional picker test cancelled once and selected a test-generated PNG. The portable check never changes Discord account settings.
+
+A second fixture checks frozen exports with private fields, object-valued options, grouped dependencies, callbacks in order, detached DOM listeners and recovery from unsupported formats. Windows edit controls are created only during active edits. These tests establish specific [settings behaviors](VENCORD_COMPAT.md#betterdiscord-settings). A side-by-side visual comparison with the reference client and wider addon coverage remain open.
+
 ## Unmodified theme entry files
 
 The [pinned source check](../scripts/check-theme-sources.mjs) verifies SHA-256 before running the palette compiler. The Windows manager also opened, saved and reopened each entry in a separate profile. All three retained the original CSS text after line ending normalization. These entry-only results use the default offline path. The manager can also [load linked styles](GETTING_STARTED.md#load-linked-css) on request.

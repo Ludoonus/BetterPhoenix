@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <commctrl.h>
+#include <oleacc.h>
+#include <wrl/client.h>
+
+namespace bp::test {
+
+struct SettingControl {
+    RECT box{};
+    long role{}, state{};
+};
+inline bool findSetting(compat::JsCompatRuntime& runtime, const wchar_t* name, SettingControl& control) {
+    const auto window=runtime.keyboardPanel();
+    Microsoft::WRL::ComPtr<IAccessible> reader;
+    if (!window || FAILED(AccessibleObjectFromWindow(window,static_cast<DWORD>(OBJID_CLIENT),IID_PPV_ARGS(&reader)))) return false;
+    long count{};
+    RECT offset{};
+    if (FAILED(reader->get_accChildCount(&count)) || !GetWindowRect(window,&offset)) return false;
+    VARIANT child{};
+    child.vt=VT_I4;
+    for (child.lVal=1;child.lVal<=count;++child.lVal) {
+        BSTR label{};
+        reader->get_accName(child,&label);
+        const bool match=label && !std::wcscmp(name,label);
+        SysFreeString(label);
+        if (!match) continue;
+        VARIANT role{},state{};
+        long x{},y{},w{},h{};
+        if (reader->get_accRole(child,&role)!=S_OK || reader->get_accState(child,&state)!=S_OK ||
+            role.vt!=VT_I4 || state.vt!=VT_I4 || reader->accLocation(&x,&y,&w,&h,child)!=S_OK)
+            return false;
+        control={{x-offset.left,y-offset.top,x-offset.left+w,y-offset.top+h},role.lVal,state.lVal};
+        return true;
+    }
+    return false;
+}
+inline bool switchState(compat::JsCompatRuntime& runtime, const wchar_t* label, bool checked) {
+    std::vector<uint8_t> pixels;
+    int width{},height{};
+    SettingControl control;
+    if (!findSetting(runtime,label,control) || control.role!=ROLE_SYSTEM_CHECKBUTTON ||
+        !!(control.state&STATE_SYSTEM_CHECKED)!=checked ||
+        !runtime.paintCompositorSurface(pixels,width,height)) return false;
+    const auto r=control.box;
+    if (r.left<0 || r.top<0 || r.right>width || r.bottom>height || r.right-r.left<12) return false;
+    const auto white=[&](long x) {
+        const auto i=static_cast<size_t>((r.top+r.bottom)/2*width+x)*4;
+        return pixels.at(i)>245 && pixels.at(i+1)>245 && pixels.at(i+2)>245 && pixels.at(i+3)>245;
+    };
+    const auto dx=(r.right-r.left)/4;
+    return white(r.left+dx)!=checked && white(r.right-dx)==checked;
+}
+
+inline bool focusSetting(compat::JsCompatRuntime& runtime,const char* label) {
+    for (int n=0;n<36;++n) {
+        if (runtime.debugRun("String((document.activeElement?.props??document.activeElement)?.['aria-label'])")==label) return true;
+        dialogKey(runtime,VK_TAB);
+    }
+    return false;
+}
+inline HWND testEdit(compat::JsCompatRuntime& runtime,const wchar_t* expected=L"Edit") {
+    struct Lookup { HWND owner, result; const wchar_t* expected; } find{runtime.keyboardPanel(),nullptr,expected};
+    EnumThreadWindows(GetCurrentThreadId(),[](HWND w,LPARAM lp) -> BOOL {
+        auto& item=*reinterpret_cast<Lookup*>(lp);
+        wchar_t type[24]{};
+        GetClassNameW(w,type,24);
+        if (item.owner && GetPropW(w,L"BetterPhoenix.PopupOwner")==item.owner &&
+            IsWindowVisible(w) && !_wcsicmp(type,item.expected)) { item.result=w; return FALSE; }
+        return TRUE;
+    },reinterpret_cast<LPARAM>(&find));
+    return find.result;
+}
+inline bool typeSetting(compat::JsCompatRuntime& runtime,const wchar_t* text,WPARAM key) {
+    HWND field=testEdit(runtime);
+    if (!field) return false;
+    SendMessageW(field,EM_SETSEL,0,-1);
+    for (;*text;++text) SendMessageW(field,WM_CHAR,*text,1);
+    SendMessageW(field,WM_KEYDOWN,key,0);
+    runtime.tick();
+    return !IsWindow(field);
+}
+
+// Optional interactive Windows check. Only operate on the native picker
+// owned by this process and this specific offscreen test dialog.
+inline bool exerciseFilePicker(compat::JsCompatRuntime& runtime,const fs::path& folder) {
+    const auto owner=runtime.keyboardPanel();
+    if (!owner || !fs::is_regular_file(folder/L"settings.png")) return false;
+    const auto until=[&](auto predicate) {
+        const auto limit=GetTickCount64()+6000;
+        do {
+            MSG event{};
+            while (PeekMessageW(&event,nullptr,0,0,PM_REMOVE)) {
+                TranslateMessage(&event);
+                DispatchMessageW(&event);
+            }
+            runtime.tick();
+            if (predicate()) return true;
+            MsgWaitForMultipleObjectsEx(0,nullptr,12,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        } while (GetTickCount64()<limit);
+        return false;
+    };
+    for (int select=0;select<=1;++select) {
+        if (!focusSetting(runtime,"Basic Filepicker")) return false;
+        const auto count=runtime.pluginLog().size();
+        dialogKey(runtime,VK_RETURN);
+        HWND dialog=nullptr,edit=nullptr;
+        if (!until([&] {
+            dialog=GetWindow(owner,GW_ENABLEDPOPUP);
+            if (!dialog || dialog==owner || GetWindow(dialog,GW_OWNER)!=owner || !IsWindowVisible(dialog)) return false;
+            DWORD pid{};
+            GetWindowThreadProcessId(dialog,&pid);
+            if (pid!=GetCurrentProcessId()) return false;
+            wchar_t title[120]{};
+            GetWindowTextW(dialog,title,120);
+            if (!std::wstring_view(title).starts_with(L"BetterPhoenix — Share selected file paths")) return false;
+            EnumChildWindows(dialog,[](HWND child,LPARAM param)->BOOL {
+                wchar_t name[40]{},parent[40]{};
+                GetClassNameW(child,name,40);
+                GetClassNameW(GetParent(child),parent,40);
+                if (!_wcsicmp(name,L"Edit") && !_wcsicmp(parent,L"ComboBox") && IsWindowVisible(child)) {
+                    *reinterpret_cast<HWND*>(param)=child;
+                    return FALSE;
+                }
+                return TRUE;
+            },reinterpret_cast<LPARAM>(&edit));
+            return !!edit;
+        })) { std::puts("FAIL test-owned picker was not ready"); return false; }
+        if (select) {
+            const auto path=folder/L"settings.png";
+            if (!SetWindowTextW(edit,path.c_str())) return false;
+            PostMessageW(dialog,WM_COMMAND,IDOK,0);
+        } else PostMessageW(dialog,WM_CLOSE,0,0);
+        if (!until([&] { return !IsWindow(dialog) && (!select || runtime.pluginLog().size()>count); })) {
+            std::puts("FAIL test-owned picker did not complete");
+            return false;
+        }
+        if (select) {
+            const auto& log=runtime.pluginLog().back();
+            if (log.find("settings.png")==log.npos || log.find("basic file")==log.npos) return false;
+        } else if (runtime.pluginLog().size()!=count) return false;
+    }
+    std::puts("PASS original BetterDiscord file dialog cancel and selection of test-owned PNG");
+    return true;
+}
+
+inline bool originalSettingsDemo(HWND client,bool picker) {
+    const auto folder=fs::canonical(fs::current_path());
+    if (!folder.filename().wstring().starts_with(L"portable-") || !fs::is_regular_file(folder/L"portable.flag")) return false;
+    const auto source=folder/L"data/plugins/DemoPlugin.plugin.js";
+    ShowWindow(client,SW_SHOWNOACTIVATE);
+    for (int pass=0;pass<2;++pass) {
+        compat::JsCompatRuntime runtime(client,{},source);
+        runtime.enableNativePanel();
+        runtime.setPanelDpiResolver([](HWND){return 96u;});
+        const auto fail=[&](const char* stage) {
+            std::printf("FAIL original settings %s %ls %ls\n",stage,runtime.error().c_str(),runtime.lastError().c_str());
+            for (const auto& entry:runtime.pluginLog()) std::printf("  %s\n",entry.c_str());
+            return false;
+        };
+        if (!runtime.loadStorage(folder,L"settings-demo-test") || !runtime.start() ||
+            !runtime.invokeLifecycle("start") || !runtime.flushStorage(true) || !runtime.hasSettings()) return fail("start");
+        RECT r{};
+        runtime.tick();
+        if (!pass) {
+            if (!centeredDialog(runtime,client,560,r) ||
+                runtime.debugRun("document.bpDialog.querySelectorAll('.bd-changelog-title').length")!="4" ||
+                runtime.debugRun("document.bpDialog.querySelector('.bp-dialog-title').textContent")!="Demo Plugin")
+                return fail("changelog");
+            if (!saveDialog(runtime,r,folder/L"changelog.png")) return fail("changelog frame");
+            dialogKey(runtime,VK_ESCAPE);
+        }
+        if (dialogShade(client)) return fail("changelog persistence");
+        const auto response=runtime.editSettings({});
+        if (response.find("\"dialog\":true")==response.npos || !centeredDialog(runtime,client,560,r)) {
+            std::printf("Settings result %s\n",response.c_str());
+            return fail("open");
+        }
+        if (runtime.debugRun("document.bpDialog.querySelectorAll('.bd-settings-group').length")!="3" ||
+            runtime.debugRun("document.bpDialog.querySelectorAll('.bd-setting-item').length")!="1")
+            return fail("groups");
+        if (!switchState(runtime,L"Panel Root Setting",false)) return fail("off pixels and state");
+        dialogKey(runtime,VK_TAB);
+        dialogKey(runtime,VK_RETURN);
+        if (!switchState(runtime,L"Panel Root Setting",true)) return fail("on pixels and state");
+        if (runtime.pluginLog().empty() || runtime.pluginLog().back().find("grandOverride")==std::string::npos ||
+            runtime.pluginLog().back().find("true")==std::string::npos)
+            return fail("original root switch callback");
+        if (!pass && !saveDialog(runtime,r,folder/L"settings.png")) return fail("settings frame");
+        dialogKey(runtime,VK_TAB);
+        dialogKey(runtime,VK_SPACE);
+        if (runtime.debugRun("document.bpDialog.querySelectorAll('.bd-setting-item').length")!="10")
+            return fail("drawer");
+        if (!pass && (!centeredDialog(runtime,client,560,r) || !saveDialog(runtime,r,folder/L"expanded.png"))) return fail("drawer frame");
+        dialogKey(runtime,VK_TAB); // Color swatch
+        dialogKey(runtime,VK_TAB); // Hex field
+        dialogKey(runtime,VK_RETURN);
+        if (!typeSetting(runtime,L"#1aB",VK_RETURN)) return fail("native editor");
+        if (runtime.pluginLog().empty() || runtime.pluginLog().back().find("#11aabb")==std::string::npos)
+            return fail("hex callback");
+        const auto reported=[&](const char* id,const char* value) {
+            if (runtime.pluginLog().empty()) return false;
+            const auto& entry=runtime.pluginLog().back();
+            return entry.find("basic")!=entry.npos && entry.find(id)!=entry.npos && entry.find(value)!=entry.npos;
+        };
+        if (!focusSetting(runtime,"Basic Dropdown")) return fail("dropdown focus");
+        dialogKey(runtime,VK_RETURN);
+        if (!focusSetting(runtime,"Test 1")) return fail("dropdown option");
+        dialogKey(runtime,VK_RETURN);
+        if (!reported("dropdown","50")) return fail("dropdown value");
+        if (!pass && picker && !exerciseFilePicker(runtime,folder)) return fail("file chooser");
+        if (!focusSetting(runtime,"Basic Keybind")) return fail("shortcut focus");
+        dialogKey(runtime,VK_RETURN);
+        const auto shortcut=testEdit(runtime,HOTKEY_CLASSW);
+        if (!shortcut) return fail("shortcut control");
+        SendMessageW(shortcut,HKM_SETHOTKEY,MAKEWORD('J',HOTKEYF_CONTROL|HOTKEYF_SHIFT),0);
+        SendMessageW(shortcut,WM_KEYDOWN,VK_RETURN,0);
+        runtime.tick();
+        if (IsWindow(shortcut) || !reported("keybind","J")) return fail("shortcut callback");
+        if (!focusSetting(runtime,"Basic Number")) return fail("number focus");
+        dialogKey(runtime,VK_RETURN);
+        if (!typeSetting(runtime,L"61.25",VK_RETURN) || !reported("number","61.25")) return fail("decimal");
+        if (!focusSetting(runtime,"First")) return fail("radio focus");
+        dialogKey(runtime,VK_RETURN);
+        if (!reported("radio","33")) return fail("radio");
+        if (!focusSetting(runtime,"Basic Slider")) return fail("slider focus");
+        dialogKey(runtime,VK_RIGHT);
+        if (!reported("slider","31")) return fail("slider");
+        if (!focusSetting(runtime,"Basic Textbox")) return fail("textbox focus");
+        const auto count=runtime.pluginLog().size();
+        dialogKey(runtime,VK_RETURN);
+        if (!typeSetting(runtime,L"cancel",VK_ESCAPE) || runtime.pluginLog().size()!=count) return fail("cancel");
+        dialogKey(runtime,VK_RETURN);
+        if (!typeSetting(runtime,L"café 東京",VK_TAB) || !reported("text","café 東京")) return fail("Unicode");
+        if (!focusSetting(runtime,"Advanced Settings")) return fail("advanced group");
+        dialogKey(runtime,VK_RETURN);
+        if (!focusSetting(runtime,"Increase Advanced Number")) return fail("step focus");
+        dialogKey(runtime,VK_SPACE);
+        if (runtime.pluginLog().back().find("advanced-number 55")==std::string::npos) return fail("number step");
+        if (!focusSetting(runtime,"Advanced Textbox")) return fail("text limit focus");
+        dialogKey(runtime,VK_RETURN);
+        if (!typeSetting(runtime,L"abcdefghi",VK_TAB) ||
+            runtime.pluginLog().back().find("advanced-text abcdef")==std::string::npos ||
+            runtime.pluginLog().back().find("abcdefg")!=std::string::npos) return fail("text limit");
+        if (!focusSetting(runtime,"Disabled Settings")) return fail("disabled group");
+        dialogKey(runtime,VK_RETURN);
+        if (runtime.debugRun("document.bpDialog.querySelectorAll('.bd-setting-disabled').length")!="17")
+            return fail("disabled rows");
+        dialogKey(runtime,VK_TAB);
+        if (runtime.debugRun("document.activeElement===document.bpDialog.querySelector('.bp-dialog-close')")!="true")
+        {
+            std::printf("Focus %s\n",runtime.debugRun(R"JS(JSON.stringify([document.activeElement?.tagName,
+                document.activeElement?.props?.["aria-label"],document.activeElement?.className,document.bpDialog?.dialogId,
+                document.activeElement?.disabled,document.activeElement?.props?.disabled]))JS").c_str());
+            return fail("disabled tab order");
+        }
+        dialogKey(runtime,VK_ESCAPE);
+        if (dialogShade(client) || !runtime.invokeLifecycle("stop")) return fail("dismiss");
+        runtime.stop();
+    }
+    ShowWindow(client,SW_HIDE);
+    std::puts("PASS original BetterDiscord changelog once, lazy settings, typed callback, drawer, restart and shutdown");
+    return true;
+}
+
+inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
+    const auto source=workspace/L"Settings.plugin.js";
+    std::ofstream(source) << R"JS(
+        /** @name Panel test */
+        const api=new BdApi("Panel test");
+        const h=api.React.createElement, C=api.Components;
+        const choice=Object.freeze({nested:42});
+        globalThis.events=[];
+        globalThis.mode="standard";
+        globalThis.count=0;
+        function Controls() {
+            const [active,set]=api.React.useState(false);
+            return h(C.Flex,{direction:C.Flex.Direction.VERTICAL,style:{gap:"5px"}},
+                h(C.Text,{strong:true,size:C.Text.Sizes.SIZE_16},"Example"),
+                h(C.SettingItem,{name:"Controlled"},h(C.SwitchInput,{
+                    "aria-label":"Custom switch",value:active,onChange(next){events.push(next);set(next);}
+                })),
+                h(C.Checkbox,{label:"Checkbox",defaultValue:false,onChange(value){events.push("box:"+value);}}),
+                h(C.NumberInput,{"aria-label":"Custom number",defaultValue:50,min:10,max:90,
+                    onChange(value){events.push(typeof value+":"+value);}}),
+                h(C.Button,{"aria-label":"Apply",color:C.Button.Colors.GREEN,
+                    onClick:()=>events.push(active?"enabled":"disabled")},"Apply"),
+                api.UI.buildSettingItem({type:"text",id:"nested",name:"Local",value:"before",
+                    onChange(text){events.push(text);}}));
+        }
+        module.exports=Object.freeze(new class {
+            #opened=0;
+            start() { if (C!==BdApi.Components) throw Error("Component identity"); }
+            stop() { events.push("stop"); }
+            getSettingsPanel() {
+                count=++this.#opened;
+                if (mode==="throw") throw Error("Example rejected");
+                if (mode==="unsupported") return "string markup";
+                if (mode==="html") {
+                    const node=globalThis.rootNode=api.DOM.createElement("div");
+                    const button=api.DOM.createElement("button",{"aria-label":"Original node",textContent:"Original"});
+                    button.addEventListener("click",()=>{events.push("element");button.textContent="Done";});
+                    node.append(button);
+                    return node;
+                }
+                if (mode==="custom") return h(Controls);
+                return BdApi.UI.buildSettingsPanel({
+                    settings:[
+                        Object.freeze({type:"switch",id:"same",name:"Root",value:false,
+                            onChange(v){events.push("item:"+v);api.Data.save("enabled",v);}}),
+                        {type:"dropdown",id:"select",name:"Select",value:null,enableWith:"same",
+                            options:[{label:"Exact",value:choice}]},
+                        {type:"category",id:"advanced",name:"Details",shown:false,collapsible:true,settings:[
+                            {type:"switch",id:"same",name:"Nested",value:false},
+                            {type:"switch",id:"extra",name:"Extra",value:false,disableWith:"same"},
+                            {type:"text",id:"skip",name:"Hidden",hidden:true}
+                        ]}
+                    ],
+                    getDrawerState(id,initial){events.push("read:"+id+":"+initial);return true;},
+                    onDrawerToggle(id,shown){events.push("drawer:"+id+":"+shown);},
+                    onChange(group,id,next){events.push([String(group),id,next===choice?"identity":next].join("/"));}
+                });
+            }
+        });
+    )JS";
+    ShowWindow(client,SW_SHOWNOACTIVATE);
+    compat::JsCompatRuntime runtime(client,{},source);
+    runtime.enableNativePanel();
+    runtime.setPanelDpiResolver([](HWND){return 96u;});
+    const auto fail=[&](const char* stage) {
+        std::printf("FAIL BD settings %s %ls %ls %s\n",stage,runtime.error().c_str(),runtime.lastError().c_str(),
+            runtime.debugRun("JSON.stringify([count,events,document.activeElement?.props?.['aria-label']])").c_str());
+        return false;
+    };
+    const auto check=[&](const char* expression) {return runtime.debugRun(expression)=="true";};
+    RECT r{};
+    const auto open=[&] {
+        const auto response=runtime.editSettings({});
+        return response.find("\"dialog\":true")!=response.npos && centeredDialog(runtime,client,560,r);
+    };
+    const auto activate=[&](const char* label) {
+        if (!focusSetting(runtime,label)) return false;
+        dialogKey(runtime,VK_RETURN);
+        return true;
+    };
+    if (!runtime.loadStorage(workspace,L"settings-case") || !runtime.start() ||
+        !runtime.invokeLifecycle("start") || !runtime.flushStorage(true) || !runtime.hasSettings()) return false;
+    runtime.setClientWindowResolver([] {return HWND{};});
+    if (runtime.editSettings({}).find("Open Phoenix")==std::string::npos || !check("count===0")) return fail("offline");
+    runtime.setClientWindowResolver([client] {return client;});
+    if (!open() || !open() || !check("count===1 && events.join()==='read:advanced:false'")) return fail("lazy");
+    SettingControl control;
+    if (findSetting(runtime,L"Select",control) || findSetting(runtime,L"Extra",control) ||
+        findSetting(runtime,L"Hidden",control) || !activate("Root") ||
+        !check("events.slice(-2).join() === 'item:true,null/same/true' && BdApi.Data.load('Panel test','enabled') === true"))
+        return fail("switch order and dependencies");
+    if (!activate("Select") || !activate("Exact") || !check("events.at(-1)==='null/select/identity'"))
+        return fail("option object identity");
+    if (!activate("Nested") || !findSetting(runtime,L"Extra",control) || !check("events.at(-1)==='advanced/same/true'"))
+        return fail("group scope");
+    if (!activate("Details") || findSetting(runtime,L"Extra",control) || !check("events.at(-1)==='drawer:advanced:false'"))
+        return fail("drawer");
+    dialogKey(runtime,VK_ESCAPE);
+    if (dialogShade(client) || !check("!document.head.firstChild")) return fail("styles");
+    runtime.debugRun("mode='throw'");
+    if (runtime.editSettings({}).find("Example rejected")==std::string::npos ||
+        !check("count===2 && !document.bpDialog")) return fail("throwing panel");
+    runtime.debugRun("mode='unsupported'");
+    if (runtime.editSettings({}).find("cannot display")==std::string::npos ||
+        !check("count===3 && !document.bpDialog")) return fail("unsupported panel");
+    runtime.debugRun("mode='html'");
+    if (!open() || !check("rootNode.isConnected && document.bpDialog.contains(rootNode)") ||
+        !activate("Original node") || !check("events.at(-1)==='element' && rootNode.firstChild.textContent==='Done'"))
+        return fail("DOM listener");
+    dialogKey(runtime,VK_ESCAPE);
+    if (!check("!rootNode.isConnected && !rootNode.parentNode")) return fail("DOM detach");
+    runtime.debugRun("mode='custom'");
+    if (!open() || !check("count===5") || !switchState(runtime,L"Custom switch",false) ||
+        !activate("Custom switch") || !switchState(runtime,L"Custom switch",true) ||
+        !activate("Checkbox") || !check("events.at(-1)==='box:true'")) return fail("components");
+    if (!activate("Custom number") || !typeSetting(runtime,L"99",VK_RETURN) ||
+        !check("events.at(-1)==='box:true'") || !activate("Custom number") || !typeSetting(runtime,L"32",VK_TAB) ||
+        !check("events.at(-1)==='number:32'") || !activate("Apply") || !check("events.at(-1)==='enabled'"))
+        return fail("numeric bounds and typed value");
+    if (!activate("Local") || !typeSetting(runtime,L"finished",VK_RETURN) || !check("events.at(-1)==='finished'"))
+        return fail("single setting");
+    if (!activate("Local")) return fail("shutdown focus");
+    HWND editor=testEdit(runtime);
+    if (!editor || !runtime.invokeLifecycle("stop")) return fail("stop");
+    runtime.stop();
+    if (IsWindow(editor) || dialogShade(client) || panelFor(client)) return false;
+    ShowWindow(client,SW_HIDE);
+    std::puts("PASS BetterDiscord native settings private receiver lazy drawer dependency scope object identity text and component cleanup");
+    return true;
+}
+
+} // namespace bp::test

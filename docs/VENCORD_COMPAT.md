@@ -127,6 +127,21 @@ The [portable test](../native/plugins/compat/modal_tests.hpp) compares the insta
 
 The example uses a local menu provider. **ViewRaw still needs a live Discord message menu.** No real messages or system clipboard contents were read. Code blocks display plain text. Syntax highlighting, media dialogs, arbitrary Markdown, text input and full visual parity remain unverified. The separate live check uses an independent BetterDiscord package to open and confirm a dialog on Phoenix.
 
+### BetterDiscord settings
+
+The development build recognizes `getSettingsPanel()` on an enabled BetterDiscord single-file plugin. **Settings** invokes the original instance, once per opening. Reopening an active panel leaves its current React state intact. The [native settings tests](../native/plugins/compat/bd_settings_tests.hpp) exercise a frozen export with private fields and a panel that returns an existing DOM element. A missing client or unsupported return value produces a message. [Try the unmodified upstream demo](LOCAL_PLUGINS.md#betterdiscord-settings-in-phoenix).
+
+| Contract | Current coverage |
+| --- | --- |
+| [`BdApi.UI.buildSettingsPanel` and `buildSettingItem`](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/ui.ts) | React elements, switch dependencies, drawer callbacks, hidden and disabled items. The item callback runs before the panel callback with the original value. The panel receives the category ID or `null`, setting ID and value. Object-valued options preserve identity. |
+| [`BdApi.Components`](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/components.ts) | `SettingItem`, `SettingGroup`, `SwitchInput`, `Checkbox`, `SliderInput`, `TextInput`, `SearchInput`, `NumberInput`, `DropdownInput`, `RadioInput`, `KeybindInput`, `ColorInput` and basic `Button`, `Text`, `Flex` and `ErrorBoundary` components. Standalone inputs distinguish controlled values from defaults. |
+| `BdApi.UI.showChangelogModal` | Title, version, blurb, sections, list items, React content and dismissal. Video and remote media are outside this path. |
+| Native input | Text and numbers commit on confirmation or when moving to another control. Edits are single-line and limited to 4,096 UTF-16 units. The shortcut editor accepts one Windows shortcut with a main key and modifiers. Color editing accepts hex and RGB. File controls return selected paths, up to 32 files and 32,768 characters in total. The file chooser runs separately from the plugin event loop. |
+
+The [settings renderer](../native/plugins/compat/vencord/bd-settings.jsx) shares the normal React host and dialog stack. Only an activated field needs a Windows edit control. The file picker never reads the selected files. Disabled descendants do not accept pointer or keyboard input. The native accessibility provider exposes the switch state and the open or closed state of a drawer. The renderer limits opacity blending to the visible part of each group. That keeps long scrolled panels within the existing 16 MiB copy budget.
+
+The Windows controls differ in appearance and editing behavior from the browser controls. Per-keystroke text callbacks, every component prop, table editors, browser File objects and arbitrary HTML strings are unsupported. A plugin also needs the live Discord APIs it calls outside its settings panel.
+
 ### Toast messages
 
 Versions 0.1.8 and later show transient messages over the selected Phoenix window when plugin windows are enabled. Each worker has independent top and bottom stacks. The messages ignore pointer input and leave the existing interactive panel and keyboard focus alone.

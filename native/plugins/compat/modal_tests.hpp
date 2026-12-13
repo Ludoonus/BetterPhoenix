@@ -32,6 +32,17 @@ inline bool centeredDialog(compat::JsCompatRuntime& runtime, HWND client, int wi
     }
     return true;
 }
+// Capture a worker's test-owned dialog surface. No desktop pixels are read.
+inline bool saveDialog(compat::JsCompatRuntime& runtime, RECT r, const fs::path& frame) {
+    std::vector<uint8_t> pixels;
+    int width{},height{};
+    if (!runtime.paintCompositorSurface(pixels,width,height) || width!=r.right || height!=r.bottom)
+        return false;
+    CLSID encoder{};
+    Gdiplus::Bitmap image(width,height,width*4,PixelFormat32bppPARGB,pixels.data());
+    return !fs::exists(frame) && SUCCEEDED(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}",&encoder)) &&
+        image.Save(frame.c_str(),&encoder,nullptr)==Gdiplus::Ok;
+}
 inline void dialogKey(compat::JsCompatRuntime& runtime, WPARAM key) {
     const auto panel=runtime.keyboardPanel();
     if (!panel) return;
@@ -265,18 +276,7 @@ inline bool originalMessageDialog(HWND client) {
                 JSON.parse(blocks[1].textContent).author.id==="abcd" &&
                 !("deleted" in JSON.parse(blocks[1].textContent));
         })())JS")) return false;
-    {
-        // Capture just this synthetic message surface, never the desktop.
-        std::vector<uint8_t> pixels;
-        int width{},height{};
-        if (!runtime.paintCompositorSurface(pixels,width,height) || width!=r.right || height!=r.bottom)
-            return false;
-        const auto frame=root/L"dialog.png";
-        CLSID encoder{};
-        Gdiplus::Bitmap image(width,height,width*4,PixelFormat32bppPARGB,pixels.data());
-        if (fs::exists(frame) || FAILED(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}",&encoder)) ||
-            image.Save(frame.c_str(),&encoder,nullptr)!=Gdiplus::Ok) return false;
-    }
+    if (!saveDialog(runtime,r,root/L"dialog.png")) return false;
     if (!clickPanel(runtime,client,170,r.bottom-33) || !clickPanel(runtime,client,550,r.bottom-33) ||
         !probe(R"JS(copies.length===2 && copies[0]===document.querySelectorAll("pre")[1].textContent &&
             copies[1]==="<test> & plain text")JS")) return false;

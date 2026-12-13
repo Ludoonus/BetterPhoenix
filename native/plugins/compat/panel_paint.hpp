@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include <cstring>
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -376,23 +377,43 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
     g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
     // Opacity applies once to the composited subtree. Interpolating from
     // its saved backdrop preserves overlaps and premultiplied edge alpha.
-    struct Group { unsigned alpha; std::vector<uint8_t> backdrop; };
+    struct Group { unsigned alpha; size_t offset, row; std::vector<uint8_t> backdrop; };
+    const size_t stride=static_cast<size_t>(width)*4;
     std::vector<Group> groups;
     size_t budget = 16 * 1024 * 1024;
     for (uint32_t i = 0; i < count; i++) {
         const auto op = ops.at(i);
         const auto kind = op.at(0).u32();
         if (kind == 4) {
-            if (out.size() > budget || groups.size() >= 16) return false;
-            budget -= out.size();
+            // Include a physical pixel on each side for antialiasing. Copy
+            // only the pixels that this subtree can touch in the viewport.
+            const int left=std::clamp(static_cast<int>(std::floor(op.number(2)*scale))-1,0,width);
+            const int top=std::clamp(static_cast<int>(std::floor(op.number(3)*scale))-1,0,h);
+            const int right=std::clamp(static_cast<int>(std::ceil(op.number(4)*scale))+1,0,width);
+            const int bottom=std::clamp(static_cast<int>(std::ceil(op.number(5)*scale))+1,0,h);
+            const auto end=op.at(6).u32();
+            if (end<=i || end>=count) return false;
+            if (right<=left || bottom<=top) { i=end; continue; }
+            const size_t row=static_cast<size_t>(right-left)*4;
+            const size_t bytes=row*(bottom-top);
+            if (bytes>budget || groups.size()>=16) return false;
+            budget-=bytes;
             g.Flush(Gdiplus::FlushIntentionSync);
-            groups.push_back({std::min(op.at(1).u32(), 255u), out});
+            Group group{std::min(op.at(1).u32(),255u),
+                static_cast<size_t>(top*width+left)*4,row,{}};
+            group.backdrop.resize(bytes);
+            for (size_t dst=0,src=group.offset;dst<bytes;dst+=row,src+=stride)
+                std::memcpy(group.backdrop.data()+dst,out.data()+src,row);
+            groups.push_back(std::move(group));
         } else if (kind == 5) {
             if (groups.empty()) return false;
             g.Flush(Gdiplus::FlushIntentionSync);
-            const auto& group = groups.back();
-            for (size_t j = 0; j < out.size(); ++j)
-                out[j] = static_cast<uint8_t>((group.backdrop[j]*(255-group.alpha) + out[j]*group.alpha + 127)/255);
+            const auto& group=groups.back();
+            for (size_t dst=group.offset,src=0;src<group.backdrop.size();dst+=stride,src+=group.row) {
+                for (size_t j=0;j<group.row;++j)
+                    out[dst+j]=static_cast<uint8_t>((group.backdrop[src+j]*(255-group.alpha) +
+                        out[dst+j]*group.alpha+127)/255);
+            }
             groups.pop_back();
         } else draw(g, op, cover, kind);
     }

@@ -240,11 +240,20 @@ try {
       console.log('Test dialog image in ' + evidence);
     }
   }
-  if (args.includes('--reply-factory')) {
-    const bytes = await readFile(option('--reply-factory'));
-    if (sha256(bytes) !== 'de1e0e150271014fca31870043fc3d0200eb106f6bc85564e16cecb7c2edf448')
-      throw Error('Expected the pinned NoReplyMention plugin. See docs/LOCAL_PLUGINS.md.');
-    const entry = 'NoReplyMention.plugin.js';
+  if (args.includes('--settings-picker') && !args.includes('--settings-demo'))
+    throw Error('The file picker check needs --settings-demo.');
+  for (const [flag, entry, digest, command, marker] of [
+    ['--reply-factory', 'NoReplyMention.plugin.js',
+      'de1e0e150271014fca31870043fc3d0200eb106f6bc85564e16cecb7c2edf448', '--test-reply-factory',
+      'PASS original NoReplyMention factory metadata local action patch restore repeat and unavailable target'],
+    ['--settings-demo', 'DemoPlugin.plugin.js',
+      '60643ad0a76297afecd36177183eadb3c54f2fe0dee874467373d82398d24c6e',
+      args.includes('--settings-picker') ? '--test-settings-picker' : '--test-settings-demo',
+      'PASS original BetterDiscord changelog once, lazy settings, typed callback, drawer, restart and shutdown']
+  ]) {
+    if (!args.includes(flag)) continue;
+    const bytes = await readFile(option(flag));
+    if (sha256(bytes) !== digest) throw Error('Expected the pinned ' + entry + '. See docs/LOCAL_PLUGINS.md.');
     const source = path.join(temporary, entry);
     await writeFile(source, bytes, { flag: 'wx' });
     await install(source);
@@ -253,11 +262,29 @@ try {
     const probe = path.resolve(project, option('--test-dir', 'build/desktop'), 'bd-package-tests.exe');
     if (await realpath(probe) !== probe || !probe.startsWith(path.join(project, 'build') + path.sep))
       throw Error('Expected the native package probe from this build.');
-    const result = await execute(probe, ['--test-reply-factory'],
-      { cwd: temporary, env: environment, windowsHide: true, timeout: 15000, maxBuffer: 65536 });
-    if (!result.stdout.includes('PASS original NoReplyMention factory metadata local action patch restore repeat and unavailable target') ||
-        !(await readFile(installed)).equals(bytes)) throw Error('Original factory lifecycle or source identity failed.');
+    const result = await execute(probe, [command],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
+    if (!result.stdout.includes(marker) || !(await readFile(installed)).equals(bytes))
+      throw Error('Original lifecycle or source identity failed for ' + entry);
+    if (command === '--test-settings-picker' &&
+        !result.stdout.includes('PASS original BetterDiscord file dialog cancel and selection of test-owned PNG'))
+      throw Error('Unverified file selection.');
     console.log(result.stdout.trim());
+    if (flag === '--settings-demo' && args.includes('--live-plugins')) {
+      const ui = path.join(path.dirname(probe), 'desktop-ui-tests.exe');
+      if (await realpath(ui) !== ui) throw Error('Expected the native desktop UI probe in this build.');
+      const live = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--live-settings'],
+        { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
+      if (!live.stdout.includes('PASS live Phoenix original BetterDiscord settings startup switch callback reload cleanup') ||
+          !(await readFile(installed)).equals(bytes)) throw Error('Live original settings failed.');
+      console.log(live.stdout.trim());
+    }
+    if (capturePanel && flag === '--settings-demo') {
+      const evidence = await mkdtemp(path.join(base, 'settings-frames-'));
+      for (const name of ['changelog.png', 'settings.png', 'expanded.png'])
+        await writeFile(path.join(evidence, name), await readFile(path.join(temporary, name)), { flag: 'wx' });
+      console.log('Test settings images in ' + evidence);
+    }
   }
   const fixtures = path.join(project, 'tests', 'fixtures', 'flux');
   await install(path.join(fixtures, 'vencord'));

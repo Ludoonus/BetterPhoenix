@@ -37,8 +37,11 @@ struct Controls {
         else for (size_t i=0;i<items.size();++i) {
             if (next[i].label!=items[i].label)
                 NotifyWinEvent(EVENT_OBJECT_NAMECHANGE,window,OBJID_CLIENT,static_cast<long>(i+1));
-            if (next[i].value!=items[i].value)
+            if (next[i].value!=items[i].value) {
                 NotifyWinEvent(EVENT_OBJECT_VALUECHANGE,window,OBJID_CLIENT,static_cast<long>(i+1));
+                if (!items[i].rangeId)
+                    NotifyWinEvent(EVENT_OBJECT_STATECHANGE,window,OBJID_CLIENT,static_cast<long>(i+1));
+            }
         }
         if (moved && selected && GetFocus()==window)
             NotifyWinEvent(EVENT_OBJECT_FOCUS,window,OBJID_CLIENT,selected);
@@ -143,13 +146,26 @@ public:
         if (!valid(s,child)) return E_INVALIDARG;
         if (!child.lVal) return number(p,ROLE_SYSTEM_PANE);
         const auto& item=s->items[child.lVal-1];
+        if (item.role=="switch" || item.role=="checkbox") return number(p,ROLE_SYSTEM_CHECKBUTTON);
+        if (item.role=="radio") return number(p,ROLE_SYSTEM_RADIOBUTTON);
+        if (item.role=="textbox") return number(p,ROLE_SYSTEM_TEXT);
+        if (item.role=="hotkey") return number(p,ROLE_SYSTEM_HOTKEYFIELD);
         return number(p,item.rangeId?ROLE_SYSTEM_SLIDER:item.role=="link"?ROLE_SYSTEM_LINK:ROLE_SYSTEM_PUSHBUTTON);
     }
     HRESULT STDMETHODCALLTYPE get_accState(VARIANT child,VARIANT* p) override {
         auto s=state();
         if (!valid(s,child)) return E_INVALIDARG;
         const bool focused=GetFocus()==s->window && child.lVal==s->focus;
-        return number(p,STATE_SYSTEM_FOCUSABLE | (focused?STATE_SYSTEM_FOCUSED:0));
+        long flags=STATE_SYSTEM_FOCUSABLE | (focused?STATE_SYSTEM_FOCUSED:0);
+        if (child.lVal) {
+            const auto& item=s->items[child.lVal-1];
+            if (item.role=="switch" || item.role=="checkbox" || item.role=="radio") {
+                if (item.value==L"true") flags|=STATE_SYSTEM_CHECKED;
+                if (item.value==L"mixed") flags|=STATE_SYSTEM_MIXED;
+            } else if (item.role=="disclosure")
+                flags|=item.value==L"true" ? STATE_SYSTEM_EXPANDED : STATE_SYSTEM_COLLAPSED;
+        }
+        return number(p,flags);
     }
     HRESULT STDMETHODCALLTYPE get_accFocus(VARIANT* p) override {
         if (!p) return E_POINTER;

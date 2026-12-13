@@ -31,6 +31,83 @@ function create(css, props = {}, children = [], parseColor = () => assert.fail("
   };
 }
 
+test('fixed flex items follow main-axis alignment and text respects its content box', () => {
+  const positions = mode => {
+    const style = '.row{display:flex;width:100px;gap:4px;padding:0 8px;justify-content:' + mode + '}' +
+      '.row button{width:20px;height:20px}';
+    const child = () => ({tagName:'BUTTON', textContent:'x', childNodes:[]});
+    return Array.from(create(style, {className:'row'}, [child(), child()]).paint(0)[1], op => op[1]);
+  };
+  assert.deepEqual(positions('flex-start'), [8,32]);
+  assert.deepEqual(positions('flex-end'), [48,72]);
+  assert.deepEqual(positions('center'), [28,52]);
+  assert.deepEqual(positions('space-between'), [8,72]);
+  assert.deepEqual(positions('space-around'), [18,62]);
+  const padded = create('button{padding:3px 9px 5px 11px;height:40px}',
+    {tagName:'BUTTON',textContent:'Option'}).paint(0);
+  assert.deepEqual(Array.from(padded[1][0].slice(1,5)), [11,3,300,32]);
+  const button = {tagName:'BUTTON', textContent:'child', childNodes:[], onClick() {}};
+  assert.equal(create('', { inert:true }, [button]).paint(0)[2].length, 0);
+});
+
+test('nested translucent groups cover child overflow and untouched siblings stay outside the copy', () => {
+  const square = (left, top) => ({ tagName:'DIV', childNodes:[],
+    style:{ position:'absolute', left:left+'px', top:top+'px', width:'10px', height:'10px', background:'#123456' } });
+  const inner = {tagName:'DIV',style:{opacity:'0.5',height:'12px'},childNodes:[square(80,2),square(104,24)]};
+  const panel = create('', {style:{opacity:'0.75'}}, [inner, square(0,40)]);
+  const ops = panel.paint(0)[1];
+  assert.deepEqual(Array.from(ops[0]), [4,191,0,2,114,50,6]);
+  assert.deepEqual(Array.from(ops[1]), [4,128,80,2,114,34,4]);
+  assert.equal(ops[ops[1][6]][0], 5);
+  assert.equal(ops[ops[0][6]][0], 5);
+});
+
+test('settings input and picker results belong to one connected control in the current dialog', () => {
+  for (const type of ['text', 'file']) {
+    const changes = [];
+    const dialog = { tagName: 'DIV', childNodes: [], contains(n) { return this.childNodes.includes(n); } };
+    const document = { bpDialog: dialog, body: {tagName:'BODY',childNodes:[]}, head: {childNodes:[]} };
+    const panel = runInNewContext(source(layout), {document, window: {innerWidth:800,innerHeight:600}},
+      {timeout:1000})(() => null);
+    const paint = () => panel.paint(320,false,'',0,false,undefined,180);
+    function add() {
+      const node = { tagName:'INPUT', parentNode:dialog, childNodes:[], isConnected:true,
+        props:{type, value:'original', maxLength:20, accept:'.png', 'aria-label':'Example',
+          onChange:e => changes.push([e.target,e.paths ?? e.target.value])},
+        style:{height:'32px',width:'200px'} };
+      dialog.childNodes = [node];
+      return node;
+    }
+    const choose = () => {
+      paint();
+      const result = panel.event(5,5,'click');
+      assert.ok(Array.isArray(result) && result[0] > 0,type);
+      assert.deepEqual(result.slice(1).join(','),type === 'file' ? '0,0,.png' : '20');
+      return result[0];
+    };
+    const value = type === 'file' ? ['selected.png'] : 'updated';
+    const commit = id => panel.event(value,false,type === 'file' ? 'files' : 'edit',id);
+    const old = add();
+    const previous = choose();
+    old.isConnected = false;
+    const current = add();
+    assert.equal(commit(previous),false);
+    const id = choose();
+    assert.notEqual(id,previous);
+    assert.equal(commit(previous),false);
+    current.props.disabled = true;
+    assert.equal(commit(id),false);
+    current.props.disabled = false;
+    document.bpDialog = undefined;
+    assert.equal(commit(id),false);
+    document.bpDialog = dialog;
+    assert.equal(panel.event(value,false,type === 'file' ? 'edit' : 'files',id),false);
+    assert.deepEqual(changes,[]);
+    assert.equal(commit(id),true);
+    assert.deepEqual(changes,[[current,value]]);
+  }
+});
+
 test('passive feedback uses measured text, isolated roots, theme colors and bounded timers', async () => {
   const timers = new Map();
   const document = {

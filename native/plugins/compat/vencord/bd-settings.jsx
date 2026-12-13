@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: Apache-2.0
+// BetterDiscord builders return ordinary React elements. The original plugin
+// owns the values it persists and all callbacks, even for nested controls.
+import React, { useLayoutEffect, useState } from "react";
+import { Modal, openModal, isModalOpen } from "./modals";
+
+const css = [
+    ".bd-changelog-title{font-size:16px;font-weight:600;line-height:22px;margin:10px 0 5px}",
+    ".bd-changelog-added{color:#63d99e}.bd-changelog-improved{color:#a9baff}",
+    ".bd-changelog-progress{color:#ebc57e}.bd-changelog-fixed{color:#ff969e}",
+    ".bd-changelog-entry{line-height:20px;margin:0 0 6px 0}",
+    ".bd-settings-group{margin:10px 0 0}",
+    ".bd-settings-title{display:flex;align-items:center;gap:12px;min-height:40px;padding:9px 12px;",
+    "background:var(--background-mod-strong);border-radius:7px;font-size:16px;font-weight:600}",
+    ".bd-settings-caret{width:20px;text-align:center}",
+    ".bd-setting-item{padding:14px 4px;border-bottom:1px solid #ffffff17}",
+    ".bd-setting-disabled{opacity:0.5}",
+    ".bd-setting-row{display:flex;align-items:center;gap:12px}",
+    ".bd-setting-name{font-weight:600;line-height:21px}",
+    ".bd-setting-note{color:var(--interactive-icon-default);font-size:14px;line-height:19px;margin:4px 0 0}",
+    ".bd-setting-control{color:var(--text-default);background:#00000038;font-size:14px;",
+    "border-radius:7px;padding:8px 12px;min-height:34px;line-height:18px}",
+    ".bd-setting-control:hover,.bd-settings-title:hover{background:var(--background-mod-strong)}",
+    ".bd-setting-selected,.bd-setting-selected:hover{background:var(--control-primary-background-default);",
+    "color:var(--control-primary-text-default)}",
+    ".bd-setting-options{display:flex;flex-direction:column;gap:4px;margin:6px 0 0}",
+    ".bd-setting-input{width:200px}",
+    ".bd-switch{display:flex;align-items:center;width:44px;height:24px;border-radius:12px;",
+    "padding:3px;background:#72767d}",
+    ".bd-switch-checked{justify-content:flex-end;background:#248751}",
+    ".bd-switch-handle{width:18px;height:18px;background:white;border-radius:9px}",
+    ".bd-setting-action{width:116px;text-align:center}",
+    ".bd-setting-unit{width:80px;text-align:right}",
+    ".bd-setting-range{margin:8px 0 0;height:20px}",
+    ".bd-setting-swatch{width:38px;height:34px;border-radius:5px}",
+    ".bd-step{width:36px;text-align:center;padding:7px 4px}"
+].join("");
+
+let sheet;
+let users = 0;
+function useStyle() {
+    useLayoutEffect(() => {
+        if (!users++) {
+            sheet = document.createElement("style");
+            sheet.textContent = css;
+            document.head.insertBefore(sheet, document.head.firstChild);
+        }
+        return () => {
+            if (!--users) { sheet.remove(); sheet = undefined; }
+        };
+    }, []);
+}
+
+function Changelog({ blurb, changes, footer }) {
+    useStyle();
+    return <div className="bd-changelog">
+        {blurb && <p>{blurb}</p>}
+        {changes.map(({ type, title, items }, i) => <div key={i}>
+            <div className={"bd-changelog-title bd-changelog-" + type}>{title}</div>
+            {items.map((item, j) => <div className="bd-changelog-entry" key={j}>{"• "}{item}</div>)}
+        </div>)}
+        {footer && <div>{footer}</div>}
+    </div>;
+}
+
+export function showChangelogModal({ title, subtitle, changes = [], ...rest }) {
+    if (!Array.isArray(changes) || changes.some(change => !Array.isArray(change?.items)))
+        throw TypeError("Expected a list of changelog sections");
+    return openModal(({ onClose }) => <Modal title={title} subtitle={subtitle} onClose={onClose}>
+        <Changelog {...rest} changes={changes} />
+    </Modal>);
+}
+
+const settingsKey = Symbol("settings");
+function ElementPanel({ node }) {
+    const container = React.useRef(null);
+    useLayoutEffect(() => {
+        const parent = container.current;
+        parent.appendChild(node);
+        return () => { if (node.parentNode === parent) parent.removeChild(node); };
+    }, [node]);
+    return <div ref={container} />;
+}
+
+export function openSettings(plugin, name) {
+    if (isModalOpen(settingsKey)) return settingsKey;
+    // Ask once, outside React reconciliation. In particular, React must not
+    // retry this plugin callback when a component or the getter throws.
+    const content = plugin.getSettingsPanel();
+    let panel;
+    if (React.isValidElement(content)) panel = content;
+    else if (content?.nodeType === 1 && content.ownerDocument === document && !content.isConnected)
+        panel = <ElementPanel node={content} />;
+    else throw TypeError("This plugin needs a settings format that Phoenix cannot display yet.");
+    const title = typeof plugin.meta?.name === "string" ? plugin.meta.name : name;
+    return openModal(({ onClose }) => <Modal title={title} subtitle="Settings" onClose={onClose}>
+        {panel}
+    </Modal>, { modalKey: settingsKey });
+}
+
+function initialValues(settings) {
+    return new Map(settings.map(item => [item.id, item.value]));
+}
+
+// Avoid converting option values to text. An option can hold an object,
+// including two different objects with the same string representation.
+function Group({ items, category, onChange, onDrawerToggle, getDrawerState, children: extra }) {
+    const [values, setValues] = useState(() => initialValues(items));
+    const [open, setOpen] = useState(() => {
+        if (!category) return true;
+        const initial = category.shown ?? true;
+        return getDrawerState?.(category.id, initial) ?? initial;
+    });
+    function toggle() {
+        setOpen(!open);
+        onDrawerToggle?.(category.id, !open);
+    }
+    function change(item, next) {
+        setValues(previous => new Map(previous).set(item.id, next));
+        item.onChange?.(next);
+        onChange?.(category?.id ?? null, item.id, next);
+    }
+    const children = items.map(item => {
+        if (item.hidden) return null;
+        if (item.type === "category") return <Group key={item.id} category={item} items={item.settings}
+            onChange={onChange} onDrawerToggle={onDrawerToggle} getDrawerState={getDrawerState} />;
+        let disabled = !!item.disabled;
+        // The pinned SettingsBuilderUI interprets group dependencies in
+        // the opposite direction from the root. Only switches participate.
+        const enabled = id => items.some(option => option.id === id && option.type === "switch") && !!values.get(id);
+        if (item.enableWith) disabled = category ? enabled(item.enableWith) : !enabled(item.enableWith);
+        if (item.disableWith) disabled = category ? !enabled(item.disableWith) : enabled(item.disableWith);
+        return <Setting key={item.id} item={item} disabled={disabled}
+            value={values.get(item.id)} change={next => change(item, next)} />;
+    });
+    if (!category) return <div className="bd-settings-panel">{children}</div>;
+    const expandable = category.collapsible !== false;
+    return <div className="bd-settings-group">
+        {expandable ? <button className="bd-settings-title" onClick={toggle}
+            aria-label={category.name} aria-expanded={open}>
+            <div>{category.name}</div><div className="bd-settings-caret">{open ? "−" : "+"}</div>
+        </button> : <div className="bd-settings-title">{category.name}</div>}
+        {(!expandable || open) && <>{children}{extra}</>}
+    </div>;
+}
+
+function Panel({ settings, ...options }) {
+    useStyle();
+    return <Group items={settings} {...options} />;
+}
+export function buildSettingsPanel({ settings, onChange, onDrawerToggle, getDrawerState }) {
+    if (!Array.isArray(settings) || !settings.length) throw TypeError("No settings provided");
+    return <Panel settings={settings} onChange={onChange} onDrawerToggle={onDrawerToggle}
+        getDrawerState={getDrawerState} />;
+}
+
+function Single({ item }) {
+    useStyle();
+    const [value, setValue] = useState(() => item.value);
+    return <Setting item={item} value={value} disabled={!!item.disabled}
+        change={next => { setValue(() => next); item.onChange?.(next); }} />;
+}
+export function buildSettingItem(item) {
+    if (!item?.type) throw TypeError("A setting type is required");
+    return <Single item={item} />;
+}
+
+function Choices({ item, value, disabled, change }) {
+    const radio = item.type === "radio";
+    const [expanded, setExpanded] = useState(false);
+    const selected = item.options.find(option => Object.is(option.value, value));
+    return <div className="bd-setting-options">
+        {!radio && <button className="bd-setting-control" aria-label={item.name}
+            disabled={disabled} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {selected?.label ?? item.placeholder ?? "Choose an option"}{"  ▾"}
+        </button>}
+        {(radio || expanded) && item.options.map((option, i) => <button key={i}
+            className={"bd-setting-control" + (selected === option ? " bd-setting-selected" : "")}
+            aria-label={option.name ?? option.label} role={radio ? "radio" : "option"}
+            aria-checked={radio ? selected === option : undefined} aria-selected={selected === option}
+            disabled={disabled || option.disabled}
+            onClick={() => { setExpanded(false); change(option.value); }}>
+            <div>{option.name ?? option.label}</div>
+            {option.description && <div className="bd-setting-note">{option.description}</div>}
+        </button>)}
+    </div>;
+}
+
+function NumberField({ item, value, disabled, change, invalid }) {
+    const { name, min = -Infinity, max = Infinity, step = 1 } = item;
+    const interval = Number(step) > 0 ? Number(step) : 1;
+    function accept(next) {
+        if (!Number.isFinite(next)) return invalid("Enter a number.");
+        if (next < min) return invalid("Enter at least " + min + ".");
+        if (next > max) return invalid("Enter at most " + max + ".");
+        change(next);
+    }
+    function advance(direction) {
+        const next = Number(value ?? 0) + direction * interval;
+        accept(Math.min(max, Math.max(min, Number(next.toPrecision(14)))));
+    }
+    return <div className="bd-setting-row bd-setting-input">
+        <button className="bd-setting-control bd-step" aria-label={"Decrease " + name}
+            disabled={disabled || value <= min} onClick={() => advance(-1)}>−</button>
+        <input className="bd-setting-control" aria-label={name} type="number" value={value}
+            disabled={disabled} min={min} max={max} step={interval}
+            onChange={event => accept(event.target.valueAsNumber)} />
+        <button className="bd-setting-control bd-step" aria-label={"Increase " + name}
+            disabled={disabled || value >= max} onClick={() => advance(1)}>+</button>
+    </div>;
+}
+
+function hex(value) {
+    if (Number.isInteger(value) && value >= 0 && value <= 0xffffff)
+        return "#" + value.toString(16).padStart(6, "0");
+    if (typeof value !== "string") return;
+    if (/^#?[0-9a-f]{6}$/i.test(value)) return "#" + value.slice(-6).toLowerCase();
+    if (/^#?[0-9a-f]{3}$/i.test(value)) return "#" + value.slice(-3).toLowerCase().replace(/./g, c => c + c);
+}
+
+function ColorField({ item, value, disabled, change, invalid }) {
+    const [expanded, setExpanded] = useState(false);
+    const color = hex(value) ?? "#000000";
+    function accept(text) {
+        const next = hex(text.trim());
+        if (!next) return invalid("Use a hex color such as #5865f2.");
+        change(typeof value === "number" ? parseInt(next.slice(1), 16) : next);
+    }
+    return <div className="bd-setting-options">
+        <div className="bd-setting-row">
+            <button className="bd-setting-control bd-setting-swatch" aria-label={"Choose " + item.name}
+                aria-expanded={expanded} style={{ backgroundColor: color }} disabled={disabled}
+                onClick={() => setExpanded(!expanded)} />
+            <input className="bd-setting-control" type="text" aria-label={item.name} value={color}
+                maxLength={7} disabled={disabled} onChange={event => accept(event.target.value)} />
+            {hex(item.defaultColor) && <button className="bd-setting-control bd-setting-action"
+                disabled={disabled} onClick={() => accept(hex(item.defaultColor))}>Default</button>}
+        </div>
+        {expanded && <>
+            {["Red", "Green", "Blue"].map((name, index) => {
+                const start = 1 + index * 2;
+                const current = parseInt(color.slice(start, start + 2), 16);
+                return <div className="bd-setting-row" key={name}>
+                    <div className="bd-setting-action">{name} {current}</div>
+                    <input type="range" min={0} max={255} step={1} value={current} aria-label={name}
+                        disabled={disabled} onChange={event => accept(color.slice(0, start) +
+                            event.target.valueAsNumber.toString(16).padStart(2, "0") + color.slice(start + 2))} />
+                </div>;
+            })}
+            {Array.isArray(item.colors) && item.colors.map(hex).filter(Boolean).map((ink, i) =>
+                <button key={i} className="bd-setting-control" aria-label={ink}
+                    style={{ backgroundColor: ink }} disabled={disabled} onClick={() => accept(ink)} />)}
+        </>}
+    </div>;
+}
+
+function TextField({ item, value, disabled, change }) {
+    return <input type="text" className={"bd-setting-control bd-setting-input " + (item.className ?? "")}
+        aria-label={item.name} style={item.style} readOnly={item.readOnly}
+        placeholder={item.placeholder} value={value ?? ""} maxLength={item.maxLength} disabled={disabled}
+        onChange={event => change(event.target.value)} />;
+}
+
+// Standalone inputs keep React's controlled vs defaultValue distinction.
+// Using the same controls in both builders avoids a second settings store.
+export function input(type) {
+    return function Input(props) {
+        useStyle();
+        const [internal, set] = useState(() => props.defaultValue);
+        const controlled = Object.hasOwn(props, "value");
+        const item = { ...props, type, name: props["aria-label"] ?? props.name ?? props.label ?? props.placeholder };
+        const value = controlled ? props.value : internal;
+        return <Setting item={item} value={value} disabled={!!props.disabled} bare
+            change={next => {
+                props.onChange?.(next);
+                if (!controlled) set(() => next);
+            }} />;
+    };
+}
+
+export function SettingGroup({ settings = [], children, onChange, onDrawerToggle, ...category }) {
+    useStyle();
+    return <Group category={category} items={settings}
+        onChange={(_, id, value) => category.id ? onChange?.(category.id, id, value) : onChange?.(id, value)}
+        onDrawerToggle={(_, open) => onDrawerToggle?.(open)}>{children}</Group>;
+}
+
+export function SettingItem({ name, note, id, children, inline = true, disabled, className = "", ...props }) {
+    useStyle();
+    return <div {...props} data-setting-id={id} inert={disabled || undefined}
+        className={"bd-setting-item " + className + (disabled ? " bd-setting-disabled" : "")}>
+        <div className="bd-setting-row">
+            <div>
+                {name && <div className="bd-setting-name">{name}</div>}
+                {note && <div className="bd-setting-note">{note}</div>}
+            </div>
+            {inline && children}
+        </div>
+        {!inline && children}
+    </div>;
+}
+
+function Setting({ item, value, disabled, change, bare }) {
+    const [error, setError] = useState("");
+    const { type, name, note, id, min, max, step, units } = item;
+    let right, below;
+    function update(next) {
+        if (disabled) return;
+        try {
+            setError("");
+            change(next);
+        } catch (e) { setError(String(e.message || e).slice(0, 160)); }
+    }
+    if (type === "checkbox") {
+        right = <button role="checkbox" aria-checked={!!value} aria-label={name}
+            className={"bd-setting-row bd-checkbox " + (item.className ?? "")}
+            disabled={disabled} onClick={() => update(!value)}>
+            <div className={"bd-step bd-setting-control" + (value ? " bd-setting-selected" : "")}>
+                {value ? "✓" : ""}
+            </div>
+            {(item.label || item.children) && <div>{item.label ?? item.children}</div>}
+        </button>;
+    } else if (type === "switch") {
+        right = <button className={"bd-switch" + (value ? " bd-switch-checked" : "") + (item.className ? " " + item.className : "")}
+            role="switch" aria-label={name} aria-checked={!!value}
+            disabled={disabled} onClick={() => update(!value)}>
+            <div className="bd-switch-handle" />
+        </button>;
+    } else if (type === "slider") {
+        right = <div className="bd-setting-unit">{value}{units}</div>;
+        below = <input type="range" className="bd-setting-range" aria-label={name}
+            value={value} disabled={disabled} min={min} max={max} step={step}
+            onChange={event => update(event.target.valueAsNumber)} />;
+    } else if (type === "file") {
+        const paths = Array.isArray(value) ? value : value ? [value] : [];
+        below = <div className="bd-setting-options">
+            <div className="bd-setting-row">
+                <input className="bd-setting-control" type="file" aria-label={name}
+                    accept={item.accept} multiple={!!item.multiple} disabled={disabled}
+                    placeholder={item.multiple ? "Choose files…" : "Choose a file…"}
+                    onChange={event => {
+                        if (event.failed) setError("Could not select these files. Try fewer or shorter paths.");
+                        else update(item.multiple ? event.paths : event.paths[0]);
+                    }} />
+                {item.clearable && <button aria-label={"Clear " + name} className="bd-setting-control bd-setting-action"
+                    disabled={disabled || !paths.length} onClick={() => update(item.multiple ? [] : "")}>Clear</button>}
+            </div>
+            {!!paths.length && <div className="bd-setting-note">
+                {paths.map(path => String(path).split(/[\\/]/).pop()).join(", ")}
+            </div>}
+        </div>;
+    } else if (type === "keybind") {
+        right = <div className="bd-setting-input bd-setting-row">
+            <input type="hotkey" aria-label={name} className="bd-setting-control"
+                value={value?.join(" + ") ?? ""} disabled={disabled} placeholder="Set shortcut"
+                onChange={event => {
+                    const keys = event.target.value.split(" + ");
+                    const max = item.max ?? 4;
+                    if (keys.length > max) setError("Choose at most " + max + " keys.");
+                    else update(keys);
+                }} />
+            {item.clearable && <button aria-label={"Clear " + name}
+                className="bd-setting-control bd-step" disabled={disabled} onClick={() => update([])}>×</button>}
+        </div>;
+    } else if (type === "text") {
+        right = <TextField item={item} value={value} disabled={disabled} change={update} />;
+    } else if (type === "number") {
+        right = <NumberField item={item} value={value} disabled={disabled} change={update} invalid={setError} />;
+    } else if (type === "color") {
+        below = <ColorField item={item} value={value} disabled={disabled} change={update} invalid={setError} />;
+    } else if (type === "radio" || type === "dropdown") {
+        below = <Choices item={item} value={value} disabled={disabled} change={update} />;
+    } else if (type === "button") {
+        right = <button className="bd-setting-control bd-setting-action"
+            aria-label={name} onClick={item.onClick} disabled={disabled}>{item.children ?? item.label ?? name}</button>;
+    } else if (type === "custom") {
+        below = item.children;
+    } else {
+        below = <div className="bd-setting-note">This {type} control is unavailable in Phoenix.</div>;
+    }
+    if (bare) return <>
+        {right}{below}
+        {error && <div className="bd-changelog-fixed">{error}</div>}
+    </>;
+    return <div className={"bd-setting-item" + (disabled ? " bd-setting-disabled" : "")}
+        data-setting-id={id} inert={disabled || undefined}>
+        <div className="bd-setting-row">
+            <div>
+                <div className="bd-setting-name">{name}</div>
+                {note && <div className="bd-setting-note">{note}</div>}
+            </div>
+            {right}
+        </div>
+        {below}
+        {error && <div className="bd-changelog-fixed">{error}</div>}
+    </div>;
+}

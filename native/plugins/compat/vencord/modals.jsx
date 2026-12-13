@@ -97,6 +97,8 @@ function detach(row, notify) {
     }
 }
 
+export function isModalOpen(key) { return dialogs.has(key); }
+
 export function closeModal(key) {
     const row = dialogs.get(key);
     if (row) detach(row, true);

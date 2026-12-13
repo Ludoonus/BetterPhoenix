@@ -3,6 +3,8 @@
 import * as React from "react";
 import { showNotice, clearNotices } from "./notices";
 import { alert, showConfirmationModal, clearModals } from "./modals";
+import { openSettings, buildSettingItem, buildSettingsPanel, showChangelogModal } from "./bd-settings";
+import { Components } from "./bd-components";
 import * as hooks from "./hooks";
 import { createRendererRoot, createPortal, commit } from "./renderer";
 
@@ -62,6 +64,7 @@ export function load(installEventHandler = true) {
     };
     return {
         React, ReactDOM, hooks, showNotice, alert, showConfirmationModal,
+        openSettings, buildSettingItem, buildSettingsPanel, showChangelogModal, Components,
         dispose() {
             clearModals();
             clearNotices();

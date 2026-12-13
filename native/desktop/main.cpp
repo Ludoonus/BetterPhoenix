@@ -1562,6 +1562,21 @@ private:
                 return;
             }
             auto reply = bp::options::parse(response);
+            if (reply.dialog || (reply.rows.empty() && !reply.error.empty())) {
+                closeOptions();
+                layout();
+                if (!reply.error.empty()) { setMessage(reply.error, true); return; }
+                const auto client = pluginClient_.target.current();
+                if (!client) { setMessage(L"Open Phoenix to view this plugin's settings.", true); return; }
+                // Only finish the user's foreground Settings command. A delayed
+                // response must never steal focus from an unrelated window.
+                if (GetForegroundWindow()==hwnd_) {
+                    if (IsIconic(client)) ShowWindowAsync(client, SW_RESTORE);
+                    SetForegroundWindow(client);
+                }
+                setMessage(L"Settings opened in Phoenix.");
+                return;
+            }
             const bool opening = optionsRows_.empty();
             optionsRows_ = std::move(reply.rows);
             if (firstOption_ >= optionsRows_.size()) firstOption_ = 0;

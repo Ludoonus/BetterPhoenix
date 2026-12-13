@@ -19,6 +19,8 @@
 #include "panel_paint.hpp"
 #include "toast_layer.hpp"
 #include "panel_access.hpp"
+#include "panel_edit.hpp"
+#include "panel_files.hpp"
 #include "popup.hpp"
 #include "dialog_backdrop.hpp"
 #include <shellapi.h>
@@ -218,6 +220,8 @@ struct JsCompatRuntime::Impl {
     bool acceptsInput = false;
     struct Press { POINT point; bool context; uint32_t range; bool drag; };
     std::vector<Press> clicks;
+    panel::FilePicker files;
+    panel::InlineEdit editor{[this]() { requestInputFrame(); }};
     panel::Popup popup{[this](bool dragging) { requestInputFrame(dragging); }};
     bool rightPressed = false;
     bool userAction = false;
@@ -243,6 +247,61 @@ struct JsCompatRuntime::Impl {
         const HWND target=static_cast<HWND>(GetPropW(overlay,L"BetterPhoenix.LayerClient"));
         if (target && IsWindowVisible(target) && !IsIconic(target)) SetForegroundWindow(target);
     }
+    void beginField(const panel::Value& handled) {
+        if (!dialogId || !JS_IsArray(handled.v)) return;
+        const auto id=handled.at(0).u32();
+        for (const auto& area:hitRegions) {
+            if (!id || area.control!=id) continue;
+            if (area.role=="file") {
+                if (userAction) files.open(overlay,id,handled.at(2).u32()!=0,handled.at(3).text());
+            } else editor.open(overlay,hitRegions,handled,panelScale);
+            return;
+        }
+    }
+    void processFiles() {
+        if (!files.active()) return;
+        const auto result=files.take();
+        if (!result.control || !dialogId || !JS_IsObject(panelLayout) ||
+            (!result.failed && result.paths.empty())) return;
+        panel::Value fn(context,JS_GetPropertyStr(context,panelLayout,"event"));
+        panel::Value selected(context,JS_NewArray(context));
+        if (!result.failed) {
+            uint32_t index=0;
+            for (const auto& path:result.paths) {
+                const auto text=wideToNarrow(path);
+                if (JS_SetPropertyUint32(context,selected.v,index++,JS_NewStringLen(context,text.data(),text.size()))<0) {
+                    panel::Value error(context,JS_GetException(context));
+                    return;
+                }
+            }
+        }
+        panel::Value type(context,JS_NewString(context,"files"));
+        JSValue args[]{selected.v,JS_NewBool(context,result.failed),type.v,JS_NewUint32(context,result.control)};
+        panel::Value handled(context,JS_Call(context,fn.v,panelLayout,4,args));
+        if (JS_IsException(handled.v)) {
+            panel::Value error(context,JS_GetException(context));
+            return;
+        }
+        if (JS_ToBool(context,handled.v)) panelDirty=true;
+    }
+    void processEdit() {
+        const auto result=editor.take(overlay);
+        if (!result.control || !dialogId || !JS_IsObject(panelLayout)) return;
+        panel::Value fn(context,JS_GetPropertyStr(context,panelLayout,"event"));
+        const auto utf8=wideToNarrow(result.value);
+        panel::Value value(context,JS_NewStringLen(context,utf8.data(),utf8.size()));
+        panel::Value type(context,JS_NewString(context,"edit"));
+        JSValue args[]{value.v,JS_UNDEFINED,type.v,JS_NewUint32(context,result.control)};
+        panel::Value handled(context,JS_Call(context,fn.v,panelLayout,4,args));
+        if (JS_IsException(handled.v)) {
+            panel::Value error(context,JS_GetException(context));
+            return;
+        }
+        if (JS_ToBool(context,handled.v)) {
+            panelDirty=true;
+            if (result.tab) queueKey(result.tab<0 ? "key:BackTab" : "key:Tab");
+        }
+    }
     void processKeys() {
         if (!JS_IsObject(panelLayout) || keys.empty()) return;
         panel::Value fn(context, JS_GetPropertyStr(context,panelLayout,"event"));
@@ -256,6 +315,7 @@ struct JsCompatRuntime::Impl {
             JSValue args[]{JS_NewInt32(context,0),JS_NewInt32(context,0),type.v,JS_NewUint32(context,key.control)};
             userAction = !key.control && (!strcmp(key.type,"key:Enter") || !strcmp(key.type,"key: "));
             panel::Value handled(context,JS_Call(context,fn.v,panelLayout,4,args));
+            if (userAction && JS_IsObject(handled.v)) beginField(handled);
             userAction=false;
             if (JS_IsException(handled.v)) {
                 panel::Value error(context,JS_GetException(context));
@@ -420,6 +480,7 @@ struct JsCompatRuntime::Impl {
                 panel::Value error(context, JS_GetException(context));
                 return;
             }
+            if (userAction && JS_IsObject(handled.v)) beginField(handled);
             if (JS_ToBool(context, handled.v)) panelDirty = true;
         };
         if (hoverChanged) { invoke(pointer, "hover"); hoverChanged = false; }
@@ -482,6 +543,8 @@ struct JsCompatRuntime::Impl {
     }
 
     void clearLayer() {
+        files.cancel();
+        editor.close();
         backdrop.close();
         setMotionTimer(false);
         returnToClient();
@@ -511,6 +574,8 @@ struct JsCompatRuntime::Impl {
     }
 
     void hideLayer() {
+        files.cancel();
+        editor.close();
         backdrop.close();
         tooltip.close();
         setMotionTimer(false);
@@ -588,6 +653,7 @@ struct JsCompatRuntime::Impl {
     bool clientFocused = false;
     JSValue lifecycle = JS_UNDEFINED;
     bool hasLifecycle = false;
+    bool betterDiscord = false;
 };
 
 JsCompatRuntime* JsCompatRuntime::fromContext(JSContext* ctx) {
@@ -1266,6 +1332,9 @@ R"JS(
         createTooltip: dom.createTooltip,
         showToast,
         showNotice(...args) { return react().showNotice(...args); },
+        showChangelogModal(...args) { return react().showChangelogModal(...args); },
+        buildSettingsPanel(...args) { return react().buildSettingsPanel(...args); },
+        buildSettingItem(...args) { return react().buildSettingItem(...args); },
         alert(...args) { return react().alert(...args); },
         showConfirmationModal(...args) { return react().showConfirmationModal(...args); }
     };
@@ -1341,7 +1410,7 @@ R"JS(
     Object.assign(Api, {Plugins: plugins, Logger: loggerScope(), Hooks: hookScope(), Patcher: patches.scope(), Data: data, DataStore: legacy, UI: ui, ContextMenu: menu,
         alert: ui.alert, showConfirmationModal: ui.showConfirmationModal,
         loadData: data.load, saveData: data.save, deleteData: data.delete});
-    for (const name of ['Components','Alerts','Modal','webpack','Notifier']) {
+    for (const name of ['Alerts','Modal','webpack','Notifier']) {
         const descriptor = {get() { throw new Error('unsupported contract: BdApi.' + name + ' is unavailable in native Phoenix'); }};
         Object.defineProperty(Api, name, descriptor);
         Object.defineProperty(Api.prototype, name, descriptor);
@@ -1375,6 +1444,7 @@ R"JS(
         Object.defineProperties(target, {
             React: {get: () => react().React},
             ReactDOM: {get: () => react().ReactDOM},
+            Components: {get: () => react().Components},
             Utils: {value: utils},
             Webpack: {value: webpack}
         });
@@ -1386,6 +1456,16 @@ R"JS(
         finally { dataListeners.clear(); patches.clear(); flux.clear(); dom.dispose(); }
     };
     dispose.media = flux.media;
+    dispose.openSettings = function (name) {
+        // Keep the actual plugin as the receiver. A frozen export, a private
+        // field or a closure in the original callback must keep working.
+        try {
+            react().openSettings(this, name);
+            return JSON.stringify({ rows: [], restart: false, dialog: true, error: "" });
+        } catch (e) {
+            return JSON.stringify({ rows: [], restart: false, error: String(e.message || e).slice(0, 210) });
+        }
+    };
     dispose.focus = focused => {
         if (renderer) renderer.ReactDOM.flushSync(() => stores.focus(focused));
         else stores.focus(focused);
@@ -1834,6 +1914,7 @@ bool JsCompatRuntime::start(Prepare prepare) {
         return false;
     }
     const bool betterDiscord=packageRoot_.empty() && bd::script(i->sourceFile);
+    i->betterDiscord=betterDiscord;
     JSValue result;
     if (!packageRoot_.empty()) {
         i->budget(500);
@@ -2278,7 +2359,7 @@ void JsCompatRuntime::tick() {
     const HWND client = resolver_ ? resolver_() : i->clientWindow;
     // Only expose whether this client or its keyboard panel has focus.
     const auto foreground = GetForegroundWindow();
-    const bool focused = client && foreground && (foreground == client || foreground == i->overlay);
+    const bool focused = client && foreground && (foreground == client || foreground == i->overlay || foreground==i->editor.window());
     if (i->clientFocused != focused && JS_IsFunction(i->context, i->cleanup)) {
         i->budget(50);
         panel::Value callback(i->context, JS_GetPropertyStr(i->context, i->cleanup, "focus"));
@@ -2318,6 +2399,8 @@ void JsCompatRuntime::tick() {
         }
     }
     i->budget(50);
+    i->processFiles();
+    i->processEdit();
     i->processKeys();
     i->processPointer();
     deliverMedia();
@@ -2463,6 +2546,8 @@ void JsCompatRuntime::tick() {
         }
         const bool dialogChanged=dialogId!=i->dialogId;
         if (dialogChanged) {
+            i->files.cancel();
+            i->editor.close();
             if (i->popup.active()) i->popup.close(i->context,i->global);
             if (!dialogId) {
                 i->backdrop.close();
@@ -2571,7 +2656,8 @@ void JsCompatRuntime::tick() {
                 if (i->keyboard) i->queueKey("key:focus");
                 else if (GetForegroundWindow()==client) SetForegroundWindow(i->overlay);
             }
-            if (i->popup.active() || i->pressed>=0) i->tooltip.close();
+            i->editor.place(i->overlay,i->hitRegions);
+            if (i->popup.active() || i->editor.window() || i->pressed>=0) i->tooltip.close();
             else i->tooltip.update(i->overlay,target,i->hint);
         }
         return;
@@ -2636,7 +2722,8 @@ bool JsCompatRuntime::hasSettings() {
     auto* i = impl_;
     if (!i || !i->context || !i->hasLifecycle || i->interrupted) return false;
     i->budget(50);
-    panel::Value fn(i->context, JS_GetPropertyStr(i->context, i->lifecycle, "editSettings"));
+    panel::Value fn(i->context, JS_GetPropertyStr(i->context, i->lifecycle,
+        i->betterDiscord ? "getSettingsPanel" : "editSettings"));
     if (JS_IsException(fn.v)) {
         panel::Value error(i->context, JS_GetException(i->context));
         return false;
@@ -2649,8 +2736,18 @@ std::string JsCompatRuntime::editSettings(const std::string& request) {
     auto* i = impl_;
     auto* ctx = i->context;
     i->budget(150);
-    panel::Value fn(ctx, JS_GetPropertyStr(ctx, i->lifecycle, "editSettings"));
-    panel::Value arg(ctx, JS_NewStringLen(ctx, request.data(), request.size()));
+    std::string title;
+    if (i->betterDiscord) {
+        const auto client = resolver_ ? resolver_() : i->clientWindow;
+        if (!client || !IsWindow(client))
+            return R"({"rows":[],"restart":false,"error":"Open Phoenix to view this plugin's settings."})";
+        if (!request.empty()) return {};
+        title=wideToNarrow(i->sourceFile.stem().stem().wstring());
+    }
+    const auto& argument=i->betterDiscord ? title : request;
+    panel::Value fn(ctx, i->betterDiscord ? JS_GetPropertyStr(ctx, i->cleanup, "openSettings")
+                                         : JS_GetPropertyStr(ctx, i->lifecycle, "editSettings"));
+    panel::Value arg(ctx, JS_NewStringLen(ctx, argument.data(), argument.size()));
     if (JS_IsException(fn.v) || JS_IsException(arg.v)) {
         panel::Value error(ctx, JS_GetException(ctx));
         return {};
@@ -2660,7 +2757,7 @@ std::string JsCompatRuntime::editSettings(const std::string& request) {
         panel::Value error(ctx, JS_GetException(ctx));
         return {};
     }
-    if (!request.empty()) i->panelDirty = true;
+    if (i->betterDiscord || !request.empty()) i->panelDirty = true;
     std::string out;
     if (!JS_IsString(result.v) || !readString(ctx, result.v, out) || !flushStorage()) return {};
     return out;
@@ -2774,6 +2871,7 @@ void JsCompatRuntime::stop() {
         if (!i->interrupted) flushStorage();
         i->accepted = false;
         i->hasLifecycle = false;
+    i->betterDiscord = false;
         JS_FreeContext(i->context);
     }
     if (i->runtime) JS_FreeRuntime(i->runtime);

@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0
+import React from "react";
+import ErrorBoundary from "./components-ErrorBoundary";
+import { input, SettingItem, SettingGroup } from "./bd-settings";
+
+const classes = (...parts) => parts.filter(Boolean).join(" ");
+function names(prefix, values) {
+    return Object.freeze(Object.fromEntries(values.split(" ").map(name =>
+        [name, prefix + name.toLowerCase().replaceAll("_", "-")])));
+}
+
+function Button({ look = Button.Looks.FILLED, color = Button.Colors.BRAND, size = Button.Sizes.MEDIUM,
+    disabled, submitting, buttonRef, children, className, style, grow = true, ...props }) {
+    const clear = look !== Button.Looks.FILLED || color === Button.Colors.TRANSPARENT;
+    const bg = color === Button.Colors.RED ? "var(--control-critical-primary-background-default)" :
+        color === Button.Colors.GREEN ? "#248751" : color === Button.Colors.YELLOW ? "#c78116" :
+        color === Button.Colors.PRIMARY ? "var(--control-secondary-background-default)" :
+        color === Button.Colors.WHITE ? "#ffffff" : "var(--control-primary-background-default)";
+    const height = size === Button.Sizes.TINY ? 24 : size === Button.Sizes.SMALL ? 30 :
+        size === Button.Sizes.LARGE ? 44 : 36;
+    return <button {...props} disabled={!!(disabled || submitting)} ref={buttonRef}
+        className={classes("bd-button", look, color, size, className)}
+        style={{ textAlign: "center", borderRadius: "6px", fontWeight: 600,
+            color: color === Button.Colors.WHITE ? "#18191c" : "var(--text-strong)",
+            backgroundColor: clear ? "transparent" : bg, height: height + "px",
+            ...(size === Button.Sizes.ICON ? {width: height + "px"} : grow ? {} : {width:"fit-content"}),
+            opacity: disabled || submitting ? 0.5 : 1, ...style }}>
+        {submitting ? "…" : children}
+    </button>;
+}
+Button.Looks = names("bd-button-", "FILLED OUTLINED LINK BLANK");
+Button.Sizes = Object.freeze({ ...names("bd-button-", "TINY SMALL MEDIUM LARGE ICON"), NONE: "" });
+Button.Colors = Object.freeze({ ...names("bd-button-color-", "BRAND BLURPLE RED GREEN YELLOW PRIMARY LINK WHITE TRANSPARENT"), CUSTOM: "" });
+
+function Flex({ direction = Flex.Direction.HORIZONTAL, align = Flex.Align.STRETCH,
+    justify = Flex.Justify.START, wrap = Flex.Wrap.NO_WRAP, className, style, children, ...props }) {
+    const main = { [Flex.Justify.CENTER]: "center", [Flex.Justify.END]: "flex-end",
+        [Flex.Justify.BETWEEN]: "space-between", [Flex.Justify.AROUND]: "space-around" };
+    return <div {...props} className={classes("bd-flex", direction, align, justify, wrap, className)}
+        style={{ display: "flex", flexDirection: direction === Flex.Direction.VERTICAL ? "column" : "row",
+            alignItems: align.slice("bd-flex-align-".length), justifyContent: main[justify] || "flex-start", ...style }}>
+        {direction === Flex.Direction.HORIZONTAL_REVERSE ? React.Children.toArray(children).reverse() : children}
+    </div>;
+}
+Flex.Child = props => <Flex {...props} className={classes("bd-flex-child", props.className)} />;
+Flex.Direction = Object.freeze({ ...names("bd-flex-", "VERTICAL HORIZONTAL"), HORIZONTAL_REVERSE: "bd-flex-reverse" });
+Flex.Justify = names("bd-flex-justify-", "START END CENTER BETWEEN AROUND");
+Flex.Align = names("bd-flex-align-", "START END CENTER STRETCH BASELINE");
+Flex.Wrap = names("bd-flex-", "NO_WRAP WRAP WRAP_REVERSE");
+
+function Text({ tag: Tag = "div", className, color = Text.Colors.STANDARD, size = Text.Sizes.SIZE_14,
+    children, strong, style, ...props }) {
+    const ink = { "bd-text-muted": "var(--interactive-icon-default)", "bd-text-error": "var(--status-danger)",
+        "bd-text-brand": "var(--brand-500)", "bd-header-primary": "var(--text-strong)",
+        "bd-header-secondary": "var(--interactive-icon-default)", "bd-text-link": "var(--brand-500)",
+        "bd-text-yellow": "#ebc57e", "bd-text-green": "#63d99e", "bd-text-red": "var(--status-danger)",
+        "bd-text-white": "#fff" };
+    return <Tag {...props} className={classes("bd-text", color, size, className)}
+        style={{ color: ink[color] ?? "var(--text-default)", fontSize: (parseInt(size?.slice(8), 10) || 14) + "px",
+            ...(strong ? { fontWeight: 600 } : {}), ...style }}>{children}</Tag>;
+}
+Text.Colors = Object.freeze({ ...names("bd-text-", "MUTED ERROR BRAND LINK"), STANDARD: "bd-text-normal",
+    HEADER_PRIMARY: "bd-header-primary", HEADER_SECONDARY: "bd-header-secondary", STATUS_YELLOW: "bd-text-yellow",
+    STATUS_GREEN: "bd-text-green", STATUS_RED: "bd-text-red", ALWAYS_WHITE: "bd-text-white", CUSTOM: null });
+Text.Sizes = Object.freeze(Object.fromEntries([10, 12, 14, 16, 20, 24, 32].map(n => ["SIZE_" + n, "bd-text-" + n])));
+
+export const Components = Object.freeze({
+    SettingItem, SettingGroup, Button, ErrorBoundary, Text, Flex,
+    ColorInput: input("color"), DropdownInput: input("dropdown"), KeybindInput: input("keybind"),
+    NumberInput: input("number"), RadioInput: input("radio"), SearchInput: input("text"),
+    SliderInput: input("slider"), SwitchInput: input("switch"), TextInput: input("text"),
+    Checkbox: input("checkbox")
+});

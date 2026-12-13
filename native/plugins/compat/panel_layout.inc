@@ -257,6 +257,7 @@ R"panel(    function tree(node, parent, depth, budget) {
         const base = parent?.fs ?? 16;
         const item = {node,style,vars,tag:node.tagName,props:node.props||node,children:[],
             pointer:style["pointer-events"] ?? parent?.pointer,
+            inert:parent?.inert || !!(node.props||node).inert,
             fs:Math.max(1,Math.min(128,pixels(style["font-size"],base,base,base))),
             fg:color(style.color) ?? parent?.fg ?? color(defaults["--text-default"]),
             align:style["text-align"]==="center" ? 1 : style["text-align"]==="right" ? 2 :
@@ -300,6 +301,15 @@ R"panel(    function tree(node, parent, depth, budget) {
         if (s["text-transform"]==="uppercase") text=text.toUpperCase();
         const img=tag==="IMG"||tag==="SVG";
         const range=tag==="INPUT"&&props.type==="range";
+        if (dialog && tag==="INPUT" && ["text","number","hotkey"].includes(props.type??"text")) {
+            const value=String(props.value??item.node.value??props.defaultValue??"");
+            text=(value||props.placeholder||"").slice(0,2048);
+            if (!props.readOnly && props.maxLength!==0 && value.length<=4096) item.field=value;
+        }
+        if (dialog && tag==="INPUT" && props.type==="file" && props.onChange) {
+            item.file=true;
+            text=String(props.placeholder||"Choose a file…").slice(0,120);
+        }
         let h=px(s.height,height,0);
         let w=px(s.width,width,img&&h ? h : width-ml-mr);
         if (img && !h) h=w;
@@ -330,7 +340,17 @@ R"panel(    function tree(node, parent, depth, budget) {
         const total=fixed.reduce((a,b)=>a+Math.max(0,b),0)+Math.max(0,flow.length-1)*gap;
         const space=Math.max(0,inside-total);
         const auto=fixed.filter(x=>x<0).length;
-        let offset=row&&!auto&&s["justify-content"]==="center" ? space/2 : 0;
+        let offset=0, stepGap=gap;
+        if (row && !auto && flow.length) {
+            const count=flow.length;
+            switch (s["justify-content"]) {
+            case "end": case "flex-end": offset=space; break;
+            case "center": offset=space/2; break;
+            case "space-between": if (count>1) stepGap+=space/(count-1); break;
+            case "space-around": stepGap+=space/count; offset=space/(2*count); break;
+            case "space-evenly": offset=space/(count+1); stepGap+=offset; break;
+            }
+        }
         let used=text ? Math.ceil(fs*1.3) : range ? 24 : 0;
         if (text && !h && s["line-height"] && !s["text-overflow"] && s["white-space"]!=="nowrap" && wrappedHeight) {
             const measured=wrap(item,text,inside);
@@ -361,7 +381,7 @@ R"panel(    function tree(node, parent, depth, budget) {
             c.y+=pt+(row?lineTop:offset);
             if (row) {
                 used=Math.max(used,lineTop+c.outerH);
-                offset+=c.outerW+gap;
+                offset+=c.outerW+stepGap;
             } else {
                 offset+=c.outerH+gap;
                 used=offset-gap;
@@ -386,6 +406,7 @@ R"panel(    function tree(node, parent, depth, budget) {
                 c.align=1;
             }
         }
+        if (text && (pl||pt||pr||pb)) item.content=[pl,pt,inside,Math.max(0,h-pt-pb)];
         Object.assign(item,{x:ml,y:mt,w,h,outerW:w+ml+mr,outerH:h+mt+mb,range,text});
     }
     // Restrict masks to local monochrome paths in the same SVG. No external
@@ -422,7 +443,8 @@ R"panel(    function draw(item,left,top,ops,ancestors) {
             const size=pixels(thickness,fs,w);
             ops.push([0,x,y+h-size,w,size,color(ink),0]);
         }
-        const action=!!(props.onClick||node.onclick||node.listeners?.click?.length||item.range);
+        const field=item.field!==undefined || item.file;
+        const action=!!(props.onClick||node.onclick||node.listeners?.click?.length||item.range||field);
         const context=!!(props.onContextMenu||node.oncontextmenu||node.listeners?.contextmenu?.length);
         const tab=Number(props.tabIndex??0);
         const enabled=!props.disabled && String(props["aria-disabled"])!=="true";
@@ -432,11 +454,17 @@ R"panel(    function draw(item,left,top,ops,ancestors) {
         const hint=!popupRoot && (props.title!=null || props.onMouseEnter || props.onMouseLeave ||
             node.onmouseenter || node.onmouseleave || node.listeners?.mouseenter?.length || node.listeners?.mouseleave?.length);
         const interactive = enabled && (action||context||focusable||hoverSelectors(node).some(test=>test(node)));
-        if (item.pointer!=="none" && (hint||interactive)) {
+        if (!item.inert && item.pointer!=="none" && (hint||interactive)) {
             if ((item.range||focusable) && !controlIds.has(node)) controlIds.set(node,nextControlId++);
             const id=focusable ? controlIds.get(node) : 0;
-            const role=item.range ? "slider" : props.role==="link" || tag==="A" ? "link" : "button";
-            const value=item.range ? String(props["aria-valuetext"]??props.value??props.min??0).slice(0,128) : "";
+            const check=props.role==="switch" || props.role==="checkbox" || props.role==="radio";
+            const expanded=props["aria-expanded"]!=null;
+            const role=item.file ? "file" : field ? (props.type==="hotkey" ? "hotkey" : "textbox") :
+                item.range ? "slider" : check ? props.role :
+                props.role==="link" || tag==="A" ? "link" : expanded ? "disclosure" : "button";
+            const value=field ? item.field??"" : item.range ? String(props["aria-valuetext"]??props.value??props.min??0).slice(0,128)
+                : check ? String(props["aria-checked"]??false).slice(0,8)
+                : expanded ? String(props["aria-expanded"]).slice(0,5) : "";
             hits.push({x,y,w,h,node,path,column,branch:item.branch,submenu:item.submenu,action:enabled&&action,context:enabled&&context,tab,id,role,value,
                 hand:enabled && (action || s.cursor==="pointer"),
                 label:id ? controlName(item) : "",range:enabled&&item.range?controlIds.get(node):0});
@@ -465,7 +493,12 @@ R"panel(    function draw(item,left,top,ops,ancestors) {
                 ops.push([0,x+pos,bar-5,10,13,color("#ffffff"),4]);
             }
         } else {
-            if(text) ops.push([1,...rect,fg,text,fs,item.weight,item.mono?1:0,item.align||0,item.underline?1:0,item.wrap?1:0]);
+            if (text) {
+                const box=item.content;
+                const bounds=box ? [x+box[0],y+box[1],box[2],box[3]] : rect;
+                if (bounds[2]>0 && bounds[3]>0)
+                    ops.push([1,...bounds,fg,text,fs,item.weight,item.mono?1:0,item.align||0,item.underline?1:0,item.wrap?1:0]);
+            }
             for(const c of children) draw(c,x,y,ops,path);
         }
         // Opacity alone does not remove an element from pointer hit testing.
@@ -480,6 +513,27 @@ R"panel(    function draw(item,left,top,ops,ancestors) {
             }
         }
         if(ops.length>4096) throw Error("Panel paint limit");
+    }
+    // Measure each opacity group's painted area after scrolling. A child can
+    // overflow its parent, so use draw commands rather than element boxes.
+    function boundGroups(ops) {
+        const stack=[];
+        for (let index=0;index<ops.length;++index) {
+            const op=ops[index];
+            if (op[0]===4) {
+                op.push(Infinity,Infinity,-Infinity,-Infinity);
+                stack.push(op);
+                continue;
+            }
+            const end=op[0]===5 ? stack.pop() : undefined;
+            if (end) end.push(index);
+            const parent=stack[stack.length-1];
+            if (!parent) continue;
+            parent[2]=Math.min(parent[2],end ? end[2] : op[1]);
+            parent[3]=Math.min(parent[3],end ? end[3] : op[2]);
+            parent[4]=Math.max(parent[4],end ? end[4] : op[1]+op[3]);
+            parent[5]=Math.max(parent[5],end ? end[5] : op[2]+op[4]);
+        }
     }
     function tooltip() {
         if (popupRoot) return;
@@ -630,6 +684,7 @@ R"panel(    function draw(item,left,top,ops,ancestors) {
             }
             surfaceHeight=scroll.page;
         }
+        if (ops.some(op=>op[0]===4)) boundGroups(ops);
         return [Math.ceil(surfaceHeight),ops,hits.map(r=>[r.x,r.y,r.x+r.w,r.y+r.h,r.range,
             r.id,r.label,r.role,r.value,focused===r.node?1:0,r.hand?1:0]),moving?1:0,tooltip(),placement];
     }
@@ -643,6 +698,34 @@ R"panel(    function send(node,prop,value) {
             node["on"+value.type]?.(value);
             for(const fn of [...(node.listeners?.[value.type]||[])]) fn.call(node,value);
         }
+        return true;
+    }
+    const isField=hit=>hit.role==="textbox" || hit.role==="hotkey" || hit.role==="file";
+    function beginEdit(hit) {
+        const {node}=hit;
+        const props=node.props||node;
+        if (!dialog || !hit.id || props.disabled || props.readOnly || !node.isConnected) return false;
+        focus(node);
+        if (hit.y<0 || hit.y+hit.h>scroll.page) { revealFocus=true; return true; }
+        if (hit.role==="file") return [hit.id,0,props.multiple?1:0,String(props.accept??"").slice(0,512)];
+        return [hit.id,Math.min(4096,Math.max(1,Number(props.maxLength)||4096))];
+    }
+    function finishFiles(id,paths,failed) {
+        const hit=hits.find(h=>h.id===id && h.role==="file");
+        if (!hit || !dialog || !hit.node.isConnected || !dialog.contains(hit.node)) return false;
+        const {node}=hit, p=node.props||node;
+        if (p.disabled || p.type!=="file") return false;
+        return send(node,"onChange",{type:"change",target:node,currentTarget:node,paths,failed});
+    }
+    function finishEdit(id,value) {
+        const hit=hits.find(h=>h.id===id && isField(h));
+        if (!hit || !dialog || !hit.node.isConnected || !dialog.contains(hit.node)) return false;
+        const {node}=hit, p=node.props||node;
+        if (p.disabled || p.readOnly || hit.role==="file" || value===hit.value) return false;
+        node.value=value;
+        if (p.type==="number") node.valueAsNumber=value.trim() ? Number(value) : NaN;
+        send(node,"onInput",{type:"input",target:node,currentTarget:node});
+        if (node.isConnected) send(node,"onChange",{type:"change",target:node,currentTarget:node});
         return true;
     }
     function moveRange(hit,x,type) {
@@ -723,6 +806,7 @@ R"panel(    function send(node,prop,value) {
         }
         const context=key==="ContextMenu";
         if (context ? !hit.context : !hit.action || hit.range || (key!=="Enter"&&key!==" ")) return true;
+        if (!context && isField(hit)) return beginEdit(hit);
         const x=hit.x+hit.w/2, y=hit.y+hit.h/2;
         send(node,context?"onContextMenu":"onClick",{...e,type:context?"contextmenu":"click",
             button:context?2:0,clientX:x,clientY:y,detail:0});
@@ -745,6 +829,8 @@ R"panel(    function send(node,prop,value) {
     function event(x,y,type,rangeId=0) {
         if (type.startsWith("key:")) return keyboard(type.slice(4),rangeId);
         if (!popupRoot && dialog!==document.bpDialog) return false;
+        if (type==="files") return finishFiles(rangeId,x,y);
+        if (type==="edit") return finishEdit(rangeId,x);
         if(rangeId) {
             const active=hits.find(h=>h.range===rangeId);
             return !!active && (popupRoot ?? document.body).contains(active.node) && moveRange(active,x,type);
@@ -791,6 +877,7 @@ R"panel(    function send(node,prop,value) {
         const {node}=hit;
         const context=type==="context";
         if (hit.branch && (type==="enter" || type==="click")) return enterBranch(hit);
+        if (!context && type==="click" && isField(hit)) return beginEdit(hit);
         if(!context && hit.range) return type!=="enter" && moveRange(hit,x,type);
         if(type==="drag") return false;
         return send(node,context?"onContextMenu":"onClick",

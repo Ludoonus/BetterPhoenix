@@ -12,6 +12,7 @@
 #include "menu_patch_tests.hpp"
 #include "notice_tests.hpp"
 #include "modal_tests.hpp"
+#include "bd_settings_tests.hpp"
 #include "toast_tests.hpp"
 #include "bd_utils_tests.hpp"
 #include "bd_export_tests.hpp"
@@ -133,6 +134,13 @@ int main(int argc, char** argv) {
         -30000, -30000, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!client) { std::printf("FAIL: client window\n"); return 1; }
 
+    const bool pickFile=argc==2 && std::strcmp(argv[1],"--test-settings-picker")==0;
+    if (pickFile || (argc==2 && std::strcmp(argv[1],"--test-settings-demo")==0)) {
+        const auto ok=bp::test::originalSettingsDemo(client,pickFile);
+        DestroyWindow(client);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
     if (argc==2 && std::strcmp(argv[1],"--test-reply-factory")==0) {
         const auto ok=bp::test::originalReplyFactory(client);
         DestroyWindow(client);
@@ -174,6 +182,7 @@ int main(int argc, char** argv) {
     if (!bp::test::betterDiscordDialogs(client,workspace)) {
         std::puts("FAIL BetterDiscord modal UI"); return 1;
     }
+    if (!bp::test::betterDiscordSettings(client,workspace)) return 1;
     if (!bp::test::betterDiscordNotices(client,workspace)) {
         std::puts("FAIL BetterDiscord notice UI"); return 1;
     }

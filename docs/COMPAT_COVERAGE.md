@@ -36,7 +36,8 @@ the DOM painter contract, and the verification gates.
 | [`BdApi.Patcher`](VENCORD_COMPAT.md#betterdiscord-method-patches) | Static and bound methods in one worker | Prototype, dispatcher and React callbacks. Native methods and other workers are inaccessible. |
 | [BetterDiscord and Vencord dialogs](VENCORD_COMPAT.md#plugin-dialogs) | Development build supports React content, actions, focus, scrolling and cleanup | ViewRaw uses a synthetic message. Live message menus still need a provider. |
 | [`BdApi.Logger`](VENCORD_COMPAT.md#plugin-logging) | Worker-local logging | Entries stay in the plugin log. |
-| other `BdApi` members (Components, Alerts, Modal, webpack, Notifier) | getter reports an unsupported contract | explicit rejection, never silent no-op |
+| [BetterDiscord settings](VENCORD_COMPAT.md#betterdiscord-settings) | Development build supports original React or DOM panels, the settings builders, selected `BdApi.Components` and changelogs | [Original demo and native controls](LOCAL_PLUGINS.md#betterdiscord-settings-in-phoenix). Tables and browser-specific controls remain unsupported. |
+| other `BdApi` members (Alerts, Modal, webpack, Notifier) | getter reports an unsupported contract | explicit rejection, never silent no-op |
 | `Vencord`, `require` | getter throws actionable TypeError | explicit rejection, never silent no-op |
 | [Plugin events](LOCAL_PLUGINS.md#plugin-events) | Vencord `flux` declarations and dispatcher lookup in both APIs | Ordered local delivery and Windows media updates. No Discord channel, message or voice provider. |
 | [Linked plugins](LOCAL_PLUGINS.md#linked-plugins) | Literal Vencord dependencies and JavaScript folder manifests | Worker tests cover transitive order, missing IDs, cycles, restart and rollback. The desktop test accepts and declines linked changes. |
