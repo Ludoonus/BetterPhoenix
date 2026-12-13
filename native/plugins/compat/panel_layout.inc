@@ -23,6 +23,10 @@ R"panel(((nativeColor,wrappedHeight) => {
         defaults[prefix+"-text-default"]=defaults[prefix+"-text-hover"]=text;
     }
     let sheet, userSheet, rules, hoverSelectors, hits = [], hover, popupRoot, styleRoot;
+    function setHover(path) {
+        hover=path;
+        document.hoveredElements=path ? new WeakSet(path) : undefined;
+    }
     const controlIds = new WeakMap();
     let nextControlId = 1, focused = null;
     const menuCss = [
@@ -51,12 +55,11 @@ R"panel(((nativeColor,wrappedHeight) => {
         }
         return {normal, important:Object.keys(important).length ? important : null};
     }
+)panel"
+#include "selectors.inc"
+R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>hover?.includes(node));
     function parse(css) {
-        const result = [], partsByText = new Map();
-        const compile = text => {
-            if (!partsByText.has(text)) partsByText.set(text,compilePart(text));
-            return partsByText.get(text);
-        };
+        const result = [], cache = new Map();
         function emit(selectors, body) {
             if (!selectors.length || !body.length) return;
             const props = declarations(body.filter(d => d.includes(":")).map(d => {
@@ -65,18 +68,9 @@ R"panel(((nativeColor,wrappedHeight) => {
             }));
             for (const raw of selectors) {
                 if (result.length >= 512) throw Error("Too many panel selectors");
-                const negative=raw.match(/^([^()]+):not\(([^()]+)\)$/);
-                const split=text=>text.trim().replace(/\s*>\s*/g," > ").split(/\s+/).reverse();
-                const parts=split(negative?.[1] ?? raw);
-                if (negative && !negative[2].trim()) continue;
-                const excluded=negative && split(negative[2]).map(compile);
-                // Never turn an unsupported exclusion into a universal match.
-                if (excluded && (excluded.length>96 || excluded.some((p,i)=>p.invalid ||
-                    (p===">" && (!i || i===excluded.length-1 || excluded[i-1]===">"))))) continue;
-                const tokens=(negative ? negative[1]+" "+negative[2] : raw).replace(/\[[^\]]*\]/g,".attribute");
-                const score=(tokens.match(/#/g)||[]).length*1048576 +
-                    (tokens.match(/[.:]/g)||[]).length*1024 + (tokens.match(/(?:^|[\s>])[a-z]/ig)||[]).length;
-                if (parts.length <= 96) result.push({parts:parts.map(compile), excluded, score, props});
+                if (!cache.has(raw)) cache.set(raw,matcher.compile(raw));
+                const rule=cache.get(raw);
+                if (rule) result.push({...rule,props});
             }
         }
         // Keep declarations before and after nested rules in source order.
@@ -102,7 +96,7 @@ R"panel(((nativeColor,wrappedHeight) => {
             if (stack.length>=16) throw Error("Panel CSS nesting is too deep");
             stack.push(selectors);
             const next=[];
-            for (const raw of part.split(",")) {
+            for (const raw of matcher.list(part)) {
                 const child=raw.trim();
                 if (!child || child.startsWith("@")) continue;
                 const nested=stack.length>1;
@@ -116,70 +110,6 @@ R"panel(((nativeColor,wrappedHeight) => {
             selectors=next;
         }
         return result;
-    }
-    // Compile each compound selector once per stylesheet. Keep the live node
-    // and ancestor checks dynamic so class changes and moves take effect.
-    const classCache = new WeakMap();
-    function classes(node) {
-        const value = node.className;
-        if (typeof value !== "string" || !value) return null;
-        const cached = classCache.get(node);
-        if (cached?.value === value) return cached.tokens;
-        const tokens = value.split(/\s+/);
-        classCache.set(node, {value,tokens});
-        return tokens;
-    }
-    function compilePart(part) {
-        if (part === ">") return part;
-        const tokens = /([#.])?([\w-]+)|:root|:hover|:disabled|:focus-visible|:focus-within|:focus|\[([\w-]+)(\*?=)["']?([^"'\]]+)["']?\]|\*/gy;
-        const checks = [];
-        let wantsHover = false;
-        while (tokens.lastIndex < part.length) {
-            const m = tokens.exec(part);
-            if (!m || !part) return {invalid:true, test: () => false};
-            const [,prefix,name,attr,op,expected] = m;
-            if (m[0] === "*") continue;
-            if (m[0] === ":hover") wantsHover = true;
-            else if (m[0] === ":disabled") checks.push(n => !!(n.props||n).disabled);
-            else if (m[0] === ":root") checks.push(n => n===styleRoot);
-            else if (m[0] === ":focus-within") checks.push(n => focused && n.contains(focused));
-            else if (m[0] === ":focus" || m[0] === ":focus-visible") checks.push(n => n===focused);
-            else if (attr) {
-                checks.push(n => {
-                    const val = attr === "class" ? n.className : (n.props||n)[attr];
-                    return op === "=" ? val === expected : typeof val === "string" && val.includes(expected);
-                });
-            } else if (prefix === "#") checks.push(n => n.id === name);
-            else if (prefix === ".") checks.push(n => classes(n)?.includes(name));
-            else {
-                const tag = name.toUpperCase();
-                checks.push(n => n.tagName === tag);
-            }
-        }
-        return {
-            wantsHover,
-            test(n, ignoreHover = false) {
-                if (!n || !part || (wantsHover && !ignoreHover && !hover?.includes(n))) return false;
-                for (const check of checks) if (!check(n)) return false;
-                return true;
-            }
-        };
-    }
-    function selector(n, parts) {
-        if (parts[0] === ">" || !parts[0].test(n)) return false;
-        let steps = 0;
-        for (let i=1; i<parts.length; i++) {
-            const direct = parts[i] === ">";
-            if (direct) i++;
-            if (!parts[i] || parts[i] === ">") return false;
-            do {
-                n = n.parentNode;
-                if (!n || ++steps>48) return false;
-                if (parts[i].test(n)) break;
-                if (direct) return false;
-            } while (true);
-        }
-        return true;
     }
     function resolve(s, value) {
         if (!value?.includes("var(")) return value;
@@ -286,7 +216,7 @@ R"panel(    function tree(node, parent, depth, budget) {
             if (node.props?.[dim]!=null) style[dim]=String(node.props[dim]);
         }
         let priority;
-        for (const r of rules) if (selector(node,r.parts) && (!r.excluded || !selector(node,r.excluded))) {
+        for (const r of rules) if (r.test(node)) {
             Object.assign(style,r.props.normal);
             if (r.props.important) Object.assign(priority ??= Object.create(null),r.props.important);
         }
@@ -442,7 +372,7 @@ R"panel(    function tree(node, parent, depth, budget) {
             !path.some(n => { const p=n.props||n; return p.inert || String(p["aria-hidden"])==="true"; });
         const hint=!popupRoot && (props.title!=null || props.onMouseEnter || props.onMouseLeave ||
             node.onmouseenter || node.onmouseleave || node.listeners?.mouseenter?.length || node.listeners?.mouseleave?.length);
-        const interactive = enabled && (action||context||focusable||hoverSelectors.some(sel=>sel.test(node,true)));
+        const interactive = enabled && (action||context||focusable||hoverSelectors.some(test=>test(node)));
         if (item.pointer!=="none" && (hint||interactive)) {
             if ((item.range||focusable) && !controlIds.has(node)) controlIds.set(node,nextControlId++);
             const id=focusable ? controlIds.get(node) : 0;
@@ -510,14 +440,14 @@ R"panel(    function tree(node, parent, depth, budget) {
         moving=false;
         reduceMotion=reduced || popup || !!detached;
         hits=[];
-        if(popup && popupRoot!==document.popup) { popupRoot=document.popup; hover=undefined; }
+        if(popup && popupRoot!==document.popup) { popupRoot=document.popup; setHover(undefined); }
         const css=(detached?detached.baseCss:popup?menuCss:"")+document.head.childNodes.filter(n=>n.tagName==="STYLE").map(n=>n.textContent).join("\n");
         if(css.length>131072) throw Error("Stylesheet too large");
         if(css!==sheet || overrides!==userSheet) {
             rules=parse(css).concat(overrides ? parse(overrides) : []).sort((a,b)=>a.score-b.score);
             colors.clear();
             userSheet=overrides;
-            hoverSelectors=[...new Set(rules.flatMap(r=>r.excluded ? r.parts.concat(r.excluded) : r.parts).filter(p=>p.wantsHover))];
+            hoverSelectors=[...new Set(rules.flatMap(r=>r.hovers))];
             sheet=css;
         }
         styleRoot=detached || (popup?popupRoot:document.body);
@@ -656,7 +586,7 @@ R"panel(    function send(node,prop,value) {
         if(type==="hover") {
             if(hover?.[0]===hit?.node) return false;
             const old=hover||[], next=hit?.path||[];
-            hover=hit?.path;
+            setHover(hit?.path);
             const notify=(node,enter,relatedTarget)=>{
                 const type=enter?"mouseenter":"mouseleave";
                 const prop=enter?"onMouseEnter":"onMouseLeave";
@@ -673,7 +603,7 @@ R"panel(    function send(node,prop,value) {
             const selected=choices.findIndex(h=>h.node===hover?.[0]);
             if(type==="up" || type==="down") {
                 const next=type==="down" ? selected+1 : selected<=0 ? choices.length-1 : selected-1;
-                hover=choices[next%choices.length].path;
+                setHover(choices[next%choices.length].path);
                 return true;
             }
             hit=choices[selected];

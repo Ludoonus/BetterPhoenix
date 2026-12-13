@@ -1000,6 +1000,18 @@ int main(int argc, char** argv) {
                 tmp.classList.add("example");
                 if (!tmp.isConnected || tmp.nextSibling !== el || el.contains(tmp) ||
                     document.querySelector(".example") !== tmp) throw Error("Incorrect node move");
+                const selector = 'body > #counter-root :is(.example, .other)[data-action^="open" i][data-action$="menu"]:not(.muted,[disabled])';
+                tmp.dataset.action = "Open, menu";
+                el.append(tmp);
+                if (tmp.closest("body > :where(#counter-root, .outer)") !== el || !tmp.matches(selector) ||
+                    document.querySelectorAll(selector + ", .example").length !== 1 ||
+                    !tmp.hasAttribute("data-action") || tmp.matches(".example:not(:unsupported)"))
+                    throw Error("Compound query or closest");
+                tmp.classList.add("muted");
+                if (tmp.matches(selector)) throw Error("Stale class match");
+                tmp.classList.remove("muted");
+                document.body.insertBefore(tmp, el);
+                if (tmp.matches(selector)) throw Error("Stale ancestor match");
                 let errors = 0;
                 try { tmp.appendChild(document.body); } catch { errors++; }
                 try { el.removeChild(tmp); } catch { errors++; }
@@ -1016,7 +1028,7 @@ int main(int argc, char** argv) {
                     const [n, set] = React.useState(0);
                     React.useEffect(() => () => { globalThis.cleanups++; }, []);
                     return h(React.Fragment, null,
-                        h("button", {className:n ? "counter active" : "counter",onClick:()=>set(n+1)}, label+n),
+                        h("button", {className:n ? "counter active" : "counter","data-count":n,"aria-pressed":!!n,onClick:()=>set(n+1)}, label+n),
                         ReactDOM.createPortal(h("div", {className:"portal"}, String(n)), portal));
                 }
                 const root = ReactDOM.createRoot(el);
@@ -1046,8 +1058,10 @@ int main(int argc, char** argv) {
             return probe.debugRun("[document.querySelector('.counter')?.textContent,document.querySelector('.portal')?.textContent,"
                 "document.head.childNodes.length,cleanups,typeof VencordHost,globalThis.offline].join('|')");
         };
-        if (state()!="Count 0|0|1|0|undefined|true" || !pixels(0x56) ||
+        if (probe.debugRun("!!document.querySelector('button[data-count=0][aria-pressed=false]:not(.active)')")!="true" ||
+            state()!="Count 0|0|1|0|undefined|true" || !pixels(0x56) ||
             !bp::test::clickPanel(probe,client,12,15) ||
+            probe.debugRun("!!document.querySelector('#counter-root > button[class~=active][data-count=1][aria-pressed=true]')")!="true" ||
             state()!="Count 1|1|1|0|undefined|true" || !pixels(0xcc)) {
             std::printf("FAIL React input or CSS: %s\n",state().c_str()); return 1;
         }

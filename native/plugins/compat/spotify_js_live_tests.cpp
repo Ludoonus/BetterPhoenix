@@ -415,6 +415,21 @@ int main(int argc, char** argv) {
         std::puts("FAIL Quick CSS SVG scope, priority or custom property"); return 1;
     }
     const auto greenPixels=tinted;
+    // Use the same selector for plugin queries and the desktop compiler.
+    const auto scoped=bp::quick_css::compile(bp::preset(0),R"CSS(
+        :where([id^="vc-spotify-"]) :is([aria-label^="PL" i],.absent)[aria-label$=ay]:not([disabled],.inactive)
+        { color:#18db82!important; }
+    )CSS");
+    host.setPanelCss(scoped.panelCss);
+    runtime->tick();
+    if (runtime->debugRun(R"JS((()=>{
+        const matches=document.querySelectorAll(':where([id^="vc-spotify-"]) :is([aria-label^="PL" i],.absent)[aria-label$=ay]:not([disabled],.inactive)');
+        return matches.length===1 && matches[0].getAttribute("aria-label")==="play" &&
+            matches[0].closest('[id$="-player"]')===document.getElementById("vc-spotify-player");
+    })())JS")!="true" || !verifyOverride() || tinted!=greenPixels) {
+        std::puts("FAIL selector query and original SVG pixel disagreement"); return 1;
+    }
+    std::puts("PASS original player grouped Quick CSS and DOM query agree on one icon exact pixels");
     for (const auto* style : {
             R"CSS(:root{--tone:.7848714 .18878064 155.37418;}[aria-label="play"]{color:oklch(var(--tone))!important;})CSS",
             R"CSS([aria-label="play"]{color:oklab(.7848714 -.17161074 .0786631)!important;})CSS",

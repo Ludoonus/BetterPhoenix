@@ -7,8 +7,10 @@ import { runInNewContext } from 'node:vm';
 const file = relative => readFile(new URL('../' + relative, import.meta.url), 'utf8');
 const base = 'native/plugins/compat/';
 const fileContents = await file(base + 'panel_motion.inc');
-const layout = (await file(base + 'panel_layout.inc')).replace('#include "panel_motion.inc"',
-  () => fileContents);
+const matcher = await file(base + 'selectors.inc');
+const layout = (await file(base + 'panel_layout.inc'))
+  .replace('#include "panel_motion.inc"', () => fileContents)
+  .replace('#include "selectors.inc"', () => matcher);
 function source(text) {
   return [...text.matchAll(/R"(\w+)\(([\s\S]*?)\)\1"/g)].map(m => m[2]).join('');
 }
@@ -85,6 +87,60 @@ test('a matched or unsupported exclusion cannot pull a child out of the document
   const tile = () => ({ tagName: 'DIV', className: 'tile' });
   assert.equal(create(css, { className: 'sidebar' }, [tile()]).paint(0)[0], 48);
   assert.equal(create(css, { className: 'outside' }, [tile()]).paint(0)[0], 99);
+});
+
+test('grouped attributes respect CSS specificity and do not split quoted commas or spaces', () => {
+  const props = { id: 'sample', className: 'entry_abc chosen', props: {
+    'aria-label': 'Open, menu', 'aria-pressed': false, 'data-count': 3, lang: 'en-US'
+  } };
+  const css = [
+    '.chosen{height:30px}',
+    ':where(#sample){height:90px}',
+    ':is(#missing,[class^=entry_])[class~=chosen][lang|=en][aria-label="open, menu" i]' +
+      '[aria-pressed=false][data-count]:not([disabled],.inactive){height:72px}',
+    '.chosen.chosen.chosen.chosen.chosen.chosen.chosen.chosen{height:55px}'
+  ];
+  const height = rules => create(rules.join(''), props).paint(0)[0];
+  assert.equal(height(css.slice(0,2)), 30);
+  assert.equal(height(css), 72);
+  assert.equal(height([css[0], '[class$="chosen"][aria-label*="en, m"]{height:47px}']), 47);
+  for (const selector of ['[aria-label="open, menu" s]', '[class$=""]', '[class^=""]', '[class*=""]',
+    '.chosen:not(.inactive,:unsupported)', '.chosen:not(.missing,)', '.chosen:not(> .chosen)',
+    '.chosen:is(.chosen,:unknown)', '.chosen:is(.chosen >)', '.chosen:is()'])
+    assert.equal(height([css[0], selector+'{height:95px}']), 30, selector);
+});
+
+test('native hover follows branches inside grouped selectors', () => {
+  const panel = create('.tile{height:40px}.tile:is(:hover,.active):not([hidden]){height:65px}', {className:'tile'});
+  assert.equal(panel.paint(0)[0],40);
+  panel.hover(true);
+  assert.equal(panel.paint(1)[0],65);
+  panel.hover(false);
+  assert.equal(panel.paint(2)[0],40);
+  const sibling = create('.other{height:40px}.tile:is(:hover,.active){height:65px}', {className:'other'});
+  assert.equal(sibling.paint(0)[2].length,0,'a nested hover must not create a hit target on an unrelated element');
+});
+
+test('selector ancestor backtracking is bounded and a depleted exclusion cannot match', () => {
+  const engine = runInNewContext(source(matcher) + '\ncreateSelectorEngine')(()=>null,()=>null,()=>false);
+  const node = (className,parentNode) => ({ className, parentNode, nodeType:1 });
+  const ancestor = node('list',node('outer'));
+  const target = node('item',node('list',ancestor));
+  const match = engine.query('.outer > .list .item');
+  assert.ok(match(target));
+  ancestor.className='other';
+  assert.equal(match(target),false);
+  let deep = node('row');
+  for (let i=0;i<35;i++) deep=node('row',deep);
+  assert.equal(engine.query('.row:not(.missing .row .row .row .row)')(deep),false);
+  assert.equal(engine.query(':not('.repeat(8)+'.missing'+')'.repeat(8))(target),false);
+  assert.equal(engine.query('.item, :unknown')(target),false);
+  const button = {tagName:'BUTTON',props:{disabled:false},className:'',id:''};
+  assert.equal(engine.query('[class], [id], [disabled]')(button),false);
+  button.props.disabled=true;
+  assert.equal(engine.query('button[disabled]:disabled')(button),true);
+  button.props.disabled=false;
+  assert.equal(engine.query('button:not(:disabled)')(button),true);
 });
 
 test('the original managed stylesheet animates row height and only fades on entry', () => {

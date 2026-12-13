@@ -21,7 +21,12 @@ R"DOM((function(document, window) {
             }
         };
     }
-    function search(parent, selector, first, match = node => node.matches(selector)) {
+)DOM"
+#include "selectors.inc"
+R"DOM(    const matcher=createSelectorEngine(()=>document.body,
+        ()=>document.activeElement===document.body ? null : document.activeElement,
+        node=>document.hoveredElements?.has(node));
+    function search(parent, selector, first, match = matcher.query(selector)) {
         const result = [];
         const stack = [...parent.childNodes].reverse();
         for (let i=0; stack.length && i<2048; i++) {
@@ -87,14 +92,15 @@ R"DOM((function(document, window) {
         },
         remove() { this.parentNode?.removeChild(this); },
         setAttribute(key, value) { this[key === "class" ? "className" : key] = String(value); },
-        getAttribute(key) { return this[key === "class" ? "className" : key] ?? null; },
+        getAttribute(key) { return matcher.attribute(this,key); },
+        hasAttribute(key) { return this.getAttribute(key)!==null; },
         removeAttribute(key) { delete this[key === "class" ? "className" : key]; },
-        matches(selector) {
-            if (this.nodeType !== 1) return false;
-            if (selector === "*") return true;
-            if (selector.startsWith("#")) return this.id === selector.slice(1);
-            if (selector.startsWith(".")) return this.classList.contains(selector.slice(1));
-            return this.tagName === selector.toUpperCase();
+        matches(selector) { return matcher.query(selector)(this); },
+        closest(selector) {
+            const match=matcher.query(selector);
+            for (let node=this,i=0;node && i<2048;node=node.parentNode,i++)
+                if (match(node)) return node;
+            return null;
         },
         querySelector(selector) { return search(this, selector, true); },
         querySelectorAll(selector) { return search(this, selector, false); },

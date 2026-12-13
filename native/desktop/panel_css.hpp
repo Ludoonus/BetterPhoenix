@@ -16,52 +16,77 @@ inline bool variable(std::string_view s) {
 
 // Only emit selectors the panel matcher understands. Never turn a rejected
 // part of a compound selector into a broader match.
-inline bool selector(std::string_view s) {
-    if (s.empty() || s.size()>512) return false;
-    bool needPart=true, afterSpace=false;
-    unsigned parts=0;
-    while (!s.empty()) {
-        const auto c=s.front();
-        if (c==' ' || c=='\t' || c=='\r' || c=='\n') {
-            afterSpace=true;
-        } else if (c=='>') {
-            if (needPart) return false;
-            needPart=true;
-        } else {
-            if (++parts>32) return false;
-            const bool first=needPart || afterSpace;
-            afterSpace=needPart=false;
-            if (c=='*') {
-                if (!first) return false;
-            } else if (c=='[') {
-                const auto close=s.find(']');
-                if (close==s.npos) return false;
-                auto test=s.substr(1,close-1);
-                const auto op=test.find_first_not_of(names);
-                if (!op || op==test.npos) return false;
-                test.remove_prefix(op);
-                if (test.starts_with("*=")) test.remove_prefix(2);
-                else if (test.starts_with('=')) test.remove_prefix(1);
-                else return false;
-                if (test.size()>=2 && (test.front()=='"' || test.front()=='\'') && test.back()==test.front())
-                    test=test.substr(1,test.size()-2);
-                if (test.empty() || test.find_first_not_of(names)!=test.npos) return false;
-                s.remove_prefix(close);
-            } else {
-                const bool prefix=c=='#' || c=='.' || c==':';
-                if (!prefix && !first) return false;
-                if (prefix) s.remove_prefix(1);
-                const auto word=s.substr(0,s.find_first_not_of(names));
-                if (word.empty()) return false;
-                if (c==':' && word!="root" && word!="hover" && word!="focus" &&
-                    word!="focus-visible" && word!="focus-within") return false;
-                s.remove_prefix(word.size());
-                continue;
-            }
-        }
-        s.remove_prefix(1);
+struct SelectorReader {
+    std::string_view text;
+    unsigned parts{};
+
+    bool eat(char c) {
+        if (text.empty() || text.front()!=c) return false;
+        text.remove_prefix(1);
+        return true;
     }
-    return !needPart;
+    bool space() {
+        const auto n=text.find_first_not_of(" \t\r\n\f");
+        text.remove_prefix(std::min(n,text.size()));
+        return n!=0;
+    }
+    std::string_view word() {
+        const auto token=text.substr(0,text.find_first_not_of(names));
+        text.remove_prefix(token.size());
+        return token;
+    }
+    bool attribute() {
+        space();
+        if (word().empty()) return false;
+        space();
+        if (eat(']')) return true;
+        if (text.find_first_of("*^$~|")==0) text.remove_prefix(1);
+        if (!eat('=')) return false;
+        space();
+        if (!text.empty() && (text.front()=='\'' || text.front()=='"')) {
+            const char quote=text.front();
+            text.remove_prefix(1);
+            const auto end=text.find(quote);
+            if (end==text.npos || text.substr(0,end).find_first_of("\\\r\n\f")!=text.npos) return false;
+            text.remove_prefix(end+1);
+        } else if (word().empty()) return false;
+        if (space() && (eat('i') || eat('I') || eat('s') || eat('S'))) space();
+        return eat(']');
+    }
+    bool chain(unsigned depth) {
+        if (depth>6) return false;
+        for (;;) {
+            bool first=true;
+            while (!text.empty() && text.find_first_of(" \t\r\n\f>,)")!=0) {
+                if (++parts>32) return false;
+                if (eat('[')) {
+                    if (!attribute()) return false;
+                } else if (eat(':')) {
+                    const auto name=word();
+                    if (name=="is" || name=="where" || name=="not") {
+                        if (!eat('(')) return false;
+                        do {
+                            space();
+                            if (!chain(depth+1)) return false;
+                        } while (eat(','));
+                        if (!eat(')')) return false;
+                    } else if (name!="root" && name!="hover" && name!="disabled" && name!="focus" &&
+                               name!="focus-visible" && name!="focus-within") return false;
+                } else if (eat('.') || eat('#')) {
+                    if (word().empty()) return false;
+                } else if (!first || (!eat('*') && word().empty())) return false;
+                first=false;
+            }
+            if (first) return false;
+            space();
+            if (text.empty() || text.front()==',' || text.front()==')') return true;
+            if (eat('>')) space();
+        }
+    }
+};
+inline bool selector(std::string_view s) {
+    SelectorReader reader{s};
+    return s.size()<=512 && reader.chain(0) && reader.text.empty();
 }
 
 inline bool length(std::string_view v) {

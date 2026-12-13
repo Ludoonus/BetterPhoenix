@@ -157,6 +157,8 @@ With [SpotifyControls](LOCAL_PLUGINS.md#install-a-vencord-plugin) running and th
 
 Pause typing for a quarter of a second to preview a valid edit. **Save and apply** keeps the source across restarts and applies any Phoenix palette changes. **Clear CSS** removes the preview. Save again to keep the defaults. If the editor reports an incomplete rule, finish the rule or undo the edit. The previous valid preview stays active.
 
+In source builds after v0.1.7, use `#vc-spotify-player :is([aria-label="play"], [aria-label="pause"]):not([disabled])` in place of the Pause selector above to keep the same color when playback changes.
+
 Rules can target any [supported plugin panel or menu](VENCORD_COMPAT.md#quick-css-on-plugin-panels). Use a plugin-specific class or ID to limit the scope. The editor counts selectors sent to plugins. A selector can match zero elements on the current screen.
 
 To reveal the buttons only when the pointer is over the player, go to **Plugins → SpotifyControls → Settings** and enable **Show controls on hover**. This is the plugin’s own setting. To brighten the cover on hover, add these optional rules.

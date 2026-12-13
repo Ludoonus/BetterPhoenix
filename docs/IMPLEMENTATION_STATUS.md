@@ -68,6 +68,8 @@ The [component reader](../native/desktop/css_rules.hpp) keeps quoted delimiters,
 
 [Choose a mode](GETTING_STARTED.md#choose-a-theme-mode) to match one of `.theme-dark`, `.theme-light`, `.theme-darker` or `.theme-midnight`. The latter two use dark media queries. The selector subset includes `html`, `:root`, `body`, single mode classes, simple `:is()` and `:where()` lists and direct `prefers-color-scheme` tests. Named root containers support one equality test such as `@container page style(--enabled: yes)` on body variables. The condition uses the final root value, even if it appears later in the file.
 
+The [native player test](../native/plugins/compat/spotify_js_live_tests.cpp) now uses the same grouped selector for a plugin query and Quick CSS. It requires exactly one result, checks the original play icon against a reference frame and verifies that adjacent controls retain their pixels. The [BetterDiscord test](../native/plugins/compat/bd_package_tests.cpp) checks class changes, ancestor changes and updated React attributes after a native click. These tests establish matching inside plugin panels only.
+
 The reader implements part of [CSS Syntax](https://www.w3.org/TR/css-syntax-3/). Arbitrary selector matching, full CSS nesting, relative color calculations and more complex media or container conditions remain open. The eight native palette roles require opaque colors. Translucent scoped surfaces keep the underlying palette color. Mode selection is local to BetterPhoenix.
 
 | Original with linked CSS, Dark mode | Before | Now | Roles mapped |

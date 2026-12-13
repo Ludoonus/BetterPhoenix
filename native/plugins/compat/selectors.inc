@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: Apache-2.0
+// Shared by the worker document and the native panel. Compile on stylesheet
+// changes or once per query, never once per candidate element.
+R"selectors(
+function createSelectorEngine(root, focused, hovered) {
+    const classCache = new WeakMap();
+    function hasClass(node, name) {
+        const value = node.className;
+        if (!value || typeof value !== "string") return false;
+        let cached = classCache.get(node);
+        if (cached?.value !== value) {
+            cached = {value, tokens:value.split(/\s+/)};
+            classCache.set(node,cached);
+        }
+        return cached.tokens.includes(name);
+    }
+
+    function attribute(node, key) {
+        if (key === "class" || key === "id") {
+            const field = key === "class" ? "className" : "id";
+            // The React renderer sets empty properties even for omitted attributes.
+            const value = node.props ? node[field] || node.props[field] : node[field];
+            return value == null ? null : String(value);
+        }
+        const values = node.props && Object.hasOwn(node.props,key) ? node.props : node;
+        let value = Object.hasOwn(values,key) ? values[key] : null;
+        if (value == null && key.startsWith("data-")) {
+            const field = key.slice(5).replace(/-([a-z])/g, (_,c) => c.toUpperCase());
+            if (node.dataset && Object.hasOwn(node.dataset,field)) value = node.dataset[field];
+        }
+        if (typeof value === "boolean" && !/^(aria|data)-/.test(key)) return value ? "" : null;
+        return ["string","number","boolean"].includes(typeof value) ? String(value) : null;
+    }
+
+    function attributeTest(token) {
+        const m = /^\[\s*([\w-]+)\s*(?:([*^$~|]?=)\s*(?:"([^"\\]*)"|'([^'\\]*)'|([\w-]+))(?:\s+([isIS]))?\s*)?\]$/.exec(token);
+        if (!m) return null;
+        const [,key,op,quoted,single,bare,flag] = m;
+        const fold = flag?.toLowerCase() === "i" ? s => s.replace(/[A-Z]/g,c=>c.toLowerCase()) : s => s;
+        const expected = fold(quoted ?? single ?? bare ?? "");
+        return node => {
+            const value = attribute(node,key);
+            if (value == null || !op) return value != null;
+            const actual = fold(value);
+            if (op === "=") return actual === expected;
+            if (op === "|=") return actual === expected || actual.startsWith(expected+"-");
+            if (!expected) return false;
+            if (op === "^=") return actual.startsWith(expected);
+            if (op === "$=") return actual.endsWith(expected);
+            if (op === "~=") return actual.split(/\s+/).includes(expected);
+            return actual.includes(expected);
+        };
+    }
+
+    // Only split commas outside functions and quoted attribute values.
+    function list(text) {
+        const result = [];
+        let start=0, depth=0, quote="";
+        for (let i=0;i<text.length;i++) {
+            const c=text[i];
+            if (c==="\\") { i++; continue; }
+            if (quote) { if (quote===c) quote=""; continue; }
+            if (c==="'" || c==='"') quote=c;
+            else if (c==="(" || c==="[") depth++;
+            else if (c===")" || c==="]") { if (--depth<0) return []; }
+            else if (!depth && c===",") { result.push(text.slice(start,i).trim()); start=i+1; }
+        }
+        if (depth || quote) return [];
+        result.push(text.slice(start).trim());
+        return result;
+    }
+
+    function compile(text) {
+        if (!text || text.length>2048) return null;
+        const tokens = text.match(/\[(?:"[^"\\]*"|'[^'\\]*'|[^\]"'\\])*\]|[.#:]?[\w-]+|\s+|./gs);
+        if (!tokens || tokens.length>384) return null;
+        const hovers=[];
+        let pos=0, remaining=0, probe=null, probeState=false;
+        function space() {
+            if (!/^\s/.test(tokens[pos])) return false;
+            pos++;
+            return true;
+        }
+        function chain(depth) {
+            if (depth>6) return null;
+            const parts=[];
+            let score=0, direct=false;
+            do {
+                const checks=[];
+                let wantsHover=false, nestedHover=false;
+                const begin=pos;
+                while (pos<tokens.length && !/^[\s,>)]/.test(tokens[pos])) {
+                    const token=tokens[pos++], name=token.slice(1);
+                    if (token===":is" || token===":where" || token===":not") {
+                        if (tokens[pos++]!=="(") return null;
+                        const branches=[];
+                        let highest=0;
+                        for (;;) {
+                            space();
+                            const sub=chain(depth+1);
+                            if (!sub) return null;
+                            branches.push(sub);
+                            nestedHover ||= sub.subjectHover;
+                            highest=Math.max(highest,sub.score);
+                            if (tokens[pos]!==",") break;
+                            pos++;
+                        }
+                        if (tokens[pos++]!==")") return null;
+                        if (token!==":where") score+=highest;
+                        checks.push(node=>branches.some(branch=>branch.match(node)) !== (token===":not"));
+                    } else if (token[0]==="#") {
+                        if (!name) return null;
+                        score+=1048576;
+                        checks.push(node=>node.id===name);
+                    } else if (token[0]===".") {
+                        if (!name) return null;
+                        score+=1024;
+                        checks.push(node=>hasClass(node,name));
+                    } else if (token[0]==="[") {
+                        const check=attributeTest(token);
+                        if (!check) return null;
+                        score+=1024;
+                        checks.push(check);
+                    } else if (token[0]===":") {
+                        score+=1024;
+                        if (name==="hover") wantsHover=true;
+                        else if (name==="root") checks.push(node=>node===root());
+                        else if (name==="disabled") checks.push(node=>attribute(node,"disabled")!=null);
+                        else if (name==="focus" || name==="focus-visible") checks.push(node=>node===focused());
+                        else if (name==="focus-within") checks.push(node=>focused() && node.contains(focused()));
+                        else return null;
+                    } else {
+                        if (pos!==begin+1) return null;
+                        if (token==="*") continue;
+                        if (!/^[\w-]+$/.test(token)) return null;
+                        score++;
+                        const tag=token.toUpperCase();
+                        checks.push(node=>node.tagName===tag);
+                    }
+                }
+                if (pos===begin || parts.length>=48) return null;
+                const test=node=>{
+                    if (!node || node.nodeType===3) return false;
+                    if (wantsHover && !(probe===node ? probeState : hovered(node))) return false;
+                    for (const check of checks) if (!check(node)) return false;
+                    return true;
+                };
+                parts.push({direct,test,subjectHover:wantsHover || nestedHover});
+                space();
+                if (pos===tokens.length || tokens[pos]==="," || tokens[pos]===")") break;
+                direct=tokens[pos]===">";
+                if (direct) { pos++; space(); }
+            } while (true);
+
+            // A closer ancestor may fail a child combinator while a more
+            // distant ancestor succeeds. Bound retries across nested groups.
+            function match(node,index=parts.length-1) {
+                if (--remaining<0 || !parts[index].test(node)) return false;
+                if (!index) return true;
+                for (let n=node.parentNode;n && remaining>=0;n=n.parentNode) {
+                    if (match(n,index-1)) return true;
+                    if (parts[index].direct) break;
+                }
+                return false;
+            }
+            // A nested :hover belongs to the surrounding subject. A bare
+            // :hover in .tile:is(:hover,.active) must not capture every node.
+            for (let i=0;i<parts.length-(depth ? 1 : 0);i++) {
+                if (!parts[i].subjectHover) continue;
+                hovers.push(node=>{
+                    probe=node;
+                    try {
+                        remaining=512;
+                        probeState=true;
+                        const on=match(node,i);
+                        probeState=false;
+                        return on!==match(node,i) && remaining>=0;
+                    } finally { probe=null; }
+                });
+            }
+            return {match,score,subjectHover:parts.at(-1).subjectHover};
+        }
+        const rule=chain(0);
+        if (!rule || pos!==tokens.length) return null;
+        return {score:rule.score,hovers,test(node) {
+            remaining=512;
+            // Never invert an exhausted or unsupported exclusion to a match.
+            return rule.match(node) && remaining>=0;
+        }};
+    }
+    function query(text) {
+        if (typeof text!=="string" || text.length>2048) return () => false;
+        const rules=list(text).map(compile);
+        if (rules.some(r=>!r)) return () => false;
+        return node=>rules.some(rule=>rule.test(node));
+    }
+    return {compile,list,query,attribute};
+}
+)selectors"

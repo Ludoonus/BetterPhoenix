@@ -584,6 +584,21 @@ void testQuickCss(const fs::path& root) {
         plugin.panelCss.find("var(--absent,var(--ink,#0c2238))!important")!=std::string::npos &&
         plugin.panelCss.find("#aabbccdd")!=std::string::npos && plugin.panelCss.find("https")==std::string::npos &&
         plugin.panelCss.find(".other")==std::string::npos,"Plugin CSS targets, nested fallback or diagnostics");
+    const auto selectors=quick_css::compile(base,R"CSS(
+        .x:not(.y){color:#eee;}
+        :where(button,[role=button]):is([class^="btn_"],[class$=-control]):not([disabled],.locked)
+          > [aria-label *= "Open, menu" i][data-index][lang|=en][class~=icon] {height:22px;}
+        button:disabled {color:#123;}
+        .bad:not(.item, :unsupported) {height:999px;}
+        .bad:is(.item, ) {height:998px;}
+        .bad[role != button] {height:997px;}
+        .bad:where(.a > > .b) {height:996px;}
+    )CSS");
+    require(selectors.panelSelectors==3 && selectors.skipped==4 &&
+            selectors.panelCss.find(".bad")==selectors.panelCss.npos &&
+            selectors.panelCss.find("Open, menu")!=selectors.panelCss.npos &&
+            selectors.panelCss.find(".x:not(.y)")!=selectors.panelCss.npos &&
+            selectors.theme.colors==base.colors,"Panel selector lists, attributes and unsupported branches");
     const auto channels=R"CSS(
         :root {
             --channels: 20 80 240;
@@ -677,7 +692,7 @@ void testQuickCss(const fs::path& root) {
     require(restored.colors == base.colors && restored.quickCss == base.quickCss, "Quick CSS should preserve the source and base palette");
     require(saved.find("--bg-primary: #aabbcc") != std::string::npos, "Quick CSS must reach the renderer contract");
     for (const auto* bad : {":root{--accent:#123", "}", ":root{--accent:var(--accent);}", "@import url('https://example.invalid');",
-                            ":root{--foreground:var(--not-here);--accent:#abc}", ":root{--accent:#1234;}", ":root{--accent:rgba(1,2,3,0.5);}", ".foo{color:;}", ".foo{color:bogus;}", ".foo{color:#123", ".x:not(.y){color:#eee;}"}) {
+                            ":root{--foreground:var(--not-here);--accent:#abc}", ":root{--accent:#1234;}", ":root{--accent:rgba(1,2,3,0.5);}", ".foo{color:;}", ".foo{color:bogus;}", ".foo{color:#123", ".x:not(.y,:unsupported){color:#eee;}"}) {
         base.quickCss = bad;
         rejects([&]{ model.save(base); }, "Unsupported CSS");
         require(read(cssPath) == saved && model.load().quickCss == restored.quickCss, "Invalid CSS must preserve the last good revision");
