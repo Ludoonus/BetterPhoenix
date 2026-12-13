@@ -4,7 +4,7 @@ As of **2026-12-10, America/New_York**. This is a planning snapshot, not a claim
 
 ## Windows compiler check
 
-The [native import report](VENCORD_IMPORT.tsv) covers the 168 top-level entries in the pinned Vencord ZIP. The v0.1.12 Windows importer compiles 167 entry points and stops on one. The v0.1.11 release compiled 148 and v0.1.10 compiled 135. This check only parses and compiles. It cannot establish activation, UI parity or correct behavior in Discord.
+The [native import report](VENCORD_IMPORT.tsv) covers the 168 top-level entries in the pinned Vencord ZIP. The v0.1.13 Windows importer compiles 167 entry points and stops on one. The v0.1.11 release compiled 148 and v0.1.10 compiled 135. This check only parses and compiles. It cannot establish activation, UI parity or correct behavior in Discord.
 
 The remaining entry is `shikiCodeblocks.desktop`. Its first missing dependency is `@vap/core/ipc`. It also expects a downloaded web worker. See the [registry limits](../VENCORD_COMPAT.md#plugin-registry) and run the [repository ZIP check](../VENCORD_COMPAT.md#verify-the-repository-zip) to reproduce the full report.
 

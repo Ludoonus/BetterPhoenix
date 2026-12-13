@@ -92,7 +92,7 @@ The renderer applies surface opacity to recognized panels. Buttons and small con
 
 ### Relative colors and surface selectors
 
-The development build can derive an accent or a translucent background from another color. Paste this into **Quick CSS** to try it.
+Version 0.1.13 can derive an accent or a translucent background from another color. Paste this into **Quick CSS** to try it.
 
 ```css
 :root {
@@ -250,6 +250,10 @@ To reveal the buttons only when the pointer is over the player, go to **Plugins 
 1. Start Discord Phoenix normally and leave its window visible. You can also open BetterPhoenix first.
 2. Open **Plugins**. When you see **Plugins ready**, select **Oneko** and choose **Enable**. You can skip **Connect Phoenix** for plugins.
 3. Bring Phoenix to the foreground and move the pointer inside the window. The cat follows without intercepting clicks. On v0.1.11 and earlier, minimize BetterPhoenix to keep plugins running.
+
+**Open a BetterDiscord settings panel**
+
+In v0.1.13 and later, drop a trusted `.plugin.js` file on **Plugins** and enable it. Wait for **Plugins ready**, select the plugin and choose **Settings**. If the plugin provides `getSettingsPanel()`, its panel opens over Phoenix. Press **Esc** to cancel a field edit or close the panel. Try the [original BetterDiscord demo](LOCAL_PLUGINS.md#betterdiscord-settings-in-phoenix) for a working example.
 
 **Closing and reopening BetterPhoenix**
 

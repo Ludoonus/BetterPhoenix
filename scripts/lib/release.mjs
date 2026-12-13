@@ -113,6 +113,8 @@ export async function packageDesktop({ directory, output } = {}) {
     '- Open Phoenix normally. Under Plugins, wait for Plugins ready and enable Oneko.',
     '- Drop a Vencord repository ZIP, source folder or BetterDiscord .plugin.js onto Plugins.',
     '  Review permissions and enable only plugins you trust. Support varies by plugin.',
+    '- For a plugin with settings, select its name and choose Settings. Open Phoenix',
+    '  first for BetterDiscord panels. Press Esc to close a panel or cancel an edit.',
     '- Close the editor to keep active plugins running in the Windows notification area.',
     '  Open the app again to return. To stop plugins, right-click its notification icon',
     '  and choose Quit BetterPhoenix, or press Alt+Space in the editor and choose Quit BetterPhoenix.',

@@ -21,7 +21,7 @@ The [single-file worker](LOCAL_PLUGINS.md#betterdiscord-entry-points) resolves c
 
 ### User settings
 
-The [compiler report](research/VENCORD_IMPORT.tsv) records **167 of 168** original entries compiling in v0.1.12. The [shared plugin registry](VENCORD_COMPAT.md#plugin-registry), original API imports, optional libraries and TypeScript type handling account for 17 more entries. The remaining entry, `shikiCodeblocks.desktop`, requires a worker module. The count measures compilation only. MusicRichPresence and DevCompanion now compile from the original repository ZIP. The desktop test installs MusicRichPresence disabled and checks its source metadata. Neither entry has a verified live integration. Version 0.1.11 compiled 148 entries. Loading the [original settings API](VENCORD_COMPAT.md#user-settings) adds AutoDNDWhilePlaying, BetterRoleContext, CustomRPC, IgnoreActivities, PermissionsViewer and UserMessagesPronouns. The Windows test exercises AutoDNDWhilePlaying with local events. Live account settings and game events are still unavailable.
+The [compiler report](research/VENCORD_IMPORT.tsv) records **167 of 168** original entries compiling in v0.1.12 and v0.1.13. The [shared plugin registry](VENCORD_COMPAT.md#plugin-registry), original API imports, optional libraries and TypeScript type handling account for 17 more entries. The remaining entry, `shikiCodeblocks.desktop`, requires a worker module. The count measures compilation only. MusicRichPresence and DevCompanion now compile from the original repository ZIP. The desktop test installs MusicRichPresence disabled and checks its source metadata. Neither entry has a verified live integration. Version 0.1.11 compiled 148 entries. Loading the [original settings API](VENCORD_COMPAT.md#user-settings) adds AutoDNDWhilePlaying, BetterRoleContext, CustomRPC, IgnoreActivities, PermissionsViewer and UserMessagesPronouns. The Windows test exercises AutoDNDWhilePlaying with local events. Live account settings and game events are still unavailable.
 
 ### Imports from other plugins
 
@@ -43,7 +43,7 @@ The extracted Windows app displayed a BetterDiscord test notice on Phoenix 2.0.1
 
 ### Plugin dialogs
 
-The [development build](VENCORD_COMPAT.md#plugin-dialogs) showed a BetterDiscord confirmation over Phoenix 2.0.101321 at 96 DPI. A notice opened a centered React dialog, a click invoked the plugin's confirmation callback, and the dialog and backdrop disappeared. The desktop probe sent input only to its own worker. Isolated tests covered 150% scaling, sibling panels, nested React state, focus return, scrolling, dismissal, shutdown and the original Vencord modal utility.
+The [native dialog check](VENCORD_COMPAT.md#plugin-dialogs) showed a BetterDiscord confirmation over Phoenix 2.0.101321 at 96 DPI. A notice opened a centered React dialog, a click invoked the plugin's confirmation callback, and the dialog and backdrop disappeared. The desktop probe sent input only to its own worker. Isolated tests covered 150% scaling, sibling panels, nested React state, focus return, scrolling, dismissal, shutdown and the original Vencord modal utility.
 
 [ViewRaw's original action](VENCORD_COMPAT.md#example-from-the-original-viewraw-plugin) rendered the synthetic message, its JSON and both copy buttons. The test captured the plugin's outgoing text in memory. Live Discord message menus are still unavailable.
 
@@ -126,7 +126,7 @@ The [native notification check](../native/plugins/compat/notification_tests.hpp)
 
 To repeat the pixel check, save the linked theme's offline CSS snapshot as `build/linked.css`. Follow [Verify the repository ZIP](VENCORD_COMPAT.md#verify-the-repository-zip) and add `--notification-theme build/linked.css` to the portable check. The test requires a background change and restoration. It prints the premultiplied RGBA values and writes three PNGs under the test build directory. It does not fetch additional styles or read Discord messages.
 
-### Development build palette comparison
+### Palette comparison for v0.1.13
 
 On 13 December 2026 the same three entry files and ten linked CSS files were compiled on Windows x64 before and after adding [relative colors and module selectors](GETTING_STARTED.md#relative-colors-and-surface-selectors). The baseline was [07389fb](https://github.com/Ludoonus/BetterPhoenix/commit/07389fb7d5c877797906808326e01c94a3afbe93). Each row shows how many of the eight native palette roles come from the original theme. The counts exclude layout changes and unsupported rules.
 
