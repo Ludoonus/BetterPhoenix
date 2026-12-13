@@ -60,7 +60,10 @@ void pumpFor(std::chrono::milliseconds duration) {
 #include "bd_theme_tests.hpp"
 #include "bd_config_tests.hpp"
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
+    // Hosted runs capture stdout through a pipe. Keep the last successful
+    // check visible even if a native dependency terminates the process.
+    if (argc>=3) std::setvbuf(stdout,nullptr,_IONBF,0);
     // Simulate the fixed trailer of a Git-generated ZIP without depending on Git.
     for (const auto length : {40u, 64u}) {
         const std::string id(length, 'b');
@@ -106,6 +109,7 @@ int main(int argc, char** argv) {
 
     // Other invocations use argv[1] as a probe selector, not a workspace.
     if (argc >= 3 && bp::fs::path(argv[1]).is_absolute()) {
+        std::puts("Checking repository packaging and source discovery");
         const auto root = workspace / L"source repo";
         if (!bp::fs::create_directory(root)) {
             std::puts("FAIL expected a fresh repository workspace"); return 1;
@@ -194,6 +198,7 @@ int main(int argc, char** argv) {
         return ok ? 0 : 1;
     }
 
+    if (argc>=3) std::puts("Checking disabled editor process and profile");
     if (argc>=3 && !bp::test::settingsOnlyWorker(client,workspace,bp::fs::absolute(argv[2]))) return 1;
     if (argc>=3 && !bp::test::themeWorker(client,workspace,bp::fs::path(argv[2]))) {
         std::puts("FAIL theme worker contract"); return 1;
@@ -2030,4 +2035,10 @@ int main(int argc, char** argv) {
     CoUninitialize();
     std::printf("PASS bd-package-discovery shared-contracts ts-rejection bd-lifecycle standalone-install scoped-storage reload restart\n");
     return 0;
+} catch (const winrt::hresult_error& error) {
+    std::fprintf(stderr,"FAIL package test Windows error 0x%08lx\n",static_cast<unsigned long>(error.code().value));
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr,"FAIL package test setup: %.900s\n",error.what());
+    return 1;
 }
