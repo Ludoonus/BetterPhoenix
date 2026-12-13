@@ -201,7 +201,7 @@ void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_pt
         layer = bp::test::panelFor(window);
         POINT origin{};
         return layer && GetWindowRect(layer, &rect) && GetClientRect(window, &view) &&
-            anchor.read(view, row) && ClientToScreen(window, &origin) &&
+            anchor.read(view, row, GetDpiForWindow(window)) && ClientToScreen(window, &origin) &&
             rect.left == origin.x + row.left && rect.right == origin.x + row.right &&
             rect.bottom == origin.y + row.top && rect.top >= origin.y;
     }, "The player did not align with the visible Phoenix account row");
@@ -211,7 +211,9 @@ void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_pt
         width == rect.right - rect.left && height == rect.bottom - rect.top &&
         width > 30 && height > 30 && pixels.size() == static_cast<size_t>(width)*height*4,
         "Layer bounds differ from the original component surface");
-    const auto* cover = &pixels[4*(width*30+30)];
+    const int center = MulDiv(30, GetDpiForWindow(window), 96);
+    check(center > 0 && center < width && center < height, "Invalid cover sample");
+    const auto* cover = &pixels[4*(width*center+center)];
     check(RGB(cover[2],cover[1],cover[0]) == RGB(242,87,31) && runtime.debugRun(R"JS(
         globalThis.tree = (n = document.body) => [n, ...(n.childNodes || []).flatMap(tree)];
         tree().some(n => n.textContent === "BetterPhoenix silent test") &&
@@ -219,6 +221,28 @@ void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_pt
             "shuffle,previous,pause,next,repeat"
     )JS") == "true", "Missing original artwork, metadata or controls on Phoenix");
     if (!capture.empty()) saveFrame(capture / L"phoenix-player.png", pixels, width, height);
+    // The original React handler toggles the image. Exercise only our layer,
+    // keeping the independent account rectangle as the placement oracle.
+    const int restHeight = height;
+    const auto aligned = [&] {
+        POINT origin{};
+        return target.current() == window && layer == bp::test::panelFor(window) &&
+            GetWindowRect(layer, &rect) && ClientToScreen(window, &origin) &&
+            rect.left == origin.x + row.left && rect.right == origin.x + row.right &&
+            rect.bottom == origin.y + row.top && rect.top >= origin.y &&
+            runtime.paintCompositorSurface(pixels, width, height) && height == rect.bottom - rect.top &&
+            width == rect.right - rect.left;
+    };
+    if (row.top >= restHeight + width) {
+        check(bp::test::clickPanel(runtime, window, center, center) && aligned() &&
+            height > restHeight + width / 2, "Expanding artwork moved the account anchor");
+        const auto* art = &pixels[4 * (width * (width / 2) + width / 2)];
+        check(RGB(art[2],art[1],art[0]) == RGB(242,87,31), "Expanded artwork missing");
+        if (!capture.empty()) saveFrame(capture / L"phoenix-expanded.png", pixels, width, height);
+        check(bp::test::clickPanel(runtime, window, width / 2, width / 2) && aligned() &&
+            height == restHeight, "Second click did not restore the original panel");
+        std::puts("PASS Phoenix original artwork expand collapse same layer and account anchor");
+    } else std::puts("SKIP Phoenix expanded artwork needs more vertical space");
     fixture.Close();
     until([&] {
         check(target.current() == window, "Phoenix closed during player retirement");
@@ -249,14 +273,16 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     }
     struct OwnedWindow {
         HWND handle = CreateWindowExW(WS_EX_TOOLWINDOW, L"Static", L"Native media test", WS_POPUP,
-            -32000, -32000, 640, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+            -32000, -32000, 800, 940, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         ~OwnedWindow() { if (handle) DestroyWindow(handle); }
     } client;
     check(client.handle != nullptr, "Creating test window");
     ShowWindow(client.handle, SW_SHOWNOACTIVATE);
     const HWND window = client.handle;
     bp::compat::JsCompatRuntime runtime(window, {}, bundle);
+    UINT panelDpi = 96;
     runtime.enableNativePanel();
+    runtime.setPanelDpiResolver([&](HWND) { return panelDpi; });
     check(runtime.start() && runtime.hasLifecycle(), "Loading the original plugin");
     runtime.connectMedia(service, true);
     check(runtime.invokeLifecycle("start"), "Starting the original component");
@@ -387,7 +413,32 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     observe("observed.at(-1)?.[1] === 'BetterPhoenix silent test' && observed.at(-1)[2] === false && mediaStore.getTrack() === initialTrack && mediaChanges.length >= 2");
     check(!provider.request(playing, Action::pause), "Stale action");
     runtime.tick();
-    check(bp::test::clickPanel(runtime, window, 86, 80), "Native seek bar at 25 percent");
+    // Change density while the component remains mounted. The window is
+    // owned by this probe and the session is paused, so no monitor settings
+    // or other players are touched.
+    for (const UINT dpi : {120u, 144u, 192u, 96u}) {
+        panelDpi = dpi;
+        runtime.tick();
+        const auto px = [dpi](int value) { return MulDiv(value, dpi, 96); };
+        std::vector<uint8_t> pixels;
+        int w{}, h{};
+        RECT boundsAtScale{};
+        check(bp::test::panelFor(window) == player && GetClientRect(player, &boundsAtScale) &&
+            runtime.paintCompositorSurface(pixels, w, h) && w == px(320) && h == static_cast<int>((155*dpi+95)/96) &&
+            boundsAtScale.right == w && boundsAtScale.bottom == h, "Account panel DPI bounds");
+        const auto* sample = &pixels[4 * (w * px(30) + px(45))];
+        check(RGB(sample[2],sample[1],sample[0]) == RGB(242,87,31), "Account panel DPI artwork");
+        if (!capture.empty()) saveFrame(capture / (L"dpi-" + std::to_wstring(dpi) + L".png"), pixels, w, h);
+        check(bp::test::clickPanel(runtime, window, px(45), px(30)) &&
+            GetClientRect(player, &boundsAtScale) && boundsAtScale.bottom > h + w/2 &&
+            bp::test::clickPanel(runtime, window, w/2, w/2) &&
+            GetClientRect(player, &boundsAtScale) && boundsAtScale.bottom == h,
+            "Scaled artwork click and restore");
+    }
+    std::puts("PASS original account panel DPI 120 144 192 96 physical pixels and clicks");
+    panelDpi = 144;
+    runtime.tick();
+    check(bp::test::clickPanel(runtime, window, 129, 120), "150% native seek bar at 25 percent");
     until([&]{
         runtime.tick();
         return actual.Position().count() / 10000 == 30000 && !provider.state().pending;
@@ -395,16 +446,18 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     runtime.tick();
     const auto layer = bp::test::panelFor(window);
     check(layer != nullptr,"Missing timeline");
-    SendMessageW(layer,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(86,80));
-    SendMessageW(layer,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(160,80));
+    SendMessageW(layer,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(129,120));
+    SendMessageW(layer,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(240,120));
     runtime.tick();
-    SendMessageW(layer,WM_LBUTTONUP,0,MAKELPARAM(234,106));
+    SendMessageW(layer,WM_LBUTTONUP,0,MAKELPARAM(351,159));
     runtime.tick();
     until([&]{
         runtime.tick();
         return actual.Position().count() / 10000 == 90000 && !provider.state().pending;
     }, "Captured drag readback");
     std::puts("PASS captured seek drag readback 30000 to 90000");
+    panelDpi = 96;
+    runtime.tick();
     hoverSamples(runtime,window);
     runtime.tick();
     check(bp::test::clickPanel(runtime, window, 160, 127), "Original play button");

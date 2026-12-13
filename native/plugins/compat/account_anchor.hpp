@@ -23,6 +23,7 @@ class AccountAnchor {
     std::condition_variable wake_;
     bool stopping_{};
     RECT bounds_{}, viewport_{};
+    UINT sampledDpi_{};
     ULONGLONG sampled_{};
     std::thread thread_;
 
@@ -60,8 +61,10 @@ class AccountAnchor {
         RECT screen{};
         if (!ClientToScreen(client_, &origin) || FAILED(group->get_CurrentBoundingRectangle(&screen))) return false;
         OffsetRect(&screen, -origin.x, -origin.y);
-        const LONG width = screen.right - screen.left;
-        const LONG height = screen.bottom - screen.top;
+        const auto dpi = GetDpiForWindow(client_);
+        if (!dpi) return false;
+        const LONG width = MulDiv(screen.right - screen.left, 96, dpi);
+        const LONG height = MulDiv(screen.bottom - screen.top, 96, dpi);
         if (screen.left < 0 || screen.top < view.bottom / 2 || screen.left > view.right / 3 ||
             screen.right > view.right || screen.bottom > view.bottom ||
             width < 210 || width > 850 || height < 28 || height > 190) return false;
@@ -99,7 +102,8 @@ class AccountAnchor {
             DWORD pid{};
             RECT view{}, area{};
             if (!GetWindowThreadProcessId(client_, &pid) || pid != pid_) return;
-            if (IsWindowVisible(client_) && !IsIconic(client_) && GetClientRect(client_, &view)) {
+            const UINT dpi = GetDpiForWindow(client_);
+            if (dpi && IsWindowVisible(client_) && !IsIconic(client_) && GetClientRect(client_, &view)) {
                 if (cached && (!measure(cached.Get(), view, area) ||
                     (++polls % 10 == 0 && !matches(api.Get(), cached.Get())))) cached.Reset();
                 if (!cached) cached = locate(api.Get(), view, area);
@@ -107,6 +111,7 @@ class AccountAnchor {
             std::unique_lock lock(mutex_);
             bounds_ = cached ? area : RECT{};
             viewport_ = view;
+            sampledDpi_ = dpi;
             sampled_ = GetTickCount64();
             if (wake_.wait_for(lock, std::chrono::milliseconds(cached ? 600 : 2500), [&]{ return stopping_; })) return;
         }
@@ -125,9 +130,9 @@ public:
         thread_.join();
     }
     bool owns(HWND w, DWORD pid) const { return w == client_ && pid == pid_; }
-    bool read(RECT view, RECT& result) {
+    bool read(RECT view, RECT& result, UINT dpi) {
         std::lock_guard lock(mutex_);
-        if (GetTickCount64() - sampled_ > 2000 || IsRectEmpty(&bounds_) || !EqualRect(&view, &viewport_)) return false;
+        if (!dpi || sampledDpi_ != dpi || GetTickCount64() - sampled_ > 2000 || IsRectEmpty(&bounds_) || !EqualRect(&view, &viewport_)) return false;
         result = bounds_;
         return true;
     }

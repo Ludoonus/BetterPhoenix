@@ -317,22 +317,25 @@ inline bool reducedMotion() {
 }
 
 inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::Cover* cover,
-                  std::vector<uint8_t>& out, int& width, int& height, std::vector<HitArea>& regions, JSValue userCss, bool popup = false, bool* animating = nullptr, Hint* hint = nullptr, POINT* placement = nullptr, JSValue detached = JS_UNDEFINED) {
+                  std::vector<uint8_t>& out, int& width, int& height, std::vector<HitArea>& regions, JSValue userCss, bool popup = false, bool* animating = nullptr, Hint* hint = nullptr, POINT* placement = nullptr, JSValue detached = JS_UNDEFINED, float scale = 1.f) {
     static GraphicsRuntime runtime;
-    if (!runtime.token) return false;
+    if (!runtime.token || !(scale >= 1 && scale <= 5) || available < 1 || available > 2048) return false;
     Value paintFn(ctx, JS_GetPropertyStr(ctx, renderer, "paint"));
     const auto now = std::chrono::steady_clock::now().time_since_epoch();
-    JSValue args[]{JS_NewInt32(ctx, available), JS_NewBool(ctx, popup), userCss,
+    JSValue args[]{JS_NewFloat64(ctx, available / static_cast<double>(scale)), JS_NewBool(ctx, popup), userCss,
         JS_NewFloat64(ctx, std::chrono::duration<double, std::milli>(now).count()), JS_NewBool(ctx, reducedMotion()), detached};
     Value frame(ctx, JS_Call(ctx, paintFn.v, renderer, 6, args));
     if (JS_IsException(frame.v)) return false;
-    const int h = static_cast<int>(frame.number(0));
-    if (h < 1 || h > 2048) return false;
+    // Layout and plugin events stay in CSS pixels. Rasterize vectors and text
+    // at native resolution, keeping the exact measured width even at 125%.
+    const float physicalHeight = frame.number(0) * scale;
+    if (!(physicalHeight >= 1 && physicalHeight <= 2048)) return false;
+    const int h = static_cast<int>(std::ceil(physicalHeight));
     if (placement) {
         *placement={-1,-1};
         const auto pos=frame.at(5);
         if (JS_IsArray(pos.v)) {
-            const double w=pos.number(0), x=pos.number(1), y=pos.number(2);
+            const double w=std::ceil(pos.number(0)*scale), x=pos.number(1)*scale, y=pos.number(2)*scale;
             if (!(w>=1 && w<=2048) || !std::isfinite(x) || !std::isfinite(y)) return false;
             available=static_cast<int>(w);
             *placement={static_cast<LONG>(std::clamp(x,0.0,65535.0)),static_cast<LONG>(std::clamp(y,0.0,65535.0))};
@@ -342,9 +345,10 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
         *hint={};
         const auto spec=frame.at(4);
         if (JS_IsArray(spec.v)) {
-            RECT area{static_cast<LONG>(spec.number(0)),static_cast<LONG>(spec.number(1)),0,0};
-            area.right=area.left+static_cast<LONG>(spec.number(2));
-            area.bottom=area.top+static_cast<LONG>(spec.number(3));
+            RECT area{static_cast<LONG>(std::floor(spec.number(0)*scale)),
+                      static_cast<LONG>(std::floor(spec.number(1)*scale)),
+                      static_cast<LONG>(std::ceil((spec.number(0)+spec.number(2))*scale)),
+                      static_cast<LONG>(std::ceil((spec.number(1)+spec.number(3))*scale))};
             const RECT viewport{0,0,available,h};
             if (IntersectRect(&area,&area,&viewport))
                 *hint={area,controlText(spec.at(4)),spec.at(5).text(),spec.at(6).text(),
@@ -361,6 +365,7 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
     Gdiplus::Graphics g(&canvas);
     if (g.GetLastStatus() != Gdiplus::Ok) return false;
     g.SetPageUnit(Gdiplus::UnitPixel);
+    if (scale != 1 && g.ScaleTransform(scale, scale) != Gdiplus::Ok) return false;
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
     g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
@@ -394,8 +399,8 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
     regions.clear();
     for (uint32_t index = 0; index < areas; ++index) {
         const auto region = bounds.at(index);
-        RECT rect{static_cast<LONG>(std::floor(region.number(0))), static_cast<LONG>(std::floor(region.number(1))),
-                  static_cast<LONG>(std::ceil(region.number(2))), static_cast<LONG>(std::ceil(region.number(3)))};
+        RECT rect{static_cast<LONG>(std::floor(region.number(0)*scale)), static_cast<LONG>(std::floor(region.number(1)*scale)),
+                  static_cast<LONG>(std::ceil(region.number(2)*scale)), static_cast<LONG>(std::ceil(region.number(3)*scale))};
         const RECT viewport{0, 0, width, height};
         if (IntersectRect(&rect, &rect, &viewport)) regions.push_back({rect,region.at(4).u32(),region.at(5).u32(),
             controlText(region.at(6)),controlText(region.at(8)),region.at(7).text(),region.at(9).u32()!=0,region.at(10).u32()!=0});

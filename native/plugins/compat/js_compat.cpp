@@ -200,6 +200,7 @@ struct JsCompatRuntime::Impl {
     }
     std::unique_ptr<panel::AccountAnchor> anchor;
     int availableWidth = 320;
+    float panelScale = 1.f;
     int viewportWidth = 0, viewportHeight = 0;
 
     std::vector<panel::HitArea> hitRegions;
@@ -254,7 +255,8 @@ struct JsCompatRuntime::Impl {
                 break;
             }
             if (JS_IsObject(handled.v) && !strcmp(key.type,"key:ContextMenu"))
-                popup.request(overlay,{static_cast<LONG>(handled.number(0)),static_cast<LONG>(handled.number(1))});
+                popup.request(overlay,{static_cast<LONG>(handled.number(0)*panelScale),
+                                       static_cast<LONG>(handled.number(1)*panelScale)});
             if (JS_ToBool(context,handled.v)) panelDirty=true;
         }
     }
@@ -387,7 +389,7 @@ struct JsCompatRuntime::Impl {
         if (!JS_IsObject(panelLayout) || (!hoverChanged && clicks.empty())) return;
         panel::Value fn(context, JS_GetPropertyStr(context, panelLayout, "event"));
         auto invoke = [&](POINT pt, const char* type, uint32_t range = 0) {
-            JSValue args[]{JS_NewInt32(context, pt.x), JS_NewInt32(context, pt.y), JS_NewString(context, type),JS_NewUint32(context,range)};
+            JSValue args[]{JS_NewFloat64(context, pt.x / panelScale), JS_NewFloat64(context, pt.y / panelScale), JS_NewString(context, type),JS_NewUint32(context,range)};
             panel::Value handled(context, JS_Call(context, fn.v, panelLayout, 4, args));
             JS_FreeValue(context, args[2]);
             if (JS_IsException(handled.v)) {
@@ -1892,7 +1894,7 @@ bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& wid
             i->panelLayout = panel::createLayout(i->context,"<panel-layout>");
         }
         const bool painted = JS_IsObject(i->panelLayout) &&
-            panel::paint(i->context, i->panelLayout, i->availableWidth, i->snapshot.cover.get(), out, width, height, i->hitRegions, i->userCss, false, &i->animating, &i->hint, &i->cssPosition);
+            panel::paint(i->context, i->panelLayout, i->availableWidth, i->snapshot.cover.get(), out, width, height, i->hitRegions, i->userCss, false, &i->animating, &i->hint, &i->cssPosition, JS_UNDEFINED, i->panelScale);
         if (JS_HasException(i->context)) {
             panel::Value error(i->context, JS_GetException(i->context));
             const char* message = JS_ToCString(i->context, error.v);
@@ -2277,20 +2279,23 @@ void JsCompatRuntime::tick() {
         RECT account{};
         DWORD clientPid{};
         GetWindowThreadProcessId(client, &clientPid);
-        bool needsAccount = false, notice = false;
+        bool accountPanel = false, notice = false;
         {
             const panel::Value doc(i->context, JS_GetPropertyStr(i->context, i->global, "document"));
             const auto nodes = doc.get("body").get("childNodes");
             auto root = nodes.at(0);
             const auto slot = JS_IsObject(root.v) ? root.get("slot").text() : std::string{};
             notice = slot == "notice" && nodes.get("length").u32()==1;
-            needsAccount = clientPid != GetCurrentProcessId() && slot == "accountPanel" &&
+            accountPanel = slot == "accountPanel" &&
                 root.get("childNodes").get("length").u32() != 0;
         }
+        const bool needsAccount = accountPanel && clientPid != GetCurrentProcessId();
+        const UINT dpi = !accountPanel ? 96 : panelDpi_ ? panelDpi_(client) :
+            needsAccount ? GetDpiForWindow(client) : 96;
         if (needsAccount) {
             if (!i->anchor || !i->anchor->owns(client, clientPid))
                 i->anchor = std::make_unique<panel::AccountAnchor>(client, clientPid);
-            if (!i->anchor->read(bounds, account)) {
+            if (!i->anchor->read(bounds, account, dpi)) {
                 i->hideLayer();
                 i->panelDirty = true;
                 return;
@@ -2303,8 +2308,12 @@ void JsCompatRuntime::tick() {
             if (!i->popup.active() && i->keyboard && clientPid!=GetCurrentProcessId() && GetFocus()!=i->overlay)
                 i->endFocus();
         }
-        const int available = needsAccount ? account.right - account.left : notice ? std::min(width,2048) : 320;
-        if (i->availableWidth != available) {
+        const float scale = std::clamp(dpi, 96u, 480u) / 96.f;
+        const int available = needsAccount ? account.right - account.left :
+            notice ? std::min(width,2048) : static_cast<int>(std::round(320 * scale));
+        if (i->availableWidth != available || i->panelScale != scale) {
+            if (i->panelScale != scale) i->resetPointer();
+            i->panelScale = scale;
             i->availableWidth = available;
             i->panelDirty = true;
         }

@@ -379,7 +379,6 @@ public:
         INITCOMMONCONTROLSEX common{ sizeof(common), ICC_BAR_CLASSES | ICC_STANDARD_CLASSES };
         SetLastError(ERROR_SUCCESS);
         if (!InitCommonControlsEx(&common)) throw std::runtime_error("Cannot initialize Windows controls (Windows error " + std::to_string(GetLastError()) + ").");
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         dpi_ = GetDpiForSystem();
         icon_ = makeIcon();
         WNDCLASSEXW cls{}; cls.cbSize = sizeof(cls); cls.lpfnWndProc = windowProc;
@@ -2293,6 +2292,8 @@ private:
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR commandLine, int show) {
+    // Plugin workers also use UI Automation screen rectangles and layered windows.
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     static_cast<void>(previous); static_cast<void>(commandLine);
     ULONG_PTR graphicsToken = 0;
     Gdiplus::GdiplusStartupInput graphics;

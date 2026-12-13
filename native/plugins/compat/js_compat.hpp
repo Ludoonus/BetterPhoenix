@@ -77,6 +77,8 @@ public:
     bool pluginEnabled(const std::string& name) const { return lookup_ && lookup_(name); }
     void setPackageRoot(const std::filesystem::path& root) { packageRoot_ = root; }
     void enableNativePanel() { nativePanel_ = true; }
+    // An embedded host can supply its own logical-to-screen density.
+    void setPanelDpiResolver(std::function<UINT(HWND)> resolve) { panelDpi_ = std::move(resolve); }
     // D3D11 compositor channel: when set, every tick publishes the plugin
     // DOM tree as raw BGRA (plugin-surface.bgra) + metadata
     // (plugin-surface.json) into this directory; phoenix-themes.dll composites
@@ -121,6 +123,7 @@ private:
     std::wstring error_;
     std::wstring lastError_;
     std::function<HWND()> resolver_;
+    std::function<UINT(HWND)> panelDpi_;
     std::function<bool()> motionPreference_;
 };
 

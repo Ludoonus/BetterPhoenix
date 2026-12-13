@@ -16,6 +16,8 @@ function option(name, fallback) {
   if (!args[at + 1] || args[at + 1].startsWith('--')) throw new Error(name + ' requires a value.');
   return args[at + 1];
 }
+const capturePanel = args.includes('--capture-panel');
+if (capturePanel && !args.includes('--phoenix-panel')) throw Error('--capture-panel needs --phoenix-panel.');
 const notificationTheme = option('--notification-theme');
 if (notificationTheme && !args.includes('--vencord-zip')) throw Error('A notification theme check needs --vencord-zip.');
 const project = await realpath(root);
@@ -264,7 +266,10 @@ try {
     if (await realpath(probe) !== probe || !probe.startsWith(path.join(project, 'build') + path.sep))
       throw Error('Expected an unlinked Windows media probe in the project build directory.');
     if (args.includes('--phoenix-panel')) {
-      const panel = await execute(probe, ['--phoenix-panel', player],
+      // The probe saves only its own rendered pixels. No desktop capture.
+      const frames = capturePanel ? await mkdtemp(path.join(base, 'player-frames-')) : null;
+      if (frames) console.log('Test panel images in ' + frames);
+      const panel = await execute(probe, ['--phoenix-panel', player, ...(frames ? [frames] : [])],
         { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
       if (!panel.stdout.includes('PASS Phoenix account row aligned original player and retirement'))
         throw Error('Missing live Phoenix placement and retirement result.');
@@ -276,8 +281,12 @@ try {
         !live.stdout.includes('PASS SpotifyStore live metadata pause identity retirement listeners both formats') ||
         !live.stdout.includes('PASS confirmed native commands pause seek drag play') ||
         !live.stdout.includes('PASS original cover filter brightness hover and restoration') ||
+        !live.stdout.includes('PASS original account panel DPI 120 144 192 96 physical pixels and clicks') ||
+        !live.stdout.includes('PASS captured seek drag readback 30000 to 90000') ||
         !live.stdout.includes('PASS music-live original-component owned-silent-session'))
       throw Error('Incomplete live media and listener results.');
+    if (!(await readFile(player)).equals(Buffer.from(imported)))
+      throw Error('Panel interaction changed the installed plugin.');
     console.log(live.stdout.trim());
   }
   const sharedHost = (await readFile(path.join(project, 'scripts/vencord-tools/host.min.js'), 'utf8')).replaceAll("\r\n", "\n");

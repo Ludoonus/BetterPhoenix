@@ -351,9 +351,13 @@ With exactly one supported native Phoenix client open and the English account ro
 node scripts/check-portable.mjs --phoenix-panel
 ~~~
 
-The extracted app imports the original source. A separate Windows test process loads that installed copy and provides a muted test session. It uses the desktop client selector, checks the visible layer against an independent reading of the account row, verifies artwork, metadata and all five controls, then closes the session and checks that the panel disappears. Playback input runs in an isolated test window. No commands are sent to Discord or your music apps.
+The extracted app imports the original source. A separate Windows test process loads that installed copy and provides a muted test session. It checks the visible layer against an independent reading of the account row, verifies artwork, metadata and all five controls, then checks that the panel disappears when playback ends. If there is enough vertical space, it clicks the cover twice and checks that the same window stays attached as the plugin expands and collapses its artwork. A skip is reported when the window is too short.
 
-To save only the test layer, pass a fresh, existing directory as the last argument. The file contains the component's pixels, excluding all surrounding Discord content.
+Add `--capture-panel` to save the imported component’s rendered pixels in a new `build/desktop/verification/player-frames-*` folder. The files contain only the test layer. The probe never screenshots the desktop or sends commands to Discord or personal music apps.
+
+The same command also runs an isolated playback test. It changes the host density to 125%, 150%, 200% and back to 100%, checks artwork pixels and click targets at each size, then seeks and drags at 150%. It leaves Windows display settings alone.
+
+For a separate check with the bundled fixture, pass a fresh, existing directory as the last argument.
 
 ~~~powershell
 $frames = New-Item -ItemType Directory -Path .\build\desktop\player-frames
@@ -362,7 +366,9 @@ $frames = New-Item -ItemType Directory -Path .\build\desktop\player-frames
 
 For an external client, the shared `accountPanel` slot uses Windows UI Automation to locate a single bottom-left group containing User Settings, microphone and deafen controls. The resolver understands English labels. The panel follows the group's width, sits above its upper edge and hides if the group is missing, ambiguous or stale. The lookup runs on a separate thread while the slot has content.
 
-This is a layered window. It can cover the bottom of the sidebar because Phoenix has not allocated layout space for the plugin. Verify different display scales, locales, expanded covers and resizing before treating placement as equivalent to the original.
+The worker reads the target window’s DPI. It lays out the account panel in CSS pixels and draws text, vectors and artwork at the measured screen resolution. Native hit regions, accessibility bounds and tooltip anchors use screen pixels. Pointer events return to CSS coordinates before the plugin receives them. A change of DPI invalidates the cached account row and pending pointer state.
+
+This is a layered window. It can cover the bottom of the sidebar because Phoenix has not allocated layout space for the plugin. A physical mixed-DPI monitor move, other locales and resizing still need live checks. Popup menu sizing and other plugin slots have separate layout paths.
 
 ## QuickJS reference-counting rules (the bug that bit us)
 

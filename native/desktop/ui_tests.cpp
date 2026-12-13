@@ -261,7 +261,8 @@ BOOL CALLBACK findLayer(HWND window, LPARAM value) {
     POINT origin{};
     const auto flags=GetWindowLongPtrW(window,GWL_EXSTYLE);
     if (client==probe.client && !(flags&WS_EX_TRANSPARENT) && GetWindowRect(window,&bounds) &&
-        bounds.right-bounds.left>=200 && bounds.bottom-bounds.top==155) probe.player=window;
+        bounds.right-bounds.left>=MulDiv(200,GetDpiForWindow(client),96) &&
+        bounds.bottom-bounds.top==static_cast<LONG>((155*GetDpiForWindow(client)+95)/96)) probe.player=window;
     if (client==probe.client && !(flags&WS_EX_TRANSPARENT) && (flags&WS_EX_NOACTIVATE) &&
         GetClientRect(client,&area) && ClientToScreen(client,&origin) && GetWindowRect(window,&bounds) &&
         bounds.right-bounds.left==std::min(2048L,area.right) && bounds.bottom-bounds.top==36 &&
@@ -530,7 +531,7 @@ void verifyManagedMusic(const fs::path& exe, DWORD secondPid) {
         const auto panel = layer(original);
         RECT bounds{};
         require(panel && connected(first) && GetClientRect(panel,&bounds), "Lost the owned session or layer");
-        POINT pos{bounds.right / 2, y};
+        POINT pos{bounds.right / 2, MulDiv(y,GetDpiForWindow(client),96)};
         const auto point = MAKELPARAM(pos.x,pos.y);
         require(ClientToScreen(panel,&pos) && send(panel, WM_NCHITTEST, 0, MAKELPARAM(pos.x,pos.y)) == HTCLIENT,
                 "Original control was not interactive");

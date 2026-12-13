@@ -13,6 +13,7 @@
 #include <wrl/client.h>
 #include <psapi.h>
 #include <gdiplus.h>
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <chrono>
@@ -238,11 +239,16 @@ int main(int argc, char** argv) {
         for (const auto& [y,label] : {std::pair{16,L"Night Drive"},std::pair{34,L"Mina"},std::pair{50,L"Echo"}}) {
             SendMessageW(panel,WM_MOUSEMOVE,0,MAKELPARAM(78,y));
             runtime->tick();
-            if (bp::test::tooltipFor(panel) || !bp::test::pumpPanel(*runtime,530)) return false;
-            runtime->tick();
-            const auto title=bp::test::tooltipFor(panel);
-            if (!bp::test::checkTooltip(title,label)) {
-                std::printf("FAIL tooltip title at y=%d\n",y);
+            // The worker shows titles on the first idle tick after 450 ms.
+            // Check both sides of the delay without relying on one sample.
+            const auto start=GetTickCount64();
+            HWND title{};
+            while (!(title=bp::test::tooltipFor(panel)) && GetTickCount64()-start < 1200) {
+                if (!bp::test::pumpPanel(*runtime,15)) return false;
+            }
+            const auto elapsed=GetTickCount64()-start;
+            if (elapsed < 400 || !bp::test::checkTooltip(title,label)) {
+                std::printf("FAIL tooltip title at y=%d delay=%llu present=%d\n",y,elapsed,title!=nullptr);
                 return false;
             }
             SendMessageW(panel,WM_MOUSELEAVE,0,0);
@@ -328,6 +334,9 @@ int main(int argc, char** argv) {
     if (runtime->debugRun("fixture.icons()")!="shuffle,previous,play,next,repeat") {
         std::puts("FAIL static frame did not enter paused state"); return 1;
     }
+    // Let effects and CSS transitions from the keyboard probe settle before
+    // comparing paused frames. Keep the separate post-clear timer check.
+    if (!bp::test::pumpPanel(*runtime,250)) return 1;
     // The unmodified component reads a Discord variable from its inherited
     // environment. A mode and a named container must reach the same native
     // pixels as an equivalent root declaration, without editing the plugin.
@@ -445,9 +454,16 @@ int main(int argc, char** argv) {
     host.setPanelCss("");
     runtime->tick();
     if (!bp::test::pumpPanel(*runtime,1100) ||
-        !runtime->paintCompositorSurface(tinted,width,height) || tinted!=baseline ||
-        runtime->debugRun("fixture.style.textContent")!=".vc-spotify-button-icon { color: #ff00ee }") {
-        std::puts("FAIL Quick CSS removal or plugin stylesheet mutation"); return 1;
+        !runtime->paintCompositorSurface(tinted,width,height) || width!=320 || height!=155 ||
+        tinted.size()!=baseline.size()) {
+        std::puts("FAIL missing native frame after clearing Quick CSS"); return 1;
+    }
+    if (tinted!=baseline) {
+        const auto pixel=(std::mismatch(tinted.begin(),tinted.end(),baseline.begin()).first-tinted.begin())/4;
+        std::printf("FAIL clearing Quick CSS changed pixel at %d,%d\n",int(pixel%320),int(pixel/320)); return 1;
+    }
+    if (runtime->debugRun("fixture.style.textContent")!=".vc-spotify-button-icon { color: #ff00ee }") {
+        std::puts("FAIL clearing Quick CSS mutated the plugin stylesheet"); return 1;
     }
     std::puts("PASS original SVG Quick CSS scoped pixels important nested fallback clear");
     if (runtime->debugRun("fixture.host.dispatch(fixture.state);true")!="true") return 1;
