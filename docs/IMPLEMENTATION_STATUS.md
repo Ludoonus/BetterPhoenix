@@ -60,13 +60,17 @@ Versions 0.1.8 and later track the leading imports of each local file while comb
 
 With [Load linked CSS](GETTING_STARTED.md#load-linked-css), the Windows manager fetched two stylesheets for ClearVision, seven for Frosted Glass and one for midnight. Each saved snapshot reopened offline. The nested title bar and font imports pointed outside the approved sites or supported URL format and were skipped. The live dependencies can change independently of their pinned entry files.
 
-The v0.1.8 selector budget left ClearVision and Frosted Glass with root rules only. Source builds after v0.1.8 index required classes, IDs and tags. This keeps the full set of eligible selectors from all three linked snapshots. The [compiler](../native/desktop/quick_css.hpp) still skips unsupported styles. These counts describe the tested snapshots, not the percentage of each theme reproduced.
+The v0.1.8 selector budget left ClearVision and Frosted Glass with root rules only. Versions 0.1.9 and later index required classes, IDs and tags. This keeps the full set of eligible selectors from all three linked snapshots. The [compiler](../native/desktop/quick_css.hpp) still skips unsupported styles. These counts describe the tested snapshots, not the percentage of each theme reproduced.
 
 | Theme | Compiled selectors | Compiled bytes | Skipped items | Mapped palette colors |
 | --- | ---: | ---: | ---: | ---: |
 | ClearVision | 718 | 49,677 | 627 | 3 of 8 |
 | Frosted Glass | 434 | 35,351 | 395 | 2 of 8 |
-| midnight | 100 | 17,991 | 508 | 7 of 8 |
+| midnight | 100 | 18,498 | 495 | 7 of 8 |
+
+In v0.1.9 the same midnight snapshot produced 13 additional computed color variables, including feedback and reaction colors. Gradients still fall outside the supported subset. The [BetterDiscord pixel checks](../native/plugins/compat/bd_package_tests.cpp) cover translucent sRGB and OKLab mixes plus hue interpolation.
+
+The [portable component test](../scripts/lib/vencord-component-probe.mjs) imports the original PlainFolderIcon and ReviewDB stylesheets from the pinned Vencord archive into an isolated test panel. [Pixel checks](../native/plugins/compat/component_tests.hpp) verify a fallback variable and both vote tints, including the unhovered sibling and restoration. This tests the CSS with local rows. The test does not load either plugin’s logic or use Discord data.
 
 The [native notification check](../native/plugins/compat/notification_tests.hpp) loaded the original Vencord notification component with a local test event. Frosted Glass changed its background pixel at (10, 10) from `#242429ff` to the theme's `#0000004d`. Clearing the theme restored `#242429ff`. This verifies a single component on a test surface. Full Discord styling and visual parity across the three themes remain open.
 

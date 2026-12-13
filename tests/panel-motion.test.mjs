@@ -312,6 +312,22 @@ test('a delayed transition reverses from its current value and stops on reduced 
   assert.equal(panel.paint(520)[3], 0);
 });
 
+test('the original active button mixes its inherited accent on hover and caches both colors', () => {
+  const calls = [];
+  const button = { tagName: 'BUTTON', className: 'vc-spotify-button vc-spotify-shuffle-on' };
+  const panel = create(player, { id: 'vc-spotify-player' }, [button], value => {
+    calls.push(value);
+    return value.endsWith('90%)') ? 0x1a1db954 : 0x331db954;
+  });
+  const tint = time => panel.paint(time)[1].find(op => op[0] === 0 && (op[5] & 0xffffff) === 0x1db954)?.[5];
+  assert.equal(tint(0), 0x1a1db954);
+  panel.hover(true);
+  assert.equal(tint(1), 0x331db954);
+  panel.hover(false);
+  assert.equal(tint(2), 0x1a1db954);
+  assert.deepEqual(calls, ['color-mix(in hsl, #1db954, transparent 90%)', 'color-mix(in hsl, #1db954, transparent 80%)']);
+});
+
 test('a link underlines on hover and the original cover filter interpolates', () => {
   const link = create(player, { id: 'vc-spotify-song-title', props: { role: 'link' }, textContent: 'Title' });
   assert.equal(link.paint(0)[1][0][11], 0);

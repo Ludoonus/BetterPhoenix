@@ -59,7 +59,7 @@ inline bool originalComponents(HWND client) {
         const auto blue=[&]() -> int {
             std::vector<uint8_t> image;
             int w{}, h{};
-            if (!runtime.paintCompositorSurface(image,w,h) || w!=320 || h!=76) return -1;
+            if (!runtime.paintCompositorSurface(image,w,h) || w!=320 || h!=124) return -1;
             return image[4*(w*15+280)];
         };
         const auto label=[&]{return runtime.debugRun("document.querySelector('.vc-btn-primary')?.firstChild?.textContent");};
@@ -76,6 +76,27 @@ inline bool originalComponents(HWND client) {
         if (clickPanel(runtime,client,36,55) || runtime.debugRun("globalThis.disabledClick")!="false") {
             std::puts("FAIL disabled component accepted pointer input"); return false;
         }
+        // The same unmodified vote rules must tint only the hovered row.
+        // The account panel composites each tint over its opaque #1c1c1f backdrop.
+        const auto tints=[&](int y) {
+            SendMessageW(panel,WM_MOUSEMOVE,0,MAKELPARAM(36,y));
+            runtime.tick();
+            std::vector<uint8_t> image;
+            int w{},h{};
+            if (!runtime.paintCompositorSurface(image,w,h) || w!=320 || h!=124) return false;
+            const auto pixel=[&](int row) {
+                unsigned value{};
+                std::memcpy(&value,image.data()+4*(w*row+36),4);
+                return value;
+            };
+            const auto folder=pixel(84), up=pixel(100), down=pixel(116);
+            if (folder==0xff111179u && up==(y==100 ? 0xff183c1bu : 0xff1c1c1fu) &&
+                down==(y==116 ? 0xff3c181bu : 0xff1c1c1fu)) return true;
+            std::printf("FAIL mixed pixels at %d: %08x %08x %08x\n",y,folder,up,down);
+            return false;
+        };
+        if (!tints(100) || !tints(116) || !tints(84)) return false;
+        std::puts("PASS original PlainFolderIcon and ReviewDB color-mix pixels hover and restore");
         SendMessageW(panel,WM_SETFOCUS,0,0);
         SendMessageW(panel,WM_KEYDOWN,VK_TAB,0);
         SendMessageW(panel,WM_KEYDOWN,VK_RETURN,0);

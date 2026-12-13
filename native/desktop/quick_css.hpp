@@ -404,7 +404,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
                     continue;
                 }
                 if (optional || (color && std::string_view(key)=="--foreground")) continue;
-                fail(std::string(key)+" needs an opaque color (hex, RGB, HSL, OKLab or OKLCH).");
+                fail(std::string(key)+" needs an opaque color (hex, RGB, HSL, OKLab, OKLCH or color-mix).");
             }
             declaration.consumed=true;
             result.theme.colors[slot]=RGB(color->r,color->g,color->b);

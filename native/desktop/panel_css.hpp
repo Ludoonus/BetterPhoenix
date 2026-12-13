@@ -139,9 +139,17 @@ inline bool channels(std::string_view s, unsigned depth=0) {
     return false;
 }
 
-inline std::string color(const std::string& v) {
+inline std::string value(const std::string& key,const std::string& text,unsigned depth=0);
+inline std::string color(const std::string& v,unsigned depth=0) {
     if (const auto parsed=bp::css::parse(v)) return parsed->hex();
     if (!v.ends_with(')') || v.find("var(")==v.npos) return {};
+    // Preserve the original spelling of custom properties for element-local
+    // substitution. Reject the entire mix if either stop isn't a color.
+    if (const auto mix=bp::css::readMix(v)) {
+        if (value("color",std::string(mix->first),depth+1).empty() ||
+            value("color",std::string(mix->second),depth+1).empty()) return {};
+        return v;
+    }
     const auto open=v.find('(');
     const auto fn=phoenix_theme::LowerAscii(v.substr(0,open));
     if (fn!="rgb" && fn!="rgba" && fn!="hsl" && fn!="hsla" && fn!="oklab" && fn!="oklch") return {};
@@ -193,7 +201,7 @@ inline bool transition(const std::string& key, std::string_view text) {
     return false;
 }
 
-inline std::string value(const std::string& key,const std::string& text,unsigned depth=0) {
+inline std::string value(const std::string& key,const std::string& text,unsigned depth) {
     if (text.empty() || text.size()>512 || depth>12) return {};
     if (key=="opacity") return ratio(text,1) ? text : "";
     if (key=="text-decoration") return text=="none" || text=="underline" ? text : "";
@@ -223,7 +231,7 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
         return fallback.empty() ? std::string{} : "var("+name+","+fallback+")";
     }
     if (custom || ink) {
-        const auto normalized=color(text);
+        const auto normalized=color(text,depth);
         if (!normalized.empty() || ink) return normalized;
     }
     if (key=="font-weight")

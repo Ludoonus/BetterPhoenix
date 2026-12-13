@@ -33,8 +33,17 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
     const original = await execute(tar, ['-xOf', 'Vencord.zip', key], { ...options, encoding: 'buffer' });
     await write('src/plugins/probe/' + folder + '.' + ext, original.stdout);
   }
+  // Preserve the original CSS. These test rows supply the class names and
+  // theme variables a host normally provides, without loading either plugin.
+  for (const name of ['plainFolderIcon', 'reviewDB']) {
+    const key = 'Vencord-d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/' + name + '/style.css';
+    const original = await execute(tar, ['-xOf', 'Vencord.zip', key], { ...options, encoding: 'buffer' });
+    await write('src/plugins/probe/' + name + '.css', original.stdout);
+  }
   await write('src/plugins/probe/index.tsx', `
     import "./local.css";
+    import "./plainFolderIcon.css";
+    import "./reviewDB.css";
     import definePlugin from "@utils/types";
     import { useState } from "@webpack/common";
     import { Button } from "@components/Button";
@@ -106,6 +115,9 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
         return <div style={{"--control-primary-background-default":"#123456","--control-primary-background-hover":"#4455cc"}}>
           <Button className="custom" onClick={() => setCount(count + 1)}>{"Count " + count}</Button>
           <Button disabled onClick={() => globalThis.disabledClick = true}>Disabled</Button>
+          <div className="vc-plainFolderIcon-plain" style={{height:16,"--badge-background-default":"#00f"}} />
+          <div className="vc-rdb-vote-column-up-selected" style={{height:16,"--status-positive":"#0f0"}} />
+          <div className="vc-rdb-vote-column-down-selected" style={{height:16,"--status-danger":"#f00"}} />
         </div>;
       }
     });
@@ -225,6 +237,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
       !probe.stdout.includes('PASS original Vencord Notifications') ||
       !probe.stdout.includes('PASS original ImageFilename and FixImagesQuality URL helpers') ||
       !probe.stdout.includes('PASS original DataStore transactions') ||
+      !probe.stdout.includes('PASS original PlainFolderIcon and ReviewDB color-mix pixels hover and restore') ||
       !probe.stdout.includes('PASS original repository components TSX CSS nested hover mouse keyboard disabled isolation teardown'))
     throw Error('Incomplete component import checks.');
   console.log(probe.stdout.trim());

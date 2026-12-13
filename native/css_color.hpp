@@ -116,10 +116,146 @@ inline double encodeSrgb(double channel) {
     return channel<=0.0031308 ? channel*12.92 : 1.055*std::pow(channel,1./2.4)-0.055;
 }
 
-inline std::optional<Color> parse(std::string text) {
-    if (text.size()>512) return {};
-    text=phoenix_theme::LowerAscii(phoenix_theme::TrimAscii(text));
-    if (text=="transparent") return Color{0,0,0,0,false};
+// CSS Color 5, two-stop color-mix(). The compiler can validate the stops
+// before resolving var(). Both consumers use the same grammar and weights.
+struct Mix {
+    std::string space;
+    std::string_view first, second;
+    double left, right, alpha;
+};
+inline std::string_view trimToken(std::string_view s) {
+    space(s);
+    return s.substr(0,s.find_last_not_of(" \t\n\r\f")+1);
+}
+inline std::optional<Mix> readMix(std::string_view input) {
+    if (input.size()<12 || !input.ends_with(')') ||
+        phoenix_theme::LowerAscii(std::string(input.substr(0,10)))!="color-mix(") return {};
+    auto text=input.substr(10,input.size()-11);
+    std::string_view parts[3];
+    unsigned depth=0, count=0;
+    size_t start=0;
+    for (size_t i=0;i<text.size();++i) {
+        const char ch=text[i];
+        if (ch=='(') {
+            if (++depth>24) return {};
+        } else if (ch==')') {
+            if (!depth) return {};
+            --depth;
+        } else if (ch==',' && !depth) {
+            if (count==2) return {};
+            parts[count++]=trimToken(text.substr(start,i-start));
+            start=i+1;
+        }
+    }
+    if (depth || !count) return {};
+    parts[count]=trimToken(text.substr(start));
+    std::string method="oklab";
+    if (count==2) {
+        auto spec=phoenix_theme::LowerAscii(std::string(parts[0]));
+        if (!spec.starts_with("in")) return {};
+        auto tail=std::string_view(spec).substr(2);
+        if (!space(tail)) return {};
+        method=tail;
+        if (method!="srgb" && method!="srgb-linear" && method!="oklab" &&
+            method!="hsl" && method!="oklch") return {};
+    }
+    auto stop=[](std::string_view& s, double& percent) {
+        if (s.empty()) return false;
+        const bool trailing=s.ends_with('%');
+        if (!trailing && s.find_first_of("+-.0123456789")!=0) return true;
+        const auto sep=trailing ? s.find_last_of(" \t\n\r\f") : s.find_first_of(" \t\n\r\f");
+        if (sep==s.npos) return false;
+        auto token=trailing ? s.substr(sep+1) : s.substr(0,sep);
+        Channel c;
+        if (!channel(token,c) || !token.empty() || c.unit!="%" || c.n<0 || c.n>100) return false;
+        percent=c.n;
+        s=trimToken(trailing ? s.substr(0,sep) : s.substr(sep+1));
+        return !s.empty();
+    };
+    auto a=parts[count-1], b=parts[count];
+    double x=-1,y=-1;
+    if (!stop(a,x) || !stop(b,y)) return {};
+    if (x<0) x=y<0 ? 50 : 100-y;
+    if (y<0) y=100-x;
+    if (x+y==0) return {};
+    return Mix{method,a,b,x/(x+y),y/(x+y),std::min(1.,(x+y)/100.)};
+}
+
+// Keep floating-point channels and alpha until the outermost expression.
+// Otherwise nested tints accumulate rounding errors and can look opaque.
+struct Rgba { double r,g,b,a; };
+inline Rgba fromHsl(double hue, double saturation, double light, double alpha) {
+    const double chroma=saturation*std::min(light,1.-light);
+    const auto component=[&](double offset) {
+        const double k=std::fmod(offset+hue*12.,12.);
+        return light-chroma*std::clamp(std::min(k-3.,9.-k),-1.,1.);
+    };
+    return {component(0),component(8),component(4),alpha};
+}
+struct Hsl { double hue, saturation, light; };
+inline Hsl toHsl(Rgba c) {
+    const double low=std::min({c.r,c.g,c.b}), high=std::max({c.r,c.g,c.b});
+    const double range=high-low, light=(low+high)/2;
+    if (!range) return {0,0,light};
+    const double hue=high==c.r ? (c.g-c.b)/range :
+                     high==c.g ? (c.b-c.r)/range+2 : (c.r-c.g)/range+4;
+    return {(hue<0 ? hue+6 : hue)/6,range/(light<=.5 ? low+high : (1-low)+(1-high)),light};
+}
+inline LinearRgb decode(Rgba c) {
+    const auto linear=[](double x) { return x<=.04045 ? x/12.92 : std::pow((x+.055)/1.055,2.4); };
+    return {linear(c.r),linear(c.g),linear(c.b)};
+}
+inline Rgba interpolate(const Mix& mix, Rgba a, Rgba b) {
+    const double x=mix.left, y=mix.right;
+    const double alpha=a.a==b.a ? a.a : a.a*x+b.a*y;
+    if (!alpha) return {};
+    const double out=alpha*mix.alpha;
+    const auto blend=[&](double v,double w) { return (v*a.a*x+w*b.a*y)/alpha; };
+    // Hue alone isn't premultiplied. An achromatic endpoint borrows the
+    // other hue. For two chromatic stops take the shorter arc.
+    const auto hue=[&](double u,double v,double c,double d) {
+        if (c<1e-7) return v;
+        if (d<1e-7) return u;
+        if (v-u>.5) ++u;
+        else if (u-v>.5) ++v;
+        return std::fmod(u*x+v*y,1.);
+    };
+    if (mix.space=="srgb") return {blend(a.r,b.r),blend(a.g,b.g),blend(a.b,b.b),out};
+    if (mix.space=="hsl") {
+        const auto u=toHsl(a), v=toHsl(b);
+        return fromHsl(hue(u.hue,v.hue,u.saturation,v.saturation),
+                       blend(u.saturation,v.saturation),blend(u.light,v.light),out);
+    }
+    const auto left=decode(a), right=decode(b);
+    LinearRgb rgb;
+    if (mix.space=="srgb-linear") {
+        rgb={blend(left.r,right.r),blend(left.g,right.g),blend(left.b,right.b)};
+    } else {
+        const auto u=toOklab(left), v=toOklab(right);
+        Oklab lab{blend(u.light,v.light),blend(u.x,v.x),blend(u.y,v.y)};
+        if (mix.space=="oklch") {
+            constexpr double turn=6.283185307179586;
+            const double c=std::hypot(u.x,u.y), d=std::hypot(v.x,v.y);
+            const auto angle=[](Oklab p) { return std::fmod(std::atan2(p.y,p.x)/turn+1.,1.); };
+            const double h=hue(angle(u),angle(v),c,d)*turn;
+            lab.x=blend(c,d)*std::cos(h);
+            lab.y=blend(c,d)*std::sin(h);
+        }
+        rgb=mapToSrgb(lab);
+    }
+    return {encodeSrgb(rgb.r),encodeSrgb(rgb.g),encodeSrgb(rgb.b),out};
+}
+inline std::optional<Rgba> computed(std::string text, unsigned depth) {
+    if (depth>12) return {};
+    if (text=="transparent") return Rgba{};
+    if (text.starts_with("color-mix(")) {
+        const auto mix=readMix(text);
+        if (!mix) return {};
+        const auto a=computed(std::string(mix->first),depth+1);
+        const auto b=computed(std::string(mix->second),depth+1);
+        if (!a || !b) return {};
+        return interpolate(*mix,*a,*b);
+    }
     double r{},g{},b{},a=1;
     if (text.starts_with('#')) {
         if (text.size()==4 || text.size()==5) {
@@ -133,7 +269,7 @@ inline std::optional<Color> parse(std::string text) {
         const auto read=std::from_chars(text.data()+1,end,value,16);
         if (read.ec!=std::errc{} || read.ptr!=end) return {};
         if (text.size()==7) value=(value<<8)|255u;
-        return Color{value>>24,(value>>16)&255,(value>>8)&255,value&255,(value&255)==255};
+        return Rgba{(value>>24)/255.,((value>>16)&255)/255.,((value>>8)&255)/255.,(value&255)/255.};
     }
     std::string_view s(text);
     const bool hsl=s.starts_with("hsl(") || s.starts_with("hsla(");
@@ -187,17 +323,20 @@ inline std::optional<Color> parse(std::string text) {
         const double hue=hueTurns(c[0]);
         const double saturation=std::clamp(c[1].n/100.,0.,1.);
         const double light=std::clamp(c[2].n/100.,0.,1.);
-        const double chroma=saturation*std::min(light,1.-light);
-        const auto component=[&](double offset) {
-            const double k=std::fmod(offset+hue*12.,12.);
-            return light-chroma*std::clamp(std::min(k-3.,9.-k),-1.,1.);
-        };
-        r=component(0); g=component(8); b=component(4);
+        return fromHsl(hue,saturation,light,a);
     } else {
         const auto component=[](Channel ch) { return ch.n/(ch.unit=="%" ? 100. : 255.); };
         r=component(c[0]); g=component(c[1]); b=component(c[2]);
     }
+    const auto clip=[](double n) { return std::clamp(n,0.,1.); };
+    return Rgba{clip(r),clip(g),clip(b),a};
+}
+
+inline std::optional<Color> parse(std::string text) {
+    if (text.size()>512) return {};
+    const auto v=computed(phoenix_theme::LowerAscii(phoenix_theme::TrimAscii(text)),0);
+    if (!v) return {};
     const auto byte=[](double n) { return static_cast<unsigned>(std::lround(std::clamp(n,0.,1.)*255)); };
-    return Color{byte(r),byte(g),byte(b),byte(a),a==1};
+    return Color{byte(v->r),byte(v->g),byte(v->b),byte(v->a),v->a==1};
 }
 } // namespace bp::css

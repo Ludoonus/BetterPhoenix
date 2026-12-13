@@ -694,6 +694,35 @@ void testQuickCss(const fs::path& root) {
         require(quick_css::panel::value("color",bad).empty(),"Unsafe channel token");
     }
     std::puts("PASS native RGB HSL channel variables palette panel fallback alpha and invalid syntax");
+    const auto tinted=R"CSS(
+        :root { --sourceA: #f00; --accent: color-mix(in srgb, var(--sourceA), #00f); }
+        .foo { background:color-mix(in oklab, var(--sourceA, var(--backup)) 40%, transparent); }
+        .bar { color:color-mix(in srgb, rgb(255,0,0) 14%, transparent); }
+    )CSS";
+    const auto mixed=quick_css::compile(base,tinted);
+    require(mixed.mapped==1 && mixed.theme.colors[4]==RGB(128,0,128) &&
+            mixed.theme.colors==quick_css::compile(base,tinted,quick_css::Target::paletteOnly).theme.colors &&
+            mixed.panelCss.find("background:color-mix(in oklab, var(--sourceA, var(--backup)) 40%, transparent);")!=std::string::npos &&
+            mixed.panelCss.find("color:#ff000024;")!=std::string::npos,"Mixed palette and unresolved panel colors");
+    for (const auto& [expression,expected]:std::initializer_list<std::pair<const char*,const char*>>{
+        {"in srgb-linear,#000,#fff","#bcbcbc"}, {"in oklab,#f00,#00f","#8c53a2"},
+        {"#f00,#00f","#8c53a2"}, {"in oklch,#000,#fff","#636363"},
+        {"in hsl,#f00,#00f","#ff00ff"}, {"in hsl,#1db954,transparent 90%","#1db9541a"},
+        {"in srgb,rgba(255,0,0,.5),#00f","#5500aabf"}, {"in srgb,#000 30%,#fff 30%","#80808099"},
+        {"in srgb,80% #f00,80% #00f","#800080"}, {"in srgb,transparent,transparent","#00000000"},
+        {"in srgb,#333,color-mix(in srgb,#abc,#fff)","#84888c"}})
+        require(quick_css::panel::color(std::string("color-mix(")+expression+")")==expected,expression);
+    rejects([&]{ quick_css::compile(base,":root{--accent:color-mix(in srgb,#123 99.99%,transparent)}"); },
+            "Rounded alpha accepted as an opaque palette override");
+    for (const auto* bad:{"in srgb,#fff 0%,#ccc 0%", "in bad,#fff,#123", "in srgb,#fff -2%,#ccc",
+                         "in srgb,#fff 101%,#ccc", "in srgb,#fff,#ccc,#111", "in srgb,#fff,#ccc 1px",
+                         "in srgb,var(--a),url(bad)", "in oklab,var(--a,var(--b,url(bad))),#abc",
+                         "in hsl,var(--a),#fff);height:22px;foo:rgb(0 0 0"})
+        require(quick_css::panel::value("color",std::string("color-mix(")+bad+")").empty(),"Invalid color mix");
+    std::string deep="#fff";
+    for (int i=0;i<13;++i) deep="color-mix(in srgb,#123,"+deep+")";
+    require(!bp::css::parse(deep),"Excessive mix depth");
+    std::puts("PASS shared color-mix nested variables weights alpha hue and syntax");
     const auto motion=quick_css::compile(base,R"CSS(
         .card { opacity: 35%; transition: opacity .2s ease-out, height 400ms linear -40ms; }
         .card:hover { opacity: 1; text-decoration: underline; }

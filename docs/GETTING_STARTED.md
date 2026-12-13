@@ -138,7 +138,7 @@ The manager contacts only the listed sites. Each one can see your request. It do
 
 Each linked block shows its source URL in a comment. Relative CSS paths resolve from that URL. Place imports before the first style rule. The import allows eight sites, 64 imports, 12 levels and 512 KiB total. Repeated imports reuse the downloaded bytes and keep their position in the cascade.
 
-Source builds after v0.1.8 support up to 1,024 plugin selectors and 64 KiB of compiled plugin styles. The v0.1.8 ZIP supports 128 selectors and 32 KiB. Both versions allow up to 128 root rules. If the plugin selector or size limit is exceeded, the editor warns you and sends only the root rules when they fit. Without a usable root section, the import fails. The palette and plugin summary show what BetterPhoenix understood. Discord layout and visual effects can still differ.
+Versions 0.1.9 and later support up to 1,024 plugin selectors and 64 KiB of compiled plugin styles. The v0.1.8 ZIP supports 128 selectors and 32 KiB. Both versions allow up to 128 root rules. If the plugin selector or size limit is exceeded, the editor warns you and sends only the root rules when they fit. Without a usable root section, the import fails. The palette and plugin summary show what BetterPhoenix understood. Discord layout and visual effects can still differ.
 
 ### Outline the current page link
 
@@ -172,6 +172,8 @@ With [SpotifyControls](LOCAL_PLUGINS.md#install-a-vencord-plugin) running and th
 Pause typing for a quarter of a second to preview a valid edit. **Save and apply** keeps the source across restarts and applies any Phoenix palette changes. **Clear CSS** removes the preview. Save again to keep the defaults. If the editor reports an incomplete rule, finish the rule or undo the edit. The previous valid preview stays active.
 
 In v0.1.8 and later, use `#vc-spotify-player :is([aria-label="play"], [aria-label="pause"]):not([disabled])` in place of the Pause selector above to keep the same color when playback changes.
+
+In v0.1.9 and later, try `button:hover { background-color: color-mix(in srgb, #81e8cf 25%, transparent) !important; }` for a translucent tint on hover. This works on buttons inside plugin panels. Native palette slots still need opaque colors.
 
 Rules can target any [supported plugin panel or menu](VENCORD_COMPAT.md#quick-css-on-plugin-panels). Use a plugin-specific class or ID to limit the scope. The editor counts selectors sent to plugins. A selector can match zero elements on the current screen.
 
