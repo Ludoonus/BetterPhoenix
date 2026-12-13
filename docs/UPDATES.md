@@ -60,6 +60,10 @@ Offline tests also cover version ordering, manifest and URL validation, tamperin
 
 ## Check the published automatic update
 
+**Verified on Windows with [v0.1.8](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.8)**. The published v0.1.7 app fetched the update from GitHub at startup in a disposable installation. After restart all eight installed file hashes matched a separate download. The saved theme, wallpaper, Quick CSS and plugin data survived. This test covers a single upgrade on Windows x64.
+
+For v0.1.8 and earlier, choose a short writable installation path. A temporary filename can exceed the Windows path limit even if every installed file fits. Source builds after v0.1.8 use extended Windows paths for these temporary writes. This change does not guarantee support for arbitrary installation depths.
+
 After publication, extract the new official ZIP in a **fresh** directory under this checkout’s build folder. Verify the [ZIP checksum](GETTING_STARTED.md#verify-the-download). On the same Windows build used for the rehearsal, run the command below with the directory containing the new executable and manifest.
 
 ~~~powershell

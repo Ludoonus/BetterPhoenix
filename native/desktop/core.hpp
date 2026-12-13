@@ -7,6 +7,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include "extended_path.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -18,15 +19,6 @@
 
 namespace bp {
 namespace fs = std::filesystem;
-
-// Windows metadata filenames can exceed MAX_PATH even when the PNG fits.
-// Apply extended syntax only after containment and canonicalization.
-inline fs::path extendedFilePath(const fs::path& canonical) {
-    const auto& path = canonical.native();
-    if (!canonical.is_absolute() || path.starts_with(LR"(\\?\)")) return canonical;
-    if (path.starts_with(LR"(\\)")) return LR"(\\?\UNC\)" + path.substr(2);
-    return LR"(\\?\)" + path;
-}
 
 struct Theme {
     std::wstring name = L"Ember";

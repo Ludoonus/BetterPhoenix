@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include "updates.hpp"
+#include "extended_path.hpp"
 #include "update_archive.hpp"
 #include <windows.h>
 #include <winhttp.h>
@@ -115,7 +116,7 @@ std::string read(const fs::path& path, std::uint64_t limit = jsonLimit) {
 }
 void atomicWrite(const fs::path& root, const fs::path& path, const std::uint8_t* bytes, std::size_t size) {
     const auto destination = contained(root, path);
-    const auto temporary = contained(root, destination.parent_path() / (L".pending-" + uuid()));
+    const auto temporary = extendedFilePath(contained(root, destination.parent_path() / (L".pending-" + uuid())));
     HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) throw std::runtime_error("The update could not be staged on its physical project drive.");
     bool success = true; std::size_t offset = 0;
@@ -126,7 +127,7 @@ void atomicWrite(const fs::path& root, const fs::path& path, const std::uint8_t*
     }
     if (success) success = FlushFileBuffers(file) != FALSE;
     CloseHandle(file);
-    if (!success || !MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    if (!success || !MoveFileExW(temporary.c_str(), extendedFilePath(destination).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         DeleteFileW(temporary.c_str()); throw std::runtime_error("The update could not be committed; previous pending files were retained.");
     }
 }

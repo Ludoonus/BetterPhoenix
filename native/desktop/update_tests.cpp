@@ -108,6 +108,16 @@ void testStorage(const fs::path& root) {
     manager.saveSettings({false,0}); require(!manager.due(1000),"Disabled automatic checks must remain disabled");
     const auto checked = manager.check(); require(checked.state == State::NoRelease && requests == 1 && !manager.settings().automatic && manager.settings().lastCheckUnixMs > 0,"Manual no-release check must persist timestamp without changing preference");
     noRelease = false; require(manager.check().state == State::Available,"Manual checks must work with automatic checks disabled");
+    // A valid payload may fit under MAX_PATH while its .pending-{GUID}
+    // sibling does not. Exercise the real atomic write and pending reload.
+    if (root.native().size() < 157) {
+        const auto deep = root / std::wstring(157-root.native().size(), L'd');
+        fs::create_directory(deep);
+        Manager nested(deep,install,"0.1.0",fetch);
+        const auto candidate = nested.stage(good.release);
+        require(candidate.stageDirectory.native().size() + 46 >= MAX_PATH &&
+                nested.pending().has_value(), "Long temporary update names should stage and reload");
+    }
     const auto staged = manager.stage(good.release);
     require(staged.version == "0.2.0" && staged.files.size() == 8 && staged.stageDirectory.parent_path() == fs::canonical(workspace / L".local/updates"),"Verified update must stage inside owned project storage");
     require(manager.pending().has_value() && manager.pending()->version == staged.version,"stage() then pending() must work without an outer COM apartment");
