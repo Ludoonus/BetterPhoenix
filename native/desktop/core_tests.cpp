@@ -684,6 +684,19 @@ void testPaletteAlpha(const fs::path& root) {
     require(list.mapped==4 && list.nativeColor(0).hex()=="#777777" &&
         list.nativeColor(1).hex()=="#ffffff80" && list.alpha[2]==0 &&
         list.nativeColor(3).hex()=="#ffffff","Discord list and class-prefix selectors");
+    const auto slot=quick_css::compile(base,R"CSS(
+        :root { --panel-fill:rgb(17 34 51 / 40%); }
+        #app-mount .panels__12af34 { background-color:var(--panel-fill) }
+        .panels__12af34 { background: red }
+        .panels__12af34:hover { background: lime !important }
+    )CSS");
+    require(!slot.mapped && slot.panelCss.find("--bp-account-surface:#11223366")!=std::string::npos,
+        "account panel projection respects specificity and stays separate from sidebar color");
+    const auto different=quick_css::compile(base,R"CSS(
+        .panels_Ab12Cx { background:#123; } .panels_Ab19Df { background:#321; }
+    )CSS");
+    require(!different.mapped && different.panelCss.find("--bp-account-surface:")==std::string::npos,
+        "ambiguous account backgrounds keep the inherited panel style");
     const auto named=quick_css::compile(base,R"CSS(
         :root { --sidebar:#def; --bg-primary:#acde; }
         .sidebar_CdYrP7, .chatContent_08v4z5 { background:#777 !important }

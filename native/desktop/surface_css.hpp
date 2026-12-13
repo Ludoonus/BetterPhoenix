@@ -6,7 +6,7 @@
 namespace bp::quick_css::surface {
 // Project only complete, stable surface subjects. A hash identifies an
 // individual CSS module for cascading but never determines its purpose.
-enum class Element { rail, sidebar, chat, popover, chatContent, primaryButton, count };
+enum class Element { rail, sidebar, chat, popover, chatContent, primaryButton, account, count };
 struct Match {
     Element element;
     std::string_view subject;
@@ -93,6 +93,7 @@ inline std::optional<Match> match(std::string_view part, std::string_view mode) 
     const auto name=moduleName(part,prefix);
     if (name=="guilds" || name=="guildList") return Match{Element::rail,subject,rank+100};
     if (name=="sidebar" || name=="channelList") return Match{Element::sidebar,subject,rank+100};
+    if (name=="panels") return Match{Element::account,subject,rank+100};
     if (name=="chat") return Match{Element::chat,subject,rank+100};
     if (name=="chatContent") return Match{Element::chatContent,subject,rank+100};
     if (name=="popout" || name=="popover") return Match{Element::popover,subject,rank+100};

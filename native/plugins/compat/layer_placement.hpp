@@ -3,6 +3,11 @@
 #include <windows.h>
 
 namespace bp::compat::panel {
+inline bool belongsToClient(HWND window,HWND client) {
+    return GetPropW(window,L"BetterPhoenix.LayerClient")==client ||
+        GetPropW(window,L"BetterPhoenix.ToastClient")==client ||
+        GetPropW(window,L"BetterPhoenix.DialogClient")==client;
+}
 inline bool placeLayer(HWND overlay, HWND client, POINT target, bool moved, bool keyboard, bool passive=false, bool front=false) {
     // Keep sibling layers together without reordering them on every tick.
     // Input routing looks up LayerClient. A passive window may share the
@@ -12,9 +17,7 @@ inline bool placeLayer(HWND overlay, HWND client, POINT target, bool moved, bool
     HWND before = GetWindow(client, GW_HWNDPREV);
     HWND sibling = before;
     for (unsigned n = 0; sibling && (front || sibling != overlay) && n < 64; ++n) {
-        if (GetPropW(sibling,L"BetterPhoenix.LayerClient")!=client &&
-            GetPropW(sibling,L"BetterPhoenix.ToastClient")!=client &&
-            GetPropW(sibling,L"BetterPhoenix.DialogClient")!=client) break;
+        if (!belongsToClient(sibling,client)) break;
         sibling = GetWindow(sibling, GW_HWNDPREV);
     }
     // Promote once on open, only within this client's contiguous group.

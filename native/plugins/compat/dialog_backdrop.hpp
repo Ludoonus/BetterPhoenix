@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "layer_motion.hpp"
 
 #include <windows.h>
 #include <commctrl.h>
@@ -12,6 +13,7 @@ namespace bp::compat::panel {
 class DialogBackdrop {
     HWND window_{};
     HWND panel_{};
+    LayerMotion placement_;
     std::function<void()> dismiss_;
 
     static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
@@ -44,6 +46,7 @@ public:
     DialogBackdrop& operator=(const DialogBackdrop&)=delete;
     ~DialogBackdrop() { close(); }
     void close() {
+        placement_.reset();
         if (!window_) return;
         if (GetCapture()==window_) ReleaseCapture();
         RemovePropW(window_,L"BetterPhoenix.DialogClient");
@@ -69,8 +72,10 @@ public:
         if (GetWindow(panel,GW_HWNDNEXT)==window_ && IsWindowVisible(window_) && GetWindowRect(window_,&old) &&
             old.left==origin.x && old.top==origin.y && old.right-old.left==width && old.bottom-old.top==height)
             return true;
-        return SetWindowPos(window_,panel,origin.x,origin.y,width,height,
-            SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_SHOWWINDOW)!=FALSE;
+        if (!SetWindowPos(window_,panel,origin.x,origin.y,width,height,
+            SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_SHOWWINDOW)) return false;
+        placement_.follow(window_,client,origin,origin,{width,height},LayerMotion::Edge::fill);
+        return true;
     }
 };
 } // namespace bp::compat::panel

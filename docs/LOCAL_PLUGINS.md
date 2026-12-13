@@ -117,6 +117,12 @@ The importer compiles local static imports once and stores a compiled `vc-<name>
 
 BetterPhoenix remembers your choice separately for each installed plugin. If playback disappears, it waits for the same app. Select **Spotify (automatic)** to reset. Read-only plugins still cannot control playback. Windows supplies local metadata and supported transport controls. Volume currently needs the automatic Spotify mixer, and sharing needs Spotify identifiers that Windows does not provide.
 
+### Check the panel position
+
+Drag the Phoenix window and open the arrow beside the microphone or headphones. The device menu should appear in front of the player. Close the menu and try the artwork. Clicking it expands the cover. Clicking again restores the small view.
+
+BetterPhoenix stacks its own account panels. During a call, the player can still sit above the voice controls and cover the bottom of the channel list. [Placement in Phoenix](VENCORD_COMPAT.md#placement-in-phoenix) describes the verified behavior.
+
 ### Change plugin settings
 
 Go to **Plugins**, select an enabled plugin and choose **Settings**. For Vencord, the plugin declares its choices with `definePluginSettings`. Click **On** or **Off** to change a switch. For text, numbers and menus, change one field and choose **Apply**. If the plugin requests a restart, choose **Back to plugins → Reload**.

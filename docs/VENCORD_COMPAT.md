@@ -528,7 +528,7 @@ Source selection belongs to the host. Only an enabled media plugin can use the p
 
 ### Placement in Phoenix
 
-With exactly one supported native Phoenix client open and the English account row visible, run this after building and packaging the desktop app.
+With exactly one supported native Phoenix client open and the account row visible, run this after building and packaging the desktop app.
 
 ~~~powershell
 node scripts/check-portable.mjs --phoenix-panel
@@ -547,11 +547,21 @@ $frames = New-Item -ItemType Directory -Path .\build\desktop\player-frames
 .\build\desktop\music-tests.exe --phoenix-panel .\plugins\spotify-controls-js\bundle\spotify-controls-js-bundle.js $frames.FullName
 ~~~
 
-For an external client, the shared `accountPanel` slot uses Windows UI Automation to locate a single bottom-left group containing User Settings, microphone and deafen controls. The resolver understands English labels. The panel follows the group's width, sits above its upper edge and hides if the group is missing, ambiguous or stale. The lookup runs on a separate thread while the slot has content.
+On Phoenix 2.0.101321, Windows exposes the account group as `user-panels` with separate IDs for mute, deafen and settings. BetterPhoenix checks those IDs first. On a client that lacks the group ID it looks for a unique group with the English button labels. An ambiguous match, stale sample or missing group hides the panel. Only the first method was verified on this build. Other locales still need a live check.
 
-The worker reads the target window’s DPI. It lays out the account panel in CSS pixels and draws text, vectors and artwork at the measured screen resolution. Native hit regions, accessibility bounds and tooltip anchors use screen pixels. Pointer events return to CSS coordinates before the plugin receives them. A change of DPI invalidates the cached account row and pending pointer state.
+The [worker](../native/plugins/compat/layer_motion.hpp) follows window location events and repositions the cached bitmap without waiting for a plugin tick. It uses the client's DPI for layout, drawing and pointer conversion. Pure movement does not upload another bitmap. Changing DPI invalidates the cached account row. The [account stack](../native/plugins/compat/account_stack.hpp) reserves the measured height of each earlier plugin. Later panels move when earlier ones resize or disappear. A panel that cannot fit waits for space.
 
-This is a layered window. It can cover the bottom of the sidebar because Phoenix has not allocated layout space for the plugin. A physical mixed-DPI monitor move, other locales and resizing still need live checks. Popup menu sizing and other plugin slots have separate layout paths.
+The [menu check](../native/probe/native_menu_test.hpp) compares the worker's actual window region with the menu bounds exposed by Phoenix. An overlapping menu has priority for both drawing and clicks. Closing it restores the full panel. The check reads rectangles and sends hit tests only to the test layer. It never changes a device, adjusts volume or sends a message.
+
+To exercise both optional checks, start with a tall window, visible account controls and no open menus. Use the test app built from the same revision as the ZIP.
+
+~~~powershell
+node scripts/check-portable.mjs --phoenix-panel --phoenix-stack --phoenix-menu
+~~~
+
+The stack check uses two independent instances of the same original component. For the interactive check, wait for the prompt, open **Input Options** or **Output Options** so it overlaps the player, then close the menu within 25 seconds. Omit `--phoenix-menu` for an unattended run.
+
+**Remaining layout limit.** The account stack reserves space among BetterPhoenix panels only. Phoenix still owns the channel list, stream controls and voice area. A layered window can cover the lower channel list and appear above the whole group during a call. The measured build exposes no resize action for this list or its account container. Full placement between voice and the account row, physical mixed-DPI movement and unsupported popup types remain unverified.
 
 ## QuickJS reference-counting rules (the bug that bit us)
 

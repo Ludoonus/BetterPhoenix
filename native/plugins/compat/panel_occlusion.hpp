@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <windows.h>
+#include <array>
+
+namespace bp::compat::panel {
+// Native popovers are drawn inside the Phoenix window. A top-level worker
+// surface must leave an actual hole for each overlapping native popup so
+// both Windows hit testing and composition reach the original control.
+struct Popovers {
+    std::array<RECT,16> areas{};
+    unsigned count{};
+    bool full{};
+    void add(RECT area) {
+        if (IsRectEmpty(&area)) return;
+        for (unsigned i=0;i<count;++i) if (EqualRect(&areas[i],&area)) return;
+        if (count==areas.size()) { full=true; return; }
+        areas[count++]=area;
+    }
+    bool empty() const { return !count && !full; }
+    bool contains(POINT point) const {
+        for (unsigned i=0;i<count;++i) if (PtInRect(&areas[i],point)) return true;
+        return full;
+    }
+    bool operator==(const Popovers& other) const {
+        if (count!=other.count || full!=other.full) return false;
+        for (unsigned i=0;i<count;++i)
+            if (!EqualRect(&areas[i],&other.areas[i])) return false;
+        return true;
+    }
+    Popovers local(RECT panel) const {
+        Popovers cuts;
+        cuts.full=full;
+        for (unsigned i=0;i<count;++i) {
+            RECT overlap{};
+            if (!IntersectRect(&overlap,&areas[i],&panel)) continue;
+            OffsetRect(&overlap,-panel.left,-panel.top);
+            cuts.add(overlap);
+        }
+        return cuts;
+    }
+};
+
+class LayerOcclusion {
+    Popovers current_{};
+    SIZE size_{};
+public:
+    void destroyed() { current_={}; size_={}; }
+    bool contains(POINT p) const { return current_.contains(p); }
+    bool apply(HWND layer,RECT slot,const Popovers& popups) {
+        const auto next=popups.local(slot);
+        const LONG w=slot.right-slot.left,h=slot.bottom-slot.top;
+        if (next.empty() && current_.empty()) return true;
+        if (next==current_ && size_.cx==w && size_.cy==h) return true;
+        if (!layer || GetWindowThreadProcessId(layer,nullptr)!=GetCurrentThreadId()) return false;
+        HRGN visible{};
+        if (!next.empty()) {
+            if (w<=0 || h<=0 || w>2048 || h>2048) return false;
+            visible=CreateRectRgn(0,0,next.full?0:w,h);
+            if (!visible) return false;
+            for (unsigned i=0;i<next.count;++i) {
+                const auto cut=CreateRectRgnIndirect(&next.areas[i]);
+                const bool ok=cut && CombineRgn(visible,visible,cut,RGN_DIFF)!=ERROR;
+                if (cut) DeleteObject(cut);
+                if (!ok) { DeleteObject(visible); return false; }
+            }
+        }
+        // Windows takes ownership of the region only on success.
+        if (!SetWindowRgn(layer,visible,TRUE)) {
+            if (visible) DeleteObject(visible);
+            return false;
+        }
+        current_=next;
+        size_={w,h};
+        return true;
+    }
+};
+} // namespace bp::compat::panel

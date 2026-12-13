@@ -2,7 +2,7 @@
 // Evaluated once per styled document. Only the runtime holds this closure.
 R"panel(((nativeColor,wrappedHeight) => {
     let defaults = {
-        "--background-base-low": "#242429", "--brand-500": "#5865f2",
+        "--background-base-low": "#242429", "--background-base-lower": "#1c1c1f", "--brand-500": "#5865f2",
         "--text-strong": "#f2f3f5", "--text-default": "#dbdee1",
         "--text-subtle": "#b5bac1", "--primary-400": "#80848e", "--radius-xs": "4px",
         "--card-background-default": "#303036", "--card-secondary-bg": "#ffffff0d",
@@ -806,8 +806,17 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         }
         if (!placement) layout(root,width,0);
         const ops=[];
-        if (root.children.some(item=>item.node.slot==="accountPanel"))
-            ops.push([0,0,0,width,root.outerH,color("#1c1c1f"),0]);
+        const account=root.children.find(item=>item.node.slot==="accountPanel");
+        if (account) {
+            // A worker window has no inherited client backdrop. Paint the
+            // sidebar first so translucent themes never show list text
+            // through the controls. The plugin paints its own content last.
+            const vars=account.vars;
+            const base=color(vars["--background-base-lower"]) ?? color(baseDefaults["--background-base-lower"]);
+            const panel=color(vars["--bp-account-surface"]) ?? color(vars["--background-secondary-alt"]);
+            ops.push([0,0,0,width,root.outerH,(base|0xff000000)>>>0,0]);
+            if (panel) ops.push([0,0,0,width,root.outerH,panel,0]);
+        }
         column=0;
         draw(root,0,0,ops,[]);
         let surfaceHeight=root.outerH;

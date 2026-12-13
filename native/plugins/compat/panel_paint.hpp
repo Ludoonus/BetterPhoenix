@@ -295,8 +295,14 @@ inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cove
     SolidBrush brush(Color(op.at(5).u32()));
     if (kind == 0) {
         GraphicsPath path;
+        // GDI+ defaults to pixel centers on the integer grid. CSS box
+        // coordinates are edges. Offset by half a device pixel so adjacent
+        // fills meet without a translucent seam, including at high DPI.
+        const auto previous=g.GetPixelOffsetMode();
+        g.SetPixelOffsetMode(PixelOffsetModeHalf);
         rounded(path, rect, op.number(6));
         g.FillPath(&brush, &path);
+        g.SetPixelOffsetMode(previous);
     } else if (kind == 1) {
         const auto utf8 = op.at(6).text();
         if (utf8.empty()) return;

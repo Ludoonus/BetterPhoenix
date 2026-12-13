@@ -27,9 +27,9 @@ The [inactive editor check](VENCORD_COMPAT.md#configure-without-activating) open
 
 On 13 December 2026 the extracted Windows x64 v0.1.21 candidate passed the original player, Oneko, settings, local command and theme shortcut checks on Phoenix 2.0.101321 at 96 DPI. The [color and voice settings checks](LOCAL_PLUGINS.md#try-the-original-color-and-voice-editors) used the original Vencord components. The picker discarded a draft and saved a new color across restart. The voice list used installed Windows voices without playing audio. Neither check establishes live Discord account access.
 
-Across 100 fresh worker lifetimes in the test process, startup took 29.36 ms median and 35.04 ms p95. Opening settings took 17.34 ms median and 23.05 ms p95. The initial and final counts matched at 155 handles, seven USER objects and three GDI objects. Private bytes went from 7.18 to 14.55 MiB with a 14.82 MiB peak. This short run cannot establish long-term memory stability.
+Across 100 fresh worker lifetimes in the test process, startup took 29.18 ms median and 34.85 ms p95. Opening settings took 16.58 ms median and 22.22 ms p95. The initial and final counts matched at 155 handles, seven USER objects and three GDI objects. Private bytes went from 6.84 to 14.25 MiB with a 15.13 MiB peak. This short run cannot establish long-term memory stability.
 
-In a separate 20 s sample, the disconnected manager peaked at 2.67 MiB private memory and an 18.29 MiB working set. It used 15.63 ms CPU time and wrote no bytes. This excludes the client and workers. Upgrade rehearsals from v0.1.20 and v0.1.4 both restarted with all eight hashes verified. The recent upgrade preserved 17 profile items, including plugin data.
+In a separate 20 s sample, the disconnected manager peaked at 2.59 MiB private memory and an 18.28 MiB working set. It used 15.63 ms CPU time and wrote no bytes. This excludes the client and workers. Upgrade rehearsals from v0.1.20 and v0.1.4 both restarted with all eight hashes verified. The recent upgrade preserved 17 profile items, including plugin data.
 
 ![Original SendTimestamps examples in the Windows settings worker](../assets/screenshots/time-examples.png)
 
@@ -347,6 +347,23 @@ The [opt-in placement test](VENCORD_COMPAT.md#placement-in-phoenix) checks the i
 The [folder package tests](../native/plugins/compat/bd_package_tests.cpp) cover cached and circular CommonJS imports, JSON and CSS files, isolated copies, duplicates, settings, removal and recovery. The portable UI test starts a worker with a nested entry, checks its notice, removes it and restores the disabled folder with a user-added file. Dependencies resolve when requested. Importing source alone gives no compatibility credit.
 
 ## Original plugin evidence
+
+### Native account panel checks
+
+On Phoenix 2.0.101321 at 96 DPI the native control IDs resolved the 317 × 58 account group. An extracted BetterPhoenix manager imported all six original SpotifyControls files from the pinned Vencord archive. The test used a muted Windows media session. Opening **Input Options** returned 157 × 155 pixels of the overlapping player to Phoenix. **Output Options** returned 100 × 155 pixels. The worker region matched an independent UI Automation reading, rejected hits in the cutout and returned to full size after each menu closed. Local screen captures confirmed the menus were visible over the player.
+
+Two original component instances in separate JS runtimes stacked without overlap. Expanding and collapsing the lower one moved the upper one. Stopping the lower instance reclaimed its space. The independent Windows fixture checked three surfaces, a short viewport, a missing middle panel, overlapping cutouts and 100 repeated menu cycles. The warmed GDI object count did not grow.
+
+| Movement test | Repetitions | Median | p95 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Original panel | 64 | 0.396 ms | 0.809 ms | 0.853 ms |
+| Panel and tooltip | 64 | 0.640 ms | 1.083 ms | 1.301 ms |
+| Panel and plugin menu | 64 | 0.640 ms | 1.079 ms | 1.595 ms |
+| Separate test process, including resizes | 200 | 1.044 ms | 1.296 ms | 1.603 ms |
+
+The optimized panel test times the test window move through the first matching Windows rectangles. It withholds timer dispatch and verifies zero additional frame uploads. The separate process ran an isolated geometry probe. Neither measured the physical display, dropped frames or a live mixed-DPI drag.
+
+**Native reflow remains open.** The measured account group and channel list expose geometry without a Windows transform action. The host can stack its own panels and yield to menus. It cannot shorten Phoenix’s list or reposition its voice controls through those properties. A panel can still cover channel rows or sit above the voice controls. See [how to reproduce](VENCORD_COMPAT.md#placement-in-phoenix).
 
 - The [shared playback adapter](VENCORD_COMPAT.md#plugin-input-and-playback) now waits for a player response before completing a command. The source-import gate checks delayed approval, refusal and unsupported commands. The portable playback test checks the original component’s four callbacks against an owned Windows test player. Live Spotify shuffle, volume and repeat remain unverified.
 

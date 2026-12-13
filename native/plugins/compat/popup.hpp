@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "layer_motion.hpp"
 #include "panel_paint.hpp"
 #include <commctrl.h>
 #include <functional>
@@ -14,7 +15,8 @@ class Popup {
     std::function<void(bool)> requestFrame_;
     HWND window_ = nullptr;
     JSValue layout_ = JS_UNDEFINED;
-    POINT anchor_{};
+    POINT anchor_{},localAnchor_{};
+    LayerMotion placement_;
     std::vector<Input> input_;
     std::vector<HitArea> areas_;
     uint32_t activeRange_ = 0;
@@ -162,12 +164,14 @@ public:
     explicit Popup(std::function<void(bool)> request) : requestFrame_(std::move(request)) {}
     bool active() const { return window_ || requested_; }
     void request(HWND parent, POINT pt) {
+        localAnchor_=pt;
         if (!parent || !ClientToScreen(parent,&pt)) return;
         returnFocus_ = GetFocus()==parent ? parent : nullptr;
         anchor_ = pt;
         requested_ = true;
     }
     void close(JSContext* ctx, JSValue global) {
+        placement_.reset();
         if (!active() && JS_IsUndefined(layout_)) return;
         if (window_) {
             const bool restore=returnFocus_ && !local_ && GetForegroundWindow()==window_ && IsWindowVisible(returnFocus_);
@@ -212,6 +216,8 @@ public:
             return true;
         }
         if (!requested_ && input_.empty() && !dirty) return false;
+        anchor_=localAnchor_;
+        if (!ClientToScreen(parent,&anchor_)) { close(ctx,global); return true; }
         if (JS_IsUndefined(layout_))
             layout_ = createLayout(ctx,"<popup-layout>");
         if (!JS_IsObject(layout_)) { close(ctx,global); return true; }
@@ -256,6 +262,13 @@ public:
             width_ = w;
             height_ = h;
             if (!present(parent,frame_,w,h,surface)) {
+                close(ctx,global);
+                return true;
+            }
+            POINT origin{},position{};
+            if (ClientToScreen(client,&origin) && ClientToScreen(window_,&position)) {
+                placement_.follow(window_,client,position,origin);
+            } else {
                 close(ctx,global);
                 return true;
             }

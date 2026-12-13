@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "layer_motion.hpp"
 #include "panel_paint.hpp"
 
 #include "layer_placement.hpp"
@@ -11,10 +12,11 @@ class ToastLayer {
     HWND window_{};
     JSValue root_=JS_UNDEFINED, renderer_=JS_UNDEFINED;
     int width_{}, height_{}, viewportHeight_{};
-    POINT last_{};
+    LayerMotion placement_;
     bool dirty_{};
 
     void destroy() {
+        placement_.reset();
         if (window_) {
             RemovePropW(window_,L"BetterPhoenix.ToastClient");
             DestroyWindow(window_);
@@ -61,7 +63,7 @@ public:
     ToastLayer(const ToastLayer&)=delete;
     ToastLayer& operator=(const ToastLayer&)=delete;
     ~ToastLayer() { destroy(); }
-    void hide() { if (window_) ShowWindow(window_,SW_HIDE); }
+    void hide() { placement_.reset(); if (window_) ShowWindow(window_,SW_HIDE); }
     void invalidate() { dirty_=true; }
     void reset(JSContext* ctx) {
         destroy();
@@ -99,11 +101,11 @@ public:
         const int inset=std::min(40,h-height_);
         POINT target{origin.x+(w-width_)/2,origin.y+(top ? inset : h-inset-height_)};
         if ((refresh && !upload(target,pixels,drawn,top)) ||
-            !placeLayer(window_,client,target,last_.x!=target.x || last_.y!=target.y,false,true)) {
+            !placeLayer(window_,client,target,placement_.moved(target),false,true)) {
             destroy();
             return false;
         }
-        last_=target;
+        placement_.follow(window_,client,target,origin,{w,h},top ? LayerMotion::Edge::topCenter : LayerMotion::Edge::bottomCenter);
         return true;
     }
 };

@@ -5,6 +5,7 @@
 #include "../plugins/compat/player_frame_test.hpp"
 #include "media_fixture.hpp"
 #include "../plugins/compat/account_anchor.hpp"
+#include "native_menu_test.hpp"
 #include <gdiplus.h>
 #include <algorithm>
 #include <array>
@@ -175,10 +176,62 @@ void saveFrame(const std::filesystem::path& file, std::vector<uint8_t>& pixels, 
     check(image.Save(file.c_str(),&encoder,nullptr)==Gdiplus::Ok,"Saving native player capture");
 }
 
+// Use two independent JS realms with the same original source. No synthetic
+// panel can stand in for the plugin's own preferred size or artwork handler.
+void checkStack(HWND client,const std::filesystem::path& bundle,const std::shared_ptr<Player>& service,
+                bp::compat::JsCompatRuntime& lower,RECT row,int width,int height,int center) {
+    const auto bottom=lower.keyboardPanel();
+    check(bottom && row.top>=height*2+width,"Allow enough viewport height for two players and expanded artwork");
+    bp::compat::JsCompatRuntime upper(client,{},bundle);
+    upper.enableNativePanel();
+    check(upper.start() && upper.hasLifecycle(),"Load a second original component");
+    upper.connectMedia(service,false);
+    check(upper.invokeLifecycle("start"),"Start a second original component");
+    HWND top{};
+    const auto aligned=[&](int minimum) {
+        POINT origin{};
+        RECT first{},second{};
+        return top && bottom!=top && bottom==lower.keyboardPanel() && top==upper.keyboardPanel() &&
+            ClientToScreen(client,&origin) && GetWindowRect(bottom,&first) && GetWindowRect(top,&second) &&
+            second.left==first.left && second.right==first.right &&
+            first.left==origin.x+row.left && first.right==origin.x+row.right &&
+            first.bottom==origin.y+row.top && first.bottom-first.top>=minimum &&
+            second.bottom==first.top && second.bottom-second.top==height && second.top>=origin.y;
+    };
+    until([&] {
+        lower.tick();
+        upper.tick();
+        top=upper.keyboardPanel();
+        return aligned(height);
+    },"Two original components overlap");
+    const auto toggle=[&](int xy) {
+        if (GetWindowThreadProcessId(bottom,nullptr)!=GetCurrentThreadId()) return false;
+        SendMessageW(bottom,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(xy,xy));
+        SendMessageW(bottom,WM_LBUTTONUP,0,MAKELPARAM(xy,xy));
+        lower.tick();
+        upper.tick();
+        return true;
+    };
+    check(toggle(center) && aligned(height+width/2),"Expanding artwork covered an adjacent component");
+    check(toggle(width/2) && aligned(height),"Collapsing artwork did not reclaim adjacent space");
+    check(lower.invokeLifecycle("stop"),"Stop the lower component");
+    lower.tick();
+    until([&] {
+        upper.tick();
+        POINT origin{};
+        RECT after{};
+        return top==upper.keyboardPanel() && !IsWindowVisible(bottom) &&
+            ClientToScreen(client,&origin) && GetWindowRect(top,&after) &&
+            after.bottom==origin.y+row.top && after.bottom-after.top==height;
+    },"Retiring a component left an empty slot");
+    check(upper.invokeLifecycle("stop"),"Stop remaining component");
+    std::puts("PASS Phoenix original components reserve distinct space, expand, collapse and reclaim the vacant slot");
+}
+
 // Use the desktop selector and an independent UI Automation reading of the
 // account row. Only the test-owned media source and layer are observed.
 void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_ptr<Player>& service,
-                       Media::Playback::MediaPlayer& fixture, const std::filesystem::path& capture) {
+                       Media::Playback::MediaPlayer& fixture, const std::filesystem::path& capture, bool inspectMenu, bool inspectStack) {
     wchar_t local[4096]{};
     const auto n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, static_cast<DWORD>(std::size(local)));
     check(n && n < std::size(local), "Missing local application directory");
@@ -221,6 +274,13 @@ void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_pt
             "shuffle,previous,pause,next,repeat"
     )JS") == "true", "Missing original artwork, metadata or controls on Phoenix");
     if (!capture.empty()) saveFrame(capture / L"phoenix-player.png", pixels, width, height);
+    std::printf("Phoenix account recognition via %s\n",anchor.usesIds() ? "control IDs" : "English fallback");
+    if (inspectMenu) bp::test::checkNativeMenu(window,layer);
+    if (inspectStack) {
+        checkStack(window,bundle,service,runtime,row,width,height,center);
+        fixture.Close();
+        return;
+    }
     // The original React handler toggles the image. Exercise only our layer,
     // keeping the independent account rectangle as the placement oracle.
     const int restHeight = height;
@@ -256,7 +316,7 @@ void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_pt
 }
 
 void live(const std::filesystem::path& bundle, const std::vector<std::filesystem::path>& observerFiles,
-          const std::filesystem::path& capture = {}, bool phoenix = false) {
+          const std::filesystem::path& capture = {}, bool phoenix = false, bool inspectMenu = false, bool inspectStack = false) {
     using namespace Media::Playback;
     using Playback = MediaPlaybackState;
     const auto id = bp::test::testPlayerId(GetCurrentProcessId());
@@ -268,7 +328,7 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
         fixture.Play();
         until([&]{ const auto s = provider.state(); return s.source == id && s.playing && s.cover &&
             s.title == L"BetterPhoenix silent test"; }, "Waiting for the muted test session");
-        checkPhoenixPanel(bundle, service, fixture, capture);
+        checkPhoenixPanel(bundle, service, fixture, capture, inspectMenu, inspectStack);
         return;
     }
     struct OwnedWindow {
@@ -504,6 +564,11 @@ int wmain(int argc, wchar_t** argv) {
         if ((argc == 3 || argc == 4) && std::wstring(argv[1]) == L"--phoenix-panel") {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             live(argv[2], {}, argc == 4 ? std::filesystem::canonical(argv[3]) : std::filesystem::path{}, true);
+        }
+        else if (argc==3 && (std::wstring(argv[1])==L"--phoenix-menu" || std::wstring(argv[1])==L"--phoenix-stack")) {
+            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            const bool stack=std::wstring(argv[1])==L"--phoenix-stack";
+            live(argv[2],{},{},true,!stack,stack);
         }
         else if (argc == 3 && std::wstring(argv[1]) == L"--share-commands") shareCommands(argv[2]);
         else if (argc == 3 && std::wstring(argv[1]) == L"--live") live(argv[2], {});

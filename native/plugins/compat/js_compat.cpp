@@ -31,6 +31,8 @@
 #include <icu.h>
 #include "vencord_runtime.hpp"
 #include "account_anchor.hpp"
+#include "account_stack.hpp"
+#include "layer_motion.hpp"
 #include "web_workers.hpp"
 #include "sprite_frame.hpp"
 
@@ -60,6 +62,7 @@ constexpr UINT_PTR kTickTimer = 101;
 constexpr UINT_PTR kInputTimer = 102;
 constexpr UINT_PTR kMotionTimer = 103;
 constexpr UINT kInputFrame = WM_APP + 1;
+constexpr UINT kNativeLayout = WM_APP + 0x126;
 
 std::string wideToNarrow(const std::wstring& text) {
     if (text.empty()) return {};
@@ -196,11 +199,15 @@ struct JsCompatRuntime::Impl {
     HBITMAP layerBitmap = nullptr;
     HGDIOBJ previousBitmap = nullptr;
     uint32_t* pixels = nullptr;
-    POINT lastPosition{};
+    panel::LayerMotion placement;
+    panel::AccountStack accountStack;
+    panel::LayerOcclusion occlusion;
+    RECT slotBounds{};
     sprite::Frame lastSprite{};
 
     int layerWidth = 0, layerHeight = 0;
     bool panelDirty = true;
+    bool uploadDue = false;
     bool animating = false, motionTimer = false;
     void setMotionTimer(bool active) {
         if (!tickHwnd || active == motionTimer) return;
@@ -349,6 +356,7 @@ struct JsCompatRuntime::Impl {
     }
 
     int hit(POINT p) const {
+        if (occlusion.contains(p)) return -1;
         for (int n = static_cast<int>(hitRegions.size()) - 1; n >= 0; --n)
             if (PtInRect(&hitRegions[n], p)) return n;
         return -1;
@@ -616,6 +624,10 @@ struct JsCompatRuntime::Impl {
     }
 
     void clearLayer() {
+        accountStack.reset();
+        placement.reset();
+        occlusion.destroyed();
+        slotBounds={};
         files.cancel();
         editor.close();
         backdrop.close();
@@ -638,6 +650,7 @@ struct JsCompatRuntime::Impl {
         if (layerDc && previousBitmap && previousBitmap != HGDI_ERROR) SelectObject(layerDc, previousBitmap);
         if (layerBitmap) DeleteObject(layerBitmap);
         if (layerDc) DeleteDC(layerDc);
+        uploadDue=false;
         previousBitmap = nullptr;
         layerDc = nullptr;
         layerBitmap = nullptr;
@@ -647,6 +660,8 @@ struct JsCompatRuntime::Impl {
     }
 
     void hideLayer() {
+        accountStack.reset();
+        placement.reset();
         files.cancel();
         editor.close();
         backdrop.close();
@@ -657,9 +672,18 @@ struct JsCompatRuntime::Impl {
         if (overlay && IsWindowVisible(overlay)) { endFocus(); resetPointer(); ShowWindow(overlay, SW_HIDE); }
     }
 
-    bool presentLayer(HWND client, POINT target, bool changed, bool front = false) {
-        const bool moved = lastPosition.x != target.x || lastPosition.y != target.y;
-        if (changed) {
+    bool applyOcclusion() {
+        if (!overlay) return true;
+        const auto areas=anchor ? anchor->popovers() : panel::Popovers{};
+        if (!occlusion.apply(overlay,slotBounds,areas)) { hideLayer(); return false; }
+        if (pointer.x>=0 && pointer.y>=0 && occlusion.contains(pointer)) resetPointer();
+        return true;
+    }
+
+    bool presentLayer(HWND client, POINT target, bool changed, POINT origin, SIZE view,
+                      panel::LayerMotion::Edge edge, bool front = false) {
+        const bool moved = placement.moved(target);
+        if (changed || uploadDue) {
             POINT source{};
             SIZE size{layerWidth, layerHeight};
             BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
@@ -667,10 +691,13 @@ struct JsCompatRuntime::Impl {
                 hideLayer();
                 return false;
             }
+            uploadDue=false;
             ++framesRendered;
         }
+        slotBounds={target.x-origin.x,target.y-origin.y,target.x-origin.x+layerWidth,target.y-origin.y+layerHeight};
+        if (!applyOcclusion()) return false;
         if (!panel::placeLayer(overlay,client,target,moved,keyboard,false,front)) { hideLayer(); return false; }
-        lastPosition = target;
+        placement.follow(overlay,client,target,origin,view,edge);
         return true;
     }
 
@@ -716,7 +743,7 @@ struct JsCompatRuntime::Impl {
                      origin.y + std::clamp<LONG>(position.y, 0, height - frame.height)};
         const bool changed = lastSprite != frame;
         if (changed) frame.paint(sheet, sheetWidth, sheetHeight, reinterpret_cast<uint8_t*>(pixels), true);
-        if (presentLayer(client, target, changed)) lastSprite = frame;
+        if (presentLayer(client,target,changed,origin,{width,height},panel::LayerMotion::Edge::origin)) lastSprite=frame;
     }
     bool started = false, hadEventTurn = false;
     unsigned long long ticks = 0;
@@ -1890,6 +1917,15 @@ std::wstring JsCompatRuntime::takeNotice() {
 }
 
 LRESULT CALLBACK tickWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (message==kNativeLayout) {
+        auto* self=reinterpret_cast<JsCompatRuntime*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+        if (self && self->impl()->anchor) {
+            auto* state=self->impl();
+            state->applyOcclusion();
+            if (wparam) state->requestInputFrame();
+        }
+        return 0;
+    }
     if (message == web::replyMessage || message == kInputFrame || (message == WM_TIMER && (wparam == kTickTimer || wparam == kInputTimer || wparam == kMotionTimer))) {
         auto* self = reinterpret_cast<JsCompatRuntime*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (self) {
@@ -3005,13 +3041,13 @@ void JsCompatRuntime::tick() {
             (needsAccount || dialogId) ? GetDpiForWindow(client) : 96;
         if (needsAccount) {
             if (!i->anchor || !i->anchor->owns(client, clientPid))
-                i->anchor = std::make_unique<panel::AccountAnchor>(client, clientPid);
+                i->anchor = std::make_unique<panel::AccountAnchor>(client,clientPid,i->tickHwnd,kNativeLayout);
             if (!i->anchor->read(bounds, account, dpi)) {
                 i->hideLayer();
                 i->panelDirty = true;
                 return;
             }
-        } else i->anchor.reset();
+        } else { i->anchor.reset(); i->accountStack.reset(); }
         if (i->popup.active()) {
             i->budget(50);
             if (i->popup.tick(i->context, i->global, i->overlay, client, i->snapshot.cover.get(),
@@ -3075,7 +3111,13 @@ void JsCompatRuntime::tick() {
             }
         }
         if (i->overlay) {
-            if (needsAccount && account.top < i->layerHeight) { i->hideLayer(); return; }
+            if (needsAccount && !i->accountStack.reserve(i->overlay,client,i->tickHwnd,kNativeLayout,i->layerHeight,account)) {
+                // Keep the bitmap ready without rerasterizing on every idle
+                // tick while a sibling occupies the remaining space.
+                i->uploadDue|=changed;
+                i->hideLayer();
+                return;
+            }
             const POINT target = dialogId ?
                 POINT{origin.x + (width - i->layerWidth)/2, origin.y + (height - i->layerHeight)/2} :
                 needsAccount ?
@@ -3085,7 +3127,9 @@ void JsCompatRuntime::tick() {
                                             origin.y + std::min<int>(i->cssPosition.y,height-i->layerHeight)} :
                 POINT{origin.x + std::min(i->surfaceX, width - i->layerWidth),
                       origin.y + std::min(i->surfaceY, height - i->layerHeight)};
-            if (!i->presentLayer(client, target, changed,dialogChanged && dialogId) ||
+            using Edge=panel::LayerMotion::Edge;
+            const auto edge=dialogId ? Edge::center : needsAccount ? Edge::bottom : notice ? Edge::topCenter : Edge::origin;
+            if (!i->presentLayer(client,target,changed,origin,{width,height},edge,dialogChanged && dialogId) ||
                 (dialogId && !i->backdrop.present(i->overlay,client,origin,width,height))) {
                 i->hideLayer();
                 i->lastSurfaceBuf.clear();
@@ -3327,6 +3371,7 @@ void JsCompatRuntime::stop() {
         i->lastSurfaceEmpty = true;
         i->lastSurfaceBuf.clear();
     }
+    i->anchor.reset();
     if (i->workers) i->workers->clear();
     if (i->tickHwnd) {
         i->setMotionTimer(false);
@@ -3367,8 +3412,7 @@ void JsCompatRuntime::stop() {
         JS_FreeValue(i->context, i->cleanup);
         i->cleanup = JS_UNDEFINED;
         JS_FreeValue(i->context, i->lifecycle);
-        i->anchor.reset();
-        i->hitRegions.clear();
+            i->hitRegions.clear();
         JS_FreeValue(i->context, i->userCss);
         i->userCss=JS_UNDEFINED;
         for (auto& stack:i->toasts) stack.reset(i->context);

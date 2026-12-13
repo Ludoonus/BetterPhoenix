@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "../plugins/compat/layer_motion.hpp"
 #include "navigation_target.hpp"
 #include "navigation_css.hpp"
 #include "../plugins/compat/layer_placement.hpp"
@@ -79,6 +80,7 @@ public:
 
 class Layer {
     std::unique_ptr<Tracker> tracker_;
+    compat::panel::LayerMotion placement_;
     HWND client_{},window_{};
     DWORD pid_{};
     HWINEVENTHOOK events_{};
@@ -91,6 +93,7 @@ class Layer {
         changed_=true;
     }
     void hide() {
+        placement_.reset();
         if (window_ && IsWindowVisible(window_)) ShowWindow(window_,SW_HIDE);
     }
     bool draw(const RECT& area,Outline style,UINT dpi) {
@@ -139,12 +142,17 @@ class Layer {
             applied_=style;
             dpi_=dpi;
         }
-        return compat::panel::placeLayer(window_,client_,{area.left,area.top},moved,false,true);
+        POINT from{},to{area.left,area.top};
+        if (!ClientToScreen(client_,&from) ||
+            !compat::panel::placeLayer(window_,client_,to,moved || placement_.moved(to),false,true)) return false;
+        placement_.follow(window_,client_,to,from);
+        return true;
     }
 
 public:
     ~Layer() { reset(); }
     void reset() {
+        placement_.reset();
         if (events_) UnhookWinEvent(events_);
         events_=nullptr;
         if (window_) DestroyWindow(window_);

@@ -6,12 +6,15 @@
 #include <condition_variable>
 #include <mutex>
 #include <thread>
+#include <string_view>
+#include "window_event.hpp"
+#include "panel_occlusion.hpp"
 
 #pragma comment(lib, "uiautomationcore.lib")
 
 namespace bp::compat::panel {
 // Resolve the semantic account group on the external client's UIA provider.
-// Query only button names in plausible bottom-left groups. No process-wide
+// Prefer stable control IDs. Only older providers need button names. No process-wide
 // scans, content reads, fixed sidebar offsets or input automation.
 class AccountAnchor {
     using Element = Microsoft::WRL::ComPtr<IUIAutomationElement>;
@@ -21,7 +24,11 @@ class AccountAnchor {
     DWORD pid_{};
     std::mutex mutex_;
     std::condition_variable wake_;
-    bool stopping_{};
+    bool stopping_{},invalidated_{},usesIds_{};
+    HWND notify_{};
+    UINT update_{};
+    WindowEvent focus_;
+    Popovers popovers_{};
     RECT bounds_{}, viewport_{};
     UINT sampledDpi_{};
     ULONGLONG sampled_{};
@@ -36,27 +43,52 @@ class AccountAnchor {
         return result;
     }
 
-    static bool matches(IUIAutomation* api, IUIAutomationElement* group) {
-        auto button = control(api, UIA_ButtonControlTypeId);
+    static Condition accountGroup(IUIAutomation* api,IUIAutomationCondition* group) {
+        VARIANT role{};
+        role.vt=VT_BSTR;
+        role.bstrVal=SysAllocString(L"user-panels");
+        if (!role.bstrVal) return {};
+        Condition id,result;
+        const auto status=api->CreatePropertyCondition(UIA_AutomationIdPropertyId,role,&id);
+        VariantClear(&role);
+        if (SUCCEEDED(status) && id) api->CreateAndCondition(group,id.Get(),&result);
+        return result;
+    }
+
+    static bool matches(IUIAutomation* api,IUIAutomationElement* group,bool identified) {
+        const auto button=control(api,UIA_ButtonControlTypeId);
+        const auto property=identified ? UIA_AutomationIdPropertyId : UIA_NamePropertyId;
+        Microsoft::WRL::ComPtr<IUIAutomationCacheRequest> request;
         Collection buttons;
         int count{};
-        if (!button || FAILED(group->FindAll(TreeScope_Descendants, button.Get(), &buttons)) || !buttons ||
-            FAILED(buttons->get_Length(&count)) || count > 24) return false;
-        bool settings = false, microphone = false, sound = false;
-        for (int j = 0; j < count; ++j) {
+        if (!button || FAILED(api->CreateCacheRequest(&request)) || !request ||
+            FAILED(request->AddProperty(property)) ||
+            FAILED(group->FindAllBuildCache(TreeScope_Descendants,button.Get(),request.Get(),&buttons)) || !buttons ||
+            FAILED(buttons->get_Length(&count)) || count>64) return false;
+        bool settings=false,microphone=false,sound=false;
+        for (int j=0;j<count;++j) {
             Element entry;
-            BSTR name{};
-            if (FAILED(buttons->GetElement(j, &entry)) || !entry ||
-                FAILED(entry->get_CurrentName(&name)) || !name) continue;
-            settings |= wcscmp(name, L"User Settings") == 0;
-            microphone |= wcscmp(name, L"Mute") == 0 || wcscmp(name, L"Unmute") == 0;
-            sound |= wcscmp(name, L"Deafen") == 0 || wcscmp(name, L"Undeafen") == 0;
-            SysFreeString(name);
+            if (FAILED(buttons->GetElement(j,&entry)) || !entry) continue;
+            BSTR text{};
+            const auto status=identified ? entry->get_CachedAutomationId(&text) : entry->get_CachedName(&text);
+            if (SUCCEEDED(status) && text) {
+                const std::wstring_view name(text,SysStringLen(text));
+                if (identified) {
+                    settings|=name==L"user-panel-settings";
+                    microphone|=name==L"user-panel-mute";
+                    sound|=name==L"user-panel-deafen";
+                } else {
+                    settings|=name==L"User Settings";
+                    microphone|=name==L"Mute" || name==L"Unmute";
+                    sound|=name==L"Deafen" || name==L"Undeafen";
+                }
+            }
+            SysFreeString(text);
         }
         return settings && microphone && sound;
     }
 
-    bool measure(IUIAutomationElement* group, RECT view, RECT& area) const {
+    bool measure(IUIAutomationElement* group, RECT view, RECT& area,bool identified) const {
         POINT origin{};
         RECT screen{};
         if (!ClientToScreen(client_, &origin) || FAILED(group->get_CurrentBoundingRectangle(&screen))) return false;
@@ -67,73 +99,176 @@ class AccountAnchor {
         const LONG height = MulDiv(screen.bottom - screen.top, 96, dpi);
         if (screen.left < 0 || screen.top < view.bottom / 2 || screen.left > view.right / 3 ||
             screen.right > view.right || screen.bottom > view.bottom ||
-            width < 210 || width > 850 || height < 28 || height > 190) return false;
+            width < 210 || width > 850 || height < 28 || (!identified && height > 190)) return false;
         area = screen;
         return true;
     }
 
-    Element locate(IUIAutomation* api, RECT view, RECT& area) const {
+    Element locate(IUIAutomation* api,RECT view,RECT& area,bool& identified) const {
         Element root;
-        auto group = control(api, UIA_GroupControlTypeId);
-        Collection groups;
-        int count{};
-        if (!group || FAILED(api->ElementFromHandle(client_, &root)) || !root ||
-            FAILED(root->FindAll(TreeScope_Descendants, group.Get(), &groups)) || !groups ||
-            FAILED(groups->get_Length(&count)) || count > 1024) return {};
-        Element found;
-        for (int i = 0; i < count; ++i) {
-            Element item;
-            RECT candidate{};
-            if (FAILED(groups->GetElement(i, &item)) || !item ||
-                !measure(item.Get(), view, candidate) || !matches(api, item.Get())) continue;
-            if (found) return {};
-            found = item;
-            area = candidate;
+        const auto group=control(api,UIA_GroupControlTypeId);
+        if (!group || FAILED(api->ElementFromHandle(client_,&root)) || !root) return {};
+        const auto named=accountGroup(api,group.Get());
+        for (const bool exact:{true,false}) {
+            if (exact && !named) continue;
+            Collection groups;
+            int count{};
+            if (FAILED(root->FindAll(TreeScope_Descendants,exact ? named.Get() : group.Get(),&groups)) ||
+                !groups || FAILED(groups->get_Length(&count)) || count>1024) return {};
+            if (!count) continue;
+            Element found;
+            for (int i=0;i<count;++i) {
+                Element item;
+                RECT candidate{};
+                if (FAILED(groups->GetElement(i,&item)) || !item ||
+                    !measure(item.Get(),view,candidate,exact) || !matches(api,item.Get(),exact)) continue;
+                if (found) return {};
+                found=item;
+                area=candidate;
+            }
+            // If the client provides a named account group, never substitute
+            // an overlapping ancestor because one of its buttons was missing.
+            identified=exact;
+            return found;
         }
-        return found;
+        return {};
+    }
+
+    static bool popoverBounds(IUIAutomation* api,IUIAutomationElement* root,IUIAutomationCondition* types,
+                              IUIAutomationCacheRequest* cache,POINT origin,RECT view,Popovers& result) {
+        if (!api || !root || !types || !cache) return false;
+        Collection elements;
+        int count{};
+        if (FAILED(root->FindAllBuildCache(TreeScope_Descendants,types,cache,&elements)) || !elements ||
+            FAILED(elements->get_Length(&count))) return false;
+        if (count>64) { result.full=true; return true; }
+        for (int i=0;i<count;++i) {
+            Element item;
+            RECT r{},intersection{};
+            BOOL offscreen{};
+            if (FAILED(elements->GetElement(i,&item)) || !item ||
+                FAILED(item->get_CachedBoundingRectangle(&r))) return false;
+            if (IsRectEmpty(&r) || (SUCCEEDED(item->get_CachedIsOffscreen(&offscreen)) && offscreen)) continue;
+            OffsetRect(&r,-origin.x,-origin.y);
+            if (IntersectRect(&intersection,&r,&view)) result.add(intersection);
+        }
+        return true;
+    }
+
+    void invalidate() {
+        { std::lock_guard lock(mutex_); invalidated_=true; }
+        wake_.notify_one();
     }
 
     void sample() {
         Microsoft::WRL::ComPtr<IUIAutomation> api;
         if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&api)))) return;
-        Element cached;
+        Element cached,root;
+        Condition popups;
+        Microsoft::WRL::ComPtr<IUIAutomationCacheRequest> geometry;
+        if (notify_) {
+            const auto menu=control(api.Get(),UIA_MenuControlTypeId);
+            const auto tip=control(api.Get(),UIA_ToolTipControlTypeId);
+            const auto dialog=control(api.Get(),UIA_WindowControlTypeId);
+            IUIAutomationCondition* roles[]{menu.Get(),tip.Get(),dialog.Get()};
+            if (menu && tip && dialog && SUCCEEDED(api->CreateOrConditionFromNativeArray(roles,3,&popups)) &&
+                SUCCEEDED(api->CreateCacheRequest(&geometry)) && geometry) {
+                geometry->AddProperty(UIA_BoundingRectanglePropertyId);
+                geometry->AddProperty(UIA_IsOffscreenPropertyId);
+            }
+        }
         unsigned polls{};
+        ULONGLONG nextCheck{};
+        bool requested=false,identified=false;
         for (;;) {
             DWORD pid{};
             RECT view{}, area{};
             if (!GetWindowThreadProcessId(client_, &pid) || pid != pid_) return;
             const UINT dpi = GetDpiForWindow(client_);
+            POINT before{},end{};
+            const bool positioned=ClientToScreen(client_,&before)!=FALSE;
             if (dpi && IsWindowVisible(client_) && !IsIconic(client_) && GetClientRect(client_, &view)) {
-                if (cached && (!measure(cached.Get(), view, area) ||
-                    (++polls % 10 == 0 && !matches(api.Get(), cached.Get())))) cached.Reset();
-                if (!cached) cached = locate(api.Get(), view, area);
+                if (cached && (!measure(cached.Get(),view,area,identified) ||
+                    (++polls % 10 == 0 && !matches(api.Get(),cached.Get(),identified)))) cached.Reset();
+                if (!cached) cached = locate(api.Get(),view,area,identified);
             } else cached.Reset();
+            // A provider returns screen bounds. Do not cache an offset
+            // measured across two different client origins during a drag.
+            if (positioned && ClientToScreen(client_,&end) && (end.x!=before.x || end.y!=before.y)) {
+                std::unique_lock pause(mutex_);
+                if (wake_.wait_for(pause,std::chrono::milliseconds(24),[&]{return stopping_;})) return;
+                requested=true;
+                continue;
+            }
+            Popovers latest;
+            bool measured=false;
+            if (notify_ && cached && (requested || GetTickCount64()>=nextCheck)) {
+                POINT origin{},after{};
+                if (!root) api->ElementFromHandle(client_,&root);
+                measured=ClientToScreen(client_,&origin) &&
+                    popoverBounds(api.Get(),root.Get(),popups.Get(),geometry.Get(),origin,view,latest) &&
+                    ClientToScreen(client_,&after) && after.x==origin.x && after.y==origin.y;
+                if (!measured) root.Reset();
+                nextCheck=GetTickCount64()+(measured && latest.empty() ? 1800 : 300);
+            }
             std::unique_lock lock(mutex_);
-            bounds_ = cached ? area : RECT{};
-            viewport_ = view;
-            sampledDpi_ = dpi;
-            sampled_ = GetTickCount64();
-            if (wake_.wait_for(lock, std::chrono::milliseconds(cached ? 600 : 2500), [&]{ return stopping_; })) return;
+            const RECT current=cached ? area : RECT{};
+            const bool reflow=!EqualRect(&bounds_,&current) || sampledDpi_!=dpi || !EqualRect(&viewport_,&view);
+            if (!cached) { latest={}; measured=true; nextCheck=0; }
+            const bool changed=measured && latest!=popovers_;
+            if (measured) popovers_=latest;
+            usesIds_=cached && identified;
+            bounds_=current;
+            viewport_=view;
+            sampledDpi_=dpi;
+            sampled_=GetTickCount64();
+            if (notify_ && (changed || reflow)) PostMessageW(notify_,update_,reflow,0);
+            const auto delay=cached ? (popovers_.empty()?600:300) : 2500;
+            wake_.wait_for(lock,std::chrono::milliseconds(delay),[&]{ return stopping_ || invalidated_; });
+            if (stopping_) return;
+            requested=invalidated_;
+            invalidated_=false;
+            // Batch focus changes from one menu opening. Never query UIA
+            // in the callback, on the renderer or on the plugin thread.
+            if (requested && wake_.wait_for(lock,std::chrono::milliseconds(8),[&]{return stopping_;})) return;
+            if (requested) invalidated_=false;
         }
     }
 
 public:
-    AccountAnchor(HWND client, DWORD pid) : client_(client), pid_(pid), thread_([this] {
+    AccountAnchor(HWND client,DWORD pid,HWND notify=nullptr,UINT update=0)
+        : client_(client),pid_(pid),notify_(notify),update_(update),thread_([this] {
         if (SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
             sample();
             CoUninitialize();
         }
-    }) {}
+    }) {
+        if (notify_) focus_.listen(client_,EVENT_OBJECT_FOCUS,this,[](void* self,LONG,LONG) {
+            static_cast<AccountAnchor*>(self)->invalidate();
+        },true);
+    }
     ~AccountAnchor() {
+        focus_.reset();
         { std::lock_guard lock(mutex_); stopping_ = true; }
         wake_.notify_one();
         thread_.join();
     }
+    bool usesIds() { std::lock_guard lock(mutex_); return usesIds_; }
+    Popovers popovers() { std::lock_guard lock(mutex_); return popovers_; }
     bool owns(HWND w, DWORD pid) const { return w == client_ && pid == pid_; }
     bool read(RECT view, RECT& result, UINT dpi) {
         std::lock_guard lock(mutex_);
-        if (!dpi || sampledDpi_ != dpi || GetTickCount64() - sampled_ > 2000 || IsRectEmpty(&bounds_) || !EqualRect(&view, &viewport_)) return false;
-        result = bounds_;
+        const bool changed=sampledDpi_!=dpi || !EqualRect(&view,&viewport_);
+        if (changed && !invalidated_) { invalidated_=true; wake_.notify_one(); }
+        if (!dpi || sampledDpi_!=dpi || GetTickCount64()-sampled_>2000 || IsRectEmpty(&bounds_)) return false;
+        result=bounds_;
+        if (changed) {
+            if (!usesIds_ || bounds_.right>view.right || view.bottom<=0) return false;
+            // Keep a recognized bottom-aligned group pinned until the
+            // provider supplies the new viewport's measured geometry.
+            OffsetRect(&result,0,view.bottom-viewport_.bottom);
+            if (result.top<view.bottom/2 || result.bottom>view.bottom) return false;
+        }
         return true;
     }
 };

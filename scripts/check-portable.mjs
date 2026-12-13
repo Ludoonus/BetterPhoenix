@@ -25,6 +25,8 @@ const inspectRuntime = args.includes('--inspect-runtime') || soakRuntime;
 if (inspectRuntime && !args.includes('--vencord-zip')) throw Error('Use --inspect-runtime with the pinned --vencord-zip.');
 const capturePanel = args.includes('--capture-panel');
 if (capturePanel && !args.includes('--phoenix-panel')) throw Error('--capture-panel needs --phoenix-panel.');
+const placementChecks = ['--phoenix-stack', '--phoenix-menu'].filter(flag => args.includes(flag));
+if (placementChecks.length && !args.includes('--phoenix-panel')) throw Error('Use placement checks with --phoenix-panel.');
 const notificationTheme = option('--notification-theme');
 if (notificationTheme && !args.includes('--vencord-zip')) throw Error('A notification theme check needs --vencord-zip.');
 const project = await realpath(root);
@@ -487,6 +489,17 @@ try {
       if (!panel.stdout.includes('PASS Phoenix account row aligned original player and retirement'))
         throw Error('Missing live Phoenix placement and retirement result.');
       console.log(panel.stdout.trim());
+      for (const flag of placementChecks) {
+        const menu = flag === '--phoenix-menu';
+        if (menu) console.log('When the test player appears, open a Phoenix device menu overlapping it, then close the menu.');
+        const extra = await execute(probe, [flag, player],
+          { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
+        const required = menu
+          ? ['PASS native menu region equals independently measured overlap', 'PASS native menu closed, original panel region restored']
+          : ['PASS Phoenix original components reserve distinct space, expand, collapse and reclaim the vacant slot'];
+        if (required.some(marker => !extra.stdout.includes(marker))) throw Error('Incomplete native placement check ' + flag);
+        console.log(extra.stdout.trim());
+      }
     }
     const live = await execute(probe, ['--live', player, observer, listener],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });

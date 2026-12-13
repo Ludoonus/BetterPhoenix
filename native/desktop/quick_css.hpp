@@ -546,7 +546,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     // A selector can fill a missing surface only when all matching CSS
     // modules agree. A plugin panel, highlight or icon is never a sample.
     std::string buttonFill;
-    const auto projected=[&](surface::Element element,size_t slot) -> std::optional<bp::css::Color> {
+    const auto projected=[&](surface::Element element,std::optional<size_t> slot) -> std::optional<bp::css::Color> {
         Trace::Item hit;
         if (surfaceLimit) return {};
         std::optional<bp::css::Color> found;
@@ -583,12 +583,18 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             if (trace) hit={rule.origin,rule.line,rule.shorthand ? "background" : "background-color",hit.matches+1};
             found=color;
         }
-        if (trace && found) {
-            hit.matches+=trace->colors[slot].matches;
-            trace->colors[slot]=std::move(hit);
+        if (trace && found && slot) {
+            hit.matches+=trace->colors[*slot].matches;
+            trace->colors[*slot]=std::move(hit);
         }
         return found;
     };
+    // The account stack has its own background. Resolve the semantic host
+    // surface without changing the palette for the entire channel sidebar.
+    if (target!=Target::paletteOnly) {
+        if (const auto panelColor=projected(surface::Element::account,std::nullopt))
+            emitPanel(":root","--bp-account-surface:"+panelColor->hex()+";",1,true);
+    }
     const auto apply=[&](size_t slot,const bp::css::Color& color) {
         const bool surface=slot<4;
         const auto previous=base.colors[slot];

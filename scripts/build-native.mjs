@@ -443,6 +443,13 @@ async function build(config) {
         }
         const spotifyLive = await run('test-spotify-js-live-adapter', spotifyLiveTests, [path.join(stage, 'spotify-js-live-workspace')], [0], 60000);
         if (!spotifyLive.stdout.includes('PASS spotify-js-live original-tree css svg events retirement pixels native-input')) throw new Error('Spotify JS live adapter did not report PASS; inspect the retained log.');
+        const motion = spotifyLive.stdout.split(/\r?\n/).filter(line => line.startsWith('PASS native movement original panel'));
+        if (!spotifyLive.stdout.includes('PASS external client moves=200 misses=0') ||
+            motion.length !== 3 || motion.some(line => !line.includes('moves=64 frame_uploads=0')) ||
+            motion.filter(line => line.includes('companion=1')).length !== 2 ||
+            !spotifyLive.stdout.includes('PASS native layer stack resize retirement and 100 menu cutouts without GDI growth') ||
+            !spotifyLive.stdout.includes('PASS original account surface fallback, scoped class, transparent host and variable pixels'))
+          throw new Error('Incomplete native placement and theme checks. Inspect the original component test log.');
         receipt.checks.push({ name: 'spotify-js-live-adapter', passed: true, metrics: spotifyLive.stdout.trim() });
         // A patch-only package must report that the requested Webpack target is unavailable.
         const crackWorkspace = await safeDirectory(stage, path.join(stage, 'spotify-crack-live-workspace', 'plugins', 'spotify-crack-js'));

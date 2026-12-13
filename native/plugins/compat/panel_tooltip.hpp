@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "layer_motion.hpp"
 #include <algorithm>
 #include <string>
 #include <windows.h>
@@ -17,6 +18,7 @@ struct Hint {
 // Delayed titles use the worker's existing idle tick. No extra polling.
 class Tooltip {
     HWND window{};
+    LayerMotion placement;
     HFONT font{};
     Hint shown;
     POINT origin{};
@@ -114,6 +116,7 @@ class Tooltip {
         return true;
     }
     void release() {
+        placement.reset();
         if (window) DestroyWindow(window);
         window=nullptr;
         if (font) DeleteObject(font);
@@ -141,7 +144,11 @@ public:
         shown.area=next.area;
         origin=target;
         dpi=scale?scale:96;
-        if ((!window && !create(owner)) || !place()) close();
+        if ((!window && !create(owner)) || !place()) { close(); return; }
+        const auto client=static_cast<HWND>(GetPropW(owner,L"BetterPhoenix.LayerClient"));
+        POINT from{},to{};
+        if (client && ClientToScreen(client,&from) && ClientToScreen(window,&to))
+            placement.follow(window,client,to,from);
     }
 };
 } // namespace bp::compat::panel

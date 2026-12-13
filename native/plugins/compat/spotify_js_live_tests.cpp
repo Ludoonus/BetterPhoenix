@@ -8,6 +8,7 @@
 #include "../../desktop/quick_css.hpp"
 #include "js_compat.hpp"
 #include "player_frame_test.hpp"
+#include "layer_motion_tests.hpp"
 #include <objbase.h>
 #include <oleacc.h>
 #include <wrl/client.h>
@@ -92,6 +93,7 @@ LRESULT CALLBACK dummyProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc==2 && std::string_view(argv[1])=="--motion-client") return bp::test::motionClient();
     if (argc < 2) { std::printf("usage: spotify-js-live-tests <workspace> [plugin-id]\n"); return 2; }
     std::wstring pluginId = L"spotify-controls-js";
     if (argc >= 3) {
@@ -115,6 +117,14 @@ int main(int argc, char** argv) {
     ShowWindow(client, SW_SHOWNOACTIVATE);
     SetWindowPos(client, nullptr, -32000, -32000, 800, 600, SWP_NOACTIVATE | SWP_NOZORDER);
 
+    if (argc==2 && !bp::test::externalMovement()) {
+        std::puts("FAIL separate-process client movement");
+        DestroyWindow(client); CoUninitialize(); return 1;
+    }
+    if (!bp::test::windowReservations(client)) {
+        std::puts("FAIL native stack or menu clipping");
+        DestroyWindow(client); CoUninitialize(); return 1;
+    }
     bp::PluginHost host(workspace, client);
     host.setClientWindowResolver([client] { return client; });
     if (argc == 4) {
@@ -228,7 +238,8 @@ int main(int argc, char** argv) {
     }
     runtime->tick();
     const bool playerFrame=bp::test::checkPlayerFrame(*runtime, false);
-    if (!playerFrame || !bp::test::clickPanel(*runtime, client, 160, 127)) {
+    if (!playerFrame || !bp::test::followClientMoves(*runtime,client,bp::test::panelFor(client)) ||
+        !bp::test::clickPanel(*runtime, client, 160, 127)) {
         std::puts(playerFrame ? "FAIL original player pause hit test" : "FAIL original player frame");
         host.stopAll(); DestroyWindow(client); CoUninitialize();
         return 1;
@@ -247,7 +258,8 @@ int main(int argc, char** argv) {
                 if (!bp::test::pumpPanel(*runtime,15)) return false;
             }
             const auto elapsed=GetTickCount64()-start;
-            if (elapsed < 400 || !bp::test::checkTooltip(title,label)) {
+            if (elapsed < 400 || !bp::test::checkTooltip(title,label) ||
+                (y==16 && !bp::test::followClientMoves(*runtime,client,panel,title))) {
                 std::printf("FAIL tooltip title at y=%d delay=%llu present=%d\n",y,elapsed,title!=nullptr);
                 return false;
             }
@@ -353,6 +365,31 @@ int main(int argc, char** argv) {
             return pixels;
         };
         const auto original=frame("");
+        const auto quick=frame(":root{--background-base-lower:#293a4b;--background-secondary-alt:#427362;}");
+        const auto nested=frame(bp::quick_css::compile(bp::preset(0),R"CSS(
+            :root{--surface:#427362}
+            #app-mount .panels_Ab12Cd { background:var(--surface) }
+            .plugin .panels_Ab12Cd { background: red !important }
+        )CSS").panelCss);
+        const auto clearPanel=frame(bp::quick_css::compile(bp::preset(0),R"CSS(
+            :root {--background-base-lower:#427362; --background-secondary-alt:#293a4b}
+            [class^="panels_"] {background:transparent}
+        )CSS").panelCss);
+        if (quick.size()!=320*155*4 || quick[0]!=0x62 || quick[1]!=0x73 || quick[2]!=0x42 ||
+            quick[3]!=255 || quick==original || nested!=quick || clearPanel!=quick) {
+            std::puts("FAIL account host selector or base-layer palette");
+            constexpr size_t dimensionalOffset=4*(320*6+7);
+            for (const auto* image:{&original,&quick,&nested,&clearPanel}) {
+                std::printf("account snapshot %zu",image->size());
+                if (image->size()>dimensionalOffset) {
+                    for (const size_t index:{size_t(0),dimensionalOffset-4})
+                        std::printf(" %02x%02x%02x%02x",(*image)[index+2],(*image)[index+1],(*image)[index],(*image)[index+3]);
+                }
+                std::puts("");
+            }
+            return false;
+        }
+        std::puts("PASS original account surface fallback, scoped class, transparent host and variable pixels");
         const auto reference=frame(":root{--interactive-icon-default:#18db82;}");
         auto variant=bp::preset(0);
         const auto source=R"CSS(
@@ -616,6 +653,7 @@ int main(int argc, char** argv) {
         runtime->tick();
         HWND popup = bp::test::openMenu(*runtime,client,104,21);
         if (!popup) return "song menu window";
+        if (!bp::test::followClientMoves(*runtime,client,bp::test::panelFor(client),popup)) return "moving menu";
         host.setPanelCss(".bp-menu{background-color:#162650;}");
         runtime->tick();
         if (popup!=bp::test::popupFor(runtime->keyboardPanel()) ||
