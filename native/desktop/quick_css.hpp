@@ -3,6 +3,7 @@
 #include "core.hpp"
 #include "css_media.hpp"
 #include "panel_css.hpp"
+#include "navigation_css.hpp"
 #include "css_rules.hpp"
 #include "linked_css.hpp"
 #include "background_css.hpp"
@@ -24,6 +25,7 @@ struct Result {
     std::optional<linked_css::Link> wallpaper;
     std::string localImage;
     phoenix_wallpaper::Framing imageFrame;
+    std::optional<navigation::Outline> currentLink;
     bool hasImage() const { return wallpaper.has_value() || !localImage.empty(); }
 };
 struct Declaration {
@@ -81,7 +83,7 @@ inline std::string resolve(const std::string& value, const Variables& vars,const
 
 enum class Target { desktop, paletteOnly, linkedPreview };
 inline Result compile(const Theme& base, std::string source, Target target=Target::desktop) {
-    Result result{base, 0, 0, {}, {}, 0, false, 0, {}, {}, {}};
+    Result result{base, 0, 0, {}, {}, 0, false, 0, {}, {}, {}, {}};
     if (source.size() > 512 * 1024 || source.find('\0') != std::string::npos)
         throw std::runtime_error("Use a UTF-8 CSS file up to 512 KiB.");
     if (source.rfind("\xef\xbb\xbf", 0) == 0) source.erase(0, 3);
@@ -103,7 +105,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
     std::string rootCss;
     bool separateWallpaperLayer=false;
     const std::string imageKey="background-image";
-    Variables bodyVars;
+    Variables bodyVars, navigationRules;
     // Resolve style queries after the full root cascade. A later :root rule
     // can enable an earlier @container. Keep body declarations in source order.
     struct BodyRule { size_t group; std::string key; Declaration declaration; };
@@ -136,7 +138,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
     auto styleRule=[&](const std::string& raw,size_t group) {
         syntax::Scope match;
         std::string selectors,properties;
-        unsigned count=0;
+        unsigned count=0, linkRank=0;
         bool panelEligible=!group && target!=Target::paletteOnly;
         syntax::selectors(raw,[&](std::string_view part) {
             if (part.empty()) fail("Missing selector.");
@@ -144,6 +146,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
             if (part=="body") match.body=2;
             if (!panelEligible) return;
             if (!panel::selector(part)) { panelEligible=false; return; }
+            linkRank=std::max(linkRank,navigation::specificity(part));
             if (!selectors.empty()) selectors+=',';
             selectors+=part=="html" ? ":root" : part;
             ++count;
@@ -203,6 +206,8 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
                 if (!normalized.empty()) {
                     properties+=key+":"+normalized+(important ? "!important;" : ";");
                     if (root) forwarded.insert(key);
+                } else if (panelEligible && linkRank && key=="outline") {
+                    assign(navigationRules,key,{value,start,important,false,linkRank});
                 } else if (!global && !onBody) gap(start,key);
             }
             if (item.end=='}') break;
@@ -277,6 +282,14 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
     }
     for (auto& item:body)
         if (enabled[item.group]) assign(bodyVars,item.key,std::move(item.declaration));
+    if (const auto it=navigationRules.find("outline"); it!=navigationRules.end()) {
+        const auto& rule=it->second;
+        start=rule.line;
+        try {
+            result.currentLink=navigation::parse(resolve(rule.value,bodyVars,&vars));
+        } catch (const std::runtime_error&) { /* Report unsupported declarations with the source line. */ }
+        if (!result.currentLink) gap(rule.line,"outline");
+    }
     // Prefer a direct image over a theme variable. A reset on the page does
     // not reset a different layer. Compiling and saving never fetch images.
     if (target!=Target::paletteOnly) {
@@ -401,10 +414,10 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
     }
     for (const auto& [key, variable] : vars)
         if (!variable.consumed && !forwarded.contains(key)) gap(variable.line,key);
-    if (!result.mapped && !result.hasImage() && result.panelCss.empty() && skippedImport && target==Target::linkedPreview) return result;
-    if (!result.mapped && !result.hasImage() && result.panelCss.empty() && skippedImport)
+    if (!result.mapped && !result.currentLink && !result.hasImage() && result.panelCss.empty() && skippedImport && target==Target::linkedPreview) return result;
+    if (!result.mapped && !result.currentLink && !result.hasImage() && result.panelCss.empty() && skippedImport)
         throw std::runtime_error("No local styles found. Drop the main CSS file with its imports. Remote and conditional imports are skipped.");
-    if (!result.mapped && !result.hasImage() && result.panelCss.empty() && (!vars.empty() || result.skipped))
+    if (!result.mapped && !result.currentLink && !result.hasImage() && result.panelCss.empty() && (!vars.empty() || result.skipped))
         throw std::runtime_error("No supported palette or plugin styles found. Use :root { --accent-color: #f4a77f; }");
     return result;
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "navigation_layer.hpp"
 #include "core.hpp"
 #include "client_refresh.hpp"
 #include "plugin_client.hpp"
@@ -44,6 +45,7 @@ constexpr UINT_PTR kStatusTimer = 1;
 constexpr UINT_PTR kQuitTimer = 2;
 constexpr UINT_PTR kCssTimer = 3;
 constexpr UINT_PTR kOptionsTimer = 4;
+constexpr UINT_PTR kNavigationTimer = 5;
 constexpr COLORREF kBackground = RGB(31, 27, 34);
 constexpr COLORREF kSidebar = RGB(22, 19, 26);
 constexpr COLORREF kCard = RGB(38, 33, 42);
@@ -348,7 +350,9 @@ public:
         });
         pluginList_ = plugins_.scan();
         try {
-            plugins_.setPanelCss(bp::quick_css::compile(theme_,theme_.quickCss).panelCss);
+            const auto css=bp::quick_css::compile(theme_,theme_.quickCss);
+            plugins_.setPanelCss(css.panelCss);
+            outline_=css.currentLink.value_or(bp::navigation::Outline{});
         } catch (const std::exception&) {
             // A bad externally edited sheet must not block startup. The editor
             // reports the error after the controls have been created.
@@ -450,6 +454,9 @@ private:
     std::vector<bp::ClientInfo> clients_;
     bp::fs::path selectedClient_, manualClient_;
     bp::plugin_client::Choice pluginClient_;
+    bp::navigation::Layer navigation_;
+    bp::navigation::Outline outline_{};
+    bool navigating_{};
     ULONGLONG nextInventoryCheck_ = 0;
     std::wstring connectionText_;
     bp::NativeStatus native_;
@@ -838,11 +845,33 @@ private:
         const double ratio = static_cast<double>(bounds.right) / bounds.bottom;
         if (ratio != previewAspect_) { previewAspect_ = ratio; invalidate(); }
     }
+    void syncNavigation() {
+        const bool enabled=outline_.width && !options_.noPluginWindows && pluginClient_.target.current();
+        if (enabled!=navigating_) {
+            if (enabled) {
+                if (!SetTimer(hwnd_,kNavigationTimer,125,nullptr)) return;
+            } else {
+                KillTimer(hwnd_,kNavigationTimer);
+                navigation_.reset();
+            }
+            navigating_=enabled;
+        }
+        if (enabled) {
+            try { navigation_.update(pluginClient_.target.handle,outline_); }
+            catch (const std::exception&) {
+                navigation_.reset();
+                KillTimer(hwnd_,kNavigationTimer);
+                navigating_=false;
+                outline_={};
+                setMessage(L"Could not start the current page outline. Reopen Quick CSS to retry.",true);
+            }
+        }
+    }
     void updatePluginWindow(bool allowRescan=false) {
         const auto before=pluginClient_.target.handle;
         const bool ambiguous=pluginClient_.ambiguous;
         // Only inspect windows when the manager or a running addon needs one.
-        const bool needed=page_==2 || page_==3 || std::any_of(pluginList_.begin(),pluginList_.end(),
+        const bool needed=outline_.width || page_==2 || page_==3 || std::any_of(pluginList_.begin(),pluginList_.end(),
             [](const auto& plugin){ return plugin.running; });
         if (scanned_ && needed && !options_.noPluginWindows) {
             pluginClient_=bp::plugin_client::choose(clients_,bp::plugin_client::visible(),manualClient_,native_);
@@ -864,6 +893,7 @@ private:
                 }
             }
         } else pluginClient_={};
+        syncNavigation();
         if (before!=pluginClient_.target.handle || ambiguous!=pluginClient_.ambiguous) invalidate();
         std::wstring state=L"Theme off";
         if (page_==2) {
@@ -1217,14 +1247,17 @@ private:
             const auto result = bp::quick_css::compile(theme_,input,bp::quick_css::Target::linkedPreview);
             hasWallpaper_=result.wallpaper.has_value() || themeImages_.contains(result.localImage);
             show(kWallpaper,page_==5 && hasWallpaper_);
-            if (!result.mapped && !result.panelSelectors && result.skipped && !result.hasImage()) {
+            if (!result.mapped && !result.currentLink && !result.panelSelectors && result.skipped && !result.hasImage()) {
                 cssSummary_=L"No local styles. Choose Load linked CSS for direct HTTPS imports.";
                 invalidate();
                 return;
             }
             plugins_.setPanelCss(result.panelCss);
+            outline_=result.currentLink.value_or(bp::navigation::Outline{});
+            syncNavigation();
             cssPalette_=result.theme.colors;
             cssSummary_ = result.mapped ? std::to_wstring(result.mapped) + L" of 8 colors overridden." : L"Using your Appearance colors.";
+            if (outline_.width) cssSummary_+=L"  Outline requested for the current page link.";
             if (result.translucent) cssSummary_+=L"  Translucent colors skipped.";
             if (result.panelLimited) cssSummary_+=L"  Plugin limit reached. Only root styles sent.";
             else if (result.panelSelectors)
@@ -2213,6 +2246,7 @@ private:
             return 0;
         case kUpdateResult: completeUpdate(std::unique_ptr<UpdateResult>(reinterpret_cast<UpdateResult*>(lparam))); return 0;
         case WM_TIMER:
+            if (wparam == kNavigationTimer) { syncNavigation(); return 0; }
             if (wparam == kOptionsTimer) { pollOptions(); return 0; }
             if (wparam == kCssTimer) { KillTimer(hwnd_, kCssTimer); showCssSummary(); return 0; }
             if (wparam == kStatusTimer) {
@@ -2231,6 +2265,8 @@ private:
             if (updateWorker_.joinable()) updateWorker_.join();
             if (worker_.joinable()) worker_.join(); DestroyWindow(hwnd_); return 0;
         case WM_DESTROY: {
+            KillTimer(hwnd_,kNavigationTimer);
+            navigation_.reset();
             closing_.store(true); cancelLinks_.store(true); KillTimer(hwnd_, kStatusTimer); KillTimer(hwnd_, kQuitTimer);
             updates_.cancel();
             if (updateWorker_.joinable()) updateWorker_.join();

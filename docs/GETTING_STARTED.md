@@ -140,6 +140,20 @@ Each linked block shows its source URL in a comment. Relative CSS paths resolve 
 
 If a large theme exceeds 128 plugin selectors or 32 KiB of compiled plugin rules, the editor warns you and sends only the root rules when they fit. Without a usable root section, the import fails. The palette and plugin summary show what BetterPhoenix understood. Discord layout and visual effects can still differ.
 
+### Outline the current page link
+
+In source builds after v0.1.7, keep BetterPhoenix open with one native Phoenix window. Open **Quick CSS** and paste this rule.
+
+```css
+a[aria-current="page"] {
+    outline: 2px solid #28cf86;
+}
+```
+
+The green outline follows the visible link Phoenix marks as the current page in a navigation list. **Save and apply** keeps the rule for the next manager launch. To remove it, delete the rule and save again. No plugin or renderer connection is required.
+
+The manager supports `[aria-current="page"]` with or without the `a` prefix, a width of 1 to 6 whole pixels, `solid` and an opaque color. You can use `var()` for the color or `outline: none` to reset it. The outline sits inside the link and leaves clicks to Phoenix. If the page exposes no unique visible link, nothing is drawn. This rule does not identify every selected channel, style its text or change its layout.
+
 ### Style a plugin panel
 
 With [SpotifyControls](LOCAL_PLUGINS.md#install-a-vencord-plugin) running and the player visible, paste this into **Quick CSS**. The player should turn teal, with mint controls and a gold Pause icon.

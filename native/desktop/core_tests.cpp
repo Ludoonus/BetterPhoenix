@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "navigation_target.hpp"
 #include "core.hpp"
 #include "plugin_client.hpp"
 #include "quick_css.hpp"
@@ -563,6 +564,29 @@ void testQuickCss(const fs::path& root) {
     fs::create_directory(dir);
     Model model(dir);
     Theme base = preset(1);
+    const auto link=quick_css::compile(base,R"CSS(
+        a[aria-current="page"] {outline: 2px solid var(--marker)}
+        [aria-current = 'page'] {outline: 1px solid #ffffff;}
+        :root {--marker:rgb(40 207 134);}
+        @media (prefers-color-scheme: light) {a[aria-current=page]{outline:none;}}
+    )CSS");
+    require(link.currentLink && link.currentLink->width==2 && link.currentLink->color==RGB(40,207,134) &&
+        !link.mapped && !link.skipped && link.theme.colors==base.colors,"Navigation link specificity and variable");
+    const auto cleared=quick_css::compile(base,"a[aria-current=page]{outline:2px solid #fff;}[aria-current=page]{outline:none!important;}");
+    require(cleared.currentLink && !cleared.currentLink->width,"Important link reset");
+    for (auto bad:{"[aria-current=page]:hover","[aria-current*=page]","a[aria-current=page].other",
+                   ".row a[aria-current=page]","[aria-current=true]","[aria-current=page],:unknown"}) {
+        const auto css=std::string(":root{--accent:#eee;}")+bad+"{outline:2px solid #fff;}";
+        require(!quick_css::compile(base,css).currentLink,"Unsupported current-page scope broadened");
+    }
+    for (auto value:{"7px solid #fff","2px dashed #fff","1px solid #fff8","2pxsolid #fff","red"})
+        require(!navigation::parse(value),"Unsupported native outline");
+    require(navigation::currentPage(L"level=1;current=page;") && !navigation::currentPage(L"notcurrent=page") &&
+        !navigation::currentPage(L"current=page2") && !navigation::currentPage(L"current=page;current=false") &&
+        navigation::contained({-300,0,500,800},{-250,20,10,60}) &&
+        !navigation::contained({0,0,500,800},{-1,20,10,60}) &&
+        !navigation::contained({0,0,500,800},{5,5,5,6}),"Navigation state or viewport guard");
+    std::puts("PASS current-page outline scope priority variables reset and viewport");
     base.quickCss = R"(/* @name Sample */
         :root { --primary: #abc; --background-primary: var(--primary); --accent: rgb(20, 80, 240); }
         .irrelevant { --background-primary: #fff; }

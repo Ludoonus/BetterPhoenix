@@ -82,6 +82,16 @@ The manager projects supported mode and body variables onto the plugin document 
 
 The native regression suite passes the saved file through the renderer’s `ParseThemeCss` function and checks all eight roles. The manager preview shows the effective palette. These checks leave actual Discord pixel placement, contrast, text clipping and layout unverified.
 
+## Current page links
+
+Source builds after v0.1.7 support [a Quick CSS outline](GETTING_STARTED.md#outline-the-current-page-link) on a visible link with `aria-current="page"`. On Phoenix 2.0.101321 at 96 DPI, Windows exposed one such hyperlink among 24 links under the same list. The list items themselves lacked the selection pattern. The [reader](../native/desktop/navigation_target.hpp) checks the current-page attribute, process, list ancestry and viewport without requesting names or URLs. It rejects multiple visible candidates during discovery.
+
+The [manager](../native/desktop/navigation_layer.hpp) draws a click-through border inside the link bounds. It refreshes the cached link off the UI thread while enabled. It does not modify Discord layout, infer channel identity or expose the list to plugins. A manager restart can restore a saved rule. The normal isolated tests and `--no-plugin-windows` suppress the layer.
+
+The extracted manager on Phoenix 2.0.101321 at 96 DPI applied a 2 px outline through the Quick CSS editor. The [Windows test](../native/desktop/ui_tests.cpp) verified the link’s bounds, its changed edge pixel, an unchanged interior pixel and an unchanged pixel on a neighboring link. The pointer still targeted Phoenix. Clearing the editor restored the original edge. The saved rule reappeared after manager startup, and an isolated launch suppressed it. This was a navigation link check, with no channel switch or message interaction.
+
+For a live check, leave a native Phoenix window visible with a current page link and a peer in the same list. Add `--live-navigation` to the [portable test](../scripts/check-portable.mjs) with the matching `--test-dir`. The test uses a new profile and samples individual screen pixels. A hidden or covered target fails the check. Channel switches, scrolling with recycled controls, multiple monitor scales, same-colored peers and reflow remain open.
+
 ## Plugin windows without a theme connection
 
 On Phoenix 2.0.101321 at 96 DPI, a fresh manager profile displayed one click-through Oneko window inside Phoenix. Rescanning retained the same window. A missing manual selection kept the sprite hidden. **Find again** restored it in the existing worker. Manager restart and disabling Oneko both passed. The [opt-in portable test](LOCAL_PLUGINS.md#verify-changes) checks these cases with no renderer status in the test profile.

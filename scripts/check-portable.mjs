@@ -51,6 +51,16 @@ try {
   await verifyDistribution(temporary);
   const originalPath = path.join(project, '.local', 'theme.json');
   const original = await readFile(originalPath).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+  if (args.includes('--live-navigation')) {
+    const probe = path.resolve(project, option('--test-dir', 'build/desktop'), 'desktop-ui-tests.exe');
+    if (await realpath(probe) !== probe || !probe.startsWith(path.join(project, 'build') + path.sep))
+      throw Error('Expected the navigation UI probe in the project build directory.');
+    const live = await execute(probe, [path.join(temporary, 'betterphoenix.exe'), '--live-navigation'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 35000, maxBuffer: 65536 });
+    if (!live.stdout.includes('PASS current-page Quick CSS live edge interior peer click-through clear'))
+      throw Error('Missing live navigation evidence.');
+    console.log(live.stdout.trim());
+  }
   if (args.includes('--live-plugins')) {
     const probe = path.resolve(project, option('--test-dir', 'build/desktop'), 'desktop-ui-tests.exe');
     if (await realpath(probe) !== probe || !probe.startsWith(path.join(project, 'build') + path.sep))

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "navigation_target.hpp"
 #include "core.hpp"
 #include "client_refresh.hpp"
 #include "plugin_client.hpp"
@@ -548,6 +549,86 @@ void verifyManagedMusic(const fs::path& exe, DWORD secondPid) {
     std::cout << "PASS managed music original plugin two players pause seek resume persisted source retirement explicit reconnect cleanup\n";
 }
 
+void verifyCurrentLink(const fs::path& exe) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    const auto folder=exe.parent_path(),profile=folder/L"outline-test";
+    require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
+            fs::is_regular_file(folder/L"portable.flag") && fs::create_directory(profile),
+            "Use a fresh disposable portable extraction for the current-link check");
+    require(SUCCEEDED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)),"Cannot initialize UI Automation");
+    struct Cleanup { ~Cleanup() { CoUninitialize(); } } cleanup;
+    Model model(profile);
+    const auto target=plugin_client::choose(model.inspectClients(),plugin_client::visible(),{},{}).target;
+    const auto client=target.current();
+    navigation::Reader reader;
+    RECT view{},link{},peer{};
+    require(client && navigation::viewport(client,target.pid,view) && reader.open() &&
+            reader.find(client,target.pid,view,link,&peer),"Need one visible current-page link and a peer in Phoenix");
+    const auto point=[](RECT r,LONG inset=0) {return POINT{r.left+inset,(r.top+r.bottom)/2};};
+    const auto pixel=[](POINT pt) {
+        auto dc=GetDC(nullptr);
+        const auto value=GetPixel(dc,pt.x,pt.y);
+        ReleaseDC(nullptr,dc);
+        return value;
+    };
+    const auto edge=point(link),inside=point(link,12),other=point(peer);
+    const auto baseline=pixel(edge),interior=pixel(inside),neighbor=pixel(other);
+    constexpr auto ink=RGB(40,207,134);
+    require(baseline!=CLR_INVALID && neighbor!=CLR_INVALID && interior!=CLR_INVALID && baseline!=ink &&
+            WindowFromPoint(edge)==client && WindowFromPoint(other)==client,
+            "Keep Phoenix and both navigation links uncovered for the visible pixel check");
+    OwnedApp app;
+    launch(app,exe,profile,{},{},PluginWindows::Automatic);
+    click(app,105);
+    ShowWindowAsync(app.window,SW_MINIMIZE);
+    wait(app,[&]{return IsIconic(app.window) && WindowFromPoint(edge)==client;},"Could not expose the current page link");
+    auto edit=[&](const wchar_t* css) {
+        const auto editor=control(app,820);
+        send(editor,EM_SETSEL,0,-1);
+        send(editor,EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(css));
+        require(text(editor)==css,"Quick CSS input did not reach the editor");
+    };
+    edit(L"a[aria-current='page'] { outline: 2px solid #28cf86; }");
+    const auto layer=[&] {
+        HWND hwnd{};
+        while ((hwnd=FindWindowExW(nullptr,hwnd,L"Static",L"BetterPhoenix.CurrentLink"))) {
+            DWORD pid{};
+            if (GetWindowThreadProcessId(hwnd,&pid) && pid==app.pid) return hwnd;
+        }
+        return HWND{};
+    };
+    wait(app,[&]{return layer()!=nullptr;},"No current-page CSS layer",6000);
+    wait(app,[&]{return pixel(edge)==ink;},"The current-page edge did not change color");
+    const auto window=layer();
+    const auto ex=GetWindowLongPtrW(window,GWL_EXSTYLE);
+    constexpr auto passive=WS_EX_TRANSPARENT|WS_EX_NOACTIVATE|WS_EX_LAYERED;
+    RECT actual{},fresh{};
+    require(target.current()==client && reader.refresh(target.pid,view,fresh) && EqualRect(&fresh,&link) &&
+            GetWindowRect(window,&actual) && EqualRect(&link,&actual) && (ex&passive)==passive &&
+            WindowFromPoint(edge)==client && pixel(inside)==interior && pixel(other)==neighbor,
+            "Outline moved, captured input or altered a peer or the interior");
+    edit(L"");
+    wait(app,[&]{return !layer() && pixel(edge)==baseline;},"Clear CSS left an outline or changed the original pixel");
+    close(app);
+    require(model.load().quickCss.empty(),"Preview wrote to the test profile");
+    auto theme=model.load();
+    theme.quickCss="[aria-current=page]{outline: 2px solid #28cf86}";
+    model.save(theme);
+    launch(app,exe,profile,{},{},PluginWindows::Automatic);
+    ShowWindowAsync(app.window,SW_MINIMIZE);
+    wait(app,[&]{return layer() && pixel(edge)==ink;},"Saved CSS did not reactivate after manager restart");
+    close(app);
+    launch(app,exe,profile,{},{},PluginWindows::Isolated);
+    click(app,102);
+    ShowWindowAsync(app.window,SW_MINIMIZE);
+    wait(app,[&]{return text(control(app,701))==L"Overlays off" && pixel(edge)==baseline;},
+         "Isolated startup did not restore the desktop");
+    require(!layer(),"The isolated manager created a navigation layer");
+    close(app);
+    std::cout<<"PASS current-page Quick CSS live edge interior peer click-through clear "
+             <<utf8(target.executable.parent_path().filename().wstring())<<" dpi="<<GetDpiForWindow(client)<<"\n";
+}
+
 void verifyLivePlugins(const fs::path& exe) {
     const auto folder=exe.parent_path(), data=folder/L"data";
     require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
@@ -687,6 +768,7 @@ int wmain(int argc, wchar_t** argv) {
             return 0;
         }
         if (inputWorkspace==L"--vencord-zip") { verifyVencordZip(executable); return 0; }
+        if (inputWorkspace==L"--live-navigation") { verifyCurrentLink(executable); return 0; }
         if (inputWorkspace==L"--live-plugins") { verifyLivePlugins(executable); return 0; }
         require(inputWorkspace.is_absolute() && fs::is_directory(inputWorkspace), "Pass an existing absolute project-owned test workspace");
         const auto parent = fs::canonical(inputWorkspace);

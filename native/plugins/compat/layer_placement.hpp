@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <windows.h>
+
+namespace bp::compat::panel {
+inline bool placeLayer(HWND overlay, HWND client, POINT target, bool moved, bool keyboard, bool passive=false) {
+    // Keep sibling layers together without reordering them on every tick.
+    // Input routing looks up LayerClient. A passive window may share the
+    // z-order group but must never be mistaken for a keyboard or mouse target.
+    const auto key=passive ? L"BetterPhoenix.ToastClient" : L"BetterPhoenix.LayerClient";
+    if (GetPropW(overlay,key)!=client && !SetPropW(overlay,key,client)) return false;
+    HWND before = GetWindow(client, GW_HWNDPREV);
+    HWND sibling = before;
+    for (unsigned n = 0; sibling && sibling != overlay && n < 64; ++n) {
+        if (GetPropW(sibling,L"BetterPhoenix.LayerClient")!=client &&
+            GetPropW(sibling,L"BetterPhoenix.ToastClient")!=client) break;
+        sibling = GetWindow(sibling, GW_HWNDPREV);
+    }
+    const bool reorder = sibling != overlay && !(keyboard && GetForegroundWindow()==overlay);
+    if (!reorder && !moved && IsWindowVisible(overlay)) return true;
+    if (!before || (GetWindowLongPtrW(before, GWL_EXSTYLE) & WS_EX_TOPMOST)) before = HWND_TOP;
+    const UINT flags = SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSIZE |
+        (reorder ? 0u : SWP_NOZORDER);
+    if (!SetWindowPos(overlay, before, target.x, target.y, 0, 0, flags)) return false;
+    return true;
+}
+} // namespace bp::compat::panel
