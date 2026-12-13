@@ -2,6 +2,19 @@
 // Shared by the worker document and the native panel. Compile on stylesheet
 // changes or once per query, never once per candidate element.
 R"selectors(
+// Ignore text for element relationships. Read the current children on each
+// lookup so moves and React rerenders never leave stale sibling pointers.
+function elementSibling(node, step, accept) {
+    const list=node.parentNode?.childNodes;
+    if (!list || list.length>2048) return null;
+    const start=list.indexOf(node);
+    if (start<0) return null;
+    for (let i=start+step;i>=0 && i<list.length;i+=step) {
+        const sibling=list[i];
+        if (sibling.nodeType===1 && (!accept || accept(sibling))) return sibling;
+    }
+    return null;
+}
 function createSelectorEngine(root, focused, hovered) {
     const classCache = new WeakMap();
     function hasClass(node, name) {
@@ -84,12 +97,12 @@ function createSelectorEngine(root, focused, hovered) {
         function chain(depth) {
             if (depth>6) return null;
             const parts=[];
-            let score=0, direct=false;
+            let score=0, relation=" ";
             do {
                 const checks=[];
                 let wantsHover=false, nestedHover=false;
                 const begin=pos;
-                while (pos<tokens.length && !/^[\s,>)]/.test(tokens[pos])) {
+                while (pos<tokens.length && !/^[\s,>+~)]/.test(tokens[pos])) {
                     const token=tokens[pos++], name=token.slice(1);
                     if (token===":is" || token===":where" || token===":not") {
                         if (tokens[pos++]!=="(") return null;
@@ -124,6 +137,9 @@ function createSelectorEngine(root, focused, hovered) {
                     } else if (token[0]===":") {
                         score+=1024;
                         if (name==="hover") wantsHover=true;
+                        else if (name==="first-child") checks.push(node=>!elementSibling(node,-1));
+                        else if (name==="last-child") checks.push(node=>!elementSibling(node,1));
+                        else if (name==="only-child") checks.push(node=>!elementSibling(node,-1) && !elementSibling(node,1));
                         else if (name==="root") checks.push(node=>node===root());
                         else if (name==="disabled") checks.push(node=>attribute(node,"disabled")!=null);
                         else if (name==="focus" || name==="focus-visible") checks.push(node=>node===focused());
@@ -145,11 +161,11 @@ function createSelectorEngine(root, focused, hovered) {
                     for (const check of checks) if (!check(node)) return false;
                     return true;
                 };
-                parts.push({direct,test,subjectHover:wantsHover || nestedHover});
+                parts.push({relation,test,subjectHover:wantsHover || nestedHover});
                 space();
                 if (pos===tokens.length || tokens[pos]==="," || tokens[pos]===")") break;
-                direct=tokens[pos]===">";
-                if (direct) { pos++; space(); }
+                relation=/^[>+~]$/.test(tokens[pos]) ? tokens[pos++] : " ";
+                if (relation!==" ") space();
             } while (true);
 
             // A closer ancestor may fail a child combinator while a more
@@ -157,9 +173,16 @@ function createSelectorEngine(root, focused, hovered) {
             function match(node,index=parts.length-1) {
                 if (--remaining<0 || !parts[index].test(node)) return false;
                 if (!index) return true;
+                const relation=parts[index].relation;
+                if (relation==="+") return match(elementSibling(node,-1),index-1);
+                if (relation==="~") {
+                    // Spend the same backtracking budget as ancestor walks.
+                    const sibling=elementSibling(node,-1,n=>remaining<0 || match(n,index-1));
+                    return remaining>=0 && !!sibling;
+                }
                 for (let n=node.parentNode;n && remaining>=0;n=n.parentNode) {
                     if (match(n,index-1)) return true;
-                    if (parts[index].direct) break;
+                    if (relation===">") break;
                 }
                 return false;
             }

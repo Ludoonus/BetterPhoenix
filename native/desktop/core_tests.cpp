@@ -613,12 +613,18 @@ void testQuickCss(const fs::path& root) {
         :where(button,[role=button]):is([class^="btn_"],[class$=-control]):not([disabled],.locked)
           > [aria-label *= "Open, menu" i][data-index][lang|=en][class~=icon] {height:22px;}
         button:disabled {color:#123;}
+        .toolbar > :first-child + button~:last-child {height:20px;}
+        :is(.row + .row, .solo:only-child) {height:21px;}
+        .bad + ~ .row {height:995px;}
+        .bad:not(.row ~ ) {height:994px;}
         .bad:not(.item, :unsupported) {height:999px;}
         .bad:is(.item, ) {height:998px;}
         .bad[role != button] {height:997px;}
         .bad:where(.a > > .b) {height:996px;}
     )CSS");
-    require(selectors.panelSelectors==3 && selectors.skipped==4 &&
+    require(selectors.panelSelectors==5 && selectors.skipped==6 &&
+            selectors.panelCss.find(":first-child + button~:last-child")!=selectors.panelCss.npos &&
+            selectors.panelCss.find(".solo:only-child")!=selectors.panelCss.npos &&
             selectors.panelCss.find(".bad")==selectors.panelCss.npos &&
             selectors.panelCss.find("Open, menu")!=selectors.panelCss.npos &&
             selectors.panelCss.find(".x:not(.y)")!=selectors.panelCss.npos &&

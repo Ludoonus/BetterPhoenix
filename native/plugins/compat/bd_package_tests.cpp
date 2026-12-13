@@ -1007,6 +1007,25 @@ int main(int argc, char** argv) {
                     document.querySelectorAll(selector + ", .example").length !== 1 ||
                     !tmp.hasAttribute("data-action") || tmp.matches(".example:not(:unsupported)"))
                     throw Error("Compound query or closest");
+                const a = document.createElement("b"), b = document.createElement("i");
+                el.append(" ", a, " ", b, " ");
+                if (tmp.nextSibling.nodeType !== 3 || tmp.nextElementSibling !== a ||
+                    b.previousSibling.nodeType !== 3 || b.previousElementSibling !== a ||
+                    !b.matches("#counter-root > :first-child + b + i:last-child") ||
+                    !b.matches(".example~:is(i,b)") || b.matches(".example + i") ||
+                    a.matches(":first-child,:last-child") || tmp.matches(":only-child") ||
+                    b.matches("b + + i") || b.matches(":not(.x ~ )") ||
+                    el.querySelectorAll(".example ~ *").length !== 2)
+                    throw Error("Element sibling selectors");
+                el.insertBefore(b,tmp);
+                if (!tmp.matches("i:first-child + div:not(:only-child)") ||
+                    b.matches(".example ~ i") || b.previousElementSibling !== null)
+                    throw Error("Stale sibling position");
+                a.remove();
+                b.remove();
+                if (!tmp.matches(":only-child:first-child:last-child") || tmp.nextElementSibling)
+                    throw Error("Text nodes counted as element siblings");
+                for (const node of [...el.childNodes]) if (node !== tmp) node.remove();
                 tmp.classList.add("muted");
                 if (tmp.matches(selector)) throw Error("Stale class match");
                 tmp.classList.remove("muted");
@@ -1019,7 +1038,9 @@ int main(int argc, char** argv) {
                 if (tmp.isConnected || errors !== 2) throw Error("Incorrect tree validation");
                 fetch("https://invalid.example/resource").catch(() => globalThis.offline = true);
                 DOM.addStyle(".counter{height:4px}");
-                DOM.addStyle(".counter{height:38px;background:#123456}.active{background:#aabbcc}.portal{height:22px;background:#334455}");
+                DOM.addStyle(".counter:where(:only-child){height:38px;background:#123456}.active{background:#aabbcc}" +
+                    ":where(#counter-root + div:last-child) > .portal{height:22px}" +
+                    ":where(#counter-root ~ div) > .portal:where(:only-child){background:#334455}");
                 BdApi.DOM.addStyle("temporary", ".counter{display:none}");
                 BdApi.DOM.removeStyle("temporary");
                 const h = (...args) => React.createElement(...args);

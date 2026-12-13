@@ -57,7 +57,7 @@ struct SelectorReader {
         if (depth>6) return false;
         for (;;) {
             bool first=true;
-            while (!text.empty() && text.find_first_of(" \t\r\n\f>,)")!=0) {
+            while (!text.empty() && text.find_first_of(" \t\r\n\f>+~,)")!=0) {
                 if (++parts>32) return false;
                 if (eat('[')) {
                     if (!attribute()) return false;
@@ -71,7 +71,8 @@ struct SelectorReader {
                         } while (eat(','));
                         if (!eat(')')) return false;
                     } else if (name!="root" && name!="hover" && name!="disabled" && name!="focus" &&
-                               name!="focus-visible" && name!="focus-within") return false;
+                               name!="focus-visible" && name!="focus-within" && name!="first-child" &&
+                               name!="last-child" && name!="only-child") return false;
                 } else if (eat('.') || eat('#')) {
                     if (word().empty()) return false;
                 } else if (!first || (!eat('*') && word().empty())) return false;
@@ -80,7 +81,7 @@ struct SelectorReader {
             if (first) return false;
             space();
             if (text.empty() || text.front()==',' || text.front()==')') return true;
-            if (eat('>')) space();
+            if (eat('>') || eat('+') || eat('~')) space();
         }
     }
 };

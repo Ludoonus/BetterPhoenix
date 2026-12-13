@@ -121,6 +121,30 @@ test('native hover follows branches inside grouped selectors', () => {
   assert.equal(sibling.paint(0)[2].length,0,'a nested hover must not create a hit target on an unrelated element');
 });
 
+test('sibling selectors follow element order, hover and bounded backtracking', () => {
+  let hover;
+  const engine = runInNewContext(source(matcher) + '\ncreateSelectorEngine')(()=>null,()=>null,n=>n===hover);
+  const parentNode = {childNodes:[]};
+  const node = className => ({className,parentNode,nodeType:1});
+  const trigger = node('trigger'), row = node('row'), target = node('target');
+  const text = {parentNode,nodeType:3};
+  parentNode.childNodes = [trigger,text,row,node('gap'),node('row'),target];
+  const rule = engine.compile('.trigger:first-child:hover + .row ~ .target:last-child');
+  assert.equal(rule.test(target),false);
+  assert.equal(rule.hovers[0](trigger),true);
+  assert.equal(rule.hovers[0](row),false);
+  hover = trigger;
+  assert.equal(rule.test(target),true,'try an earlier row when the closest one fails');
+  assert.equal(engine.query('.trigger + .target')(target),false);
+  parentNode.childNodes.splice(2,1);
+  assert.equal(rule.test(target),false);
+  parentNode.childNodes = [text,target,text];
+  assert.equal(engine.query(':only-child:first-child:last-child')(target),true);
+  assert.equal(engine.query(':not(.x + ~ .y)')(target),false);
+  parentNode.childNodes = [...Array.from({length:40},()=>node('row')),target];
+  assert.equal(engine.query(':not(.missing ~ .row ~ .row ~ .row ~ .target)')(target),false);
+});
+
 test('selector ancestor backtracking is bounded and a depleted exclusion cannot match', () => {
   const engine = runInNewContext(source(matcher) + '\ncreateSelectorEngine')(()=>null,()=>null,()=>false);
   const node = (className,parentNode) => ({ className, parentNode, nodeType:1 });

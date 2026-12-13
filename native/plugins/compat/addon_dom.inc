@@ -51,6 +51,12 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
         get lastChild() { return this.childNodes.at(-1) ?? null; },
         get children() { return this.childNodes.filter(x => x.nodeType === 1); },
         get parentElement() { return this.parentNode; },
+        get previousElementSibling() { return elementSibling(this,-1); },
+        get nextElementSibling() { return elementSibling(this,1); },
+        get previousSibling() {
+            const list = this.parentNode?.childNodes;
+            return list?.[list.indexOf(this)-1] ?? null;
+        },
         get nextSibling() {
             const list = this.parentNode?.childNodes;
             return list?.[list.indexOf(this)+1] ?? null;
