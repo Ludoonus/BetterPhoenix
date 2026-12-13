@@ -158,11 +158,17 @@ With the black theme, manager minimized and both plugins visible, four concurren
 | Oneko | Below resolution | 2.28 | 13.59 | 0 |
 | Phoenix | 4.30% | 157.99 | 256.95 | 455,551 |
 
+## Verified public update to v0.1.7
+
+The published v0.1.6 manager started with a fresh portable profile, checked GitHub automatically and staged [v0.1.7](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.7) without a manual check. The [Windows test](UPDATES.md#check-the-published-automatic-update) confirmed tamper rejection and used **Restart to update**. All eight installed hashes matched an independent download. The restarted app preserved the wallpaper, Quick CSS, settings and plugin data. The test enabled and disabled the saved plugin, checked its storage and verified updater cleanup.
+
+The release contains one Windows ZIP (2,109,558 bytes). Its SHA-256 is `9177d81f636699b0b0a7775466f80e526db95b68e5292c170ca4207b78116d69`. The [release job](https://github.com/Ludoonus/BetterPhoenix/actions/runs/49045105555) built commit `2f3b7e364`.
+
 ## Upgrade rehearsal
 
 The [Windows upgrade test](UPDATES.md#rehearse-an-upgrade-before-release) used the public v0.1.4 archive and a local 0.1.6 candidate. The old helper rejected a changed notice, then installed all eight verified files after restoration. The new manager reopened with the same named theme, background and opt-out. The test also seeded preview-format Quick CSS, a user package with the built-in Oneko ID and a stored value. The user package started disabled, recovered the value through `localStorage`, wrote a new value and stopped. The managed resources refreshed separately.
 
-A regression check found a detached helper left behind on successful restart. The new manager waits on its update worker for the identified process to finish, verifies the completed transaction belongs to the current GUI and removes that temporary executable. A lookalike file survived. This run used local candidate responses. A live update from the public release channel remains unverified.
+A regression check found a detached helper left behind on successful restart. The new manager waits on its update worker for the identified process to finish, verifies the completed transaction belongs to the current GUI and removes that temporary executable. A lookalike file survived. This run used local candidate responses. The public release channel was tested separately with v0.1.6 and v0.1.7.
 
 ## Build and manager measurements
 

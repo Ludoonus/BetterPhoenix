@@ -470,7 +470,8 @@ async function build(config) {
         if (!bd.stdout.includes('PASS source-graph independent local-only duplicate rejection cached-modules') ||
             !bd.stdout.includes('PASS folder modules cache cycles JSON CSS disabled local copy limits reload archive undo') ||
             !bd.stdout.includes('PASS folder example original CSS pixels click notice persisted count cleanup') ||
-            !bd.stdout.includes('PASS BetterDiscord notice pixels native action close timeout idempotence and shutdown') ||
+            !bd.stdout.includes('PASS BetterDiscord utilities tree settings classes live aliases and debounce') ||
+      !bd.stdout.includes('PASS BetterDiscord notice pixels native action close timeout idempotence and shutdown') ||
             !bd.stdout.includes('PASS elapsed timer independent of input frames') ||
             !bd.stdout.includes('PASS BetterDiscord key cancellation focus CSS range accessibility replacement cleanup') ||
             !bd.stdout.includes('PASS native store identity isolation immutable track stop read-only imports command rejection rollback') ||

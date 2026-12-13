@@ -1145,6 +1145,7 @@ R"JS(
     const plugins = Object.freeze({isEnabled});
 )JS"
 #include "patcher.inc"
+#include "bd_utils.inc"
 R"JS(
     function hookScope(name) {
         return {
@@ -1220,6 +1221,7 @@ R"JS(
         Object.defineProperties(target, {
             React: {get: () => react().React},
             ReactDOM: {get: () => react().ReactDOM},
+            Utils: {value: utils},
             Webpack: {value: webpack}
         });
     }

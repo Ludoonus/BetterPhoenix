@@ -150,6 +150,7 @@ A `plugin.json` package declares its own relative JavaScript entry. A `manifest.
 | `localStorage`, `window.localStorage` | Persistent strings with `getItem`, `setItem`, `removeItem`, `key`, `length` and `clear`. |
 | `BdApi.Data` | Use `save(name, key, value)`, `load(name, key)` and `delete(name, key)` for JSON values. With `new BdApi(name).Data`, omit the name argument. |
 | `indexedDB` (v0.1.7 and later) | Per-plugin version 1 databases with explicit keys, single-store transactions and up to 64 KiB per serialized database. See [supported operations](VENCORD_COMPAT.md#plugin-databases). |
+| [`BdApi.Utils`](#betterdiscord-utilities) | Search component trees, merge settings and debounce callbacks in source builds after v0.1.7. |
 | `BdApi.DataStore` | Legacy string access using `get`, `set` and `delete`. |
 | `BdApi.Plugins.isEnabled(idOrFile)` | Check an enabled plugin by ID or an installed script by filename. Also available on `new BdApi(name).Plugins`. |
 | `BdApi.UI.showToast(message)` | A short message in the manager footer. |
@@ -158,6 +159,14 @@ A `plugin.json` package declares its own relative JavaScript entry. A `manifest.
 | [`BdApi.UI.createTooltip(node, text, options)`](#tooltips) | Display a text hint on hover or call `show()` and `hide()`. |
 | [`BdApi.Patcher`](VENCORD_COMPAT.md#betterdiscord-method-patches) | Wrap JavaScript methods inside the current worker with `before`, `instead` and `after`. Supports individual removal, `getPatchesByCaller` and `unpatchAll`. |
 | `BdApi.ContextMenu` | `buildItem`, `buildMenu`, `open` and `close` for plugin-owned elements. Supports text, groups, separators, toggles and radio items. Native Discord menu patching is unavailable. |
+
+## BetterDiscord utilities
+
+Source builds after v0.1.7 expose the same helpers on `BdApi.Utils` and `new BdApi(name).Utils`. The [native worker tests](../native/plugins/compat/bd_utils_tests.hpp) cover `findInTree`, `getNestedValue`, `className`, `escapeHTML`, `extend`, `debounce`, `mapObject` and `semverCompare`. A positive comparison means the second version is newer.
+
+The helpers operate on plugin-provided values. Tree searches skip cycles. Settings merges copy own enumerable keys and skip `__proto__`. Timers use the worker tick. The [upstream utility API](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/utils.ts) also has cache, store and module loading helpers that remain unavailable.
+
+Maintainers can run `node scripts/check-bd-utils.mjs --download` on Node 22.13 or newer. The [comparison](../scripts/check-bd-utils.mjs) downloads six pinned TypeScript modules, verifies each SHA-256 before loading it and compares their output with the worker helpers.
 
 ## Plugin events
 
