@@ -12,6 +12,20 @@
 namespace bp::package {
 namespace fs = std::filesystem;
 
+// Clock resolution varies by machine. Reserve the directory atomically so
+// multiple removals in one tick never overwrite or share a prior backup.
+inline fs::path reserveBackup(const fs::path& parent, ULONGLONG tick) {
+    const auto stem=std::to_wstring(tick)+L"-"+std::to_wstring(GetCurrentProcessId());
+    for (unsigned attempt=0;attempt<256;++attempt) {
+        const auto path=parent/(attempt ? stem+L"-"+std::to_wstring(attempt) : stem);
+        if (CreateDirectoryW(path.c_str(),nullptr)) return path;
+        const auto reason=GetLastError();
+        if (reason!=ERROR_ALREADY_EXISTS && reason!=ERROR_FILE_EXISTS)
+            throw std::runtime_error("Could not create the plugin backup. Check the data folder and free space.");
+    }
+    throw std::runtime_error("Could not reserve a new plugin backup. Try again.");
+}
+
 inline void ordinary(const fs::path& path) {
     const auto attrs=GetFileAttributesW(path.c_str());
     if (attrs==INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT) ||

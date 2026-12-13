@@ -933,8 +933,7 @@ fs::path PluginHost::archiveScript(const std::wstring& id) {
         throw std::runtime_error("Choose a normal backup folder.");
     // Make a fresh directory for each removal. Keep the original filename so
     // the normal installer can restore it later without changing the ID.
-    const auto dest = backup / (std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(GetCurrentProcessId()));
-    if (!fs::create_directory(dest)) throw std::runtime_error("Could not create a unique backup. Try again.");
+    const auto dest=package::reserveBackup(backup,GetTickCount64());
     const auto copy = dest / file.filename();
     if (!setEnabled(id, false) || !MoveFileW(file.c_str(), copy.c_str())) {
         RemoveDirectoryW(dest.c_str());

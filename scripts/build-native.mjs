@@ -483,6 +483,9 @@ async function build(config) {
             !bd.stdout.includes('PASS BetterDiscord Patcher bound static ordering dispatcher cleanup isolation reload') ||
             !bd.stdout.includes('PASS linked plugins metadata missing cycle approval rollback restart reverse shutdown removal') ||
             !bd.stdout.includes('PASS repository folder sibling discovery and linked source rejection') ||
+            !bd.stdout.includes('PASS same-tick removal backups preserve prior directories and files') ||
+            !bd.stdout.includes('PASS disabled worker settings persisted without activation, stop, commands or shortcut bindings') ||
+            !bd.stdout.includes('PASS BetterDiscord ReactUtils current ownership, portals, hooks, wrapper identity, targeted refresh and teardown') ||
             !bd.stdout.includes('PASS installed plugin metadata aliases immutable list disabled discovery and removal') ||
             !bd.stdout.includes('PASS consecutive shortcut delivery and final theme state') ||
             !bd.stdout.includes('PASS BdApi.Themes metadata, aliases, state, coalescing, worker refresh and stale requests') ||

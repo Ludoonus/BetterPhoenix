@@ -5,6 +5,7 @@
 // (BdApi) fail with an actionable error. A retained original TypeScript source
 // (Vencord oneko wrapper) must fail honestly, never silently.
 #include "../host.hpp"
+#include "../package_files.hpp"
 #include "../panel_limits.hpp"
 #include "js_compat.hpp"
 #include "source_import.hpp"
@@ -110,6 +111,19 @@ int main(int argc, char** argv) try {
     // Other invocations use argv[1] as a probe selector, not a workspace.
     if (argc >= 3 && bp::fs::path(argv[1]).is_absolute()) {
         std::puts("Checking repository packaging and source discovery");
+        const auto backups=workspace/L"backup collision";
+        if (!bp::fs::create_directory(backups)) return 1;
+        const auto first=bp::package::reserveBackup(backups,123);
+        std::ofstream(first/L"original.txt")<<"first";
+        const auto occupied=backups/(first.filename().wstring()+L"-1");
+        std::ofstream(occupied)<<"file";
+        const auto second=bp::package::reserveBackup(backups,123);
+        const auto third=bp::package::reserveBackup(backups,123);
+        if (first==second || first==third || second==third ||
+            bp::package::readFile(first/L"original.txt",32)!="first" ||
+            bp::package::readFile(occupied,32)!="file" ||
+            !bp::fs::is_empty(second) || !bp::fs::is_empty(third)) return 1;
+        std::puts("PASS same-tick removal backups preserve prior directories and files");
         const auto root = workspace / L"source repo";
         if (!bp::fs::create_directory(root)) {
             std::puts("FAIL expected a fresh repository workspace"); return 1;

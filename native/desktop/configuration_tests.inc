@@ -51,8 +51,18 @@ void verifyConfiguration(const fs::path& exe) {
         HWND dialog{};
         wait(app,[&] {return (dialog=layer()) && text(control(app,700))==L"Editing settings. The plugin is still off.";},
             "The original editor did not open above BetterPhoenix");
+        // Expanding a row or dismissing its native text field can reposition
+        // the panel and backdrop in separate window messages. Wait for the
+        // same worker and exact original layout before sending another action.
+        const auto settled=[&] {
+            wait(app,[&] {
+                require(WaitForSingleObject(children.front().get(),0)==WAIT_TIMEOUT &&
+                    IsWindow(dialog),"The original editor closed during input");
+                return layer()==dialog;
+            },"The original editor did not settle above its backdrop");
+        };
         const auto press=[&](const wchar_t* name) {
-            require(dialog && layer()==dialog,"Lost the original editor");
+            settled();
             auto [reader,child]=findDialogControl(dialog,name);
             require(reader->accDoDefaultAction(child)==S_OK,"No accessible editor action");
         };
@@ -60,11 +70,13 @@ void verifyConfiguration(const fs::path& exe) {
         const auto type=[&](const wchar_t* label,const wchar_t* value) {
             press(label);
             typeOwnedField(app,pid,dialog,value);
+            settled();
         };
         if (!pass) {
             type(L"The text to replace",L"brb");
             type(L"The text to replace the found text with",L"be right back");
         } else {
+            settled();
             auto [reader,child]=findDialogControl(dialog,L"The text to replace the found text with");
             BSTR b{};
             const bool kept=reader->get_accValue(child,&b)==S_OK && b && std::wstring_view(b)==L"be right back";
@@ -72,7 +84,7 @@ void verifyConfiguration(const fs::path& exe) {
             require(kept,"Missing replacement after starting a fresh manager");
         }
         type(L"Type a message to test rules on",L"brb soon");
-        require(layer()==dialog && text(control(app,811))==L"Enable","The editor changed activation");
+        require(text(control(app,811))==L"Enable","The editor changed activation");
         send(dialog,WM_CLOSE);
         wait(app,[&]{return !IsWindow(dialog) && !layer() && disabled() &&
             WaitForSingleObject(children.front().get(),0)==WAIT_OBJECT_0;},"Editor worker survived dismissal");
