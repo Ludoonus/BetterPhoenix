@@ -37,6 +37,17 @@ A disabled plugin stays off. BetterPhoenix skips its startup and shutdown callba
 
 For older imports you may see **Open editor**. That action can load the matching shared Vencord controls from the verified cache or GitHub. If only some fields render, keep the working ones and check the [compatibility report](research/VENCORD_RUNTIME.tsv). A plugin without a settings provider cannot be configured this way.
 
+### Try the original color and voice editors
+
+In v0.1.21 or later, use **Plugins → Browse Vencord → Edit while off** to install an entry. Choose **Configure** and review the file before allowing its code to run.
+
+- In **ClientTheme**, open the swatch next to **Theme Color**. Choose a suggested color, type a hex value or adjust red, green and blue. **Cancel** discards the draft. **Save color** sends the numeric color to the original plugin. Reopen the editor to check its saved value. This exercises the plugin’s settings and CSS callback. Use **Appearance** or **Quick CSS** to change the Phoenix palette.
+- In **VcNarrator**, open **Voice** and choose an installed Windows voice. Type in **Search options** to narrow the list. If the computer has no voices, the original plugin reports an empty list. Opening settings by itself produces no audio. Live narration and its account-dependent samples still need Discord user, guild and voice state.
+
+A plugin you enable can speak through Windows. Only enable code you trust. The local speech adapter processes plain text with installed voices. It does not record audio. Stopping a plugin discards its speech queue and closes its player.
+
+![Native color editor with hex input, RGB sliders and preset swatches](../assets/screenshots/color-picker.png)
+
 ## Bring your BetterDiscord folder
 
 Use **Plugins → Import folder** in v0.1.19 or later. Choose your BetterDiscord folder, its `plugins` folder or its `themes` folder. You can also drag several files onto the app at once. The review shows the names and versions supplied by the files.

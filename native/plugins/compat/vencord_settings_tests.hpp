@@ -115,6 +115,7 @@ inline bool cachedSettingViews(HWND client,const fs::path& root,const std::strin
     std::ofstream(dir/L"index.tsx",std::ios::binary)<<R"JS(
         import definePlugin, {OptionType as T} from "@utils/types";
         import {definePluginSettings,migratePluginSettings,migratePluginSetting,PlainSettings,SettingsStore,Settings} from "@api/Settings";
+        import {SearchableSelect,useState} from "@webpack/common";
         migratePluginSettings("LocalFields","PreviousName");
         migratePluginSetting("PreviousName","oldField","notes");
         const settings=definePluginSettings({
@@ -138,7 +139,12 @@ inline bool cachedSettingViews(HWND client,const fs::path& root,const std::strin
         };
         export default definePlugin({
             name:"LocalFields",description:"Typed control test",settings,
-            settingsAboutComponent:()=><div>Local editor</div>,
+            settingsAboutComponent:()=>{
+                const [choice,update]=useState(0);
+                return <div>Local editor<SearchableSelect placeholder="Pick a number" maxVisibleItems={3}
+                    options={Array.from({length:180},(_,value)=>({value,label:"Number "+value}))}
+                    value={choice} onChange={value=>{globalThis.picked=value; update(value);}} /></div>;
+            },
             start(){ globalThis.edits=globalThis.validations=0; globalThis.values=settings.store; }
         });
     )JS";
@@ -185,6 +191,21 @@ inline bool cachedSettingViews(HWND client,const fs::path& root,const std::strin
                 !type("Locked",L"unlocked") || !focusSetting(runtime,"Speed")) return fail("typed edits");
             dialogKey(runtime,VK_RIGHT);
             if (!saved()) return fail("typed values");
+            const auto activate=[&](const char* name) {
+                if (!focusSetting(runtime,name)) return false;
+                dialogKey(runtime,VK_RETURN);
+                return pumpPanel(runtime,30);
+            };
+            if (!activate("Pick a number")) return fail("search trigger");
+            if (runtime.debugRun("document.bpDialog.querySelectorAll('[role=option]').length")!="3")
+                return fail("visible search page size");
+            if (!activate("Next page") || runtime.debugRun("document.bpDialog.textContent.includes('Number 4')")!="true")
+                return fail("search next page");
+            if (!type("Search options",L"number 173")) return fail("search editor");
+            if (!activate("Number 173")) return fail("filtered choice");
+            if (runtime.debugRun("picked===173 && !document.bpDialog.querySelector('[role=option]')")!="true")
+                return fail("typed option callback");
+            std::puts("PASS shared search filters pages and delivers original typed option values");
             if (runtime.debugRun("rekey(); values.oldField===\"first\\nsecond\"")!="true" ||
                 !runtime.flushStorage(true)) return fail("migration setup");
         }
@@ -198,7 +219,7 @@ inline bool cachedSettingViews(HWND client,const fs::path& root,const std::strin
 
 // Measure worker lifetime and dialog preparation separately from compilation.
 // Sample Windows resources after each destroyed realm, including warmup.
-inline bool stressSettingViews(HWND client,const fs::path& player) {
+inline bool stressSettingViews(HWND client,const fs::path& player,unsigned seconds) {
     using Clock=std::chrono::steady_clock;
     struct Sample { DWORD handles, user, gdi; SIZE_T bytes; };
     const auto resources=[]() {
@@ -215,8 +236,9 @@ inline bool stressSettingViews(HWND client,const fs::path& player) {
     };
     std::vector<double> load, panel;
     Sample base{}, peak{}, last{};
+    Clock::time_point began{};
     for (int cycle=-5;cycle<100;++cycle) {
-        if (cycle==0) base=peak=resources();
+        if (cycle==0) { base=peak=resources(); began=Clock::now(); }
         {
             const auto start=Clock::now();
             compat::JsCompatRuntime runtime(client,{},player);
@@ -229,6 +251,42 @@ inline bool stressSettingViews(HWND client,const fs::path& player) {
             if (runtime.editSettings("dialog").find("\"dialog\":true")==std::string::npos ||
                 !centeredDialog(runtime,client,560,r) || !runtime.keyboardPanel()) return false;
             if (cycle>=0) panel.push_back(elapsed(opening));
+            if (seconds && cycle>=0) {
+                // Keep the real message queue active. Never focus a live client.
+                // One half of each period is visible on the offscreen fixture,
+                // the other half must retire both surfaces and stop presenting.
+                const auto dispatchUntil=[&](int part) {
+                    const auto until=began+std::chrono::milliseconds((2*cycle+part)*seconds*5);
+                    for (;;) {
+                        MSG msg{};
+                        while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
+                            if (msg.message==WM_QUIT) return false;
+                            TranslateMessage(&msg);
+                            DispatchMessageW(&msg);
+                        }
+                        const auto left=until-Clock::now();
+                        if (left<=Clock::duration::zero()) return true;
+                        const auto ms=std::chrono::ceil<std::chrono::milliseconds>(left);
+                        if (MsgWaitForMultipleObjectsEx(0,nullptr,static_cast<DWORD>(ms.count()),
+                            QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_FAILED) return false;
+                    }
+                };
+                if (!dispatchUntil(1) || !centeredDialog(runtime,client,560,r)) return false;
+                ShowWindow(client,SW_HIDE);
+                runtime.tick();
+                const auto frames=runtime.framesRendered();
+                if (runtime.overlayVisible() || dialogShade(client) || !dispatchUntil(2) ||
+                    runtime.framesRendered()!=frames || runtime.overlayVisible() || dialogShade(client)) {
+                    std::puts("FAIL hidden settings panel kept presenting");
+                    return false;
+                }
+                ShowWindow(client,SW_SHOWNOACTIVATE);
+                runtime.tick();
+                if (!centeredDialog(runtime,client,560,r)) {
+                    std::puts("FAIL visible settings panel did not resume");
+                    return false;
+                }
+            }
             dialogKey(runtime,VK_ESCAPE);
             if (dialogShade(client) || runtime.debugRun("!!document.bpDialog")!="false" ||
                 !runtime.invokeLifecycle("stop")) return false;
@@ -253,13 +311,15 @@ inline bool stressSettingViews(HWND client,const fs::path& player) {
         base.bytes,peak.bytes,last.bytes);
     if (last.handles>base.handles+3 || last.user>base.user || last.gdi>base.gdi ||
         last.bytes>base.bytes+8*1024*1024) return false;
+    if (seconds) std::printf("PASS paced %u seconds, 100 hidden and restored settings sessions, no hidden frames, elapsed_ms=%.0f\n",
+        seconds,elapsed(began));
     std::puts("PASS original player 100 fresh worker lifetimes settings open dismiss resource bounds");
     return true;
 }
 
 // The caller verifies the original repository digest before launching this
 // probe. Keep storage and screenshots in a fresh test-owned directory.
-inline bool originalSettingViews(HWND client,bool stress=false) {
+inline bool originalSettingViews(HWND client,bool stress=false,unsigned seconds=0) {
     const auto root=fs::current_path()/(stress ? L"settings-stress" : L"vencord-views");
     if (!fs::create_directory(root)) return false;
     const auto fail=[](const char* label) {
@@ -293,7 +353,7 @@ inline bool originalSettingViews(HWND client,bool stress=false) {
         };
         const auto player=compile("spotifyControls");
         ShowWindow(client,SW_SHOWNOACTIVATE);
-        if (stress) return stressSettingViews(client,player);
+        if (stress) return stressSettingViews(client,player,seconds);
         for (int cycle=0; cycle<2; ++cycle) {
             compat::JsCompatRuntime runtime(client,{},player);
             runtime.setPanelDpiResolver([](HWND){return 96u;});
@@ -400,6 +460,69 @@ inline bool originalSettingViews(HWND client,bool stress=false) {
             runtime.stop();
         }
         std::puts("PASS original Vencord text selection and slider editors native keyboard live values cleanup");
+        {
+            const auto narrator=compile("vcNarrator");
+            compat::JsCompatRuntime runtime(client,{},narrator);
+            runtime.setPanelDpiResolver([](HWND){return 96u;});
+            runtime.enableSettingsOnly();
+            RECT r{};
+            if (!runtime.loadStorage(root,L"voice-checks") || !runtime.start() ||
+                runtime.editSettings("dialog").find("\"dialog\":true")==std::string::npos ||
+                !centeredDialog(runtime,client,560,r) ||
+                runtime.debugRun("document.querySelectorAll('.vc-plugins-setting-error').length")!="0")
+                return fail("voice form");
+            if (runtime.debugRun("speechSynthesis.getVoices().length>0")=="true") {
+                if (!focusSetting(runtime,"Select a voice")) return fail("voice selector");
+                dialogKey(runtime,VK_RETURN);
+                if (!focusSetting(runtime,"Search options") || !centeredDialog(runtime,client,560,r) ||
+                    runtime.debugRun("document.bpDialog.querySelectorAll('[role=option]').length>0")!="true")
+                    return fail("installed voice choices");
+                dialogKey(runtime,VK_TAB);
+                dialogKey(runtime,VK_RETURN);
+                if (runtime.debugRun("speechSynthesis.getVoices().some(v=>v.voiceURI===Vencord.Plugins.plugins.VcNarrator.settings.store.voice)")!="true" ||
+                    !runtime.flushStorage(true)) return fail("voice setting callback");
+                std::puts("PASS original VcNarrator native voice selection");
+            } else if (runtime.debugRun("document.bpDialog.textContent.includes('No voices found.')")!="true")
+                return fail("empty voice list");
+            if (!centeredDialog(runtime,client,560,r) || !saveDialog(runtime,r,root/L"voice-settings.png") ||
+                runtime.speechBytesProduced()!=0) return fail("silent voice form");
+            dialogKey(runtime,VK_ESCAPE);
+            if (runtime.overlayVisible() || dialogShade(client)) return fail("voice cleanup");
+            runtime.stop();
+            std::puts("PASS original VcNarrator voice section uses the local list without speaking");
+        }
+        const auto colors=compile("clientTheme");
+        for (int pass=0;pass<2;++pass) {
+            compat::JsCompatRuntime runtime(client,{},colors);
+            runtime.setPanelDpiResolver([](HWND){return 96u;});
+            runtime.enableSettingsOnly();
+            RECT r{};
+            const auto press=[&](const wchar_t* name) {
+                SettingControl item;
+                if (!findSetting(runtime,name,item)) return false;
+                return clickPanel(runtime,client,(item.box.left+item.box.right)/2,(item.box.top+item.box.bottom)/2);
+            };
+            const auto color=[&] {return runtime.debugRun("Vencord.Plugins.plugins.ClientTheme.settings.store.color");};
+            if (!runtime.loadStorage(root,L"color-checks") || !runtime.start() ||
+                !runtime.flushStorage(true) || runtime.editSettings("dialog").find("\"dialog\":true")==std::string::npos ||
+                !centeredDialog(runtime,client,560,r) || color()!=(pass?"172019":"313338") ||
+                runtime.debugRun("document.querySelectorAll('.vc-plugins-setting-error').length")!="0" ||
+                !saveDialog(runtime,r,root/(pass?L"color-restored.png":L"color-settings.png"))) return fail("open colors");
+            if (!press(L"Choose color") || !centeredDialog(runtime,client,560,r) ||
+                !press(L"#1e1514") || !press(L"Cancel") || color()!=(pass?"172019":"313338"))
+                return fail("discard color");
+            if (!pass) {
+                if (!press(L"Choose color") || !press(L"#172019") || !centeredDialog(runtime,client,560,r) ||
+                    !saveDialog(runtime,r,root/L"color-picker.png") || !press(L"Save color") ||
+                    color()!="172019" || !runtime.flushStorage(true) ||
+                    runtime.debugRun("document.head.textContent.includes('--theme-h:')")!="true")
+                    return fail("original color handler");
+            }
+            dialogKey(runtime,VK_ESCAPE);
+            if (runtime.overlayVisible() || dialogShade(client)) return fail("color cleanup");
+            runtime.stop();
+        }
+        std::puts("PASS original ClientTheme palette native picker cancel save callback CSS variables and restart");
         const auto filters=compile("consoleJanitor");
         for (int pass=0;pass<2;++pass) {
             compat::JsCompatRuntime runtime(client,{},filters);

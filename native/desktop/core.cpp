@@ -527,6 +527,9 @@ void validateTheme(const Theme& theme) {
     if (theme.previewDensity != L"comfortable" && theme.previewDensity != L"compact") throw std::runtime_error("Invalid preview density.");
     if (theme.cssMode!=L"dark" && theme.cssMode!=L"light" && theme.cssMode!=L"darker" && theme.cssMode!=L"midnight")
         throw std::runtime_error("Invalid CSS theme mode.");
+    if (!theme.wallpaperGradient.empty() && (theme.wallpaperAsset.empty() ||
+        theme.wallpaperGradient.size()>512 || theme.wallpaperGradient.find('\0')!=std::string::npos ||
+        !css::gradient(theme.wallpaperGradient))) throw std::runtime_error("Invalid saved gradient.");
     const auto asset = lower(theme.wallpaperAsset);
     if (asset.size() > 2048 || controls(asset) || asset.rfind(L"http:", 0) == 0 || asset.rfind(L"https:", 0) == 0 || asset.rfind(L"data:", 0) == 0 || asset.rfind(L"javascript:", 0) == 0 || asset.rfind(L"file:", 0) == 0) throw std::runtime_error("A background must be a local project asset.");
 }
@@ -537,6 +540,7 @@ std::string serializeTheme(const Theme& theme) {
         document.Insert(L"schemaVersion", number(1)); document.Insert(L"name", string(trim(theme.name)));
         for (std::size_t i = 0; i < theme.colors.size(); ++i) colors.Insert(colorKeys[i], string(colorString(theme.colors[i])));
         wallpaper.Insert(L"path", string(theme.wallpaperAsset)); wallpaper.Insert(L"opacity", number(theme.wallpaperOpacity)); wallpaper.Insert(L"panelOpacity", number(theme.panelOpacity));
+        if (!theme.wallpaperGradient.empty()) wallpaper.Insert(L"gradient",string(wide(theme.wallpaperGradient)));
         if (!theme.framing.centeredFill()) {
             wallpaper.Insert(L"mode", string(theme.framing.fit ? L"fit" : L"fill"));
             wallpaper.Insert(L"zoom", number(theme.framing.zoom));
@@ -560,6 +564,7 @@ Theme parseTheme(const std::string& document) {
         theme.radiusScale = requiredNumber(object, L"radiusScale");
         const auto wallpaper = requiredObject(object, L"wallpaper");
         theme.wallpaperAsset = requiredString(wallpaper, L"path"); theme.wallpaperOpacity = requiredNumber(wallpaper, L"opacity"); theme.panelOpacity = requiredNumber(wallpaper, L"panelOpacity");
+        if (wallpaper.HasKey(L"gradient")) theme.wallpaperGradient=utf8(requiredString(wallpaper,L"gradient"));
         if (wallpaper.HasKey(L"mode")) {
             const auto mode = requiredString(wallpaper, L"mode");
             if (mode != L"fit" && mode != L"fill") throw std::runtime_error("Unknown background mode.");

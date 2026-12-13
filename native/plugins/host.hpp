@@ -7,6 +7,7 @@
 #define BETTERPHOENIX_PLUGIN_HOST_HPP
 #include "../plugins/plugin_api.hpp"
 #include "compat/addon_catalog.hpp"
+#include "panel_appearance.hpp"
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -85,6 +86,7 @@ public:
     bool settingsDialogOpen(const std::wstring& id) const;
     const PluginRegistrySnapshot& registrySnapshot() const;
     const std::string& panelCss() const;
+    const PanelAppearance& panelAppearance() const;
     // Stops one plugin by id; idempotent.
     void stop(const std::wstring& id);
     void startEnabled();
@@ -111,7 +113,7 @@ public:
     bool requestLog(const std::wstring& id);
     bool requestSettings(const std::wstring& id, const std::string& request);
     bool pollView(const std::wstring& id, std::string& response);
-    void setPanelCss(const std::string& css);
+    void setPanelCss(const std::string& css, const PanelAppearance& appearance={});
     void setThemeLibrary(const std::vector<compat::PluginRecord>& entries, uint32_t enabled);
     void confirmThemes(uint32_t enabled);
     bool hasThemeChanges() const;

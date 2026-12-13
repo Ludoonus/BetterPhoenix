@@ -365,6 +365,29 @@ struct UpdateResult {
     std::wstring error;
 };
 
+bp::PanelAppearance panelAppearance(const bp::quick_css::Result& sheet, const std::string& gradient) {
+    const auto& theme=sheet.theme;
+    bp::PanelAppearance result;
+    result.custom=sheet.mappedColors;
+    static const auto base=bp::Theme{}.colors;
+    if (gradient.size()<result.gradient.size()) std::copy(gradient.begin(),gradient.end(),result.gradient.begin());
+    // The compiler already selected a scheme and resolved variables into the
+    // native palette. Pass RGB values in slot order, independent of COLORREF.
+    const auto mode=bp::utf8(theme.cssMode);
+    const auto& names=bp::PanelAppearance::names;
+    auto it=std::find(names.begin(),names.end(),mode);
+    if (it!=names.end()) result.mode=static_cast<bp::PanelAppearance::Mode>(it-names.begin());
+    static_assert(std::tuple_size_v<decltype(result.colors)> == std::tuple_size_v<decltype(theme.colors)>);
+    for (size_t i=0;i<theme.colors.size();++i) {
+        const auto c=theme.colors[i];
+        if (base[i]!=c) result.custom|=1u<<i;
+        result.alpha[i]=static_cast<std::uint8_t>(sheet.alpha[i]);
+        result.colors[i]=(GetRValue(c)<<16)|(GetGValue(c)<<8)|GetBValue(c);
+    }
+    result.hasColors=1;
+    return result;
+}
+
 class App {
 public:
     App(bp::fs::path workspace, Options options, const bp::desktop::Session& session) : session_(session), workspace_(std::move(workspace)), model_(workspace_, physicalDirectory(executablePath().parent_path())), updates_(model_.root(), executablePath().parent_path(), BETTERPHOENIX_VERSION), plugins_(workspace_), options_(std::move(options)), page_(options_.importImage.empty() ? (options_.clientPath.empty() ? options_.page : 3) : 1) {
@@ -379,7 +402,7 @@ public:
         pluginList_ = plugins_.scan();
         try {
             const auto css=bp::quick_css::compileProfile(theme_);
-            plugins_.setPanelCss(css.panelCss);
+            plugins_.setPanelCss(css.panelCss,panelAppearance(css,theme_.wallpaperGradient));
             outline_=css.currentLink.value_or(bp::navigation::Outline{});
         } catch (const std::exception&) {
             // A bad externally edited sheet must not block startup. The editor
@@ -604,6 +627,7 @@ private:
     bp::Theme theme_;
     bp::ImageInfo image_;
     std::optional<std::wstring> undoAsset_;
+    std::string undoGradient_;
     phoenix_wallpaper::Framing undoFrame_, dragFrame_;
     std::optional<POINT> dragStart_;
     double previewAspect_ = 16.0 / 9.0;
@@ -1363,14 +1387,19 @@ private:
                 setPreview(std::move(result->image));
                 if (result->undoImage) {
                     theme_.framing = undoFrame_;
+                    theme_.wallpaperGradient = std::move(undoGradient_);
                     undoAsset_.reset();
-                } else if (result->markChanged && (theme_.wallpaperAsset != image_.assetPath || result->importedFrame)) {
+                } else if (result->markChanged && (theme_.wallpaperAsset != image_.assetPath ||
+                           theme_.wallpaperGradient != image_.gradient || result->importedFrame)) {
                     undoAsset_ = theme_.wallpaperAsset;
+                    undoGradient_ = theme_.wallpaperGradient;
+                    theme_.wallpaperGradient = image_.gradient;
                     undoFrame_ = theme_.framing;
                     theme_.framing = result->importedFrame.value_or(phoenix_wallpaper::Framing{});
                 }
                 syncFrame();
                 theme_.wallpaperAsset = image_.assetPath;
+                showCssSummary();
                 if (!result->message.empty()) { changed(); setMessage(result->message); }
                 else if (result->markChanged) { changed(); setMessage(L"Image ready: " + image_.displayName + L". Save to apply this background."); }
                 else setMessage(L"Saved background loaded.");
@@ -1547,12 +1576,15 @@ private:
     }
     void removeBackground() {
         undoAsset_ = theme_.wallpaperAsset;
+        undoGradient_ = theme_.wallpaperGradient;
+        theme_.wallpaperGradient.clear();
         undoFrame_ = theme_.framing;
         theme_.framing = {};
         syncFrame();
         theme_.wallpaperAsset.clear();
         image_ = {};
         preview_.reset();
+        showCssSummary();
         changed();
         setMessage(L"Background removed. Save to apply or undo to restore it.");
     }
@@ -1771,7 +1803,7 @@ private:
             try {
                 themeLinks_=!bp::linked_css::origins(item.request(),item.imports).empty();
                 const auto preview=bp::quick_css::compile(theme_,item.css(),bp::quick_css::Target::linkedPreview);
-                hasWallpaper_=preview.wallpaper.has_value() || item.images.contains(preview.localImage);
+                hasWallpaper_=!preview.gradient.empty() || preview.wallpaper.has_value() || item.images.contains(preview.localImage);
             } catch (const std::exception&) { /* An overlay may depend on another theme. */ }
         }
         if (page_==kThemes) move(kLinkedCss,230+std::max(600,width_-262)-(hasWallpaper_ ? 356 : 172),height_-226,172,36);
@@ -1894,10 +1926,10 @@ private:
             }
             const auto result=bp::quick_css::compileProfile(theme_,bp::quick_css::Target::linkedPreview);
             if (page_==5) {
-                if (theme_.layers.empty()) hasWallpaper_=result.wallpaper.has_value() || themeImages_.contains(result.localImage);
+                if (theme_.layers.empty()) hasWallpaper_=!result.gradient.empty() || result.wallpaper.has_value() || themeImages_.contains(result.localImage);
                 else try {
                     const auto editor=bp::quick_css::compile(theme_,input,bp::quick_css::Target::linkedPreview);
-                    hasWallpaper_=editor.wallpaper.has_value() || themeImages_.contains(editor.localImage);
+                    hasWallpaper_=!editor.gradient.empty() || editor.wallpaper.has_value() || themeImages_.contains(editor.localImage);
                 } catch (const std::exception&) { /* Variables can depend on the enabled themes. */ }
                 show(kWallpaper,!report_ && hasWallpaper_);
             }
@@ -1906,7 +1938,7 @@ private:
                 invalidate();
                 return;
             }
-            plugins_.setPanelCss(result.panelCss);
+            plugins_.setPanelCss(result.panelCss,panelAppearance(result,theme_.wallpaperGradient));
             outline_=result.currentLink.value_or(bp::navigation::Outline{});
             syncNavigation();
             cssPalette_=result.theme.colors;
@@ -1916,7 +1948,8 @@ private:
             if (result.blended) cssSummary_+=L"  Panel colors blended with Appearance.";
             if (result.panelLimited) cssSummary_+=L"  Only shared plugin colors fit.";
             else if (result.panelSelectors) cssSummary_+=L"  Plugin styles included.";
-            if (result.wallpaper) cssSummary_=std::to_wstring(result.mapped)+L" of 8 colors. Background from "+bp::wide(result.wallpaper->host)+L".";
+            if (!result.gradient.empty()) cssSummary_+=L"  Gradient available. Choose Use background to preview.";
+            else if (result.wallpaper) cssSummary_=std::to_wstring(result.mapped)+L" of 8 colors. Background from "+bp::wide(result.wallpaper->host)+L".";
             else if (!result.localImage.empty()) {
                 if (hasWallpaper_) cssSummary_+=L"  Image: "+bp::wide(result.localImage);
                 else if (theme_.wallpaperAsset.empty()) cssSummary_+=L"  Open the theme folder to use its image.";
@@ -1963,6 +1996,19 @@ private:
                 std::wostringstream amount;
                 amount << L"\n\nThe saved copy will have a " << sheet.blur << L" px blur.";
                 effect=amount.str();
+            }
+            if (!sheet.gradient.empty()) {
+                RECT client{};
+                const auto window=pluginClient_.target.current();
+                if (!window || IsIconic(window) || !GetClientRect(window,&client) || client.right<=0 || client.bottom<=0)
+                    client={0,0,1920,1080};
+                startJob(ResultKind::Image,L"Preparing gradient...",
+                    [this,source=sheet.gradient,frame=sheet.imageFrame,blur=sheet.blur,client](Result& result) {
+                        result.importedFrame=frame;
+                        result.image=bp::importGradient(model_.root(),source,client.right,client.bottom,blur);
+                        result.message=L"Gradient ready. Preview it under Background, then save to apply.";
+                    });
+                return;
             }
             if (!sheet.localImage.empty() && images.archiveImage) {
                 if (!images.contains(sheet.localImage)) throw std::runtime_error("Reopen the original theme ZIP to use its images.");
@@ -2226,10 +2272,11 @@ private:
         layout();
         startJob(ResultKind::Configure,L"Opening settings...",
             [app=executablePath(),root=workspace_,owner=hwnd_,plugin=std::move(plugin),
-             css=plugins_.panelCss(),registry=plugins_.registrySnapshot()](Result& result) mutable {
+             css=plugins_.panelCss(),appearance=plugins_.panelAppearance(),
+             registry=plugins_.registrySnapshot()](Result& result) mutable {
                 result.optionsOwner=plugin.id;
                 auto worker=std::make_unique<bp::addon::Worker>();
-                if (!worker->launch(app,root,plugin,owner,css,registry,true)) {
+                if (!worker->launch(app,root,plugin,owner,css,registry,true,appearance)) {
                     result.error=plugin.status.empty() ? L"Couldn't open this plugin's settings." : plugin.status;
                     return;
                 }
@@ -2717,7 +2764,7 @@ private:
         static COLORREF custom[16]{};
         CHOOSECOLORW picker{}; picker.lStructSize = sizeof(picker); picker.hwndOwner = hwnd_;
         picker.rgbResult = theme_.colors[index]; picker.lpCustColors = custom; picker.Flags = CC_FULLOPEN | CC_RGBINIT;
-        if (ChooseColorW(&picker)) { theme_.colors[index] = picker.rgbResult; changed(); InvalidateRect(control(kColorFirst + static_cast<int>(index)), nullptr, TRUE); }
+        if (ChooseColorW(&picker)) { theme_.colors[index] = picker.rgbResult; changed(); showCssSummary(); InvalidateRect(control(kColorFirst + static_cast<int>(index)), nullptr, TRUE); }
     }
     void command(int id, int notification) {
         if (id >= kNavFirst && id < kNavFirst + static_cast<int>(kPageNames.size())) {
@@ -2832,11 +2879,13 @@ private:
             const auto mode=theme_.cssMode;
             const auto framing = theme_.framing;
             const auto wallpaper = theme_.wallpaperAsset;
+            const auto gradient = theme_.wallpaperGradient;
             const double opacity = theme_.wallpaperOpacity, panelOpacity = theme_.panelOpacity;
-            theme_ = bp::preset(static_cast<unsigned>(id - kPresetFirst)); theme_.wallpaperAsset = wallpaper; theme_.quickCss = overrides; theme_.cssMode=mode;
+            theme_ = bp::preset(static_cast<unsigned>(id - kPresetFirst)); theme_.wallpaperAsset = wallpaper; theme_.wallpaperGradient=gradient;
+            theme_.quickCss = overrides; theme_.cssMode=mode;
             theme_.layers=std::move(layers);
             theme_.framing = framing;
-            theme_.wallpaperOpacity = opacity; theme_.panelOpacity = panelOpacity; syncControls(); changed(); return;
+            theme_.wallpaperOpacity = opacity; theme_.panelOpacity = panelOpacity; syncControls(); changed(); showCssSummary(); return;
         }
         if (id >= kColorFirst && id < kColorFirst + 8) { chooseColor(static_cast<unsigned>(id - kColorFirst)); return; }
         switch (id) {

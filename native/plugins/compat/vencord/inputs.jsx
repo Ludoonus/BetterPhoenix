@@ -6,6 +6,7 @@ const css = [
     ".bp-field{display:flex;flex-direction:column;gap:4px}",
     ".bp-field-entry{background:#18181d;color:var(--text-default);padding:8px 12px;",
     "border-radius:6px;min-height:36px;line-height:20px}",
+    ".bp-field-pages{display:flex;align-items:center;gap:8px}",
     ".bp-field-entry:hover{background:#303036}",
     ".bp-field-entry:disabled{opacity:0.5}",
     ".bp-field-selected,.bp-field-selected:hover{background:var(--brand-500);color:#fff}",
@@ -55,11 +56,16 @@ export const Checkbox = forwardRef(function Checkbox({
 });
 
 export function Select({ options = [], isSelected, isDisabled, select, placeholder, className = "",
-    serialize, renderOptionLabel, renderOptionValue, closeOnSelect, style, "aria-label": label }) {
+    searchable, maxVisibleItems, filterOption, serialize, renderOptionLabel, renderOptionValue, closeOnSelect, style, "aria-label": label }) {
     useFieldStyle();
     const selected = isSelected ? options.find(o => isSelected(o.value)) : undefined;
-    return <ChoiceList {...{ options, selected, select, placeholder, serialize, renderOptionLabel,
+    return <ChoiceList {...{ searchable, maxVisibleItems, filterOption, options, selected, select, placeholder, serialize, renderOptionLabel,
         renderOptionValue, closeOnSelect, style }} label={label ?? placeholder ?? selected?.label}
         disabled={isDisabled} className={"bp-field " + className} optionClass="bp-field-entry"
         selectedClass="bp-field-selected" noteClass="bp-field-note" />;
+}
+
+export function SearchableSelect({ value, onChange, isDisabled, disabled, ...props }) {
+    return <Select {...props} searchable isSelected={item => Object.is(item, value)}
+        isDisabled={isDisabled || disabled} select={item => onChange?.(item)} />;
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "core.hpp"
 #include "wallpaper_blur.hpp"
+#include "../css_gradient.hpp"
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <wincodec.h>
@@ -286,12 +287,11 @@ void readMetadata(const fs::path& path, ImageInfo& info) {
 }
 }
 
-static ImageInfo normalizeImage(const fs::path& inputRoot, const std::wstring& displayName, Bytes original, double blur = 0) {
-    Apartment apartment;
+static ImageInfo saveImage(const fs::path& inputRoot, const std::wstring& displayName,
+                           const winrt::com_ptr<IWICImagingFactory>& imaging, Pixels pixels,
+                           size_t sourceSize, double blur, const std::string& gradient={}) {
     try {
         const auto root = fs::canonical(inputRoot);
-        auto imaging = factory();
-        auto pixels = decode(imaging.get(), original, true);
         wallpaper::blur(pixels.rgba, pixels.width, pixels.height, blur);
         auto png = encodePng(imaging.get(), pixels);
         auto verified = decode(imaging.get(), png, false);
@@ -305,7 +305,8 @@ static ImageInfo normalizeImage(const fs::path& inputRoot, const std::wstring& d
         info.file = path.native().size() >= MAX_PATH ? extendedFilePath(path) : path;
         info.assetPath = L"assets/" + filename;
         info.displayName = displayName; info.width = pixels.width; info.height = pixels.height;
-        info.sourceWidth = pixels.sourceWidth; info.sourceHeight = pixels.sourceHeight; info.sourceBytes = original.size();
+        info.sourceWidth = pixels.sourceWidth; info.sourceHeight = pixels.sourceHeight; info.sourceBytes = sourceSize;
+        info.gradient=gradient;
         // Write only after full source decoding and verification of the PNG round trip.
         const auto details = metadata(info);
         if (!fs::exists(info.file) || sha256(read(info.file, assetLimit)) != filename.substr(0, 64)) atomicWrite(root, path, png);
@@ -314,6 +315,48 @@ static ImageInfo normalizeImage(const fs::path& inputRoot, const std::wstring& d
     } catch (const winrt::hresult_error& error) {
         throw std::runtime_error("The background metadata could not be saved: " + utf8(error.message().c_str()));
     }
+}
+
+static ImageInfo normalizeImage(const fs::path& inputRoot, const std::wstring& displayName, Bytes original, double blur = 0) {
+    Apartment apartment;
+    auto imaging=factory();
+    auto pixels=decode(imaging.get(), original, true);
+    return saveImage(inputRoot,displayName,imaging,std::move(pixels),original.size(),blur);
+}
+
+ImageInfo importGradient(const fs::path& root, const std::string& source,
+                         unsigned width, unsigned height, double blur) {
+    if (!width || !height || source.size()>512 || source.find('\0')!=std::string::npos)
+        throw std::runtime_error("Invalid gradient background.");
+    const auto fill=css::gradient(source);
+    if (!fill) throw std::runtime_error("Use a single linear gradient with supported colors.");
+    // Rasterize once at import. The existing content-addressed image path
+    // handles previews, saving, opacity, framing, undo and client rendering.
+    const double scale=std::min({1.,double(edgeLimit)/std::max(width,height),
+        std::sqrt((4.*1024*1024)/(double(width)*height))});
+    Pixels pixels;
+    pixels.width=std::max(1u,static_cast<unsigned>(std::lround(width*scale)));
+    pixels.height=std::max(1u,static_cast<unsigned>(std::lround(height*scale)));
+    pixels.sourceWidth=pixels.width;
+    pixels.sourceHeight=pixels.height;
+    pixels.rgba.resize(std::size_t(pixels.width)*pixels.height*4);
+    const auto [dx,dy]=fill->vector(pixels.width,pixels.height);
+    const double length2=dx*dx+dy*dy;
+    if (!(length2>0) || !std::isfinite(length2)) throw std::runtime_error("Invalid gradient direction.");
+    const double step=dx/length2;
+    auto* rgba=pixels.rgba.data();
+    for (unsigned y=0;y<pixels.height;++y) {
+        const double start=.5+((.5-pixels.width*.5)*dx+(y+.5-pixels.height*.5)*dy)/length2;
+        for (unsigned x=0;x<pixels.width;++x) {
+            const auto color=fill->sample(start+x*step);
+            *rgba++=static_cast<BYTE>(color.r);
+            *rgba++=static_cast<BYTE>(color.g);
+            *rgba++=static_cast<BYTE>(color.b);
+            *rgba++=static_cast<BYTE>(color.a);
+        }
+    }
+    Apartment apartment;
+    return saveImage(root,L"CSS gradient",factory(),std::move(pixels),source.size(),blur,source);
 }
 
 ImageInfo importImageAsset(const fs::path& inputRoot, const fs::path& source, double blur) {

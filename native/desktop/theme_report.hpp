@@ -115,8 +115,9 @@ inline Report inspect(const Theme& theme) {
             Row row;
             row.name=L"Background";
             row.value=!theme.wallpaperAsset.empty() ? L"Saved image" : L"Image requested";
-            row.source=result.wallpaper ? wide(result.wallpaper->host) : result.localImage.empty() ? L"Appearance" : L"Local file";
-            row.detail=L"Check Background to see the selected file and crop. This report does not download or change the image.";
+            row.source=!result.gradient.empty() ? L"CSS gradient" : result.wallpaper ? wide(result.wallpaper->host) : result.localImage.empty() ? L"Appearance" : L"Local file";
+            row.detail=!result.gradient.empty() ? L"Choose Use background to preview this gradient. Save to use it in Phoenix." :
+                L"Check Background to see the selected file and crop. This report does not download or change the image.";
             out.rows.push_back(std::move(row));
         }
         if (result.panelSelectors) {

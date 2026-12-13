@@ -2,6 +2,12 @@
 import { composer } from "./api-Commands";
 const host = globalThis.VencordHost;
 
+export const Theme = Object.freeze({ Dark: 1, Light: 2 });
+export function getTheme() {
+    const theme = globalThis.BdApi.Webpack.getStore("ThemeStore").theme;
+    return theme === "light" ? Theme.Light : Theme.Dark;
+}
+
 export function sendMessage(...args) {
     return composer().sendMessage(...args);
 }

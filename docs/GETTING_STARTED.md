@@ -184,6 +184,25 @@ You can also open a theme from PowerShell in the extracted app directory. Supply
 .\betterphoenix.exe --import-css "D:\Themes\Dusk"
 ```
 
+### Use a CSS gradient
+
+In v0.1.21 or later, open **Quick CSS**. Try this example or open a theme with a single global linear gradient.
+
+```css
+:root {
+    --ocean: #102043;
+    --background-image: linear-gradient(125deg, var(--ocean), #22586e 61%, #163433);
+}
+```
+
+Choose **Use background…**, check **Background**, then **Save and apply**. The manager renders a local PNG once, using the current client size when available. With Phoenix closed it uses a 1920 × 1080 canvas. It keeps the resulting image offline. **Remove** and **Undo** work the same way as for a photo. Clearing Quick CSS leaves your chosen background in place.
+
+The importer accepts a single `linear-gradient()` in `background-image`, a gradient-only `background` or `--background-image`. It resolves variables in the selected mode. A direction, percentage stops and transparent colors are supported. Multiple image layers, repeating and radial gradients, and unresolved expressions stay unapplied. Change a variable or switch modes and choose **Use background…** again to update the image. A gradient on a plugin button stays on that button.
+
+### See palette changes in plugins
+
+An edited palette slot supplies the corresponding color names for plugin panels. For example, **Accent** supplies `--brand-500` and **Chat** supplies both `--background-primary` and `--background-base-low`. Explicit rules in the plugin and Quick CSS take precedence. A plugin that paints a fixed color or an image can still look different. Plugin workers see the selected mode, resolved display colors and the chosen gradient when present. The appearance API excludes file paths and account preferences.
+
 ### Use a theme background
 
 Available in v0.1.7 and later.
@@ -192,7 +211,7 @@ Available in v0.1.7 and later.
 2. Choose **Use background…** below the editor. Review the full path or URL before choosing **Yes**. A local image stays on your computer. For a web image the site sees one download request. Approving a stylesheet never approves an image.
 3. Open **Background** to preview, crop or undo the change. **Save and apply** keeps a local PNG. Reopening the app uses that copy offline. Clearing CSS leaves the chosen image in place. Use **Background → Remove** to clear it.
 
-The button appears for one supported JPEG, PNG or WebP image in a global `background-image`, a URL-only `background` or the `--background-image` variable. The editor resolves supported variables and the selected theme mode. Changing modes never replaces the saved image automatically. Images are limited to 20 MiB and 32 megapixels. Redirects, query strings, animated backgrounds, gradients as wallpaper and multiple image layers are unsupported.
+For file and URL backgrounds, the button appears for one supported JPEG, PNG or WebP image in a global `background-image`, a URL-only `background` or the `--background-image` variable. The editor resolves supported variables and the selected theme mode. Changing modes never replaces the saved image automatically. Images are limited to 20 MiB and 32 megapixels. Redirects, query strings, animated backgrounds, gradients as wallpaper and multiple image layers are unsupported.
 
 #### Wallpaper blur
 

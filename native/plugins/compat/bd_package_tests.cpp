@@ -20,6 +20,7 @@
 #include "bd_drag_tests.hpp"
 #include "vencord_audit.hpp"
 #include "module_tests.hpp"
+#include "speech_tests.hpp"
 #include "toast_tests.hpp"
 #include "bd_utils_tests.hpp"
 #include "bd_export_tests.hpp"
@@ -37,6 +38,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <charconv>
 #include <chrono>
 #include <thread>
 #include <set>
@@ -64,7 +66,16 @@ void pumpFor(std::chrono::milliseconds duration) {
 int main(int argc, char** argv) try {
     // Hosted runs capture stdout through a pipe. Keep the last successful
     // check visible even if a native dependency terminates the process.
-    if (argc>=3) std::setvbuf(stdout,nullptr,_IONBF,0);
+    unsigned seconds=0;
+    if (argc>=2 && std::strcmp(argv[1],"--soak-vencord-settings")==0) {
+        seconds=3600;
+        if (argc==3) {
+            const auto end=argv[2]+std::strlen(argv[2]);
+            const auto result=std::from_chars(argv[2],end,seconds);
+            if (result.ec!=std::errc{} || result.ptr!=end || seconds<30 || seconds>3600) return 2;
+        } else if (argc!=2) return 2;
+    }
+    if (argc>=3 || seconds) std::setvbuf(stdout,nullptr,_IONBF,0);
     // Simulate the fixed trailer of a Git-generated ZIP without depending on Git.
     for (const auto length : {40u, 64u}) {
         const std::string id(length, 'b');
@@ -195,14 +206,14 @@ int main(int argc, char** argv) try {
         return ok ? 0 : 1;
     }
 
-    const bool stressSettings=argc==2 && std::strcmp(argv[1],"--stress-vencord-settings")==0;
+    const bool stressSettings=seconds || (argc==2 && std::strcmp(argv[1],"--stress-vencord-settings")==0);
     const bool settingViews=stressSettings || (argc==2 && std::strcmp(argv[1],"--test-vencord-settings")==0);
     const bool components=argc==2 && std::strcmp(argv[1],"--test-components")==0;
     const bool composer=argc==2 && std::strcmp(argv[1],"--test-composer")==0;
     const bool serverList=argc==2 && std::strcmp(argv[1],"--test-server-list")==0;
     const bool userSettings=argc==2 && std::strcmp(argv[1],"--test-user-settings")==0;
     if (settingViews || components || composer || serverList || userSettings || (argc == 2 && std::strcmp(argv[1],"--test-search-menu")==0)) {
-        const bool ok=settingViews ? bp::test::originalSettingViews(client,stressSettings) :
+        const bool ok=settingViews ? bp::test::originalSettingViews(client,stressSettings,seconds) :
             userSettings ? bp::test::originalUserSettings(client) :
             serverList ? bp::test::originalServerList(client) :
             composer ? bp::test::originalChatButton(client) : components ? bp::test::originalComponents(client) :
@@ -217,7 +228,7 @@ int main(int argc, char** argv) try {
     if (argc>=3 && !bp::test::themeWorker(client,workspace,bp::fs::path(argv[2]))) {
         std::puts("FAIL theme worker contract"); return 1;
     }
-    if (!bp::test::moduleSubscriptions(client,workspace)) return 1;
+    if (!bp::test::moduleSubscriptions(client,workspace) || !bp::test::speechLifecycle(client,workspace)) return 1;
     if (!bp::test::spriteStyles(client,workspace)) {
         std::puts("FAIL CSS sprite style contract"); return 1;
     }
@@ -1418,6 +1429,27 @@ int main(int argc, char** argv) try {
             if (pixel!=expected) std::printf("FAIL color pixel %08x expected %08x\n",pixel,expected);
             return pixel==expected;
         };
+        {
+            bp::PanelAppearance palette;
+            palette.hasColors=1;
+            palette.custom=(1u<<2) | (1u<<4);
+            palette.colors[2]=0x183652;
+            palette.colors[4]=0x123456;
+            probe.setPanelAppearance(palette);
+            if (!colorPixel(R"JS(BdApi.DOM.addStyle("tokens",".counter{background:var(--control-primary-background-default)}"))JS",0xff123456) ||
+                !colorPixel(R"JS(BdApi.DOM.addStyle("tokens",".counter{background:var(--background-primary)}"))JS",0xff183652))
+                return 1;
+            palette.colors[2]=0x804020;
+            palette.alpha[2]=128;
+            probe.setPanelAppearance(palette);
+            if (!colorPixel("void 0",0x80402010) ||
+                !colorPixel(R"JS(BdApi.DOM.addStyle("tokens",":root{--background-primary:#bbaadd}.counter{background:var(--background-primary)}"))JS",
+                    0xffbbaadd)) return 1;
+            probe.setPanelAppearance({});
+            if (!colorPixel(R"JS(BdApi.DOM.addStyle("tokens",".counter{background:var(--control-primary-background-default)}"))JS",0xff5865f2) ||
+                !colorPixel(R"JS(BdApi.DOM.removeStyle("tokens"))JS",0xffaabbcc)) return 1;
+            std::puts("PASS palette aliases native pixels live alpha plugin precedence and reset");
+        }
         if (!colorPixel(R"JS(BdApi.DOM.addStyle("channels",":root{--ink:240 100% 50%}.counter{background:hsl(var(--ink) / 50%)}"))JS",0x80000080) ||
             !colorPixel(R"JS(BdApi.DOM.addStyle("channels",".counter{background:var(--miss,rgba(var(--raw, 17, 34, 51),1))}"))JS",0xff112233) ||
             !colorPixel(R"JS(BdApi.DOM.addStyle("channels",".counter{--tone:75% 0.1 215;background:oklch(var(--tone))}"))JS",0xff58bed5) ||

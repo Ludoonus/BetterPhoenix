@@ -213,8 +213,61 @@ function hex(value) {
     if (/^#?[0-9a-f]{3}$/i.test(value)) return "#" + value.slice(-3).toLowerCase().replace(/./g, c => c + c);
 }
 
-function ColorField({ item, value, disabled, change, invalid }) {
-    const [expanded, setExpanded] = useState(false);
+function swatchText(ink) {
+    const [r, g, b] = ink.slice(1).match(/../g).map(part => parseInt(part, 16));
+    return r * 299 + g * 587 + b * 114 > 145000 ? "#111214" : "#ffffff";
+}
+
+function Swatches({ colors, current, disabled, accept }) {
+    if (!Array.isArray(colors)) return null;
+    const inks = colors.map(hex).filter(Boolean);
+    const rows = [];
+    const columns = Math.min(10, Math.ceil(inks.length / Math.max(1, Math.ceil(inks.length / 10))));
+    for (let start = 0; start < inks.length; start += columns) {
+        rows.push(<div key={start} className="bd-setting-row">
+            {inks.slice(start, start + columns).map((ink, i) =>
+                <button key={i} className="bd-setting-control" aria-label={ink}
+                    aria-pressed={ink === current} style={{ backgroundColor: ink, color: swatchText(ink) }}
+                    disabled={disabled} onClick={() => accept(ink)}>{ink === current ? "✓" : null}</button>)}
+        </div>);
+    }
+    return rows;
+}
+
+// The shared Discord component returns a number. A nested editor keeps draft
+// input private until the user saves, including when opened over another modal.
+export function ColorPicker({ color, label, className = "", suggestedColors, disabled, onChange, ...props }) {
+    useStyle();
+    const ink = hex(color) ?? "#000000";
+    const name = props["aria-label"] || (typeof label === "string" ? label : "Choose color");
+    function choose() {
+        if (disabled) return;
+        openModal(function Editor({ onClose }) {
+            const [draft, setDraft] = useState(parseInt(ink.slice(1), 16));
+            const [error, setError] = useState("");
+            return <Modal title={name} onClose={onClose}
+                actions={[
+                    { text: "Cancel", variant: "secondary", onClick: onClose },
+                    { text: "Save color", disabled: !!error, onClick() {
+                        if (!error && draft !== color) onChange?.(draft);
+                        onClose();
+                    } }
+                ]}>
+                <ColorField item={{ name: "Hex color", colors: suggestedColors }} value={draft}
+                    expandedInitially change={next => { setDraft(next); setError(""); }} invalid={setError} />
+                {error && <div role="alert" className="bd-setting-note">{error}</div>}
+            </Modal>;
+        });
+    }
+    return <div className={className}>
+        <button aria-label={name} aria-haspopup="dialog" className="bd-setting-control bd-setting-swatch"
+            style={{ backgroundColor: ink }} disabled={disabled} onClick={choose} />
+        {label}
+    </div>;
+}
+
+function ColorField({ item, value, disabled, change, invalid, expandedInitially = false }) {
+    const [expanded, setExpanded] = useState(expandedInitially);
     const color = hex(value) ?? "#000000";
     function accept(text) {
         const next = hex(text.trim());
@@ -242,9 +295,7 @@ function ColorField({ item, value, disabled, change, invalid }) {
                             event.target.valueAsNumber.toString(16).padStart(2, "0") + color.slice(start + 2))} />
                 </div>;
             })}
-            {Array.isArray(item.colors) && item.colors.map(hex).filter(Boolean).map((ink, i) =>
-                <button key={i} className="bd-setting-control" aria-label={ink}
-                    style={{ backgroundColor: ink }} disabled={disabled} onClick={() => accept(ink)} />)}
+            <Swatches colors={item.colors} current={color} disabled={disabled} accept={accept} />
         </>}
     </div>;
 }

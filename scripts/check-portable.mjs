@@ -20,7 +20,8 @@ function option(name, fallback) {
 }
 const browseVencord = args.includes('--browse-vencord');
 if (browseVencord && !args.includes('--vencord-zip')) throw Error('Use --browse-vencord with the pinned --vencord-zip.');
-const inspectRuntime = args.includes('--inspect-runtime');
+const soakRuntime = args.includes('--soak-runtime');
+const inspectRuntime = args.includes('--inspect-runtime') || soakRuntime;
 if (inspectRuntime && !args.includes('--vencord-zip')) throw Error('Use --inspect-runtime with the pinned --vencord-zip.');
 const capturePanel = args.includes('--capture-panel');
 if (capturePanel && !args.includes('--phoenix-panel')) throw Error('--capture-panel needs --phoenix-panel.');
@@ -181,7 +182,7 @@ try {
       throw Error('Vencord compiler results changed. Review docs/research/VENCORD_IMPORT.tsv.\n' + changed.join('\n'));
     }
     console.log('PASS compile-only catalogue %d compiled, %d blocked, %d checked', compiled.size, entries.size - compiled.size, entries.size);
-    if (inspectRuntime) await checkRuntime({ project, execute, audit, temporary, environment, entries });
+    if (inspectRuntime) await checkRuntime({ project, execute, audit, temporary, environment, entries, soakRuntime });
     const asyncStart = await execute(audit, ['--test-async-original'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 15000 });
     if (!asyncStart.stdout.includes('PASS original ShikiCodeblocks import and unavailable offline resource rollback'))
@@ -203,6 +204,9 @@ try {
     for (const marker of [
       'PASS original Vencord setting components lazy UI checkbox label keyboard persistent reload cleanup',
       'PASS original Vencord text selection and slider editors native keyboard live values cleanup',
+      'PASS shared search filters pages and delivers original typed option values',
+      'PASS original VcNarrator voice section uses the local list without speaking',
+      'PASS original ClientTheme palette native picker cancel save callback CSS variables and restart',
       'PASS original ConsoleJanitor nested checkbox labels, native state and restart',
       'PASS original SendTimestamps time examples rendered without a chat connection',
       'PASS original rule editor without activating plugin or providing a composer',
@@ -218,6 +222,7 @@ try {
       const evidence = await mkdtemp(path.join(base, 'vencord-settings-'));
       for (const frame of ['player-settings', 'player-settings-enabled', 'search-settings', 'volume-settings',
         'filter-settings', 'filter-restored', 'time-examples',
+        'color-settings', 'color-picker', 'color-restored', 'voice-settings',
         'rule-settings', 'rule-inactive', 'rule-expanded', 'rule-preview', 'rule-dragging', 'rule-reordered',
         'tag-create', 'tag-invalid', 'tag-filled', 'tag-list']) {
         const image = await readFile(path.join(viewDir, frame + '.png'));

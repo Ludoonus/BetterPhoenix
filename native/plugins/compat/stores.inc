@@ -95,6 +95,95 @@ R"STORES(
             for (const notify of reducers.get(serverChange)) notify(changed);
         }
 
+        // These stores describe the local renderer. No Discord account
+        // preferences or synced gradient preset IDs are available here.
+        const appearanceChange=Symbol();
+        let themeState=Object.freeze({theme:"dark"}), background=null;
+        const themeListeners=new Set();
+        class ThemeStore {
+            static displayName="ThemeStore";
+            get theme() { return themeState.theme; }
+            getState() { return themeState; }
+        }
+        class ClientThemesBackgroundStore {
+            static displayName="ClientThemesBackgroundStore";
+            getLinearGradient() { return background; }
+        }
+        register(ThemeStore.displayName, appearanceChange, new ThemeStore(), flags=>flags.palette, ()=>{
+            themeListeners.clear();
+            themeState=Object.freeze({theme:"dark"});
+        });
+        register(ClientThemesBackgroundStore.displayName, appearanceChange,
+            new ClientThemesBackgroundStore(), flags=>flags.background, ()=>{background=null;});
+
+        const scheme=()=>themeState.theme==="light" ? "light" : "dark";
+        if (typeof window!=="undefined" && typeof window.matchMedia==="function") {
+            const nativeMedia=window.matchMedia;
+            window.matchMedia=globalThis.matchMedia=query=>{
+                const media=String(query);
+                const test=media.length<=512 && /^\s*\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)\s*$/i.exec(media);
+                if (!test) return nativeMedia(media);
+                const expected=test[1].toLowerCase();
+                const listeners=new Map();
+                let onchange=null;
+                function subscribe() {
+                    if (!listeners.size && !onchange) { themeListeners.delete(notify); return; }
+                    if (!themeListeners.has(notify) && themeListeners.size>=256) throw RangeError("Too many media queries");
+                    themeListeners.add(notify);
+                }
+                const list={
+                    media,
+                    get matches(){ return scheme()===expected; },
+                    get onchange(){ return onchange; },
+                    set onchange(fn){ onchange=typeof fn==="function" ? fn : null; subscribe(); },
+                    addListener(fn) { this.addEventListener("change",fn); },
+                    removeListener(fn) { this.removeEventListener("change",fn); },
+                    addEventListener(type,fn,options) {
+                        if (type!=="change" || listeners.has(fn) ||
+                            (typeof fn!=="function" && typeof fn?.handleEvent!=="function")) return;
+                        if (listeners.size>=256) throw RangeError("Too many media listeners");
+                        listeners.set(fn,!!options?.once);
+                        subscribe();
+                    },
+                    removeEventListener(type,fn) {
+                        if (type==="change") { listeners.delete(fn); subscribe(); }
+                    }
+                };
+                function notify() {
+                    const event={type:"change",media,matches:list.matches,target:list,currentTarget:list};
+                    const call=fn=>{
+                        try { typeof fn==="function" ? fn.call(list,event) : fn.handleEvent(event); }
+                        catch (e) { console.error("Media query",String(e)); }
+                    };
+                    for (const [fn,once] of [...listeners]) {
+                        if (!listeners.has(fn)) continue;
+                        if (once) list.removeListener(fn);
+                        call(fn);
+                    }
+                    if (onchange) call(onchange);
+                }
+                return list;
+            };
+        }
+        function appearance(theme,colors,gradient,tokens) {
+            document[Symbol.for("betterphoenix.palette")]=tokens ? Object.freeze(tokens) : undefined;
+            const previous=themeState, oldScheme=scheme();
+            const palette=previous.theme!==theme || !!previous.colors!==!!colors ||
+                (colors && Object.keys(colors).some(k=>previous.colors?.[k]!==colors[k]));
+            const changed=background!==gradient;
+            if (palette) themeState=Object.freeze({theme,colors:colors && Object.freeze(colors)});
+            background=gradient;
+            const root=document.documentElement;
+            if (root && previous.theme!==theme) root.classList.remove("theme-"+previous.theme);
+            if (root) root.classList.add("theme-"+theme);
+            if (palette || changed) {
+                for (const notify of reducers.get(appearanceChange))
+                    notify({palette,background:changed});
+            }
+            if (oldScheme!==scheme()) for (const notify of [...themeListeners])
+                if (themeListeners.has(notify)) notify();
+        }
+
         let focused = false;
         const focusChange = Symbol();
         class WindowStore {
@@ -146,6 +235,7 @@ R"STORES(
 
         return {
             entries: Object.freeze(entries),
+            appearance,
             focus(value) { this.dispatch(focusChange, value); },
             dispatch(type, event) {
                 if (account || type==="CONNECTION_OPEN") dispatchList(type,event);

@@ -5,8 +5,9 @@ import { parse } from "./markup";
 import { useStateFromStores } from "./hooks";
 import { Modal, openModal, closeModal, openModalLazy, closeAllModals, modalComponents } from "./modals";
 import { components as Menu } from "./menu";
-import { Checkbox, Select, TextArea, TextInput } from "./inputs";
-export { React, Checkbox, Select, TextArea, TextInput };
+import { Checkbox, SearchableSelect, Select, TextArea, TextInput } from "./inputs";
+import { ColorPicker } from "./bd-settings";
+export { React, Checkbox, SearchableSelect, Select, TextArea, TextInput, ColorPicker };
 export const {
     useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState
 } = React;
@@ -27,6 +28,8 @@ export const UserGuildJoinRequestStore = globalThis.BdApi.Webpack.getStore("User
 export const GuildChannelStore = globalThis.BdApi.Webpack.getStore("GuildChannelStore");
 export const ActiveJoinedThreadsStore = globalThis.BdApi.Webpack.getStore("ActiveJoinedThreadsStore");
 export const ReadStateStore = globalThis.BdApi.Webpack.getStore("ReadStateStore");
+export const ThemeStore = globalThis.BdApi.Webpack.getStore("ThemeStore");
+export const ClientThemesBackgroundStore = globalThis.BdApi.Webpack.getStore("ClientThemesBackgroundStore");
 export const WindowStore = globalThis.BdApi.Webpack.getStore("WindowStore");
 export const FluxDispatcher = globalThis.BdApi.Webpack.getByKeys("dispatch", "subscribe");
 
@@ -147,7 +150,7 @@ modules.set("parser", Parser);
 modules.set("flux", Flux);
 modules.set("context-menu", ContextMenuApi);
 modules.set("menu-components", Menu);
-modules.set("common", { showToast, Clickable, Tooltip, Slider, Checkbox, Select, TextArea, TextInput, useStateFromStores });
+modules.set("common", { showToast, Clickable, Tooltip, Slider, ColorPicker, Checkbox, SearchableSelect, Select, TextArea, TextInput, useStateFromStores });
 modules.set("button-classes", {
     button: "bp-button", buttonWrapper: "bp-button-wrapper", notificationDot: "bp-notification-dot"
 });

@@ -102,7 +102,7 @@ export async function desktopCatalog(project) {
   );
 }
 
-export async function checkRuntime({ project, execute, audit, temporary, environment, entries }) {
+export async function checkRuntime({ project, execute, audit, temporary, environment, entries, soakRuntime = false }) {
   const options = { cwd: temporary, env: environment, windowsHide: true, timeout: 180000, maxBuffer: 256 * 1024 };
   const result = await execute(audit, ['--inspect-vencord-runtime'], options);
   const { table, loaded, started, completed, editors, commandPlugins, configurable, partial } = inventory(result.stdout, entries);
@@ -116,7 +116,12 @@ export async function checkRuntime({ project, execute, audit, temporary, environ
   console.log('PASS isolated runtime %d entries loaded, %d started, %d stopped, %d settings available, %d command plugins, %d total',
     loaded, started, completed, editors, commandPlugins, entries.size);
   console.log('PASS original settings before activation %d with controls, %d partial', configurable, partial);
-  const stress = await execute(audit, ['--stress-vencord-settings'], options);
+  const stress = await execute(audit, [soakRuntime ? '--soak-vencord-settings' : '--stress-vencord-settings'],
+    soakRuntime ? { ...options, timeout: 3_720_000 } : options);
+  if (soakRuntime) {
+    const proof = /PASS paced 3600 seconds, 100 hidden and restored settings sessions, no hidden frames, elapsed_ms=(\d+)/.exec(stress.stdout);
+    if (!proof || Number(proof[1]) < 3_600_000) throw Error('Incomplete one-hour visibility and resource test.');
+  }
   if (!stress.stdout.includes('PASS original player 100 fresh worker lifetimes settings open dismiss resource bounds'))
     throw Error('Incomplete worker resource test.');
   console.log(stress.stdout.trim());

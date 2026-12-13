@@ -15,6 +15,7 @@
 #ifndef BETTERPHOENIX_JS_COMPAT_HPP
 #define BETTERPHOENIX_JS_COMPAT_HPP
 #include "addon_catalog.hpp"
+#include "../panel_appearance.hpp"
 #include <filesystem>
 #include <memory>
 #include <functional>
@@ -50,6 +51,7 @@ public:
     bool flushStorage(bool accept = false);
     HWND keyboardPanel() const;
     void setPanelCss(const std::string& css);
+    void setPanelAppearance(const PanelAppearance& appearance);
     bool shortcut(WORD word=0);
     void setCommandWindow(std::function<void(bool)> notify) { commandWindow_=std::move(notify); }
     // A module may register at evaluation time. Keep those registrations in
@@ -61,6 +63,8 @@ public:
     bool hasSettings();
     void enableSettingsOnly();
     bool settingsOnly() const;
+    void enableSpeechOutput();
+    std::uint64_t speechBytesProduced() const;
     bool settingsDialogOpen() const;
     std::string editSettings(const std::string& request, const vencord::SettingViews* views = nullptr);
     std::wstring takeNotice();

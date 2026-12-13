@@ -14,7 +14,7 @@ namespace bp::addon {
 // identity before launch and updates the client window only on status changes.
 // This is fault containment, not a sandbox for arbitrary native code.
 struct Channel {
-    static constexpr DWORD version=13;
+    static constexpr DWORD version=14;
     DWORD protocol, settingsOnly;
     enum Dialog : LONG { Waiting, Open, Closed };
     volatile LONG dialog;
@@ -55,10 +55,12 @@ struct Channel {
     enum : LONG { idle, writing, readyCss, reading };
     volatile LONG cssState;
     char css[maxPanelCssBytes+1];
-    bool publishCss(const std::string& sheet) {
-        if (sheet.size()>maxPanelCssBytes) return false;
+    PanelAppearance appearance;
+    bool publishCss(const std::string& sheet,const PanelAppearance& next={}) {
+        if (sheet.size()>maxPanelCssBytes || !next.valid()) return false;
         if (InterlockedCompareExchange(&cssState,writing,idle)!=idle &&
             InterlockedCompareExchange(&cssState,writing,readyCss)!=readyCss) return false;
+        appearance=next;
         memcpy(css,sheet.c_str(),sheet.size()+1);
         InterlockedExchange(&cssState,readyCss);
         return true;
@@ -66,8 +68,9 @@ struct Channel {
     void receiveCss(PluginHost& host) {
         if (cssState!=readyCss || InterlockedCompareExchange(&cssState,reading,readyCss)!=readyCss) return;
         std::string sheet(css,strnlen_s(css,std::size(css)));
+        const auto current=appearance;
         InterlockedExchange(&cssState,idle);
-        host.setPanelCss(sheet);
+        host.setPanelCss(sheet,current);
     }
     // Manager -> worker only. Keys are UTF-8, separated by NUL. Replace a
     // pending snapshot as a unit, never block the UI waiting for a reader.
@@ -211,7 +214,8 @@ struct Mapping {
 class Worker {
     Mapping mapping_;
     MusicSources lastSources_;
-    std::optional<std::string> pendingCss_;
+    struct StyleUpdate { std::string css; PanelAppearance appearance; };
+    std::optional<StyleUpdate> pendingCss_;
     std::optional<PluginRegistrySnapshot> pendingRegistry_;
     HANDLE job_ = nullptr, process_ = nullptr;
     DWORD thread_ = 0;
@@ -234,7 +238,8 @@ public:
     }
 
     bool launch(const fs::path& app, const fs::path& workspace, PluginInfo& p, HWND client,
-                const std::string& css, const PluginRegistrySnapshot& registry, bool settingsOnly=false) {
+                const std::string& css, const PluginRegistrySnapshot& registry, bool settingsOnly=false,
+        const PanelAppearance& appearance={}) {
         p.status = L"Could not start an isolated plugin process.";
         SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
         if (!mapping_.attach(CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE,
@@ -247,7 +252,7 @@ public:
             p.status = L"Enabled plugin names exceed the 64 KiB worker limit.";
             return false;
         }
-        if (!css.empty() && !channel.publishCss(css)) return false;
+        if (!channel.publishCss(css,appearance)) return false;
         const auto file = p.entryFile.lexically_relative(workspace).wstring();
         if (file.empty() || file.size() >= std::size(channel.entry) || p.id.size() >= std::size(channel.id)) {
             p.status = L"Plugin ID or entry path is too long.";
@@ -376,9 +381,9 @@ public:
         return true;
     }
 
-    void setPanelCss(const std::string& css) {
-        if (mapping_.data->publishCss(css)) pendingCss_.reset();
-        else pendingCss_=css;
+    void setPanelCss(const std::string& css,const PanelAppearance& appearance={}) {
+        if (mapping_.data->publishCss(css,appearance)) pendingCss_.reset();
+        else pendingCss_=StyleUpdate{css,appearance};
     }
     void setRegistry(const PluginRegistrySnapshot& snapshot) {
         if (mapping_.data->publishRegistry(snapshot)) pendingRegistry_.reset();
@@ -390,7 +395,7 @@ public:
         auto& channel = *mapping_.data;
         channel.bind(client);
         if (pendingRegistry_ && channel.publishRegistry(*pendingRegistry_)) pendingRegistry_.reset();
-        if (pendingCss_ && channel.publishCss(*pendingCss_)) pendingCss_.reset();
+        if (pendingCss_ && channel.publishCss(pendingCss_->css,pendingCss_->appearance)) pendingCss_.reset();
         const auto tick = static_cast<ULONGLONG>(InterlockedCompareExchange64(&channel.lastTick, 0, 0));
         return GetTickCount64() - tick < 5000;
     }

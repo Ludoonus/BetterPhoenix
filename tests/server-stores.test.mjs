@@ -14,12 +14,14 @@ const code = extract([files[0], ...files.slice(2)]);
 function worker(host) {
   let loads = 0;
   const errors = [];
-  const { webpack, clear } = runInNewContext(code + '\n({ webpack, clear: flux.clear })', {
+  const window = { matchMedia: () => ({ native: true }) };
+  const { webpack, clear, appearance } = runInNewContext(code + '\n({ webpack, clear: flux.clear, appearance: stores.appearance })', {
+    window,
     loadServerList() { ++loads; return runInNewContext(extract([files[1]]), {}, { timeout: 1000 }); },
     VencordHost: host, document: {}, console: { error: (...args) => errors.push(args) }
   }, { timeout: 1000 });
   const dispatcher = webpack.getByKeys('dispatch', 'subscribe');
-  return { webpack, clear, errors, get loads() { return loads; }, emit: event => dispatcher.dispatch(event), ...webpack.Stores };
+  return { webpack, clear, appearance, window, errors, get loads() { return loads; }, emit: event => dispatcher.dispatch(event), ...webpack.Stores };
 }
 
 function connection() {
@@ -58,6 +60,56 @@ test('BetterDiscord store lookup, immutable snapshots, replacement and worker is
   a.emit(connection());
   assert.equal(events.length, 3);
   assert.deepEqual(a.errors, []);
+});
+
+test('worker-local theme subscriptions, immutable snapshots, atomic gradients and color scheme changes', () => {
+  const a = worker(), b = worker();
+  const theme = a.webpack.getStore('ThemeStore');
+  const wallpaper = a.webpack.getStore('ClientThemesBackgroundStore');
+  const events = [];
+  const light = a.window.matchMedia(' (PREFERS-color-SCHEME: Light) ');
+  const dark = a.window.matchMedia('(prefers-color-scheme:dark)');
+  assert.equal(light.matches, false);
+  assert.equal(dark.matches, true);
+  assert.equal(a.window.matchMedia('(prefers-reduced-motion: reduce)').native, true);
+  const watch = e => events.push([e.type, e.target === light, e.matches]);
+  light.addListener(watch);
+  light.addListener(watch);
+  dark.addEventListener('change', { handleEvent: e => events.push(['once', e.matches]) }, { once: true });
+  dark.onchange = () => { throw Error('isolated'); };
+  const profile = () => events.push([theme.theme, wallpaper.getLinearGradient()]);
+  theme.addChangeListener(profile);
+  wallpaper.addChangeListener(() => events.push(['gradient', theme.getState().colors.accent]));
+  const gradient = 'linear-gradient(90deg, red, blue)';
+  a.appearance('light', { accent: 0x112233 }, gradient);
+  const snapshot = theme.getState();
+  assert.ok(Object.isFrozen(snapshot) && Object.isFrozen(snapshot.colors));
+  assert.throws(() => { snapshot.colors.accent = 0; }, TypeError);
+  assert.deepEqual(events, [['light', gradient], ['gradient', 0x112233], ['change', true, true], ['once', false]]);
+  assert.equal(a.errors.length, 1);
+  assert.equal(wallpaper.gradientPreset, undefined);
+  assert.equal(b.ThemeStore.theme, 'dark');
+  assert.equal(b.ClientThemesBackgroundStore.getLinearGradient(), null);
+  a.appearance('light', { accent: 0x112233 }, gradient);
+  assert.equal(theme.getState(), snapshot);
+  assert.equal(events.length, 4);
+  a.emit({ type: 'THEME_UPDATE', theme: 'dark' });
+  assert.equal(theme.theme, 'light');
+  dark.onchange = null;
+  a.appearance('midnight', { accent: 0 }, gradient);
+  a.appearance('midnight', { accent: 0 }, null);
+  assert.equal(snapshot.colors.accent, 0x112233);
+  assert.deepEqual(events.slice(4), [['midnight', gradient], ['change', true, false], ['gradient', 0]]);
+  light.removeListener(watch);
+  theme.removeChangeListener(profile);
+  a.appearance('light', { accent: 0 }, null);
+  light.onchange = watch;
+  theme.addChangeListener(profile);
+  a.clear();
+  a.appearance('darker', { accent: 0 }, gradient);
+  assert.equal(events.length, 7);
+  assert.equal(a.errors.length, 1);
+  assert.equal(a.loads, 0);
 });
 
 test('malformed batches cannot partially update stores or acknowledge stale message IDs', () => {

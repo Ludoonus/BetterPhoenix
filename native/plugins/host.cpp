@@ -152,6 +152,7 @@ struct PluginHost::Impl {
     std::list<PluginInfo> plugins;
     fs::path workerApp;
     std::string panelCss;
+    PanelAppearance appearance;
     std::map<std::wstring, std::unique_ptr<addon::Worker>> workers;
 
     std::set<std::string> enabledKeys;
@@ -216,14 +217,20 @@ struct PluginHost::Impl {
 PluginHost::PluginHost(fs::path workspace, HWND)
     : impl_(new Impl(std::move(workspace))) {}
 
-void PluginHost::setPanelCss(const std::string& css) {
+void PluginHost::setPanelCss(const std::string& css, const PanelAppearance& appearance) {
     if (css.size()>maxPanelCssBytes || css.find('\0')!=std::string::npos)
         throw std::runtime_error("Invalid compiled plugin stylesheet.");
-    if (impl_->panelCss==css) return;
+    if (!appearance.valid()) throw std::runtime_error("Invalid plugin appearance.");
+    const auto sheetChanged=impl_->panelCss!=css;
+    if (!sheetChanged && impl_->appearance==appearance) return;
     impl_->panelCss=css;
-    for (auto& [id,worker] : impl_->workers) worker->setPanelCss(css);
-    for (const auto& p : impl_->plugins)
-        if (p.jsRuntime) static_cast<compat::JsCompatRuntime*>(p.jsRuntime)->setPanelCss(css);
+    impl_->appearance=appearance;
+    for (auto& [id,worker] : impl_->workers) worker->setPanelCss(css,appearance);
+    for (const auto& p : impl_->plugins) if (p.jsRuntime) {
+        const auto runtime=static_cast<compat::JsCompatRuntime*>(p.jsRuntime);
+        runtime->setPanelAppearance(appearance);
+        if (sheetChanged) runtime->setPanelCss(css);
+    }
 }
 
 void PluginHost::setThemeLibrary(const std::vector<compat::PluginRecord>& entries, uint32_t enabled) {
@@ -539,6 +546,7 @@ bool PluginHost::pollView(const std::wstring& id, std::string& response) {
 
 const PluginRegistrySnapshot& PluginHost::registrySnapshot() const { return impl_->snapshot; }
 const std::string& PluginHost::panelCss() const { return impl_->panelCss; }
+const PanelAppearance& PluginHost::panelAppearance() const { return impl_->appearance; }
 
 bool PluginHost::settingsDialogOpen(const std::wstring& id) const {
     const auto* p=impl_->byId(id);
@@ -557,7 +565,7 @@ bool PluginHost::loadModule(const std::wstring& id, bool settingsOnly) {
         if (!fs::exists(p->entryFile) || (!p->spriteFile.empty() && !fs::exists(p->spriteFile))) { p->status = L"Plugin source or sprite is missing"; return false; }
         if (!impl_->workerApp.empty()) {
             auto worker = std::make_unique<addon::Worker>();
-            if (!worker->launch(impl_->workerApp, impl_->workspace, *p, clientWindow(), impl_->panelCss, impl_->snapshot)) return false;
+            if (!worker->launch(impl_->workerApp, impl_->workspace, *p, clientWindow(), impl_->panelCss, impl_->snapshot, false, impl_->appearance)) return false;
             impl_->workers[id] = std::move(worker);
             p->running = true;
             p->status = L"Running in a separate process";
@@ -566,6 +574,7 @@ bool PluginHost::loadModule(const std::wstring& id, bool settingsOnly) {
         auto* runtime = new bp::compat::JsCompatRuntime(clientWindow(), settingsOnly ? fs::path{} : p->spriteFile, p->entryFile);
         if (p->folderPackage && p->spriteFile.empty() && !vencord::generated(p->entryFile))
             runtime->setPackageRoot(p->directory);
+        runtime->setPanelAppearance(impl_->appearance);
         runtime->setPluginCatalog(impl_->catalog);
         runtime->setThemeCatalog(impl_->themes);
         if (settingsOnly) runtime->enableSettingsOnly();
@@ -576,6 +585,7 @@ bool PluginHost::loadModule(const std::wstring& id, bool settingsOnly) {
         runtime->setPluginLookup([this](const std::string& key) { return impl_->enabledKeys.contains(key); });
         runtime->setClientWindowResolver([this] { return clientWindow(); });
         runtime->setMotionPreference(motionPreference_);
+        if (!settingsOnly) runtime->enableSpeechOutput();
         // Use one passive, in-memory layer per visual JS package. Discord's
         // partial redraws cannot reliably retire a stale text row or sprite.
         if (p->spriteFile.empty() && (p->capabilities & BPH_CAP_OVERLAY)) runtime->enableNativePanel();

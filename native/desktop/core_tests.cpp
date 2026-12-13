@@ -741,6 +741,21 @@ void testGradients() {
         require(!gradient(bad),"Invalid gradient accepted");
     }
     const Theme base=preset(1);
+    auto wallpaper=quick_css::compile(base,R"CSS(
+        :root { --ink:#004080; --background-image:linear-gradient(to bottom, var(--ink), blue) }
+        body { background:linear-gradient(to right, var(--ink), transparent); }
+    )CSS");
+    require(wallpaper.hasImage() && wallpaper.gradient.find("to right")!=std::string::npos &&
+        wallpaper.gradient.find("#004080")!=std::string::npos && !wallpaper.wallpaper &&
+        wallpaper.localImage.empty() && wallpaper.theme.wallpaperAsset.empty(),
+        "Resolved body gradient must override the variable and require explicit import");
+    wallpaper=quick_css::compile(base,":root{--background-image:linear-gradient(red, blue)}");
+    require(wallpaper.hasImage() && !wallpaper.gradient.empty(),"Variable gradient is missing");
+    wallpaper=quick_css::compile(base,R"CSS(
+        :root{--accent:#123} body{background-image:linear-gradient(red,blue),url(b.png)}
+        .card{background-image:linear-gradient(yellow,green)}
+    )CSS");
+    require(!wallpaper.hasImage(),"Promoted a layered or panel background to wallpaper");
     const auto shared=R"CSS(
         :root { --a: 32, 42, 52; --b: #6496c8; --angle: 0.25turn;
                 --fill:linear-gradient(var(--angle),rgb(var(--a)),var(--b)) }
@@ -1509,6 +1524,54 @@ void testImages(const fs::path& root) {
     const auto reopened = Model(root).imageInfo(image.assetPath);
     require(reopened.displayName == image.displayName && reopened.sourceBytes == image.sourceBytes, "Image details must survive reopening");
     require(model.importImage(source).assetPath == image.assetPath, "Identical images should reuse one content-addressed asset");
+    const std::string fill="linear-gradient(to right, #ff0000 50%, rgba(0,0,255,0.5) 50%)";
+    const auto painted=importGradient(root,fill,4,3);
+    const auto gradientInfo=Model(root).imageInfo(painted.assetPath);
+    require(painted.width==4 && painted.height==3 && painted.gradient==fill && gradientInfo.gradient.empty() &&
+        gradientInfo.displayName==L"CSS gradient" && painted.file==gradientInfo.file &&
+        importGradient(root,fill,4,3).assetPath==painted.assetPath &&
+        importGradient(root,fill,4,3,1).assetPath!=painted.assetPath &&
+        image.gradient.empty() && reopened.gradient.empty(),"CSS gradient persistence or caching");
+    {
+        winrt::com_ptr<IWICImagingFactory> imaging;
+        winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,
+            IID_PPV_ARGS(imaging.put())));
+        winrt::com_ptr<IWICBitmapDecoder> decoder;
+        winrt::check_hresult(imaging->CreateDecoderFromFilename(painted.file.c_str(),nullptr,GENERIC_READ,
+            WICDecodeMetadataCacheOnLoad,decoder.put()));
+        winrt::com_ptr<IWICBitmapFrameDecode> frame;
+        winrt::check_hresult(decoder->GetFrame(0,frame.put()));
+        winrt::com_ptr<IWICBitmapSource> colors;
+        winrt::check_hresult(WICConvertBitmapSource(GUID_WICPixelFormat32bppRGBA,frame.get(),colors.put()));
+        std::array<BYTE,4*4*3> output{};
+        winrt::check_hresult(colors->CopyPixels(nullptr,16,static_cast<UINT>(output.size()),output.data()));
+        for (int y=0;y<3;y++) for (int x=0;x<4;x++) {
+            const auto* px=output.data()+16*y+4*x;
+            require(x<2 ? px[0]==255 && px[1]==0 && px[2]==0 && px[3]==255 :
+                px[0]==0 && px[1]==0 && px[2]==255 && px[3]==128,
+                "Gradient changed direction, transparency or hard stop after PNG encoding");
+        }
+    }
+    const std::string otherFill="linear-gradient(to right, red 50%, rgba(0,0,255,0.5) 50%)";
+    const auto selected=importGradient(root,otherFill,4,3);
+    require(selected.assetPath==painted.assetPath && selected.gradient!=painted.gradient,
+            "Equivalent gradients should share only the encoded pixels");
+    Theme first=preset(0);
+    first.wallpaperAsset=painted.assetPath;
+    first.wallpaperGradient=painted.gradient;
+    auto second=first;
+    second.wallpaperGradient=selected.gradient;
+    require(parseTheme(serializeTheme(first)).wallpaperGradient==fill &&
+            parseTheme(serializeTheme(second)).wallpaperGradient==otherFill,
+            "Shared gradient metadata crossed profiles");
+    second.wallpaperGradient="url(local-file.png)";
+    rejects([&]{serializeTheme(second);},"Unvalidated wallpaper metadata");
+    first.wallpaperAsset.clear();
+    rejects([&]{serializeTheme(first);},"Gradient without approved pixels");
+    rejects([&]{importGradient(root,fill,0,4);},"Empty gradient width");
+    rejects([&]{importGradient(root,fill+", URL(fake)",4,2);},"Layered background");
+    rejects([&]{importGradient(root,fill+std::string(512,' '),4,2);},"Oversized gradient");
+    rejects([&]{importGradient(root,fill,4,3,100);},"Invalid gradient blur");
     // A transparent pixel's hidden RGB must never tint its opaque neighbors.
     std::vector<std::uint8_t> row{255,0,0,0, 0,0,255,255, 255,0,0,0};
     wallpaper::blur(row,3,1,1);

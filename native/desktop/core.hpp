@@ -33,6 +33,9 @@ struct Theme {
     std::array<COLORREF, 8> colors = { RGB(21,18,22), RGB(29,24,32), RGB(36,30,39), RGB(48,39,51), RGB(244,167,127), RGB(68,52,73), RGB(244,234,240), RGB(182,164,180) };
     double radiusScale = 1.0;
     std::wstring wallpaperAsset;
+    // Only a chosen gradient belongs to the profile. Identical PNG pixels
+    // can come from different sources and share a content-addressed asset.
+    std::string wallpaperGradient;
     phoenix_wallpaper::Framing framing;
     double wallpaperOpacity = 0.45;
     double panelOpacity = 0.82;
@@ -53,6 +56,7 @@ struct ImageInfo {
     unsigned sourceWidth = 0;
     unsigned sourceHeight = 0;
     std::uint64_t sourceBytes = 0;
+    std::string gradient;
 };
 
 struct ClientInfo {
@@ -113,6 +117,7 @@ private:
 inline constexpr size_t maxLinkedImageBytes=20u*1024*1024;
 ImageInfo importLinkedImage(const fs::path& root, const std::wstring& host, const std::string& bytes, double blur = 0);
 ImageInfo importPastedImage(const fs::path& root, std::vector<BYTE> bytes, bool dib);
+ImageInfo importGradient(const fs::path& root,const std::string& source,unsigned width,unsigned height,double blur=0);
 ImageInfo importImageAsset(const fs::path& root, const fs::path& source, double blur = 0);
 ImageInfo inspectImageAsset(const fs::path& root, const std::wstring& asset);
 

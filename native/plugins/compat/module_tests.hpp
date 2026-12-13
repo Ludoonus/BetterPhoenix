@@ -15,7 +15,8 @@ inline bool moduleSubscriptions(HWND client,const fs::path& workspace) {
         import { findByCode, findByCodeLazy, findComponentByCode, findComponentByCodeLazy,
             findExportedComponentLazy, waitFor, onceReady, publishModule, wreq, extractAndLoadChunks,
             extractAndLoadChunksLazy } from "@webpack";
-        import { React, Parser } from "@webpack/common";
+        import { React, Parser, ThemeStore, ClientThemesBackgroundStore } from "@webpack/common";
+        import { Theme, getTheme } from "@utils/discord";
         const local = findByCodeLazy("fixture function marker");
         const component = findComponentByCodeLazy("fixture render marker");
         const exported = findExportedComponentLazy("wrapped");
@@ -30,6 +31,18 @@ inline bool moduleSubscriptions(HWND client,const fs::path& workspace) {
                 const registry = globalThis.VencordHost.modules;
                 const api = BdApi.Webpack;
                 const verify = (ok, msg) => { if (!ok) throw Error(msg); };
+                const palette = () => ThemeStore.getState().colors;
+                const query = window.matchMedia("(prefers-color-scheme: light)");
+                verify(ThemeStore === BdApi.Webpack.getStore("ThemeStore") && ThemeStore.theme === "light" &&
+                    query.matches && getTheme() === Theme.Light && document.documentElement.classList.contains("theme-light") &&
+                    palette().accent === 0x173ab9 && Object.isFrozen(palette()) &&
+                    ClientThemesBackgroundStore.getLinearGradient() === "linear-gradient(red, blue)", "initial appearance");
+                globalThis.themeUpdates = [];
+                ThemeStore.addChangeListener(() => themeUpdates.push([ThemeStore.theme, palette().accent,
+                    ClientThemesBackgroundStore.getLinearGradient(), getTheme() === Theme.Dark]));
+                query.addEventListener("change", e => themeUpdates.push([e.matches,
+                    document.documentElement.classList.contains("theme-midnight"),
+                    document.documentElement.classList.contains("theme-light")]));
                 const chunk = extractAndLoadChunksLazy(["test section", /asset part/g]);
                 const remove = publishModule("test-renderer", {example}, ["test section","asset part"]);
                 const resolved = chunk();
@@ -161,12 +174,35 @@ inline bool moduleSubscriptions(HWND client,const fs::path& workspace) {
     const auto compiled=vencord::compile(dir);
     std::ofstream(script,std::ios::binary)<<compiled.script;
     compat::JsCompatRuntime runtime(client,{},script);
+    PanelAppearance palette;
+    palette.mode=PanelAppearance::light;
+    palette.hasColors=1;
+    palette.colors[4]=0x173ab9;
+    constexpr std::string_view gradient="linear-gradient(red, blue)";
+    std::copy(gradient.begin(),gradient.end(),palette.gradient.begin());
+    runtime.setPanelAppearance(palette);
+    auto verifyAppearance=[&] {
+        palette.mode=PanelAppearance::dark;
+        runtime.setPanelAppearance(palette);
+        palette.mode=PanelAppearance::midnight;
+        palette.colors[4]=0;
+        palette.gradient={};
+        runtime.setPanelAppearance(palette);
+        if (runtime.debugRun("themeUpdates.length")!="0") return false;
+        runtime.tick();
+        runtime.setPanelAppearance(palette);
+        palette.colors[4]=0x01000000;
+        runtime.setPanelAppearance(palette); // Invalid packet must be ignored.
+        runtime.tick();
+        return runtime.debugRun("JSON.stringify(themeUpdates)")==R"JSON([["midnight",0,null,true],[false,true,false]])JSON";
+    };
     if (!runtime.start() || !runtime.invokeLifecycle("start") || runtime.debugRun("checked")!="true" ||
-        !runtime.invokeLifecycle("stop")) {
+        !verifyAppearance() || !runtime.invokeLifecycle("stop")) {
         std::printf("FAIL module subscriptions %ls %ls\n",runtime.error().c_str(),runtime.lastError().c_str());
         return false;
     }
     runtime.stop();
+    std::puts("PASS local appearance palette and gradient initial mode coalesced changes store and media listeners");
     std::puts("PASS shared module lookup immediate deferred nested React component cancellation replacement disposal");
     return true;
 }

@@ -4,6 +4,9 @@
 #include "../package_files.hpp"
 #include "../bd_metadata.hpp"
 #include "../music.hpp"
+#include "speech_win32.hpp"
+#include "../../css_palette.hpp"
+#include <cstdio>
 #include "../../../vendor/quickjs-ng/quickjs.h"
 #include <algorithm>
 #include <chrono>
@@ -139,6 +142,8 @@ struct JsCompatRuntime::Impl {
     music::State snapshot;
     JSValue mediaReply = JS_UNDEFINED;
     std::unique_ptr<web::Workers> workers;
+    std::unique_ptr<speech::Output> speech;
+    bool allowSpeech{},speechClosed{};
     bool allowMediaControl{};
     ULONGLONG deadline = 0;
     bool interrupted = false;
@@ -749,6 +754,9 @@ struct JsCompatRuntime::Impl {
     // BD lifecycle: module.exports captured when it is an object with
     // function-typed start/stop members; retained beyond the eval scope.
     JSValue panelLayout = JS_UNDEFINED;
+    PanelAppearance appearance;
+    bool appearancePending = false;
+    bool publishAppearance();
     JSValue userCss = JS_UNDEFINED;
     JSValue cleanup = JS_UNDEFINED;
     bool clientFocused = false;
@@ -793,6 +801,60 @@ bool panel::prepareOverrides(JSContext* ctx, JSValue renderer, JSValue css) {
     Value result(ctx, JS_Call(ctx,prepare.v,renderer,1,&css));
     state->budget(50);
     return !JS_IsException(result.v);
+}
+
+void JsCompatRuntime::setPanelAppearance(const PanelAppearance& appearance) {
+    auto* i=impl_;
+    if (!appearance.valid() || i->appearance==appearance) return;
+    i->appearance=appearance;
+    i->appearancePending=true;
+    if (!i->started) return;
+    // User callbacks run on the next worker turn, never while the parent
+    // publishes a style revision. Coalesce changes before the next frame.
+    i->panelDirty=true;
+    for (auto& stack:i->toasts) stack.invalidate();
+    i->requestInputFrame();
+}
+
+bool JsCompatRuntime::Impl::publishAppearance() {
+    if (!JS_IsFunction(context,cleanup) || !appearance.valid()) return false;
+    const auto failed=[&]{
+        if (JS_HasException(context)) JS_FreeValue(context,JS_GetException(context));
+        return false;
+    };
+    panel::Value fn(context,JS_GetPropertyStr(context,cleanup,"appearance"));
+    if (JS_IsException(fn.v)) return failed();
+    const auto mode=PanelAppearance::names[appearance.mode];
+    panel::Value name(context,JS_NewStringLen(context,mode.data(),mode.size()));
+    if (JS_IsException(name.v)) return failed();
+    panel::Value colors(context,appearance.hasColors ? JS_NewObject(context) : JS_UNDEFINED);
+    if (JS_IsException(colors.v)) return failed();
+    if (appearance.hasColors)
+        for (size_t n=0;n<appearance.keys.size();++n)
+            if (JS_SetPropertyStr(context,colors.v,appearance.keys[n].data(),
+                JS_NewUint32(context,appearance.colors[n]))<0) return failed();
+    panel::Value gradient(context,appearance.gradient.front()
+        ? JS_NewString(context,appearance.gradient.data()) : JS_NULL);
+    if (JS_IsException(gradient.v)) return failed();
+    static_assert(std::size(bp::css::paletteAliases)==PanelAppearance::keys.size());
+    panel::Value tokens(context,appearance.custom ? JS_NewObject(context) : JS_UNDEFINED);
+    if (JS_IsException(tokens.v)) return failed();
+    if (appearance.custom) {
+        for (size_t slot=0;slot<appearance.colors.size();++slot) {
+            if (!(appearance.custom & (1u<<slot))) continue;
+            char text[10]{};
+            std::snprintf(text,sizeof(text),"#%06x%02x",static_cast<unsigned>(appearance.colors[slot]),
+                          static_cast<unsigned>(appearance.alpha[slot]));
+            panel::Value ink(context,JS_NewStringLen(context,text,appearance.alpha[slot]==255 ? 7 : 9));
+            if (JS_IsException(ink.v)) return failed();
+            for (const auto* alias:bp::css::paletteAliases[slot])
+                if (JS_SetPropertyStr(context,tokens.v,alias,JS_DupValue(context,ink.v))<0) return failed();
+        }
+    }
+    JSValueConst args[]={name.v,colors.v,gradient.v,tokens.v};
+    appearancePending=false;
+    panel::Value result(context,JS_Call(context,fn.v,cleanup,4,args));
+    return !JS_IsException(result.v) || failed();
 }
 
 void JsCompatRuntime::setPanelCss(const std::string& css) {
@@ -1292,6 +1354,70 @@ static JSValue commandPresence(JSContext* ctx,JSValueConst,int argc,JSValueConst
     if (self && argc==1 && JS_IsBool(argv[0])) self->notifyCommands(JS_ToBool(ctx,argv[0])==1);
     return JS_UNDEFINED;
 }
+static JSValue speechCall(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
+    auto* owner=JsCompatRuntime::fromContext(ctx);
+    if (!owner || !argc || !JS_IsNumber(argv[0])) return JS_FALSE;
+    auto* state=owner->impl();
+    int32_t verb{};
+    if (JS_ToInt32(ctx,&verb,argv[0])<0) return JS_EXCEPTION;
+    try {
+        if (state->speechClosed) return verb==0 ? JS_NewArray(ctx) : JS_FALSE;
+        if (!state->speech) state->speech=std::make_unique<speech::Output>();
+        auto& voice=*state->speech;
+        if (verb==0) {
+            panel::Value list(ctx,JS_NewArray(ctx));
+            if (JS_IsException(list.v)) return JS_EXCEPTION;
+            const auto& installed=voice.voices();
+            if (!installed.empty()) {
+                const auto primary=speech::synth::SpeechSynthesizer::DefaultVoice();
+                std::uint32_t index=0;
+                for (const auto& current:installed) {
+                    const auto name=winrt::to_string(current.DisplayName()), lang=winrt::to_string(current.Language());
+                    panel::Value row(ctx,JS_NewArray(ctx));
+                    if (JS_IsException(row.v) ||
+                        JS_SetPropertyUint32(ctx,row.v,0,JS_NewStringLen(ctx,name.data(),name.size()))<0 ||
+                        JS_SetPropertyUint32(ctx,row.v,1,JS_NewStringLen(ctx,lang.data(),lang.size()))<0 ||
+                        JS_SetPropertyUint32(ctx,row.v,2,JS_NewBool(ctx,primary && primary.Id()==current.Id()))<0 ||
+                        JS_SetPropertyUint32(ctx,list.v,index++,JS_DupValue(ctx,row.v))<0)
+                        return JS_EXCEPTION;
+                }
+            }
+            return JS_DupValue(ctx,list.v);
+        }
+        if (verb==1) {
+            if (argc!=6 || !JS_IsString(argv[2])) return JS_FALSE;
+            std::string text;
+            uint32_t index{};
+            double rate{},pitch{},volume{};
+            if (JS_ToUint32(ctx,&index,argv[1])<0 || !readString(ctx,argv[2],text) ||
+                JS_ToFloat64(ctx,&rate,argv[3])<0 || JS_ToFloat64(ctx,&pitch,argv[4])<0 ||
+                JS_ToFloat64(ctx,&volume,argv[5])<0) return JS_EXCEPTION;
+            if ((!state->allowSpeech && volume>0) || text.size()>16384 || text.find('\0')!=std::string::npos)
+                return JS_FALSE;
+            return JS_NewBool(ctx,voice.start(narrowToWide(text),index,rate,pitch,volume));
+        }
+        if (verb==4) voice.cancel();
+        else if (verb==2 || verb==3) voice.pause(verb==2);
+        else return JS_FALSE;
+        return JS_TRUE;
+    } catch (...) {
+        if (state->speech) state->speech->cancel();
+        return verb==0 ? JS_NewArray(ctx) : JS_FALSE;
+    }
+}
+
+static JSValue loadSpeechApi(JSContext* ctx,JSValueConst,int,JSValueConst*) {
+    static const char source[] =
+#include "speech.inc"
+    ;
+    panel::Value factory(ctx,JS_Eval(ctx,source,sizeof(source)-1,"<speech-api>",JS_EVAL_TYPE_GLOBAL));
+    if (JS_IsException(factory.v)) return JS_EXCEPTION;
+    panel::Value callback(ctx,JS_NewCFunction(ctx,speechCall,"speech",1));
+    if (JS_IsException(callback.v)) return JS_EXCEPTION;
+    JSValueConst args[]={callback.v};
+    return JS_Call(ctx,factory.v,JS_UNDEFINED,1,args);
+}
+
 static JSValue loadCommandApi(JSContext* ctx,JSValueConst,int,JSValueConst*) {
     static const char source[] =
 #include "commands.inc"
@@ -1315,7 +1441,7 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     pluginTree = JS_DupValue(ctx, dom);
     static const char source[] = R"JS(
 ((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls, loadServerList, pluginCatalog, themeAction, requestPlugin,
-  loadWorkerApi, loadIntl, loadCommands, localCommands) => {
+  loadWorkerApi, loadIntl, loadCommands, localCommands, loadSpeech) => {
     const stringify = JSON.stringify, parse = JSON.parse;
     const scoped = (type, name, key) => type + stringify([String(name), String(key)]);
     const local = {
@@ -1330,14 +1456,16 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
 
     // Keep URL parsing out of startup for workers that never use it.
     // During feature detection the library must see the original empty realm.
-    let urlApi, loadingUrls = false, workerApi, intl;
+    let urlApi, loadingUrls = false, workerApi, intl, speechApi;
     const localWorkers = () => workerApi ??= loadWorkerApi();
-    for (const name of ["URL", "URLSearchParams", "Intl", "TextEncoder", "TextDecoder", "Blob", "Worker", "AbortController", "AbortSignal"]) {
+    for (const name of ["URL", "URLSearchParams", "Intl", "TextEncoder", "TextDecoder", "Blob", "Worker", "AbortController", "AbortSignal",
+        "speechSynthesis", "SpeechSynthesis", "SpeechSynthesisVoice", "SpeechSynthesisUtterance"]) {
         for (const scope of new Set([globalThis, window])) {
             Object.defineProperty(scope, name, {
                 configurable: true,
                 get() {
                     if (name === "Intl") return intl ??= loadIntl();
+                    if (name === "speechSynthesis" || name.startsWith("SpeechSynthesis")) return (speechApi ??= loadSpeech())[name];
                     if (name !== "URL" && name !== "URLSearchParams") return localWorkers()[name];
                     if (loadingUrls) return undefined;
                     if (!urlApi) {
@@ -1672,6 +1800,12 @@ R"JS(
             return JSON.stringify({ rows: [], restart: false, error: String(e.message || e).slice(0, 210) });
         }
     };
+    dispose.speech = status => speechApi?.update(status);
+    dispose.appearance = (theme,colors,gradient,tokens) => {
+        const notify = () => stores.appearance(theme,colors,gradient,tokens);
+        if (renderer) renderer.ReactDOM.flushSync(notify);
+        else notify();
+    };
     dispose.focus = focused => {
         if (renderer) renderer.ReactDOM.flushSync(() => stores.focus(focused));
         else stores.focus(focused);
@@ -1698,7 +1832,8 @@ R"JS(
         JS_NewCFunction(ctx, loadWorkerApi, "loadWorkerApi", 0),
         JS_NewCFunction(ctx, loadIntl, "loadIntl", 0),
         JS_NewCFunction(ctx,loadCommandApi,"loadCommands",0),
-        JS_NewBool(ctx,localCommands)
+        JS_NewBool(ctx,localCommands),
+        JS_NewCFunction(ctx,loadSpeechApi,"loadSpeech",0)
     };
     JSValue result = JS_Call(ctx, factory, JS_UNDEFINED, static_cast<int>(std::size(args)), args);
     for (auto& arg : args) JS_FreeValue(ctx, arg);
@@ -1960,6 +2095,7 @@ static JSValue evaluatePackage(JSContext* ctx,JSValue global,const std::filesyst
 bool JsCompatRuntime::start(Prepare prepare) {
     auto* i = impl_;
     if (i->started) return true;
+    i->speechClosed=false;
     i->startedAt = std::chrono::steady_clock::now();
     // The sprite sheet is optional: BD/Vencord plugins without an overlay
     // asset still run their logic; they simply render nothing.
@@ -2089,7 +2225,7 @@ bool JsCompatRuntime::start(Prepare prepare) {
     JS_SetPropertyStr(i->context,desktop,"open",
         JS_NewCFunctionMagic(i->context,desktopAction,"open",1,JS_CFUNC_generic_magic,1));
     JS_SetPropertyStr(i->context,i->global,"BetterPhoenixUI",desktop);
-    if (!installPluginApi(i->context, i->cleanup, i->tree,canRegisterCommands())) {
+    if (!installPluginApi(i->context, i->cleanup, i->tree,canRegisterCommands()) || !i->publishAppearance()) {
         error_ = L"Unable to initialize the plugin API.";
         stop();
         return false;
@@ -2642,6 +2778,27 @@ void JsCompatRuntime::tick() {
     }
     if (!i->started || !i->context || i->interrupted) return;
     const HWND client = resolver_ ? resolver_() : i->clientWindow;
+    if (i->speech && i->speech->busy()) {
+        const int status=i->speech->poll();
+        if (status) {
+            i->budget(50);
+            panel::Value listener(i->context,JS_GetPropertyStr(i->context,i->cleanup,"speech"));
+            JSValueConst args[]={JS_NewInt32(i->context,status)};
+            panel::Value result(i->context,JS_Call(i->context,listener.v,i->cleanup,1,args));
+            if (JS_IsException(result.v)) {
+                JS_FreeValue(i->context,JS_GetException(i->context));
+                lastError_=L"Could not deliver a speech event.";
+            }
+            i->panelDirty=true;
+        }
+    }
+    if (i->appearancePending) {
+        i->budget(50);
+        if (!i->publishAppearance()) {
+            lastError_=L"Could not apply the new plugin colors.";
+            return;
+        }
+    }
     // Only expose whether this client or its keyboard panel has focus.
     const auto foreground = GetForegroundWindow();
     const bool focused = client && foreground && (foreground == client || foreground == i->overlay || foreground==i->editor.window());
@@ -3152,8 +3309,13 @@ bool JsCompatRuntime::invokeLifecycle(const char* which) {
 
 
 
+void JsCompatRuntime::enableSpeechOutput() { impl_->allowSpeech=true; }
+std::uint64_t JsCompatRuntime::speechBytesProduced() const { return impl_->speech ? impl_->speech->produced() : 0; }
+
 void JsCompatRuntime::stop() {
     auto* i = impl_;
+    i->speechClosed=true;
+    i->speech.reset();
     if (i->context) JS_FreeValue(i->context, i->mediaReply);
     i->mediaReply = JS_UNDEFINED;
     i->media.reset();

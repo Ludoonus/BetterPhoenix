@@ -78,7 +78,7 @@ int wmain(int argc, wchar_t** argv) {
                 return 0;
             }
             if (!result.hasImage()) throw std::runtime_error("No supported wallpaper.");
-            std::cout << (result.wallpaper ? result.wallpaper->url() : result.localImage) << '\n'
+            std::cout << (result.wallpaper ? result.wallpaper->url() : result.gradient.empty() ? result.localImage : result.gradient) << '\n'
                       << (result.imageFrame.fit ? "contain" : "cover") << ' '
                       << result.imageFrame.x << ' ' << result.imageFrame.y << ' ' << result.blur << '\n';
             return 0;

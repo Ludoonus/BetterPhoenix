@@ -478,6 +478,9 @@ async function build(config) {
             !bd.stdout.includes('PASS BetterDiscord key cancellation focus CSS range accessibility replacement cleanup') ||
             !bd.stdout.includes('PASS native store identity isolation immutable track stop read-only imports command rejection rollback') ||
             !bd.stdout.includes('PASS reactive hooks single update equality key switch cleanup timer native click expiry worker reload') ||
+            !bd.stdout.includes('PASS palette aliases native pixels live alpha plugin precedence and reset') ||
+            !bd.stdout.includes('PASS shared speech voice list, bounded queue, events, cancellation and release') ||
+            !bd.stdout.includes('PASS local appearance palette and gradient initial mode coalesced changes store and media listeners') ||
             !bd.stdout.includes('PASS shared module discovery Vencord lazy hooks BetterDiscord keyed patch bulk missing and isolation') ||
             !bd.stdout.includes('PASS Flux declarations shared lookup order mutation isolation errors cleanup restart read-only media') ||
             !bd.stdout.includes('PASS BetterDiscord Patcher bound static ordering dispatcher cleanup isolation reload') ||
@@ -602,6 +605,7 @@ async function build(config) {
             !uiResult.stdout.includes('PASS desktop theme library originals order toggle undo duplicate approvals Quick CSS restart isolation') ||
             !uiResult.stdout.includes('PASS desktop CSS mode selection saved renderer color and source restart') ||
             !uiResult.stdout.includes('PASS desktop linked CSS named host default deny editor preserved') ||
+            !uiResult.stdout.includes('PASS gradient background preview save restart removal undo and clear') ||
             !uiResult.stdout.includes('PASS theme wallpaper blur approval and saved PNG hash') ||
             !uiResult.stdout.includes('PASS desktop relative theme image consent source preservation offline restart and clear') ||
             !uiResult.stdout.includes('PASS desktop theme folder preview save restart missing import recovery and clear') ||

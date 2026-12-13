@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Evaluated once per styled document. Only the runtime holds this closure.
 R"panel(((nativeColor,wrappedHeight) => {
-    const defaults = {
+    let defaults = {
         "--background-base-low": "#242429", "--brand-500": "#5865f2",
         "--text-strong": "#f2f3f5", "--text-default": "#dbdee1",
         "--text-subtle": "#b5bac1", "--primary-400": "#80848e", "--radius-xs": "4px",
@@ -23,6 +23,34 @@ R"panel(((nativeColor,wrappedHeight) => {
         defaults[prefix+"-background-default"]=base;
         defaults[prefix+"-background-hover"]=over;
         defaults[prefix+"-text-default"]=defaults[prefix+"-text-hover"]=text;
+    }
+    // The resolved native palette is below plugin CSS in the cascade. Retire
+    // the complete set on reset, including aliases no longer supplied.
+    const baseDefaults = defaults;
+    const paletteKey = Symbol.for("betterphoenix.palette");
+    let lastPalette;
+    function refreshPalette() {
+        const palette = document[paletteKey];
+        if (palette === lastPalette) return;
+        lastPalette = palette;
+        defaults = Object.create(baseDefaults);
+        if (!palette) return;
+        Object.assign(defaults, palette);
+        const alias = (token, ...names) => {
+            if (palette[token]) for (const name of names) defaults[name] = palette[token];
+        };
+        alias("--text-default", "--text-strong", "--interactive-icon-active", "--interactive-icon-hover");
+        alias("--text-muted", "--text-subtle", "--interactive-icon-default", "--primary-400");
+        alias("--background-floating", "--card-background-default", "--control-secondary-background-default");
+        alias("--brand-500", "--control-primary-background-default", "--text-link");
+        const brand = palette["--brand-500"];
+        if (brand) {
+            const rgb = brand.slice(1,7).match(/../g).map(hex => parseInt(hex,16));
+            const light = rgb[0]*299 + rgb[1]*587 + rgb[2]*114 > 145000;
+            defaults["--control-primary-background-hover"] = "color-mix(in srgb," + brand + " 86%,black)";
+            defaults["--control-primary-text-default"] = defaults["--control-primary-text-hover"] =
+                light ? "#111214" : "#ffffff";
+        }
     }
     let sheet, userSheet, rules, hoverSelectors, hits = [], hover, popupRoot, styleRoot;
     // The open path holds the parent menu items, never plugin actions.
@@ -716,6 +744,7 @@ R"panel(    function draw(item,left,top,ops,ancestors,legend,dragId=0,dropParent
     }
 )panel"
 R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduced = false, detached, maxHeight = 2048) {
+        refreshPalette();
         measures=0;
         frameTime=now;
         moving=false;

@@ -22,7 +22,7 @@ blurNsfw	pass	pass	pass	available	0	controls	-
 callTimer	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 characterCounter	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 clearURLs	pass	failed	-	-	-	none	Could not start the plugin. Error: No Phoenix composer connection. Chat buttons and message events are unavailable.
-clientTheme	pass	pass	pass	available	0	partial	-
+clientTheme	pass	pass	pass	available	0	controls	-
 colorSighted	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 consoleJanitor	pass	pass	pass	available	0	controls	-
 consoleShortcuts	pass	failed	-	-	-	none	Could not start the plugin. TypeError: invalid 'in' operand
@@ -153,7 +153,7 @@ usrbg	pass	failed	-	-	-	controls	Could not start the plugin. TypeError: This res
 validReply	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 validUser	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 vcDoubleClick	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-vcNarrator	pass	pass	pass	available	0	partial	-
+vcNarrator	pass	pass	pass	available	0	controls	-
 vencordToolbox	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 viewIcons	pass	failed	-	-	-	controls	Could not start the plugin. Error: Enable DynamicImageModalAPI first or import this plugin again to resolve dependencies.
 viewRaw	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: guild-context. This plugin needs a Discord menu connection.

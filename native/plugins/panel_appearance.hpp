@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <array>
+#include <cstdint>
+#include <string_view>
+#include <type_traits>
+
+namespace bp {
+
+// Part of the private worker protocol. Only the active CSS mode and resolved
+// display colors are shared. Never include image paths or the user's CSS text
+// in the values visible to plugin code.
+struct PanelAppearance {
+    enum Mode : std::uint32_t { dark, light, darker, midnight };
+    Mode mode=dark;
+    static constexpr std::array<std::string_view,4> names{"dark","light","darker","midnight"};
+    static constexpr std::array<std::string_view,8> keys{
+        "rail","sidebar","chat","elevated","accent","border","text","muted"
+    };
+    // 0xRRGGBB, in the native palette's slot order.
+    std::array<std::uint32_t,keys.size()> colors{};
+    std::uint32_t hasColors{};
+    std::uint32_t custom{};
+    std::array<std::uint8_t,keys.size()> alpha{255,255,255,255,255,255,255,255};
+    std::array<char,513> gradient{};
+    bool operator==(const PanelAppearance&) const = default;
+    bool valid() const {
+        if (mode>=names.size() || hasColors>1 || custom>255 || (!hasColors && custom) || gradient.back()!=0) return false;
+        for (auto rgb:colors) if (rgb>0xffffff) return false;
+        return true;
+    }
+};
+static_assert(std::is_trivially_copyable_v<PanelAppearance>);
+
+} // namespace bp

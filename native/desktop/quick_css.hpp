@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "core.hpp"
+#include "../css_palette.hpp"
 #include "css_media.hpp"
 #include "panel_css.hpp"
 #include "navigation_css.hpp"
@@ -21,6 +22,7 @@ namespace bp::quick_css {
 struct Result {
     Theme theme;
     unsigned mapped = 0, skipped = 0;
+    unsigned mappedColors = 0;
     std::string firstGap;
     std::string panelCss;
     unsigned panelSelectors = 0;
@@ -31,7 +33,7 @@ struct Result {
     // Alpha belongs to the compiled sheet. The editable base stays opaque.
     std::array<unsigned,8> alpha{255,255,255,255,255,255,255,255};
     std::optional<linked_css::Link> wallpaper;
-    std::string localImage;
+    std::string localImage,gradient;
     phoenix_wallpaper::Framing imageFrame;
     std::optional<navigation::Outline> currentLink;
     double blur = 0;
@@ -40,7 +42,7 @@ struct Result {
         const auto a=alpha.at(slot);
         return {GetRValue(rgb),GetGValue(rgb),GetBValue(rgb),a,a==255};
     }
-    bool hasImage() const { return wallpaper.has_value() || !localImage.empty(); }
+    bool hasImage() const { return wallpaper.has_value() || !localImage.empty() || !gradient.empty(); }
 };
 struct Declaration {
     std::string value;
@@ -444,12 +446,16 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             const auto& decl=it->second;
             try {
                 const auto value=resolve(decl.value,scope,child ? &vars : nullptr);
-                std::string name;
-                if (decl.shorthand) {
-                    if (auto layer=background_css::parse(value,true)) name=std::move(layer->image);
-                } else name=linked_css::wallpaperToken(value);
-                result.wallpaper=linked_css::link(name,nullptr,linked_css::Resource::image);
-                if (!result.wallpaper) result.localImage=theme_source::detail::imagePath(name);
+                if (value.size()<=512 && bp::css::gradient(value)) {
+                    result.gradient=trim(value);
+                } else {
+                    std::string name;
+                    if (decl.shorthand) {
+                        if (auto layer=background_css::parse(value,true)) name=std::move(layer->image);
+                    } else name=linked_css::wallpaperToken(value);
+                    result.wallpaper=linked_css::link(name,nullptr,linked_css::Resource::image);
+                    if (!result.wallpaper) result.localImage=theme_source::detail::imagePath(name);
+                }
             } catch (const std::runtime_error&) { /* Unsupported CSS image expression. */ }
             if (result.hasImage()) {
                 decl.consumed=true;
@@ -485,6 +491,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                     auto layout=styles.find(property);
                     if (layout==styles.end()) continue;
                     const auto& item=layout->second;
+                    if (item.shorthand && !result.gradient.empty()) { item.consumed=true; continue; }
                     try {
                         const auto text=resolved(item);
                         const bool size=std::string_view(property)=="background-size";
@@ -534,16 +541,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         project(bodyVars,true);
         emitPanel(":root",inherited,1,true);
     }
-    const std::initializer_list<const char*> aliases[] = {
-        {"--bg-tertiary","--background-tertiary","--bg-base-tertiary","--guildlist-bg","--bg-rail","--background-base-lowest"},
-        {"--bg-secondary","--background-secondary","--bg-base-secondary","--sidebar-bg","--bg-sidebar","--sidebar","--background-base-lower"},
-        {"--bg-primary","--background-primary","--bg-base-primary","--chat-bg","--bg-chat","--background","--chat-background-default","--background-base-low"},
-        {"--bg-elevated","--background-floating","--popover-bg","--background-elevated","--bg-surface-raised","--background-surface-high"},
-        {"--accent-color","--brand-experiment","--brand-500","--accent-1","--accent","--main-color"},
-        {"--ui-border-color","--background-modifier-accent","--border-subtle","--border-color","--divider","--border-normal"},
-        {"--text-normal","--text-default","--text-primary","--header-primary","--foreground","--normal-text"},
-        {"--text-muted","--text-secondary","--header-secondary","--muted","--muted-text"}
-    };
+    const auto& aliases=bp::css::paletteAliases;
     // Named tokens remain the primary source for the portable palette.
     // A selector can fill a missing surface only when all matching CSS
     // modules agree. A plugin panel, highlight or icon is never a sample.
@@ -608,6 +606,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             result.alpha[slot]=alpha;
             result.theme.colors[slot]=surface && !alpha ? previous : RGB(color.r,color.g,color.b);
         }
+        result.mappedColors|=1u<<slot;
         ++result.mapped;
     };
     for (size_t slot=0;slot<std::size(aliases);++slot) {

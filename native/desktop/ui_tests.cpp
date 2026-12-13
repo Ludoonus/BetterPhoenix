@@ -1908,6 +1908,29 @@ int wmain(int argc, wchar_t** argv) {
             verifyManagedMusic(executable, std::stoul(inputWorkspace.wstring().substr(16)));
             return 0;
         }
+        if (inputWorkspace==L"--measure-startup") {
+            const auto profile=fs::current_path()/L"owned-startup";
+            require(fs::create_directory(profile),"Use an empty folder for startup measurements");
+            updates::Manager manager(profile,executable.parent_path(),BETTERPHOENIX_VERSION);
+            updates::Settings settings;
+            settings.automatic=false;
+            manager.saveSettings(settings);
+            OwnedApp app;
+            std::array<ULONGLONG,11> warm{};
+            const auto first=launch(app,executable,profile);
+            close(app);
+            for (auto& duration:warm) {
+                duration=launch(app,executable,profile);
+                require(workers(app,executable).empty(),"A plugin ran during the no-plugin baseline");
+                close(app);
+            }
+            std::cout<<"first_launch_ms="<<first<<" warm_ms=";
+            for (auto ms:warm) std::cout<<ms<<' ';
+            std::sort(warm.begin(),warm.end());
+            std::cout<<"median_ms="<<warm[warm.size()/2]<<" max_ms="<<warm.back()<<'\n';
+            std::puts("PASS repeated launches of the same app-only profile to enabled controls");
+            return 0;
+        }
         if (inputWorkspace==L"--theme-url") { verifyOriginalUrl(executable); return 0; }
         if (inputWorkspace==L"--theme-zip") { verifyOriginalTheme(executable); return 0; }
         if (inputWorkspace==L"--browse-vencord") { verifyRepositoryDownload(executable); return 0; }
@@ -2098,6 +2121,42 @@ int wmain(int argc, wchar_t** argv) {
             save(app,model,[](const Theme& t){return t.wallpaperAsset.empty() && t.quickCss.empty();});
             std::puts("PASS theme wallpaper blur approval and saved PNG hash");
             std::puts("PASS desktop relative theme image consent source preservation offline restart and clear");
+        }
+        {
+            const std::string sheet=":root{--sky:#002244;--background-image:linear-gradient(115deg,var(--sky),#44aaff)}";
+            click(app,105);
+            const auto css=wide(sheet);
+            send(control(app,820),EM_SETSEL,0,-1);
+            send(control(app,820),EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(css.c_str()));
+            wait(app,[&]{return IsWindowVisible(control(app,834)) && IsWindowEnabled(control(app,834));},
+                "Quick CSS did not offer the resolved gradient");
+            require(model.load().wallpaperAsset.empty(),"Typing CSS silently replaced a saved image");
+            click(app,834);
+            wait(app,[&]{return IsWindowEnabled(control(app,500)) &&
+                text(control(app,700)).find(L"Gradient ready")!=std::wstring::npos;},"Gradient preview did not load");
+            save(app,model,[&](const Theme& t){return t.quickCss==sheet && !t.wallpaperAsset.empty();});
+            const auto asset=model.load().wallpaperAsset;
+            const auto details=model.imageInfo(asset);
+            const auto chosenGradient=model.load().wallpaperGradient;
+            require(chosenGradient.find("#002244")!=std::string::npos && details.width && details.height &&
+                static_cast<std::uint64_t>(details.width)*details.height<=5*1024*1024,"Gradient asset or metadata");
+            close(app);
+            launch(app,executable,workspace);
+            click(app,101);
+            wait(app,[&]{return IsWindowEnabled(control(app,500)) && IsWindowEnabled(control(app,401));},
+                "Gradient did not load after restart");
+            click(app,401);
+            require(IsWindowEnabled(control(app,403)),"Cannot undo gradient removal");
+            click(app,403);
+            wait(app,[&]{return IsWindowEnabled(control(app,500)) && IsWindowEnabled(control(app,401)) &&
+                !IsWindowEnabled(control(app,403));},"Gradient undo did not complete");
+            save(app,model,[&](const Theme& t){return t.wallpaperAsset==asset && t.quickCss==sheet &&
+                t.wallpaperGradient==chosenGradient;});
+            click(app,401);
+            click(app,105);
+            click(app,822);
+            save(app,model,[](const Theme& t){return t.wallpaperAsset.empty() && t.wallpaperGradient.empty() && t.quickCss.empty();});
+            std::puts("PASS gradient background preview save restart removal undo and clear");
         }
         click(app, 101);
         require(IsWindowVisible(control(app, 400)) && !IsWindowVisible(control(app, 120)), "Background navigation should switch native controls");
