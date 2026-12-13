@@ -158,6 +158,7 @@ try {
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
     if (!result.stdout.includes('PASS original cross-plugin ZIP imports, dependency isolation and unavailable client rollback') ||
         !result.stdout.includes('PASS original server list ZIP import and unavailable connection rollback') ||
+        !result.stdout.includes('PASS original user settings ZIP import and unavailable connection rollback') ||
         !result.stdout.includes('PASS original ReplaceGoogleSearch import and unavailable Phoenix menu rollback') ||
         !result.stdout.includes('PASS original TextReplace multiline conditional exempt channel and invalid regex log') ||
         !result.stdout.includes('PASS original CustomCommands and IgnoreActivities settings add delete push splice rerender reload') ||
@@ -197,6 +198,11 @@ try {
     if (!list.stdout.includes('PASS original server list indicators and read button native pixels settings local dispatch reconnect and teardown'))
       throw Error('Unverified server list integration.');
     console.log(list.stdout.trim());
+    const settings = await execute(audit, ['--test-user-settings'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+    if (!settings.stdout.includes('PASS original AutoDNDWhilePlaying, settings API, React updates, manual override, invisible, restore and teardown'))
+      throw Error('Unverified original user settings lifecycle.');
+    console.log(settings.stdout.trim());
     const composer = await execute(audit, ['--test-composer'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
     if (!composer.stdout.includes('PASS original chat button native input keyboard multiline submit disabled cleanup reload'))

@@ -2,6 +2,7 @@
 import "./bootstrap";
 import { connectNotices } from "./notices";
 import { connectServerList } from "./server-list";
+import { connectUserSettings } from "./user-settings";
 import { connectComposer } from "./composer";
 import { registerCommand, clearCommands } from "./api-Commands";
 import { installMenus, registerMenus, clearPatches } from "./menu";
@@ -67,18 +68,19 @@ globalThis.module.exports = {
             throw Error("No Phoenix message connection. Message clicks are unavailable.");
         if (host.serverList && !GuildStore.isReady())
             throw Error("No Phoenix server list connection. Server list extensions are unavailable.");
-        for (const id of plugin.dependencies ?? []) {
-            if (!host.isPluginEnabled(id))
-                throw Error("Enable " + id + " first or import this plugin again to resolve dependencies.");
-        }
-        const mounts = declaredMounts(plugin);
-        if (plugin.patches?.length && !plugin.start && !mounts.size)
-            throw new Error("No supported native mount for the requested webpack patches");
-        const handlers = Object.entries(plugin.flux ?? {});
-        for (const [type, handler] of handlers)
-            if (!type || typeof handler !== "function") throw TypeError("Invalid Flux handler for " + type);
         let started = false;
         try {
+            if (host.userSettings) disposers.push(connectUserSettings(host, globalThis.BetterPhoenixUserSettings));
+            for (const id of plugin.dependencies ?? []) {
+                if (!host.isPluginEnabled(id))
+                    throw Error("Enable " + id + " first or import this plugin again to resolve dependencies.");
+            }
+            const mounts = declaredMounts(plugin);
+            if (plugin.patches?.length && !plugin.start && !mounts.size)
+                throw new Error("No supported native mount for the requested webpack patches");
+            const handlers = Object.entries(plugin.flux ?? {});
+            for (const [type, handler] of handlers)
+                if (!type || typeof handler !== "function") throw TypeError("Invalid Flux handler for " + type);
             for (const command of plugin.commands ?? []) registerCommand(command, plugin.name);
             registerMenus(plugin.contextMenus, disposers);
             connectNotices(host.notices, FluxDispatcher, disposers);

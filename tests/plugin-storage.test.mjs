@@ -93,6 +93,25 @@ test('repository imports stay within each plugin root and preserve cycles and ma
     assert.throws(compile, /Missing @plugins\/absent/);
 });
 
+test('settings framework is supplied only by the original API in the module graph', () => {
+    const sources = new Map();
+    const realm = { readSource: file => sources.get(file) };
+    runInNewContext(compiler, realm);
+    const entry = 'export default definePlugin({name:"SettingsReader",dependencies:["Other","UserSettingsAPI","ServerListAPI"]});';
+    const compile = () => realm.compilePlugin('index.ts', 'reader', true);
+    sources.set('index.ts', entry);
+    assert.equal(compile().dependencies, 'Other,UserSettingsAPI,ServerListAPI');
+    sources.set('index.ts', 'import "@api/UserSettings";' + entry);
+    assert.throws(compile, /Missing @api\/UserSettings/);
+    sources.set('@api/UserSettings.ts', 'import { isPluginEnabled } from "./PluginManager"; export const ready=()=>isPluginEnabled("UserSettingsAPI");');
+    const output = compile();
+    assert.equal(output.dependencies, 'Other,ServerListAPI');
+    assert.ok(output.body.includes('"./PluginManager":"@api/PluginManager"'));
+    sources.set('index.ts', 'import "@api/UserSettings";import "@api/ServerList";' + entry);
+    sources.set('@api/ServerList.tsx', 'export const list=[];');
+    assert.equal(compile().dependencies, 'Other');
+});
+
 test('a bare self import reuses the entry, and file resources stay inert', () => {
     const source = new Map([
         ['index.ts', 'import "./view"; export default definePlugin({ name: "Self" });'],

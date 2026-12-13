@@ -26,6 +26,26 @@ export function mapMangledModuleLazy(_search, mapping) {
     });
 }
 
+// A provider can publish exact lookup strings alongside a worker-local
+// module. Only those descriptors are searchable. IDs never address files.
+const published = new Map();
+export function publishModule(id, exports, signatures) {
+    if (published.has(id)) throw Error("Duplicate worker module");
+    const record = { exports, signatures: new Set(signatures) };
+    published.set(id, record);
+    return () => { if (published.get(id) === record) published.delete(id); };
+}
+export function findModuleId(...tokens) {
+    if (!tokens.length || !tokens.every(t => typeof t === "string" && t)) return;
+    for (const [id, record] of published)
+        if (tokens.every(t => record.signatures.has(t))) return id;
+}
+export function wreq(id) {
+    const record = published.get(id);
+    if (!record) throw Error("Unknown worker module");
+    return record.exports;
+}
+
 export function findStore(name) {
     return registry.getStore(name) ?? null;
 }

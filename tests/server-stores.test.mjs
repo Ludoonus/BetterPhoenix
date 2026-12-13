@@ -11,12 +11,12 @@ const extract = files => files
 
 const code = extract([files[0], ...files.slice(2)]);
 
-function worker() {
+function worker(host) {
   let loads = 0;
   const errors = [];
   const { webpack, clear } = runInNewContext(code + '\n({ webpack, clear: flux.clear })', {
     loadServerList() { ++loads; return runInNewContext(extract([files[1]]), {}, { timeout: 1000 }); },
-    document: {}, console: { error: (...args) => errors.push(args) }
+    VencordHost: host, document: {}, console: { error: (...args) => errors.push(args) }
   }, { timeout: 1000 });
   const dispatcher = webpack.getByKeys('dispatch', 'subscribe');
   return { webpack, clear, errors, get loads() { return loads; }, emit: event => dispatcher.dispatch(event), ...webpack.Stores };
@@ -98,4 +98,96 @@ test('invalid initial collections cannot activate the server list', () => {
   a.emit({ type: 'CONNECTION_OPEN', guilds: null });
   assert.deepEqual(transitions, [false]);
   assert.throws(() => a.PresenceStore.getStatus('4'), /No Phoenix/);
+});
+
+const settingsSource = (await source('vencord/webpack.js') + '\n' +
+    await source('vencord/user-settings.js')).replace(/^import .*$/gm, '').replace(/^export /gm, '');
+
+function providerWorker() {
+  const host = {};
+  const store = worker(host);
+  const realm = { BdApi: { Webpack: store.webpack }, store: store.UserSettingsProtoStore };
+  const bridge = runInNewContext(settingsSource + '\n({connectUserSettings,findModuleId,wreq})', realm, {timeout:1000});
+  const signature = '"display","contrast"';
+  const lookup = () => bridge.findModuleId(signature);
+  const get = () => bridge.wreq(lookup())[signature];
+  Object.assign(host, {
+    userSettings: { get UserSettings() { return bridge.wreq(lookup()); } },
+    dispatch(event) { store.emit(event); }
+  });
+  realm.VencordHost = host;
+  let listener, changes = 0;
+  store.UserSettingsProtoStore.addChangeListener(() => changes++);
+  const connect = settings => bridge.connectUserSettings(host, { settings, subscribe(fn) {
+    listener = fn;
+    return () => { listener = null; };
+  }});
+  return { connect, get, lookup, update: () => listener?.(), changes: () => changes,
+    ready: () => store.UserSettingsProtoStore.isReady(), bridge, host };
+}
+
+test('native setting references are scoped to a connection and expose only supplied names', async () => {
+  const a = providerWorker(), b = providerWorker();
+  const value = {group:'display',name:'contrast',read:()=>false};
+  assert.throws(()=>a.bridge.connectUserSettings(a.host), /No Phoenix user settings/);
+  assert.throws(()=>a.connect([value,value]), /Duplicate/);
+  assert.throws(()=>a.connect([{...value,group:'other'}]), /Unknown worker module/);
+  assert.equal(a.ready(),false);
+  const close = a.connect([value]);
+  assert.equal(a.ready(),true);
+  assert.equal(b.lookup(),undefined);
+  assert.equal(a.bridge.findModuleId('contrast'),undefined);
+  assert.equal(a.bridge.findModuleId('"display","contrast"','extra'),undefined);
+  assert.throws(()=>a.bridge.wreq('../file'), /Unknown/);
+  const setting = a.get();
+  assert.equal(setting.getSetting(),false);
+  await assert.rejects(setting.updateSetting(true), /read-only/);
+  a.update();
+  assert.equal(a.changes(),1);
+  assert.equal(b.changes(),0);
+  close();
+  close();
+  a.update();
+  assert.equal(a.changes(),1);
+  assert.equal(a.ready(),false);
+  assert.equal(a.lookup(),undefined);
+  assert.throws(()=>setting.getSetting(), /closed/);
+});
+
+test('callback edits use confirmed values, recover from rejection and retire queued writes', async () => {
+  const worker = providerWorker();
+  let value = 3, release;
+  const writes = [];
+  const close = worker.connect([{group:'display',name:'contrast',read:()=>value,
+    async write(next) {
+      writes.push(next);
+      if (next === 9) throw Error('denied');
+      await new Promise(resolve => { release = resolve; });
+      value = next;
+      worker.update();
+    }
+  }]);
+  const setting = worker.get();
+  const first = setting.updateSetting(n=>n+1);
+  const second = setting.updateSetting(n=>n+2);
+  assert.equal(setting.getSetting(),3);
+  assert.deepEqual(writes,[4]);
+  release();
+  await first;
+  await Promise.resolve();
+  assert.deepEqual(writes,[4,6]);
+  release();
+  await second;
+  await assert.rejects(setting.updateSetting(9), /denied/);
+  await assert.rejects(setting.updateSetting(null), /Invalid/);
+  assert.equal(setting.getSetting(),6);
+  const third = setting.updateSetting(2);
+  const fourth = setting.updateSetting(1);
+  await Promise.resolve();
+  close();
+  release();
+  await assert.rejects(third, /closed/);
+  await assert.rejects(fourth, /closed/);
+  assert.deepEqual(writes,[4,6,9,2]);
+  assert.equal(worker.changes(),2);
 });

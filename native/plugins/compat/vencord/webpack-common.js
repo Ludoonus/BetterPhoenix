@@ -16,6 +16,7 @@ export function showToast({ text, variant, position, duration, icon, iconColor }
         position, timeout: duration, icon, iconColor
     });
 }
+export const UserSettingsProtoStore = globalThis.BdApi.Webpack.getStore("UserSettingsProtoStore");
 export const GuildStore = globalThis.BdApi.Webpack.getStore("GuildStore");
 export const RelationshipStore = globalThis.BdApi.Webpack.getStore("RelationshipStore");
 export const PresenceStore = globalThis.BdApi.Webpack.getStore("PresenceStore");

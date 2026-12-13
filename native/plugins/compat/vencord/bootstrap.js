@@ -55,6 +55,7 @@ globalThis.VencordHost = {
     ]),
     findByProps, findByPropsLazy,
     isPluginEnabled(name) {
+        if (name === "UserSettingsAPI" && this.userSettings) return this.settingsConnected === true;
         if (name === "ServerListAPI" && this.serverList) return BdApi.Webpack.getStore("GuildStore").isReady();
         return globalThis.BdApi.Plugins.isEnabled(name);
     },

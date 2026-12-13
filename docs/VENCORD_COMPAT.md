@@ -10,7 +10,7 @@ Supported entries have a literal `definePlugin` name. The importer reads the nam
 
 In version 0.1.6, the importer follows static references into the same repository ZIP. It reads `@components/`, `@utils/` and `@shared/` from the corresponding folders under `src/` and `@vencord/discord-types/enums` from `packages/discord-types/enums/`. The host supplies the error boundary, Discord operations and logging. A registered adapter can fill a missing import, including in a standalone folder. A standalone import never searches parent folders.
 
-Each root has its own path boundary. All roots share the module cache, size limits and deadline. An explicit `.js` reference can resolve to a TypeScript source file if JavaScript is absent. Import the ZIP again to pick up upstream changes. Imports of `@plugins/<selected-folder>` and its subpaths share module identity with relative imports. A `file://` import reads a relative text resource under the same path and size limits. The importer keeps the text separate from executable modules, even for a TSX example. The [pinned catalog](research/VENCORD_IMPORT.tsv) records 142 successful compilations and 26 blocked entries on the current branch. Version 0.1.10 compiled 135. Versions 0.1.8 and 0.1.9 compiled 133. Version 0.1.7 compiled 131 and 0.1.6 compiled 113. The compiler does not run their code.
+Each root has its own path boundary. All roots share the module cache, size limits and deadline. An explicit `.js` reference can resolve to a TypeScript source file if JavaScript is absent. Import the ZIP again to pick up upstream changes. Imports of `@plugins/<selected-folder>` and its subpaths share module identity with relative imports. A `file://` import reads a relative text resource under the same path and size limits. The importer keeps the text separate from executable modules, even for a TSX example. The [pinned catalog](research/VENCORD_IMPORT.tsv) records 148 successful compilations and 20 blocked entries on the current branch. Version 0.1.10 compiled 135. Versions 0.1.8 and 0.1.9 compiled 133. Version 0.1.7 compiled 131 and 0.1.6 compiled 113. The compiler does not run their code.
 
 ### Imports from other plugins
 
@@ -137,6 +137,12 @@ The [worker registry](../native/plugins/compat/webpack.inc) supplies a local eve
 Use `searchExports: true` to search one level of named exports in BetterDiscord. Vencord searches this level by default. Use `topLevelOnly: true` to restrict `find` or `findAll`. Missing single lookups return `undefined` in BetterDiscord or `null` in Vencord. BetterDiscord's `fatal: true` throws on a missing single result. A missing lazy export fails on use. No lookup grants extra permissions.
 
 Only the listed worker capabilities are available. Internal Discord stores, Webpack factory source, source-code filters, chunk loading, declaration maps and arbitrary Discord patches remain unsupported. Module identifiers describe local adapters. They do not correspond to Discord build IDs.
+
+### User settings
+
+The current checkout imports [Vencord’s UserSettings API](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/api/UserSettings.ts) from the repository ZIP. The [worker adapter](../native/plugins/compat/vencord/user-settings.js) exposes the connected provider’s scalar settings through the original API. Its `findModuleId` and `wreq` lookups can only resolve explicitly registered worker modules. React subscribers and the BetterDiscord `UserSettingsProtoStore` share change notifications. Stopping the plugin disconnects the provider.
+
+**Live Phoenix account settings and game events are unavailable.** The manager displays **No Phoenix user settings connection** and leaves the plugin disabled. The [Windows test](../native/plugins/compat/user_settings_tests.hpp) uses local events and values in a disposable worker. The unchanged AutoDNDWhilePlaying plugin chooses the new status, handles repeated events, respects manual changes and invisibility, and restores the previous status even when the window is hidden. The test also changes the plugin’s preferred status and checks cleanup. It never updates a Discord account.
 
 ### Server list extensions
 

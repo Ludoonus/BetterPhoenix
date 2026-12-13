@@ -10,7 +10,7 @@ const maxModules = 96;
 // platform APIs and the error boundary stay under host control.
 const packages = new Set(["@vencord/discord-types/enums", "@api/DataStore", "@api/Notifications"]);
 const roots = ["@components/", "@utils/", "@shared/", ...Array.from(packages, id => id + "/")];
-const sourceApis = new Set(["@api/ServerList", "@api/ChatButtons", "@api/MessageEvents", "@api/Notices", "@api/Notifications/notificationLog"]);
+const sourceApis = new Set(["@api/UserSettings", "@api/ServerList", "@api/ChatButtons", "@api/MessageEvents", "@api/Notices", "@api/Notifications/notificationLog"]);
 const rootFor = id => roots.find(root => id.startsWith(root)) || (id.startsWith("@api/") ? "@api/" : undefined);
 const hostOnly = new Set(["@components/ErrorBoundary", "@utils/discord", "@utils/Logger"]);
 function local(from, request, textOnly = false) {
@@ -109,7 +109,7 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false) {
         const request = textOnly ? "./" + specifier.slice(7) : managed ? specifier.slice(0, -8) : specifier;
         if (request.startsWith("@api/") && !sourceApis.has(request) && !packages.has(request))
             throw Error(from + " needs an unsupported import: " + request);
-        if (from.startsWith("@api/") && (request === "./ContextMenu" || request === "./Settings"))
+        if (from.startsWith("@api/") && ["./ContextMenu", "./Settings", "./PluginManager"].includes(request))
             return "@api/" + request.slice(2);
         if (self && request + "/" === self) return resolve("root", "./" + entry);
         // Imports back into the selected folder reuse the original local records.
@@ -185,8 +185,10 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false) {
     const main = resolve("root", "./" + entry);
     // A framework dependency is supplied only when the original API is
     // actually present in this graph. Other plugin IDs still need a worker.
-    if (modules.has("@api/ServerList.tsx"))
-        metadata.dependencies = metadata.dependencies.split(",").filter(id => id !== "ServerListAPI").join(",");
+    const supplied = new Set();
+    if (modules.has("@api/ServerList.tsx")) supplied.add("ServerListAPI");
+    if (modules.has("@api/UserSettings.ts")) supplied.add("UserSettingsAPI");
+    metadata.dependencies = metadata.dependencies.split(",").filter(id => !supplied.has(id)).join(",");
     const files = [...modules].map(([key, { code, deps }]) =>
         "[" + JSON.stringify(key) + ",[" + JSON.stringify(deps) +
         ",function(module,exports,require){\n" + code + "\n}]]");

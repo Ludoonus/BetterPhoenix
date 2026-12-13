@@ -6,11 +6,11 @@ alwaysExpandRoles	compiled
 alwaysTrust	compiled
 anonymiseFileNames	compiled
 arRPC.web	compiled
-autoDndWhilePlaying.discordDesktop	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @api/UserSettings
+autoDndWhilePlaying.discordDesktop	compiled
 betterFolders	compiled
 betterGifAltText	compiled
 betterGifPicker	compiled
-betterRoleContext	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/UserSettings
+betterRoleContext	compiled
 betterRoleDot	compiled
 betterSearch	compiled
 betterSessions	compiled
@@ -32,7 +32,7 @@ copyUserURLs	compiled
 crashHandler	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @api/index
 customCommands	compiled
 customIdle	compiled
-customRPC	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/UserSettings
+customRPC	compiled
 dearrow	compiled
 decor	compiled
 devCompanion.dev	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @debug/testPatch
@@ -52,13 +52,13 @@ fixSpotifyEmbeds.desktop	compiled
 forceOwnerCrown	compiled
 friendInvites	compiled
 fullSearchContext	compiled
-gameActivityToggle	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/UserSettings
+gameActivityToggle	blocked	Vencord import failed. Error: @utils/updater.ts needs an unsupported import: ~git-hash
 gifPaste	compiled
 gifProviderSwitcher	compiled
 greetStickerPicker	compiled
 hideAttachments	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/MessageUpdater
 iLoveSpam	compiled
-ignoreActivities	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/UserSettings
+ignoreActivities	compiled
 imageFilename	compiled
 imageLink	compiled
 imageZoom	compiled
@@ -100,7 +100,7 @@ openInApp	compiled
 overrideForumDefaults	compiled
 pauseInvitesForever	compiled
 permissionFreeWill	compiled
-permissionsViewer	blocked	Vencord import failed. Error: @plugins/betterRoleContext/index.tsx needs an unsupported import: @api/UserSettings
+permissionsViewer	compiled
 petpet	blocked	Vencord import failed. Error: index.ts needs an unsupported import: gifenc
 pictureInPicture	compiled
 pinDms	compiled
@@ -147,7 +147,7 @@ typingTweaks	compiled
 unindent	compiled
 unlockedAvatarZoom	compiled
 unsuppressEmbeds	compiled
-userMessagesPronouns	blocked	Vencord import failed. Error: PronounsChatComponent.tsx needs an unsupported import: @api/UserSettings
+userMessagesPronouns	compiled
 userVoiceShow	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/MemberListDecorators
 usrbg	compiled
 validReply	compiled
@@ -163,7 +163,7 @@ volumeBooster	compiled
 webContextMenus.web	compiled
 webKeybinds.web	compiled
 webPWA.browser	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/Themes
-webScreenShare.browser	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/UserSettings
+webScreenShare.browser	blocked	Vencord import failed. Error: @utils/updater.ts needs an unsupported import: ~git-hash
 webScreenShareFixes.web	compiled
 whoReacted	compiled
 xsOverlay	compiled

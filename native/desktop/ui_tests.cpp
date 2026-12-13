@@ -406,6 +406,19 @@ void verifyVencordZip(const fs::path& exe) {
         close(app);
     }
     std::puts("PASS original server list ZIP import and unavailable connection rollback");
+    launch(app,exe,{},{},folder/L"Vencord.zip");
+    chooseFromZip(app,L"autoDndWhilePlaying");
+    const auto activity=pluginBytes(plugins/L"vc-AutoDNDWhilePlaying.vencord.js");
+    require(activity.find("@api/UserSettings.ts")!=std::string::npos &&
+        activity.find("@utils/lazy.ts")!=std::string::npos && text(control(app,811))==L"Enable" &&
+        workers(app,exe).empty(), "Expected original user settings sources and disabled installation");
+    click(app,811);
+    wait(app,[&]{return text(control(app,700)).find(L"No Phoenix user settings connection")!=std::wstring::npos;},
+        "Missing user settings provider was not explained");
+    require(text(control(app,811))==L"Enable" && workers(app,exe).empty(),
+        "Disconnected user settings left an activated worker");
+    close(app);
+    std::puts("PASS original user settings ZIP import and unavailable connection rollback");
     for (const bool keys : {true, false}) {
         launch(app,exe,{},{},folder/L"Vencord.zip");
         chooseFromZip(app,keys ? L"quickReply" : L"messageClickActions");

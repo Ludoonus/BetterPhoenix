@@ -30,6 +30,12 @@ R"STORES(
             cleanups.push(() => { listeners.clear(); reset(); });
         }
 
+        // The notification invalidates reads. Its payload is never a source
+        // of account settings or authority to update them.
+        register("UserSettingsProtoStore", "USER_SETTINGS_PROTO_UPDATE", {
+            isReady: () => globalThis.VencordHost?.settingsConnected === true
+        }, () => true, () => {});
+
         const serverChange=Symbol();
         let account;
         function serverStore(name, store) {

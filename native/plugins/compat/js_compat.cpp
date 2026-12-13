@@ -2153,6 +2153,15 @@ void JsCompatRuntime::tick() {
         i->clientFocused = focused;
         i->panelDirty = true;
     }
+    const auto drainJobs = [&] {
+        // Drain microtasks (React 19 uses queueMicrotask for scheduling)
+        for (int iter = 0; iter < 1000; ++iter) {
+            JSContext* drainCtx = i->context;
+            int ran = JS_ExecutePendingJob(i->runtime, &drainCtx);
+            if (ran <= 0) break;
+            i->panelDirty = true;
+        }
+    };
     // A host resolver is authoritative. Never fall back to an old HWND or
     // sample global pointer coordinates while a client is unavailable.
     if (nativePanel_ || (resolver_ && !i->surfaceDir.empty()) || i->overlay) {
@@ -2161,6 +2170,11 @@ void JsCompatRuntime::tick() {
             (SUCCEEDED(DwmGetWindowAttribute(client, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)) {
             for (auto& stack:i->toasts) stack.hide();
             i->hideLayer();
+            // Finish queued promises without sampling input or advancing animation.
+            if (JS_IsJobPending(i->runtime)) {
+                i->budget(50);
+                drainJobs();
+            }
             return;
         }
     }
@@ -2168,13 +2182,7 @@ void JsCompatRuntime::tick() {
     i->processKeys();
     i->processPointer();
     deliverMedia();
-    // Drain microtasks (React 19 uses queueMicrotask for scheduling)
-    for (int iter = 0; iter < 1000; ++iter) {
-        JSContext* drainCtx = i->context;
-        int ran = JS_ExecutePendingJob(i->runtime, &drainCtx);
-        if (ran <= 0) break;
-        i->panelDirty = true;
-    }
+    drainJobs();
     i->ticks += 1;
 
     RECT bounds{};
