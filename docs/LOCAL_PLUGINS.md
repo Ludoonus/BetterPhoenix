@@ -89,7 +89,7 @@ Right-click an interactive element that the plugin owns. Use the arrow keys and 
 
 Vencord plugins can [modify their own menus](VENCORD_COMPAT.md#plugin-owned-context-menus). If you see **Phoenix menu unavailable**, the plugin requires a built-in Discord menu that BetterPhoenix cannot connect to yet. It stays disabled. Reinstalling the plugin will not add that connection.
 
-In v0.1.7, **No Phoenix composer connection** means the plugin needs Discord’s chat bar or message events. BetterPhoenix can import these files but cannot connect them to a live draft yet. The plugin stays disabled and your messages are unchanged.
+In v0.1.7 and later, **No Phoenix composer connection** means the plugin needs Discord’s chat bar or message events. BetterPhoenix can import these files but cannot connect them to a live draft yet. The plugin stays disabled and your messages are unchanged.
 
 In SpotifyControls, right-click the cover for **Open Album**, **View Album Cover** and **Volume**. The viewer uses the local artwork thumbnail. The volume request needs a supported Windows mixer session. The original plugin only attaches its song and artist menus when it receives IDs. The Windows media source currently supplies names without those IDs. Album links can also be incomplete. The **Use Spotify URIs** preference changes the original plugin’s link format when a link is available.
 
@@ -150,10 +150,10 @@ A `plugin.json` package declares its own relative JavaScript entry. A `manifest.
 | `localStorage`, `window.localStorage` | Persistent strings with `getItem`, `setItem`, `removeItem`, `key`, `length` and `clear`. |
 | `BdApi.Data` | Use `save(name, key, value)`, `load(name, key)` and `delete(name, key)` for JSON values. With `new BdApi(name).Data`, omit the name argument. |
 | `indexedDB` (v0.1.7 and later) | Per-plugin version 1 databases with explicit keys, single-store transactions and up to 64 KiB per serialized database. See [supported operations](VENCORD_COMPAT.md#plugin-databases). |
-| [`BdApi.Utils`](#betterdiscord-utilities) | Search component trees, merge settings and debounce callbacks in source builds after v0.1.7. |
+| [`BdApi.Utils`](#betterdiscord-utilities) | Search component trees, merge settings and debounce callbacks in v0.1.8 and later. |
 | `BdApi.DataStore` | Legacy string access using `get`, `set` and `delete`. |
 | `BdApi.Plugins.isEnabled(idOrFile)` | Check an enabled plugin by ID or an installed script by filename. Also available on `new BdApi(name).Plugins`. |
-| [`BdApi.UI.showToast(message, options)`](VENCORD_COMPAT.md#toast-messages) | The manager shows a short message. Source builds after v0.1.7 also show a temporary, click-through message over Phoenix with plugin windows enabled. |
+| [`BdApi.UI.showToast(message, options)`](VENCORD_COMPAT.md#toast-messages) | The manager shows a short message. Versions 0.1.8 and later also show a temporary, click-through message over Phoenix with plugin windows enabled. |
 | `BdApi.UI.showNotice(content, options)` | [Native notice](VENCORD_COMPAT.md#notices) with buttons, timeout, close callback and a returned close function. |
 | `crypto.randomUUID()` | Generates a fresh UUID in the worker. |
 | [`BdApi.UI.createTooltip(node, text, options)`](#tooltips) | Display a text hint on hover or call `show()` and `hide()`. |
@@ -162,7 +162,7 @@ A `plugin.json` package declares its own relative JavaScript entry. A `manifest.
 
 ## BetterDiscord utilities
 
-Source builds after v0.1.7 expose the same helpers on `BdApi.Utils` and `new BdApi(name).Utils`. The [native worker tests](../native/plugins/compat/bd_utils_tests.hpp) cover `findInTree`, `getNestedValue`, `className`, `escapeHTML`, `extend`, `debounce`, `mapObject` and `semverCompare`. A positive comparison means the second version is newer.
+Versions 0.1.8 and later expose the same helpers on `BdApi.Utils` and `new BdApi(name).Utils`. The [native worker tests](../native/plugins/compat/bd_utils_tests.hpp) cover `findInTree`, `getNestedValue`, `className`, `escapeHTML`, `extend`, `debounce`, `mapObject` and `semverCompare`. A positive comparison means the second version is newer.
 
 The helpers operate on plugin-provided values. Tree searches skip cycles. Settings merges copy own enumerable keys and skip `__proto__`. Timers use the worker tick. The [upstream utility API](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/utils.ts) also has cache, store and module loading helpers that remain unavailable.
 

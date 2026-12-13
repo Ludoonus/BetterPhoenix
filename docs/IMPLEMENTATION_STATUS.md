@@ -19,7 +19,7 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 
 The extracted source build displayed a [BetterDiscord toast](VENCORD_COMPAT.md#toast-messages) on Phoenix 2.0.101321 at 96 DPI after the test worker's notice was dismissed. The test checked its bottom-center position, click-through window flags, expiry and worker cleanup. A separate isolated test invokes ViewRaw's original empty-message action. The shared renderer now handles the SVG arcs and even-odd fills in Vencord's ClockIcon.
 
-The current source build loads Vencord's [in-app notification code and stylesheet](VENCORD_COMPAT.md#in-app-notifications) from the original ZIP. In a local test window, RelationshipNotifier's unchanged helper displayed a notification, its click callback ran and the next queued item appeared. The [compiler report](research/VENCORD_IMPORT.tsv) now records 133 of 168 entries compiling. This test does not supply Discord relationship or session events.
+Version 0.1.8 loads Vencord's [in-app notification code and stylesheet](VENCORD_COMPAT.md#in-app-notifications) from the original ZIP. In a local test window, RelationshipNotifier's unchanged helper displayed a notification, its click callback ran and the next queued item appeared. The [compiler report](research/VENCORD_IMPORT.tsv) now records 133 of 168 entries compiling. This test does not supply Discord relationship or session events.
 
 The extracted Windows app displayed a BetterDiscord test notice on Phoenix 2.0.101321 at 96 DPI. The test checked client-relative placement, sent a click to the worker-owned button and confirmed that the notice disappeared while the worker stayed running. Separate offscreen tests verified the original [Vencord notice queue and CustomIdle callback](VENCORD_COMPAT.md#notices). Exact appearance, other DPI settings and automatic Discord idle events remain open.
 
@@ -39,7 +39,7 @@ After `npm run build:desktop`, run `node scripts/check-theme-sources.mjs --downl
 
 ### Theme backgrounds
 
-Source builds after v0.1.7 resolve local and HTTPS image paths against the stylesheet that contains them. The [Windows model checks](../native/desktop/core_tests.cpp) cover duplicate names in light and dark subfolders, local path boundaries, nested HTTPS bases, CSS shorthand, priority and native crop coordinates. The [desktop test](../native/desktop/ui_tests.cpp) declines then approves a nested local image, verifies both original files, saves the top-right Fit placement and reopens the saved image after the source PNG is removed. The editor forgets the imported folder on restart.
+Versions 0.1.8 and later resolve local and HTTPS image paths against the stylesheet that contains them. The [Windows model checks](../native/desktop/core_tests.cpp) cover duplicate names in light and dark subfolders, local path boundaries, nested HTTPS bases, CSS shorthand, priority and native crop coordinates. The [desktop test](../native/desktop/ui_tests.cpp) declines then approves a nested local image, verifies both original files, saves the top-right Fit placement and reopens the saved image after the source PNG is removed. The editor forgets the imported folder on restart.
 
 These checks use controlled fixtures. The linked image test verifies URL resolution without downloading a picture. A full visual comparison of positioned backgrounds inside Phoenix remains open. See [relative images and placement](GETTING_STARTED.md#relative-images-and-placement).
 
@@ -56,7 +56,7 @@ Midnight's default configuration offers no wallpaper. These results cover native
 
 ### Linked stylesheet check
 
-Source builds after v0.1.7 track the leading imports of each local file while combining the theme. The [desktop test](../native/desktop/ui_tests.cpp) checks that the site prompt still appears after a local palette and that declining leaves the editor unchanged. The [compiler test](../native/desktop/core_tests.cpp) uses an in-memory download fixture to check nested imports, media conditions, ordering, repeated URLs and limits. Import positions stay in memory until the links are loaded or the editor is cleared. The saved result is a flat stylesheet.
+Versions 0.1.8 and later track the leading imports of each local file while combining the theme. The [desktop test](../native/desktop/ui_tests.cpp) checks that the site prompt still appears after a local palette and that declining leaves the editor unchanged. The [compiler test](../native/desktop/core_tests.cpp) uses an in-memory download fixture to check nested imports, media conditions, ordering, repeated URLs and limits. Import positions stay in memory until the links are loaded or the editor is cleared. The saved result is a flat stylesheet.
 
 With [Load linked CSS](GETTING_STARTED.md#load-linked-css), the Windows manager fetched two stylesheets for ClearVision, seven for Frosted Glass and one for midnight. Each saved snapshot reopened offline. The nested title bar and font imports pointed outside the approved sites or supported URL format and were skipped. The live dependencies can change independently of their pinned entry files.
 
@@ -84,7 +84,7 @@ The native regression suite passes the saved file through the renderer’s `Pars
 
 ## Current page links
 
-Source builds after v0.1.7 support [a Quick CSS outline](GETTING_STARTED.md#outline-the-current-page-link) on a visible link with `aria-current="page"`. On Phoenix 2.0.101321 at 96 DPI, Windows exposed one such hyperlink among 24 links under the same list. The list items themselves lacked the selection pattern. The [reader](../native/desktop/navigation_target.hpp) checks the current-page attribute, process, list ancestry and viewport without requesting names or URLs. It rejects multiple visible candidates during discovery.
+Versions 0.1.8 and later support [a Quick CSS outline](GETTING_STARTED.md#outline-the-current-page-link) on a visible link with `aria-current="page"`. On Phoenix 2.0.101321 at 96 DPI, Windows exposed one such hyperlink among 24 links under the same list. The list items themselves lacked the selection pattern. The [reader](../native/desktop/navigation_target.hpp) checks the current-page attribute, process, list ancestry and viewport without requesting names or URLs. It rejects multiple visible candidates during discovery.
 
 The [manager](../native/desktop/navigation_layer.hpp) draws a click-through border inside the link bounds. It refreshes the cached link off the UI thread while enabled. It does not modify Discord layout, infer channel identity or expose the list to plugins. A manager restart can restore a saved rule. The normal isolated tests and `--no-plugin-windows` suppress the layer.
 

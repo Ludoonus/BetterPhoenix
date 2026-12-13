@@ -37,7 +37,7 @@ The [mount adapter](../native/plugins/compat/vencord/mount.js) recognizes one Di
 
 ### Managed plugin styles
 
-Source builds after v0.1.7 keep each `.css?managed` import separate by its module path. A plugin can enable, disable, toggle or query a stylesheet through [@api/Styles](../native/plugins/compat/vencord/api-Styles.js). Class substitutions can update immediately or wait for an explicit compilation. The worker also supports [dynamic style tags and class names](../native/plugins/compat/vencord/utils-css.js). Stopping the worker removes its styles.
+Versions 0.1.8 and later keep each `.css?managed` import separate by its module path. A plugin can enable, disable, toggle or query a stylesheet through [@api/Styles](../native/plugins/compat/vencord/api-Styles.js). Class substitutions can update immediately or wait for an explicit compilation. The worker also supports [dynamic style tags and class names](../native/plugins/compat/vencord/utils-css.js). Stopping the worker removes its styles.
 
 The [package test](../native/plugins/compat/bd_package_tests.cpp) toggles two identical files independently. The [original SpotifyControls test](../native/plugins/compat/spotify_js_live_tests.cpp) switches its own hover setting and checks panel size and pixels. These styles apply within a plugin’s own native panel. Selectors targeting Discord’s web document still need corresponding native surfaces.
 
@@ -77,7 +77,7 @@ The [integration check](../native/plugins/compat/notice_tests.hpp) imports the u
 
 ### Toast messages
 
-Source builds after 0.1.7 show transient messages over the selected Phoenix window when plugin windows are enabled. Each worker has independent top and bottom stacks. The messages ignore pointer input and leave the existing interactive panel and keyboard focus alone.
+Versions 0.1.8 and later show transient messages over the selected Phoenix window when plugin windows are enabled. Each worker has independent top and bottom stacks. The messages ignore pointer input and leave the existing interactive panel and keyboard focus alone.
 
 - [BetterDiscord's toast API](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/stores/toasts.ts) accepts `BdApi.UI.showToast(text, options)` and the bound equivalent. The host reads `type`, `icon` and `timeout`. The default duration is three seconds. There is no global BetterDiscord notification preference, so `forceShow` has no additional effect.
 - Vencord plugins can import [`showToast` from `@webpack/common`](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/packages/discord-types/src/toasts.d.ts). The adapter accepts `text`, `variant`, `position`, `duration`, `icon` and `iconColor`. Custom icon components use the native React renderer.
@@ -87,7 +87,7 @@ The [portable component check](../scripts/lib/vencord-component-probe.mjs) invok
 
 ### In-app notifications
 
-In a source build after 0.1.7, import the complete Vencord repository ZIP so the compiler can follow `@api/Notifications` into the [original queue and component](https://github.com/Vendicated/Vencord/tree/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/api/Notifications). The component owns its timer, hover behavior and dismissal. The worker supplies `createRoot`, `WindowStore.isFocused()`, `document.hasFocus()` and per-plugin notification preferences. The original log writes to the plugin's private database. No browser or Windows desktop notification service is used.
+In v0.1.8 and later, import the complete Vencord repository ZIP so the compiler can follow `@api/Notifications` into the [original queue and component](https://github.com/Vendicated/Vencord/tree/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/api/Notifications). The component owns its timer, hover behavior and dismissal. The worker supplies `createRoot`, `WindowStore.isFocused()`, `document.hasFocus()` and per-plugin notification preferences. The original log writes to the plugin's private database. No browser or Windows desktop notification service is used.
 
 The [portable test](../scripts/lib/vencord-component-probe.mjs) invokes [RelationshipNotifier's original helper](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/relationshipNotifier/utils.ts) with local text. It checks the title and body pixels, progress bar, click callback, second queued item, position change, close button and log exclusion. BetterSessions and RelationshipNotifier now compile. Live relationship and session events, the log viewer, remote images and exact visual parity remain unverified.
 
@@ -156,7 +156,7 @@ The Windows tests check startup, reload, method restoration and independent runt
 
 The [desktop compiler](../native/desktop/quick_css.hpp) produces a native palette and a bounded stylesheet for interactive plugin documents. The [panel compiler](../native/desktop/panel_css.hpp) accepts class, ID, element, attribute, descendant, child, hover and focus selectors. Use `:root` for inherited variables. See the [working example](GETTING_STARTED.md#style-a-plugin-panel).
 
-Source builds after v0.1.7 use a [shared selector matcher](../native/plugins/compat/selectors.inc) for panel styles and the worker’s `matches`, `closest`, `querySelector` and `querySelectorAll` methods. It supports attribute presence, exact values, prefixes, suffixes, substrings, word and language matches, quoted spaces and commas, and the ASCII case-insensitive flag. It reads current React properties and dataset values. In the cascade, `:is()` and `:not()` use their most specific branch and `:where()` contributes zero specificity.
+Versions 0.1.8 and later use a [shared selector matcher](../native/plugins/compat/selectors.inc) for panel styles and the worker’s `matches`, `closest`, `querySelector` and `querySelectorAll` methods. It supports attribute presence, exact values, prefixes, suffixes, substrings, word and language matches, quoted spaces and commas, and the ASCII case-insensitive flag. It reads current React properties and dataset values. In the cascade, `:is()` and `:not()` use their most specific branch and `:where()` contributes zero specificity.
 
 Quick CSS limits each selector to 512 bytes and 32 parts. Both paths allow up to six nested selector functions. An unsupported branch inside a selector function rejects that selector, including exclusions. Sibling combinators, `:has()`, escaped identifiers and arbitrary Discord elements remain unsupported. A worker can query its own document only.
 
@@ -371,7 +371,7 @@ Other API notes that cost time:
 
 ## Native layers
 
-Sprites and unstyled text remain passive Windows layers. For documents with stylesheets, the shared renderer handles a subset of CSS variables, selectors, flex rows and columns, spacing, positioning, text and colors. It supports local media cover art, range controls and filled SVG paths using M, L, H, V, C, S and Z commands. Source builds after 0.1.7 also handle elliptical arcs (A), quadratic curves (Q and T), relative commands and even-odd fills. A native pixel test checks that the hands of the original ClockIcon remain visible inside the clock face. Only hit-tested controls receive pointer events. CSS transitions, arbitrary image URLs, full browser layout, keyboard text input and drag gestures outside range inputs remain incomplete. No browser engine ships with the app.
+Sprites and unstyled text remain passive Windows layers. For documents with stylesheets, the shared renderer handles a subset of CSS variables, selectors, flex rows and columns, spacing, positioning, text and colors. It supports local media cover art, range controls and filled SVG paths using M, L, H, V, C, S and Z commands. Versions 0.1.8 and later also handle elliptical arcs (A), quadratic curves (Q and T), relative commands and even-odd fills. A native pixel test checks that the hands of the original ClockIcon remain visible inside the clock face. Only hit-tested controls receive pointer events. CSS transitions, arbitrary image URLs, full browser layout, keyboard text input and drag gestures outside range inputs remain incomplete. No browser engine ships with the app.
 
 Text layout is limited to 2,048 nodes, 48 levels and 2,048 pixels of height. Oversized panels are hidden when they cannot fit the window. Multiple text panels share a fixed origin and can overlap. The [live checks](IMPLEMENTATION_STATUS.md) cover Oneko and the [Local clock](LOCAL_PLUGINS.md) fixture.
 

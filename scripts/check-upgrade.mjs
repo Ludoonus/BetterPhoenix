@@ -27,7 +27,7 @@ const live = values['published-dist'] !== undefined;
 const zipMode = live || values.zip;
 // Exercise each update format with an intact published manager and helper.
 const [previous, archiveSize, archiveDigest] = zipMode
-  ? ['0.1.6', 2096991, '48c66ab83551ae666a1cf81f94187769429da2018d16f6aa9ee9241ebee7901a']
+  ? ['0.1.7', 2109558, '9177d81f636699b0b0a7775466f80e526db95b68e5292c170ca4207b78116d69']
   : ['0.1.4', 1616444, 'c495122805831d66c550bebc23528d1ca710916459779812f7b3f8bf760e8c2c'];
 if (live && !values['published-dist'].trim()) throw Error('Pass the extracted official ZIP folder.');
 const candidate = await verifyDistribution(values['published-dist'] ?? path.join(build, 'dist'));
@@ -155,7 +155,7 @@ async function saveProfile() {
   ];
   for (const [file, value] of files) {
     if (zipMode && file === path.join(local, 'quick.css')) {
-      // Unlike the legacy manager, the v0.1.6 manager saves a blank sheet.
+      // Managers with the single-ZIP updater also save a blank sheet.
       assert.equal(await realpath(file), file);
       assert.equal(await readFile(file, 'utf8'), '');
       await writeFile(file, value);

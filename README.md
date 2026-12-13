@@ -42,8 +42,8 @@ The goal is to run original Vencord and BetterDiscord plugins with their own UI,
 
 - **Oneko** followed the pointer on Phoenix 2.0.101321. The bundled version is available immediately.
 - **[SpotifyControls](docs/LOCAL_PLUGINS.md#choose-a-music-source)** rendered above the account controls. Pause, seek and resume were tested with a local Windows player. The overlay can cover sidebar content. Real Spotify playback and a pixel match with Vencord remain unverified.
-- **[Quick CSS](docs/GETTING_STARTED.md#style-a-plugin-panel)** supports native palette variables and a subset of CSS for plugin panels. In v0.1.7 you can also [import a theme background](docs/GETTING_STARTED.md#use-a-theme-background) for offline use. Discord’s original browser selectors have limited coverage.
-- **Plugin notices** support buttons and dismissal through [BetterDiscord and Vencord APIs](docs/VENCORD_COMPAT.md#notices). Vencord’s own module handles its queue.
+- **[Quick CSS](docs/GETTING_STARTED.md#outline-the-current-page-link)** can outline the current navigation link, style supported plugin panels and change native palette colors. [Theme folders](docs/GETTING_STARTED.md#import-a-theme-folder) can mix local files and approved HTTPS imports. Most Discord layout selectors remain unsupported.
+- **Plugin notices** support buttons and dismissal through [BetterDiscord and Vencord APIs](docs/VENCORD_COMPAT.md#notices). Vencord’s own module handles its queue. [Toasts](docs/VENCORD_COMPAT.md#toast-messages) and [in-app notifications](docs/VENCORD_COMPAT.md#in-app-notifications) also work on supported surfaces.
 - **SpotifyCrack** and plugins requiring unsupported Discord internals remain unavailable.
 
 See [verified results](docs/IMPLEMENTATION_STATUS.md), [the import report](docs/research/PARITY_CATALOG.md) and [the compatibility plan](PLAN.md#what-counts-as-compatible). Compiling a plugin alone does not establish that it works.
