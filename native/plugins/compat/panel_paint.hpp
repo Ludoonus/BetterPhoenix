@@ -7,7 +7,7 @@
 #include <cmath>
 #include <gdiplus.h>
 #include "js_compat.hpp"
-#include "../../css_color.hpp"
+#include "../../css_gradient.hpp"
 #include "panel_tooltip.hpp"
 #include "svg_arc.hpp"
 #include "../music.hpp"
@@ -217,10 +217,56 @@ inline void rounded(Gdiplus::GraphicsPath& shape, Gdiplus::RectF r, float radius
     shape.CloseFigure();
 }
 
+// GDI+ interpolates straight colors. Split alpha-varying segments using
+// premultiplied CSS samples and preserve both sides of a hard color stop.
+inline void fillGradient(Gdiplus::Graphics& g,const Gdiplus::RectF& rect,float radius,const bp::css::Gradient& gradient) {
+    using namespace Gdiplus;
+    const auto [dx,dy]=gradient.vector(rect.Width,rect.Height);
+    const PointF center(rect.X+rect.Width*.5f,rect.Y+rect.Height*.5f);
+    const PointF delta(static_cast<float>(dx*.5),static_cast<float>(dy*.5));
+    constexpr size_t capacity=1+(bp::css::Gradient::limit+1)*8;
+    Color colors[capacity];
+    REAL positions[capacity];
+    int count=0;
+    const auto add=[&](double at,const bp::css::Color& c) {
+        positions[count]=static_cast<REAL>(at);
+        colors[count++]=Color(c.argb());
+    };
+    auto previous=gradient.sample(0);
+    double start=0;
+    add(start,previous);
+    for (unsigned i=0;i<=gradient.count;++i) {
+        const auto stop=i<gradient.count ? gradient.stops[i] : bp::css::Gradient::Stop{gradient.sample(1),1};
+        if (stop.at<=0) continue;
+        const double end=std::min(stop.at,1.);
+        const auto next=stop.at<=1 ? stop.color : gradient.sample(1);
+        if (previous.a!=next.a && start<end) {
+            for (int j=1;j<8;++j) {
+                const auto t=std::lerp(start,end,j/8.);
+                add(t,gradient.sample(t));
+            }
+        }
+        add(end,next);
+        if (end==1) break;
+        previous=next;
+        start=end;
+    }
+    LinearGradientBrush brush(center-delta,center+delta,colors[0],colors[count-1]);
+    if (brush.GetLastStatus()!=Ok || brush.SetWrapMode(WrapModeTileFlipXY)!=Ok ||
+        brush.SetInterpolationColors(colors,positions,count)!=Ok) return;
+    GraphicsPath shape;
+    rounded(shape,rect,radius);
+    g.FillPath(&brush,&shape);
+}
+
 inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cover, uint32_t kind) {
     using namespace Gdiplus;
     const RectF rect(op.number(1), op.number(2), op.number(3), op.number(4));
     if (!(rect.Width > 0 && rect.Height > 0)) return;
+    if (kind==6) {
+        if (const auto fill=bp::css::gradient(op.at(7).text())) fillGradient(g,rect,op.number(6),*fill);
+        return;
+    }
     SolidBrush brush(Color(op.at(5).u32()));
     if (kind == 0) {
         GraphicsPath path;

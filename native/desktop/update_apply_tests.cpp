@@ -8,6 +8,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <thread>
 
 namespace {
 unsigned testChecks = 0;
@@ -107,6 +108,29 @@ struct ApplyFixture {
         testRequire(fs::is_directory(pending.stageDirectory) && testRead(pending.manifestFile).find("0.2.0") != std::string::npos,"Pending payload and manifest must remain available for retry");
     }
 };
+void testReceiptReplacement(const fs::path& root) {
+    const auto file=root/L"apply-last.json";
+    testWrite(file,"original");
+    const auto lock=[&] {
+        Handle handle(CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr));
+        testRequire(handle.valid(),"Receipt test must hold a real Windows read handle");
+        return handle;
+    };
+    {
+        auto held=lock();
+        const auto error=testRejects([&] { atomicWrite(root,file,"never"); },"A persistent reader must block replacement");
+        testRequire(error.find("could not be committed")!=std::string::npos && testRead(file)=="original",
+            "Failed commit changed the previous receipt");
+    }
+    {
+        std::jthread reader([held=lock()]() mutable { Sleep(375); held.reset(); });
+        atomicWrite(root,file,"updated");
+    }
+    testRequire(testRead(file)=="updated","A transient reader prevented a valid receipt commit");
+    for (const auto& item:fs::directory_iterator(root))
+        testRequire(item.path()==file,"Left a temporary receipt behind");
+}
+
 void testSuccessfulFileTransaction(const fs::path& root) {
     ApplyFixture f(root,true); bool verifiedCallback = false;
     testTrace("success: replacing distribution");
@@ -196,6 +220,7 @@ int wmain(int argc, wchar_t** argv) {
         testRequire(fs::create_directory(fixtureRoot),"Updater apply test root must be unique");
         testWrite(fixtureRoot/L".fixture-owner","BetterPhoenix offline updater apply fixture");
         testTrace("arguments and startup evidence"); testArgumentsAndEvidence();
+        testTrace("transient and persistent receipt readers"); testReceiptReplacement(fixtureRoot/L"receipt");
         testTrace("successful file transaction"); testSuccessfulFileTransaction(fixtureRoot/L"success");
         testTrace("startup-failure rollback"); testStartupFailureRollback(fixtureRoot/L"startup-rollback");
         testTrace("partial-promotion rollback"); testPartialPromotionRollback(fixtureRoot/L"partial-rollback");

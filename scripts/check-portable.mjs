@@ -7,7 +7,7 @@ import { root, distribution, outputDirectory, sha256, verifyDistribution } from 
 import { bundledPlugins } from './lib/bundled-plugins.mjs';
 import { checkComponents } from './lib/vencord-component-probe.mjs';
 import { settingsProbe } from './lib/vencord-settings-probe.mjs';
-import { checkRuntime } from './lib/vencord-runtime-probe.mjs';
+import { checkRuntime, runtimeSource } from './lib/vencord-runtime-probe.mjs';
 import { verifyPluginIds } from './vencord-tools/catalog.mjs';
 const execute = promisify(execFile);
 if (process.platform !== 'win32') throw new Error('Portable first-launch checks require Windows.');
@@ -103,7 +103,7 @@ try {
   let imported = await readFile(player, 'utf8');
   if (args.includes('--vencord-zip')) {
     const repository = await readFile(option('--vencord-zip'));
-    if (sha256(repository) !== 'f04142a418795d221c2bd267bf6c703a1dcb6c6fd6d7cbf8816de9b392f6ed8f')
+    if (sha256(repository) !== runtimeSource)
       throw Error('Expected the pinned Vencord source archive. See docs/VENCORD_COMPAT.md.');
     await writeFile(path.join(temporary, 'Vencord.zip'), repository, { flag: 'wx' });
     const ui = path.resolve(project, option('--test-dir', 'build/desktop'), 'desktop-ui-tests.exe');

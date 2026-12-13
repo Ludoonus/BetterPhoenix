@@ -33,6 +33,65 @@ export function inventory(output, entries) {
   return { table, loaded, started, completed, editors };
 }
 
+// The packaged browser only has an assessment for the exact archive tested.
+// Local ZIPs and folders use the normal importer and get no inferred status.
+export const runtimeSource = 'f04142a418795d221c2bd267bf6c703a1dcb6c6fd6d7cbf8816de9b392f6ed8f';
+
+function blockedAt(result, reason) {
+  if (result === 'entry') return 'importFailed';
+  if (result === 'stop') return 'shutdown';
+  for (const [pattern, area] of [
+    [/No supported native mount/, 'layout'],
+    [/No Phoenix user settings connection/, 'account'],
+    [/composer connection|connected Phoenix composer/, 'composer'],
+    [/Phoenix menu unavailable/, 'menu'],
+    [/No Phoenix keyboard connection/, 'keyboard'],
+    [/No Phoenix server list connection/, 'servers'],
+    [/No Phoenix message connection/, 'messages'],
+    [/is unavailable offline|WebSocket is not defined/, 'network'],
+    [/Enable .* first or import/, 'dependency']
+  ]) if (pattern.test(reason)) return area;
+  return 'startup';
+}
+
+export function catalogHeader(compiler, runtime) {
+  const folders = new Set();
+  const [header, ...lines] = compiler.trimEnd().split(/\r?\n/);
+  if (header !== 'folder\tcompiler\tfirst_error') throw Error('Expected the source import report.');
+  for (const line of lines) {
+    const [folder, outcome, ...extra] = line.split('\t');
+    if (extra.length || outcome !== 'compiled' || !/^[\w.-]{1,128}$/.test(folder) || folders.has(folder))
+      throw Error('Invalid source report row.');
+    folders.add(folder);
+  }
+  if (!folders.size) throw Error('Empty source report.');
+  const rows = [];
+  const probe = [];
+  for (const line of runtime.trimEnd().split(/\r?\n/).slice(1)) {
+    const [folder, entry, start, stop, settings, reason] = line.split('\t');
+    const result = entry === 'failed' ? 'entry' : start === 'failed' ? 'start' : stop === 'failed' ? 'stop' : 'completed';
+    probe.push([folder, result, settings === '-' ? 'none' : settings, reason === '-' ? '' : reason].join('\t'));
+    const status = result === 'completed' ? 'passed' : blockedAt(result, reason);
+    rows.push('    {"' + folder + '", Status::' + status + ', ' + (settings === 'available') + '},');
+  }
+  // Enforce the exact test format, including order and lifecycle transitions.
+  if (inventory(probe.join('\n'), folders).table !== runtime.replaceAll('\r\n', '\n'))
+    throw Error('Review the isolated runtime report before packaging the plugin browser.');
+  return [
+    '// Generated from the reviewed isolated worker report. No plugin code is evaluated.',
+    'static_assert(digest == "' + runtimeSource + '", "Verify the runtime report against the new source archive.");',
+    'inline constexpr Assessment assessments[] = {', ...rows, '};', ''
+  ].join('\n');
+}
+
+export async function desktopCatalog(project) {
+  const reports = path.join(project, 'docs', 'research');
+  return catalogHeader(
+    await readFile(path.join(reports, 'VENCORD_IMPORT.tsv'), 'utf8'),
+    await readFile(path.join(reports, 'VENCORD_RUNTIME.tsv'), 'utf8')
+  );
+}
+
 export async function checkRuntime({ project, execute, audit, temporary, environment, entries }) {
   const options = { cwd: temporary, env: environment, windowsHide: true, timeout: 180000, maxBuffer: 256 * 1024 };
   const result = await execute(audit, ['--inspect-vencord-runtime'], options);

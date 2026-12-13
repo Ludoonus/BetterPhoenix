@@ -13,7 +13,11 @@ Available in v0.1.16 and later. On earlier versions, use [Install from a ZIP](#i
 3. Choose **Install plugin** to import just that entry and its dependencies. The original plugin stays disabled until you review it and choose **Enable**. For the player, start playback and [choose a music source](#choose-a-music-source). For Oneko, disable any other copy first.
 4. **Back** returns to your library. **Ctrl+F** focuses search. **Enter** or **↓** moves to a list of matches. **Enter** on a selected row or a unique search installs it. **Esc** clears the search, then goes back.
 
-![BetterPhoenix on Windows showing SpotifyControls selected after a search in the original Vencord plugin catalog](../assets/screenshots/plugin-browser.png)
+In v0.1.18, use the list beside search to narrow the results before installing. **Startup passed** means the original plugin started and stopped in an isolated worker. **Settings found** narrows that list to entries that offered a settings panel. **Blocked** shows entries that failed to load, start or stop. Select an entry for the first known reason.
+
+These results come from the [tested Vencord ZIP](research/VENCORD_RUNTIME.tsv). No plugin runs when you filter or search. An offline test has no live Discord events or media session, so a pass cannot promise in-client behavior and a failure may depend on the available providers. You can still install any entry. Separately imported files do not inherit a result from a matching name.
+
+![BetterPhoenix showing the tested repository catalog, search, and startup filter](../assets/screenshots/plugin-browser.png)
 
 The catalog uses a fixed release snapshot. Reopening it checks the saved archive in `data/.local/vencord-source.zip` and works offline when that copy is intact. If it cannot be verified, the next visit tries a fresh copy. If GitHub is unavailable, you can [open a local ZIP](#install-from-a-zip). The catalog does not check for newer code on startup or replace previously installed plugins.
 

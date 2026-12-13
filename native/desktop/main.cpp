@@ -5,6 +5,7 @@
 #include "client_refresh.hpp"
 #include "plugin_client.hpp"
 #include "quick_css.hpp"
+#include "theme_report.hpp"
 #include "theme_source.hpp"
 #include "theme_archive.hpp"
 #include "linked_download.hpp"
@@ -78,6 +79,7 @@ constexpr int kPasteImage = 402;
 constexpr int kUndoImage = 403;
 constexpr int kSave = 500;
 constexpr int kExport = 501;
+constexpr int kReport=859, kReportList=860, kReportInfo=861, kReportGo=862;
 constexpr int kOpenFiles = 502;
 constexpr int kOpenPlan = 503;
 constexpr int kScan = 600;
@@ -101,7 +103,7 @@ constexpr int kPluginAdd = 812, kPluginSearch = 813, kPluginReload = 814, kPlugi
 constexpr int kPluginRemove = 816, kPluginUndo = 817;
 constexpr int kPluginLog = 828, kLogText = 829, kLogRefresh = 833;
 constexpr int kPluginFocus = 819, kMusicSource = 825, kReviewPlugin = 835, kPluginBrowse = 836;
-constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOptionsNext = 832, kOptionsOpen = 837;
+constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOptionsNext = 832, kOptionsOpen = 837, kCatalogFilter = 838;
 constexpr int kOptionAction = 840, kOptionText = 843, kOptionChoice = 846;
 constexpr int kCss = 820, kImportCss = 821, kClearCss = 822, kLinkedCss = 823, kCssMode = 824, kWallpaper = 834;
 constexpr unsigned kThemes=6;
@@ -110,9 +112,7 @@ constexpr int kLayerAdd=850, kLayerUrl=851, kLayerLink=852, kLayerList=853, kLay
 constexpr int kLayerUp=855, kLayerDown=856, kLayerRemove=857, kLayerUndo=858;
 using ThemeSource = std::shared_ptr<const bp::theme_library::Source>;
 constexpr std::array<const wchar_t*,4> kCssModes={L"dark",L"light",L"darker",L"midnight"};
-constexpr std::array<const wchar_t*, 8> kColorNames = {
-    L"Server rail", L"Sidebar", L"Chat", L"Cards", L"Accent", L"Borders", L"Text", L"Muted text"
-};
+constexpr auto& kColorNames=bp::theme_report::colorNames;
 constexpr std::array<const wchar_t*, 7> kPageNames = { L"Appearance", L"Background", L"Plugins", L"Client", L"Updates", L"Quick CSS", L"Themes" };
 
 struct Options {
@@ -469,6 +469,13 @@ public:
                 const bool ctrl=(GetKeyState(VK_CONTROL)&0x8000)!=0;
                 const auto focus=GetFocus();
                 const bool repeat=(message.lParam & (1LL<<30))!=0;
+                if (report_ && !ctrl && (key==VK_ESCAPE || (key==VK_RETURN && focus==control(kReportList)))) {
+                    if (!repeat) {
+                        if (key==VK_ESCAPE) toggleReport();
+                        else goToReportSource();
+                    }
+                    continue;
+                }
                 if (page_==2 && optionsId_.empty() && message.hwnd==focus && GetKeyState(VK_MENU)>=0) {
                     const auto search=control(kPluginSearch), list=control(kPluginList);
                     if (ctrl && key=='F') {
@@ -476,7 +483,8 @@ public:
                         SendMessageW(search,EM_SETSEL,0,-1);
                         continue;
                     }
-                    if (archive_ && !ctrl && key==VK_ESCAPE) {
+                    if (archive_ && !ctrl && key==VK_ESCAPE &&
+                        !(focus==control(kCatalogFilter) && SendMessageW(focus,CB_GETDROPPEDSTATE,0,0))) {
                         if (!repeat) {
                             if (GetWindowTextLengthW(search)) { SetWindowTextW(search,L""); SetFocus(search); }
                             else SendMessageW(control(kArchiveBack),BM_CLICK,0,0);
@@ -605,6 +613,7 @@ private:
     HINSTANCE instance_ = nullptr;
     UINT dpi_ = 96;
     unsigned page_ = 0;
+    std::optional<bp::theme_report::Report> report_;
     int width_ = 1080;
     int height_ = 730;
     HFONT body_ = nullptr;
@@ -638,8 +647,11 @@ private:
         for (HWND child : controls_) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(body_), TRUE);
         SendMessageW(control(kPluginList),LB_SETITEMHEIGHT,0,scale(42));
         SendMessageW(control(kLayerList),LB_SETITEMHEIGHT,0,scale(47));
+        SendMessageW(control(kReportList),LB_SETITEMHEIGHT,0,scale(36));
         SendMessageW(control(kMusicSource),CB_SETITEMHEIGHT,0,scale(28));
         SendMessageW(control(kMusicSource),CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),scale(29));
+        SendMessageW(control(kCatalogFilter),CB_SETITEMHEIGHT,0,scale(28));
+        SendMessageW(control(kCatalogFilter),CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),scale(29));
         SendMessageW(control(kCssMode),CB_SETITEMHEIGHT,0,scale(28));
         SendMessageW(control(kCssMode),CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),scale(29));
         SendMessageW(control(kMessage), WM_SETFONT, reinterpret_cast<WPARAM>(small_), TRUE);
@@ -689,6 +701,7 @@ private:
         const auto search = add(L"EDIT", L"", ES_AUTOHSCROLL, kPluginSearch, WS_EX_CLIENTEDGE);
         SendMessageW(search, EM_SETLIMITTEXT, 128, 0);
         SendMessageW(search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search plugins or authors"));
+        add(L"COMBOBOX",L"Startup test",CBS_DROPDOWNLIST | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL,kCatalogFilter);
         button(L"Browse Vencord",kPluginBrowse);
         button(L"Add plugin...", kPluginAdd);
         button(L"Open folder", kPluginFolder);
@@ -737,6 +750,11 @@ private:
         button(L"Remove",kLayerRemove);
         button(L"Undo",kLayerUndo);
         refreshThemes(0);
+        button(L"Details",kReport);
+        add(L"LISTBOX",L"Theme sources",LBS_NOTIFY | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED |
+            LBS_NOINTEGRALHEIGHT | WS_VSCROLL,kReportList,WS_EX_CLIENTEDGE);
+        button(L"Go to line",kReportGo);
+        add(L"EDIT",L"",ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_VSCROLL,kReportInfo,WS_EX_CLIENTEDGE);
         button(L"Import CSS...", kImportCss);
         button(L"Load linked CSS...", kLinkedCss);
         button(L"Clear CSS", kClearCss);
@@ -835,7 +853,11 @@ private:
         move(kUpdateStatus, left + 20, 362, content - 40, 78); show(kUpdateStatus, page_ == 4);
         const bool plugins = page_ == 2 && optionsId_.empty();
         const bool listing = plugins && !archive_;
-        move(kPluginSearch, left, 122, archive_ ? content : content - 424, 36); show(kPluginSearch, plugins);
+        const bool catalog=plugins && !catalog_.empty();
+        move(kPluginSearch, left, 122, archive_ ? content-(catalog?218:0) : content-424, 36);
+        show(kPluginSearch,plugins);
+        move(kCatalogFilter,left+content-208,122,208,190);
+        show(kCatalogFilter,catalog);
         move(kArchiveAdd, left, 490, 146, 38); show(kArchiveAdd, plugins && archive_);
         move(kArchiveBack, left + 158, 490, 104, 38); show(kArchiveBack, plugins && archive_);
         move(kPluginBrowse,left+content-414,122,158,36); show(kPluginBrowse,listing);
@@ -852,6 +874,21 @@ private:
         move(kPluginFocus, left + content - 154, 536, 154, 34);
         move(kReviewPlugin,left,574,158,31);
         layoutOptions(left, content);
+        if (report_ && !themes && page_!=5) closeReport();
+        move(kReport,width_-304,height_-60,122,36);
+        SetWindowTextW(control(kReport),report_ ? L"Back" : L"Details");
+        show(kReport,themes || page_==5);
+        move(kReportList,left,120,content,height_-376);
+        move(kReportInfo,left,height_-207,content,114);
+        move(kReportGo,left+content-142,height_-249,142,34);
+        show(kReportList,report_.has_value());
+        show(kReportInfo,report_.has_value());
+        const auto source=reportSelection();
+        show(kReportGo,source && *source->action());
+        if (report_) {
+            for (int id=kLayerAdd;id<=kLayerUndo;++id) show(id,false);
+            for (int id:{kCss,kCssMode,kImportCss,kLinkedCss,kClearCss,kWallpaper}) show(id,false);
+        }
         refreshEnabled(); invalidate();
     }
     void refreshMusic(const bp::PluginInfo* plugin) {
@@ -929,7 +966,7 @@ private:
             }
             if (id==kLinkedCss) {
                 if (loadingLinks_) enabled=!cancelLinks_.load();
-                if (page_==kThemes) show(kLinkedCss,loadingLinks_ || themeLinks_);
+                if (page_==kThemes) show(kLinkedCss,!report_ && (loadingLinks_ || themeLinks_));
                 const auto* layer=page_==kThemes ? selectedTheme() : nullptr;
                 SetWindowTextW(child,loadingLinks_ ? L"Cancel download" :
                     layer && layer->source->snapshot ? L"Refresh styles..." : L"Load linked CSS...");
@@ -1465,7 +1502,7 @@ private:
         currentTheme_=theme_.layers.empty() ? 0 : std::min(selected,theme_.layers.size()-1);
         SendMessageW(list,LB_SETCURSEL,currentTheme_,0);
         SendMessageW(list,WM_SETREDRAW,TRUE,0);
-        show(kLayerList,page_==kThemes && !theme_.layers.empty());
+        show(kLayerList,!report_ && page_==kThemes && !theme_.layers.empty());
         InvalidateRect(list,nullptr,FALSE);
     }
     static uint32_t enabledLayers(const std::vector<bp::ThemeLayer>& layers) {
@@ -1631,8 +1668,8 @@ private:
             } catch (const std::exception&) { /* An overlay may depend on another theme. */ }
         }
         if (page_==kThemes) move(kLinkedCss,230+std::max(600,width_-262)-(hasWallpaper_ ? 356 : 172),height_-226,172,36);
-        show(kLinkedCss,page_==5 || (page_==kThemes && (themeLinks_ || loadingLinks_)));
-        show(kWallpaper,page_==kThemes && hasWallpaper_);
+        show(kLinkedCss,!report_ && (page_==5 || (page_==kThemes && (themeLinks_ || loadingLinks_))));
+        show(kWallpaper,!report_ && page_==kThemes && hasWallpaper_);
     }
     void addThemeLink() {
         if (busy_) return;
@@ -1641,6 +1678,82 @@ private:
         try { loadLinks(bp::theme_library::remote(bp::utf8(address))); }
         catch (const std::exception& error) { setMessage(bp::wide(error.what()),true); }
     }
+    const bp::theme_report::Row* reportSelection() const {
+        if (!report_) return nullptr;
+        const auto pos=static_cast<size_t>(SendMessageW(control(kReportList),LB_GETCURSEL,0,0));
+        return pos<report_->rows.size() ? &report_->rows[pos] : nullptr;
+    }
+    void showReportDetail() {
+        const auto row=reportSelection();
+        SetWindowTextW(control(kReportInfo),row ? row->detail.c_str() : L"");
+        SetWindowTextW(control(kReportGo),row ? row->action() : L"");
+        show(kReportGo,row && *row->action());
+    }
+    void buildReport() {
+        const auto list=control(kReportList);
+        const auto old=static_cast<size_t>(SendMessageW(list,LB_GETCURSEL,0,0));
+        const auto inspecting=bool(report_);
+        auto next=bp::theme_report::inspect(theme_);
+        SendMessageW(list,WM_SETREDRAW,FALSE,0);
+        SendMessageW(list,LB_RESETCONTENT,0,0);
+        report_=std::move(next);
+        for (const auto& row:report_->rows) {
+            const auto label=row.accessible();
+            SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+        }
+        const auto selection=inspecting && old<report_->rows.size() ? old : report_->initial;
+        SendMessageW(list,LB_SETCURSEL,selection,0);
+        SendMessageW(list,WM_SETREDRAW,TRUE,0);
+        showReportDetail();
+        InvalidateRect(list,nullptr,FALSE);
+        invalidate();
+    }
+    void closeReport() {
+        if (!report_) return;
+        report_.reset();
+        SendMessageW(control(kReportList),LB_RESETCONTENT,0,0);
+        SetWindowTextW(control(kReportInfo),L"");
+    }
+    void toggleReport() {
+        if (report_) {
+            closeReport();
+            layout();
+            SetFocus(control(kReport));
+            return;
+        }
+        if (page_!=5 && page_!=kThemes) return;
+        if (page_==5 && !readCssEditor()) return;
+        buildReport();
+        layout();
+        SetFocus(control(kReportList));
+    }
+    void goToReportSource() {
+        const auto* row=reportSelection();
+        using bp::theme_report::Destination;
+        if (!row || row->destination==Destination::none) return;
+        const auto destination=row->destination;
+        const auto line=row->line, sheet=row->sheet;
+        const auto role=SendMessageW(control(kReportList),LB_GETCURSEL,0,0);
+        closeReport();
+        page_=destination==Destination::css ? 5u : destination==Destination::theme ? kThemes : 0u;
+        if (page_==kThemes && sheet) refreshThemes(sheet-1);
+        layout();
+        if (!page_) {
+            SetFocus(control(kColorFirst+static_cast<int>(role)));
+            return;
+        }
+        showCssSummary();
+        if (page_==kThemes) {
+            SetFocus(control(kLayerList));
+            return;
+        }
+        const auto edit=control(kCss);
+        SetFocus(edit);
+        const auto [first,end]=bp::theme_report::selection(bp::wide(theme_.quickCss),line);
+        SendMessageW(edit,EM_SETSEL,first,static_cast<LPARAM>(end));
+        SendMessageW(edit,EM_SCROLLCARET,0,0);
+    }
+
     bool readCssEditor() {
         // Multiline EDIT controls do not send EN_CHANGE for WM_SETTEXT.
         const auto edit = control(kCss);
@@ -1662,6 +1775,7 @@ private:
         }
     }
     void showCssSummary() {
+        if (report_) buildReport();
         cssPalette_.reset();
         try {
             themeTools();
@@ -1678,7 +1792,7 @@ private:
                     const auto editor=bp::quick_css::compile(theme_,input,bp::quick_css::Target::linkedPreview);
                     hasWallpaper_=editor.wallpaper.has_value() || themeImages_.contains(editor.localImage);
                 } catch (const std::exception&) { /* Variables can depend on the enabled themes. */ }
-                show(kWallpaper,hasWallpaper_);
+                show(kWallpaper,!report_ && hasWallpaper_);
             }
             if (!result.mapped && !result.currentLink && !result.panelSelectors && result.skipped && !result.hasImage()) {
                 cssSummary_=L"No local styles. Choose Load linked CSS for direct HTTPS imports.";
@@ -1701,6 +1815,7 @@ private:
                 else if (theme_.wallpaperAsset.empty()) cssSummary_+=L"  Open the theme folder to use its image.";
             }
             else if (result.skipped && !result.panelLimited && !result.translucent) cssSummary_ += L"  " + bp::wide(result.firstGap) + L".";
+            if (result.sampledAccent) cssSummary_+=L"  Accent uses the middle of the button gradient.";
         } catch (const std::exception& error) {
             cssSummary_ = bp::wide(error.what());
         }
@@ -2152,6 +2267,18 @@ private:
     void showArchive(std::unique_ptr<bp::PluginArchive> archive,std::vector<bp::repository::Details> details={}) {
         archive_ = std::move(archive);
         catalog_=std::move(details);
+        const auto filter=control(kCatalogFilter);
+        SendMessageW(filter,CB_RESETCONTENT,0,0);
+        if (!catalog_.empty()) {
+            const wchar_t* titles[]={L"All plugins",L"Startup passed",L"Settings found",L"Blocked"};
+            for (unsigned i=0;i<std::size(titles);++i) {
+                const auto count=std::count_if(catalog_.begin(),catalog_.end(),
+                    [i](const auto& info) { return info.assessment.matches(i); });
+                const auto label=std::wstring(titles[i])+L" ("+std::to_wstring(count)+L")";
+                SendMessageW(filter,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+            }
+            SendMessageW(filter,CB_SETCURSEL,0,0);
+        }
         SetWindowTextW(control(kArchiveAdd),catalog_.empty() ? L"Add selected" : L"Install plugin");
         SetWindowTextW(control(kArchiveBack),catalog_.empty() ? L"Cancel" : L"Back");
         const auto search = control(kPluginSearch);
@@ -2172,6 +2299,7 @@ private:
         GetWindowTextW(control(kPluginSearch),filter,129);
         const auto& entries = archive_->entries();
         const auto compact=searchName(filter);
+        const auto status=static_cast<unsigned>(SendMessageW(control(kCatalogFilter),CB_GETCURSEL,0,0));
         const auto match=[](const std::wstring& text,const wchar_t* part) {
             return text.empty() || !*part ? -1 : FindStringOrdinal(FIND_FROMSTART,text.c_str(),-1,part,-1,TRUE);
         };
@@ -2182,6 +2310,7 @@ private:
         for (size_t i=0; i<entries.size(); ++i) {
             const auto& item = entries[i];
             const auto* info=i<catalog_.size() ? &catalog_[i] : nullptr;
+            if (info && !info->assessment.matches(status)) continue;
             const auto name = info ? info->name : bp::wide(item.label);
             unsigned priority=0;
             if (filter[0]) {
@@ -2192,7 +2321,7 @@ private:
                 else if (info && match(info->description,filter)>=0) priority=3;
                 else continue;
             }
-            groups[priority].push_back({i,L"  "+name+L"   ·   "+(info ? info->description : item.type())});
+            groups[priority].push_back({i,L"  "+name+L"   ·   "+(info ? std::wstring(info->assessment.label())+L"   ·   "+info->description+L"   ·   "+info->assessment.summary() : item.type())});
         }
         for (const auto& rows:groups) for (const auto& row:rows) {
             const auto at=SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(row.text.c_str()));
@@ -2414,6 +2543,7 @@ private:
             if (browsing_ && id!=kNavFirst+2) cancelLinks_.store(true);
             closeOptions();
             if (archive_) { showArchive(nullptr); refreshPlugins(); setMessage(L""); }
+            closeReport();
             page_ = static_cast<unsigned>(id - kNavFirst); layout();
             if (page_ == 1) updatePreviewAspect();
             if (page_ == 5 || page_==kThemes) showCssSummary();
@@ -2423,6 +2553,13 @@ private:
             return;
         }
         if (updateRestarting_ && id != kOpenFiles) return;
+        if (id==kReport && !busy_) { toggleReport(); return; }
+        if (id==kReportGo && !busy_) { goToReportSource(); return; }
+        if (id==kReportList && report_ && !busy_) {
+            if (notification==LBN_SELCHANGE) showReportDetail();
+            if (notification==LBN_DBLCLK) goToReportSource();
+            return;
+        }
         if (id==kLayerList && !busy_ && page_==kThemes) {
             if (notification==LBN_SELCHANGE) {
                 const auto index=static_cast<size_t>(SendMessageW(control(kLayerList),LB_GETCURSEL,0,0));
@@ -2435,6 +2572,8 @@ private:
             } else if (notification==LBN_DBLCLK) editLayer(kLayerToggle);
             return;
         }
+        if (id==kCatalogFilter && (notification==CBN_SELCHANGE || notification==CBN_CLOSEUP) &&
+            !catalog_.empty() && !updating_ && !busy_) { refreshArchive(); return; }
         if (id == kPluginSearch && notification == EN_CHANGE && !updating_) { refreshPlugins({}, false); return; }
         if (id == kPluginList && notification == LBN_DBLCLK && archive_) { addSelected(); return; }
         if (id == kPluginList && notification == LBN_SELCHANGE) {
@@ -2596,6 +2735,30 @@ private:
         const bool disabled = (item.itemState & ODS_DISABLED) != 0;
         const bool pressed = (item.itemState & ODS_SELECTED) != 0;
         const bool focused = (item.itemState & ODS_FOCUS) != 0;
+        if (id==kReportList) {
+            auto bounds=item.rcItem;
+            fillRect(item.hDC,bounds,pressed ? RGB(65,47,53) : kControl);
+            if (!report_ || item.itemID>=report_->rows.size()) return;
+            const auto& row=report_->rows[item.itemID];
+            if (row.swatch) {
+                RECT dot=bounds;
+                dot.left+=scale(13); dot.right=dot.left+scale(18);
+                dot.top+=(bounds.bottom-bounds.top-scale(18))/2; dot.bottom=dot.top+scale(18);
+                roundedRect(item.hDC,dot,*row.swatch,kBorder,scale(5));
+            }
+            auto name=bounds, value=bounds, file=bounds;
+            name.left+=scale(row.swatch ? 42 : 14);
+            name.right=bounds.left+scale(150);
+            value.left=name.right+scale(8);
+            value.right=bounds.left+scale(314);
+            file.left=value.right+scale(10);
+            file.right-=scale(14);
+            text(item.hDC,row.name,name,strong_,pressed ? kAccent : kText);
+            text(item.hDC,row.value,value,body_,row.swatch ? kText : kMuted);
+            text(item.hDC,row.source,file,small_,pressed ? kText : kMuted);
+            if (focused) DrawFocusRect(item.hDC,&bounds);
+            return;
+        }
         if (id==kLayerList) {
             auto bounds=item.rcItem;
             fillRect(item.hDC,bounds,pressed ? RGB(65,47,53) : kControl);
@@ -2656,12 +2819,20 @@ private:
             const bool source=index<catalog_.size();
             right.left=source ? left.left+scale(214) : right.right-(archive_?scale(130):(bounds.right-bounds.left)/2);
             left.right=right.left-scale(10);
+            if (source) {
+                const auto& status=catalog_[index].assessment;
+                auto badge=right;
+                badge.left=right.right-scale(108);
+                right.right=badge.left-scale(10);
+                text(item.hDC,status.label(),badge,small_,status.passed()?kLavender:kMuted,
+                     DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+            }
             text(item.hDC,name,left,strong_,pressed?kAccent:kText);
             text(item.hDC,detail,right,small_,pressed?kText:kMuted,(source?DT_LEFT:DT_RIGHT)|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
             if (focused) DrawFocusRect(item.hDC,&bounds);
             return;
         }
-        if (id==kCssMode || id==kMusicSource) {
+        if (id==kCssMode || id==kMusicSource || id==kCatalogFilter) {
             const bool highlight=pressed && !(item.itemState & ODS_COMBOBOXEDIT);
             auto bounds=item.rcItem;
             fillRect(item.hDC,bounds,highlight ? kAccent : kControl);
@@ -2773,10 +2944,11 @@ private:
         text(dc, L"BetterPhoenix", rect(57, 31, 132, 28), strong_, kText);
         text(dc, L"DESKTOP", rect(26, 68, 158, 18), small_, kMuted);
         const int left = 230, content = std::max(600, width_ - 262);
-        text(dc, page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, 30, content - 215, 39), heading_, kText);
+        text(dc, report_ ? L"Theme details" : page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, 30, content - 215, 39), heading_, kText);
         const std::array<const wchar_t*, 7> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", L"Edit overrides or import a copy. Use Themes to keep the original separate.", L"Enabled themes apply from top to bottom. Quick CSS comes last." };
-        if (page_==2 && !catalog_.empty()) label(dc,
-            std::to_wstring(catalog_.size()) + L" original plugins. New installs start disabled. Some features may be unavailable in Phoenix.",left,76,content);
+        if (report_) label(dc,report_->summary,left,76,content);
+        else if (page_==2 && !catalog_.empty()) label(dc,
+            std::to_wstring(catalog_.size()) + L" original plugins. Results from offline tests. New installs start disabled.",left,76,content);
         else if (page_==2 && archive_) label(dc, std::to_wstring(archive_->entries().size()) +
             (archive_->isFolder() ? L" plugins found. Choose one to install." :
              archiveFromCss_ ? L" stylesheets found. Choose a theme to preview." :
@@ -2811,8 +2983,10 @@ private:
             const auto selected=static_cast<size_t>(SendMessageW(control(kPluginList),LB_GETITEMDATA,row,0));
             if (selected<catalog_.size()) {
                 const auto& info=catalog_[selected];
-                text(dc,info.description,rect(left,542,content,66),body_,kText,DT_LEFT|DT_WORDBREAK|DT_END_ELLIPSIS|DT_NOPREFIX);
-            } else label(dc, empty ? L"No matches. Try a different name." :
+                label(dc,info.assessment.summary(),left,538,content,24,true,
+                      info.assessment.passed()?kLavender:kAccent);
+                text(dc,info.description,rect(left,566,content,45),body_,kText,DT_LEFT|DT_WORDBREAK|DT_END_ELLIPSIS|DT_NOPREFIX);
+            } else label(dc, empty ? (catalog_.empty() ? L"No matches. Try a different name." : L"No matches. Change the search or startup filter.") :
                 archiveFromCss_ ? L"Your saved theme stays unchanged until you save." :
                 L"You can review themes before saving. Plugins start disabled.",left,545,content,26);
         } else if (page_ == 2 && !optionsId_.empty()) {
@@ -2846,6 +3020,8 @@ private:
                 label(dc, L"Application location", left, 465, content, 24);
                 label(dc, native_.message, left + 170, 548, content - 180, 44);
             }
+        } else if (report_) {
+            label(dc,L"Source and effect",left,height_-245,content-156,26,true,kText);
         } else if (page_==5 || page_==kThemes) {
             if (page_==kThemes) {
                 if (theme_.layers.empty()) {
@@ -3006,6 +3182,7 @@ private:
         case WM_DROPFILES: {
             const HDROP dropped = reinterpret_cast<HDROP>(wparam); wchar_t filename[32768]{};
             if (busy_ || updateRestarting_) { DragFinish(dropped); return 0; }
+            if (report_) { closeReport(); layout(); }
             const UINT count = DragQueryFileW(dropped, 0xFFFFFFFF, nullptr, 0);
             if (count == 1 && DragQueryFileW(dropped, 0, filename, static_cast<UINT>(std::size(filename)))) {
                 const std::wstring droppedName = filename;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "../plugins/panel_limits.hpp"
-#include "../css_color.hpp"
+#include "../css_gradient.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -241,6 +241,24 @@ inline bool transition(const std::string& key, std::string_view text) {
     return false;
 }
 
+// Panel custom properties resolve in the original element's scope. Validate
+// variables now, then parse the computed image again in the native renderer.
+inline bool imageValue(const std::string& text,unsigned depth) {
+    if (text=="none") return true;
+    if (text.find("var(")==text.npos) return bp::css::gradient(text).has_value();
+    return bp::css::readGradient(text,[&](std::string_view token) -> std::optional<bp::css::Color> {
+        if (value("color",std::string(token),depth+1).empty()) return {};
+        return bp::css::Color{};
+    },[](std::string_view token) {
+        if (!token.starts_with("var(") || !token.ends_with(')')) return false;
+        token=token.substr(4,token.size()-5);
+        const auto comma=token.find(',');
+        if (comma==token.npos || !variable(bp::css::trimToken(token.substr(0,comma)))) return false;
+        bp::css::Gradient direction;
+        return bp::css::gradientDirection(bp::css::trimToken(token.substr(comma+1)),direction);
+    }).has_value();
+}
+
 inline std::string value(const std::string& key,const std::string& text,unsigned depth) {
     if (text.empty() || text.size()>512 || depth>12) return {};
     if (key=="opacity") return ratio(text,1) ? text : "";
@@ -259,7 +277,8 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
         key.find('-',key.find('-')+1)==key.npos;
     const bool size=spacing || edge || key=="width" || key=="height" || key=="font-size" ||
         key=="gap" || key=="border-radius";
-    if (!custom && !ink && !size && key!="font-weight") return {};
+    const bool image=key=="background-image";
+    if (!custom && !ink && !image && !size && key!="font-weight") return {};
     if (custom && channels(text)) return text;
     if (text.starts_with("var(") && text.ends_with(')')) {
         const auto body=text.substr(4,text.size()-5);
@@ -270,6 +289,10 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
         const auto fallback=value(key,phoenix_theme::TrimAscii(body.substr(comma+1)),depth+1);
         return fallback.empty() ? std::string{} : "var("+name+","+fallback+")";
     }
+    if ((custom || image || key=="background") && imageValue(text,depth)) return text;
+    if (image) return {};
+    bp::css::Gradient direction;
+    if (custom && bp::css::gradientDirection(text,direction)) return text;
     if (custom || ink) {
         const auto normalized=color(text,depth);
         if (!normalized.empty() || ink) return normalized;

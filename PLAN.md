@@ -104,6 +104,8 @@ Use a standards-aware CSS parser in a native build or install-time component. Co
 
 **M4c — porting tools.** Show file, line, selector, property, affected role, match count, outcome and suggested replacement. Distinguish syntax errors, unresolved assets, unsupported operations and valid rules that match nothing in this screen. Offer an inspector, hot reload, instant disable and rollback. Keep user edits when the upstream theme updates.
 
+The [v0.1.18 inspector](docs/GETTING_STARTED.md#find-the-rule-behind-a-color) covers the eight palette roles, their source declarations, gradient approximations, file or line navigation and bounded skipped-rule diagnostics. Live element match counts, asset provenance and source maps for individual imports still need work.
+
 **Exit** — test self-contained snippets plus pinned versions of [ClearVision](https://betterdiscord.app/theme/ClearVision), [Frosted Glass](https://betterdiscord.app/theme/Frosted%20Glass) and [midnight](https://betterdiscord.app/theme/midnight). Record unmodified and adapted runs separately. Compare defined scenes and states with a reference, including wrong-target controls. Verify keyboard focus, text clipping, resize, light/dark mode, offline launch, bad-edit recovery, theme stacking and removal. A successful parse earns no visual coverage.
 
 ### M5 · Custom plugins and Oneko
@@ -131,6 +133,8 @@ Use a standards-aware CSS parser in a native build or install-time component. Co
 The [Vencord catalogue](https://vencord.dev/plugins/) and [pinned research](docs/research/PARITY_CATALOG.md) provide a reproducible starting set. The CSV assigns 168 top-level entries, six core modules and 14 API dependencies to work. The latter 14 are infrastructure and must stay out of plugin completion percentages. Each row links to the inspected revision. The area and milestone are first-pass assignments. The three priority prototypes still need packaged verification.
 
 `entry_signals` records literal patterns in the pinned entry file for patch declarations, webpack imports, Flux, settings, styles, document access, menus or commands. The scan found `patches:` in 130 of 168 top-level entries. Comments, dynamic code and transitive imports can affect this heuristic. Inspect the actual behavior before assigning a port. Empty means no signal detected by this scan.
+
+The [worker results](docs/research/VENCORD_RUNTIME.tsv) measure 168 compilations, 167 loaded entries, 19 successful start and stop cycles and 12 settings surfaces. The manager shows these outcomes in the tested catalog. Keep the feature checklist independent of module loading and lifecycle counts.
 
 | Wave | First shared capability | Representative acceptance case |
 | --- | --- | --- |

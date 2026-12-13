@@ -76,6 +76,27 @@ export function wreq(id) {
     return record.exports;
 }
 
+// Phoenix has no webpack chunk runtime. A native provider may already
+// expose the requested interface. Vencord's production result for an absent
+// factory is false. A custom chunk matcher requires a real factory body.
+export async function extractAndLoadChunks(code, matcher) {
+    if (!Array.isArray(code) || !code.length || matcher !== undefined) return false;
+    for (const { signatures } of published.values()) {
+        if (code.every(token => typeof token === "string" ? signatures.has(token) :
+            token instanceof RegExp && Array.from(signatures).some(signature =>
+                new RegExp(token.source, token.flags).test(signature)))) return true;
+    }
+    return false;
+}
+
+export function extractAndLoadChunksLazy(code, matcher) {
+    const load = () => extractAndLoadChunks(code, matcher);
+    const lazy = globalThis.VencordHost.lazy;
+    if (lazy?.makeLazy) return lazy.makeLazy(load);
+    let pending;
+    return () => pending ??= load();
+}
+
 export function findStore(name) {
     return registry.getStore(name) ?? null;
 }
@@ -101,7 +122,9 @@ export function findByProps(...props) {
     return find(filters.byProps(...props));
 }
 
-export function proxyLazyWebpack(factory) {
+export function proxyLazyWebpack(factory, attempts) {
+    const lazy = globalThis.VencordHost.lazy;
+    if (lazy?.proxyLazy) return lazy.proxyLazy(factory, attempts);
     let value;
     function resolve() {
         if (value == null) value = factory();

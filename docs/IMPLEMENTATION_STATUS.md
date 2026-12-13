@@ -15,6 +15,18 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 - The [event tests](VENCORD_COMPAT.md#check-event-delivery-from-the-portable-zip) cover declared Vencord handlers and BetterDiscord dispatcher lookup against the same Windows media session. They establish the dispatcher and media source only.
 - Isolated tests exercise overlapping independent probes, stale output rejection, JS timers and lifecycle, package reloads, GPU readback, file transactions, native desktop controls and updater rollback. A green run establishes those behaviors only.
 
+### Results before installation
+
+**v0.1.18** adds [offline results in Browse Vencord](LOCAL_PLUGINS.md#browse-vencord) and a [theme report](GETTING_STARTED.md#find-the-rule-behind-a-color). The catalog is generated from the measured inventory of the verified archive and is read only by the manager. It does not change installation or plugin code. The importer now resolves more shared modules, including lazy utilities, enum exports and circular API imports. Loading improved from 153 to 167 entries. The remaining evaluation failure is `webPWA.browser`, which expects a browser location. The start and stop total is unchanged.
+
+The theme report is built on demand using the compiler’s own cascade. It tracks the source of a winning declaration and up to 48 skipped items. The [model tests](../native/desktop/core_tests.cpp) cover importance, imported sheets, ordering, disabling, invalid syntax and sampled gradients. The [Windows tests](../native/desktop/ui_tests.cpp) select an imported theme and jump to a wrapped Unicode declaration without altering Quick CSS.
+
+The extracted Windows x64 candidate passed the original Vencord settings, BetterDiscord settings, theme shortcut, Oneko and account-row alignment checks on Phoenix 2.0.101321 at 96 DPI. The original player paused, sought and resumed an owned silent Windows media session. An unchanged v0.1.16 import opened its cached settings. The published v0.1.17 ZIP and v0.1.4 legacy updaters both restarted the candidate in disposable profiles. The ZIP check retained 17 data files and verified all eight installed hashes and the plugin settings.
+
+Across 100 isolated worker lifetimes, startup took 27.97 ms median and 31.24 ms p95. Panel preparation took 16.49 ms median and 21.05 ms p95. All 155 process handles, seven USER objects and three GDI objects stayed constant at the sampling points. Private memory fluctuated and ended at its sampled peak of 14.21 MiB, up from a 6.91 MiB baseline. This run measures repeated settings workers. It excludes the rest of the client.
+
+Over 20.02 s with the manager open and disconnected, the sampled manager used 2.74 MiB of private memory, an 18.35 MiB working set and 15.63 ms of CPU time. The process wrote zero bytes during that interval.
+
 ### Original Vencord settings
 
 **v0.1.17** adds [Open in Phoenix](LOCAL_PLUGINS.md#vencord-settings-in-phoenix) for enabled Vencord plugins. The player exposes its own three switches. Existing imports can request the shared UI from a verified cache. The [native tests](../native/plugins/compat/vencord_settings_tests.hpp) cover fresh and cached controls, tampering, disabled fields, checkbox and selection callbacks, multiline edits, numeric ranges, large integers, slider steps and reloading.
@@ -24,7 +36,7 @@ The [runtime inventory](research/VENCORD_RUNTIME.tsv) uses the [same source snap
 | Test | Result | What it measures |
 | --- | ---: | --- |
 | Compile source | 168 / 168 | The original entry and its resolved modules passed the importer. |
-| Evaluate entry | 153 / 168 | The worker loaded the module. |
+| Evaluate entry | 167 / 168 | The worker loaded the module. |
 | Start and stop | 19 / 168 | Both lifecycle callbacks returned successfully. |
 | Settings available | 12 / 168 | The running worker offered a settings panel. |
 
@@ -33,6 +45,8 @@ These checks do not establish that a plugin can affect Discord. An entry may reg
 The Windows x64 v0.1.17 candidate opened the original SpotifyControls settings on Phoenix 2.0.101321 at 96 DPI from both a new ZIP import and an installation created by v0.1.16. The UI test changed a switch, verified the manager reflected it, restored the value and compared the installed script bytes. The same run opened the original BetterDiscord Demo Plugin settings. A separate player test paused, sought and resumed a silent Windows media session. These tests do not establish Spotify account playback or exact visual parity.
 
 The [100-worker test](VENCORD_COMPAT.md#check-the-isolated-runtime-inventory) measured 27.73 ms median and 41.13 ms p95 from worker creation to startup, then 16.78 ms median and 21.07 ms p95 to prepare the original settings panel. After each teardown, Windows reported 155 handles, seven USER objects and three GDI objects. Test-process private memory was 7.08 MiB after warmup, peaked at 14.41 MiB and ended at 13.62 MiB. The result covers one local run. It excludes live playback, display composition and the manager. A longer memory comparison remains open.
+
+The published [v0.1.17 ZIP](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.17) also passed 100 worker lifetimes. Startup p95 was 34.18 ms and panel preparation p95 was 20.62 ms. Handle, USER and GDI counts ended at their starting values. The published v0.1.16 manager used the default update channel to install it. All eight updated files matched the ZIP, 17 data files survived, and an earlier import opened settings without rewriting its source.
 
 In an offscreen worker, the original [TextReplace](https://github.com/Vendicated/Vencord/tree/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/textReplace) editor saved a rule and previewed the result. [CustomCommands](https://github.com/Vendicated/Vencord/tree/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/customCommands) displayed a nested form, rejected a reserved argument, created and invoked a local command, restored it after restart and removed it. Neither test sends a message. A live composer, activity filters, account settings and arbitrary Discord patches remain unavailable.
 
@@ -116,7 +130,17 @@ For a live network check after a desktop test build, run the command below. It c
 node scripts/check-theme-sources.mjs --wallpapers --linked-palettes --zip-preview --live-urls --download
 ```
 
-On December 13, 2026, the original entry bytes matched for ClearVision, Frosted Glass and midnight via ZIP and direct HTTPS. Their live downloads used two, five and two approved sites respectively. The eight emitted palette values matched the offline check in each case. Coverage was 6/8, 7/8 and 8/8 native palette roles. Those counts do not establish full layout or visual parity. Frosted Glass now follows an additional nested title-bar stylesheet after separate approval. The earlier timing comparison below used the original ten dependencies.
+The v0.1.18 optimized build verified the original ZIP and direct HTTPS entries, separate domain approvals, cancelled refresh and offline reopening. With all eleven linked stylesheets available, 2,000 in-memory compilations per theme produced the following results. Timings exclude downloads and rendering.
+
+| Unmodified entry | Palette roles | Median | p95 | Accepted plugin selectors |
+| --- | ---: | ---: | ---: | ---: |
+| ClearVision | 6/8 | 2.19 ms | 3.39 ms | 793 |
+| Frosted Glass | 8/8 | 1.50 ms | 1.84 ms | 438 |
+| midnight | 8/8 | 1.53 ms | 1.78 ms | 126 |
+
+Frosted Glass gained its eighth role from the `#5346b6` midpoint of a resolved button gradient. The accent is an approximation. These checks verify emitted values and the preserved entry file. An accepted selector still needs a matching native element.
+
+In the earlier v0.1.17 check on December 13, 2026, the original entry bytes matched for ClearVision, Frosted Glass and midnight via ZIP and direct HTTPS. Their live downloads used two, five and two approved sites respectively. The eight emitted palette values matched the offline check in each case. Coverage was 6/8, 7/8 and 8/8 native palette roles. Those counts do not establish full layout or visual parity. Frosted Glass now follows an additional nested title-bar stylesheet after separate approval. The earlier timing comparison below used the original ten dependencies.
 
 With the eleven linked dependencies, the optimized Windows compiler ran 2,000 iterations per theme. Median compile times were 2.11 ms for ClearVision, 1.50 ms for Frosted Glass and 1.45 ms for midnight. The corresponding 95th percentiles were 3.34, 1.84 and 1.71 ms. These are in-memory single-theme measurements. Network time and drawing are excluded.
 

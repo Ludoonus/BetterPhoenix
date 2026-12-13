@@ -151,6 +151,25 @@ function transpile(source, file) {
         ? elideTypes(code, file) : code;
 }
 
+// Preserve literal expressions from the selected repository. Never execute
+// its webpack implementation, getters, dependencies or computed exports.
+function regexpExports(source) {
+    const constants = [];
+    if (!source) return constants;
+    const { tokens } = parseSyntax(source, false, true, false);
+    const token = i => source.slice(tokens[i].start, tokens[i].end);
+    for (let i = 0; i + 5 < tokens.length; i++) {
+        if (token(i) !== "export" || token(i+1) !== "const" || token(i+3) !== "=" ||
+            token(i+5) !== ";" || !/^[\w$]{1,100}Regex$/.test(token(i+2))) continue;
+        const literal = token(i+4);
+        if (literal.length > 2048 || !literal.startsWith("/") || literal.lastIndexOf("/") < 1) continue;
+        const end = literal.lastIndexOf("/");
+        constants.push([token(i+2), literal.slice(1, end), literal.slice(end+1)]);
+        if (constants.length === 32) break;
+    }
+    return constants;
+}
+
 globalThis.pluginId = function(source, file) {
     const esm = transpile(source, file);
     return definition(esm, file, parseSyntax(esm, false, false, false).tokens).name;
@@ -176,6 +195,7 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
     const sources = new Map();
     const modules = new Map();
     let metadata, media = false, control = false;
+    let usesConstants = false, usesPattern = false;
     function resolve(from, specifier) {
         if (specifier === "~plugins") return specifier;
         if (Object.hasOwn(libraries, specifier)) {
@@ -265,6 +285,11 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
                         item.deps[ref.n] = ref.n;
                         continue;
                     }
+                    if (repository && (ref.n === "@webpack" || ref.n === "@webpack/common")) {
+                        const statement = esm.slice(ref.ss, ref.se);
+                        if (ref.n === "@webpack") usesPattern ||= /\b[\w$]+Regex\b/.test(statement);
+                        else usesConstants ||= /\bConstants\b/.test(statement);
+                    }
                     item.deps[ref.n] = resolve(file, ref.n);
                 }
                 item.code = transform(esm, { transforms: ["imports"], disableESTransforms: true, filePath: file }).code;
@@ -323,6 +348,12 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
         sources.set(file, source);
         resolve("root", file);
     }
+    // @webpack's proxies come from this archive's utility module. Preserve
+    // its same-tick destructuring and cache semantics whenever available.
+    if ([...modules.values()].some(item => Object.hasOwn(item.deps, "@webpack")))
+        supply("@utils/lazy.ts");
+    if (usesConstants) supply("@vencord/discord-types/enums/index.ts");
+    const patterns = usesPattern ? regexpExports(readSource("@webpack/webpack.ts")) : [];
     const { declarations } = metadata;
     if (declarations.has("onBeforeMessageSend") || declarations.has("onBeforeMessageEdit"))
         supply("@api/MessageEvents.ts");
@@ -337,7 +368,8 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
     const assets = BP_RESOURCES.filter(resource => [...sources.values()].some(s => s.includes(resource.url)));
     const files = [...modules].map(record);
     const label = /^[\w-][\w.-]{0,119}$/.test(folder) ? folder : "";
-    let body = "globalThis.__bpSource = [" + JSON.stringify(main) + ",new Map([\n" + files.join(",\n") + "\n])," + JSON.stringify(label) + "];\n";
+    let body = "globalThis.__bpSource = [" + JSON.stringify(main) + ",new Map([\n" + files.join(",\n") + "\n])," + JSON.stringify(label) +
+        (patterns.length ? "," + JSON.stringify(patterns) : "") + "];\n";
 
     // A full Vencord checkout may provide its own setting editors. Resolve
     // them through the same bounded importer. Defer their module records,

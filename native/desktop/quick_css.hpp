@@ -6,6 +6,7 @@
 #include "navigation_css.hpp"
 #include "css_rules.hpp"
 #include "surface_css.hpp"
+#include "css_trace.hpp"
 #include "linked_css.hpp"
 #include "theme_library.hpp"
 #include "background_css.hpp"
@@ -26,6 +27,7 @@ struct Result {
     bool panelLimited = false;
     unsigned translucent = 0;
     unsigned blended = 0;
+    bool sampledAccent = false;
     // Alpha belongs to the compiled sheet. The editable base stays opaque.
     std::array<unsigned,8> alpha{255,255,255,255,255,255,255,255};
     std::optional<linked_css::Link> wallpaper;
@@ -48,6 +50,7 @@ struct Declaration {
     unsigned rank = 0;
     bool scoped = false;
     bool shorthand = false;
+    unsigned origin = 0;
 };
 using Variables = std::map<std::string, Declaration>;
 inline std::string trim(const std::string& value) { return phoenix_theme::TrimAscii(value); }
@@ -119,16 +122,23 @@ inline std::string resolve(const std::string& value, const Variables& vars,const
 }
 
 enum class Target { desktop, paletteOnly, linkedPreview };
-inline Result compile(const Theme& base, const std::string& source, Target target=Target::desktop, bool profile=false) {
+inline Result compile(const Theme& base, const std::string& source, Target target=Target::desktop, bool profile=false, Trace* trace=nullptr) {
+    if (trace) *trace=Trace{};
+    const auto origin=[&] { return trace ? trace->active : 0u; };
     Result result{};
     result.theme=base;
     Variables vars;
-    auto gap = [&](unsigned line, const std::string& name) {
+    auto gap = [&](unsigned line, const std::string& name, std::optional<unsigned> rule={}) {
+        if (trace) trace->skip(rule.value_or(origin()),line,name);
         ++result.skipped;
         if (result.firstGap.empty()) result.firstGap = "Line " + std::to_string(line) + " skipped " + name.substr(0, 60);
     };
     unsigned start=1;
-    auto fail=[&](const std::string& reason) {
+    auto fail=[&](const std::string& reason,std::optional<unsigned> rule={}) {
+        if (trace) {
+            trace->errorLine=start;
+            if (rule) trace->active=*rule;
+        }
         throw std::runtime_error("CSS line "+std::to_string(start)+". "+reason);
     };
     const auto mode=".theme-"+utf8(base.cssMode);
@@ -172,6 +182,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     };
 
     auto styleRule=[&](syntax::Reader& reader,const std::string& raw,size_t group) {
+        const auto opening=start;
         syntax::Scope match;
         std::string selectors,properties;
         unsigned count=0, linkRank=0;
@@ -209,7 +220,10 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         const bool root=raw==":root" || raw=="html";
         for (;;) {
             const auto item=reader.next();
-            if (!item.end) fail("Unclosed CSS rule.");
+            if (!item.end) {
+                start=opening;
+                fail("Unclosed CSS rule.");
+            }
             start=item.line;
             if (item.end=='{') {
                 gap(start,trim(item.text));
@@ -237,7 +251,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                     (key=="display" || (pseudo ? key=="content" || key=="backdrop-filter" :
                         image || layout || filter || key=="--background-image"))) {
                     auto& propertiesForLayer=layers[raw];
-                    const Declaration declaration{value,start,important,false,1,true,image && key=="background"};
+                    const Declaration declaration{value,start,important,false,1,true,image && key=="background",origin()};
                     assign(propertiesForLayer,image ? imageKey : key,declaration);
                     if (declaration.shorthand) {
                         assign(propertiesForLayer,"background-position",declaration);
@@ -255,17 +269,17 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                         auto& bySubject=surfaces[static_cast<size_t>(candidate.element)];
                         auto& local=bySubject[std::string(candidate.subject)];
                         assign(local,custom ? key : "background-color",
-                            {value,start,important,false,candidate.rank,true,key=="background"});
+                            {value,start,important,false,candidate.rank,true,key=="background",origin()});
                     }
                 }
                 const bool global=match.root && (custom || image || layout || filter || key=="container-name");
                 const bool onBody=match.body && (custom || image || layout || filter);
                 const bool shorthand=image && key=="background";
                 const auto store=[&](const std::string& name) {
-                    if (global) assign(vars,name,{value,start,important,false,match.root,!root,shorthand});
+                    if (global) assign(vars,name,{value,start,important,false,match.root,!root,shorthand,origin()});
                     if (onBody) {
                         if (body.size()>=16384) fail("Too many body variables.");
-                        body.push_back({group,name,{value,start,important,false,match.body,true,shorthand}});
+                        body.push_back({group,name,{value,start,important,false,match.body,true,shorthand,origin()}});
                     }
                 };
                 store(image ? imageKey : key);
@@ -278,7 +292,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                     properties+=key+":"+normalized+(important ? "!important;" : ";");
                     if (root) forwarded.insert(key);
                 } else if (panelEligible && linkRank && key=="outline") {
-                    assign(navigationRules,key,{value,start,important,false,linkRank});
+                    assign(navigationRules,key,{value,start,important,false,linkRank,false,false,origin()});
                 } else if (!global && !onBody && (subjects.empty() || (!custom && !surfaceColor))) gap(start,key);
             }
             if (item.end=='}') break;
@@ -286,11 +300,15 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         emitPanel(selectors,properties,count,root);
     };
     const auto rules=[&](auto&& self,syntax::Reader& reader,unsigned depth,size_t group)->void {
+        const auto opening=start;
         if (depth>16) fail("Too many nested CSS groups.");
         for (;;) {
             const auto head=reader.next();
             if (!head.end) {
-                if (depth) fail("Unclosed CSS group.");
+                if (depth) {
+                    start=opening;
+                    fail("Unclosed CSS group.");
+                }
                 return;
             }
             start=head.line;
@@ -301,6 +319,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             }
             if (head.end==';' && raw.empty()) continue;
             if (raw.empty()) fail("Missing selector.");
+            if (trace) trace->rule(raw);
             if (raw.front()!='@') {
                 if (head.end!='{') fail("Expected a CSS rule.");
                 styleRule(reader,raw,group);
@@ -346,18 +365,28 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         std::string_view text=bytes;
         if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
         syntax::Reader reader(text);
-        rules(rules,reader,0,0);
+        if (trace) trace->rule({}); // A broken first token still belongs to this sheet.
+        try { rules(rules,reader,0,0); }
+        catch (const syntax::ParseError& error) {
+            if (trace) trace->errorLine=error.line;
+            throw;
+        }
     };
     if (profile) {
         theme_library::validate(base.layers);
-        for (const auto& layer:base.layers) if (layer.enabled) {
+        for (size_t i=0;i<base.layers.size();++i) {
+            const auto& layer=base.layers[i];
+            if (!layer.enabled) continue;
+            if (trace) trace->sheet=static_cast<unsigned>(i+1);
             try { document(layer.source->css()); }
             catch (const std::runtime_error& error) {
                 throw std::runtime_error(utf8(layer.source->fileName)+". "+error.what());
             }
         }
     }
+    if (trace) trace->sheet=0;
     document(source);
+    if (trace) trace->active=0;
     std::vector<bool> enabled(queries.size());
     enabled[0]=true;
     const auto container=vars.find("container-name");
@@ -369,7 +398,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         if (it==vars.end()) continue;
         it->second.consumed=true;
         try { enabled[i]=trim(resolve(it->second.value,vars))==q.expected; }
-        catch (const std::runtime_error&) { gap(it->second.line,q.property); }
+        catch (const std::runtime_error&) { gap(it->second.line,q.property,it->second.origin); }
     }
     for (auto& item:body)
         if (enabled[item.group]) assign(bodyVars,item.key,std::move(item.declaration));
@@ -379,7 +408,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         try {
             result.currentLink=navigation::parse(resolve(rule.value,bodyVars,&vars));
         } catch (const std::runtime_error&) { /* Report unsupported declarations with the source line. */ }
-        if (!result.currentLink) gap(rule.line,"outline");
+        if (!result.currentLink) gap(rule.line,"outline",rule.origin);
     }
     // Only project a single unambiguous use of the wallpaper variable.
     // Ignore reset declarations, hidden layers and unrelated pseudo-elements.
@@ -440,7 +469,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                     const auto content=props.find("content"), backdrop=props.find("backdrop-filter");
                     if (content==props.end() || backdrop==props.end() ||
                         (content->second.value!="\"\"" && content->second.value!="''")) continue;
-                    if (effect) { gap(effect->line,"multiple wallpaper filters"); effect=nullptr; break; }
+                    if (effect) { gap(effect->line,"multiple wallpaper filters",effect->origin); effect=nullptr; break; }
                     effect=&backdrop->second;
                 }
                 if (effect) {
@@ -448,7 +477,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                         const auto amount=background_css::blur(resolved(*effect));
                         if (amount) { result.blur=*amount; effect->consumed=true; }
                     } catch (const std::runtime_error&) { /* Unresolved filter expression. */ }
-                    if (!effect->consumed && (child || layered)) gap(effect->line,"wallpaper filter");
+                    if (!effect->consumed && (child || layered)) gap(effect->line,"wallpaper filter",effect->origin);
                 }
                 // Layout properties do not inherit. Use the scope that supplied
                 // the image and the same priority/order rules as every color.
@@ -462,7 +491,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                         background_css::Layer layer;
                         if (item.shorthand || !size) {
                             const auto parsed=background_css::parse(text,item.shorthand);
-                            if (!parsed) { if (child) gap(item.line,property); continue; }
+                            if (!parsed) { if (child) gap(item.line,property,item.origin); continue; }
                             layer=*parsed;
                         } else layer.fit=background_css::parseSize(phoenix_theme::LowerAscii(trim(text)));
                         if (size && layer.fit) result.imageFrame.fit=*layer.fit;
@@ -472,10 +501,10 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                         }
                         item.consumed=item.shorthand || (size ? layer.fit.has_value() : layer.position.has_value());
                     } catch (const std::runtime_error&) { /* Unresolved layout variable. */ }
-                    if (!item.consumed && child) gap(item.line,property);
+                    if (!item.consumed && child) gap(item.line,property,item.origin);
                 }
             }
-            else if (child) gap(decl.line,key);
+            else if (child) gap(decl.line,key,decl.origin);
             if (result.hasImage() || !separate) break;
         }
     }
@@ -489,24 +518,21 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 if (!value.scoped || !panel::variable(key) || (!child && bodyVars.contains(key))) continue;
                 std::string computed;
                 try { computed=resolve(value.value,scope,child ? &vars : nullptr); }
-                catch (const std::runtime_error&) { gap(value.line,key); continue; }
+                catch (const std::runtime_error&) { gap(value.line,key,value.origin); continue; }
                 const auto normalized=panel::value(key,computed);
-                if (normalized.empty()) { gap(value.line,key); continue; }
+                if (normalized.empty()) { gap(value.line,key,value.origin); continue; }
                 const bool important=value.important || (child && vars.contains(key) && vars.at(key).important);
                 inherited+=key+":"+normalized+(important ? "!important;" : ";");
-                if (inherited.size()>maxPanelCssBytes) fail("Computed plugin variables exceed 64 KiB.");
+                if (inherited.size()>maxPanelCssBytes) {
+                    start=value.line;
+                    fail("Computed plugin variables exceed 64 KiB.",value.origin);
+                }
                 forwarded.insert(key);
             }
         };
         project(vars,false);
         project(bodyVars,true);
         emitPanel(":root",inherited,1,true);
-    }
-    if (result.panelLimited) {
-        if (!roots) fail("Use up to 1024 plugin selectors and 64 KiB of compiled plugin styles.");
-        result.panelCss=std::move(rootCss);
-        result.panelSelectors=roots;
-        gap(1,"plugin selector limit");
     }
     const std::initializer_list<const char*> aliases[] = {
         {"--bg-tertiary","--background-tertiary","--bg-base-tertiary","--guildlist-bg","--bg-rail","--background-base-lowest"},
@@ -521,7 +547,9 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     // Named tokens remain the primary source for the portable palette.
     // A selector can fill a missing surface only when all matching CSS
     // modules agree. A plugin panel, highlight or icon is never a sample.
-    const auto projected=[&](surface::Element element) -> std::optional<bp::css::Color> {
+    std::string buttonFill;
+    const auto projected=[&](surface::Element element,size_t slot) -> std::optional<bp::css::Color> {
+        Trace::Item hit;
         if (surfaceLimit) return {};
         std::optional<bp::css::Color> found;
         for (const auto& [subject,scope]:surfaces[static_cast<size_t>(element)]) {
@@ -533,12 +561,33 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 auto resolved=trim(resolve(rule.value,scope,&bodyVars,&vars));
                 if (rule.shorthand && phoenix_theme::LowerAscii(resolved)=="none") resolved="transparent";
                 color=bp::css::parse(resolved);
+                if (element==surface::Element::primaryButton) {
+                    const bool solid=color.has_value();
+                    if (!color && rule.shorthand) {
+                        if (const auto fill=bp::css::gradient(resolved)) {
+                            const bool opaque=std::all_of(fill->stops.begin(),fill->stops.begin()+fill->count,
+                                [](const auto& stop) { return stop.color.opaque; });
+                            if (opaque) color=fill->sample(.5);
+                        }
+                    }
+                    if (color && !color->opaque) color.reset();
+                    if (color) {
+                        const auto ink=solid ? color->hex() : resolved;
+                        if (!buttonFill.empty() && ink!=buttonFill) { gap(rule.line,subject,rule.origin); return {}; }
+                        buttonFill=ink;
+                    }
+                }
             } catch (const std::runtime_error&) { /* Unsupported or cyclic local value. */ }
             if (!color || (found && found->argb()!=color->argb() && (found->a || color->a))) {
-                gap(rule.line,subject);
+                gap(rule.line,subject,rule.origin);
                 return {};
             }
+            if (trace) hit={rule.origin,rule.line,rule.shorthand ? "background" : "background-color",hit.matches+1};
             found=color;
+        }
+        if (trace && found) {
+            hit.matches+=trace->colors[slot].matches;
+            trace->colors[slot]=std::move(hit);
         }
         return found;
     };
@@ -574,9 +623,9 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             std::string value;
             try { value=resolve(declaration.value,scope,onBody ? &vars : nullptr); }
             catch (const std::runtime_error& e) {
-                if (declaration.scoped) { gap(start,key); continue; }
+                if (declaration.scoped) { gap(start,key,declaration.origin); continue; }
                 if (optional) continue;
-                fail(e.what());
+                fail(e.what(),declaration.origin);
             }
             const auto color=bp::css::parse(value);
             const bool surface=slot<4;
@@ -586,27 +635,45 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 // fall through to a lower-priority alias for those roles.
                 if (declaration.scoped) {
                     if (color) ++result.translucent;
-                    gap(start,key);
+                    gap(start,key,declaration.origin);
                     continue;
                 }
                 if (optional || (color && std::string_view(key)=="--foreground")) continue;
-                fail(std::string(key)+" needs an opaque color (hex, RGB, HSL, OKLab, OKLCH or color-mix).");
+                fail(std::string(key)+" needs an opaque color (hex, RGB, HSL, OKLab, OKLCH or color-mix).",declaration.origin);
             }
             declaration.consumed=true;
             apply(slot,*color);
+            if (trace) trace->colors[slot]={declaration.origin,declaration.line,key,1};
             mapped=true;
             break;
         }
-        if (slot>=4 || mapped) continue;
-        auto color=projected(static_cast<surface::Element>(slot));
+        if (slot>4 || mapped) continue;
+        auto color=projected(slot==4 ? surface::Element::primaryButton : static_cast<surface::Element>(slot),slot);
         if (slot==2) {
-            if (const auto inner=projected(surface::Element::chatContent))
+            if (const auto inner=projected(surface::Element::chatContent,slot))
                 color=color ? surface::over(*inner,*color) : *inner;
         }
-        if (color) apply(slot,*color);
+        if (color) {
+            apply(slot,*color);
+            if (slot==4) {
+                result.sampledAccent=!buttonFill.starts_with('#');
+                if (target!=Target::paletteOnly && !vars.contains("--control-primary-background-default") &&
+                    !bodyVars.contains("--control-primary-background-default")) {
+                    // Keep the original image for host controls. Only the
+                    // native palette slot needs a single representative color.
+                    emitPanel(":root","--control-primary-background-default:"+buttonFill+";",1,true);
+                }
+            }
+        }
+    }
+    if (result.panelLimited) {
+        if (!roots) fail("Use up to 1024 plugin selectors and 64 KiB of compiled plugin styles.");
+        result.panelCss=std::move(rootCss);
+        result.panelSelectors=roots;
+        gap(1,"plugin selector limit");
     }
     for (const auto& [key, variable] : vars)
-        if (!variable.consumed && !forwarded.contains(key)) gap(variable.line,key);
+        if (!variable.consumed && !forwarded.contains(key)) gap(variable.line,key,variable.origin);
     if (!result.mapped && !result.currentLink && !result.hasImage() && result.panelCss.empty() && skippedImport && target==Target::linkedPreview) return result;
     if (!result.mapped && !result.currentLink && !result.hasImage() && result.panelCss.empty() && skippedImport)
         throw std::runtime_error("No local styles found. Drop the main CSS file with its imports. Remote and conditional imports are skipped.");
@@ -615,7 +682,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     return result;
 }
 
-inline Result compileProfile(const Theme& theme, Target target=Target::desktop) {
-    return compile(theme,theme.quickCss,target,true);
+inline Result compileProfile(const Theme& theme, Target target=Target::desktop, Trace* trace=nullptr) {
+    return compile(theme,theme.quickCss,target,true,trace);
 }
 } // namespace bp::quick_css

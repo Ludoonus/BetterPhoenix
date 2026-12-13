@@ -13,7 +13,8 @@ inline bool moduleSubscriptions(HWND client,const fs::path& workspace) {
     std::ofstream(dir/L"index.ts",std::ios::binary)<<R"TS(
         import definePlugin from "@utils/types";
         import { findByCode, findByCodeLazy, findComponentByCode, findComponentByCodeLazy,
-            findExportedComponentLazy, waitFor, onceReady } from "@webpack";
+            findExportedComponentLazy, waitFor, onceReady, publishModule, wreq, extractAndLoadChunks,
+            extractAndLoadChunksLazy } from "@webpack";
         import { React } from "@webpack/common";
         const local = findByCodeLazy("fixture function marker");
         const component = findComponentByCodeLazy("fixture render marker");
@@ -29,6 +30,16 @@ inline bool moduleSubscriptions(HWND client,const fs::path& workspace) {
                 const registry = globalThis.VencordHost.modules;
                 const api = BdApi.Webpack;
                 const verify = (ok, msg) => { if (!ok) throw Error(msg); };
+                const chunk = extractAndLoadChunksLazy(["test section", /asset part/g]);
+                const remove = publishModule("test-renderer", {example}, ["test section","asset part"]);
+                const resolved = chunk();
+                verify(await resolved && chunk()===resolved && wreq("test-renderer").example===example,
+                    "deferred native provider, cache or identity");
+                verify(!(await extractAndLoadChunks(["test section"], /unknown/)) &&
+                    !(await extractAndLoadChunks(["test section","not present"])) &&
+                    !(await extractAndLoadChunks([])), "missing webpack chunk or custom matcher accepted");
+                remove();
+                verify(!(await extractAndLoadChunks(["test section"])), "removed native provider remained visible");
                 const format = new Intl.NumberFormat("en-US", {minimumFractionDigits:2, maximumFractionDigits:2}).format;
                 const date = new Intl.DateTimeFormat("en-US", {year:"numeric",month:"numeric",day:"numeric",timeZone:"UTC"});
                 const names = new Intl.DisplayNames(["en"], {type:"language"});

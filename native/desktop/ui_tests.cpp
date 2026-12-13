@@ -473,6 +473,13 @@ void verifyThemeLibrary(const fs::path& exe,const fs::path& parent,const fs::pat
     require(text(control(app,854))==L"Enable","Disable label not updated");
     saved(2,"#739ac1");
     require(!model.load().layers.at(1).enabled && model.load().quickCss.empty(),"Order or disabled state lost");
+    click(app,859);
+    require(visible(860) && !visible(853) && send(control(app,860),LB_GETCURSEL)==4 &&
+            text(control(app,861)).find(L"Winter.theme.css")!=std::wstring::npos,
+            "Theme details did not follow the winning library layer");
+    click(app,862);
+    require(!visible(860) && visible(853) && send(control(app,853),LB_GETCURSEL)==0 && rows()==2,
+            "Theme details did not select the source theme");
     close(app);
     fs::rename(folder,root/L"Original moved");
     start({});
@@ -1667,6 +1674,21 @@ int wmain(int argc, wchar_t** argv) {
 
         click(app, 105);
         require(IsWindowVisible(control(app, 820)), "Quick CSS editor not visible");
+        const auto wrappedEditor=control(app,820);
+        const std::wstring lead=L"/* 雪 "+std::wstring(700,L'x')+L" */\r\n:root {\r\n";
+        const std::wstring declaration=L"  --accent: #abc;";
+        const auto wrapped=lead+declaration+L"\r\n}";
+        send(wrappedEditor,WM_SETTEXT,0,reinterpret_cast<LPARAM>(wrapped.c_str()));
+        click(app,859);
+        require(IsWindowVisible(control(app,860)) && !IsWindowVisible(wrappedEditor) &&
+                send(control(app,860),LB_GETCURSEL)==4 &&
+                text(control(app,861)).find(L"line 3")!=std::wstring::npos,
+                "Color details missed an unsaved wrapped Quick CSS declaration");
+        click(app,862);
+        const auto selection=static_cast<DWORD>(send(wrappedEditor,EM_GETSEL));
+        require(IsWindowVisible(wrappedEditor) && !IsWindowVisible(control(app,860)) && text(wrappedEditor)==wrapped &&
+                LOWORD(selection)==lead.size() && HIWORD(selection)==lead.size()+declaration.size(),
+                "Go to line changed the original or selected a wrapped display line");
         const auto mode=control(app,824);
         require(IsWindowVisible(mode) && send(mode,CB_GETCURSEL)==0,"Expected dark CSS mode by default");
         const std::wstring channelSheet = L":root { --tone: 180 100% 50%; --accent: #abc; } .theme-light { --accent: hsl(var(--tone)); } .example { color: hsl(var(--tone) / 50%); }";

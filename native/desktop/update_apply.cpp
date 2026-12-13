@@ -231,8 +231,24 @@ void atomicWrite(const fs::path& storage, const fs::path& destination, const std
     if (!file.valid()) throw failure("The update receipt could not be written");
     DWORD written = 0;
     const bool success = text.size() <= (std::numeric_limits<DWORD>::max)() && WriteFile(file.value, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) && written == text.size() && FlushFileBuffers(file.value);
+    if (!success) {
+        const DWORD code=GetLastError();
+        file.reset();
+        DeleteFileW(temporary.c_str());
+        throw failure("The update receipt could not be written",code);
+    }
     file.reset();
-    if (!success || !MoveFileExW(temporary.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { const DWORD code = GetLastError(); DeleteFileW(temporary.c_str()); throw failure("The update receipt could not be committed", code); }
+    // A short-lived reader on Windows can deny replacement. Retry only the
+    // same flushed receipt. Never repeat an install, restart or rollback.
+    for (unsigned attempt=0;;++attempt) {
+        if (MoveFileExW(temporary.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return;
+        const DWORD code=GetLastError();
+        if (attempt==20 || (code!=ERROR_ACCESS_DENIED && code!=ERROR_SHARING_VIOLATION && code!=ERROR_LOCK_VIOLATION)) {
+            DeleteFileW(temporary.c_str());
+            throw failure("The update receipt could not be committed",code);
+        }
+        Sleep(25);
+    }
 }
 struct Receipt {
     fs::path storage, file, install, stage, backup, temporary;

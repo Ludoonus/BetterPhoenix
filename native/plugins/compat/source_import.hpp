@@ -84,7 +84,7 @@ struct Source {
             if (!source.archive || !source.repositoryRoot) return JS_UNDEFINED;
             struct Root { std::string_view alias, folder; };
             constexpr Root roots[] = {
-                {"@api/", "src/api/"}, {"@plugins/", "src/plugins/"},
+                {"@api/", "src/api/"}, {"@plugins/", "src/plugins/"}, {"@webpack/", "src/webpack/"},
                 {"@debug/", "src/debug/"}, {"@components/", "src/components/"}, {"@utils/", "src/utils/"},
                 {"@shared/", "src/shared/"}, {"@vencord/discord-types/enums/", "packages/discord-types/enums/"}
             };

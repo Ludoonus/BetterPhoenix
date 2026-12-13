@@ -70,6 +70,10 @@ host.event = (node, prop, value) => {
 globalThis.module.exports = {
     editSettings: editor(plugin, commit, openPluginSettings),
     async start() {
+        // Vencord defers same-turn property access for destructured imports.
+        // Give the original lazy module its zero-delay turn before components
+        // read nullable store fields. No polling or frame timer is needed.
+        if (host.lazy) await new Promise(resolve => setTimeout(resolve, 0));
         if (plugin.onMessageClick)
             throw Error("No Phoenix message connection. Message clicks are unavailable.");
         if (host.serverList && !GuildStore.isReady())

@@ -16,6 +16,7 @@
 #include <cmath>
 #include <fstream>
 #include <iomanip>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -106,12 +107,21 @@ std::wstring uuid() {
     wchar_t text[40]{}; StringFromGUID2(value, text, 40); return std::wstring(text + 1, 36);
 }
 std::string read(const fs::path& path, std::uint64_t limit = jsonLimit) {
-    if (!fs::is_regular_file(path)) throw std::runtime_error("An update file is missing.");
-    const auto size = fs::file_size(path);
-    if (size > limit) throw std::runtime_error("An update file exceeds its size limit.");
-    std::string bytes(static_cast<std::size_t>(size), '\0');
-    std::ifstream stream(path, std::ios::binary);
-    if (!stream || (size && !stream.read(bytes.data(), static_cast<std::streamsize>(size)))) throw std::runtime_error("An update file could not be read completely.");
+    // The updater atomically replaces its status while the new GUI starts.
+    // Size and read one snapshot, and let the writer retire the old name.
+    const auto handle=CreateFileW(extendedFilePath(path).c_str(),GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    if (handle==INVALID_HANDLE_VALUE) throw std::runtime_error("An update file is missing or busy.");
+    const std::unique_ptr<void,decltype(&CloseHandle)> owner(handle,CloseHandle);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(handle,&info) ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+        throw std::runtime_error("Expected a regular update file.");
+    if (info.nFileSizeHigh || info.nFileSizeLow>limit) throw std::runtime_error("An update file exceeds its size limit.");
+    std::string bytes(info.nFileSizeLow,'\0');
+    DWORD count=0;
+    if (!bytes.empty() && (!ReadFile(handle,bytes.data(),info.nFileSizeLow,&count,nullptr) || count!=info.nFileSizeLow))
+        throw std::runtime_error("An update file could not be read completely.");
     return bytes;
 }
 void atomicWrite(const fs::path& root, const fs::path& path, const std::uint8_t* bytes, std::size_t size) {

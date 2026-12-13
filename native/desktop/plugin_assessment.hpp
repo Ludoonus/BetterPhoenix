@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include "../plugins/compat/repository_pin.hpp"
+#include <algorithm>
+#include <iterator>
+#include <string>
+
+namespace bp::repository {
+// This describes only the measured lifecycle in an isolated worker. It cannot
+// grant a capability, enable an entry or replace an unavailable client API.
+enum class Status {
+    unknown, passed, importFailed, startup, shutdown, layout, account, composer,
+    menu, keyboard, servers, messages, network, dependency
+};
+struct Assessment {
+    std::string_view folder;
+    Status status=Status::unknown;
+    bool settings=false;
+
+    bool passed() const { return status==Status::passed; }
+    bool blocked() const { return !passed() && status!=Status::unknown; }
+    bool matches(unsigned filter) const {
+        switch (filter) {
+        case 1: return passed();
+        case 2: return passed() && settings;
+        case 3: return blocked();
+        default: return true;
+        }
+    }
+    const wchar_t* label() const {
+        if (passed()) return L"Startup passed";
+        return blocked() ? L"Blocked" : L"Untested";
+    }
+    const wchar_t* summary() const {
+        switch (status) {
+        case Status::passed: return settings ?
+            L"Start and stop passed. Settings found. Features may still be incomplete." :
+            L"Start and stop passed. Features may still be incomplete.";
+        case Status::importFailed: return L"The original plugin could not load in the test.";
+        case Status::startup: return L"The plugin loaded but failed to start in the test.";
+        case Status::shutdown: return L"The plugin started but could not shut down cleanly.";
+        case Status::layout: return L"Needs a Discord component that Phoenix does not expose here.";
+        case Status::account: return L"Needs a connection to Discord account settings.";
+        case Status::composer: return L"Needs a connection to the message composer.";
+        case Status::menu: return L"Needs a Discord menu that BetterPhoenix cannot open yet.";
+        case Status::keyboard: return L"Needs keyboard events from the Discord window.";
+        case Status::servers: return L"Needs access to the server list.";
+        case Status::messages: return L"Needs access to Discord messages.";
+        case Status::network: return L"Needs a network feature unavailable to the offline worker.";
+        case Status::dependency: return L"Needs another plugin or API to start.";
+        default: return L"No startup result for this source.";
+        }
+    }
+};
+#include "runtime_catalog.hpp"
+
+inline Assessment assessmentFor(std::string_view folder) {
+    const auto found=std::find_if(std::begin(assessments),std::end(assessments),
+        [&](const auto& item) { return item.folder==folder; });
+    return found==std::end(assessments) ? Assessment{} : *found;
+}
+} // namespace bp::repository

@@ -221,6 +221,10 @@ The [FocusTimer example](../examples/FocusTimer.plugin.js) uses its deadline as 
 
 The [worker registry](../native/plugins/compat/webpack.inc) supplies a local event dispatcher and the renderer's React and ReactDOM objects. A BetterDiscord dispatcher lookup can finish before loading React. In a Vencord worker, [the resolver](../native/plugins/compat/vencord/webpack.js) also sees the available Flux, menu, slider, store hook and media adapters. Both APIs in that worker return the same objects. Enabling a second plugin gives it a separate registry.
 
+The importer can load the original lazy utility and shared package enums from the repository. When a public API and its implementation import one another, the loader preserves the registration order. For webpack chunk requests the compiler reads literal matchers from the upstream module using the TypeScript parser. The worker can resolve the signatures of providers it already has. A missing provider returns a failed match. The worker never downloads or executes Discord chunks.
+
+This moved 14 more unedited entries through module evaluation in v0.1.18. For example, AddAttachments now reaches the missing composer connection. That tells us where the failure occurs. It does not add an attachment button.
+
 | Interface | Supported lookups |
 | --- | --- |
 | [BetterDiscord](https://github.com/BetterDiscord/BetterDiscord/blob/main/src/betterdiscord/api/webpack.ts) | `getModule`, `getModules`, `getByKeys`, `getAllByKeys`, `getByPrototypeKeys`, `getAllByPrototypeKeys`, `getWithKey`, `getBulk`, `getBulkKeyed`, `getByStrings`, `getAllByStrings`, `getByRegex`, `getAllByRegex` and `waitForModule`. Combine key, prototype, function or display name filters with `combine` and `not`. |
@@ -305,6 +309,12 @@ Version 0.1.13 adds the [CSS named colors](https://www.w3.org/TR/css-color-4/#na
 Version 0.1.9 supports two-stop [`color-mix()`](https://www.w3.org/TR/css-color-5/#color-mix) in sRGB, linear sRGB (`srgb-linear`), OKLab, OKLCH and HSL. Omit the space to mix in OKLab. For example, `color-mix(in srgb, var(--accent, #81e8cf) 25%, transparent)` applies a quarter-strength tint. You can put a percentage on either color or both. The worker resolves variables before blending. Hue follows the shorter arc. Each expression is limited to 512 bytes and 12 nested mixes. In v0.1.12, named colors other than `transparent`, gradients and calculations in percentages are unsupported. In v0.1.12 and later, [Quick CSS](GETTING_STARTED.md#panel-and-border-transparency) also accepts alpha for the four native surfaces and neutral borders. Text and accent colors must be opaque.
 
 Each worker receives the current sheet on startup. Rapid edits can replace unread previews. The worker holds the sheet outside the plugin DOM, reparses styles when they change and invalidates the panel and any open menu. Clearing the editor removes the override. The standalone palette validator continues to flag selectors that have no native palette mapping.
+
+### Panel gradients
+
+A supported `background` or `background-image` declaration can draw one `linear-gradient()` on a native plugin element. The [parser](../native/css_gradient.hpp) accepts CSS angles, sides or corners, alpha colors, resolved variables, percentages and two positions on one stop. It accepts up to 16 stops after expansion and a value of up to 512 bytes. Pixel positions, color hints, repeating gradients and multiple layers remain unsupported.
+
+The [desktop mapper](../native/desktop/surface_css.hpp) can use an unambiguous filled primary button color when the theme supplies no explicit accent. A supported opaque gradient in that position yields a solid midpoint for the native accent. A matching element in a plugin panel can receive the gradient itself. A [theme report](GETTING_STARTED.md#find-the-rule-behind-a-color) marks the approximation. The app does not turn a gradient into a downloaded wallpaper.
 
 ### Panel motion and visual effects
 

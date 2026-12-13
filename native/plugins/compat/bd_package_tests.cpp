@@ -1028,6 +1028,19 @@ int main(int argc, char** argv) {
         const auto sql = [&](const char* statement) {
             return sqlite3_exec(database, statement, nullptr, nullptr, nullptr) == SQLITE_OK;
         };
+        // The plugin has just saved a setting. A disable should wait for
+        // that short writer, without relaxing the failed-transaction check below.
+        if (!linked.setEnabled(base,true) || !sql("BEGIN IMMEDIATE")) return 1;
+        bool released=false;
+        bool disabled=false;
+        {
+            std::jthread writer([&] { Sleep(245); released=sql("ROLLBACK"); });
+            disabled=linked.setEnabled(base,false);
+        }
+        if (!released || !disabled || !active().empty()) {
+            std::puts("FAIL disable during worker save"); return 1;
+        }
+        std::puts("PASS plugin disabled after concurrent database writer released");
         if (!sql("CREATE TRIGGER refuse_consumer BEFORE INSERT ON plugin_values_v1 "
                  "WHEN instr(NEW.owner, ':AConsumer:') > 0 BEGIN SELECT RAISE(ABORT,'test switch'); END;")) return 1;
         const bool denied = !linked.setEnabled(root, true, prerequisites) &&
@@ -1394,6 +1407,35 @@ int main(int argc, char** argv) {
             !colorPixel(R"JS(BdApi.DOM.addStyle("channels",".counter{--a:var(--a);background:rgb(var(--a))}"))JS",0x01000000) ||
             !colorPixel(R"JS(BdApi.DOM.removeStyle("channels"))JS",0xffaabbcc)) return 1;
         std::puts("PASS BetterDiscord computed RGB HSL OKLab OKLCH channels alpha cycle and removal pixels");
+        const auto gradientRow=[&](const char* script,unsigned left,unsigned middle,unsigned right) {
+            probe.debugRun(script);
+            probe.tick();
+            std::vector<uint8_t> image;
+            int w{},h{};
+            if (!probe.paintCompositorSurface(image,w,h) || w!=320 || h!=60) return false;
+            const auto matches=[&](int x,unsigned expected) {
+                unsigned pixel{};
+                std::memcpy(&pixel,image.data()+4*(w*4+x),4);
+                for (int shift=0;shift<=24;shift+=8) {
+                    if (std::abs(int((pixel>>shift)&255)-int((expected>>shift)&255))>3) {
+                        std::printf("FAIL gradient x=%d pixel %08x expected %08x\n",x,pixel,expected);
+                        return false;
+                    }
+                }
+                return true;
+            };
+            return matches(80,left) && matches(160,middle) && matches(240,right);
+        };
+        if (!gradientRow(R"JS(BdApi.DOM.addStyle("paint",".counter{--ink:255,0,0;--direction:0.25turn;--fill:linear-gradient(var(--direction),rgb(var(--ink)),blue);background:var(--fill)}"))JS",
+                0xffbf0040,0xff800080,0xff4000bf) ||
+            !gradientRow(R"JS(BdApi.DOM.addStyle("paint",".counter{background-color:blue;background-image:linear-gradient(to left,red,transparent)}"))JS",
+                0xff4000bf,0xff800080,0xffbf0040) ||
+            !gradientRow(R"JS(BdApi.DOM.addStyle("paint",".counter{background:linear-gradient(90deg,red 0% 35%,#0f0 35% 65%,blue 65%)}"))JS",
+                0xffff0000,0xff00ff00,0xff0000ff) ||
+            !gradientRow(R"JS(BdApi.DOM.addStyle("paint",".counter{background-image:linear-gradient(#000,#fff);background:#4488cc}"))JS",
+                0xff4488cc,0xff4488cc,0xff4488cc) ||
+            !colorPixel(R"JS(BdApi.DOM.removeStyle("paint"))JS",0xffaabbcc)) return 1;
+        std::puts("PASS BetterDiscord linear gradients CSS variables direction alpha hard stops shorthand reset and removal pixels");
         // An independent BetterDiscord root uses the same native SVG renderer.
         if (probe.debugRun(R"JS(
             const hostIcon = document.createElement("div");

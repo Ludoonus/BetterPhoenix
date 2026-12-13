@@ -22,7 +22,7 @@ function Button({ look = Button.Looks.FILLED, color = Button.Colors.BRAND, size 
         className={classes("bd-button", look, color, size, className)}
         style={{ textAlign: "center", borderRadius: "6px", fontWeight: 600,
             color: color === Button.Colors.WHITE ? "#18191c" : "var(--text-strong)",
-            backgroundColor: clear ? "transparent" : bg, height: height + "px",
+            background: clear ? "transparent" : bg, height: height + "px",
             ...(size === Button.Sizes.ICON ? {width: height + "px"} : grow ? {} : {width:"fit-content"}),
             opacity: disabled || submitting ? 0.5 : 1, ...style }}>
         {submitting ? "…" : children}

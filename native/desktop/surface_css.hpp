@@ -6,7 +6,7 @@
 namespace bp::quick_css::surface {
 // Project only complete, stable surface subjects. A hash identifies an
 // individual CSS module for cascading but never determines its purpose.
-enum class Element { rail, sidebar, chat, popover, chatContent, count };
+enum class Element { rail, sidebar, chat, popover, chatContent, primaryButton, count };
 struct Match {
     Element element;
     std::string_view subject;
@@ -23,6 +23,22 @@ inline bool hashSuffix(std::string_view suffix) {
     return suffix.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")!=suffix.npos ||
         ((suffix.size()==5 || suffix.size()==6) && suffix.find_first_not_of("abcdef")==suffix.npos);
 }
+inline std::string_view moduleName(std::string_view part,bool prefix=false) {
+    const auto separator=part.find_first_of("_-");
+    if (separator==part.npos) return {};
+    const auto suffix=part.substr(separator+1);
+    if (prefix) {
+        if (!suffix.empty() && suffix!="_") return {};
+    } else {
+        if (!hashSuffix(suffix)) return {};
+        // Do not interpret ordinary compound names like .chat-preview as
+        // a legacy CSS module. Older module suffixes mix cases and digits.
+        if (part[separator]=='-' && suffix.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")==suffix.npos)
+            return {};
+    }
+    return part.substr(0,separator);
+}
+
 inline std::optional<Match> match(std::string_view part, std::string_view mode) {
     if (part.empty() || part.size()>256) return {};
     unsigned rank=0;
@@ -66,18 +82,15 @@ inline std::optional<Match> match(std::string_view part, std::string_view mode) 
     } else if (part.starts_with('.')) part.remove_prefix(1);
     else return {};
 
-    const auto separator=part.find_first_of("_-");
-    if (separator==part.npos) return {};
-    const auto name=part.substr(0,separator), suffix=part.substr(separator+1);
-    if (prefix) {
-        if (!suffix.empty() && suffix!="_") return {};
-    } else {
-        if (!hashSuffix(suffix)) return {};
-        // Do not interpret ordinary compound names like .chat-preview as
-        // a legacy CSS module. Older module suffixes mix cases and digits.
-        if (part[separator]=='-' && suffix.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")==suffix.npos)
+    if (subject.starts_with('.')) {
+        if (const auto dot=part.find('.'); dot!=part.npos) {
+            const auto a=moduleName(part.substr(0,dot)), b=moduleName(part.substr(dot+1));
+            if ((a=="lookFilled" && b=="colorBrand") || (a=="colorBrand" && b=="lookFilled"))
+                return Match{Element::primaryButton,subject,rank+200};
             return {};
+        }
     }
+    const auto name=moduleName(part,prefix);
     if (name=="guilds" || name=="guildList") return Match{Element::rail,subject,rank+100};
     if (name=="sidebar" || name=="channelList") return Match{Element::sidebar,subject,rank+100};
     if (name=="chat") return Match{Element::chat,subject,rank+100};

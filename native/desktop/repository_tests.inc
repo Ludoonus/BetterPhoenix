@@ -34,6 +34,14 @@ void verifyRepositoryInput(const fs::path& folder) {
             first.archive->bytes()==original,"A corrupt cache was not replaced with the checked source");
     for (const auto& item:first.details)
         require(!item.name.empty() && !item.description.empty(),"Static upstream description missing");
+    require(first.details.size()==std::size(repository::assessments),"Missing source assessments");
+    for (size_t i=0;i<first.details.size();++i) {
+        const auto& status=first.details[i].assessment;
+        require(status.status!=repository::Status::unknown && status.folder==first.archive->entries()[i].label &&
+                *status.label() && *status.summary(),"Wrong runtime result for this source");
+    }
+    require(repository::assessmentFor("unlisted-source").status==repository::Status::unknown,
+            "An untested entry inherited another plugin's result");
     const auto second=open();
     require(second.fromCache && calls==1 && second.details.size()==168,"Offline catalog did not use the verified copy");
     require(model.cacheRepository(changed) && first.archive->bytes()==original && second.archive->bytes()==original,
@@ -61,12 +69,34 @@ void openRepository(OwnedApp& app,const fs::path& exe,bool offline) {
         return send(control(app,810),LB_GETCOUNT);
     };
     const auto search=control(app,813),list=control(app,810);
+    const auto filter=control(app,838);
+    require(IsWindowVisible(filter) && send(filter,CB_GETCOUNT)==4 && send(filter,CB_GETCURSEL)==0,
+            "Startup filter must open on the complete catalog");
+    const auto selectFilter=[&](unsigned index) {
+        require(send(filter,CB_SETCURSEL,index)==index,"Could not select a startup filter");
+        send(app.window,WM_COMMAND,MAKEWPARAM(838,CBN_SELCHANGE),reinterpret_cast<LPARAM>(filter));
+    };
+    for (const unsigned index : {1u,2u,3u}) {
+        selectFilter(index);
+        const auto count=std::count_if(std::begin(repository::assessments),std::end(repository::assessments),
+            [index](const auto& item) { return item.matches(index); });
+        require(send(list,LB_GETCOUNT)==count && (count!=0)==!!IsWindowEnabled(control(app,826)) &&
+                workers(app,exe).empty(),"Startup filter count, disabled state or isolation");
+    }
+    require(query(L"Spotify Controls")==0 && !IsWindowEnabled(control(app,826)),
+            "Blocked filter allowed a passing plugin");
+    selectFilter(2);
+    require(send(list,LB_GETCOUNT)==1 && text(search)==L"Spotify Controls" && IsWindowEnabled(control(app,826)),
+            "Filter reset search or lost a matching settings entry");
+    selectFilter(0);
     require(query(L"spotify")>1,"Need both title and description hits");
     const auto length=send(list,LB_GETTEXTLEN,0);
     require(length>0 && length<2048,"Expected a bounded first result");
     std::vector<wchar_t> first(static_cast<size_t>(length)+1);
     send(list,LB_GETTEXT,0,reinterpret_cast<LPARAM>(first.data()));
     require(std::wstring_view(first.data()).starts_with(L"  SpotifyControls   "),"Names should rank above descriptions");
+    require(std::wstring_view(first.data()).find(L"Startup passed")!=std::wstring_view::npos,
+            "The accessible list name is missing the startup result");
     const auto focus=[&](HWND field) {
         GUITHREADINFO gui{sizeof(gui)};
         return GetGUIThreadInfo(GetWindowThreadProcessId(field,nullptr),&gui) && gui.hwndFocus==field;
@@ -103,7 +133,7 @@ void verifyRepositoryDownload(const fs::path& exe) {
     require(pluginBytes(cache)==pluginBytes(folder/L"Vencord.zip") && !fs::exists(plugin),
             "Public download changed, or browsing installed a plugin");
     click(app,827);
-    require(!fs::exists(plugin) && IsWindowVisible(control(app,836)) && workers(app,exe).empty(),
+    require(!fs::exists(plugin) && IsWindowVisible(control(app,836)) && !IsWindowVisible(control(app,838)) && workers(app,exe).empty(),
             "Backing out of the browser must leave plugins unchanged");
     close(app);
     launch(app,exe);

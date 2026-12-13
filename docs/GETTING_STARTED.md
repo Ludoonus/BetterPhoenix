@@ -67,6 +67,17 @@ To bind a key to a theme, use the original [Toggle Your Stuff plugin](LOCAL_PLUG
 
 A profile holds up to 32 themes, 4 MiB of source and cached CSS in total, and 2 MiB of enabled CSS. Each stylesheet with its imports has a 512 KiB limit. Quick CSS has its own 512 KiB allowance. A failed save keeps the previous working revision. [Supported selectors and limits](COMPATIBILITY.md) still apply.
 
+### Find the rule behind a color
+
+In v0.1.18 or later, choose **Details** on **Themes** or **Quick CSS**. The list uses the current theme order, mode and unsaved CSS. Select a row to see the winning selector and property, or the reason a rule was skipped.
+
+- **Go to line** selects the declaration in Quick CSS. This also works on an incomplete rule.
+- For a theme file, use **Show theme** to select its library row. A line marked **combined CSS** belongs to the expanded stylesheet, including approved imports. It can differ from the original file.
+- **Appearance** means the color still comes from your palette. **Midpoint** marks a gradient sampled for a solid Phoenix accent. Matching plugin panels can still draw the full supported gradient.
+- **Back** closes the list. Opening details does not save or download anything. At most 48 skipped rules are listed. A plugin selector count means the compiler accepted the selectors. It cannot tell you whether a running plugin contains a match.
+
+![The native theme details list shows the source of each color and explains the sampled accent](../assets/screenshots/theme-details.png)
+
 ## Quick CSS and plugins in the new preview
 
 These controls are in the current source build. Earlier downloads may have different labels and fewer features.
@@ -181,7 +192,7 @@ Available in v0.1.7 and later.
 2. Choose **Use background…** below the editor. Review the full path or URL before choosing **Yes**. A local image stays on your computer. For a web image the site sees one download request. Approving a stylesheet never approves an image.
 3. Open **Background** to preview, crop or undo the change. **Save and apply** keeps a local PNG. Reopening the app uses that copy offline. Clearing CSS leaves the chosen image in place. Use **Background → Remove** to clear it.
 
-The button appears for one supported JPEG, PNG or WebP image in a global `background-image`, a URL-only `background` or the `--background-image` variable. The editor resolves supported variables and the selected theme mode. Changing modes never replaces the saved image automatically. Images are limited to 20 MiB and 32 megapixels. Redirects, query strings, animated backgrounds, gradients and multiple image layers are unsupported.
+The button appears for one supported JPEG, PNG or WebP image in a global `background-image`, a URL-only `background` or the `--background-image` variable. The editor resolves supported variables and the selected theme mode. Changing modes never replaces the saved image automatically. Images are limited to 20 MiB and 32 megapixels. Redirects, query strings, animated backgrounds, gradients as wallpaper and multiple image layers are unsupported.
 
 #### Wallpaper blur
 
@@ -264,6 +275,8 @@ To reveal the buttons only when the pointer is over the player, go to **Plugins 
 #vc-spotify-album-image { transition: filter 160ms ease-out; }
 #vc-spotify-album-image:hover { filter: brightness(135%); }
 ```
+
+Plugin panels can also draw a single linear gradient as a background. Try replacing the panel background with `background: linear-gradient(115deg, #072a32, #245848 65%, #214238);`. See the [supported gradient syntax](VENCORD_COMPAT.md#panel-gradients).
 
 ### Start a plugin
 

@@ -3,7 +3,7 @@
 #include "core.hpp"
 #include "linked_download.hpp"
 #include "../plugins/plugin_archive.hpp"
-#include "../plugins/compat/repository_pin.hpp"
+#include "plugin_assessment.hpp"
 #include <atomic>
 #include <memory>
 
@@ -13,6 +13,7 @@ inline const linked_css::Link source{"codeload.github.com",
 
 struct Details {
     std::wstring name, description;
+    Assessment assessment{};
 };
 
 // Read direct string literals from the upstream definition only. Computed
@@ -81,7 +82,9 @@ Catalog browse(const Model& model,const std::atomic<bool>& cancelled,Fetch&& fet
             throw std::runtime_error("Unexpected entry in the Vencord source.");
         const auto code=result.archive->read(entry.key,1024*1024);
         if (!code) throw std::runtime_error("Could not open a plugin in the Vencord source.");
-        result.details.push_back(describe(*code,entry.label));
+        auto info=describe(*code,entry.label);
+        info.assessment=assessmentFor(entry.label);
+        result.details.push_back(std::move(info));
     }
     check();
     if (!result.fromCache) result.saved=model.cacheRepository(result.archive->bytes());

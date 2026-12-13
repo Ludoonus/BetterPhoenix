@@ -1,6 +1,6 @@
 folder	entry	start	stop	settings	first_error
 accountPanelServerProfile	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-addAttachments	failed	-	-	-	Original source failed to evaluate: Error: Requested module is unavailable in this plugin worker
+addAttachments	pass	failed	-	-	Could not start the plugin. Error: No Phoenix composer connection. Chat buttons and message events are unavailable.
 alwaysAnimate	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 alwaysExpandRoles	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 alwaysTrust	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
@@ -26,22 +26,22 @@ clientTheme	pass	pass	pass	available	-
 colorSighted	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 consoleJanitor	pass	pass	pass	available	-
 consoleShortcuts	pass	failed	-	-	Could not start the plugin. TypeError: invalid 'in' operand
-copyEmojiMarkdown	failed	-	-	-	Original source failed to evaluate: Error: Requested module is unavailable in this plugin worker
+copyEmojiMarkdown	pass	failed	-	-	Could not start the plugin. Error: Phoenix menu unavailable: expression-picker. This plugin needs a Discord menu connection.
 copyFileContents	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 copyUserURLs	pass	failed	-	-	Could not start the plugin. Error: Phoenix menu unavailable: user-context. This plugin needs a Discord menu connection.
-crashHandler	failed	-	-	-	Original source failed to evaluate: TypeError: cannot read property 'MYTHIC' of undefined
+crashHandler	pass	failed	-	-	Could not start the plugin. Error: No Phoenix server list connection. Server list extensions are unavailable.
 customCommands	pass	failed	-	-	Could not start the plugin. Error: Slash commands require a connected Phoenix composer. This client has no channel adapter.
 customIdle	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 customRPC	pass	failed	-	-	Could not start the plugin. Error: No Phoenix user settings connection. Account settings are unavailable.
 dearrow	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-decor	failed	-	-	-	Original source failed to evaluate: TypeError: cannot read property 'call' of undefined
+decor	pass	failed	-	-	Could not start the plugin. Error: Unsupported component wrapper for accountPanel
 devCompanion.dev	pass	failed	-	-	Could not start the plugin. ReferenceError: WebSocket is not defined
 directFileDownload.desktop	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 disableCallIdle	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 dontRoundMyTimestamps	pass	failed	-	-	Could not start the plugin. TypeError: cannot read property 'relativeTimeRounding' of undefined
-editUsers	failed	-	-	-	Original source failed to evaluate: TypeError: cannot read property 'call' of undefined
+editUsers	pass	failed	-	-	Could not start the plugin. Error: Phoenix menu unavailable: user-context. This plugin needs a Discord menu connection.
 experiments	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-expressionManager	failed	-	-	-	Original source failed to evaluate: TypeError: cannot read property 'call' of undefined
+expressionManager	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 f8break	pass	pass	pass	none	-
 fakeNitro	pass	failed	-	-	Could not start the plugin. Error: Enable MessageEventsAPI first or import this plugin again to resolve dependencies.
 fakeProfileThemes	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
@@ -62,8 +62,8 @@ ignoreActivities	pass	failed	-	-	Could not start the plugin. Error: No Phoenix u
 imageFilename	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 imageLink	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 imageZoom	pass	failed	-	-	Could not start the plugin. Error: Phoenix menu unavailable: image-context. This plugin needs a Discord menu connection.
-implicitRelationships	pass	failed	-	-	Could not start the plugin. TypeError: cannot read property 'FriendsSections' of undefined
-ircColors	failed	-	-	-	Original source failed to evaluate: TypeError: cannot read property 'call' of undefined
+implicitRelationships	pass	failed	-	-	Could not start the plugin. TypeError: cannot set property 'IMPLICIT' of undefined
+ircColors	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 jumpToTop	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 keepCurrentChannel	pass	failed	-	-	Could not start the plugin. TypeError: cannot read property 'getGuildId' of undefined
 loadingQuotes	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
@@ -77,7 +77,7 @@ moreQuickReactions	pass	failed	-	-	Could not start the plugin. Error: No support
 musicRichPresence	pass	pass	pass	available	-
 mutedServersActivityBadge	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 mutualGroupDMs	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-newGuildSettings	failed	-	-	-	Original source failed to evaluate: Error: Requested module is unavailable in this plugin worker
+newGuildSettings	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 noBlockedMessages	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 noDeepLinks.web	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 noDevtoolsWarning	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
@@ -100,12 +100,12 @@ openInApp	pass	failed	-	-	Could not start the plugin. Error: No supported native
 overrideForumDefaults	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 pauseInvitesForever	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 permissionFreeWill	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-permissionsViewer	failed	-	-	-	Original source failed to evaluate: TypeError: cannot read property 'call' of undefined
+permissionsViewer	pass	failed	-	-	Could not start the plugin. Error: No Phoenix user settings connection. Account settings are unavailable.
 petpet	pass	failed	-	-	Could not start the plugin. Error: Slash commands require a connected Phoenix composer. This client has no channel adapter.
 pictureInPicture	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-pinDms	failed	-	-	-	Original source failed to evaluate: TypeError: cannot read property 'call' of undefined
+pinDms	pass	failed	-	-	Could not start the plugin. Error: Phoenix menu unavailable: gdm-context. This plugin needs a Discord menu connection.
 plainFolderIcon	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-platformIndicators	failed	-	-	-	Original source failed to evaluate: TypeError: cannot read property 'MYTHIC' of undefined
+platformIndicators	pass	failed	-	-	Could not start the plugin. Error: Enable MessageDecorationsAPI first or import this plugin again to resolve dependencies.
 previewMessage	pass	failed	-	-	Could not start the plugin. Error: No Phoenix composer connection. Chat buttons and message events are unavailable.
 quickMention	pass	pass	pass	none	-
 quickReply	pass	failed	-	-	Could not start the plugin. Error: No Phoenix keyboard connection. Client-wide shortcuts are unavailable.
@@ -116,7 +116,7 @@ replaceGoogleSearch	pass	failed	-	-	Could not start the plugin. Error: Phoenix m
 replyTimestamp	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 revealAllSpoilers	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 reverseImageSearch	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-reviewDB	failed	-	-	-	Original source failed to evaluate: TypeError: cannot read property 'call' of undefined
+reviewDB	pass	failed	-	-	Could not start the plugin. Error: Phoenix menu unavailable: guild-header-popout. This plugin needs a Discord menu connection.
 roleColorEverywhere	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 secretRingTone	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 sendTimestamps	pass	failed	-	-	Could not start the plugin. Error: No Phoenix composer connection. Chat buttons and message events are unavailable.
@@ -148,10 +148,10 @@ unindent	pass	failed	-	-	Could not start the plugin. Error: No supported native 
 unlockedAvatarZoom	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 unsuppressEmbeds	pass	failed	-	-	Could not start the plugin. Error: Phoenix menu unavailable: message. This plugin needs a Discord menu connection.
 userMessagesPronouns	pass	failed	-	-	Could not start the plugin. Error: No Phoenix user settings connection. Account settings are unavailable.
-userVoiceShow	failed	-	-	-	Original source failed to evaluate: Error: Requested module is unavailable in this plugin worker
+userVoiceShow	pass	failed	-	-	Could not start the plugin. Error: Enable MemberListDecoratorsAPI first or import this plugin again to resolve dependencies.
 usrbg	pass	failed	-	-	Could not start the plugin. TypeError: This resource is unavailable offline.
 validReply	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-validUser	failed	-	-	-	Original source failed to evaluate: TypeError: cannot read property 'UserFlags' of undefined
+validUser	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 vcDoubleClick	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 vcNarrator	pass	pass	pass	available	-
 vencordToolbox	pass	failed	-	-	Could not start the plugin. Error: No supported native mount for the requested webpack patches

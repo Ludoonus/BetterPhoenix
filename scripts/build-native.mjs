@@ -2,6 +2,7 @@
 /** Build the pinned Windows adapter with installed MSVC/SDK tools only. */
 import { bundledPlugins } from './lib/bundled-plugins.mjs';
 import { pluginZipFixtures } from './lib/plugin-zip-fixtures.mjs';
+import { desktopCatalog } from './lib/vencord-runtime-probe.mjs';
 import { embedVencordTools } from './vencord-tools/embed.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -247,6 +248,7 @@ async function build(config) {
       if (!/^\d+\.\d+\.\d+$/.test(desktopVersion)) throw new Error('The desktop release version must be a stable semantic version.');
       const desktopCommon = ['/nologo', '/std:c++20', '/utf-8', '/O2', '/MT', '/W4', '/WX', '/EHsc', '/DUNICODE', '/D_UNICODE', '/DWIN32_LEAN_AND_MEAN', '/DNOMINMAX', '/DBETTERPHOENIX_VERSION="' + desktopVersion + '"'];
       await fs.writeFile(path.join(obj, 'builtin_catalog.hpp'), builtins.header, { flag: 'wx' });
+      await fs.writeFile(path.join(obj, 'runtime_catalog.hpp'), await desktopCatalog(project), { flag: 'wx' });
       const desktopObjects = [];
       for (const name of ['core', 'images', 'updates', 'main']) {
         const object = path.join(obj, 'desktop-' + name + '.obj');
@@ -585,7 +587,7 @@ async function build(config) {
         await run('compile-manager-idle-probe', cl, [...common, '/Fo' + path.join(obj, 'manager-idle.obj'), path.join(project, 'native', 'probe', 'manager_idle.cpp'), '/Fe' + idleProbe, 'user32.lib', 'psapi.lib']);
         await fs.copyFile(idleProbe, path.join(output, 'manager-idle.exe'));
         const uiTests = path.join(stage, 'desktop-ui-tests.exe');
-        await run('compile-desktop-ui-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-ui-tests.obj'), path.join(desktopSource, 'ui_tests.cpp'), ...desktopObjects.slice(0, 3), zipObject, '/Fe' + uiTests, ...desktopLibs, 'psapi.lib']);
+        await run('compile-desktop-ui-tests', cl, [...desktopCommon, '/I' + obj, '/Fo' + path.join(obj, 'desktop-ui-tests.obj'), path.join(desktopSource, 'ui_tests.cpp'), ...desktopObjects.slice(0, 3), zipObject, '/Fe' + uiTests, ...desktopLibs, 'psapi.lib']);
         const uiWorkspace = await safeDirectory(stage, path.join(stage, 'desktop-ui-workspace'));
         await fs.copyFile(path.join(project, 'examples', 'WelcomeBack.plugin.js'), path.join(uiWorkspace, 'WelcomeBack.plugin.js'));
         await fs.cp(path.join(project, 'plugins', 'spotify-controls-js', 'upstream'),

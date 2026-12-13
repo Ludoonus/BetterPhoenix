@@ -30,8 +30,8 @@ const sources = [
     url: 'https://raw.githubusercontent.com/DiscordStyles/FrostedGlass/c87ce3498268bdb3757f20858365c1f4f505cec3/dist/FrostedGlass.theme.css',
     hash: 'a5abb873fb6148902df48ef6db4693a3be6003d08c0194dc22952ac0b311d3f4',
     wallpaper: 'https://i.imgur.com/kYW2H5C.jpg\ncover 0.5 0.5 5',
-    expectedPalette: '7 #151216 #141116 #241e27 #302733 #f4a77f #ffffff1a #ffffff #aaaaaa',
-    overWallpaper: '7 #15121600 #0000004d #241e2700 #30273300 #f4a77f #ffffff1a #ffffff #aaaaaa',
+    expectedPalette: '8 #151216 #141116 #241e27 #302733 #5346b6 #ffffff1a #ffffff #aaaaaa',
+    overWallpaper: '8 #15121600 #0000004d #241e2700 #30273300 #5346b6 #ffffff1a #ffffff #aaaaaa',
     sheets: [
       ['FrostedGlass-link.css', 'https://discordstyles.github.io/FrostedGlass/dist/FrostedGlass.css',
         '8f27d075733e49d4dcee9cb482415b4b9e3d4d3a3dde2f0c9002a37e0fb2e0e5'],

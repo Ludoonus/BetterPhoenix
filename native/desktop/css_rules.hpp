@@ -20,12 +20,18 @@ struct Statement {
     char end{};
 };
 
+struct ParseError final : std::runtime_error {
+    unsigned line;
+    ParseError(unsigned position,const char* reason)
+        :std::runtime_error("CSS line "+std::to_string(position)+". "+reason),line(position) {}
+};
+
 class Reader {
     std::string_view source;
     size_t pos=0;
     unsigned line=1;
     [[noreturn]] void error(const char* reason) const {
-        throw std::runtime_error("CSS line "+std::to_string(line)+". "+reason);
+        throw ParseError(line,reason);
     }
     char take() {
         const char c=source[pos++];

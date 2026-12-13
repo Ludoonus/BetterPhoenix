@@ -3,6 +3,7 @@
 #include "core.hpp"
 #include "plugin_client.hpp"
 #include "quick_css.hpp"
+#include "theme_report.hpp"
 #include "linked_css.hpp"
 #include "theme_source.hpp"
 #include <cstring>
@@ -712,6 +713,110 @@ void testPaletteAlpha(const fs::path& root) {
     std::puts("PASS native CSS alpha surfaces borders slider solid fallback export and reset");
 }
 
+void testGradients() {
+    using bp::css::gradient;
+    const auto g=gradient("linear-gradient(to right, #000 -50%, rgb(255 0 0), #fff 150%)");
+    require(g && g->count==3 && g->stops[1].at==.5 && g->sample(.5).hex()=="#ff0000" &&
+        g->sample(0).hex()=="#800000" && g->sample(1).hex()=="#ff8080" &&
+        g->vector(200,50)==std::array<double,2>{200,0},"Horizontal CSS gradient or stop fixup");
+    const auto corner=gradient("LINEAR-GRADIENT(to Top RIGHT, red, blue)");
+    require(corner && corner->corner && corner->vector(80,40)==std::array<double,2>{32,-64},
+        "Corner gradient on a non-square box");
+    const auto vertical=gradient("linear-gradient(#fe0011 0% 30%, #ff0 20%, transparent)");
+    require(vertical && vertical->count==4 && vertical->stops[2].at==.3 &&
+        vertical->sample(.299).hex()=="#fe0011" && vertical->sample(.3).hex()=="#ffff00" &&
+        vertical->sample(.65).hex()=="#ffff0080" && vertical->vector(80,40)==std::array<double,2>{0,40},
+        "Premultiplied alpha, reversed or paired stop positions");
+    for (const auto direction : {"90deg","100grad","0.25turn","1.5707963267948966rad","-270deg"}) {
+        const auto fill=gradient(std::string("linear-gradient(")+direction+", hsl(0,100%,50%), color-mix(in srgb, blue, blue))");
+        require(fill && std::abs(fill->x-1)<.0001 && std::abs(fill->y)<.0001 &&
+            fill->sample(.5).hex()=="#800080","CSS angle or nested color arguments");
+    }
+    for (const auto bad : {"linear-gradient(to left right,red,blue)","linear-gradient(1,red,blue)",
+        "linear-gradient(30%,red,blue)","linear-gradient(red)","linear-gradient(red 10% 20%)",
+        "linear-gradient(red, blue,)","linear-gradient(red,blue),url(a)","linear-gradient(0,red,blue 12px)",
+        "linear-gradient(red 0% 1% 2%,blue)","linear-gradient(url(x),blue)","linear-gradient(red,0%,blue)",
+        "linear-gradient(red, blue 1e999%)","linear-gradient(rgb(0 0 0)25%,blue)","linear-gradient(red,rgb(0,0,0)",
+        "linear-gradient(red,red,red,red,red,red,red,red,red,red,red,red,red,red,red,blue,red)"}) {
+        require(!gradient(bad),"Invalid gradient accepted");
+    }
+    const Theme base=preset(1);
+    const auto shared=R"CSS(
+        :root { --a: 32, 42, 52; --b: #6496c8; --angle: 0.25turn;
+                --fill:linear-gradient(var(--angle),rgb(var(--a)),var(--b)) }
+        #app-mount .lookFilled-Xy123a.colorBrand-w56D4X { background: var(--fill); }
+        .colorBrand_a45bb6.lookFilled_c0f0a0:hover { background: red; }
+        .test { background-image:linear-gradient(to left,var(--b),blue 80%); }
+    )CSS";
+    using theme_report::inspect;
+    using theme_report::Destination;
+    auto edited=base;
+    edited.quickCss=shared;
+    const auto gradientReport=inspect(edited);
+    const auto& accent=gradientReport.rows.at(4);
+    require(gradientReport.initial==4 && accent.destination==Destination::css &&
+            accent.value==L"#42607e  ·  midpoint" && accent.line==4 && !accent.sheet &&
+            accent.detail.find(L"lookFilled-Xy123a")!=std::wstring::npos &&
+            accent.detail.find(L"background")!=std::wstring::npos &&
+            gradientReport.rows.at(0).destination==Destination::appearance,
+            "Report lost the gradient approximation, selector, source or default palette");
+    edited.quickCss.clear();
+    for (int i=0;i<60;++i) edited.quickCss+=".example:unsupported {color:red;}\r\n";
+    edited.quickCss+=":root { --accent: #145; }";
+    const auto skipped=inspect(edited);
+    require(std::count_if(skipped.rows.begin(),skipped.rows.end(),[](const auto& row){return row.name==L"Skipped";})
+            ==quick_css::Trace::issueLimit,"Skipped details should be bounded independently of mapped styles");
+    require(skipped.rows.back().destination==Destination::css,"Skipped selector has no editor destination");
+    require(skipped.rows.back().line==quick_css::Trace::issueLimit,"Skipped selector points at the wrong line");
+    require(skipped.summary.find(L"60 skipped")!=std::wstring::npos,
+            "Report should count skipped details separately from the total");
+    edited.quickCss="/* 雪 */\r\n:root {\r\n  --accent: #abc;";
+    const auto broken=inspect(edited);
+    require(broken.rows.size()==1 && broken.rows.front().name==L"CSS error" &&
+            broken.rows.front().destination==Destination::css && broken.rows.front().line==2,
+            "An unfinished block should point to the source without claiming usable colors");
+    edited.quickCss="/* one */\r\n/* two */\r\n:root [)";
+    const auto malformed=inspect(edited);
+    require(malformed.rows.at(0).destination==Destination::css && malformed.rows[0].line==3,
+            "A broken first selector should still open the right line");
+    edited.quickCss=":root {\r\n  --accent: not-a-color;\r\n}";
+    const auto invalid=inspect(edited);
+    require(invalid.rows.at(0).destination==Destination::css && invalid.rows[0].line==2,
+            "Invalid resolved color should point to its declaration");
+    const std::wstring sample=L"/* 雪 */\r\nsecond\rthird\fend";
+    const auto [start,end]=theme_report::selection(sample,3);
+    require(sample.substr(start,end-start)==L"third" && theme_report::selection(sample,4).second==sample.size(),
+            "Editor offsets must match CSS CRLF, CR and form feed line breaks");
+    for (const auto target : {quick_css::Target::desktop,quick_css::Target::paletteOnly,quick_css::Target::linkedPreview}) {
+        const auto result=quick_css::compile(base,shared,target);
+        require(result.mapped==1 && result.sampledAccent && result.nativeColor(4).hex()=="#42607e",
+            "Projected button gradient did not preserve custom property or direction");
+        if (target!=quick_css::Target::paletteOnly) {
+            require(result.panelCss.find("--control-primary-background-default:linear-gradient(")!=std::string::npos &&
+                result.panelCss.find("background-image:linear-gradient(to left,var(--b),blue 80%)")!=std::string::npos,
+                "Lost gradient in shared panel style");
+        }
+    }
+    const auto explicitAccent=quick_css::compile(base,std::string(shared)+":root{--accent:rebeccapurple}");
+    require(!explicitAccent.sampledAccent && explicitAccent.nativeColor(4).hex()=="#663399",
+        "Button projection replaced an explicit accent");
+    const auto both=quick_css::compile(base,std::string(shared)+R"CSS(
+        .colorBrand_a45bb6.lookFilled_c0f0a0 { background:#123 }
+    )CSS");
+    require(!both.sampledAccent && !both.mapped,"Conflicting button rules became a global accent");
+    const auto isolated=quick_css::compile(base,R"CSS(
+        :root { --text-normal:#123; }
+        .lookFilled-style.colorBrand-aa0123 { background:red }
+        .lookFilled_abc123 { background:red }
+        .plugin .lookFilled_abc123.colorBrand_abc123 { background:red }
+        .colorBrand_a45bb6.lookFilled_c0f0a0 { background:linear-gradient(white, transparent) }
+        .plugin {color:linear-gradient(red,blue);background-color:linear-gradient(red,blue);background-image:url(x);}
+    )CSS");
+    require(isolated.mapped==1 && !isolated.sampledAccent && isolated.panelCss.find("url(")==std::string::npos &&
+        isolated.panelCss.find("linear-gradient(red,blue)")==std::string::npos,"Invalid, translucent or unrelated accent");
+    std::puts("PASS native linear gradients stops alpha direction scope precedence and shorthand");
+}
+
 void testQuickCss(const fs::path& root) {
     const auto dir = root / L"quick-css";
     fs::create_directory(dir);
@@ -1064,6 +1169,31 @@ void testThemeLibrary(const fs::path& root) {
     auto cached=std::make_shared<theme_library::Source>(*a);
     cached->snapshot=linked_css::expand(a->local(),hosts,[](const auto&,size_t){return ":root{--tone:#fedcab;}";},a->imports).css;
     theme.layers={{cached,true},{b,true}};
+    {
+        using theme_report::inspect;
+        using theme_report::Destination;
+        auto active=inspect(theme);
+        require(active.rows.at(4).sheet==0 && active.rows[4].line==1 && active.rows[4].value==L"#ff1200" &&
+                active.rows[4].destination==Destination::css && active.rows[6].sheet==1 &&
+                active.rows[6].source.find(L"combined CSS")!=std::wstring::npos &&
+                active.rows[6].detail.find(L"--text-normal")!=std::wstring::npos &&
+                active.rows[6].value==L"#eeeeee" && active.rows[6].destination==Destination::theme,
+                "Report lost Quick CSS, combined source or !important precedence");
+        auto reordered=theme;
+        reordered.quickCss.clear();
+        active=inspect(reordered);
+        require(active.rows.at(4).sheet==2 && active.rows[4].line==1 &&
+                active.rows[4].source.find(L"Second.css")!=std::wstring::npos &&
+                active.rows[4].value==L"#abcdef","Report did not follow the last enabled theme");
+        std::swap(reordered.layers[0],reordered.layers[1]);
+        active=inspect(reordered);
+        require(active.rows.at(4).sheet==2 && active.rows[4].value==L"#123456",
+                "Report kept stale sheet order");
+        reordered.layers[1].enabled=false;
+        active=inspect(reordered);
+        require(active.rows.at(4).sheet==1 && active.rows[4].value==L"#abcdef" &&
+                active.rows[6].value==L"#aaaaaa","Disabled source remained active in the report");
+    }
     auto result=quick_css::compileProfile(theme);
     require(result.nativeColor(2).hex()=="#345678" && result.nativeColor(4).hex()=="#ff1200" &&
             result.nativeColor(6).hex()=="#eeeeee","Theme order, variable inheritance, importance or Quick CSS priority");
@@ -1477,7 +1607,7 @@ int wmain(int argc, wchar_t** argv) {
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
         testContract(fs::path(argv[2]));
-        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testPaletteAlpha(testRoot); testQuickCss(testRoot); testThemeSharing(testRoot); testThemeLibrary(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
+        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testPaletteAlpha(testRoot); testGradients(); testQuickCss(testRoot); testThemeSharing(testRoot); testThemeLibrary(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
         std::cout << "PASS: Native desktop core: " << checks << " checks passed (shared theme contract, WIC images, persistence, receipts, portable export).\n";
         // This unique task-owned directory is the only recursive cleanup target.
         const auto physical = fs::canonical(testRoot);

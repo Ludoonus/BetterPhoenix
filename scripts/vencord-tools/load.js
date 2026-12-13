@@ -5,7 +5,7 @@ import { hostImports } from "betterphoenix:imports";
 import { moduleRegistry, registerSource } from "../../native/plugins/compat/vencord/plugin-registry";
 // Discard resource copies produced by older importers. The worker serves pinned URLs.
 delete globalThis.__bpResources;
-const [entry, files, entryFolder] = globalThis.__bpSource;
+const [entry, files, entryFolder, regexps] = globalThis.__bpSource;
 const sourceName = globalThis.__bpSourceName;
 delete globalThis.__bpSourceName;
 const settingViews = globalThis.__bpSettingViews;
@@ -42,6 +42,18 @@ function load(key) {
     }
     if (!record) throw Error("Missing plugin module " + key);
     const [dependencies, init] = record;
+    // Public API modules can import their registration service while that
+    // service consumes public enums during initialization. Enter a direct
+    // cycle from the service side so the public bindings exist in time.
+    if (key.startsWith("@api/")) {
+        for (const target of Object.values(dependencies)) {
+            if (!target.startsWith("@plugins/_api/") || cache.has(target)) continue;
+            const service = files.get(target);
+            if (!service || !Object.values(service[0]).includes(key)) continue;
+            load(target);
+            if (cache.has(key)) return cache.get(key).exports;
+        }
+    }
     const module = { exports: {} };
     cache.set(key, module);
     const folder = key.startsWith("@plugins/") ? key.split("/", 2)[1] : "";
@@ -82,6 +94,24 @@ function prepareComponents(group) {
         if (typeof generate === "function") globalThis.VencordHost.enableStyle(generate());
     }
 }
+// Add only the missing data exports. Preserve getters and module identity
+// for every import from the same graph, including circular imports.
+function extend(key, additions) {
+    const base = hostImports.get(key);
+    if (!base) return;
+    const facade = Object.create(Object.getPrototypeOf(base), Object.getOwnPropertyDescriptors(base));
+    for (const [name, get] of additions) {
+        if (!Object.hasOwn(facade, name)) Object.defineProperty(facade, name, { enumerable: true, get });
+    }
+    hostImports.set(key, facade);
+}
+if (regexps?.length) extend("@webpack", regexps.map(([key, source, flags]) => {
+    const value = new RegExp(source, flags);
+    return [key, () => value];
+}));
+const enumIndex = "@vencord/discord-types/enums/index.ts";
+if (files.has(enumIndex)) extend("@webpack/common", [["Constants", () => load(enumIndex)]]);
+if (files.has("@utils/lazy.ts")) globalThis.VencordHost.lazy = load("@utils/lazy.ts");
 prepareComponents(files);
 const plugin = load(entry).default;
 if (!plugin || typeof plugin.name !== "string") throw Error("Missing Vencord plugin definition");

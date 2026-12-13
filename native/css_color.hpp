@@ -2,6 +2,7 @@
 #pragma once
 #include "../vendor/phoenix-themes/src/theme_css.hpp"
 #include "css_named_colors.hpp"
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <optional>
@@ -128,30 +129,35 @@ inline std::string_view trimToken(std::string_view s) {
     space(s);
     return s.substr(0,s.find_last_not_of(" \t\n\r\f")+1);
 }
-inline std::optional<Mix> readMix(std::string_view input) {
-    if (input.size()<12 || !input.ends_with(')') ||
-        phoenix_theme::LowerAscii(std::string(input.substr(0,10)))!="color-mix(") return {};
-    auto text=input.substr(10,input.size()-11);
-    std::string_view parts[3];
-    unsigned depth=0, count=0;
-    size_t start=0;
+template<size_t N>
+inline size_t splitArguments(std::string_view text,std::array<std::string_view,N>& parts) {
+    unsigned depth=0;
+    size_t start=0,count=0;
     for (size_t i=0;i<text.size();++i) {
         const char ch=text[i];
         if (ch=='(') {
-            if (++depth>24) return {};
+            if (++depth>24) return 0;
         } else if (ch==')') {
-            if (!depth) return {};
+            if (!depth) return 0;
             --depth;
         } else if (ch==',' && !depth) {
-            if (count==2) return {};
+            if (count+1==N) return 0;
             parts[count++]=trimToken(text.substr(start,i-start));
             start=i+1;
         }
     }
-    if (depth || !count) return {};
-    parts[count]=trimToken(text.substr(start));
+    if (depth) return 0;
+    parts[count++]=trimToken(text.substr(start));
+    return count;
+}
+inline std::optional<Mix> readMix(std::string_view input) {
+    if (input.size()<12 || !input.ends_with(')') ||
+        phoenix_theme::LowerAscii(std::string(input.substr(0,10)))!="color-mix(") return {};
+    std::array<std::string_view,3> parts{};
+    const auto count=splitArguments(input.substr(10,input.size()-11),parts);
+    if (count<2) return {};
     std::string method="oklab";
-    if (count==2) {
+    if (count==3) {
         auto spec=phoenix_theme::LowerAscii(std::string(parts[0]));
         if (!spec.starts_with("in")) return {};
         auto tail=std::string_view(spec).substr(2);
@@ -173,7 +179,7 @@ inline std::optional<Mix> readMix(std::string_view input) {
         s=trimToken(trailing ? s.substr(0,sep) : s.substr(sep+1));
         return !s.empty();
     };
-    auto a=parts[count-1], b=parts[count];
+    auto a=parts[count-2], b=parts[count-1];
     double x=-1,y=-1;
     if (!stop(a,x) || !stop(b,y)) return {};
     if (x<0) x=y<0 ? 50 : 100-y;

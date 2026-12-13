@@ -52,7 +52,13 @@ R"panel(((nativeColor,wrappedHeight) => {
             value = String(value).trim();
             const result=/!important$/i.test(value) ? important : normal;
             value=value.replace(/\s*!important$/i,"");
-            if (name==="background" && /^(?:#|var\(|(?:rgba?|hsla?|oklab|oklch|color-mix)\(|transparent$)/i.test(value)) name="background-color";
+            // A shorthand resets both layers, even when a custom property
+            // determines whether the declaration is an image or a solid.
+            if (name==="background") {
+                result["background-color"]=value;
+                result["background-image"]=value;
+                continue;
+            }
             if (name === "margin" || name === "padding") {
                 const [t, r=t, b=t, l=r] = value.split(/\s+/);
                 sides.forEach((side, i) => result[name + "-" + side] = [t,r,b,l][i]);
@@ -511,9 +517,12 @@ R"panel(    function draw(item,left,top,ops,ancestors,legend) {
         const group=item.opacity<1 ? ops.length : -1;
         const x=left+item.x,y=top+item.y;
         const rect=[x,y,w,h], path=[node,...ancestors];
-        const background=color(s["background-color"]||s.background);
+        const background=color(s["background-color"]);
         const radius=pixels(s["border-radius"],fs,w);
         if (background) ops.push([0,...rect,background,radius]);
+        const image=s["background-image"];
+        if (image?.length<=512 && /^linear-gradient\(/i.test(image))
+            ops.push([6,...rect,0,radius,image]);
         if (s["border-bottom"]) {
             const [thickness,,ink]=s["border-bottom"].split(/\s+/);
             const size=pixels(thickness,fs,w);
@@ -689,7 +698,7 @@ R"panel(    function draw(item,left,top,ops,ancestors,legend) {
                 placement=[Math.ceil(root.outerW),Math.round(x),Math.round(y)];
                 break;
             }
-            if (s.position || s["background-color"] || child.node.textContent || child.props.onClick) break;
+            if (s.position || s["background-color"] || s["background-image"] || child.node.textContent || child.props.onClick) break;
             parent=child;
         }
         if (!placement) layout(root,width,0);
