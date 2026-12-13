@@ -47,6 +47,24 @@ The preview shows image framing. It uses the connected window's proportions when
 
 Images are fully decoded before acceptance, with source limits of **20 MiB / 32 megapixels**. Supported EXIF orientation is applied and output is a PNG with a longest edge of at most **4096 pixels**. Input formats depend on available Windows WIC codecs; animated images use their first frame. Invalid replacements keep the prior image.
 
+## Install and manage themes
+
+**Available in the development build.** On v0.1.13 and earlier, use [Quick CSS](#quick-css-and-plugins-in-the-new-preview) to edit a single copy.
+
+1. Open **Themes**. Drop a `.theme.css` file, a plain CSS file, a local folder or a ZIP onto the list. You can also choose **Add theme** or paste a direct HTTPS stylesheet address and choose **Add link**. Try [Lagoon](../examples/Lagoon.theme.css) for a self-contained example.
+2. If the theme uses other stylesheets, choose **Load linked CSS**. Review each site. If a download refers to another site, BetterPhoenix asks again before contacting it. Choose **No** to cancel the import or refresh. A file that contains only links starts disabled until you load its styles and enable it.
+3. Select a row. Use **Enable** or **Disable**, then **Move up** or **Move down**. Enabled styles load from top to bottom. Quick CSS comes last. CSS specificity and `!important` still apply. The swatches show the combined palette.
+4. For an image, choose **Use background** on the theme that provides it. Check the source and approve the image separately. A saved background is independent of theme order. Change or remove it on **Background**.
+5. Choose **Save and apply** or press **Ctrl+S**. Theme previews can already affect plugin panels and the current-page outline. The native palette needs a [connected Phoenix client](#use-the-native-windows-renderer).
+
+![Themes in a 920 × 720 test window with Lagoon enabled and the original ClearVision and midnight entries disabled](../assets/screenshots/theme-library.png)
+
+**Keyboard.** Focus the theme list. Press **Space** or **Enter** to toggle the selected theme, **Ctrl+Up** or **Ctrl+Down** to move it and **Delete** to remove it. **Undo** restores the previous list once. **Ctrl+Z** also works while the list has focus. Removing a row keeps the original file on disk.
+
+**Offline copies.** BetterPhoenix keeps the original entry bytes, any resolved local imports and the last approved download separately. It does not reread the source folder or download styles on restart. Use **Refresh styles** to request a new copy from the listed sites. Reselect the original local file or ZIP to restore access to a relative image after restarting. Reimporting an unchanged entry keeps its saved styles.
+
+A profile holds up to 32 themes, 4 MiB of source and cached CSS in total, and 2 MiB of enabled CSS. Each stylesheet with its imports has a 512 KiB limit. Quick CSS has its own 512 KiB allowance. A failed save keeps the previous working revision. [Supported selectors and limits](COMPATIBILITY.md) still apply.
+
 ## Quick CSS and plugins in the new preview
 
 These controls are in the current source build. Earlier downloads may have different labels and fewer features.
@@ -60,7 +78,7 @@ Open **Quick CSS** to paste a snippet, choose **Import CSS**, or drop a local UT
 }
 ```
 
-Overrides sit above your Appearance palette. **Clear CSS** and save to return to that palette. Import copies the text into the editor and leaves the original file unchanged. The editor reports mapped colors and skipped rules or variables. The eight swatches show the palette that will be saved. They include your existing colors wherever a theme has no supported override. Local imports are copied on open. For themes that rely on external stylesheets, check the palette count before saving. [See the results for three original themes](IMPLEMENTATION_STATUS.md#unmodified-theme-entry-files). External edits do not change the saved copy. A failed save preserves the previous theme.
+Overrides sit above your Appearance palette. **Clear CSS** and save to reveal enabled themes or, with no themes enabled, the Appearance palette. Import copies the text into the editor and leaves the original file unchanged. The editor reports mapped colors and skipped rules or variables. The eight swatches show the palette that will be saved. They include your existing colors wherever a theme has no supported override. Local imports are copied on open. For themes that rely on external stylesheets, check the palette count before saving. [See the results for three original themes](IMPLEMENTATION_STATUS.md#unmodified-theme-entry-files). External edits do not change the saved copy. A failed save preserves the previous theme.
 
 To try a complete local example, download [Lagoon.theme.css](../examples/Lagoon.theme.css) and drop it into **Quick CSS**. The chat turns dark blue and the accent turns mint. The optional SpotifyControls rules use the same mint color at 90% opacity and give the Play and Pause icons a gold fill.
 
@@ -193,7 +211,7 @@ Choosing **Use background…** in this example fits the entire image against the
 2. Choose **Load linked CSS**. Review the sites and choose **Yes** for this download only. **No** keeps the editor as it is. **Cancel download** stops the current load.
 3. Review the palette count and the CSS. **Save and apply** keeps the combined copy in your profile. Restarting and editing work offline. To refresh it, reopen the original file or paste its link again.
 
-The manager contacts only the listed sites. Each one can see your request. It downloads CSS over HTTPS on the default port and expects `text/css`. Use a direct file link without a query string or fragment. Redirects, cookies, automatic authentication, unsupported import conditions, images, fonts and new sites introduced by downloaded CSS are skipped or rejected. A failed request leaves the editor unchanged. The command-line palette tool stays offline.
+The manager contacts only the listed sites. Each one can see your request. It downloads CSS over HTTPS on the default port and accepts `text/css`. The development build also accepts `text/plain` for direct `.css` URLs, including raw repository files. Use a direct file link without a query string or fragment. Redirects, cookies, automatic authentication, unsupported import conditions, images, fonts and new sites introduced by downloaded CSS are skipped or rejected. A failed request leaves the editor unchanged. The command-line palette tool stays offline.
 
 **Versions 0.1.8 and later** also handle themes that mix local files and HTTPS imports. For example, a local palette can load first, a linked stylesheet second and the author’s overrides last. Drop the original file or folder and choose **Load linked CSS** before editing the imported sections. Local and linked files share the file and nesting limits. Reopen the original to review unresolved links after restarting or changing the imports.
 
@@ -316,6 +334,7 @@ Portable releases use the adjacent data directory as their workspace. Source lau
 | .local/assets/ | Normalized backgrounds and source-name/dimension metadata |
 | .local/native/ | Renderer settings, generated palette, live status and diagnostics |
 | .local/quick.css | Quick CSS rules |
+| .local/themes.json | Theme order, enable state, original entries and offline stylesheets |
 | .local/plugins.sqlite3 | Plugin settings and activation state |
 | plugins/ | User-installed scripts and packages |
 | .local/updates/ | Update preferences, verified staging and update receipts |

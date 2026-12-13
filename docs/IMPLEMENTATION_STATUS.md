@@ -57,6 +57,22 @@ A second fixture checks frozen exports with private fields, object-valued option
 
 ## Unmodified theme entry files
 
+### Theme library checks
+
+The [Windows library](GETTING_STARTED.md#install-and-manage-themes) keeps original entries and approved offline copies separate from Quick CSS. [Model tests](../native/desktop/core_tests.cpp) cover byte identity including UTF-8 BOM and mixed line endings, variable inheritance between sheets, importance, panel order, import ranges, failed saves and legacy profiles. [Window tests](../native/desktop/ui_tests.cpp) verify ZIP selection, undo, duplicate imports, disabled themes, explicit site prompts and restart after moving the source folder.
+
+The live navigation probe on Phoenix 2.0.101321 at 96 DPI loaded two different CSS files and a Quick CSS rule. It observed the expected color after clearing the last rule, moving the first theme down, disabling it, removing both themes and undoing the last removal. The interior and a neighboring link retained their original colors. Mouse hit testing still reached Phoenix. This verifies the supported current-page outline only.
+
+For a live network check after a desktop test build, run the command below. It contacts the original entry sites and verifies the actual Windows approval dialogs against hosts from the pinned fixtures. The default test path uses local files. The live check also declines an additional site during a refresh, then verifies the saved theme and editor after reopening the app.
+
+```powershell
+node scripts/check-theme-sources.mjs --wallpapers --linked-palettes --zip-preview --live-urls --download
+```
+
+On December 13, 2026, the original entry bytes matched for ClearVision, Frosted Glass and midnight via ZIP and direct HTTPS. Their live downloads used two, five and two approved sites respectively. The eight emitted palette values matched the offline check in each case. Coverage was 6/8, 7/8 and 8/8 native palette roles. Those counts do not establish full layout or visual parity. Frosted Glass now follows an additional nested title-bar stylesheet after separate approval. The earlier timing comparison below used the original ten dependencies.
+
+With the eleven linked dependencies, the optimized Windows compiler ran 2,000 iterations per theme. Median compile times were 2.11 ms for ClearVision, 1.50 ms for Frosted Glass and 1.45 ms for midnight. The corresponding 95th percentiles were 3.34, 1.84 and 1.71 ms. These are in-memory single-theme measurements. Network time and drawing are excluded.
+
 The [pinned source check](../scripts/check-theme-sources.mjs) verifies SHA-256 before running the palette compiler. The Windows manager also opened, saved and reopened each entry in a separate profile. All three retained the original CSS text after line ending normalization. These entry-only results use the default offline path. The manager can also [load linked styles](GETTING_STARTED.md#load-linked-css) on request.
 
 | Original entry | Palette colors mapped | Accent after restart | Unverified or missing |
@@ -158,7 +174,7 @@ In v0.1.11, a theme can define `--ink: var(--optional)` and use `color: var(--in
 
 The reader implements part of [CSS Syntax](https://www.w3.org/TR/css-syntax-3/). Arbitrary selector matching, full CSS nesting, relative color calculations and more complex media or container conditions remain open. Mode selection is local to BetterPhoenix.
 
-The Windows check uses the exact entry files and ten SHA-256-pinned dependencies. It runs the desktop parser and compares every emitted color, including alpha. After a desktop build, run `node scripts/check-theme-sources.mjs --wallpapers --linked-palettes --zip-preview --download`. Supply a folder of the same snapshots instead of `--download` to repeat it offline.
+The Windows check uses the exact entry files and eleven SHA-256-pinned dependencies. It runs the desktop parser and compares every emitted color, including alpha. After a desktop build, run `node scripts/check-theme-sources.mjs --wallpapers --linked-palettes --zip-preview --download`. Supply a folder of the same snapshots instead of `--download` to repeat it offline.
 
 In v0.1.12 and later, neutral borders retain their opacity. The native tests also cover solid fallback, a wallpaper with different rail, sidebar and chat opacity, the slider cap, saved source, exported CSS, and clearing all overrides. When a background is present, opacity applies to identified panels. Without one, the compiler blends over Appearance. Text and accents still need opaque values. See [panel and border transparency](GETTING_STARTED.md#panel-and-border-transparency).
 
@@ -270,6 +286,14 @@ With the black theme, manager minimized and both plugins visible, four concurren
 | Local clock | Below resolution | 2.37 | 12.98 | 0 |
 | Oneko | Below resolution | 2.28 | 13.59 | 0 |
 | Phoenix | 4.30% | 157.99 | 256.95 | 455,551 |
+
+## Verified public update to v0.1.13
+
+On December 13, 2026 the published v0.1.12 manager found [v0.1.13](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.13) on startup. The [Windows build](https://github.com/Ludoonus/BetterPhoenix/actions/runs/49108112049) published one ZIP of 2,262,669 bytes with SHA-256 `86b70b0aedc254d0ab5f1c062c1dfef9b2a5b19bf3d1670681b6cb1b39ac7e2c`. The updater restarted the test installation. All eight files matched a separate download. The theme, wallpaper, Quick CSS, Vencord setting and BetterDiscord data survived. The test confirmed the second plugin start and removal of staging files.
+
+The public ZIP ran on Phoenix 2.0.101321 at 96 DPI. The original BetterDiscord demo opened its settings, received a switch change and reopened after restart. A separate worker test used a test-owned PNG to verify file selection and cancellation. Oneko, Quick CSS, dialogs, notices and toasts passed their live checks. The original SpotifyControls panel responded to 100 hover events in 2.58 ms at the median and 3.53 ms at the 95th percentile. Playback, seeking and pause used a silent Windows test player. Spotify service playback and matching every reference pixel remain open.
+
+Over 20 seconds at idle after warmup, the published manager peaked at 2.69 MiB private memory and 18.13 MiB working set. It used 31.25 ms of CPU time and recorded no file writes. This sample covers the manager alone and excludes Phoenix and plugin workers.
 
 ## Verified public update to v0.1.12
 

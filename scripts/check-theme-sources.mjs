@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Optional maintainer check. --linked-palettes reads ten pinned dependencies.
+// Optional maintainer check. --linked-palettes reads eleven pinned dependencies.
 // --wallpapers alone reads just the seven involved in the image case.
 // Never follow URLs in a stylesheet or count a parsed palette as visual parity.
 import assert from 'node:assert/strict';
@@ -46,7 +46,9 @@ const sources = [
       ['nested-tag-animations.css', 'https://monstrousdev.github.io/themes/addons/tag-animations.css',
         'c1358d9fbc9a96ab94014829234a8b927b540812ec629119bbf1b81004ec6a2a'],
       ['nested-windows-titlebar.css', 'https://discordstyles.github.io/Addons/windows-titlebar.css',
-        '27af7300d7be65370143b692d191fec0e870df7a667326934d45f2dcd41dbe02']
+        '27af7300d7be65370143b692d191fec0e870df7a667326934d45f2dcd41dbe02'],
+      ['nested-compact-title-bar.css', 'https://chloecinders.github.io/visual-refresh-compact-title-bar/desktop.css',
+        'd24105df5f4045ba1a1b32ccc26e3a809c3009a98d7c94573b22c0216f74d983']
     ]
   },
   {
@@ -89,8 +91,10 @@ if (measure) {
 }
 const preview = args[0] === '--zip-preview';
 if (preview) args.shift();
+const liveUrls = preview && args[0] === '--live-urls';
+if (liveUrls) args.shift();
 if (args.length !== 1 || (args[0].startsWith('-') && args[0] !== '--download'))
-  throw Error('Usage: node scripts/check-theme-sources.mjs [--build-dir DIR] [--wallpapers] [--linked-palettes [--benchmark]] [--zip-preview] (--download | SOURCE_DIR)');
+  throw Error('Usage: node scripts/check-theme-sources.mjs [--build-dir DIR] [--wallpapers] [--linked-palettes [--benchmark]] [--zip-preview [--live-urls]] (--download | SOURCE_DIR)');
 const build = await realpath(path.dirname(compiler));
 const folder = await mkdtemp(path.join(build, 'pinned-themes-'));
 try {
@@ -111,8 +115,22 @@ try {
       if (result.error) throw result.error;
       assert.equal(result.status, 0, result.stderr + result.stdout);
       assert.match(result.stdout, /PASS original theme ZIP preview matched source/);
+      assert.match(result.stdout, /PASS original theme preserved in the library with independent Quick CSS after restart/);
       assert.deepEqual(await readFile(path.join(sandbox, 'Original.zip')), archive);
-      console.log(name + ' | native ZIP preview matched the full entry stylesheet');
+      console.log(name + ' | native ZIP preview, original library bytes and separate Quick CSS survived restart');
+      if (liveUrls) {
+        const hosts = new Set([url, ...sheets.map(sheet => sheet[1])].map(value => new URL(value).hostname));
+        await writeFile(path.join(sandbox, 'Entry.url.txt'), url, { flag: 'wx' });
+        await writeFile(path.join(sandbox, 'Hosts.txt'), [...hosts].join('\n'), { flag: 'wx' });
+        const live = spawnSync(path.join(build, 'desktop-ui-tests.exe'),
+          [path.join(build, 'dist', 'betterphoenix.exe'), '--theme-url'],
+          { cwd: sandbox, encoding: 'utf8', windowsHide: true, timeout: 40000 });
+        if (live.error) throw live.error;
+        assert.equal(live.status, 0, live.stderr + live.stdout);
+        assert.match(live.stdout, /PASS native URL import exact entry/);
+        assert.ok(live.stdout.includes("Approved palette " + expectedPalette), name + " live palette differs from pinned CSS");
+        console.log(name + ' | ' + live.stdout.trim());
+      }
     }
     if (linked || (wallpapers && wallpaper)) {
       const pairs = [];

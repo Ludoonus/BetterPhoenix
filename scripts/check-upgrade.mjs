@@ -162,6 +162,11 @@ async function saveProfile() {
   await mkdir(custom, { recursive: true });
   const files = [
     [path.join(local, 'quick.css'), ':root { --accent: #aabbcc; }'],
+    [path.join(local, 'themes.json'), JSON.stringify({ version: 1, themes: [
+      { file: 'Ocean.theme.css', enabled: true, original: '/** @name Ocean */\r\n:root{--background-primary:#183449}' },
+      { file: 'Ember.theme.css', enabled: false, original: "@import 'https://styles.example.org/layer.css';",
+        offline: ':root{--accent:#ce925a}' }
+    ] })],
     [path.join(custom, 'plugin.json'), JSON.stringify({ id: 'oneko-js', name: 'Rehearsal plugin',
       runtime: 'js', api: 1, version: '1.0.0', entry: 'index.js', capabilities: 0 })],
     [path.join(custom, 'index.js'), `module.exports = {
@@ -174,7 +179,11 @@ async function saveProfile() {
     [path.join(custom, 'state.json'), '{"enabled":false}']
   ];
   for (const [file, value] of files) {
-    if (zipMode && file === path.join(local, 'quick.css')) {
+    if (file === path.join(local, 'themes.json') && (await readdir(local)).includes('themes.json')) {
+      assert.equal(await realpath(file), file);
+      assert.deepEqual(await json(file), { version: 1, themes: [] });
+      await writeFile(file, value);
+    } else if (zipMode && file === path.join(local, 'quick.css')) {
       // Managers with the single-ZIP updater also save a blank sheet.
       assert.equal(await realpath(file), file);
       assert.equal(await readFile(file, 'utf8'), '');

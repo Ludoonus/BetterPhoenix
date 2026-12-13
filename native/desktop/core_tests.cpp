@@ -978,6 +978,142 @@ void testQuickCss(const fs::path& root) {
     require(model.load().quickCss.empty() && read(cssPath) != saved, "Removing CSS should restore the base theme");
 }
 
+void testThemeLibrary(const fs::path& root) {
+    const auto folder=root/L"Library source 雪",dir=root/L"Library profile";
+    const auto first=folder/L"First.theme.css",second=folder/L"Second.css";
+    const std::string original="\xef\xbb\xbf/**\r\n * @name Rain 雪\r\n * @version 2.9\r\n * @author Example\r\n */\n"
+        "@import 'base.css';\r\n@import 'https://styles.example.org/colors.css';\n"
+        ":root{--background-primary:var(--tone);--accent:#123456;--text-normal:#eee!important;}\r\n"
+        ".common{color:#13579b;}";
+    const std::string other=":root{--tone:#345678;--accent:#abcdef;--text-normal:#aaa;}.common{color:#2468ac;}";
+    write(folder/L"base.css",":root{--tone:#654321;}");
+    write(first,original); write(second,other);
+    fs::create_directories(dir);
+    Model model(dir);
+    auto theme=preset(0);
+    theme.quickCss=":root{--accent:#ff1200;--text-normal:#bbb;}\r\n.common{color:#445566;}";
+    const auto a=theme_library::imported(theme_source::read(first));
+    const auto b=theme_library::imported(theme_source::read(second));
+    require(a->title()==L"Rain 雪" && a->field("@author")==L"Example" && a->field("@version")==L"2.9" &&
+            b->title()==L"Second.css" && a->original==original && a->css()!=original && b->original==other,
+            "Library lost metadata or the exact original entry");
+    const linked_css::Hosts hosts{"styles.example.org"};
+    require(linked_css::origins(a->local(),a->imports)==hosts,"Library lost eligible imports");
+    auto cached=std::make_shared<theme_library::Source>(*a);
+    cached->snapshot=linked_css::expand(a->local(),hosts,[](const auto&,size_t){return ":root{--tone:#fedcab;}";},a->imports).css;
+    theme.layers={{cached,true},{b,true}};
+    auto result=quick_css::compileProfile(theme);
+    require(result.nativeColor(2).hex()=="#345678" && result.nativeColor(4).hex()=="#ff1200" &&
+            result.nativeColor(6).hex()=="#eeeeee","Theme order, variable inheritance, importance or Quick CSS priority");
+    const auto& panel=result.panelCss;
+    require(panel.find("#13579b")<panel.find("#2468ac") && panel.find("#2468ac")<panel.find("#445566") &&
+            panel.find("#445566")!=panel.npos,"Panel sheet cascade lost or reordered a source");
+    model.save(theme);
+    const auto local=dir/L".local",library=local/L"themes.json",native=local/L"native/themes/betterphoenix.theme.css";
+    require(read(local/L"quick.css")==theme.quickCss && read(native).find("--bg-primary: #345678")!=std::string::npos,
+            "Library was flattened into Quick CSS or missed the native renderer");
+    require(read(first)==original && read(second)==other && read(library).find("Library source")==std::string::npos,
+            "Library modified an original or saved a local folder capability");
+    const auto out=model.exportTheme(theme);
+    require(read(out/L"themes/betterphoenix.theme.css").find("--bg-primary: #345678")!=std::string::npos &&
+            read(out/L"betterphoenix.theme.json").find("styles.example")==std::string::npos,
+            "Export needs resolved colors without the source files");
+    const auto moved=root/L"Offline";
+    fs::rename(folder,moved);
+    auto offline=model.load();
+    const auto restored=offline.layers.at(0).source;
+    require(offline.layers.size()==2 && offline.quickCss==theme.quickCss && restored->original==original &&
+            restored->local()==a->local() && restored->css()==cached->css() && restored->images.root.empty() &&
+            linked_css::origins(restored->local(),restored->imports)==hosts,
+            "Offline reload did not restore the original, imports and approved snapshot independently");
+    offline.quickCss.clear();
+    require(quick_css::compileProfile(offline).nativeColor(4).hex()=="#abcdef","Clearing Quick CSS did not reveal the last theme");
+    std::swap(offline.layers[0],offline.layers[1]);
+    offline.layers.front().enabled=false;
+    model.save(offline);
+    offline=model.load();
+    const auto active=quick_css::compileProfile(offline);
+    require(!offline.layers[0].enabled && offline.layers[0].source->original==other &&
+            active.nativeColor(2).hex()=="#fedcab" && active.nativeColor(4).hex()=="#123456" &&
+            active.panelCss.find("#2468ac")==panel.npos,"Disabled theme leaked into the snapshot");
+    const auto good=read(library),goodCss=read(native);
+    auto bad=std::make_shared<theme_library::Source>(*b);
+    bad->snapshot=":root{--accent:#123456;";
+    offline.layers.front()={bad,true};
+    offline.quickCss="}:root{--accent:#999;}";
+    rejects([&]{model.save(offline);},"Rule split between layers");
+    require(read(library)==good && read(native)==goodCss && model.load().quickCss.empty(),"Invalid layer damaged last saved theme");
+    offline=model.load();
+    auto excessive=offline;
+    excessive.layers.resize(theme_library::maxThemes+1,offline.layers[0]);
+    rejects([&]{model.save(excessive);},"Too many themes");
+    auto heavy=std::make_shared<theme_library::Source>(*b);
+    heavy->original=std::string(theme_source::maxBytes,' ');
+    excessive.layers.assign(5,ThemeLayer{heavy,true});
+    rejects([&]{model.save(excessive);},"Active CSS budget");
+    excessive.layers.assign(9,ThemeLayer{heavy,false});
+    rejects([&]{model.save(excessive);},"Disabled CSS budget");
+    auto wrong=json(library);
+    wrong.GetNamedArray(L"themes").GetObjectAt(1).GetNamedArray(L"imports").GetArrayAt(0)
+        .SetAt(1,JsonValue::CreateNumberValue(999999));
+    receipt(library,wrong);
+    rejects([&]{model.load();},"Corrupt saved import range");
+    write(library,good);
+    const std::string remoteOriginal="\xef\xbb\xbf/** @name Horizon */\n@import './base.css';"
+        "@import 'https://denied.example.org/colors.css';:root{--accent:var(--ink);}";
+    const auto link=theme_library::remote("  https://styles.example.org/dir/Night.theme.css\r\n");
+    require(link->fileName==L"Night.theme.css","Theme URL filename");
+    rejects([&]{theme_library::remote("http://styles.example.org/test.css");},"Insecure URL");
+    unsigned downloads=0;
+    const auto downloaded=theme_library::refresh(*link,hosts,[&](const auto& target,size_t) {
+        ++downloads;
+        if (target.host=="styles.example.org" && target.path=="/dir/Night.theme.css") return remoteOriginal;
+        if (target.host=="styles.example.org" && target.path=="/dir/base.css") return std::string(":root{--ink:#dbeafe;}");
+        throw std::runtime_error("Unapproved remote theme request");
+    });
+    require(downloads==2 && downloaded->original==remoteOriginal && downloaded->title()==L"Horizon" &&
+            downloaded->url==link->url && !link->snapshot,"Remote entry or domain policy changed");
+    theme_library::Review review(link);
+    std::vector<std::string> calls;
+    const auto request=[&](const linked_css::Link& target,size_t) {
+        calls.push_back(target.url());
+        if (target.url()==link->url) return remoteOriginal;
+        if (target.host=="styles.example.org") return std::string(":root{--ink:#fed;}@import 'https://late.example.org/never.css';");
+        return std::string(":root{--ink:#cbdaff;}");
+    };
+    rejects([&]{review.load({"other.example.org"},request);},"Unconfirmed origin");
+    require(calls.empty() && review.pending==hosts,"Unconfirmed fetch reached the transport");
+    const auto pending=review.load(hosts,request);
+    require(calls.size()==2 && pending->original==remoteOriginal && review.pending==linked_css::Hosts{"denied.example.org"},
+            "A nested import escaped approval or a late import was included");
+    rejects([&]{review.load(hosts,request);},"Stale consent for a new site");
+    const auto final=review.load({"denied.example.org"},request);
+    require(calls.size()==3 && calls.back()=="https://denied.example.org/colors.css" &&
+            review.pending.empty() && final->css().find("#cbdaff")!=std::string::npos &&
+            final->original==remoteOriginal,"Review fetched a URL twice or lost a nested import");
+    theme_library::Review many(link);
+    rejects([&]{many.load(hosts,[](const auto&,size_t) {
+        std::string text;
+        for (unsigned i=0;i<8;++i) text+="@import 'https://site"+std::to_string(i)+".example.org/file.css';";
+        return text;
+    });},"Cross-origin site limit");
+    offline.layers={{downloaded,true}};
+    model.save(offline);
+    const auto previous=model.load().layers.at(0).source;
+    rejects([&]{theme_library::refresh(*previous,hosts,[](const auto&,size_t)->std::string {
+        throw std::runtime_error("Offline");
+    });},"Refresh offline");
+    require(previous->original==remoteOriginal && previous->request()==link->request() &&
+            quick_css::compileProfile(model.load()).nativeColor(4).hex()=="#dbeafe",
+            "Remote refresh failure changed saved CSS or lost the source address");
+    offline.layers.clear();
+    model.save(offline);
+    require(model.load().layers.empty() && read(native).find("#fedcab")==std::string::npos &&
+            read(moved/L"First.theme.css")==original,"Removing a theme failed to restore the base or altered the source");
+    fs::remove(library);
+    require(model.load().layers.empty(),"Profiles from before the library must still load");
+}
+
 void testPluginClient() {
     namespace pc=bp::plugin_client;
     // Real windows owned by this test process, never the user's Discord.
@@ -1279,7 +1415,7 @@ int wmain(int argc, wchar_t** argv) {
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
         testContract(fs::path(argv[2]));
-        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testPaletteAlpha(testRoot); testQuickCss(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
+        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testPaletteAlpha(testRoot); testQuickCss(testRoot); testThemeLibrary(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
         std::cout << "PASS: Native desktop core: " << checks << " checks passed (shared theme contract, WIC images, persistence, receipts, portable export).\n";
         // This unique task-owned directory is the only recursive cleanup target.
         const auto physical = fs::canonical(testRoot);

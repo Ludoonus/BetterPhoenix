@@ -64,6 +64,8 @@ try {
       { cwd: temporary, env: environment, windowsHide: true, timeout: 35000, maxBuffer: 65536 });
     if (!live.stdout.includes('PASS current-page Quick CSS live edge interior peer click-through clear'))
       throw Error('Missing live navigation evidence.');
+    if (!live.stdout.includes('PASS live theme order disabled removal undo Quick CSS peer isolation and file identity'))
+      throw Error('Missing live theme library evidence.');
     console.log(live.stdout.trim());
   }
   if (args.includes('--live-plugins')) {

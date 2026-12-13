@@ -7,6 +7,7 @@
 #include "css_rules.hpp"
 #include "surface_css.hpp"
 #include "linked_css.hpp"
+#include "theme_library.hpp"
 #include "background_css.hpp"
 #include "../../vendor/phoenix-themes/src/theme_css.hpp"
 #include <array>
@@ -118,13 +119,9 @@ inline std::string resolve(const std::string& value, const Variables& vars,const
 }
 
 enum class Target { desktop, paletteOnly, linkedPreview };
-inline Result compile(const Theme& base, std::string source, Target target=Target::desktop) {
+inline Result compile(const Theme& base, const std::string& source, Target target=Target::desktop, bool profile=false) {
     Result result{};
     result.theme=base;
-    if (source.size() > 512 * 1024 || source.find('\0') != std::string::npos)
-        throw std::runtime_error("Use a UTF-8 CSS file up to 512 KiB.");
-    if (source.rfind("\xef\xbb\xbf", 0) == 0) source.erase(0, 3);
-    (void)wide(source); // Reject invalid UTF-8 even in comments and skipped selectors.
     Variables vars;
     auto gap = [&](unsigned line, const std::string& name) {
         ++result.skipped;
@@ -174,8 +171,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
         result.panelCss+=rule;
     };
 
-    syntax::Reader reader(source);
-    auto styleRule=[&](const std::string& raw,size_t group) {
+    auto styleRule=[&](syntax::Reader& reader,const std::string& raw,size_t group) {
         syntax::Scope match;
         std::string selectors,properties;
         unsigned count=0, linkRank=0;
@@ -289,7 +285,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
         }
         emitPanel(selectors,properties,count,root);
     };
-    const auto rules=[&](auto&& self,unsigned depth,size_t group)->void {
+    const auto rules=[&](auto&& self,syntax::Reader& reader,unsigned depth,size_t group)->void {
         if (depth>16) fail("Too many nested CSS groups.");
         for (;;) {
             const auto head=reader.next();
@@ -307,7 +303,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
             if (raw.empty()) fail("Missing selector.");
             if (raw.front()!='@') {
                 if (head.end!='{') fail("Expected a CSS rule.");
-                styleRule(raw,group);
+                styleRule(reader,raw,group);
                 continue;
             }
             const auto lower=phoenix_theme::LowerAscii(raw);
@@ -323,7 +319,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
                 const auto scheme=css_media::parse(std::string_view(lower).substr(6));
                 if (scheme!=css_media::Scheme::unsupported) {
                     if (scheme==css_media::Scheme::both || light==(scheme==css_media::Scheme::light))
-                        self(self,depth+1,group);
+                        self(self,reader,depth+1,group);
                     else reader.skipBlock();
                     continue;
                 }
@@ -333,7 +329,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
                 if (panel::variable(q.property)) {
                     if (queries.size()>256) fail("Too many container queries.");
                     queries.push_back(q);
-                    self(self,depth+1,queries.size()-1);
+                    self(self,reader,depth+1,queries.size()-1);
                     continue;
                 }
             }
@@ -341,7 +337,27 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
             reader.skipBlock();
         }
     };
-    rules(rules,0,0);
+    // Each document has its own token stream and line numbers. Share the
+    // cascade, variables and global limits, never parser state across files.
+    const auto document=[&](const std::string& bytes) {
+        if (bytes.size()>theme_source::maxBytes || bytes.find('\0')!=bytes.npos)
+            throw std::runtime_error("Use a UTF-8 CSS file up to 512 KiB.");
+        (void)wide(bytes);
+        std::string_view text=bytes;
+        if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
+        syntax::Reader reader(text);
+        rules(rules,reader,0,0);
+    };
+    if (profile) {
+        theme_library::validate(base.layers);
+        for (const auto& layer:base.layers) if (layer.enabled) {
+            try { document(layer.source->css()); }
+            catch (const std::runtime_error& error) {
+                throw std::runtime_error(utf8(layer.source->fileName)+". "+error.what());
+            }
+        }
+    }
+    document(source);
     std::vector<bool> enabled(queries.size());
     enabled[0]=true;
     const auto container=vars.find("container-name");
@@ -597,5 +613,9 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
     if (!result.mapped && !result.currentLink && !result.hasImage() && result.panelCss.empty() && (!vars.empty() || result.skipped))
         throw std::runtime_error("No supported palette or plugin styles found. Use :root { --accent-color: #f4a77f; }");
     return result;
+}
+
+inline Result compileProfile(const Theme& theme, Target target=Target::desktop) {
+    return compile(theme,theme.quickCss,target,true);
 }
 } // namespace bp::quick_css

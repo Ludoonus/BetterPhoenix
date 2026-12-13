@@ -102,11 +102,16 @@ constexpr int kPluginFocus = 819, kMusicSource = 825;
 constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOptionsNext = 832;
 constexpr int kOptionAction = 840, kOptionText = 843, kOptionChoice = 846;
 constexpr int kCss = 820, kImportCss = 821, kClearCss = 822, kLinkedCss = 823, kCssMode = 824, kWallpaper = 834;
+constexpr unsigned kThemes=6;
+constexpr std::array<int,7> kNavigationOrder={0,1,kThemes,5,2,3,4};
+constexpr int kLayerAdd=850, kLayerUrl=851, kLayerLink=852, kLayerList=853, kLayerToggle=854;
+constexpr int kLayerUp=855, kLayerDown=856, kLayerRemove=857, kLayerUndo=858;
+using ThemeSource = std::shared_ptr<const bp::theme_library::Source>;
 constexpr std::array<const wchar_t*,4> kCssModes={L"dark",L"light",L"darker",L"midnight"};
 constexpr std::array<const wchar_t*, 8> kColorNames = {
     L"Server rail", L"Sidebar", L"Chat", L"Cards", L"Accent", L"Borders", L"Text", L"Muted text"
 };
-constexpr std::array<const wchar_t*, 6> kPageNames = { L"Appearance", L"Background", L"Plugins", L"Client", L"Updates", L"Quick CSS" };
+constexpr std::array<const wchar_t*, 7> kPageNames = { L"Appearance", L"Background", L"Plugins", L"Client", L"Updates", L"Quick CSS", L"Themes" };
 
 struct Options {
     bp::fs::path workspace;
@@ -197,7 +202,7 @@ Options parseOptions() {
             else if (option == L"--import-css" && i+1<count) {
                 result.importCss=values[++i];
                 if (!result.importCss.is_absolute()) throw std::runtime_error("--import-css requires an absolute file or folder path.");
-                result.page=5;
+                if (result.page!=kThemes) result.page=5;
             }
             else if (option == L"--import-image" && i + 1 < count) {
                 result.importImage = values[++i];
@@ -215,7 +220,8 @@ Options parseOptions() {
                 else if (page == L"client") result.page = 3;
                 else if (page == L"updates") result.page = 4;
                 else if (page == L"quick-css") result.page = 5;
-                else throw std::runtime_error("Page must be appearance, background, plugins, client, updates or quick-css.");
+                else if (page == L"themes") result.page = kThemes;
+                else throw std::runtime_error("Page must be appearance, background, plugins, client, updates, themes or quick-css.");
             } else if (option == L"--quit-after-ms" && i + 1 < count) {
                 std::size_t consumed = 0;
                 const std::wstring value = values[++i];
@@ -294,6 +300,8 @@ struct Result {
     ResultKind kind = ResultKind::Save;
     bp::ImageInfo image;
     std::wstring editor;
+    ThemeSource previousTheme,updatedTheme;
+    std::shared_ptr<bp::theme_library::Review> review;
     bp::ImageInfo fallbackImage;
     std::optional<phoenix_wallpaper::Framing> importedFrame;
     std::vector<bp::ClientInfo> clients;
@@ -353,7 +361,7 @@ public:
         });
         pluginList_ = plugins_.scan();
         try {
-            const auto css=bp::quick_css::compile(theme_,theme_.quickCss);
+            const auto css=bp::quick_css::compileProfile(theme_);
             plugins_.setPanelCss(css.panelCss);
             outline_=css.currentLink.value_or(bp::navigation::Outline{});
         } catch (const std::exception&) {
@@ -428,6 +436,29 @@ public:
                 }
                 continue;
             }
+            if (message.message==WM_KEYDOWN && !busy_ && !updateRestarting_) {
+                const auto key=message.wParam;
+                const bool ctrl=(GetKeyState(VK_CONTROL)&0x8000)!=0;
+                const auto focus=GetFocus();
+                const bool repeat=(message.lParam & (1LL<<30))!=0;
+                if (ctrl && key=='S' && IsWindowVisible(control(kSave))) {
+                    if (!repeat) save();
+                    continue;
+                }
+                if (page_==kThemes && key==VK_RETURN && focus==control(kLayerUrl)) {
+                    if (!repeat) addThemeLink();
+                    continue;
+                }
+                if (page_==kThemes && focus==control(kLayerList)) {
+                    const int action=key==VK_SPACE || key==VK_RETURN ? kLayerToggle :
+                        key==VK_DELETE ? kLayerRemove : ctrl && key==VK_UP ? kLayerUp :
+                        ctrl && key==VK_DOWN ? kLayerDown : ctrl && key=='Z' ? kLayerUndo : 0;
+                    if (action) {
+                        if (!repeat && IsWindowEnabled(control(action))) editLayer(action);
+                        continue;
+                    }
+                }
+            }
             if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN) {
                 const HWND focus = GetFocus(); wchar_t type[32]{}; GetClassNameW(focus, type, static_cast<int>(std::size(type)));
                 if (std::wstring(type) == L"Button") { SendMessageW(focus, BM_CLICK, 0, 0); continue; }
@@ -479,6 +510,10 @@ private:
     bool updating_ = false;
     std::unique_ptr<bp::PluginArchive> archive_;
     bool archiveFromCss_ = false;
+    bool archiveToThemes_=false;
+    bool themeLinks_=false;
+    size_t currentTheme_=0, undoThemeIndex_=0;
+    std::optional<std::vector<bp::ThemeLayer>> undoThemes_;
     std::wstring musicOwner_;
     bool musicDirty_ = false;
     bp::MusicSources musicSources_;
@@ -542,6 +577,7 @@ private:
         strong_ = font(14, FW_SEMIBOLD); heading_ = font(27, FW_SEMIBOLD);
         for (HWND child : controls_) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(body_), TRUE);
         SendMessageW(control(kPluginList),LB_SETITEMHEIGHT,0,scale(42));
+        SendMessageW(control(kLayerList),LB_SETITEMHEIGHT,0,scale(47));
         SendMessageW(control(kMusicSource),CB_SETITEMHEIGHT,0,scale(28));
         SendMessageW(control(kMusicSource),CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),scale(29));
         SendMessageW(control(kCssMode),CB_SETITEMHEIGHT,0,scale(28));
@@ -566,7 +602,7 @@ private:
     void createControls() {
         updating_ = true;
         backgroundBrush_ = CreateSolidBrush(kBackground); controlBrush_ = CreateSolidBrush(kControl); cardBrush_ = CreateSolidBrush(kCard);
-        for (unsigned i = 0; i < kPageNames.size(); ++i) button(kPageNames[i], kNavFirst + static_cast<int>(i));
+        for (int page:kNavigationOrder) button(kPageNames[page],kNavFirst+page);
         add(L"EDIT", L"", ES_AUTOHSCROLL, kThemeName, WS_EX_CLIENTEDGE);
         SendMessageW(control(kThemeName), EM_SETLIMITTEXT, 80, 0);
         button(L"Ember", kPresetFirst); button(L"Midnight", kPresetFirst + 1); button(L"Moss", kPresetFirst + 2);
@@ -625,6 +661,19 @@ private:
         add(L"EDIT", L"", ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL, kCss, WS_EX_CLIENTEDGE);
         SendMessageW(control(kCss), EM_SETLIMITTEXT, 512 * 1024, 0);
         SetWindowTextW(control(kCss), bp::wide(theme_.quickCss).c_str());
+        button(L"Add theme...",kLayerAdd);
+        const auto url=add(L"EDIT",L"",ES_AUTOHSCROLL,kLayerUrl,WS_EX_CLIENTEDGE);
+        SendMessageW(url,EM_SETLIMITTEXT,2049,0);
+        SendMessageW(url,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"Paste an HTTPS theme link"));
+        button(L"Add link",kLayerLink);
+        add(L"LISTBOX",L"Installed themes in CSS order",LBS_NOTIFY | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED |
+            LBS_NOINTEGRALHEIGHT | WS_VSCROLL,kLayerList,WS_EX_CLIENTEDGE);
+        button(L"Enable",kLayerToggle);
+        button(L"Move up",kLayerUp);
+        button(L"Move down",kLayerDown);
+        button(L"Remove",kLayerRemove);
+        button(L"Undo",kLayerUndo);
+        refreshThemes(0);
         button(L"Import CSS...", kImportCss);
         button(L"Load linked CSS...", kLinkedCss);
         button(L"Clear CSS", kClearCss);
@@ -660,18 +709,36 @@ private:
         width_ = MulDiv(client.right, 96, static_cast<int>(dpi_));
         height_ = MulDiv(client.bottom, 96, static_cast<int>(dpi_));
         const int left = 230, content = std::max(600, width_ - 262);
-        for (int i = 0; i < static_cast<int>(kPageNames.size()); ++i) { move(kNavFirst + i, 16, 111 + 49 * i, 168, 40); show(kNavFirst + i, true); }
+        int navTop=111;
+        for (int page:kNavigationOrder) {
+            move(kNavFirst+page,16,navTop,168,40);
+            show(kNavFirst+page,true);
+            navTop+=49;
+        }
         move(kOpenFiles, 16, height_ - 62, 168, 34); show(kOpenFiles, true);
         move(kConnection, width_ - 230, 41, 198, 22); show(kConnection, true);
         move(kMessage, left, height_ - 65, std::max(250, content - 312), 48); show(kMessage, true);
         move(kExport, width_ - 304, height_ - 60, 122, 36); show(kExport, page_ < 2);
-        move(kSave, width_ - 170, height_ - 60, 138, 36); show(kSave, page_ < 2 || page_ == 5);
-        move(kImportCss, left, 120, 150, 36); show(kImportCss, page_ == 5);
-        move(kLinkedCss, left + 162, 120, 172, 36); show(kLinkedCss, page_ == 5);
-        move(kClearCss, left + 346, 120, 120, 36); show(kClearCss, page_ == 5);
-        move(kCssMode, left + content - 166, 121, 166, 210); show(kCssMode, page_ == 5);
-        move(kWallpaper, left + content - 174, height_ - 131, 174, 36);
-        show(kWallpaper, page_ == 5 && hasWallpaper_);
+        const bool themes=page_==kThemes;
+        move(kSave, width_ - 170, height_ - 60, 138, 36); show(kSave, page_ < 2 || page_ == 5 || themes);
+        move(kLayerAdd,left,120,132,36);
+        move(kLayerUrl,left+142,121,content-425,34);
+        move(kLayerLink,left+content-273,120,96,36);
+        move(kLayerList,left,173,content,height_-465);
+        move(kLayerToggle,left,height_-279,114,36);
+        move(kLayerUp,left+124,height_-279,98,36);
+        move(kLayerDown,left+232,height_-279,116,36);
+        move(kLayerRemove,left+content-190,height_-279,100,36);
+        move(kLayerUndo,left+content-80,height_-279,80,36);
+        for (int id=kLayerAdd;id<=kLayerUndo;++id) show(id,themes && (id!=kLayerList || !theme_.layers.empty()));
+        move(kImportCss, left, 120, 144, 36); show(kImportCss, page_ == 5);
+        if (themes) move(kLinkedCss,left+content-(hasWallpaper_ ? 356 : 172),height_-226,172,36);
+        else move(kLinkedCss,left+154,120,166,36);
+        show(kLinkedCss,page_==5 || (themes && (themeLinks_ || loadingLinks_)));
+        move(kClearCss, left + 330, 120, 106, 36); show(kClearCss, page_ == 5);
+        move(kCssMode, left + content - 166, 121, 166, 210); show(kCssMode, page_ == 5 || themes);
+        move(kWallpaper, left + content - 174, themes ? height_-226 : height_ - 131, 174, 36);
+        show(kWallpaper,(page_==5 || themes) && hasWallpaper_);
         move(kCss, left, 176, content, height_ - 364); show(kCss, page_ == 5);
         move(kThemeName, left, 128, 246, 34); show(kThemeName, page_ == 0);
         const int presetLeft = left + 274, presetWidth = std::max(90, (content - 274 - 16) / 3);
@@ -776,13 +843,26 @@ private:
             const int id = GetDlgCtrlID(child);
             const bool permanent = (id >= kNavFirst && id < kNavFirst + static_cast<int>(kPageNames.size())) || id == kOpenFiles || id == kMessage || id == kConnection;
             bool enabled = !busy_ || permanent;
+            if (id>=kLayerToggle && id<=kLayerUndo) {
+                const auto* row=selectedTheme();
+                if (id==kLayerUndo) enabled=enabled && undoThemes_.has_value();
+                else {
+                    enabled=enabled && row;
+                    if (id==kLayerToggle) SetWindowTextW(child,row && row->enabled ? L"Disable" : L"Enable");
+                    if (id==kLayerUp) enabled=enabled && currentTheme_>0;
+                    if (id==kLayerDown) enabled=enabled && currentTheme_+1<theme_.layers.size();
+                }
+            }
             if (id==kWallpaper) {
                 if (loadingWallpaper_) enabled=!cancelLinks_.load();
                 SetWindowTextW(child,loadingWallpaper_ ? L"Cancel download" : L"Use background...");
             }
             if (id==kLinkedCss) {
                 if (loadingLinks_) enabled=!cancelLinks_.load();
-                SetWindowTextW(child,loadingLinks_ ? L"Cancel download" : L"Load linked CSS...");
+                if (page_==kThemes) show(kLinkedCss,loadingLinks_ || themeLinks_);
+                const auto* layer=page_==kThemes ? selectedTheme() : nullptr;
+                SetWindowTextW(child,loadingLinks_ ? L"Cancel download" :
+                    layer && layer->source->snapshot ? L"Refresh styles..." : L"Load linked CSS...");
             }
             if (id >= kZoom && id <= kResetFrame && !preview_) enabled = false;
             if (id == kRemoveImage && theme_.wallpaperAsset.empty()) enabled = false;
@@ -820,7 +900,7 @@ private:
         message_ = std::move(message); messageError_ = error;
         SetWindowTextW(control(kMessage), message_.c_str()); invalidate();
     }
-    void changed() { dirty_ = true; refreshEnabled(); setMessage(L"Unsaved changes. Save to prepare a new native theme revision."); }
+    void changed() { dirty_ = true; refreshEnabled(); setMessage(L"Unsaved changes. Choose Save and apply when ready."); }
     std::wstring nativeFeedbackKey() const {
         return native_.phase + L"|" + bp::wide(native_.reportedRevision) + (native_.online ? L"|online" : L"|offline") + (native_.presented ? L"|presented" : L"|pending");
     }
@@ -1006,6 +1086,15 @@ private:
         try {
             switch (result->kind) {
             case ResultKind::Links:
+                if (result->updatedTheme) {
+                    if (!result->review->pending.empty()) {
+                        reviewTheme(result->review,result->previousTheme);
+                        return;
+                    }
+                    installTheme(result->updatedTheme,result->previousTheme);
+                    if (!result->previousTheme) SetWindowTextW(control(kLayerUrl),L"");
+                    break;
+                }
                 if (!SetWindowTextW(control(kCss),result->editor.c_str()) || !readCssEditor())
                     throw std::runtime_error("Could not load the downloaded CSS into the editor.");
                 themeImports_={};
@@ -1223,6 +1312,128 @@ private:
         if (GetOpenFileNameW(&picker)) importImage(filename);
         else if (CommDlgExtendedError()) setMessage(L"Windows could not open the image picker. You can also drop an image onto this window.", true);
     }
+    const bp::ThemeLayer* selectedTheme() const {
+        return currentTheme_<theme_.layers.size() ? &theme_.layers[currentTheme_] : nullptr;
+    }
+    void refreshThemes(size_t selected) {
+        const auto list=control(kLayerList);
+        SendMessageW(list,WM_SETREDRAW,FALSE,0);
+        SendMessageW(list,LB_RESETCONTENT,0,0);
+        for (const auto& layer:theme_.layers) {
+            const auto& item=*layer.source;
+            const auto row=item.title()+L"   ·   "+item.fileName+(layer.enabled ? L"   ·   Enabled" : L"   ·   Disabled");
+            SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(row.c_str()));
+        }
+        currentTheme_=theme_.layers.empty() ? 0 : std::min(selected,theme_.layers.size()-1);
+        SendMessageW(list,LB_SETCURSEL,currentTheme_,0);
+        SendMessageW(list,WM_SETREDRAW,TRUE,0);
+        show(kLayerList,page_==kThemes && !theme_.layers.empty());
+        InvalidateRect(list,nullptr,FALSE);
+    }
+    void changeLayers(std::vector<bp::ThemeLayer> layers,size_t selected,bool undo=false) {
+        bp::theme_library::validate(layers);
+        if (undo) undoThemes_.reset();
+        else {
+            undoThemes_=std::move(theme_.layers);
+            undoThemeIndex_=currentTheme_;
+        }
+        theme_.layers=std::move(layers);
+        refreshThemes(selected);
+        changed();
+        showCssSummary();
+        layout();
+        if (page_==kThemes) SetFocus(control(theme_.layers.empty() ? kLayerAdd : kLayerList));
+        setMessage(L"Preview updated. Save and apply to keep your changes.");
+    }
+    void editLayer(int id) {
+        if (busy_ || page_!=kThemes) return;
+        try {
+            if (id==kLayerUndo) {
+                if (undoThemes_) changeLayers(*undoThemes_,undoThemeIndex_,true);
+                return;
+            }
+            if (!selectedTheme()) return;
+            auto layers=theme_.layers;
+            const size_t at=currentTheme_;
+            size_t next=at;
+            if (id==kLayerToggle) layers[at].enabled=!layers[at].enabled;
+            else if (id==kLayerRemove) layers.erase(layers.begin()+at);
+            else if (id==kLayerUp && at) std::swap(layers[at],layers[--next]);
+            else if (id==kLayerDown && at+1<layers.size()) std::swap(layers[at],layers[++next]);
+            else return;
+            changeLayers(std::move(layers),next);
+        } catch (const std::exception& error) { setMessage(bp::wide(error.what()),true); }
+    }
+    void installTheme(ThemeSource source,ThemeSource replace={}) {
+        auto candidate=theme_;
+        auto& layers=candidate.layers;
+        size_t target=layers.size();
+        bool active=true;
+        for (size_t i=0;i<layers.size();++i) {
+            const auto& old=layers[i].source;
+            const bool same=source->url.empty() ? old->url.empty() && old->fileName==source->fileName &&
+                old->original==source->original && old->local()==source->local() : old->url==source->url;
+            if (replace ? old!=replace : !same) continue;
+            target=i;
+            active=layers[i].enabled;
+            if (!replace && source->url.empty() && old->snapshot) {
+                // Reselecting an unchanged local file restores this session's
+                // image access without discarding its approved offline styles.
+                auto copy=std::make_shared<bp::theme_library::Source>(*source);
+                copy->snapshot=old->snapshot;
+                source=std::move(copy);
+            }
+            break;
+        }
+        if (replace && target==layers.size()) throw std::runtime_error("The selected theme is no longer installed.");
+        if (target==layers.size()) layers.push_back({source,true});
+        else layers[target]={source,active};
+        const auto links=!bp::linked_css::origins(source->request(),source->imports).empty();
+        // Parse before changing the current list. A linked entry can have
+        // only imports until the user approves its sites.
+        bool needsDownload=false;
+        if (links && !source->snapshot) {
+            // A different active sheet must not make an import-only theme
+            // appear enabled before the user has approved its download.
+            const auto preview=bp::quick_css::compile(candidate,source->css(),bp::quick_css::Target::linkedPreview);
+            needsDownload=!preview.mapped && !preview.currentLink && !preview.hasImage() && preview.panelCss.empty();
+        }
+        layers[target].enabled=active && !needsDownload;
+        if (layers[target].enabled) (void)bp::quick_css::compileProfile(candidate);
+        if (!replace) {
+            closeOptions();
+            page_=kThemes;
+            if (archive_) { showArchive(nullptr); refreshPlugins(); }
+        }
+        changeLayers(std::move(layers),target);
+        if (links && !source->snapshot)
+            setMessage(needsDownload ? L"Load linked CSS, then enable the theme." :
+                L"Theme added. Choose Load linked CSS to review its other stylesheets.");
+        else setMessage(L"Theme ready. Quick CSS applies last. Save and apply to keep your changes.");
+    }
+    void themeTools() {
+        hasWallpaper_=false;
+        themeLinks_=false;
+        const auto* layer=page_==kThemes ? selectedTheme() : nullptr;
+        if (layer) {
+            const auto& item=*layer->source;
+            try {
+                themeLinks_=!bp::linked_css::origins(item.request(),item.imports).empty();
+                const auto preview=bp::quick_css::compile(theme_,item.css(),bp::quick_css::Target::linkedPreview);
+                hasWallpaper_=preview.wallpaper.has_value() || item.images.contains(preview.localImage);
+            } catch (const std::exception&) { /* An overlay may depend on another theme. */ }
+        }
+        if (page_==kThemes) move(kLinkedCss,230+std::max(600,width_-262)-(hasWallpaper_ ? 356 : 172),height_-226,172,36);
+        show(kLinkedCss,page_==5 || (page_==kThemes && (themeLinks_ || loadingLinks_)));
+        show(kWallpaper,page_==kThemes && hasWallpaper_);
+    }
+    void addThemeLink() {
+        if (busy_) return;
+        wchar_t address[2050]{};
+        GetWindowTextW(control(kLayerUrl),address,static_cast<int>(std::size(address)));
+        try { loadLinks(bp::theme_library::remote(bp::utf8(address))); }
+        catch (const std::exception& error) { setMessage(bp::wide(error.what()),true); }
+    }
     bool readCssEditor() {
         // Multiline EDIT controls do not send EN_CHANGE for WM_SETTEXT.
         const auto edit = control(kCss);
@@ -1245,18 +1456,23 @@ private:
     }
     void showCssSummary() {
         cssPalette_.reset();
-        hasWallpaper_=false;
-        show(kWallpaper,false);
         try {
+            themeTools();
             const auto input=bp::linked_css::stylesheet(theme_.quickCss);
             if (input!=theme_.quickCss) {
-                cssSummary_=L"Choose Load linked CSS to review the site before downloading.";
+                cssSummary_=L"Choose Load linked CSS in Quick CSS to review the site.";
                 invalidate();
                 return;
             }
-            const auto result = bp::quick_css::compile(theme_,input,bp::quick_css::Target::linkedPreview);
-            hasWallpaper_=result.wallpaper.has_value() || themeImages_.contains(result.localImage);
-            show(kWallpaper,page_==5 && hasWallpaper_);
+            const auto result=bp::quick_css::compileProfile(theme_,bp::quick_css::Target::linkedPreview);
+            if (page_==5) {
+                if (theme_.layers.empty()) hasWallpaper_=result.wallpaper.has_value() || themeImages_.contains(result.localImage);
+                else try {
+                    const auto editor=bp::quick_css::compile(theme_,input,bp::quick_css::Target::linkedPreview);
+                    hasWallpaper_=editor.wallpaper.has_value() || themeImages_.contains(editor.localImage);
+                } catch (const std::exception&) { /* Variables can depend on the enabled themes. */ }
+                show(kWallpaper,hasWallpaper_);
+            }
             if (!result.mapped && !result.currentLink && !result.panelSelectors && result.skipped && !result.hasImage()) {
                 cssSummary_=L"No local styles. Choose Load linked CSS for direct HTTPS imports.";
                 invalidate();
@@ -1270,10 +1486,8 @@ private:
             if (outline_.width) cssSummary_+=L"  Outline requested for the current page link.";
             if (result.translucent) cssSummary_+=L"  Translucent text or accents skipped.";
             if (result.blended) cssSummary_+=L"  Panel colors blended with Appearance.";
-            if (result.panelLimited) cssSummary_+=L"  Plugin limit reached. Only root styles sent.";
-            else if (result.panelSelectors)
-                cssSummary_+=L"  Sent "+std::to_wstring(result.panelSelectors)+
-                    (result.panelSelectors==1 ? L" selector to plugins." : L" selectors to plugins.");
+            if (result.panelLimited) cssSummary_+=L"  Only shared plugin colors fit.";
+            else if (result.panelSelectors) cssSummary_+=L"  Plugin styles included.";
             if (result.wallpaper) cssSummary_=std::to_wstring(result.mapped)+L" of 8 colors. Background from "+bp::wide(result.wallpaper->host)+L".";
             else if (!result.localImage.empty()) {
                 if (hasWallpaper_) cssSummary_+=L"  Image: "+bp::wide(result.localImage);
@@ -1308,19 +1522,24 @@ private:
         }
         if (busy_ || !readCssEditor()) return;
         try {
-            // Recompile the current editor contents, even during the preview debounce.
-            const auto sheet=bp::quick_css::compile(theme_,theme_.quickCss,bp::quick_css::Target::linkedPreview);
+            // Resolve only against the selected source's own image grants.
+            const auto* row=page_==kThemes ? selectedTheme() : nullptr;
+            if (page_==kThemes && !row) return;
+            const auto chosen=row ? row->source : ThemeSource{};
+            const auto& images=chosen ? chosen->images : themeImages_;
+            const auto sheet=bp::quick_css::compile(theme_,chosen ? chosen->css() : theme_.quickCss,
+                                                    bp::quick_css::Target::linkedPreview);
             std::wstring effect;
             if (sheet.blur) {
                 std::wostringstream amount;
                 amount << L"\n\nThe saved copy will have a " << sheet.blur << L" px blur.";
                 effect=amount.str();
             }
-            if (!sheet.localImage.empty() && themeImages_.archiveImage) {
-                if (!themeImages_.contains(sheet.localImage)) throw std::runtime_error("Reopen the original theme ZIP to use its images.");
-                const auto prompt=L"Use this image from the theme ZIP?\n\n"+themeImages_.root.wstring()+L"\n"+
+            if (!sheet.localImage.empty() && images.archiveImage) {
+                if (!images.contains(sheet.localImage)) throw std::runtime_error("Reopen the original theme ZIP to use its images.");
+                const auto prompt=L"Use this image from the theme ZIP?\n\n"+images.root.wstring()+L"\n"+
                     bp::wide(sheet.localImage)+effect+L"\n\nPreview the copy under Background before saving.";
-                auto read=themeImages_.archiveImage;
+                auto read=images.archiveImage;
                 if (MessageBoxW(hwnd_,prompt.c_str(),L"Use theme background",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES) {
                     setMessage(L"Your background is unchanged.");
                     return;
@@ -1334,7 +1553,7 @@ private:
                 return;
             }
             if (!sheet.localImage.empty()) {
-                const auto image=themeImages_.checked(sheet.localImage);
+                const auto image=images.checked(sheet.localImage);
                 const auto prompt=L"Use this local image?\n\n"+image.wstring()+effect+
                     L"\n\nBetterPhoenix will keep a copy. Preview it under Background before saving.";
                 if (MessageBoxW(hwnd_,prompt.c_str(),L"Use theme background",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES) {
@@ -1343,7 +1562,7 @@ private:
                 }
                 if (busy_ || closing_ || updateRestarting_) return;
                 // Recheck after the modal prompt, before opening the file.
-                if (themeImages_.checked(sheet.localImage)!=image)
+                if (images.checked(sheet.localImage)!=image)
                     throw std::runtime_error("The theme folder changed. Reopen the theme.");
                 importImage(image,false,sheet.imageFrame,sheet.blur);
                 return;
@@ -1373,7 +1592,32 @@ private:
             });
         } catch (const std::exception& error) { setMessage(bp::wide(error.what()),true); }
     }
-    void loadLinks() {
+    void reviewTheme(std::shared_ptr<bp::theme_library::Review> review,ThemeSource previous) {
+        const auto confirmed=review->pending;
+        if (confirmed.empty()) throw std::runtime_error("This theme has no supported stylesheet links.");
+        const bool extra=!review->approved.empty();
+        std::wstring prompt=extra ? L"The theme also requests styles from these sites. Download them once?\n" :
+            L"Download this theme's stylesheets once?\n";
+        for (const auto& host:confirmed) prompt+=L"\nhttps://"+bp::wide(host);
+        prompt+=L"\n\nThese sites will see your request. Images require separate approval.";
+        if (extra) prompt+=L"\nChoose No to cancel and keep the existing copy.";
+        if (MessageBoxW(hwnd_,prompt.c_str(),extra ? L"Review linked sites" : L"Load linked CSS",
+                        MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES) {
+            setMessage(extra ? L"Download cancelled. No new sites contacted." : L"No sites contacted. Your themes are unchanged.");
+            refreshEnabled();
+            return;
+        }
+        if (busy_ || closing_ || updateRestarting_) return;
+        loadingLinks_=true;
+        cancelLinks_.store(false);
+        startJob(ResultKind::Links,L"Downloading theme styles...",[this,review,confirmed,previous](Result& result) {
+            bp::linked_css::Download download(cancelLinks_);
+            result.updatedTheme=review->load(confirmed,std::cref(download));
+            result.review=review;
+            result.previousTheme=previous;
+        });
+    }
+    void loadLinks(ThemeSource add={}) {
         if (loadingLinks_) {
             cancelLinks_.store(true);
             refreshEnabled();
@@ -1382,8 +1626,17 @@ private:
         }
         if (busy_ || !readCssEditor()) return;
         try {
+            const auto selected=page_==kThemes ? selectedTheme() : nullptr;
+            const auto previous=!add && selected ? selected->source : ThemeSource{};
+            const auto item=add ? add : previous;
+            if (page_==kThemes && !item) throw std::runtime_error("Choose a theme first.");
+            if (item) {
+                reviewTheme(std::make_shared<bp::theme_library::Review>(item),previous);
+                return;
+            }
             const auto source=bp::linked_css::stylesheet(theme_.quickCss);
-            const auto hosts=bp::linked_css::origins(source,themeImports_);
+            const auto& plan=themeImports_;
+            const auto hosts=bp::linked_css::origins(source,plan);
             if (hosts.empty()) {
                 setMessage(!themeImports_.pending.empty() && !themeImports_.matches(source)
                     ? L"Reopen the original theme to review links after editing imports."
@@ -1401,7 +1654,7 @@ private:
             if (busy_ || closing_ || updateRestarting_) return;
             loadingLinks_=true;
             cancelLinks_.store(false);
-            startJob(ResultKind::Links,L"Downloading linked CSS...",[this,source,hosts,base=theme_,plan=themeImports_](Result& result) {
+            startJob(ResultKind::Links,L"Downloading linked CSS...",[this,source,hosts,base=theme_,plan](Result& result) {
                 bp::linked_css::Download download(cancelLinks_);
                 const auto snapshot=bp::linked_css::expand(source,hosts,std::cref(download),plan);
                 const auto compiled=bp::quick_css::compile(base,snapshot.css);
@@ -1411,7 +1664,8 @@ private:
             });
         } catch (const std::exception& error) { setMessage(bp::wide(error.what()),true); }
     }
-    void loadCss(bp::fs::path file = {}) {
+    void loadCss(bp::fs::path file = {},bool library=false) {
+        library=library || page_==kThemes;
         if (file.empty()) {
             wchar_t filename[32768]{};
             OPENFILENAMEW picker{}; picker.lStructSize = sizeof(picker); picker.hwndOwner = hwnd_;
@@ -1422,11 +1676,12 @@ private:
             file = filename;
         }
         try {
-            if (!_wcsicmp(file.extension().c_str(),L".zip")) openArchive(file,bp::PluginArchive::Filter::themes);
-            else previewCss(bp::theme_source::read(file));
+            if (!_wcsicmp(file.extension().c_str(),L".zip")) openArchive(file,bp::PluginArchive::Filter::themes,library);
+            else previewCss(bp::theme_source::read(file),library);
         } catch (const std::exception& error) { setMessage(bp::wide(error.what()), true); }
     }
-    void previewCss(bp::theme_source::Sheet sheet) {
+    void previewCss(bp::theme_source::Sheet sheet,bool library) {
+        if (library) { installTheme(bp::theme_library::imported(std::move(sheet))); return; }
         const bool linked=sheet.skipped && !bp::linked_css::origins(sheet.css,sheet.imports).empty();
         const auto mapped=bp::quick_css::compile(theme_,sheet.css,linked ? bp::quick_css::Target::linkedPreview : bp::quick_css::Target::desktop).mapped;
         const auto editor=bp::wide(bp::theme_source::editorText(sheet.css,&sheet.imports));
@@ -1624,15 +1879,16 @@ private:
         }
     }
 
-    void openArchive(const bp::fs::path& source,bp::PluginArchive::Filter filter) {
+    void openArchive(const bp::fs::path& source,bp::PluginArchive::Filter filter,bool library=false) {
         auto archive=std::make_unique<bp::PluginArchive>(source,filter);
         const auto& entries=archive->entries();
         if (entries.size()==1 && entries.front().theme) {
-            previewCss(bp::theme_archive::read(*archive,0));
+            previewCss(bp::theme_archive::read(*archive,0),library);
             return;
         }
         closeOptions();
         archiveFromCss_=filter==bp::PluginArchive::Filter::themes;
+        archiveToThemes_=library;
         page_=2;
         showArchive(std::move(archive));
         refreshArchive();
@@ -1759,7 +2015,7 @@ private:
         if (row == LB_ERR) return;
         const auto index = static_cast<size_t>(SendMessageW(list, LB_GETITEMDATA, row, 0));
         try {
-            if (archive_->entries().at(index).theme) previewCss(bp::theme_archive::read(*archive_,index));
+            if (archive_->entries().at(index).theme) previewCss(bp::theme_archive::read(*archive_,index),archiveToThemes_);
             else pluginAdded(plugins_.installArchive(*archive_,index));
         }
         catch (const std::exception& error) { setMessage(bp::wide(error.what()),true); }
@@ -1836,13 +2092,25 @@ private:
             if (archive_) { showArchive(nullptr); refreshPlugins(); setMessage(L""); }
             page_ = static_cast<unsigned>(id - kNavFirst); layout();
             if (page_ == 1) updatePreviewAspect();
-            if (page_ == 5) showCssSummary();
+            if (page_ == 5 || page_==kThemes) showCssSummary();
             if (page_ == 3 && selectedClient_.empty() && !scanned_ && !busy_) scanClients();
             if (page_ == 2) refreshPlugins();
             updatePluginWindow();
             return;
         }
         if (updateRestarting_ && id != kOpenFiles) return;
+        if (id==kLayerList && !busy_ && page_==kThemes) {
+            if (notification==LBN_SELCHANGE) {
+                const auto index=static_cast<size_t>(SendMessageW(control(kLayerList),LB_GETCURSEL,0,0));
+                if (index<theme_.layers.size()) {
+                    currentTheme_=index;
+                    themeTools();
+                    refreshEnabled();
+                    invalidate();
+                }
+            } else if (notification==LBN_DBLCLK) editLayer(kLayerToggle);
+            return;
+        }
         if (id == kPluginSearch && notification == EN_CHANGE && !updating_) { refreshPlugins({}, false); return; }
         if (id == kPluginList && notification == LBN_DBLCLK && archive_) { addSelected(); return; }
         if (id == kPluginList && notification == LBN_SELCHANGE) { refreshEnabled(); return; }
@@ -1886,11 +2154,13 @@ private:
         if (id >= kOptionAction && id < kOptionAction+3) { applyOption(id-kOptionAction); return; }
         if (id >= kPresetFirst && id < kPresetFirst + 3) {
             const auto overrides = theme_.quickCss;
+            auto layers=std::move(theme_.layers);
             const auto mode=theme_.cssMode;
             const auto framing = theme_.framing;
             const auto wallpaper = theme_.wallpaperAsset;
             const double opacity = theme_.wallpaperOpacity, panelOpacity = theme_.panelOpacity;
             theme_ = bp::preset(static_cast<unsigned>(id - kPresetFirst)); theme_.wallpaperAsset = wallpaper; theme_.quickCss = overrides; theme_.cssMode=mode;
+            theme_.layers=std::move(layers);
             theme_.framing = framing;
             theme_.wallpaperOpacity = opacity; theme_.panelOpacity = panelOpacity; syncControls(); changed(); return;
         }
@@ -1910,7 +2180,11 @@ private:
         case kUndoImage: undoBackground(); break;
         case kRemoveImage: removeBackground(); break;
         case kSave: save(); break;
+        case kLayerAdd:
         case kImportCss: loadCss(); break;
+        case kLayerLink: addThemeLink(); break;
+        case kLayerToggle: case kLayerRemove: case kLayerUp: case kLayerDown: case kLayerUndo:
+            editLayer(id); break;
         case kWallpaper: loadWallpaper(); break;
         case kLinkedCss: loadLinks(); break;
         case kClearCss: SetWindowTextW(control(kCss), L""); readCssEditor(); break;
@@ -1967,9 +2241,10 @@ private:
         case kOptionsNext: if (firstOption_+3 < optionsRows_.size()) { firstOption_ += 3; displayOptions(); } break;
         case kArchiveAdd: addSelected(); break;
         case kArchiveBack:
-            if (archiveFromCss_) page_=5;
+            if (archiveFromCss_) page_=archiveToThemes_ ? kThemes : 5;
             showArchive(nullptr); refreshPlugins(); setMessage(L"");
-            SetFocus(control(page_==5 ? kCss : kPluginSearch)); break;
+            if (page_==kThemes) showCssSummary();
+            SetFocus(control(page_==5 ? kCss : page_==kThemes ? kLayerAdd : kPluginSearch)); break;
         case kPluginAdd: installScript(); break;
         case kPluginFolder: {
             const auto folder = workspace_ / L"plugins";
@@ -1990,6 +2265,32 @@ private:
         const bool disabled = (item.itemState & ODS_DISABLED) != 0;
         const bool pressed = (item.itemState & ODS_SELECTED) != 0;
         const bool focused = (item.itemState & ODS_FOCUS) != 0;
+        if (id==kLayerList) {
+            auto bounds=item.rcItem;
+            fillRect(item.hDC,bounds,pressed ? RGB(65,47,53) : kControl);
+            if (item.itemID>=theme_.layers.size()) return;
+            const auto& row=theme_.layers[item.itemID];
+            const auto& source=*row.source;
+            auto name=bounds, detail=bounds, state=bounds;
+            name.left+=scale(15);
+            name.right-=scale(118);
+            name.bottom=name.top+scale(28);
+            text(item.hDC,source.title(),name,strong_,pressed ? kAccent : kText);
+            detail.left=name.left;
+            detail.right=name.right;
+            detail.top+=scale(24);
+            std::wstring caption=source.fileName;
+            const auto version=source.field("@version"),author=source.field("@author");
+            if (!version.empty()) caption+=L"   ·   "+version;
+            if (!author.empty()) caption+=L"   ·   "+author;
+            text(item.hDC,caption,detail,small_,kMuted);
+            state.right-=scale(16);
+            state.left=state.right-scale(96);
+            text(item.hDC,row.enabled ? L"Enabled" : L"Disabled",state,strong_,row.enabled ? kAccent : kMuted,
+                 DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);
+            if (focused) DrawFocusRect(item.hDC,&bounds);
+            return;
+        }
         if (id==kPluginList) {
             auto bounds=item.rcItem;
             fillRect(item.hDC,bounds,pressed ? RGB(65,47,53) : kControl);
@@ -2138,7 +2439,7 @@ private:
         text(dc, L"DESKTOP", rect(26, 68, 158, 18), small_, kMuted);
         const int left = 230, content = std::max(600, width_ - 262);
         text(dc, page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, 30, content - 215, 39), heading_, kText);
-        const std::array<const wchar_t*, 6> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", L"Drop a theme or paste a CSS link. Choose its mode and save to apply colors." };
+        const std::array<const wchar_t*, 7> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", L"Edit overrides or import a copy. Use Themes to keep the original separate.", L"Enabled themes apply from top to bottom. Quick CSS comes last." };
         if (page_==2 && archive_) label(dc, std::to_wstring(archive_->entries().size()) +
             (archive_->isFolder() ? L" plugins found. Choose one to install." :
              archiveFromCss_ ? L" stylesheets found. Choose a theme to preview." :
@@ -2197,7 +2498,26 @@ private:
                 label(dc, L"Application location", left, 465, content, 24);
                 label(dc, native_.message, left + 170, 548, content - 180, 44);
             }
-        } else if (page_ == 5) {
+        } else if (page_==5 || page_==kThemes) {
+            if (page_==kThemes) {
+                if (theme_.layers.empty()) {
+                    roundedRect(dc,rect(left,173,content,height_-465),kCard,kBorder,scale(14));
+                    const int center=173+(height_-465)/2;
+                    label(dc,L"Drop a theme here",left+24,center-37,content-48,30,true,kText);
+                    label(dc,L"Use a CSS file, a folder or a ZIP. Your Quick CSS stays separate.",left+24,center,content-48);
+                }
+                if (const auto* row=selectedTheme()) {
+                    const auto& source=*row->source;
+                    std::wstring detail;
+                    if (!source.url.empty()) detail=bp::wide(source.url);
+                    else if (source.snapshot) detail=L"Linked styles saved for offline use.";
+                    else if (themeLinks_) detail=L"Review linked styles before downloading.";
+                    else detail=source.field("@description");
+                    if (detail.empty()) detail=L"Double-click a theme to turn it on or off.";
+                    const int reserved=(themeLinks_ || loadingLinks_ ? 182 : 0)+(hasWallpaper_ ? 186 : 0);
+                    label(dc,detail,left,height_-223,content-reserved,30);
+                }
+            }
             if (cssPalette_) {
                 for (int i=0;i<8;++i) {
                     const int x=left+i*(content+8)/8, end=left+(i+1)*(content+8)/8-8;
@@ -2205,7 +2525,7 @@ private:
                     text(dc,kColorNames[i],rect(x,height_-151,end-x,20),small_,kMuted);
                 }
             }
-            label(dc, cssSummary_, left, height_ - 127, content - (hasWallpaper_ ? 186 : 0), 30, true, kText);
+            label(dc, cssSummary_, left, height_ - 127, content - (page_==5 && hasWallpaper_ ? 186 : 0), 30, true, kText);
         } else if (page_ == 4) {
             roundedRect(dc, rect(left, 118, content, 444), kCard, kBorder, scale(14));
             label(dc, L"BetterPhoenix " + bp::wide(BETTERPHOENIX_VERSION), left + 20, 139, content - 40, 28, true, kText);
@@ -2345,12 +2665,12 @@ private:
                 const auto base = file.filename();
                 std::error_code ec;
                 const bool folder=bp::fs::is_directory(file,ec);
-                if (page_==5 && !_wcsicmp(file.extension().c_str(),L".zip")) loadCss(file);
-                else if (folder && (page_==5 || (page_!=2 && !repositoryFolder(file) && !bp::theme_source::pluginFolder(file)))) loadCss(file);
+                if ((page_==5 || page_==kThemes) && !_wcsicmp(file.extension().c_str(),L".zip")) loadCss(file);
+                else if (folder && (page_==5 || page_==kThemes || (page_!=2 && !repositoryFolder(file) && !bp::theme_source::pluginFolder(file)))) loadCss(file,page_!=5);
                 else if ((droppedName.size() >= 10 && !_wcsicmp(filename + droppedName.size() - 10, L".plugin.js")) ||
                     folder || !_wcsicmp(file.extension().c_str(), L".zip") || base == L"index.ts" || base == L"index.tsx" ||
                     base == L"index.js" || base == L"index.jsx" || base == L"manifest.json" || base == L"plugin.json" || base == L"package.json") installScript(file);
-                else if (_wcsicmp(bp::fs::path(filename).extension().c_str(), L".css") == 0) loadCss(filename);
+                else if (_wcsicmp(bp::fs::path(filename).extension().c_str(), L".css") == 0) loadCss(filename,page_!=5);
                 else { page_ = 1; layout(); importImage(filename); }
             }
             else setMessage(L"Drop one plugin, image or CSS file at a time.", true);

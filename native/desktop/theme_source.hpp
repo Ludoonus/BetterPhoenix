@@ -78,6 +78,7 @@ struct Sheet {
     ImportPlan imports;
     ImageFiles images;
     fs::path entry;
+    std::string original; // Preserve the selected entry before BOM removal and import expansion.
     std::string css;
     unsigned files{}, skipped{};
 };
@@ -343,6 +344,7 @@ struct Reader {
         if (file.native().size()>32760) throw std::runtime_error("Theme file path is too long.");
         auto source=archiveCss ? archiveCss(file,maxBytes-bytes) : localCss(file,maxBytes-bytes);
         bytes+=source.size();
+        if (stack.size()==1) sheet.original=source;
         if (source.find('\0')!=source.npos)
             throw std::runtime_error("Expected UTF-8 CSS without null characters.");
         if (source.starts_with("\xef\xbb\xbf")) source.erase(0,3);

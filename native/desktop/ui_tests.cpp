@@ -3,6 +3,8 @@
 #include "desktop_session.hpp"
 #include "core.hpp"
 #include "theme_source.hpp"
+#include "theme_library.hpp"
+#include "quick_css.hpp"
 #include "client_refresh.hpp"
 #include "plugin_client.hpp"
 #include "updates.hpp"
@@ -165,7 +167,7 @@ void answerPrompt(OwnedApp& app, int button, const wchar_t* title, const wchar_t
 }
 enum class PluginWindows { Isolated, Automatic, MissingSelection };
 ULONGLONG launch(OwnedApp& app, const fs::path& executable, const fs::path& workspace = {}, const fs::path& image = {}, const fs::path& plugin = {},
-                 PluginWindows mode=PluginWindows::Isolated, const fs::path& themeSource={}) {
+                 PluginWindows mode=PluginWindows::Isolated, const fs::path& themeSource={}, bool library=false) {
     require(!app.process, "Close the previous owned desktop process before relaunching");
     auto command = quote(executable.wstring()) + L" --no-update-check --quit-after-ms 25000";
     if (mode==PluginWindows::Isolated) command+=L" --no-plugin-windows";
@@ -175,6 +177,7 @@ ULONGLONG launch(OwnedApp& app, const fs::path& executable, const fs::path& work
     else command += L" --page plugins";
     if (!plugin.empty()) command += L" --install-plugin " + quote(plugin.wstring());
     if (!themeSource.empty()) command += L" --import-css " + quote(themeSource.wstring());
+    if (library) command+=L" --page themes";
     if (!image.empty()) command += L" --import-image " + quote(image.wstring());
     STARTUPINFOW startup{}; startup.cb = sizeof(startup);
     startup.dwFlags = STARTF_USESHOWWINDOW; startup.wShowWindow = SW_SHOWNOACTIVATE;
@@ -396,6 +399,180 @@ void verifyThemeZip(const fs::path& exe,const fs::path& parent,const fs::path& i
     std::puts("PASS theme ZIP mixed picker nested CSS limits image consent changed archive and offline restart");
 }
 
+void verifyThemeLibrary(const fs::path& exe,const fs::path& parent,const fs::path& input) {
+    const auto root=parent/L"Theme library",folder=root/L"Local example";
+    require(fs::create_directories(folder),"Expected a fresh library workspace");
+    Model model(root);
+    auto initial=preset(0);
+    initial.quickCss=":root{--accent:#56bcce;}";
+    model.save(initial);
+    const auto native=root/L".local/native/themes/betterphoenix.theme.css";
+    const auto first=folder/L"Winter.theme.css";
+    const std::string original="\xef\xbb\xbf/** @name Winter */\r\n@import 'base.css';\n"
+        "@import 'https://styles.example.org/theme.css';\r\n:root{--accent:var(--ink);}";
+    std::ofstream(first,std::ios::binary)<<original;
+    std::ofstream(folder/L"base.css")<<":root{--ink:#739ac1;}";
+    const auto collection=input/L"collection.zip";
+    const auto zip=pluginBytes(collection);
+    OwnedApp app;
+    const auto start=[&](const fs::path& path) {
+        launch(app,exe,root,{},{},PluginWindows::Isolated,path,true);
+    };
+    const auto rows=[&]{return send(control(app,853),LB_GETCOUNT);};
+    const auto enabled=[&](int id){return IsWindowEnabled(control(app,id))!=FALSE;};
+    const auto visible=[&](int id){return IsWindowVisible(control(app,id))!=FALSE;};
+    const auto saved=[&](size_t count,const std::string& accent) {
+        save(app,model,[&](const Theme& value) {
+            return value.layers.size()==count && pluginBytes(native).find("--accent-color: "+accent)!=std::string::npos;
+        });
+    };
+    start(folder);
+    wait(app,[&]{return visible(853) && rows()==1 && enabled(500);},"Theme folder did not open in the library");
+    require(visible(823) && !visible(820) && !visible(834) && text(control(app,854))==L"Disable" &&
+            !enabled(855) && !enabled(856) && model.load().layers.empty(),"Unexpected initial controls or early write");
+    answerPrompt(app,823,L"Load linked CSS",L"styles.example.org",IDNO);
+    send(control(app,851),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"https://themes.example.org/main.css"));
+    answerPrompt(app,852,L"Load linked CSS",L"themes.example.org",IDNO);
+    require(rows()==1 && text(control(app,820))==wide(initial.quickCss),"Declining a download changed Quick CSS or added a theme");
+    click(app,100); click(app,131); click(app,106);
+    saved(1,"#56bcce");
+    require(model.load().layers.at(0).source->original==original && model.load().quickCss==initial.quickCss &&
+            pluginBytes(first)==original,"Changing starting palettes overwrote a theme");
+    close(app);
+    start(first);
+    wait(app,[&]{return text(control(app,700)).find(L"Theme added")!=std::wstring::npos;},"Theme reimport did not complete");
+    require(rows()==1,"Reimporting unchanged CSS duplicated a layer");
+    saved(1,"#56bcce");
+    close(app);
+    start(collection);
+    wait(app,[&]{return visible(826);},"Expected library archive picker");
+    click(app,827);
+    require(visible(853) && rows()==1 && !visible(820),"Archive cancel did not return to the library");
+    close(app);
+    start(collection);
+    wait(app,[&]{return visible(826);},"Expected library theme picker");
+    chooseFromZip(app,L"Snow");
+    wait(app,[&]{return rows()==2 && visible(853) && visible(834);},"ZIP did not add a second theme with its own image");
+    require(!visible(823) && enabled(855) && !enabled(856) && send(control(app,853),LB_GETCURSEL)==1,
+            "Selection or source access leaked across themes");
+    answerPrompt(app,834,L"Use theme background",L"bundle/art/sky photo.png",IDNO);
+    click(app,105);
+    require(text(control(app,820))==wide(initial.quickCss) && !visible(834),"Opening Quick CSS picked up another source's image");
+    click(app,822);
+    click(app,106);
+    saved(2,"#123456");
+    click(app,855);
+    require(!enabled(855) && enabled(856) && send(control(app,853),LB_GETCURSEL)==0,"Move up did not follow selection");
+    saved(2,"#739ac1");
+    click(app,856);
+    click(app,854);
+    require(text(control(app,854))==L"Enable","Disable label not updated");
+    saved(2,"#739ac1");
+    require(!model.load().layers.at(1).enabled && model.load().quickCss.empty(),"Order or disabled state lost");
+    close(app);
+    fs::rename(folder,root/L"Original moved");
+    start({});
+    wait(app,[&]{return visible(853) && rows()==2;},"No offline library");
+    require(visible(823) && !visible(834) && !enabled(858),"Initial selection, link permission or undo state changed on restart");
+    send(control(app,853),LB_SETCURSEL,1);
+    send(app.window,WM_COMMAND,MAKEWPARAM(853,LBN_SELCHANGE),reinterpret_cast<LPARAM>(control(app,853)));
+    require(!visible(823) && !visible(834) && text(control(app,854))==L"Enable","Image grant persisted across restart");
+    click(app,854);
+    click(app,857);
+    require(rows()==1 && enabled(858) && visible(823),"Remove did not restore the earlier theme");
+    click(app,858);
+    require(rows()==2 && !enabled(858) && !visible(823),"Undo did not restore the same selection");
+    saved(2,"#123456");
+    click(app,857); click(app,857);
+    require(!visible(853) && !enabled(854) && !enabled(857) && enabled(858),"Last removal left stale controls");
+    save(app,model,[](const Theme& t){return t.layers.empty() && t.quickCss.empty();});
+    require(pluginBytes(collection)==zip && pluginBytes(root/L"Original moved/Winter.theme.css")==original &&
+            workers(app,exe).empty(),"Editing a theme wrote to a source file or started a plugin");
+    close(app);
+    std::puts("PASS desktop theme library originals order toggle undo duplicate approvals Quick CSS restart isolation");
+}
+
+// Opt in with check-theme-sources --zip-preview --live-urls. Only the
+// particular hosts listed by the pinned test manifest can be confirmed.
+void verifyOriginalUrl(const fs::path& exe) {
+    const auto folder=fs::canonical(fs::current_path());
+    const auto root=folder/L"url-preview";
+    require(folder.filename().wstring().starts_with(L"pinned-themes-") && fs::create_directory(root),
+            "Use a fresh URL fixture");
+    const auto expected=pluginBytes(folder/L"Original.theme.css");
+    const auto address=pluginBytes(folder/L"Entry.url.txt");
+    const auto known="\n"+pluginBytes(folder/L"Hosts.txt")+"\n";
+    const auto entry=linked_css::link(address);
+    require(entry && known.find("\n"+entry->host+"\n")!=known.npos,"Missing initial host in theme test");
+    Model model(root);
+    OwnedApp app;
+    launch(app,exe,root,{},{},PluginWindows::Isolated,{},true);
+    const auto value=wide(address);
+    send(control(app,851),WM_SETTEXT,0,reinterpret_cast<LPARAM>(value.c_str()));
+    const auto review=[&](int button,bool declineExtra) {
+        require(PostMessageW(control(app,button),BM_CLICK,0,0)!=FALSE,"Could not request a theme");
+        std::set<std::string> confirmed;
+        wait(app,[&] {
+            HWND dialog{};
+            while ((dialog=FindWindowExW(nullptr,dialog,L"#32770",nullptr))) {
+                DWORD pid{};
+                GetWindowThreadProcessId(dialog,&pid);
+                if (pid!=app.pid || GetWindow(dialog,GW_OWNER)!=app.window || !IsWindowVisible(dialog)) continue;
+                if (text(dialog)!=(confirmed.empty() ? L"Load linked CSS" : L"Review linked sites")) continue;
+                require(LOWORD(send(dialog,DM_GETDEFID))==IDNO && GetDlgItem(dialog,IDYES),"Unexpected approval defaults");
+                const auto before=confirmed.size();
+                HWND label{};
+                while ((label=FindWindowExW(dialog,label,L"Static",nullptr))) {
+                    const auto prompt=utf8(text(label));
+                    for (size_t pos=0;(pos=prompt.find("https://",pos))!=prompt.npos;) {
+                        pos+=8;
+                        const auto host=prompt.substr(pos,prompt.find_first_of("\r\n",pos)-pos);
+                        require(known.find("\n"+host+"\n")!=known.npos && confirmed.insert(host).second,
+                                "Unexpected or duplicate host in URL test");
+                    }
+                }
+                require(confirmed.size()>before,"A download needs a named site");
+                send(GetDlgItem(dialog,declineExtra && before ? IDNO : IDYES),BM_CLICK);
+                return false;
+            }
+            return !confirmed.empty() && IsWindowEnabled(control(app,852)) && IsWindowEnabled(app.window);
+        },"Timed out reviewing linked styles",21000);
+        return confirmed.size();
+    };
+    const auto sites=review(852,false);
+    if (send(control(app,853),LB_GETCOUNT)!=1)
+        throw std::runtime_error("URL import did not load: "+utf8(text(control(app,700))));
+    require(sites>=2 && text(control(app,851)).empty() && text(control(app,820)).empty() &&
+            IsWindowVisible(control(app,823)) && text(control(app,823))==L"Refresh styles...",
+            "Direct link failed to request dependent styles or changed editor text");
+    save(app,model,[&](const Theme& t){
+        return t.layers.size()==1 && t.layers[0].enabled && t.layers[0].source->url==address &&
+               t.layers[0].source->original==expected && t.layers[0].source->snapshot && t.quickCss.empty();
+    });
+    const auto previous=pluginBytes(root/L".local/themes.json");
+    answerPrompt(app,823,L"Load linked CSS",wide(entry->host).c_str(),IDNO);
+    require(pluginBytes(root/L".local/themes.json")==previous && workers(app,exe).empty(),"Cancelled refresh changed the profile");
+    const auto snapshot=model.load();
+    const auto palette=quick_css::compileProfile(snapshot);
+    std::cout<<"Approved palette "<<palette.mapped;
+    for (size_t index=0;index<8;++index) std::cout<<" "<<palette.nativeColor(index).hex();
+    std::cout<<"\n";
+    require(review(823,true)>1 && text(control(app,700)).find(L"No new sites contacted")!=std::wstring::npos,
+            "Declining the next site did not cancel the refresh");
+    require(pluginBytes(root/L".local/themes.json")==previous,"Partial refresh changed the saved library");
+    save(app,model,[&](const Theme& t) {
+        return t.layers.size()==1 && t.layers[0].source->snapshot==snapshot.layers[0].source->snapshot &&
+               t.layers[0].source->original==expected;
+    });
+    close(app);
+    launch(app,exe,root,{},{},PluginWindows::Isolated,{},true);
+    wait(app,[&]{return send(control(app,853),LB_GETCOUNT)==1 && IsWindowEnabled(control(app,823));},
+         "URL theme was missing on offline startup");
+    require(pluginBytes(root/L".local/themes.json")==previous,"Offline startup rewrote the approved CSS");
+    close(app);
+    std::cout<<"PASS native URL import exact entry, separate approvals, cancelled refresh, offline startup. Sites "<<sites<<"\n";
+}
+
 void verifyOriginalTheme(const fs::path& exe) {
     const auto folder=fs::canonical(fs::current_path());
     require(folder.filename().wstring().starts_with(L"pinned-themes-"),"Use an isolated theme test folder");
@@ -414,6 +591,25 @@ void verifyOriginalTheme(const fs::path& exe) {
     close(app);
     require(pluginBytes(archive)==bytes,"Original theme ZIP changed");
     std::puts("PASS original theme ZIP preview matched source");
+    Model model(root);
+    auto profile=model.load();
+    profile.quickCss=":root{--border-color:#536279;}";
+    model.save(profile);
+    launch(app,exe,root,{},{},PluginWindows::Isolated,archive,true);
+    wait(app,[&]{return IsWindowVisible(control(app,853)) && send(control(app,853),LB_GETCOUNT)==1 &&
+            IsWindowEnabled(control(app,500));},"Original ZIP did not open in Themes");
+    const auto original=pluginBytes(folder/L"Original.theme.css");
+    save(app,model,[&](const Theme& theme) {
+        return theme.layers.size()==1 && theme.layers[0].source->original==original && theme.quickCss==profile.quickCss;
+    });
+    close(app);
+    launch(app,exe,root,{},{},PluginWindows::Isolated,{},true);
+    wait(app,[&]{return IsWindowVisible(control(app,853)) && IsWindowEnabled(control(app,854));},
+        "Original theme did not survive restart");
+    require(text(control(app,820))==wide(profile.quickCss) && workers(app,exe).empty() && pluginBytes(archive)==bytes,
+        "Theme preview changed user CSS, started a worker or changed the ZIP");
+    close(app);
+    std::puts("PASS original theme preserved in the library with independent Quick CSS after restart");
 }
 
 void verifyPluginZip(const fs::path& executable, const fs::path& workspace, const fs::path& input) {
@@ -828,6 +1024,43 @@ void verifyCurrentLink(const fs::path& exe) {
     ShowWindowAsync(app.window,SW_MINIMIZE);
     wait(app,[&]{return layer() && pixel(edge)==ink;},"Saved CSS did not reactivate after manager restart");
     close(app);
+    // Test two independent files and a final user edit against one live,
+    // read-only accessibility target. Only the test manager receives clicks.
+    const auto base=profile/L"base.theme.css",top=profile/L"top.theme.css";
+    const std::string baseCss="[aria-current=page]{outline:2px solid #cd4597}";
+    const std::string topCss="[aria-current=page]{outline:2px solid #9267fa}";
+    std::ofstream(base,std::ios::binary)<<baseCss;
+    std::ofstream(top,std::ios::binary)<<topCss;
+    theme.layers={{theme_library::imported(theme_source::read(base)),true},
+                  {theme_library::imported(theme_source::read(top)),true}};
+    model.save(theme);
+    launch(app,exe,profile,{},{},PluginWindows::Automatic);
+    click(app,105);
+    ShowWindowAsync(app.window,SW_MINIMIZE);
+    wait(app,[&]{return IsIconic(app.window) && layer() && pixel(edge)==ink;},"Quick CSS must override both themes");
+    const auto expect=[&](COLORREF color,const char* error) {
+        wait(app,[&]{return pixel(edge)==color && (color==baseline ? !layer() : !!layer());},error);
+        require(WindowFromPoint(edge)==client && pixel(inside)==interior && pixel(other)==neighbor,
+                "Theme order intercepted a click or changed a neighbor");
+    };
+    constexpr COLORREF pink=RGB(205,69,151),purple=RGB(146,103,250);
+    require(baseline!=pink && baseline!=purple,"Outline color already present on the target");
+    edit(L"");
+    expect(purple,"Clearing Quick CSS did not reveal the last theme");
+    click(app,106);
+    click(app,856);
+    expect(pink,"Moving the first theme down did not update Phoenix");
+    click(app,854);
+    expect(purple,"Disabling did not restore the earlier theme");
+    click(app,857);
+    click(app,857);
+    expect(baseline,"Removing all themes left a stale outline");
+    click(app,858);
+    expect(purple,"Undo did not restore the removed theme");
+    close(app);
+    require(model.load().layers.size()==2 && model.load().quickCss==theme.quickCss &&
+            pluginBytes(base)==baseCss && pluginBytes(top)==topCss,"Preview overwrote a source or the saved profile");
+    std::cout<<"PASS live theme order disabled removal undo Quick CSS peer isolation and file identity\n";
     launch(app,exe,profile,{},{},PluginWindows::Isolated);
     click(app,102);
     ShowWindowAsync(app.window,SW_MINIMIZE);
@@ -1079,6 +1312,7 @@ int wmain(int argc, wchar_t** argv) {
             verifyManagedMusic(executable, std::stoul(inputWorkspace.wstring().substr(16)));
             return 0;
         }
+        if (inputWorkspace==L"--theme-url") { verifyOriginalUrl(executable); return 0; }
         if (inputWorkspace==L"--theme-zip") { verifyOriginalTheme(executable); return 0; }
         if (inputWorkspace==L"--vencord-zip") { verifyVencordZip(executable); return 0; }
         if (inputWorkspace==L"--live-navigation") { verifyCurrentLink(executable); return 0; }
@@ -1318,6 +1552,7 @@ int wmain(int argc, wchar_t** argv) {
         // A release archive has no checkout metadata. Its marker must also win
         // over this test install's enclosing developer checkout.
         verifyThemeZip(executable, workspace, inputWorkspace);
+        verifyThemeLibrary(executable, workspace, inputWorkspace);
         verifyPluginZip(executable, workspace, inputWorkspace);
         const auto portableInstall = workspace / L"portable install";
         require(fs::create_directory(portableInstall), "The isolated portable install already exists");

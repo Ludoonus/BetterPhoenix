@@ -28,6 +28,7 @@ BetterPhoenix is a portable Windows app for customizing Discord Phoenix. Set a w
 | I want to… | First steps |
 | --- | --- |
 | Change the background | Quit Discord from the tray. Choose **Client → Connect Phoenix**, then paste or drop a photo in **Background**. Choose **Fill** or **Fit**, position the image and select **Save and apply**. [Setup guide](docs/GETTING_STARTED.md#make-it-yours) |
+| Layer themes in the development build | Open **[Themes](docs/GETTING_STARTED.md#install-and-manage-themes)** to add a file, folder, ZIP or HTTPS link. Move or disable a theme while keeping your Quick CSS separate. |
 | Try a theme | Open **Quick CSS** and drop a [theme ZIP](docs/GETTING_STARTED.md#open-a-theme-zip), [folder](docs/GETTING_STARTED.md#import-a-theme-folder) or [Lagoon.theme.css](examples/Lagoon.theme.css) into the editor. For a [theme wallpaper](docs/GETTING_STARTED.md#use-a-theme-background), review **Load linked CSS** and **Use background…** before saving. |
 | Try Oneko | Open Phoenix normally. In **Plugins**, wait for **Plugins ready**, then select **Oneko → Enable**. You can close the editor to the [system tray](docs/GETTING_STARTED.md#start-a-plugin). |
 | Import a plugin | Drop a trusted [Vencord repository ZIP](docs/LOCAL_PLUGINS.md#install-from-a-zip), [extracted folder](docs/LOCAL_PLUGINS.md#install-a-vencord-plugin) or [BetterDiscord script](docs/LOCAL_PLUGINS.md) onto **Plugins**. Review permissions before enabling. |

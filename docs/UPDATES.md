@@ -50,7 +50,7 @@ npm run upgrade:check -- --zip
 
 The [upgrade check](../scripts/check-upgrade.mjs) downloads the official v0.1.4 ZIP by default or v0.1.12 with **--zip** and verifies its pinned length and SHA-256 before extracting it. To use a previously downloaded copy offline, run `npm run upgrade:check -- --previous-zip "D:\Downloads\BetterPhoenix-windows-x64.zip"`. Add **--zip** when supplying v0.1.12. The same checks apply. The test opens temporary windows in a unique portable installation under `build/desktop/verification`.
 
-The published app imports a photo, saves a named theme and turns off automatic checks. The test separately adds Quick CSS, a disabled user package sharing the built-in Oneko ID, and a SQLite setting. These formats were added after v0.1.4. The current production staging code reads local candidate files through a test transport. The published helper must reject a changed byte, accept the restored file and apply the update through the published manager's **Restart to update** button.
+The published app imports a photo, saves a named theme and turns off automatic checks. The test separately adds Quick CSS, an ordered library with a disabled cached theme, a disabled user package sharing the built-in Oneko ID, and a SQLite setting. These formats were added after v0.1.4. The current production staging code reads local candidate files through a test transport. The published helper must reject a changed byte, accept the restored file and apply the update through the published manager's **Restart to update** button.
 
 Both ZIP checks use the published manager to import the original SpotifyControls source folder and run the WelcomeBack BetterDiscord example in a disposable profile. Before updating, the probe changes a Vencord setting and checks the BetterDiscord start count. After updating, both scripts must have the same file hashes, remain disabled until enabled, and recover the setting and start count. Plugin windows stay hidden during these checks.
 
@@ -62,7 +62,7 @@ Offline tests also cover version ordering, manifest and URL validation, tamperin
 
 ## Check the published automatic update
 
-The [published v0.1.11 to v0.1.12 update](IMPLEMENTATION_STATUS.md#verified-public-update-to-v0112) passed on Windows x64. The previous app found the release at startup, restarted in a disposable installation and matched all eight files from an independent download. The saved theme, wallpaper, Quick CSS and plugin data survived.
+The [published v0.1.12 to v0.1.13 update](IMPLEMENTATION_STATUS.md#verified-public-update-to-v0113) passed on Windows x64. The previous app found the release at startup, restarted in a disposable installation and matched all eight files from an independent download. The saved theme, wallpaper, Quick CSS and plugin data survived.
 
 For v0.1.8 and earlier, choose a short writable installation path. A temporary filename can exceed the Windows path limit even if every installed file fits. Versions 0.1.9 and later use extended Windows paths for these temporary writes. This change does not guarantee support for arbitrary installation depths.
 

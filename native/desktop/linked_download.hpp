@@ -33,7 +33,7 @@ public:
     std::string operator()(const Link& target,size_t remaining) const {
         check();
         const bool image=target.resource==Resource::image;
-        const auto accept=image ? L"Accept: image/jpeg, image/png, image/webp\r\n" : L"Accept: text/css\r\n";
+        const auto accept=image ? L"Accept: image/jpeg, image/png, image/webp\r\n" : L"Accept: text/css, text/plain;q=0.9\r\n";
         const auto host=wide(target.host), path=wide(target.path);
         Handle server(WinHttpConnect(session.value,host.c_str(),INTERNET_DEFAULT_HTTPS_PORT,0));
         Handle request(WinHttpOpenRequest(server.value,L"GET",path.c_str(),nullptr,WINHTTP_NO_REFERER,
@@ -58,7 +58,7 @@ public:
             if (_wcsicmp(mime.c_str(),L"image/jpeg") && _wcsicmp(mime.c_str(),L"image/png") &&
                 _wcsicmp(mime.c_str(),L"image/webp"))
                 throw std::runtime_error(target.host+" did not return a JPEG, PNG or WebP image.");
-        } else if (_wcsicmp(mime.c_str(),L"text/css"))
+        } else if (_wcsicmp(mime.c_str(),L"text/css") && _wcsicmp(mime.c_str(),L"text/plain"))
             throw std::runtime_error(target.host+" did not return a CSS stylesheet.");
         std::string data;
         char block[16384];

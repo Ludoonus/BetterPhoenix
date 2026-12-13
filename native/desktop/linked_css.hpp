@@ -126,6 +126,7 @@ using Fetch=std::function<std::string(const Link&,size_t)>;
 struct Snapshot {
     std::string css;
     unsigned loaded{}, skipped{};
+    Hosts unapproved;
 };
 
 inline Snapshot expand(const std::string& source,const Hosts& approved,const Fetch& fetch,
@@ -146,6 +147,9 @@ inline Snapshot expand(const std::string& source,const Hosts& approved,const Fet
         eachImport(text,parent ? nullptr : &plan,[&](size_t start,size_t end,const std::string& name,css_media::Scheme scheme,size_t localDepth) {
             const auto target=link(name,parent);
             if (scheme==css_media::Scheme::unsupported || !target || !approved.contains(target->host)) {
+                // Keep one beyond the limit so a reviewer can reject the set.
+                if (scheme!=css_media::Scheme::unsupported && target && result.unapproved.size()<9)
+                    result.unapproved.insert(target->host);
                 ++result.skipped;
                 // A downloaded relative import must never turn into a local
                 // file request if the snapshot is later opened from disk.

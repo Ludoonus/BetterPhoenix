@@ -138,6 +138,86 @@ JsonObject requiredObject(const JsonObject& object, const wchar_t* key) {
     if (!object.HasKey(key) || object.GetNamedValue(key).ValueType() != JsonValueType::Object) throw std::runtime_error("Theme object field is missing or has the wrong type.");
     return object.GetNamedObject(key);
 }
+// The portable library contains CSS only. Image handles, ZIP handles and
+// directory permissions belong to the current import session.
+constexpr size_t libraryLimit=26*1024*1024;
+std::string serializeLibrary(const std::vector<ThemeLayer>& layers) {
+    theme_library::validate(layers);
+    return jsonCall([&] {
+        JsonObject document;
+        JsonArray entries;
+        document.Insert(L"version",number(1));
+        for (const auto& layer:layers) {
+            const auto& source=*layer.source;
+            JsonObject item;
+            item.Insert(L"file",string(source.fileName));
+            item.Insert(L"enabled",JsonValue::CreateBooleanValue(layer.enabled));
+            item.Insert(L"original",string(wide(source.original)));
+            if (!source.url.empty()) item.Insert(L"url",string(wide(source.url)));
+            if (source.flattened) item.Insert(L"local",string(wide(*source.flattened)));
+            if (source.snapshot) item.Insert(L"offline",string(wide(*source.snapshot)));
+            if (!source.imports.pending.empty()) {
+                JsonArray spans;
+                for (const auto& span:source.imports.pending) {
+                    JsonArray range;
+                    for (const auto n : {span.start,span.end,span.depth}) range.Append(number(static_cast<double>(n)));
+                    spans.Append(range);
+                }
+                item.Insert(L"files",number(source.imports.files));
+                item.Insert(L"imports",spans);
+            }
+            entries.Append(item);
+        }
+        document.Insert(L"themes",entries);
+        auto text=utf8(document.Stringify().c_str())+"\n";
+        if (text.size()>libraryLimit) throw std::runtime_error("Theme library is too large to save.");
+        return text;
+    });
+}
+
+std::vector<ThemeLayer> parseLibrary(const std::string& text) {
+    return jsonCall([&] {
+        const auto document=JsonObject::Parse(winrt::hstring(wide(text)));
+        if (requiredNumber(document,L"version")!=1) throw std::runtime_error("Unknown theme library version.");
+        const auto items=document.GetNamedArray(L"themes");
+        if (items.Size()>theme_library::maxThemes) throw std::runtime_error("Too many saved themes.");
+        std::vector<ThemeLayer> layers;
+        for (const auto& entry:items) {
+            const auto item=entry.GetObject();
+            auto source=std::make_shared<theme_library::Source>();
+            const auto field=[&](const wchar_t* key) {
+                const auto value=item.GetNamedString(key);
+                return std::wstring(value.c_str(),value.size());
+            };
+            source->fileName=field(L"file");
+            source->original=utf8(field(L"original"));
+            if (item.HasKey(L"url")) source->url=utf8(field(L"url"));
+            if (item.HasKey(L"local")) source->flattened=utf8(field(L"local"));
+            if (item.HasKey(L"offline")) source->snapshot=utf8(field(L"offline"));
+            if (item.HasKey(L"imports")) {
+                auto& plan=source->imports;
+                const auto spans=item.GetNamedArray(L"imports");
+                const auto index=[](double value) {
+                    if (!(value>=0 && value<=theme_source::maxBytes && value==std::floor(value)))
+                        throw std::runtime_error("Invalid saved theme import position.");
+                    return static_cast<size_t>(value);
+                };
+                if (spans.Size()>256) throw std::runtime_error("Too many saved theme imports.");
+                plan.files=static_cast<unsigned>(index(requiredNumber(item,L"files")));
+                for (const auto& span:spans) {
+                    const auto range=span.GetArray();
+                    if (range.Size()!=3) throw std::runtime_error("Invalid saved theme import.");
+                    plan.pending.push_back({index(range.GetNumberAt(0)),index(range.GetNumberAt(1)),index(range.GetNumberAt(2))});
+                }
+                if (!plan.pending.empty()) plan.prefix=source->local().substr(0,plan.pending.back().end);
+            }
+            layers.push_back({source,item.GetNamedBoolean(L"enabled")});
+        }
+        theme_library::validate(layers);
+        return layers;
+    });
+}
+
 std::wstring colorString(COLORREF color) {
     std::wostringstream stream;
     stream << L'#' << std::hex << std::setfill(L'0') << std::setw(2) << static_cast<unsigned>(GetRValue(color))
@@ -479,11 +559,13 @@ Theme Model::load() const {
     auto base = parseTheme(readBytes(file));
     const auto sheet = checkedPath(root_, root_ / L".local" / L"quick.css");
     if (fs::exists(sheet)) base.quickCss = readBytes(sheet, 512 * 1024);
+    const auto library=checkedPath(root_,root_/L".local"/L"themes.json");
+    if (fs::exists(library)) base.layers=parseLibrary(readBytes(library,libraryLimit));
     return base;
 }
 std::string Model::save(const Theme& theme) {
     validateTheme(theme);
-    const auto effective = quick_css::compile(theme, theme.quickCss);
+    const auto effective = quick_css::compileProfile(theme);
     std::wstring wallpaper;
     if (!theme.wallpaperAsset.empty()) wallpaper = imageInfo(theme.wallpaperAsset).file.wstring();
     const auto revision = guid();
@@ -491,6 +573,7 @@ std::string Model::save(const Theme& theme) {
     publish(root_, {
         { native / L"themes" / L"betterphoenix.theme.css", nativeCss(effective, wallpaper) },
         { root_ / L".local" / L"quick.css", theme.quickCss },
+        { root_ / L".local" / L"themes.json", serializeLibrary(theme.layers) },
         { root_ / L".local" / L"theme.json", serializeTheme(theme) },
         { native / L"config.json", configJson(effective.theme, wallpaper, revision) }
     });
@@ -499,7 +582,7 @@ std::string Model::save(const Theme& theme) {
 ImageInfo Model::importImage(const fs::path& source, double blur) const { return importImageAsset(root_, source, blur); }
 ImageInfo Model::imageInfo(const std::wstring& asset) const { return inspectImageAsset(root_, asset); }
 fs::path Model::exportTheme(const Theme& base) const {
-    const auto effective = quick_css::compile(base, base.quickCss);
+    const auto effective = quick_css::compileProfile(base);
     const auto& theme = effective.theme;
     validateTheme(theme);
     std::optional<ImageInfo> image;

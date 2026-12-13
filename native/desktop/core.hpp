@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -19,6 +20,13 @@
 
 namespace bp {
 namespace fs = std::filesystem;
+
+namespace theme_library { struct Source; }
+
+struct ThemeLayer {
+    std::shared_ptr<const theme_library::Source> source;
+    bool enabled = true;
+};
 
 struct Theme {
     std::wstring name = L"Ember";
@@ -32,7 +40,8 @@ struct Theme {
     double previewFontSize = 15;
     std::wstring previewDensity = L"comfortable";
     std::wstring cssMode = L"dark";
-    std::string quickCss; // Source is stored separately from the base palette.
+    std::vector<ThemeLayer> layers;
+    std::string quickCss; // Always follows enabled themes in the cascade.
 };
 
 struct ImageInfo {
