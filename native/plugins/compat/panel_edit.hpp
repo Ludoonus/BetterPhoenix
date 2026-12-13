@@ -152,14 +152,15 @@ public:
             SetWindowPos(window_,nullptr,dest.left,dest.top,dest.right-dest.left,dest.bottom-dest.top,
                 SWP_NOZORDER|SWP_NOACTIVATE);
     }
-    struct Result { uint32_t control{}; int tab{}; std::wstring value; };
+    struct Result { uint32_t control{}; int tab{}; std::wstring value; WORD shortcut{}; };
     Result take(HWND owner) {
         Result out;
         if (!window_ || !done_) return out;
         const bool restore=GetFocus()==window_;
         if (apply_ && hotkey_) {
             auto text=shortcut(window_);
-            if (!text.empty()) out={control_,tab_,std::move(text)};
+            if (!text.empty()) out={control_,tab_,std::move(text),
+                static_cast<WORD>(SendMessageW(window_,HKM_GETHOTKEY,0,0))};
         } else if (apply_) {
             std::wstring text(4097,L'\0');
             const auto n=GetWindowTextW(window_,text.data(),static_cast<int>(text.size()));

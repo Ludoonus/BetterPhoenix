@@ -14,6 +14,20 @@ R"BD(((source, tags, filename, size, added, modified) => {
     function require() {
         throw new TypeError("Node modules are unavailable in a BetterDiscord plugin worker.");
     }
+    // Legacy settings can refer to literal event attributes in the plugin
+    // source. Never evaluate a string taken from names, data or generated HTML.
+    if (/\bon(?:keydown|input|change|click)\s*=/i.test(source)) {
+        const handlers = new Map();
+        const literal = /\b(on(?:keydown|input|change|click))\s*=\s*(?:"([^"\n]{1,2048})"|'([^'\n]{1,2048})')/gi;
+        for (const match of source.matchAll(literal)) {
+            if (handlers.size >= 128) break;
+            const code = match[2] ?? match[3];
+            if (code.includes("$" + "{")) continue;
+            const key = match[1].toLowerCase() + "\n" + code;
+            if (!handlers.has(key)) handlers.set(key, () => Function("event", code));
+        }
+        document.bpInlineHandler = (name, code) => handlers.get(name + "\n" + code)?.();
+    }
     const execute = Function("require", "module", "exports", "__filename", "__dirname", source);
     execute(require, module, module.exports, filename, "plugins");
     const exported = module.exports?.default ?? module.exports;

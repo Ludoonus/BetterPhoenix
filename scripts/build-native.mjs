@@ -484,6 +484,7 @@ async function build(config) {
             !bd.stdout.includes('PASS linked plugins metadata missing cycle approval rollback restart reverse shutdown removal') ||
             !bd.stdout.includes('PASS repository folder sibling discovery and linked source rejection') ||
             !bd.stdout.includes('PASS installed plugin metadata aliases immutable list disabled discovery and removal') ||
+            !bd.stdout.includes('PASS BdApi.Themes metadata, aliases, state, coalescing, worker refresh and stale requests') ||
             !bd.stdout.includes('PASS Vencord registry identity predicates type shadows GIF DEFLATE and queued work') ||
             !bd.stdout.includes('PASS isolated BetterDiscord and Vencord registry startup rollback toggles restart removal') ||
             !bd.stdout.includes('PASS isolated Quick CSS startup coalesced preview removal same window') ||

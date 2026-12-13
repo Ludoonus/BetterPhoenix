@@ -15,7 +15,8 @@ namespace bp::addon {
 struct Channel {
     DWORD protocol;
     wchar_t id[257], entry[1024], error[512], notice[513];
-    DWORD capabilities, hasSettings;
+    DWORD capabilities, hasSettings, shortcuts;
+    volatile LONG shortcutWord;
     // The settings page and log viewer are mutually exclusive. Both use
     // the same single-flight channel without allocating another shared buffer.
     enum : LONG { Idle, Edit, ReadLog, Reply };
@@ -68,13 +69,18 @@ struct Channel {
     // pending snapshot as a unit, never block the UI waiting for a reader.
     enum : LONG { registryIdle, registryWriting, registryReady, registryReading };
     volatile LONG registryState;
-    DWORD registrySize, catalogRevision;
+    DWORD registrySize, catalogRevision, themeSize, themeRevision, themeEnabled;
+    char themeMetadata[compat::maxThemeMetadata];
     char registry[64 * 1024];
     bool publishRegistry(const PluginRegistrySnapshot& snapshot) {
         const auto& keys = snapshot.keys;
-        if (keys.size() > sizeof(registry)) return false;
+        if (keys.size() > sizeof(registry) || snapshot.themes.metadata.size() > sizeof(themeMetadata)) return false;
         if (InterlockedCompareExchange(&registryState, registryWriting, registryIdle) != registryIdle &&
             InterlockedCompareExchange(&registryState, registryWriting, registryReady) != registryReady) return false;
+        themeRevision = snapshot.themes.revision;
+        themeEnabled = snapshot.themes.enabled;
+        themeSize = static_cast<DWORD>(snapshot.themes.metadata.size());
+        memcpy(themeMetadata, snapshot.themes.metadata.data(), themeSize);
         catalogRevision = snapshot.revision;
         registrySize = static_cast<DWORD>(keys.size());
         memcpy(registry, keys.data(), keys.size());
@@ -85,10 +91,81 @@ struct Channel {
         if (registryState != registryReady ||
             InterlockedCompareExchange(&registryState, registryReading, registryReady) != registryReady) return;
         PluginRegistrySnapshot snapshot;
+        snapshot.themes.revision = themeRevision;
+        snapshot.themes.enabled = themeEnabled;
+        snapshot.themes.metadata.assign(themeMetadata, (std::min)(sizeof(themeMetadata), static_cast<size_t>(themeSize)));
         snapshot.revision = catalogRevision;
         snapshot.keys.assign(registry, (std::min)(sizeof(registry), static_cast<size_t>(registrySize)));
         InterlockedExchange(&registryState, registryIdle);
         host.adoptWorkerRegistry(snapshot);
+    }
+    // Worker -> manager. One bounded operation, even when a plugin issues
+    // many switches in one callback. Nothing here can select a new file.
+    volatile LONG changesState;
+    compat::ThemeChanges changes;
+    void sendChanges(PluginHost& host) {
+        if (!host.hasThemeChanges()) return;
+        if (InterlockedCompareExchange(&changesState, writing, idle) != idle) return;
+        const auto delta = host.takeThemeChanges();
+        if (delta.revision != changes.revision) changes = delta;
+        else changes.append(delta);
+        InterlockedExchange(&changesState, idle);
+    }
+    compat::ThemeChanges takeChanges() {
+        if (InterlockedCompareExchange(&changesState, reading, idle) != idle) return {};
+        const auto delta = changes;
+        changes = {};
+        InterlockedExchange(&changesState, idle);
+        return delta;
+    }
+    // Keep requests separate from activation. Only the manager can approve
+    // a change. Duplicate requests for the same target share a slot.
+    enum : LONG { pendingReview = 4 };
+    struct Proposal {
+        volatile LONG state;
+        DWORD revision, action;
+        char id[1025];
+    } proposals[8];
+
+    bool propose(const compat::PluginRequest& request) {
+        if (request.id.empty() || request.id.size()>=sizeof(proposals[0].id) ||
+            request.id.find('\0')!=std::string::npos) return false;
+        Proposal* empty=nullptr;
+        for (auto& slot:proposals) {
+            const auto state=InterlockedCompareExchange(&slot.state,writing,pendingReview);
+            if (state==idle && !empty) empty=&slot;
+            if (state!=pendingReview) continue;
+            const bool matches=request.id==slot.id;
+            if (matches) {
+                slot.revision=request.revision;
+                slot.action=static_cast<DWORD>(request.action);
+            }
+            InterlockedExchange(&slot.state,pendingReview);
+            if (matches) return true;
+        }
+        if (!empty || InterlockedCompareExchange(&empty->state,writing,idle)!=idle) return false;
+        empty->revision=request.revision;
+        empty->action=static_cast<DWORD>(request.action);
+        memcpy(empty->id,request.id.c_str(),request.id.size()+1);
+        InterlockedExchange(&empty->state,pendingReview);
+        return true;
+    }
+    bool hasRequest() const {
+        for (const auto& slot:proposals) if (slot.state==pendingReview) return true;
+        return false;
+    }
+    std::optional<compat::PluginRequest> takeRequest() {
+        for (auto& slot:proposals) {
+            if (InterlockedCompareExchange(&slot.state,reading,pendingReview)!=pendingReview) continue;
+            const auto n=strnlen_s(slot.id,sizeof(slot.id));
+            const auto op=slot.action;
+            const auto revision=slot.revision;
+            std::string target(slot.id,n);
+            InterlockedExchange(&slot.state,idle);
+            if (n && n<sizeof(slot.id) && op>=1 && op<=3)
+                return compat::PluginRequest{std::move(target),revision,static_cast<compat::PluginAction>(op)};
+        }
+        return {};
     }
     volatile LONG ready, stopping, hasNotice, panel;
     volatile LONG64 client, lastTick;
@@ -133,6 +210,7 @@ class Worker {
     std::optional<std::string> pendingCss_;
     std::optional<PluginRegistrySnapshot> pendingRegistry_;
     HANDLE job_ = nullptr, process_ = nullptr;
+    DWORD thread_ = 0;
 public:
     Worker() = default;
     Worker(const Worker&) = delete;
@@ -157,7 +235,7 @@ public:
         if (!mapping_.attach(CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE,
                 0, sizeof(Channel), nullptr))) return false;
         auto& channel = *mapping_.data;
-        channel.protocol = 8;
+        channel.protocol = 10;
         if (!channel.publishRegistry(registry)) {
             p.status = L"Enabled plugin names exceed the 64 KiB worker limit.";
             return false;
@@ -200,6 +278,7 @@ public:
                 EXTENDED_STARTUPINFO_PRESENT, nullptr, workspace.c_str(), &start.StartupInfo, &info);
         DeleteProcThreadAttributeList(start.lpAttributeList);
         if (!created) return false;
+        thread_ = info.dwThreadId;
         CloseHandle(info.hThread);
         process_ = info.hProcess;
         const auto deadline = GetTickCount64() + 1800;
@@ -247,6 +326,19 @@ public:
         InterlockedExchange(&c.sourceQuery, 1);
         return true;
     }
+    bool hasRequest() const { return mapping_.data->hasRequest(); }
+    std::optional<compat::PluginRequest> takeRequest() { return mapping_.data->takeRequest(); }
+    bool pendingShortcut() const { return InterlockedCompareExchange(&mapping_.data->shortcutWord,0,0)!=0; }
+    bool shortcut(WORD word) const {
+        auto& c=*mapping_.data;
+        if (!c.shortcuts) return false;
+        if (!word) return true;
+        if (WaitForSingleObject(process_,0)!=WAIT_TIMEOUT || InterlockedCompareExchange(&c.shortcutWord,word,0)) return false;
+        // Wake an idle plugin without increasing its timer frequency. The
+        // request itself stays in the private channel for this worker.
+        PostThreadMessageW(thread_,WM_NULL,0,0);
+        return true;
+    }
     bool hasSettings() const { return mapping_.data->hasSettings != 0; }
 
     bool requestView(const std::string& request, bool log) {
@@ -276,6 +368,7 @@ public:
         if (mapping_.data->publishRegistry(snapshot)) pendingRegistry_.reset();
         else pendingRegistry_ = snapshot;
     }
+    compat::ThemeChanges takeThemeChanges() { return mapping_.data->takeChanges(); }
     bool healthy(HWND client) {
         if (WaitForSingleObject(process_, 0) != WAIT_TIMEOUT) return false;
         auto& channel = *mapping_.data;
@@ -299,7 +392,7 @@ inline int runWorker(HANDLE handle) {
     Mapping mapping;
     if (!mapping.attach(handle)) return 2;
     auto& c = *mapping.data;
-    if (c.protocol != 8 || c.id[std::size(c.id) - 1] || c.entry[std::size(c.entry) - 1]) return 2;
+    if (c.protocol != 10 || c.id[std::size(c.id) - 1] || c.entry[std::size(c.entry) - 1]) return 2;
     const auto fail = [&](const std::wstring& message) {
         wcsncpy_s(c.error, message.c_str(), _TRUNCATE);
         InterlockedExchange(&c.ready, -1);
@@ -310,6 +403,7 @@ inline int runWorker(HANDLE handle) {
         const std::wstring id = c.id;
         PluginHost host(workspace);
         host.setClientWindowResolver([&] { return c.resolve(); });
+        host.setPluginRequests([&](const compat::PluginRequest& request) { return c.propose(request); });
         const auto plugins = host.scan();
         const auto selected = std::find_if(plugins.begin(), plugins.end(), [&](const PluginInfo& p) {
             return p.id == id && p.available && p.runtime == L"js" && p.capabilities == c.capabilities &&
@@ -319,7 +413,9 @@ inline int runWorker(HANDLE handle) {
         c.receiveRegistry(host);
         c.receiveCss(host);
         if (!host.start(id)) return fail(host.status(id));
+        c.sendChanges(host);
         c.hasSettings = host.hasSettings(id);
+        c.shortcuts = host.shortcut(id);
         if (c.capabilities & BPH_CAP_MEDIA_READ) { c.sourceQuery = 1; c.updateSources(host,id); }
         c.publish(host.takeNotice());
         InterlockedExchange64(&c.lastTick, GetTickCount64());
@@ -329,6 +425,12 @@ inline int runWorker(HANDLE handle) {
             c.receiveRegistry(host);
             TranslateMessage(&message);
             DispatchMessageW(&message);
+            if (c.shortcutWord) {
+                const auto key=static_cast<WORD>(InterlockedCompareExchange(&c.shortcutWord,0,0));
+                if (!host.shortcut(id,key)) c.publish(L"The plugin could not handle this shortcut.");
+                c.sendChanges(host);
+                InterlockedExchange(&c.shortcutWord,0);
+            }
             if (message.message != WM_TIMER) continue;
             InterlockedExchange64(&c.lastTick, GetTickCount64());
             if (!host.stopTimedOut().empty()) return 3;
@@ -345,6 +447,7 @@ inline int runWorker(HANDLE handle) {
                 InterlockedExchange(&c.viewState, Channel::Reply);
             }
 
+            c.sendChanges(host);
             if (!InterlockedCompareExchange(&c.hasNotice, 0, 0)) c.publish(host.takeNotice());
         }
         host.stopAll();

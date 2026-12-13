@@ -291,7 +291,7 @@ struct JsCompatRuntime::Impl {
         const auto utf8=wideToNarrow(result.value);
         panel::Value value(context,JS_NewStringLen(context,utf8.data(),utf8.size()));
         panel::Value type(context,JS_NewString(context,"edit"));
-        JSValue args[]{value.v,JS_UNDEFINED,type.v,JS_NewUint32(context,result.control)};
+        JSValue args[]{value.v,JS_NewUint32(context,result.shortcut),type.v,JS_NewUint32(context,result.control)};
         panel::Value handled(context,JS_Call(context,fn.v,panelLayout,4,args));
         if (JS_IsException(handled.v)) {
             panel::Value error(context,JS_GetException(context));
@@ -315,7 +315,9 @@ struct JsCompatRuntime::Impl {
             JSValue args[]{JS_NewInt32(context,0),JS_NewInt32(context,0),type.v,JS_NewUint32(context,key.control)};
             userAction = !key.control && (!strcmp(key.type,"key:Enter") || !strcmp(key.type,"key: "));
             panel::Value handled(context,JS_Call(context,fn.v,panelLayout,4,args));
-            if (userAction && JS_IsObject(handled.v)) beginField(handled);
+            // Accessibility can focus and edit a field. File selection still
+            // requires a direct click or keypress checked in beginField().
+            if ((userAction || key.control) && JS_IsArray(handled.v)) beginField(handled);
             userAction=false;
             if (JS_IsException(handled.v)) {
                 panel::Value error(context,JS_GetException(context));
@@ -1007,7 +1009,8 @@ static JSValue storageKeys(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 
 static JSValue pluginCatalogQuery(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* self = JsCompatRuntime::fromContext(ctx);
-    const auto* catalog = self ? self->pluginCatalog() : nullptr;
+    const PluginCatalog* catalog = !self ? nullptr :
+        (argc > 1 && JS_ToBool(ctx, argv[1]) ? self->themeCatalog() : self->pluginCatalog());
     uint32_t seen{};
     if (!catalog || (argc && JS_IsNumber(argv[0]) && !JS_ToUint32(ctx, &seen, argv[0]) &&
             seen == catalog->revision)) return JS_UNDEFINED;
@@ -1036,6 +1039,26 @@ static JSValue pluginCatalogQuery(JSContext* ctx, JSValueConst, int argc, JSValu
         if (JS_SetPropertyUint32(ctx, result, index++, row) < 0) return fail();
     }
     return result;
+}
+
+static JSValue requestPlugin(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* self=JsCompatRuntime::fromContext(ctx);
+    std::string id;
+    uint32_t op{};
+    if (!self || argc!=2 || !JS_IsString(argv[0]) || !JS_IsNumber(argv[1]) ||
+        !readString(ctx,argv[0],id) || JS_ToUint32(ctx,&op,argv[1]) || op<1 || op>3) return JS_FALSE;
+    return JS_NewBool(ctx,self->requestPlugin(id,static_cast<PluginAction>(op)));
+}
+
+static JSValue themeAction(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* self = JsCompatRuntime::fromContext(ctx);
+    auto* themes = self ? self->themeCatalog() : nullptr;
+    uint32_t revision{}, index{}, action{};
+    if (!themes || argc != 3 || !JS_IsNumber(argv[0]) || !JS_IsNumber(argv[1]) || !JS_IsNumber(argv[2]))
+        return JS_FALSE;
+    if (JS_ToUint32(ctx, &revision, argv[0]) || JS_ToUint32(ctx, &index, argv[1]) ||
+        JS_ToUint32(ctx, &action, argv[2])) return JS_EXCEPTION;
+    return JS_NewBool(ctx, themes->revision == revision && themes->update(index, action));
 }
 
 static JSValue pluginEnabledQuery(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -1153,7 +1176,7 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     if (JS_IsException(dom)) return false;
     pluginTree = JS_DupValue(ctx, dom);
     static const char source[] = R"JS(
-((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls, loadServerList, pluginCatalog) => {
+((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls, loadServerList, pluginCatalog, themeAction, requestPlugin) => {
     const stringify = JSON.stringify, parse = JSON.parse;
     const scoped = (type, name, key) => type + stringify([String(name), String(key)]);
     const local = {
@@ -1338,31 +1361,77 @@ R"JS(
         alert(...args) { return react().alert(...args); },
         showConfirmationModal(...args) { return react().showConfirmationModal(...args); }
     };
-    let revision, installed = [], byKey = new Map();
-    function refreshPlugins() {
-        const rows = pluginCatalog(revision);
-        if (!rows) return;
-        const lookup = new Map();
-        for (const row of rows) lookup.set(row.id, Object.freeze(row));
-        for (const row of rows) {
-            if (row.filename && !lookup.has(row.filename)) lookup.set(row.filename, row);
+    // Both APIs share immutable records and repeat lookups are constant time.
+    // A worker reads current switch state separately from catalog metadata.
+    function addonIndex(forThemes) {
+        let revision, installed = [], byKey = new Map();
+        function refresh() {
+            const rows = pluginCatalog(revision, forThemes);
+            if (!rows) return;
+            const lookup = new Map();
+            for (let i = 0; i < rows.length; ++i) {
+                const row = Object.freeze(rows[i]);
+                if (!lookup.has(row.id)) lookup.set(row.id, i);
+                if (forThemes && row.filename && !lookup.has(row.filename)) lookup.set(row.filename, i);
+            }
+            if (!forThemes) {
+                for (let i = 0; i < rows.length; ++i) {
+                    const file = rows[i].filename;
+                    if (file && !lookup.has(file)) lookup.set(file, i);
+                }
+            }
+            revision = rows.revision;
+            installed = rows;
+            byKey = lookup;
         }
-        revision = rows.revision;
-        installed = rows;
-        byKey = lookup;
-    }
-    const plugins = Object.freeze({
-        isEnabled,
-        get(key) {
+        function index(key) {
             if (typeof key !== "string" || !key || key.includes("\0")) return undefined;
-            refreshPlugins();
+            refresh();
             return byKey.get(key);
-        },
-        getAll() {
-            refreshPlugins();
-            return installed.slice();
         }
-    });
+        function change(key, action) {
+            const i = index(key);
+            if (i !== undefined && themeAction(revision, i, action)) return true;
+        }
+        const api = {
+            get(key) {
+                const i = index(key);
+                if (i !== undefined) return installed[i];
+            },
+            getAll() {
+                refresh();
+                return installed.slice();
+            },
+            isEnabled: forThemes ? key => change(key, 0) === true : isEnabled
+        };
+        if (forThemes) Object.assign(api, {
+            enable(key) { return change(key, 1); },
+            disable(key) { return change(key, 2); },
+            toggle(key) { change(key, 3); }
+        });
+        else {
+            // A request never changes the installed list or the enabled
+            // keys. Only the manager's approved, completed action does.
+            function request(key, action) {
+                const i = index(key);
+                if (i === undefined) return;
+                const id = installed[i].id;
+                const active = isEnabled(id);
+                const op = action || (active ? 2 : 1);
+                if (op === 1 ? active : !active) return;
+                return requestPlugin(id, op);
+            }
+            Object.assign(api, {
+                enable(key) { return request(key, 1); },
+                disable(key) { return request(key, 2); },
+                toggle(key) { request(key, 0); },
+                reload(key) { return request(key, 3); }
+            });
+        }
+        return Object.freeze(api);
+    }
+    const plugins = addonIndex(false);
+    const themes = addonIndex(true);
 )JS"
 #include "patcher.inc"
 #include "bd_utils.inc"
@@ -1403,11 +1472,12 @@ R"JS(
         this.alert = ui.alert;
         this.showConfirmationModal = ui.showConfirmationModal;
         this.Plugins = plugins;
+        this.Themes = themes;
         this.Patcher = patches.scope(name);
         this.ContextMenu = menu;
         this.DOM = dom.scope(name);
     }
-    Object.assign(Api, {Plugins: plugins, Logger: loggerScope(), Hooks: hookScope(), Patcher: patches.scope(), Data: data, DataStore: legacy, UI: ui, ContextMenu: menu,
+    Object.assign(Api, {Plugins: plugins, Themes: themes, Logger: loggerScope(), Hooks: hookScope(), Patcher: patches.scope(), Data: data, DataStore: legacy, UI: ui, ContextMenu: menu,
         alert: ui.alert, showConfirmationModal: ui.showConfirmationModal,
         loadData: data.load, saveData: data.save, deleteData: data.delete});
     for (const name of ['Alerts','Modal','webpack','Notifier']) {
@@ -1456,6 +1526,7 @@ R"JS(
         finally { dataListeners.clear(); patches.clear(); flux.clear(); dom.dispose(); }
     };
     dispose.media = flux.media;
+    dispose.shortcut = dom.shortcut;
     dispose.openSettings = function (name) {
         // Keep the actual plugin as the receiver. A frozen export, a private
         // field or a closure in the original callback must keep working.
@@ -1486,7 +1557,9 @@ R"JS(
         JS_NewCFunction(ctx, pluginEnabledQuery, "isEnabled", 1),
         JS_NewCFunction(ctx, loadUrlApi, "loadUrls", 0),
         JS_NewCFunction(ctx, loadServerListActions, "loadServerList", 0),
-        JS_NewCFunction(ctx, pluginCatalogQuery, "pluginCatalog", 1)
+        JS_NewCFunction(ctx, pluginCatalogQuery, "pluginCatalog", 2),
+        JS_NewCFunction(ctx, themeAction, "themeAction", 3),
+        JS_NewCFunction(ctx, requestPlugin, "requestPlugin", 2)
     };
     JSValue result = JS_Call(ctx, factory, JS_UNDEFINED, static_cast<int>(std::size(args)), args);
     for (auto& arg : args) JS_FreeValue(ctx, arg);
@@ -2716,6 +2789,26 @@ bool JsCompatRuntime::remount() {
     if (JS_IsException(val)) { JS_FreeValue(impl_->context, val); return false; }
     JS_FreeValue(impl_->context, val);
     return true;
+}
+
+bool JsCompatRuntime::shortcut(WORD word) {
+    auto* i=impl_;
+    if (!i || !i->context || !JS_IsFunction(i->context,i->cleanup)) return false;
+    auto* ctx=i->context;
+    i->budget(50);
+    panel::Value fn(ctx,JS_GetPropertyStr(ctx,i->cleanup,"shortcut"));
+    if (!JS_IsFunction(ctx,fn.v)) return false;
+    JSValue key=JS_NewUint32(ctx,word);
+    panel::Value result(ctx,JS_Call(ctx,fn.v,JS_UNDEFINED,1,&key));
+    if (JS_IsException(result.v)) {
+        panel::Value error(ctx,JS_GetException(ctx));
+        return false;
+    }
+    if (word) {
+        i->panelDirty=true;
+        if (!flushStorage()) return false;
+    }
+    return JS_ToBool(ctx,result.v)>0;
 }
 
 bool JsCompatRuntime::hasSettings() {

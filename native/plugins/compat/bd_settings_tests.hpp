@@ -295,7 +295,13 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
             getSettingsPanel() {
                 count=++this.#opened;
                 if (mode==="throw") throw Error("Example rejected");
-                if (mode==="unsupported") return "string markup";
+                if (mode==="unsupported") return {invalid:true};
+                if (mode==="form") return '<div id="form"><label><input type="checkbox" onchange="events.push(this.checked)">Allow &amp; remember</label>' +
+                    '<input name="Nick" value="initial" onchange="events.push(event.target.value)">' +
+                    '<button onclick="events.push(this.parentNode.id)">Confirm</button></div>';
+                if (mode==="dynamic") return '<button onclick="' + ['events','push(12)'].join('.') + '">Test</button>';
+                if (mode==="invalid") return "<div><script>events.push(42)</script></div>";
+                if (mode==="broken") return "<div><input type='checkbox'>";
                 if (mode==="html") {
                     const node=globalThis.rootNode=api.DOM.createElement("div");
                     const button=api.DOM.createElement("button",{"aria-label":"Original node",textContent:"Original"});
@@ -374,8 +380,19 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
         return fail("DOM listener");
     dialogKey(runtime,VK_ESCAPE);
     if (!check("!rootNode.isConnected && !rootNode.parentNode")) return fail("DOM detach");
+    runtime.debugRun("mode='form'");
+    if (!open() || !activate("Allow & remember") || !check("events.at(-1)===true") ||
+        !activate("Nick") || !typeSetting(runtime,L"Ada",VK_RETURN) || !check("events.at(-1)==='Ada'") ||
+        !activate("Confirm") || !check("events.at(-1)==='form'")) return fail("native HTML settings");
+    dialogKey(runtime,VK_ESCAPE);
+    for (const auto* mode:{"mode='dynamic'","mode='invalid'","mode='broken'"}) {
+        runtime.debugRun(mode);
+        if (runtime.editSettings({}).find("\"dialog\":true")!=std::string::npos ||
+            !check("!document.bpDialog && !document.head.firstChild && events.at(-1)==='form'"))
+            return fail("unsupported HTML setting");
+    }
     runtime.debugRun("mode='custom'");
-    if (!open() || !check("count===5") || !switchState(runtime,L"Custom switch",false) ||
+    if (!open() || !check("count===9") || !switchState(runtime,L"Custom switch",false) ||
         !activate("Custom switch") || !switchState(runtime,L"Custom switch",true) ||
         !activate("Checkbox") || !check("events.at(-1)==='box:true'")) return fail("components");
     if (!activate("Custom number") || !typeSetting(runtime,L"99",VK_RETURN) ||

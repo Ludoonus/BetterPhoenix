@@ -6,8 +6,10 @@
 #ifndef BETTERPHOENIX_PLUGIN_HOST_HPP
 #define BETTERPHOENIX_PLUGIN_HOST_HPP
 #include "../plugins/plugin_api.hpp"
+#include "compat/addon_catalog.hpp"
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,11 +25,12 @@ struct MusicSources {
     bool operator==(const MusicSources&) const = default;
 };
 
-// Only enabled keys cross the worker channel. A changed catalog revision
-// tells an existing worker when its locally scanned metadata needs refreshing.
+// Workers scan plugin metadata locally. The manager supplies enabled keys
+// and the theme library owned by the open profile.
 struct PluginRegistrySnapshot {
     std::string keys;
     uint32_t revision = 0;
+    compat::ThemeSnapshot themes;
     bool operator==(const PluginRegistrySnapshot&) const = default;
 };
 
@@ -83,6 +86,12 @@ public:
     HWND keyboardPanel(const std::wstring& id);
     MusicSources musicSources(const std::wstring& id);
     bool selectMusicSource(const std::wstring& id, const std::wstring& source);
+    void setPluginRequests(compat::PluginRequests requests);
+    bool hasRequest(const std::wstring& owner) const;
+    bool requestCurrent(const std::wstring& owner,const compat::PluginRequest& request) const;
+    std::optional<compat::PluginRequest> takeRequest(const std::wstring& owner);
+    bool pendingShortcut() const;
+    bool shortcut(const std::wstring& id, WORD word=0);
     bool hasSettings(const std::wstring& id);
     std::string editSettings(const std::wstring& id, const std::string& request);
     std::string pluginLog(const std::wstring& id) const;
@@ -90,6 +99,10 @@ public:
     bool requestSettings(const std::wstring& id, const std::string& request);
     bool pollView(const std::wstring& id, std::string& response);
     void setPanelCss(const std::string& css);
+    void setThemeLibrary(const std::vector<compat::PluginRecord>& entries, uint32_t enabled);
+    void confirmThemes(uint32_t enabled);
+    bool hasThemeChanges() const;
+    compat::ThemeChanges takeThemeChanges();
     void adoptWorkerRegistry(const PluginRegistrySnapshot& snapshot);
     void isolateScripts(const fs::path& executable);
     std::wstring status(const std::wstring& id) const;

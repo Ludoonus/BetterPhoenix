@@ -49,6 +49,7 @@ constexpr UINT_PTR kQuitTimer = 2;
 constexpr UINT_PTR kCssTimer = 3;
 constexpr UINT_PTR kOptionsTimer = 4;
 constexpr UINT_PTR kNavigationTimer = 5;
+constexpr UINT_PTR kShortcutTimer = 6;
 constexpr COLORREF kBackground = RGB(31, 27, 34);
 constexpr COLORREF kSidebar = RGB(22, 19, 26);
 constexpr COLORREF kCard = RGB(38, 33, 42);
@@ -98,7 +99,7 @@ constexpr int kPluginToggle = 811;
 constexpr int kPluginAdd = 812, kPluginSearch = 813, kPluginReload = 814, kPluginFolder = 815;
 constexpr int kPluginRemove = 816, kPluginUndo = 817;
 constexpr int kPluginLog = 828, kLogText = 829, kLogRefresh = 833;
-constexpr int kPluginFocus = 819, kMusicSource = 825;
+constexpr int kPluginFocus = 819, kMusicSource = 825, kReviewPlugin = 835;
 constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOptionsNext = 832;
 constexpr int kOptionAction = 840, kOptionText = 843, kOptionChoice = 846;
 constexpr int kCss = 820, kImportCss = 821, kClearCss = 822, kLinkedCss = 823, kCssMode = 824, kWallpaper = 834;
@@ -295,7 +296,7 @@ HICON makeIcon() {
     return icon;
 }
 
-enum class ResultKind { Links, Image, Scan, Refresh, Save, Export, Launch };
+enum class ResultKind { Links, Image, Scan, Refresh, Save, PluginThemes, Export, Launch };
 struct Result {
     ResultKind kind = ResultKind::Save;
     bp::ImageInfo image;
@@ -368,6 +369,7 @@ public:
             // A bad externally edited sheet must not block startup. The editor
             // reports the error after the controls have been created.
         }
+        publishThemes();
         plugins_.startEnabled();
     }
     ~App() {
@@ -436,6 +438,29 @@ public:
                 }
                 continue;
             }
+            // A shortcut is an explicit action on the selected plugin. Only
+            // accept it in our list, never in search, text fields or Phoenix.
+            if (page_==2 && !busy_ && !updateRestarting_ && !archive_ && optionsId_.empty() &&
+                (message.message==WM_KEYDOWN || (message.message==WM_SYSKEYDOWN && message.wParam==VK_F10)) &&
+                message.hwnd==control(kPluginList) && GetFocus()==message.hwnd && GetKeyState(VK_MENU)>=0) {
+                const auto key=message.wParam;
+                const bool shift=GetKeyState(VK_SHIFT)<0, ctrl=GetKeyState(VK_CONTROL)<0;
+                if ((key>=VK_F1 && key<=VK_F24) || (ctrl && shift && key>='A' && key<='Z')) {
+                    const auto* plugin=selectedPlugin();
+                    if (plugin && plugin->running && plugins_.shortcut(plugin->id)) {
+                        if (!(message.lParam&(1LL<<30))) {
+                            const auto flags=(shift ? HOTKEYF_SHIFT : 0) | (ctrl ? HOTKEYF_CONTROL : 0);
+                            if (!plugins_.shortcut(plugin->id,MAKEWORD(key,flags)))
+                                setMessage(L"Please try that shortcut again.",true);
+                            else {
+                                shortcutUntil_=GetTickCount64()+750;
+                                SetTimer(hwnd_,kShortcutTimer,32,nullptr);
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
             if (message.message==WM_KEYDOWN && !busy_ && !updateRestarting_) {
                 const auto key=message.wParam;
                 const bool ctrl=(GetKeyState(VK_CONTROL)&0x8000)!=0;
@@ -477,6 +502,7 @@ private:
     bp::updates::Manager updates_;
     bp::PluginHost plugins_;
     std::vector<bp::PluginInfo> pluginList_;
+    ULONGLONG shortcutUntil_=0;
     bool viewingLog_ = false;
     std::wstring optionsId_, optionsName_;
     std::vector<bp::options::Row> optionsRows_;
@@ -642,6 +668,7 @@ private:
         button(L"Settings", kPluginSettings);
         add(L"COMBOBOX", L"Music source", CBS_DROPDOWNLIST | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL, kMusicSource);
         button(L"Focus controls", kPluginFocus);
+        button(L"Review request...", kReviewPlugin);
         button(L"Back to plugins", kOptionsBack);
         button(L"Previous", kOptionsPrev);
         button(L"Next", kOptionsNext);
@@ -786,6 +813,7 @@ private:
         move(kPluginUndo, left + 486, 490, 114, 38); show(kPluginUndo, listing);
         move(kMusicSource, left + 106, 536, content - 274, 222);
         move(kPluginFocus, left + content - 154, 536, 154, 34);
+        move(kReviewPlugin,left,574,158,31);
         layoutOptions(left, content);
         refreshEnabled(); invalidate();
     }
@@ -830,6 +858,11 @@ private:
     void refreshPanelAction() {
         const auto* plugin = page_==2 && optionsId_.empty() ? selectedPlugin() : nullptr;
         refreshMusic(plugin);
+        const bool review=plugin && !archive_ && plugin->running && plugins_.hasRequest(plugin->id);
+        if (review!=((GetWindowLongPtrW(control(kReviewPlugin),GWL_STYLE)&WS_VISIBLE)!=0)) {
+            show(kReviewPlugin,review);
+            invalidate();
+        }
         const bool available = plugin && plugin->running && plugins_.keyboardPanel(plugin->id);
         const HWND buttonWindow=control(kPluginFocus);
         if (available != ((GetWindowLongPtrW(buttonWindow,GWL_STYLE)&WS_VISIBLE)!=0)) {
@@ -1073,6 +1106,7 @@ private:
         if (result->kind == ResultKind::Image && !scanned_)
             acceptClients(std::move(result->clients));
         if (!result->error.empty()) {
+            if (result->kind==ResultKind::PluginThemes) plugins_.confirmThemes(enabledThemes());
             if (result->kind == ResultKind::Image && !preview_ && !result->fallbackImage.file.empty()) {
                 try { setPreview(std::move(result->fallbackImage)); }
                 catch (...) { /* Preserve the original import error if the saved preview is unavailable. */ }
@@ -1124,6 +1158,9 @@ private:
                 if (page_ == 3) setMessage(clients_.empty() ? L"Could not find an installed copy of Phoenix." : L"Phoenix is ready to connect.");
                 else setMessage(dirty_ ? L"Unsaved changes." : L"");
                 break;
+            case ResultKind::PluginThemes:
+                changeLayers(result->savedTheme.layers,currentTheme_,false,true);
+                [[fallthrough]];
             case ResultKind::Save:
                 theme_ = result->savedTheme; dirty_ = false; pendingRevision_ = result->revision; nativeFeedback_.clear();
                 refreshUntil_ = GetTickCount64() + 5000;
@@ -1330,7 +1367,57 @@ private:
         show(kLayerList,page_==kThemes && !theme_.layers.empty());
         InvalidateRect(list,nullptr,FALSE);
     }
-    void changeLayers(std::vector<bp::ThemeLayer> layers,size_t selected,bool undo=false) {
+    uint32_t enabledThemes() const {
+        static_assert(bp::theme_library::maxThemes<=bp::compat::maxThemeEntries);
+        uint32_t bits=0;
+        for (size_t i=0;i<theme_.layers.size();++i)
+            if (theme_.layers[i].enabled) bits|=uint32_t{1}<<i;
+        return bits;
+    }
+    void publishThemes() {
+        std::vector<bp::compat::PluginRecord> entries;
+        for (const auto& layer:theme_.layers) {
+            const auto& item=*layer.source;
+            const auto name=bp::utf8(item.title());
+            entries.push_back({name,name,bp::utf8(item.fileName),bp::utf8(item.field("@version")),
+                               bp::utf8(item.field("@author")),bp::utf8(item.field("@description"))});
+        }
+        plugins_.setThemeLibrary(entries,enabledThemes());
+    }
+    void applyThemeRequests() {
+        if (busy_ || updateRestarting_ || closing_) return;
+        const auto changes=plugins_.takeThemeChanges();
+        if (changes.empty()) return;
+        const auto before=enabledThemes();
+        const auto next=changes.apply(before);
+        try {
+            auto snapshot=theme_;
+            bool different=false;
+            for (size_t i=0;i<snapshot.layers.size();++i) {
+                const bool active=(next & (uint32_t{1}<<i))!=0;
+                if (snapshot.layers[i].enabled!=active) different=true;
+                snapshot.layers[i].enabled=active;
+            }
+            if (!different) {
+                plugins_.confirmThemes(before);
+                return;
+            }
+            bp::theme_library::validate(snapshot.layers);
+            // Never commit other edits as a side effect of a plugin action.
+            if (dirty_) {
+                changeLayers(std::move(snapshot.layers),currentTheme_,false,true);
+                return;
+            }
+            startJob(ResultKind::PluginThemes,L"Applying themes...",[this,snapshot](Result& result) {
+                result.revision=model_.save(snapshot);
+                result.savedTheme=snapshot;
+            });
+        } catch (const std::exception& error) {
+            plugins_.confirmThemes(before);
+            setMessage(bp::wide(error.what()),true);
+        }
+    }
+    void changeLayers(std::vector<bp::ThemeLayer> layers,size_t selected,bool undo=false,bool fromPlugin=false) {
         bp::theme_library::validate(layers);
         if (undo) undoThemes_.reset();
         else {
@@ -1338,11 +1425,13 @@ private:
             undoThemeIndex_=currentTheme_;
         }
         theme_.layers=std::move(layers);
+        if (fromPlugin) plugins_.confirmThemes(enabledThemes());
+        else publishThemes();
         refreshThemes(selected);
         changed();
         showCssSummary();
         layout();
-        if (page_==kThemes) SetFocus(control(theme_.layers.empty() ? kLayerAdd : kLayerList));
+        if (!fromPlugin && page_==kThemes) SetFocus(control(theme_.layers.empty() ? kLayerAdd : kLayerList));
         setMessage(L"Preview updated. Save and apply to keep your changes.");
     }
     void editLayer(int id) {
@@ -1963,33 +2052,75 @@ private:
         SendMessageW(list, LB_SETCURSEL, chosen, 0);
         refreshEnabled(); invalidate();
     }
-    void togglePlugin(bool reload = false) {
-        const auto* plugin = selectedPlugin();
-        if (!plugin || !plugin->available) { setMessage(L"Select an available plugin first.", true); return; }
-        const bool enable = !plugin->enabled;
-        const auto id = plugin->id;
-        const auto name = plugin->name;
-        const auto changes = reload ? bp::PluginPlan{} : plugins_.plan(id, enable);
-        if (!changes.error.empty()) { setMessage(changes.error, true); return; }
-        if (!changes.also.empty()) {
-            const std::wstring action = enable ? L"Enable" : L"Disable";
-            std::wstring message = name + (enable ? L" needs these plugins." : L" is used by these plugins.");
-            for (const auto& key : changes.also) {
-                const auto peer = std::find_if(pluginList_.begin(), pluginList_.end(),
-                    [&](const auto& item) { return item.id == key; });
-                if (peer == pluginList_.end()) { refreshPlugins(id); return; }
-                message += L"\n\n•  " + key;
-                if (peer->capabilities & BPH_CAP_MEDIA_CONTROL) message += L"  (media controls)";
-                else if (peer->capabilities & BPH_CAP_MEDIA_READ) message += L"  (media information)";
+    void changePlugin(const bp::PluginInfo& plugin,bool reload,const std::wstring& owner={},
+                      const bp::compat::PluginRequest* request=nullptr) {
+        const bool enable=!plugin.enabled;
+        const auto id=plugin.id;
+        const auto name=plugin.name;
+        const auto changes=reload ? bp::PluginPlan{} : plugins_.plan(id,enable);
+        if (!changes.error.empty()) { setMessage(changes.error,true); return; }
+        if (!owner.empty() || !changes.also.empty()) {
+            const std::wstring action=reload ? L"Reload" : enable ? L"Enable" : L"Disable";
+            const auto describe=[](const bp::PluginInfo& item) {
+                auto text=item.id;
+                if (item.runtime.empty()) text+=L"  (native code with full app access)";
+                else if (item.capabilities&BPH_CAP_MEDIA_CONTROL) text+=L"  (media controls)";
+                else if (item.capabilities&BPH_CAP_MEDIA_READ) text+=L"  (media information)";
+                return text;
+            };
+            std::wstring message;
+            if (!owner.empty()) message=owner+L" requested this change.\n\n"+action+L" "+describe(plugin)+L"?";
+            if (!changes.also.empty()) {
+                if (!message.empty()) message+=L"\n\n";
+                message+=name+(enable ? L" needs these plugins." : L" is used by these plugins.");
+                for (const auto& key:changes.also) {
+                    const auto peer=std::find_if(pluginList_.begin(),pluginList_.end(),
+                        [&](const auto& item){return item.id==key;});
+                    if (peer==pluginList_.end()) { refreshPlugins(id); return; }
+                    message+=L"\n\n•  "+describe(*peer);
+                }
+                message+=L"\n\n"+action+L" them together?";
             }
-            message += L"\n\n" + action + L" them together?";
-            if (MessageBoxW(hwnd_, message.c_str(), (action + L" linked plugins?").c_str(),
-                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) return;
+            const auto title=owner.empty() ? action+L" linked plugins?" : std::wstring(L"Review plugin change");
+            if (MessageBoxW(hwnd_,message.c_str(),title.c_str(),MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES) {
+                if (!owner.empty()) setMessage(L"Request declined. Your plugins are unchanged.");
+                return;
+            }
         }
-        const bool ok = reload ? plugins_.reload(id) : plugins_.setEnabled(id, enable, changes.also);
-        if (ok) setMessage((reload ? L"Reloaded " : enable ? L"Enabled " : L"Disabled ") + name + L".");
-        else setMessage(plugins_.status(id), true);
-        refreshPlugins(id);
+        if (request) {
+            refreshPlugins(owner);
+            if (!plugins_.requestCurrent(owner,*request)) {
+                setMessage(L"The plugin list changed. Please try the shortcut again.");
+                return;
+            }
+        }
+        const bool ok=reload ? plugins_.reload(id) : plugins_.setEnabled(id,enable,changes.also);
+        if (ok) setMessage((reload ? L"Reloaded " : enable ? L"Enabled " : L"Disabled ")+name+L".");
+        else setMessage(plugins_.status(id),true);
+        refreshPlugins(owner.empty() ? id : owner);
+    }
+    void togglePlugin(bool reload=false) {
+        const auto* plugin=selectedPlugin();
+        if (!plugin || !plugin->available) { setMessage(L"Select an available plugin first.",true); return; }
+        changePlugin(*plugin,reload);
+    }
+    void reviewPlugin() {
+        const auto* plugin=selectedPlugin();
+        if (!plugin || !plugin->running || busy_ || updateRestarting_) return;
+        const auto owner=plugin->id;
+        const auto request=plugins_.takeRequest(owner);
+        refreshPanelAction();
+        if (request) {
+            const auto target=std::find_if(pluginList_.begin(),pluginList_.end(),[&](const auto& item) {
+                return item.available && bp::utf8(item.id)==request->id &&
+                       item.enabled!=(request->action==bp::compat::PluginAction::Enable);
+            });
+            if (target!=pluginList_.end()) {
+                changePlugin(*target,request->action==bp::compat::PluginAction::Reload,owner,&*request);
+                return;
+            }
+        }
+        setMessage(L"That request has expired. Your plugins are unchanged.");
     }
     void removeScript() {
         const auto* plugin = selectedPlugin();
@@ -2258,6 +2389,7 @@ private:
         case kPluginRemove: removeScript(); break;
         case kPluginUndo: if (!removedScript_.empty()) installScript(removedScript_); break;
         case kPluginToggle: togglePlugin(); break;
+        case kReviewPlugin: reviewPlugin(); break;
         }
     }
     void drawButton(const DRAWITEMSTRUCT& item) {
@@ -2476,9 +2608,13 @@ private:
         } else if (page_ == 2) {
             const bool empty = SendMessageW(control(kPluginList), LB_GETCOUNT, 0, 0) == 0;
             if (!musicOwner_.empty()) label(dc, L"Music source", left, 542, 102, 24, true, kText);
+            else if (const auto* p=selectedPlugin(); p && p->running && plugins_.shortcut(p->id))
+                label(dc,L"Use F1–F24 or Ctrl+Shift+letter in this list.",left,542,content-164,24);
             else label(dc, empty ? L"No matches. Clear the search or add a plugin."
                             : L"Drop a ZIP, plugin folder or .plugin.js file here.", left, 542, content - 164, 24);
-            label(dc, L"Close to tray while plugins run. Native DLLs have full app access.", left, 570, content, 24);
+            if (IsWindowVisible(control(kReviewPlugin)))
+                label(dc,L"This plugin wants to change an installed plugin.",left+172,578,content-172,24);
+            else label(dc, L"Close to tray while plugins run. Native DLLs have full app access.", left, 570, content, 24);
         } else if (page_ == 3) {
             roundedRect(dc, rect(left, 118, content, 178), kCard, kBorder, scale(14));
             std::wstring title = !scanned_ && selectedClient_.empty() ? L"Looking for Phoenix..." :
@@ -2689,9 +2825,17 @@ private:
             if (wparam == kNavigationTimer) { syncNavigation(); return 0; }
             if (wparam == kOptionsTimer) { pollOptions(); return 0; }
             if (wparam == kCssTimer) { KillTimer(hwnd_, kCssTimer); showCssSummary(); return 0; }
+            if (wparam==kShortcutTimer) {
+                if (GetTickCount64()<shortcutUntil_ && (busy_ || plugins_.pendingShortcut())) return 0;
+                KillTimer(hwnd_,kShortcutTimer);
+                applyThemeRequests();
+                refreshPanelAction();
+                return 0;
+            }
             if (wparam == kStatusTimer) {
                 updateNativeStatus(); maybeCheckUpdates();
                 auto warning = plugins_.stopTimedOut();
+                applyThemeRequests();
                 if (page_==2) refreshPanelAction();
                 if (!warning.empty()) { if (!optionsId_.empty() && !plugins_.hasSettings(optionsId_)) { closeOptions(); layout(); } if (page_ == 2) refreshPlugins(); setMessage(std::move(warning), true); }
                 else if (auto notice = plugins_.takeNotice(); !notice.empty() && !busy_ && !messageError_)

@@ -49,13 +49,15 @@ Images are fully decoded before acceptance, with source limits of **20 MiB / 32 
 
 ## Install and manage themes
 
-**Available in the development build.** On v0.1.13 and earlier, use [Quick CSS](#quick-css-and-plugins-in-the-new-preview) to edit a single copy.
+**Available in v0.1.14 and later.** On v0.1.13 and earlier, use [Quick CSS](#quick-css-and-plugins-in-the-new-preview) to edit a single copy.
 
 1. Open **Themes**. Drop a `.theme.css` file, a plain CSS file, a local folder or a ZIP onto the list. You can also choose **Add theme** or paste a direct HTTPS stylesheet address and choose **Add link**. Try [Lagoon](../examples/Lagoon.theme.css) for a self-contained example.
 2. If the theme uses other stylesheets, choose **Load linked CSS**. Review each site. If a download refers to another site, BetterPhoenix asks again before contacting it. Choose **No** to cancel the import or refresh. A file that contains only links starts disabled until you load its styles and enable it.
 3. Select a row. Use **Enable** or **Disable**, then **Move up** or **Move down**. Enabled styles load from top to bottom. Quick CSS comes last. CSS specificity and `!important` still apply. The swatches show the combined palette.
 4. For an image, choose **Use background** on the theme that provides it. Check the source and approve the image separately. A saved background is independent of theme order. Change or remove it on **Background**.
 5. Choose **Save and apply** or press **Ctrl+S**. Theme previews can already affect plugin panels and the current-page outline. The native palette needs a [connected Phoenix client](#use-the-native-windows-renderer).
+
+To bind a key to a theme, use the original [Toggle Your Stuff plugin](LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut). A shortcut updates the preview when you have unsaved edits. Otherwise it updates the saved theme switches.
 
 ![Themes in a 920 × 720 test window with Lagoon enabled and the original ClearVision and midnight entries disabled](../assets/screenshots/theme-library.png)
 
@@ -211,7 +213,7 @@ Choosing **Use background…** in this example fits the entire image against the
 2. Choose **Load linked CSS**. Review the sites and choose **Yes** for this download only. **No** keeps the editor as it is. **Cancel download** stops the current load.
 3. Review the palette count and the CSS. **Save and apply** keeps the combined copy in your profile. Restarting and editing work offline. To refresh it, reopen the original file or paste its link again.
 
-The manager contacts only the listed sites. Each one can see your request. It downloads CSS over HTTPS on the default port and accepts `text/css`. The development build also accepts `text/plain` for direct `.css` URLs, including raw repository files. Use a direct file link without a query string or fragment. Redirects, cookies, automatic authentication, unsupported import conditions, images, fonts and new sites introduced by downloaded CSS are skipped or rejected. A failed request leaves the editor unchanged. The command-line palette tool stays offline.
+The manager contacts only the listed sites. Each one can see your request. It downloads CSS over HTTPS on the default port and accepts `text/css`. Version 0.1.14 also accepts `text/plain` for direct `.css` URLs, including raw repository files. Use a direct file link without a query string or fragment. Redirects, cookies, automatic authentication, unsupported import conditions, images, fonts and new sites introduced by downloaded CSS are skipped or rejected. A failed request leaves the editor unchanged. The command-line palette tool stays offline.
 
 **Versions 0.1.8 and later** also handle themes that mix local files and HTTPS imports. For example, a local palette can load first, a linked stylesheet second and the author’s overrides last. Drop the original file or folder and choose **Load linked CSS** before editing the imported sections. Local and linked files share the file and nesting limits. Reopen the original to review unresolved links after restarting or changing the imports.
 

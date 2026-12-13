@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace bp::compat {
+
+// No workspaces, state, scripts or cross-worker references are exposed.
+struct PluginRecord {
+    std::string id, name, filename, version, author, description;
+    bool operator==(const PluginRecord&) const = default;
+};
+struct PluginCatalog {
+    std::vector<PluginRecord> entries;
+    uint32_t revision = 0;
+};
+
+enum class PluginAction : uint32_t { Enable = 1, Disable, Reload };
+struct PluginRequest {
+    std::string id;
+    uint32_t revision;
+    PluginAction action;
+};
+using PluginRequests = std::function<bool(const PluginRequest&)>;
+
+// A bit denotes the corresponding position in one immutable library revision.
+// Keep toggles relative until the manager applies them. Concurrent workers
+// can then toggle the same entry twice without losing one of the actions.
+struct ThemeChanges {
+    uint32_t revision = 0;
+    uint32_t fixed = 0;
+    uint32_t value = 0;
+
+    bool reconcile = false;
+    bool empty() const { return !reconcile && !(fixed | value); }
+    uint32_t apply(uint32_t before) const { return (before & ~fixed) ^ value; }
+    void append(ThemeChanges next) {
+        if (revision != next.revision || next.empty()) return;
+        reconcile = true;
+        value = next.apply(value);
+        fixed |= next.fixed;
+    }
+};
+
+inline constexpr size_t maxThemeEntries = 32;
+inline constexpr size_t maxThemeMetadata = 96 * 1024;
+
+// Only public header fields and filenames cross the channel. The original
+// CSS, linked resources and the user's paths stay in the desktop profile.
+struct ThemeSnapshot {
+    uint32_t revision = 0;
+    uint32_t enabled = 0;
+    std::string metadata;
+    bool operator==(const ThemeSnapshot&) const = default;
+
+    static ThemeSnapshot build(const std::vector<PluginRecord>& entries, uint32_t epoch, uint32_t active) {
+        ThemeSnapshot result{epoch, active, {}};
+        if (entries.size() > maxThemeEntries) throw std::length_error("Too many themes");
+        for (const auto& item : entries) {
+            for (const auto* field : {&item.name, &item.filename, &item.version, &item.author, &item.description}) {
+                if (field->size() >= maxThemeMetadata - result.metadata.size() ||
+                    field->find('\0') != std::string::npos)
+                    throw std::length_error("Invalid theme metadata");
+                result.metadata.append(*field);
+                result.metadata.push_back('\0');
+            }
+        }
+        return result;
+    }
+    std::vector<PluginRecord> entries() const {
+        std::vector<PluginRecord> result;
+        size_t at = 0;
+        if (metadata.size() > maxThemeMetadata) return {};
+        while (at < metadata.size()) {
+            if (result.size() == maxThemeEntries) return {};
+            auto& item = result.emplace_back();
+            for (auto* field : {&item.name, &item.filename, &item.version, &item.author, &item.description}) {
+                const auto end = metadata.find('\0', at);
+                if (end == std::string::npos) return {};
+                field->assign(metadata, at, end - at);
+                at = end + 1;
+            }
+            if (item.name.empty() || item.filename.empty()) return {};
+            item.id = item.name;
+        }
+        return result;
+    }
+};
+
+struct ThemeCatalog : PluginCatalog {
+    uint32_t enabled = 0;
+    ThemeChanges pending{};
+
+    void adopt(const ThemeSnapshot& snapshot) {
+        if (revision != snapshot.revision) {
+            entries = snapshot.entries();
+            revision = snapshot.revision;
+            pending = {revision};
+        }
+        enabled = pending.apply(snapshot.enabled);
+    }
+    enum Action : uint32_t { Query, Enable, Disable, Toggle };
+    bool update(uint32_t index, uint32_t action) {
+        if (index >= entries.size() || index >= maxThemeEntries || action > Toggle) return false;
+        const auto bit = uint32_t{1} << index;
+        const bool active = (enabled & bit) != 0;
+        if (action == Query) return active;
+        if (action != Toggle && (action == Enable) == active) return false;
+        const ThemeChanges delta{revision, action == Toggle ? 0u : bit, action == Disable ? 0u : bit};
+        pending.append(delta);
+        enabled = delta.apply(enabled);
+        return true;
+    }
+    ThemeChanges take() {
+        const auto result = pending;
+        pending = {revision};
+        return result;
+    }
+};
+} // namespace bp::compat

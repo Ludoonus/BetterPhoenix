@@ -459,7 +459,7 @@ R"panel(    function draw(item,left,top,ops,ancestors) {
             const id=focusable ? controlIds.get(node) : 0;
             const check=props.role==="switch" || props.role==="checkbox" || props.role==="radio";
             const expanded=props["aria-expanded"]!=null;
-            const role=item.file ? "file" : field ? (props.type==="hotkey" ? "hotkey" : "textbox") :
+            const role=item.file ? "file" : field ? (props.type==="hotkey" || node.bpKeyInput ? "hotkey" : "textbox") :
                 item.range ? "slider" : check ? props.role :
                 props.role==="link" || tag==="A" ? "link" : expanded ? "disclosure" : "button";
             const value=field ? item.field??"" : item.range ? String(props["aria-valuetext"]??props.value??props.min??0).slice(0,128)
@@ -717,11 +717,17 @@ R"panel(    function send(node,prop,value) {
         if (p.disabled || p.type!=="file") return false;
         return send(node,"onChange",{type:"change",target:node,currentTarget:node,paths,failed});
     }
-    function finishEdit(id,value) {
+    function finishEdit(id,value,shortcut) {
         const hit=hits.find(h=>h.id===id && isField(h));
         if (!hit || !dialog || !hit.node.isConnected || !dialog.contains(hit.node)) return false;
         const {node}=hit, p=node.props||node;
-        if (p.disabled || p.readOnly || hit.role==="file" || value===hit.value) return false;
+        if (p.disabled || p.readOnly || hit.role==="file") return false;
+        if (node.bpKeyInput && shortcut) {
+            const event=document.bpShortcutEvent(shortcut);
+            event.target=event.currentTarget=node;
+            if (node.onkeydown?.(event)===false || event.defaultPrevented || !node.isConnected) return true;
+        }
+        if (value===hit.value) return false;
         node.value=value;
         if (p.type==="number") node.valueAsNumber=value.trim() ? Number(value) : NaN;
         send(node,"onInput",{type:"input",target:node,currentTarget:node});
@@ -781,6 +787,7 @@ R"panel(    function send(node,prop,value) {
             (hit.y<0 || hit.y+hit.h>scroll.page)) {
             // First reveal a control scrolled out of sight. Do not activate
             // a hidden action on the user's first keypress.
+            focus(hit.node);
             revealFocus=true;
             return true;
         }
@@ -790,7 +797,7 @@ R"panel(    function send(node,prop,value) {
         const backwards=key==="BackTab";
         const e={type:"keydown",key:backwards?"Tab":key,shiftKey:backwards,target:node,currentTarget:node,
             defaultPrevented:false,preventDefault(){this.defaultPrevented=true;},stopPropagation(){}};
-        if (node && !id) {
+        if (node && !id && !node.bpKeyInput) {
             send(node,"onKeyDown",e);
             if (e.defaultPrevented || !node.isConnected || (node.props||node).disabled) return true;
         }
@@ -830,7 +837,7 @@ R"panel(    function send(node,prop,value) {
         if (type.startsWith("key:")) return keyboard(type.slice(4),rangeId);
         if (!popupRoot && dialog!==document.bpDialog) return false;
         if (type==="files") return finishFiles(rangeId,x,y);
-        if (type==="edit") return finishEdit(rangeId,x);
+        if (type==="edit") return finishEdit(rangeId,x,y);
         if(rangeId) {
             const active=hits.find(h=>h.range===rangeId);
             return !!active && (popupRoot ?? document.body).contains(active.node) && moveRange(active,x,type);

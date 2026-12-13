@@ -75,7 +75,7 @@ In v0.1.13 and later, **Settings** also works for enabled `.plugin.js` files tha
 
 To try it, review [Demo Plugin 0.1.0 by Zerebos](https://gist.github.com/zerebos/b13adc05f22df008ee5d0411d9d18ff0/46f4c64a45090f80cf7042851ef59fd3d5603a69) and save the [original file](https://gist.githubusercontent.com/zerebos/b13adc05f22df008ee5d0411d9d18ff0/raw/d16539a772bb840bfc3a66a6560738f7a347ecd6/DemoPlugin.plugin.js) as `DemoPlugin.plugin.js`. Drop it on the manager and enable **Demo Plugin**. Dismiss the changelog and open **Settings**. Turn on **Panel Root Setting**. In **View log**, look for `grandOverride true`. The demo logs changes and saves its version. Its example switches reset on reopening.
 
-BetterPhoenix renders supported React elements and detached DOM elements in the plugin worker. Unsupported panel formats report an error. HTML strings, arbitrary browser APIs and full visual parity remain open work. [Compatibility details](VENCORD_COMPAT.md#betterdiscord-settings) list the current controls.
+BetterPhoenix renders React elements, detached DOM elements and [supported HTML forms](VENCORD_COMPAT.md#betterdiscord-settings) inside the plugin worker. Unsupported panel formats report an error. Browser APIs and full visual parity remain open work. [Compatibility details](VENCORD_COMPAT.md#betterdiscord-settings) list the current controls.
 
 After building and packaging on Windows, use the original file for the following check.
 
@@ -84,6 +84,28 @@ npm run package:check -- --settings-demo "C:\path\to\DemoPlugin.plugin.js"
 ```
 
 The check requires SHA-256 `60643ad0a76297afecd36177183eadb3c54f2fe0dee874467373d82398d24c6e`. It compares the installed bytes before and after two launches in a disposable profile. Add `--settings-picker` on an interactive desktop to test cancelling and selecting a generated PNG in the Windows picker. Add `--live-plugins` to exercise the portable manager against one open Phoenix window.
+
+### Switch themes and plugins with a shortcut
+
+**From v0.1.14**, [Toggle Your Stuff](https://betterdiscord.app/plugins/Toggle%20Your%20Stuff) can use its own saved shortcuts in the BetterPhoenix plugin list. The original script chooses which action matches the key. BetterPhoenix supplies the theme and plugin lists and the native controls.
+
+1. Add a theme such as [Lagoon](../examples/Lagoon.theme.css) under **Themes**. Choose **Save and apply**.
+2. Review [version 1.2.4 by square](https://github.com/Inve1951/BetterDiscordStuff/blob/73798454502652c0a996d637cb093bcc7578e672/plugins/toggleYourStuff.plugin.js). Save the [original file](https://raw.githubusercontent.com/Inve1951/BetterDiscordStuff/73798454502652c0a996d637cb093bcc7578e672/plugins/toggleYourStuff.plugin.js) as `toggleYourStuff.plugin.js`, drop it on **Plugins** and enable **Toggle-Your-Stuff**.
+3. With Phoenix open and **Plugins ready** visible, choose **Settings**. Under **Themes**, select the hotkey field for Lagoon. Press **F8**, then **Enter**. Close settings with **Esc**.
+4. Click the plugin's row in BetterPhoenix and press **F8**. Check Lagoon’s switch on **Themes**. Repeat the shortcut to restore it. If you have unsaved edits, changes stay in the preview until you save.
+5. For a plugin shortcut, use a different key under **Plugins** in the same form. Press it with the switcher selected, then choose **Review request**. Check the target and any linked plugins. Choose **Yes** to make the change or **No** to leave them alone.
+
+Shortcuts work while the **Plugins** list has focus. Use **F1–F24** or **Ctrl+Shift+letter**. In this plugin, check **Ctrl** and **Shift** beside the chosen letter for the modifiers to match. The manager sends each shortcut to the selected, running plugin. It does not listen to typing in the search box, Discord chat or other apps.
+
+![The original plugin’s native settings form with F8 assigned to a test theme named Breeze](../assets/screenshots/theme-shortcut.png)
+
+To repeat the test with the pinned file on Windows, build and package the app, then run
+
+```powershell
+npm run package:check -- --theme-shortcut "C:\path\to\toggleYourStuff.plugin.js"
+```
+
+The check pins SHA-256 `4e9c281ac4e5592ff90a171aae4a8fcdf7f00e38fa8b3c4e67e7b54471a1e555`, compares the installed bytes before and after use, and exercises the original form and key handler across two launches. Add `--live-plugins` with one visible Phoenix desktop window to verify the navigation outline, review flow and saved state. The live test uses disposable profiles and sends input only to BetterPhoenix windows.
 
 ### View a plugin log
 
@@ -193,6 +215,8 @@ A `plugin.json` package declares its own relative JavaScript entry. A `manifest.
 | `indexedDB` (v0.1.7 and later) | Per-plugin version 1 databases with explicit keys, single-store transactions and up to 64 KiB per serialized database. See [supported operations](VENCORD_COMPAT.md#plugin-databases). |
 | [`BdApi.Utils`](#betterdiscord-utilities) | Search component trees, merge settings and debounce callbacks in v0.1.8 and later. |
 | `BdApi.DataStore` | Legacy string access using `get`, `set` and `delete`. |
+| `BdApi.Themes` | List installed themes with `getAll()`, or use `get` and `isEnabled` with the exact name or filename. `enable`, `disable` and `toggle` change a local switch. No downloads or CSS files are exposed. |
+| `BdApi.Plugins.enable`, `disable`, `toggle` and `reload` | Request a change to an installed plugin. Choose **Review request** on the requesting plugin to confirm. `isEnabled` reflects committed state. |
 | `BdApi.Plugins.get(idOrFile)` and `getAll()` | Read metadata for installed plugins, including disabled ones. Available in v0.1.12 and later. |
 | `BdApi.Plugins.isEnabled(idOrFile)` | Check an enabled plugin by ID or an installed script by filename. Also available on `new BdApi(name).Plugins`. |
 | [`BdApi.UI.showToast(message, options)`](VENCORD_COMPAT.md#toast-messages) | The manager shows a short message. Versions 0.1.8 and later also show a temporary, click-through message over Phoenix with plugin windows enabled. |

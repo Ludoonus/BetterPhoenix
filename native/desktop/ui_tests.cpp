@@ -10,6 +10,9 @@
 #include "updates.hpp"
 #include "../probe/media_fixture.hpp"
 #include <commctrl.h>
+#include <oleacc.h>
+#include <wrl/client.h>
+#pragma comment(lib,"oleacc.lib")
 #include <psapi.h>
 #include <tlhelp32.h>
 #include <memory>
@@ -535,7 +538,11 @@ void verifyOriginalUrl(const fs::path& exe) {
                 send(GetDlgItem(dialog,declineExtra && before ? IDNO : IDYES),BM_CLICK);
                 return false;
             }
-            return !confirmed.empty() && IsWindowEnabled(control(app,852)) && IsWindowEnabled(app.window);
+            // A message box briefly re-enables its owner before the next
+            // network job disables the controls. Wait for the actual result.
+            if (confirmed.empty() || !IsWindowEnabled(app.window) || !IsWindowEnabled(control(app,852))) return false;
+            if (declineExtra) return confirmed.size()>1 && text(control(app,700)).find(L"No new sites contacted")!=std::wstring::npos;
+            return send(control(app,853),LB_GETCOUNT)==1 && text(control(app,851)).empty();
         },"Timed out reviewing linked styles",21000);
         return confirmed.size();
     };
@@ -955,9 +962,159 @@ void verifyManagedMusic(const fs::path& exe, DWORD secondPid) {
     std::cout << "PASS managed music original plugin two players pause seek resume persisted source retirement explicit reconnect cleanup\n";
 }
 
-void verifyCurrentLink(const fs::path& exe) {
+// Route every action to the test manager or its verified child. Phoenix is
+// a read-only target for the existing outline check.
+void configureShortcut(OwnedApp& app,DWORD pid,HWND client,const wchar_t* name,BYTE key) {
+    click(app,818);
+    HWND dialog{};
+    wait(app,[&]{
+        LayerProbe sample{pid,client};
+        sample.dialogWidth=560;
+        EnumWindows(findLayer,reinterpret_cast<LPARAM>(&sample));
+        dialog=sample.dialog;
+        return dialog && sample.shade && sample.count==1;
+    },"Missing original shortcut settings dialog");
+    Microsoft::WRL::ComPtr<IAccessible> reader;
+    require(SUCCEEDED(AccessibleObjectFromWindow(dialog,static_cast<DWORD>(OBJID_CLIENT),IID_PPV_ARGS(&reader))),
+        "Missing native form accessibility");
+    VARIANT child{};
+    child.vt=VT_I4;
+    long count{};
+    require(reader->get_accChildCount(&count)==S_OK,"Unreadable settings");
+    for (child.lVal=1;child.lVal<=count;++child.lVal) {
+        BSTR label{};
+        reader->get_accName(child,&label);
+        const bool match=label && std::wstring_view(label)==name;
+        SysFreeString(label);
+        if (match) break;
+    }
+    require(child.lVal<=count,"The original form did not list the installed theme");
+    HWND field{};
+    const auto find=[&] {
+        HWND w{};
+        while ((w=FindWindowExW(nullptr,w,HOTKEY_CLASSW,nullptr))) {
+            DWORD worker{};
+            if (GetWindowThreadProcessId(w,&worker) && worker==pid && IsWindowVisible(w) &&
+                GetPropW(w,L"BetterPhoenix.PopupOwner")==dialog) { field=w; return true; }
+        }
+        return false;
+    };
+    // The first action may only scroll an offscreen field into view.
+    for (int i=0;i<2 && !field;++i) {
+        require(reader->accDoDefaultAction(child)==S_OK,"Cannot activate the original hotkey field");
+        for (int j=0;j<60 && !find();++j) Sleep(15);
+    }
+    require(field!=nullptr,"No owned shortcut editor opened");
+    send(field,HKM_SETHOTKEY,MAKEWORD(key,0));
+    send(field,WM_KEYDOWN,VK_RETURN);
+    wait(app,[&]{return !IsWindow(field);},"Shortcut editor did not finish");
+    send(dialog,WM_CLOSE);
+    wait(app,[&]{return !IsWindow(dialog) && IsWindowEnabled(control(app,811));},"Settings did not close");
+}
+
+void verifyThemeShortcut(const fs::path& exe,const fs::path& profile,HWND client,
+                         const std::function<bool(bool)>& matches) {
+    const auto folder=exe.parent_path(),file=folder/L"toggleYourStuff.plugin.js";
+    const auto installed=folder/L"data/plugins"/file.filename();
+    require(fs::is_regular_file(file) && pluginBytes(installed)==pluginBytes(file),"Expected the unmodified plugin");
+    fs::create_directories(profile/L"plugins");
+    const auto companion=profile/L"plugins/companion.plugin.js";
+    const std::string fixture=R"JS(/**
+ * @name Companion
+ * @version 1
+ * @author Tests
+ * @description No external effects
+ */
+module.exports={start(){},stop(){}};
+)JS";
+    std::ofstream(companion,std::ios::binary)<<fixture;
+    const auto css=profile/L"test.theme.css";
+    const std::string original="/**\n * @name Breeze\n */\n[aria-current=page]{outline: 2px solid #28cf86}";
+    std::ofstream(css,std::ios::binary)<<original;
+    Model model(profile);
+    auto theme=model.load();
+    theme.layers={{theme_library::imported(theme_source::read(css)),false}};
+    model.save(theme);
+    const auto saved=[&](bool active) {
+        try {
+            const auto current=model.load();
+            return current.layers.size()==1 && current.layers.front().enabled==active &&
+                current.layers.front().source->original==original && current.quickCss.empty();
+        } catch (...) { return false; }
+    };
+    OwnedApp app;
+    for (int pass=0;pass<3;++pass) {
+        const bool dirty=pass==2;
+        launch(app,exe,profile,{},pass ? fs::path{} : installed,PluginWindows::Automatic);
+        if (dirty) {
+            const auto edit=control(app,120);
+            send(edit,EM_SETSEL,0,-1);
+            send(edit,EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(L"Unsaved draft"));
+            require(text(edit)==L"Unsaved draft","Could not create an unsaved edit");
+        }
+        click(app,102);
+        wait(app,[&]{return text(control(app,701))==L"Plugins ready";},"Missing live target");
+        send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"Toggle-Your-Stuff"));
+        const auto list=control(app,810);
+        require(send(list,LB_GETCOUNT)==1,"Expected original theme switcher");
+        if (!pass) {
+            require(text(control(app,811))==L"Enable","Unexpected initial activation");
+            click(app,811);
+        }
+        wait(app,[&]{return IsWindowEnabled(control(app,818)) && workers(app,exe).size()==1;},"No plugin worker");
+        if (!pass) {
+            const auto children=workers(app,exe);
+            const auto pid=GetProcessId(children.front().get());
+            configureShortcut(app,pid,client,L"Breeze · Hotkey",VK_F8);
+            configureShortcut(app,pid,client,L"Companion · Hotkey",VK_F9);
+        }
+        const auto focusList=[&] {
+            send(list,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(16,14));
+            send(list,WM_LBUTTONUP,0,MAKELPARAM(16,14));
+            GUITHREADINFO gui{sizeof(gui)};
+            require(GetGUIThreadInfo(GetWindowThreadProcessId(list,nullptr),&gui) && gui.hwndFocus==list,
+                    "Plugin list did not take focus");
+        };
+        if (!pass) {
+            const auto request=[&](int answer,size_t before,size_t after) {
+                focusList();
+                require(PostMessageW(list,WM_KEYDOWN,VK_F9,1)!=FALSE,"Shortcut was not queued");
+                wait(app,[&]{return IsWindowVisible(control(app,835)) && IsWindowEnabled(control(app,835));},
+                    "No request from original plugin");
+                require(workers(app,exe).size()==before,"Unapproved plugin change");
+                answerPrompt(app,835,L"Review plugin change",before==1 ? L"Enable Companion" : L"Disable Companion",answer);
+                wait(app,[&]{return workers(app,exe).size()==after && !IsWindowVisible(control(app,835));},
+                    "Wrong number of plugin workers after review");
+            };
+            request(IDNO,1,1);
+            request(IDYES,1,2);
+            request(IDYES,2,1);
+            std::puts("PASS original plugin shortcut decline enable disable and worker isolation");
+        }
+        const auto press=[&] {
+            focusList();
+            const auto begin=GetTickCount64();
+            require(PostMessageW(list,WM_KEYDOWN,VK_F8,1)!=FALSE,"Could not send a selected plugin shortcut");
+            // Drain the key before changing focus. Only owned windows get messages.
+            wait(app,[&]{return dirty ? text(control(app,700)).starts_with(L"Preview updated") : saved(pass==0);},
+                 "Theme shortcut did not persist or preview the requested state");
+            std::cout<<"Shortcut response "<<(GetTickCount64()-begin)<<" ms, pass "<<pass<<"\n";
+            ShowWindowAsync(app.window,SW_MINIMIZE);
+            wait(app,[&]{return IsIconic(app.window) && matches(pass!=1);},"Wrong current link after a plugin request");
+            if (dirty) require(saved(false) && model.load().name!=L"Unsaved draft" &&
+                text(control(app,120))==L"Unsaved draft","Plugin committed or discarded an unrelated edit");
+        };
+        press();
+        close(app);
+    }
+    require(saved(false) && pluginBytes(companion)==fixture && pluginBytes(file)==pluginBytes(installed) && pluginBytes(css)==original &&
+            pluginBytes(profile/L"plugins"/file.filename())==pluginBytes(file),"An original source changed");
+    std::cout<<"PASS live original theme shortcut native form, save, restart, outline, peer isolation and file identity\n";
+}
+
+void verifyCurrentLink(const fs::path& exe,bool shortcuts=false) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    const auto folder=exe.parent_path(),profile=folder/L"outline-test";
+    const auto folder=exe.parent_path(),profile=folder/(shortcuts ? L"shortcut-test" : L"outline-test");
     require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
             fs::is_regular_file(folder/L"portable.flag") && fs::create_directory(profile),
             "Use a fresh disposable portable extraction for the current-link check");
@@ -983,6 +1140,13 @@ void verifyCurrentLink(const fs::path& exe) {
     require(baseline!=CLR_INVALID && neighbor!=CLR_INVALID && interior!=CLR_INVALID && baseline!=ink &&
             WindowFromPoint(edge)==client && WindowFromPoint(other)==client,
             "Keep Phoenix and both navigation links uncovered for the visible pixel check");
+    if (shortcuts) {
+        verifyThemeShortcut(exe,profile,client,[&](bool active) {
+            return pixel(edge)==(active ? ink : baseline) && pixel(inside)==interior && pixel(other)==neighbor &&
+                   WindowFromPoint(edge)==client;
+        });
+        return;
+    }
     OwnedApp app;
     launch(app,exe,profile,{},{},PluginWindows::Automatic);
     click(app,105);
@@ -1315,6 +1479,7 @@ int wmain(int argc, wchar_t** argv) {
         if (inputWorkspace==L"--theme-url") { verifyOriginalUrl(executable); return 0; }
         if (inputWorkspace==L"--theme-zip") { verifyOriginalTheme(executable); return 0; }
         if (inputWorkspace==L"--vencord-zip") { verifyVencordZip(executable); return 0; }
+        if (inputWorkspace==L"--live-theme-shortcut") { verifyCurrentLink(executable,true); return 0; }
         if (inputWorkspace==L"--live-navigation") { verifyCurrentLink(executable); return 0; }
         if (inputWorkspace==L"--live-plugins") { verifyLivePlugins(executable); return 0; }
         if (inputWorkspace==L"--live-settings") { verifyLiveSettings(executable); return 0; }

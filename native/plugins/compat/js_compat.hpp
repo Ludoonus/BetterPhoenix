@@ -14,6 +14,7 @@
 #pragma once
 #ifndef BETTERPHOENIX_JS_COMPAT_HPP
 #define BETTERPHOENIX_JS_COMPAT_HPP
+#include "addon_catalog.hpp"
 #include <filesystem>
 #include <memory>
 #include <functional>
@@ -26,16 +27,6 @@ struct JSContext;
 namespace bp::music { class Player; }
 
 namespace bp::compat {
-
-// No workspaces, state, scripts or cross-worker references are exposed.
-struct PluginRecord {
-    std::string id, name, filename, version, author, description;
-    bool operator==(const PluginRecord&) const = default;
-};
-struct PluginCatalog {
-    std::vector<PluginRecord> entries;
-    uint32_t revision = 0;
-};
 
 class JsCompatRuntime {
 public:
@@ -58,6 +49,7 @@ public:
     bool flushStorage(bool accept = false);
     HWND keyboardPanel() const;
     void setPanelCss(const std::string& css);
+    bool shortcut(WORD word=0);
     bool hasSettings();
     std::string editSettings(const std::string& request);
     std::wstring takeNotice();
@@ -86,8 +78,14 @@ public:
     // set when the callback threw; the runtime stays usable.
     bool invokeLifecycle(const char* which);
     // Native text or styled panels for packages granted the overlay capability.
+    void setThemeCatalog(ThemeCatalog& catalog) { themes_ = &catalog; }
+    ThemeCatalog* themeCatalog() const { return themes_; }
     void setPluginCatalog(const PluginCatalog& catalog) { catalog_ = &catalog; }
     const PluginCatalog* pluginCatalog() const { return catalog_; }
+    void setPluginRequests(PluginRequests callback) { requests_ = std::move(callback); }
+    bool requestPlugin(const std::string& id,PluginAction action) const {
+        return requests_ && catalog_ && requests_({id,catalog_->revision,action});
+    }
     void setPluginLookup(std::function<bool(const std::string&)> lookup) { lookup_ = std::move(lookup); }
     bool pluginEnabled(const std::string& name) const { return lookup_ && lookup_(name); }
     void setPackageRoot(const std::filesystem::path& root) { packageRoot_ = root; }
@@ -131,6 +129,8 @@ public:
 
 private:
     void deliverMedia();
+    ThemeCatalog* themes_ = nullptr;
+    PluginRequests requests_;
     const PluginCatalog* catalog_ = nullptr;
     std::function<bool(const std::string&)> lookup_;
     Impl* impl_ = nullptr;

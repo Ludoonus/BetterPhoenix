@@ -248,6 +248,9 @@ try {
     ['--reply-factory', 'NoReplyMention.plugin.js',
       'de1e0e150271014fca31870043fc3d0200eb106f6bc85564e16cecb7c2edf448', '--test-reply-factory',
       'PASS original NoReplyMention factory metadata local action patch restore repeat and unavailable target'],
+    ['--theme-shortcut', 'toggleYourStuff.plugin.js',
+      '4e9c281ac4e5592ff90a171aae4a8fcdf7f00e38fa8b3c4e67e7b54471a1e555', '--test-theme-shortcut',
+      'PASS original Toggle Your Stuff native form, theme shortcut, modifiers, restart and cleanup'],
     ['--settings-demo', 'DemoPlugin.plugin.js',
       '60643ad0a76297afecd36177183eadb3c54f2fe0dee874467373d82398d24c6e',
       args.includes('--settings-picker') ? '--test-settings-picker' : '--test-settings-demo',
@@ -272,6 +275,21 @@ try {
         !result.stdout.includes('PASS original BetterDiscord file dialog cancel and selection of test-owned PNG'))
       throw Error('Unverified file selection.');
     console.log(result.stdout.trim());
+    if (flag === '--theme-shortcut' && args.includes('--live-plugins')) {
+      const ui = path.join(path.dirname(probe), 'desktop-ui-tests.exe');
+      if (await realpath(ui) !== ui) throw Error('Expected the native shortcut probe from this build.');
+      const live = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--live-theme-shortcut'],
+        { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
+      if (!live.stdout.includes('PASS original plugin shortcut decline enable disable and worker isolation') ||
+          !live.stdout.includes('PASS live original theme shortcut native form, save, restart, outline, peer isolation and file identity') ||
+          !(await readFile(installed)).equals(bytes)) throw Error('Live theme shortcut failed.');
+      console.log(live.stdout.trim());
+    }
+    if (capturePanel && flag === '--theme-shortcut') {
+      const evidence = await mkdtemp(path.join(base, 'theme-frames-'));
+      await writeFile(path.join(evidence, 'shortcut.png'), await readFile(path.join(temporary, 'shortcut.png')), { flag: 'wx' });
+      console.log('Theme shortcut image in ' + evidence);
+    }
     if (flag === '--settings-demo' && args.includes('--live-plugins')) {
       const ui = path.join(path.dirname(probe), 'desktop-ui-tests.exe');
       if (await realpath(ui) !== ui) throw Error('Expected the native desktop UI probe in this build.');

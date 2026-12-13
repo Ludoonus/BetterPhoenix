@@ -2,6 +2,7 @@
 // BetterDiscord builders return ordinary React elements. The original plugin
 // owns the values it persists and all callbacks, even for nested controls.
 import React, { useLayoutEffect, useState } from "react";
+import { readForm } from "./bd-html";
 import { Modal, openModal, isModalOpen } from "./modals";
 
 const css = [
@@ -72,13 +73,18 @@ export function showChangelogModal({ title, subtitle, changes = [], ...rest }) {
 }
 
 const settingsKey = Symbol("settings");
-function ElementPanel({ node }) {
+function ElementPanel({ node, sheet }) {
     const container = React.useRef(null);
     useLayoutEffect(() => {
         const parent = container.current;
+        const style = sheet ? document.createElement("style") : null;
+        if (style) { style.textContent = sheet; document.head.appendChild(style); }
         parent.appendChild(node);
-        return () => { if (node.parentNode === parent) parent.removeChild(node); };
-    }, [node]);
+        return () => {
+            style?.remove();
+            if (node.parentNode === parent) parent.removeChild(node);
+        };
+    }, [node, sheet]);
     return <div ref={container} />;
 }
 
@@ -88,7 +94,8 @@ export function openSettings(plugin, name) {
     // retry this plugin callback when a component or the getter throws.
     const content = plugin.getSettingsPanel();
     let panel;
-    if (React.isValidElement(content)) panel = content;
+    if (typeof content === "string") panel = <ElementPanel {...readForm(content)} />;
+    else if (React.isValidElement(content)) panel = content;
     else if (content?.nodeType === 1 && content.ownerDocument === document && !content.isConnected)
         panel = <ElementPanel node={content} />;
     else throw TypeError("This plugin needs a settings format that Phoenix cannot display yet.");

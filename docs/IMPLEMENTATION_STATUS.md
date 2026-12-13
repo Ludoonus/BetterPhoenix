@@ -21,7 +21,7 @@ The [single-file worker](LOCAL_PLUGINS.md#betterdiscord-entry-points) resolves c
 
 ### User settings
 
-The [compiler report](research/VENCORD_IMPORT.tsv) records **167 of 168** original entries compiling in v0.1.12 and v0.1.13. The [shared plugin registry](VENCORD_COMPAT.md#plugin-registry), original API imports, optional libraries and TypeScript type handling account for 17 more entries. The remaining entry, `shikiCodeblocks.desktop`, requires a worker module. The count measures compilation only. MusicRichPresence and DevCompanion now compile from the original repository ZIP. The desktop test installs MusicRichPresence disabled and checks its source metadata. Neither entry has a verified live integration. Version 0.1.11 compiled 148 entries. Loading the [original settings API](VENCORD_COMPAT.md#user-settings) adds AutoDNDWhilePlaying, BetterRoleContext, CustomRPC, IgnoreActivities, PermissionsViewer and UserMessagesPronouns. The Windows test exercises AutoDNDWhilePlaying with local events. Live account settings and game events are still unavailable.
+The [compiler report](research/VENCORD_IMPORT.tsv) records **167 of 168** original entries compiling in v0.1.12 through v0.1.14. The [shared plugin registry](VENCORD_COMPAT.md#plugin-registry), original API imports, optional libraries and TypeScript type handling account for 17 more entries. The remaining entry, `shikiCodeblocks.desktop`, requires a worker module. The count measures compilation only. MusicRichPresence and DevCompanion now compile from the original repository ZIP. The desktop test installs MusicRichPresence disabled and checks its source metadata. Neither entry has a verified live integration. Version 0.1.11 compiled 148 entries. Loading the [original settings API](VENCORD_COMPAT.md#user-settings) adds AutoDNDWhilePlaying, BetterRoleContext, CustomRPC, IgnoreActivities, PermissionsViewer and UserMessagesPronouns. The Windows test exercises AutoDNDWhilePlaying with local events. Live account settings and game events are still unavailable.
 
 ### Imports from other plugins
 
@@ -56,6 +56,14 @@ A separate [isolated Windows check](../native/plugins/compat/bd_settings_tests.h
 A second fixture checks frozen exports with private fields, object-valued options, grouped dependencies, callbacks in order, detached DOM listeners and recovery from unsupported formats. Windows edit controls are created only during active edits. These tests establish specific [settings behaviors](VENCORD_COMPAT.md#betterdiscord-settings). A side-by-side visual comparison with the reference client and wider addon coverage remain open.
 
 ## Unmodified theme entry files
+
+### Theme and plugin shortcuts
+
+On December 13, 2026, [Toggle Your Stuff 1.2.4](LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut) ran unchanged in a separate worker against Windows Phoenix 2.0.101321. The test used the plugin’s HTML form to bind F8 to a local theme and F9 to a test plugin. The first F8 press saved a change and displayed an outline on the current navigation link. After restart, the same key removed it. The test sampled the link edge, interior and a neighboring link and verified that the edge still belonged to the Phoenix window. A third launch with an unsaved name kept the change in the preview. The original plugin and theme files matched their initial bytes.
+
+F9 submitted a request. Declining left the companion disabled. Approving the next request created one additional worker and a subsequent approved toggle stopped it. [Contract tests](../native/plugins/compat/bd_theme_tests.hpp) cover name and filename aliases, reload requests, deduplication and a change in the installed catalog while a request is pending.
+
+This verifies shortcuts in the focused BetterPhoenix plugin list. Global keyboard input, exact visual parity, arbitrary HTML and immediate cross-plugin activation are outside the verified behavior. [Reproduce the check](LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut).
 
 ### Theme library checks
 

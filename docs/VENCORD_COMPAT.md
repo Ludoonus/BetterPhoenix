@@ -12,7 +12,7 @@ In version 0.1.6, the importer follows static references into the same repositor
 
 Each root has its own path boundary. All roots share the module cache, size limits and deadline. An explicit `.js` reference can resolve to a TypeScript source file if JavaScript is absent. Import the ZIP again to pick up upstream changes. Imports of `@plugins/<selected-folder>` and its subpaths share module identity with relative imports. A `file://` import reads a relative text resource under the same path and size limits. The importer keeps the text separate from executable modules, even for a TSX example. In v0.1.12, the importer reads `~git-hash` from the Git archive comment and `~git-remote` from the root `package.json` repository field. It supplies the seven-character revision and GitHub owner/repository declared by the archive. These values are metadata only. A fork may still declare its upstream repository. Repacking a ZIP can discard the revision, so keep the original download. No Git installation or local checkout is required.
 
-The [pinned catalog](research/VENCORD_IMPORT.tsv) records 167 successful compilations and one blocked entry in v0.1.12 and v0.1.13. The v0.1.11 release compiled 148 and v0.1.10 compiled 135. Versions 0.1.8 and 0.1.9 compiled 133. Version 0.1.7 compiled 131 and 0.1.6 compiled 113. The compiler does not run their code.
+The [pinned catalog](research/VENCORD_IMPORT.tsv) records 167 successful compilations and one blocked entry in v0.1.12 through v0.1.14. The v0.1.11 release compiled 148 and v0.1.10 compiled 135. Versions 0.1.8 and 0.1.9 compiled 133. Version 0.1.7 compiled 131 and 0.1.6 compiled 113. The compiler does not run their code.
 
 ### Imports from other plugins
 
@@ -127,6 +127,16 @@ The [portable test](../native/plugins/compat/modal_tests.hpp) compares the insta
 
 The example uses a local menu provider. **ViewRaw still needs a live Discord message menu.** No real messages or system clipboard contents were read. Code blocks display plain text. Syntax highlighting, media dialogs, arbitrary Markdown, text input and full visual parity remain unverified. The separate live check uses an independent BetterDiscord package to open and confirm a dialog on Phoenix.
 
+### Installed themes and plugin changes
+
+Version 0.1.14 adds the [theme and plugin switch APIs](LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut) to both `BdApi` and `new BdApi(name)`. The [BetterDiscord API](https://docs.betterdiscord.app/api/addonapi) is the reference. Each worker gets immutable metadata for the active profile. Theme names and filenames match exactly. The first matching entry wins. An absent entry returns `undefined` from `get` and `false` from `isEnabled`. The manager keeps the stylesheet, absolute paths, cached resources and download decisions private.
+
+`Themes.enable`, `disable` and `toggle` update the worker’s view immediately. The manager combines requests against the current library order. It ignores stale revisions, validates size limits, applies the preview, then reports the accepted state to all workers. A clean profile saves automatically. Unsaved edits stay in preview. A plugin cannot add, remove, reorder or download themes through this API. Theme reload and settings methods remain unavailable.
+
+`Plugins.enable`, `disable`, `toggle` and `reload` submit a request. Each worker can queue eight distinct targets. Requests for the same target merge. The [native manager](../native/desktop/main.cpp) displays **Review request** on the requesting plugin’s row. The user can decline or approve the named operation and dependencies. A successful submission does not guarantee approval. `isEnabled` follows the actual switch. Removed entries, changed catalogs and conflicting state invalidate pending requests. No cross-worker plugin objects are shared.
+
+The [worker tests](../native/plugins/compat/bd_theme_tests.hpp) cover aliases, missing entries, stale requests, cancellations and switch composition. The [live desktop test](../native/desktop/ui_tests.cpp) exercises the unmodified plugin’s theme and plugin shortcuts against a disposable profile.
+
 ### BetterDiscord settings
 
 Version 0.1.13 recognizes `getSettingsPanel()` on an enabled BetterDiscord single-file plugin. **Settings** invokes the original instance, once per opening. Reopening an active panel leaves its current React state intact. The [native settings tests](../native/plugins/compat/bd_settings_tests.hpp) exercise a frozen export with private fields and a panel that returns an existing DOM element. A missing client or unsupported return value produces a message. [Try the unmodified upstream demo](LOCAL_PLUGINS.md#betterdiscord-settings-in-phoenix).
@@ -140,7 +150,9 @@ Version 0.1.13 recognizes `getSettingsPanel()` on an enabled BetterDiscord singl
 
 The [settings renderer](../native/plugins/compat/vencord/bd-settings.jsx) shares the normal React host and dialog stack. Only an activated field needs a Windows edit control. The file picker never reads the selected files. Disabled descendants do not accept pointer or keyboard input. The native accessibility provider exposes the switch state and the open or closed state of a drawer. The renderer limits opacity blending to the visible part of each group. That keeps long scrolled panels within the existing 16 MiB copy budget.
 
-The Windows controls differ in appearance and editing behavior from the browser controls. Per-keystroke text callbacks, every component prop, table editors, browser File objects and arbitrary HTML strings are unsupported. A plugin also needs the live Discord APIs it calls outside its settings panel.
+Version 0.1.14 also supports a [bounded HTML form reader](../native/plugins/compat/vencord/bd-html.js). Form elements become nodes in the private plugin document. Native controls support text, numbers, checkboxes, hotkeys, hidden values, buttons and ranges. Embedded styles use the same CSS subset as other plugin panels. Literal `onclick`, `onkeydown`, `oninput` and `onchange` handlers must come from the loaded plugin source. Dynamic handlers, scripts, remote resources and unsupported elements are rejected. The parser limits forms to 256 Ki UTF-16 code units, 4,096 parsing steps and 32 levels including the root. Rendering retains the existing panel limits.
+
+The Windows controls differ in appearance and editing behavior from the browser controls. Per-keystroke text callbacks, every component prop, table editors, browser File objects and general browser markup are unsupported. A plugin also needs the live Discord APIs it calls outside its settings panel.
 
 ### Toast messages
 

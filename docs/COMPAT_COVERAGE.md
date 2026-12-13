@@ -20,6 +20,8 @@ the DOM painter contract, and the verification gates.
 | `document.body.appendChild` | adds the child to the native tree | |
 | `console.{log,warn,error,info,debug}` | per-plugin ordered log | observed in the package gate |
 | `setTimeout` / `setInterval` / `clear*` | same 100ms message-queue tick | no extra threads, no busy polling |
+| `BdApi.Themes` | [Local library](VENCORD_COMPAT.md#installed-themes-and-plugin-changes) metadata, enabled state and switches | Original [Toggle Your Stuff](LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut) shortcut verified on Phoenix. No plugin-initiated downloads. |
+| `BdApi.Plugins` changes | Request enable, disable, toggle or reload for an installed plugin | Manager approval required. Existing dependency checks apply. |
 | `BdApi.Plugins.get` and `getAll` | [Installed metadata](LOCAL_PLUGINS.md#find-installed-plugins) for available plugins, including disabled entries | Read-only records in v0.1.12 and later. Cross-worker instances remain unavailable. |
 | `BdApi.Plugins.isEnabled` and Vencord `isPluginEnabled` | [Manager switch state](LOCAL_PLUGINS.md#check-whether-another-plugin-is-enabled) in each worker | Tested before module initialization completes, on live changes, after a failed start, after restart and on removal |
 | `localStorage` / `window.localStorage` | persistent strings scoped to the plugin ID | restart, Unicode and clearing covered |
@@ -36,7 +38,7 @@ the DOM painter contract, and the verification gates.
 | [`BdApi.Patcher`](VENCORD_COMPAT.md#betterdiscord-method-patches) | Static and bound methods in one worker | Prototype, dispatcher and React callbacks. Native methods and other workers are inaccessible. |
 | [BetterDiscord and Vencord dialogs](VENCORD_COMPAT.md#plugin-dialogs) | v0.1.13 supports React content, actions, focus, scrolling and cleanup | ViewRaw uses a synthetic message. Live message menus still need a provider. |
 | [`BdApi.Logger`](VENCORD_COMPAT.md#plugin-logging) | Worker-local logging | Entries stay in the plugin log. |
-| [BetterDiscord settings](VENCORD_COMPAT.md#betterdiscord-settings) | v0.1.13 supports original React or DOM panels, the settings builders, selected `BdApi.Components` and changelogs | [Original demo and native controls](LOCAL_PLUGINS.md#betterdiscord-settings-in-phoenix). Tables and browser-specific controls remain unsupported. |
+| [BetterDiscord settings](VENCORD_COMPAT.md#betterdiscord-settings) | v0.1.14 supports original React, DOM and selected HTML form panels, the settings builders, selected `BdApi.Components` and changelogs | [Original demo and native controls](LOCAL_PLUGINS.md#betterdiscord-settings-in-phoenix). Tables and browser-specific controls remain unsupported. |
 | other `BdApi` members (Alerts, Modal, webpack, Notifier) | getter reports an unsupported contract | explicit rejection, never silent no-op |
 | `Vencord`, `require` | getter throws actionable TypeError | explicit rejection, never silent no-op |
 | [Plugin events](LOCAL_PLUGINS.md#plugin-events) | Vencord `flux` declarations and dispatcher lookup in both APIs | Ordered local delivery and Windows media updates. No Discord channel, message or voice provider. |

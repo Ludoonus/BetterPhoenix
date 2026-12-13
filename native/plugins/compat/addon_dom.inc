@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Shared plugin-owned tree. No Discord window or document is exposed.
 R"DOM((function(document, window) {
-    const create = document.createElement.bind(document);
+)DOM"
+#include "dom_events.inc"
+R"DOM(    const create = document.createElement.bind(document);
     const nodes = new WeakSet();
     const classes = new WeakMap();
     const tokens = node => String(node.className || "").split(/\s+/).filter(Boolean);
@@ -110,14 +112,18 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
         },
         querySelector(selector) { return search(this, selector, true); },
         querySelectorAll(selector) { return search(this, selector, false); },
-        addEventListener(type, fn) {
+        dispatchEvent,
+        addEventListener(type, fn, options) {
             if (!["click","contextmenu","input","change","focus","blur","keydown","mouseenter","mouseleave"].includes(type) || typeof fn !== "function") return;
-            const list = ((this.listeners ??= {})[type] ??= []);
+            const key = type === "keydown" && (options === true || options?.capture) ? "captures" : "listeners";
+            const list = ((this[key] ??= Object.create(null))[type] ??= []);
             if (!list.includes(fn)) list.push(fn);
             document.interactive = true;
         },
-        removeEventListener(type, fn) {
-            if (this.listeners?.[type]) this.listeners[type] = this.listeners[type].filter(f => f !== fn);
+        removeEventListener(type, fn, options) {
+            const list = (type === "keydown" && (options === true || options?.capture) ? this.captures : this.listeners)?.[type];
+            const i = list?.indexOf(fn) ?? -1;
+            if (i >= 0) list.splice(i, 1);
         }
     };
     function adopt(node) {
@@ -138,6 +144,17 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
     document.querySelector = selector => search(root,selector,true);
     document.querySelectorAll = selector => search(root,selector,false);
     window.document = document;
+    for (const target of [document, window]) {
+        target.dispatchEvent = dispatchEvent;
+        for (const method of ["addEventListener","removeEventListener"]) {
+            const fallback = target[method];
+            target[method] = function(type, ...args) {
+                if (type === "keydown") return element[method].call(target, type, ...args);
+                return fallback?.call(target, type, ...args);
+            };
+        }
+    }
+    document.bpShortcutEvent = shortcutEvent;
     document.activeElement = document.body;
     // One native hint per document. The public object remains owned by the
     // addon and its target. Keep no registry of detached elements.
@@ -198,7 +215,7 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
         };
     }
     return {
-        scope, createTooltip,
+        scope, createTooltip, shortcut,
         get spriteStyle() {
             return search(document.body, null, true, node => !!node.style?.backgroundPosition)?.style;
         },

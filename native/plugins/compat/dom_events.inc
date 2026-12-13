@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+// DOM events travel only within a single plugin's document.
+R"events(
+    class Event {
+        constructor(type, options = {}) {
+            this.type = String(type);
+            this.bubbles = !!options.bubbles;
+            this.cancelable = !!options.cancelable;
+            this.defaultPrevented = this.cancelBubble = this.immediate = false;
+            this.target = this.currentTarget = null;
+            this.isTrusted = false;
+        }
+        preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
+        stopPropagation() { this.cancelBubble = true; }
+        stopImmediatePropagation() { this.immediate = this.cancelBubble = true; }
+    }
+    class KeyboardEvent extends Event {
+        constructor(type, options = {}) {
+            super(type, options);
+            this.key = String(options.key ?? "");
+            this.code = String(options.code ?? "");
+            this.keyCode = this.which = Number(options.keyCode ?? options.which ?? 0);
+            this.altKey = !!options.altKey;
+            this.ctrlKey = !!options.ctrlKey;
+            this.shiftKey = !!options.shiftKey;
+            this.metaKey = !!options.metaKey;
+            this.repeat = !!options.repeat;
+        }
+    }
+    Object.assign(window, {Event, KeyboardEvent});
+    Object.assign(globalThis, {Event, KeyboardEvent});
+    function dispatchEvent(event) {
+        if (!(event instanceof Event) || !event.type || event.currentTarget)
+            throw TypeError("Expected a new event");
+        event.target = this;
+        event.cancelBubble = event.immediate = false;
+        const path = [];
+        for (let node = this; node && path.length < 2048; node = node.parentNode) path.push(node);
+        if (path.at(-1) === document.body || path.at(-1) === document.head) path.push(document);
+        if (path.at(-1) === document) path.push(window);
+        const run = (node, capture) => {
+            event.currentTarget = node;
+            const list = (capture ? node.captures : node.listeners)?.[event.type] || [];
+            if (!capture && typeof node["on" + event.type] === "function" &&
+                node["on" + event.type](event) === false) event.preventDefault();
+            for (const fn of [...list]) {
+                if (event.immediate) break;
+                if (list.includes(fn)) fn.call(node, event);
+            }
+        };
+        try {
+            for (let i = path.length - 1; i > 0 && !event.cancelBubble; --i) run(path[i], true);
+            if (!event.cancelBubble) {
+                run(this, true);
+                if (!event.immediate) run(this, false);
+            }
+            if (event.bubbles)
+                for (let i = 1; i < path.length && !event.cancelBubble; ++i) run(path[i], false);
+        } finally { event.currentTarget = null; }
+        return !event.defaultPrevented;
+    }
+    const keyNames = {8:"Backspace",9:"Tab",13:"Enter",27:"Escape",32:"Space",
+        33:"PageUp",34:"PageDown",35:"End",36:"Home",37:"ArrowLeft",38:"ArrowUp",
+        39:"ArrowRight",40:"ArrowDown",45:"Insert",46:"Delete",106:"NumpadMultiply",
+        107:"NumpadAdd",109:"NumpadSubtract",110:"NumpadDecimal",111:"NumpadDivide",
+        186:"Semicolon",187:"Equal",188:"Comma",189:"Minus",190:"Period",191:"Slash",
+        192:"Backquote",219:"BracketLeft",220:"Backslash",221:"BracketRight",222:"Quote"};
+    function shortcutEvent(word) {
+        const vk = word & 255, flags = word >> 8;
+        const shiftKey = !!(flags & 1);
+        const char = String.fromCharCode(vk);
+        const code = vk >= 65 && vk <= 90 ? "Key" + char :
+            vk >= 48 && vk <= 57 ? "Digit" + char :
+            vk >= 112 && vk <= 135 ? "F" + (vk - 111) :
+            vk >= 96 && vk <= 105 ? "Numpad" + (vk - 96) : keyNames[vk] || "Unidentified";
+        const key = code.startsWith("Key") ? (shiftKey ? char : char.toLowerCase()) :
+            code.startsWith("Digit") ? char : code === "Space" ? " " : code;
+        return new KeyboardEvent("keydown", {key, code, keyCode:vk,
+            shiftKey, ctrlKey:!!(flags & 2), altKey:!!(flags & 4), bubbles:true, cancelable:true});
+    }
+    function shortcut(word) {
+        const active = [document.body, document, window].some(node =>
+            node.captures?.keydown?.length || node.listeners?.keydown?.length || typeof node.onkeydown === "function");
+        if (active && word) document.body.dispatchEvent(shortcutEvent(word));
+        return active;
+    }
+)events"

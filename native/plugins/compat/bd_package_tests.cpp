@@ -49,6 +49,8 @@ void pumpFor(std::chrono::milliseconds duration) {
 }
 } // namespace
 
+#include "bd_theme_tests.hpp"
+
 int main(int argc, char** argv) {
     // Simulate the fixed trailer of a Git-generated ZIP without depending on Git.
     for (const auto length : {40u, 64u}) {
@@ -134,6 +136,12 @@ int main(int argc, char** argv) {
         -30000, -30000, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!client) { std::printf("FAIL: client window\n"); return 1; }
 
+    if (argc==2 && std::strcmp(argv[1],"--test-theme-shortcut")==0) {
+        const bool ok=bp::test::originalThemeShortcut(client);
+        DestroyWindow(client);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
     const bool pickFile=argc==2 && std::strcmp(argv[1],"--test-settings-picker")==0;
     if (pickFile || (argc==2 && std::strcmp(argv[1],"--test-settings-demo")==0)) {
         const auto ok=bp::test::originalSettingsDemo(client,pickFile);
@@ -162,6 +170,9 @@ int main(int argc, char** argv) {
         return ok ? 0 : 1;
     }
 
+    if (argc>=3 && !bp::test::themeWorker(client,workspace,bp::fs::path(argv[2]))) {
+        std::puts("FAIL theme worker contract"); return 1;
+    }
     if (!bp::test::betterDiscordExports(client,workspace)) return 1;
 
     // ---- Generic discovery: BD/Vencord-style packages are found by the

@@ -156,6 +156,8 @@ struct PluginHost::Impl {
     std::set<std::string> enabledKeys;
     PluginRegistrySnapshot snapshot, lastPublished;
     compat::PluginCatalog catalog;
+    compat::ThemeCatalog themes;
+    compat::PluginRequests requests;
     bool workerRegistry = false;
 
     void refreshCatalog() {
@@ -174,7 +176,7 @@ struct PluginHost::Impl {
 
     // Snapshot configuration, independent of the order in which workers
     // start. Only single-file addons have an unambiguous file alias.
-    void refreshRegistry(bool publish = true) {
+    void refreshRegistry(bool publish = true, bool force = false) {
         if (workerRegistry) return;
         std::set<std::string> keys;
         std::set<std::wstring> ids;
@@ -195,7 +197,7 @@ struct PluginHost::Impl {
                 snapshot.keys.push_back('\0');
             }
         }
-        if (publish && snapshot != lastPublished) {
+        if (publish && (force || snapshot != lastPublished)) {
             for (auto& [id, worker] : workers) worker->setRegistry(snapshot);
             lastPublished = snapshot;
         }
@@ -222,12 +224,36 @@ void PluginHost::setPanelCss(const std::string& css) {
         if (p.jsRuntime) static_cast<compat::JsCompatRuntime*>(p.jsRuntime)->setPanelCss(css);
 }
 
+void PluginHost::setThemeLibrary(const std::vector<compat::PluginRecord>& entries, uint32_t enabled) {
+    auto& snapshot = impl_->snapshot.themes;
+    snapshot = compat::ThemeSnapshot::build(entries, snapshot.revision + 1, enabled);
+    impl_->themes.adopt(snapshot);
+    impl_->refreshRegistry();
+}
+
+void PluginHost::confirmThemes(uint32_t enabled) {
+    impl_->snapshot.themes.enabled = enabled;
+    impl_->themes.adopt(impl_->snapshot.themes);
+    // Also reconcile optimistic reads after rejected or cancelling requests.
+    impl_->refreshRegistry(true, true);
+}
+
+bool PluginHost::hasThemeChanges() const { return !impl_->themes.pending.empty(); }
+
+compat::ThemeChanges PluginHost::takeThemeChanges() {
+    auto result = impl_->themes.take();
+    for (auto& [id, worker] : impl_->workers) result.append(worker->takeThemeChanges());
+    return result;
+}
+
 void PluginHost::adoptWorkerRegistry(const PluginRegistrySnapshot& snapshot) {
     // Worker startup already scanned the same workspace. Ordinary switches
     // only update enabled keys and never trigger another filesystem scan.
     if (impl_->workerRegistry && impl_->snapshot.revision != snapshot.revision) scan();
     impl_->workerRegistry = true;
     impl_->snapshot.revision = snapshot.revision;
+    impl_->themes.adopt(snapshot.themes);
+    impl_->catalog.revision=snapshot.revision;
     const auto& keys = snapshot.keys;
     impl_->enabledKeys.clear();
     for (size_t start = 0; start < keys.size();) {
@@ -401,6 +427,41 @@ bool PluginHost::selectMusicSource(const std::wstring& id, const std::wstring& s
     } catch (...) { return false; }
 }
 
+void PluginHost::setPluginRequests(compat::PluginRequests requests) {
+    impl_->requests=std::move(requests);
+}
+
+bool PluginHost::hasRequest(const std::wstring& owner) const {
+    const auto it=impl_->workers.find(owner);
+    return it!=impl_->workers.end() && it->second->hasRequest();
+}
+
+std::optional<compat::PluginRequest> PluginHost::takeRequest(const std::wstring& owner) {
+    const auto it=impl_->workers.find(owner);
+    if (it==impl_->workers.end()) return {};
+    const auto request=it->second->takeRequest();
+    return request && requestCurrent(owner,*request) ? request : std::nullopt;
+}
+
+bool PluginHost::requestCurrent(const std::wstring& owner,const compat::PluginRequest& request) const {
+    if (!impl_->workers.contains(owner) || request.revision!=impl_->snapshot.revision) return false;
+    const auto* target=impl_->byId(narrowToWide(request.id));
+    return target && target->available && wideToNarrow(target->id)==request.id &&
+           target->enabled!=(request.action==compat::PluginAction::Enable);
+}
+
+bool PluginHost::pendingShortcut() const {
+    for (const auto& [id,worker]:impl_->workers) if (worker->pendingShortcut()) return true;
+    return false;
+}
+
+bool PluginHost::shortcut(const std::wstring& id, WORD word) {
+    if (const auto found=impl_->workers.find(id); found!=impl_->workers.end())
+        return found->second->shortcut(word);
+    const auto p=impl_->byId(id);
+    return p && p->jsRuntime && static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->shortcut(word);
+}
+
 bool PluginHost::hasSettings(const std::wstring& id) {
     const auto it = impl_->workers.find(id);
     if (it != impl_->workers.end()) return it->second->hasSettings();
@@ -458,6 +519,8 @@ bool PluginHost::start(const std::wstring& id) {
         if (p->folderPackage && p->spriteFile.empty() && !vencord::generated(p->entryFile))
             runtime->setPackageRoot(p->directory);
         runtime->setPluginCatalog(impl_->catalog);
+        runtime->setThemeCatalog(impl_->themes);
+        runtime->setPluginRequests(impl_->requests);
         runtime->setPluginLookup([this](const std::string& key) { return impl_->enabledKeys.contains(key); });
         runtime->setClientWindowResolver([this] { return clientWindow(); });
         runtime->setMotionPreference(motionPreference_);
@@ -816,6 +879,13 @@ fs::path PluginHost::archiveScript(const std::wstring& id) {
         RemoveDirectoryW(dest.c_str());
         throw std::runtime_error("Could not remove the plugin. Check the file and folder permissions.");
     }
+    // Retire the record immediately. Other workers may still have actions
+    // waiting for review against the previous installed catalog.
+    const auto removed=std::find_if(impl_->plugins.begin(),impl_->plugins.end(),
+        [p](const auto& item){return &item==p;});
+    if (removed!=impl_->plugins.end()) impl_->plugins.erase(removed);
+    impl_->refreshCatalog();
+    impl_->refreshRegistry();
     return copy;
 }
 
