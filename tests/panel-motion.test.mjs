@@ -22,12 +22,31 @@ function create(css, props = {}, children = [], parseColor = () => assert.fail("
   const body = { tagName: 'BODY', childNodes: [target] };
   target.parentNode = body;
   const document = { body, head: { childNodes: [{ tagName: 'STYLE', textContent: css }] } };
-  const renderer = runInNewContext(source(layout), { document }, { timeout: 1000 })(parseColor);
+  const renderer = runInNewContext(source(layout), { document, window: { innerWidth: 1200, innerHeight: 800 } }, { timeout: 1000 })(parseColor);
   return {
     paint(time, reduced = false) { return renderer.paint(320, false, '', time, reduced); },
     hover(on, y = 15) { renderer.event(on ? 15 : -1, on ? y : -1, 'hover'); }
   };
 }
+
+test('a single panel uses viewport lengths and keeps the hit area local to the surface', () => {
+  const panel = create(
+    '.tile:not(.sidebar > .tile){position:fixed;right:1rem;bottom:2rem;width:min(40vw,370px);min-height:12vh;background:#fedabc}',
+    { className: 'tile', onClick() {} });
+  const [height, ops, hits, , , placement] = panel.paint(0);
+  assert.equal(height, 96);
+  assert.deepEqual([...placement], [370, 814, 672]);
+  assert.deepEqual([...ops[0]].slice(1, 5), [0, 0, 370, 96]);
+  assert.deepEqual([...hits[0]].slice(0, 4), [0, 0, 370, 96]);
+});
+
+test('a matched or unsupported exclusion cannot pull a child out of the document', () => {
+  const css = '.tile{height:48px}.tile:not(.sidebar > .tile){height:99px}' +
+    '.tile:not(:unsupported){height:83px}.tile:not( ){height:101px}';
+  const tile = () => ({ tagName: 'DIV', className: 'tile' });
+  assert.equal(create(css, { className: 'sidebar' }, [tile()]).paint(0)[0], 48);
+  assert.equal(create(css, { className: 'outside' }, [tile()]).paint(0)[0], 99);
+});
 
 test('the original managed stylesheet animates row height and only fades on entry', () => {
   const row = { tagName: 'DIV', className: 'vc-spotify-button-row', style: { background: '#ff0000' } };

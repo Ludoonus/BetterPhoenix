@@ -2,14 +2,31 @@
 import { useSyncExternalStore } from "react";
 import { OptionType as T } from "./utils-types";
 
-// Only expose settings that the connected client actually supplies.
-export function useSettings() {
+// Lazily allocate host preferences in a separate namespace from plugin options.
+let notifications;
+function notificationSettings() {
+    return notifications ??= createSettings({
+        timeout: { type: T.NUMBER, default: 5000, min: 0 },
+        position: { type: T.SELECT, options: [{value:"bottom-right",default:true},{value:"top-right"}] },
+        useNative: { type: T.STRING, default: "not-focused" },
+        logLimit: { type: T.NUMBER, default: 50, min: 0, max: 200 }
+    }, {}, "vencord.notifications.v1");
+}
+
+export const Settings = Object.freeze({
+    get notifications() { return notificationSettings().store; }
+});
+
+export function useSettings(paths) {
+    if (paths?.length && paths.every(key => key === "notifications" || key.startsWith("notifications."))) {
+        notificationSettings().use();
+        return Settings;
+    }
     const settings = globalThis.BetterPhoenixComposer?.settings;
     if (!settings) throw Error("Connected composer settings are unavailable");
     return settings;
 }
 
-const storageKey = "vencord.settings.v1";
 const kinds = new Map([[T.BOOLEAN, "toggle"], [T.STRING, "text"], [T.NUMBER, "number"],
     [T.BIGINT, "bigint"], [T.SELECT, "select"], [T.SLIDER, "number"]]);
 
@@ -134,6 +151,10 @@ function observableStore(data, changed) {
 }
 
 export function definePluginSettings(def, checks = {}) {
+    return createSettings(def, checks, "vencord.settings.v1");
+}
+
+function createSettings(def, checks, storageKey) {
     const data = Object.create(null);
     const listeners = new Set();
     const revisions = new Map();

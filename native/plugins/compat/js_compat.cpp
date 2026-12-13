@@ -203,6 +203,7 @@ struct JsCompatRuntime::Impl {
 
     std::vector<panel::HitArea> hitRegions;
     panel::Hint hint;
+    POINT cssPosition{-1,-1};
     panel::Tooltip tooltip;
     uint32_t activeRange = 0;
     int pressed = -1;
@@ -568,6 +569,7 @@ struct JsCompatRuntime::Impl {
     JSValue panelLayout = JS_UNDEFINED;
     JSValue userCss = JS_UNDEFINED;
     JSValue cleanup = JS_UNDEFINED;
+    bool clientFocused = false;
     JSValue lifecycle = JS_UNDEFINED;
     bool hasLifecycle = false;
 };
@@ -1232,6 +1234,10 @@ R"JS(
         finally { dataListeners.clear(); patches.clear(); flux.clear(); dom.dispose(); }
     };
     dispose.media = flux.media;
+    dispose.focus = focused => {
+        if (renderer) renderer.ReactDOM.flushSync(() => stores.focus(focused));
+        else stores.focus(focused);
+    };
     return dispose;
 })
 )JS";
@@ -1838,7 +1844,7 @@ bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& wid
             i->panelLayout = panel::createLayout(i->context,"<panel-layout>");
         }
         const bool painted = JS_IsObject(i->panelLayout) &&
-            panel::paint(i->context, i->panelLayout, i->availableWidth, i->snapshot.cover.get(), out, width, height, i->hitRegions, i->userCss, false, &i->animating, &i->hint);
+            panel::paint(i->context, i->panelLayout, i->availableWidth, i->snapshot.cover.get(), out, width, height, i->hitRegions, i->userCss, false, &i->animating, &i->hint, &i->cssPosition);
         if (JS_HasException(i->context)) {
             panel::Value error(i->context, JS_GetException(i->context));
             const char* message = JS_ToCString(i->context, error.v);
@@ -2063,6 +2069,22 @@ void JsCompatRuntime::tick() {
     }
     if (!i->started || !i->context || i->interrupted) return;
     const HWND client = resolver_ ? resolver_() : i->clientWindow;
+    // Only expose whether this client or its keyboard panel has focus.
+    const auto foreground = GetForegroundWindow();
+    const bool focused = client && foreground && (foreground == client || foreground == i->overlay);
+    if (i->clientFocused != focused && JS_IsFunction(i->context, i->cleanup)) {
+        i->budget(50);
+        panel::Value callback(i->context, JS_GetPropertyStr(i->context, i->cleanup, "focus"));
+        JSValue arg = JS_NewBool(i->context, focused);
+        panel::Value result(i->context, JS_Call(i->context, callback.v, JS_UNDEFINED, 1, &arg));
+        if (JS_IsException(result.v)) {
+            JS_FreeValue(i->context, JS_GetException(i->context));
+            lastError_ = L"Window focus listener failed.";
+            return;
+        }
+        i->clientFocused = focused;
+        i->panelDirty = true;
+    }
     // A host resolver is authoritative. Never fall back to an old HWND or
     // sample global pointer coordinates while a client is unavailable.
     if (nativePanel_ || (resolver_ && !i->surfaceDir.empty()) || i->overlay) {
@@ -2277,6 +2299,8 @@ void JsCompatRuntime::tick() {
             const POINT target = needsAccount ?
                 POINT{origin.x + account.left, origin.y + account.top - i->layerHeight} :
                 notice ? POINT{origin.x + (width - i->layerWidth)/2, origin.y + std::min(36,height-i->layerHeight)} :
+                i->cssPosition.x>=0 ? POINT{origin.x + std::min<int>(i->cssPosition.x,width-i->layerWidth),
+                                            origin.y + std::min<int>(i->cssPosition.y,height-i->layerHeight)} :
                 POINT{origin.x + std::min(i->surfaceX, width - i->layerWidth),
                       origin.y + std::min(i->surfaceY, height - i->layerHeight)};
             if (!i->presentLayer(client, target, changed)) {

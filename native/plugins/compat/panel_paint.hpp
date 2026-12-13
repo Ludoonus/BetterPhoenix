@@ -74,12 +74,49 @@ inline JSValue parseColor(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     return parsed ? JS_NewUint32(ctx,parsed->argb()) : JS_UNDEFINED;
 }
 
+inline const wchar_t* textFamily(bool mono, bool bold) {
+    return mono ? L"Consolas" : (bold ? L"Segoe UI Semibold" : L"Segoe UI");
+}
+
+// Measurements use the same font and text rendering mode as the panel.
+// No screen DC or client-sized allocation is needed for word wrapping.
+inline JSValue wrappedHeight(JSContext* ctx, JSValueConst, int argc, JSValueConst* args) {
+    using namespace Gdiplus;
+    double width{}, size{};
+    if (argc!=5 || !JS_IsString(args[0]) || JS_ToFloat64(ctx,&width,args[1]) ||
+        JS_ToFloat64(ctx,&size,args[2]) || !(width>=1 && width<=2048 && size>=1 && size<=128))
+        return JS_UNDEFINED;
+    size_t bytes{};
+    const auto utf8=JS_ToCStringLen(ctx,&bytes,args[0]);
+    if (!utf8) return JS_EXCEPTION;
+    wchar_t text[2048];
+    const int count=bytes<=8192 ? MultiByteToWideChar(CP_UTF8,0,utf8,static_cast<int>(bytes),text,2048) : 0;
+    JS_FreeCString(ctx,utf8);
+    if (!count) return JS_UNDEFINED;
+    Bitmap bitmap(1,1,PixelFormat32bppPARGB);
+    Graphics graphics(&bitmap);
+    graphics.SetPageUnit(UnitPixel);
+    graphics.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+    Font font(textFamily(JS_ToBool(ctx,args[3])>0,JS_ToBool(ctx,args[4])>0),static_cast<float>(size),FontStyleRegular,UnitPixel);
+    StringFormat format(StringFormat::GenericTypographic());
+    format.SetFormatFlags(StringFormatFlagsLineLimit);
+    const RectF box(0,0,static_cast<float>(width),std::min(1024.f,12*font.GetHeight(&graphics)+1));
+    RectF measured{};
+    int lines{};
+    if (graphics.MeasureString(text,count,&font,box,&format,&measured,nullptr,&lines)!=Ok || lines<2)
+        return JS_UNDEFINED;
+    return JS_NewFloat64(ctx,std::ceil(measured.Height+1));
+}
+
 inline JSValue createLayout(JSContext* ctx,const char* name) {
     Value factory(ctx,JS_Eval(ctx,layout,sizeof(layout)-1,name,JS_EVAL_TYPE_GLOBAL));
     if (JS_IsException(factory.v)) return JS_EXCEPTION;
     Value convert(ctx,JS_NewCFunction(ctx,parseColor,"parseColor",1));
     if (JS_IsException(convert.v)) return JS_EXCEPTION;
-    return JS_Call(ctx,factory.v,JS_UNDEFINED,1,&convert.v);
+    Value measure(ctx,JS_NewCFunction(ctx,wrappedHeight,"wrappedHeight",5));
+    if (JS_IsException(measure.v)) return JS_EXCEPTION;
+    JSValue args[]{convert.v,measure.v};
+    return JS_Call(ctx,factory.v,JS_UNDEFINED,2,args);
 }
 
 // SVG path data. Unsupported commands discard the path instead of drawing
@@ -168,10 +205,10 @@ inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cove
         std::wstring text(count, L' ');
         MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), text.data(), count);
         const bool bold = op.number(8) >= 600;
-        const auto family = op.number(9) ? L"Consolas" : (bold ? L"Segoe UI Semibold" : L"Segoe UI");
+        const auto family = textFamily(op.number(9)!=0,bold);
         Font font(family, std::clamp(op.number(7), 1.f, 128.f), op.at(11).u32() ? FontStyleUnderline : FontStyleRegular, UnitPixel);
         StringFormat format(StringFormat::GenericTypographic());
-        format.SetFormatFlags(StringFormatFlagsNoWrap);
+        format.SetFormatFlags(op.at(12).u32() ? StringFormatFlagsLineLimit : StringFormatFlagsNoWrap);
         format.SetLineAlignment(StringAlignmentCenter);
         format.SetAlignment(static_cast<StringAlignment>(std::min(2u, op.at(10).u32())));
         format.SetTrimming(StringTrimmingEllipsisCharacter);
@@ -254,7 +291,9 @@ inline bool reducedMotion() {
 }
 
 inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::Cover* cover,
-                  std::vector<uint8_t>& out, int& width, int& height, std::vector<HitArea>& regions, JSValue userCss, bool popup = false, bool* animating = nullptr, Hint* hint = nullptr) {
+                  std::vector<uint8_t>& out, int& width, int& height, std::vector<HitArea>& regions, JSValue userCss, bool popup = false, bool* animating = nullptr, Hint* hint = nullptr, POINT* placement = nullptr) {
+    static GraphicsRuntime runtime;
+    if (!runtime.token) return false;
     Value paintFn(ctx, JS_GetPropertyStr(ctx, renderer, "paint"));
     const auto now = std::chrono::steady_clock::now().time_since_epoch();
     JSValue args[]{JS_NewInt32(ctx, available), JS_NewBool(ctx, popup), userCss,
@@ -263,6 +302,16 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
     if (JS_IsException(frame.v)) return false;
     const int h = static_cast<int>(frame.number(0));
     if (h < 1 || h > 2048) return false;
+    if (placement) {
+        *placement={-1,-1};
+        const auto pos=frame.at(5);
+        if (JS_IsArray(pos.v)) {
+            const double w=pos.number(0), x=pos.number(1), y=pos.number(2);
+            if (!(w>=1 && w<=2048) || !std::isfinite(x) || !std::isfinite(y)) return false;
+            available=static_cast<int>(w);
+            *placement={static_cast<LONG>(std::clamp(x,0.0,65535.0)),static_cast<LONG>(std::clamp(y,0.0,65535.0))};
+        }
+    }
     if (hint) {
         *hint={};
         const auto spec=frame.at(4);
@@ -279,8 +328,6 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
     const auto ops = frame.at(1);
     const auto count = ops.get("length").u32();
     if (!count || count > 4096) return false;
-    static GraphicsRuntime runtime;
-    if (!runtime.token) return false;
     width = available;
     height = h;
     out.assign(static_cast<size_t>(width) * h * 4, 0);

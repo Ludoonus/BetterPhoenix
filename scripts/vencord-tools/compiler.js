@@ -8,9 +8,9 @@ const allowed = new Set(BP_IMPORTS);
 const maxModules = 96;
 // Source roots are separate namespaces, even for relative imports. The
 // platform APIs and the error boundary stay under host control.
-const packages = new Set(["@vencord/discord-types/enums", "@api/DataStore"]);
+const packages = new Set(["@vencord/discord-types/enums", "@api/DataStore", "@api/Notifications"]);
 const roots = ["@components/", "@utils/", "@shared/", ...Array.from(packages, id => id + "/")];
-const sourceApis = new Set(["@api/ChatButtons", "@api/MessageEvents", "@api/Notices"]);
+const sourceApis = new Set(["@api/ChatButtons", "@api/MessageEvents", "@api/Notices", "@api/Notifications/notificationLog"]);
 const rootFor = id => roots.find(root => id.startsWith(root)) || (id.startsWith("@api/") ? "@api/" : undefined);
 const hostOnly = new Set(["@components/ErrorBoundary", "@utils/discord", "@utils/Logger"]);
 function local(from, request, textOnly = false) {

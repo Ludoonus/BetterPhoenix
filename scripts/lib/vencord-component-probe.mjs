@@ -14,7 +14,11 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
   const upstream = [
     ...['Button.tsx', 'Button.css', 'Link.tsx', 'Icons.tsx', 'iconStyles.css'].map(name => 'src/components/' + name),
     ...['types', 'text', 'constants', 'guards', 'css', 'misc', 'intlHash'].map(name => 'src/utils/' + name + '.ts'),
-    'src/api/Notices.tsx', 'src/utils/react.tsx', 'src/utils/lazyReact.tsx', 'src/utils/lazy.ts', 'src/shared/debounce.ts', 'src/api/DataStore/index.ts',
+    ...['index.ts', 'NotificationComponent.tsx', 'Notifications.tsx', 'notificationLog.tsx', 'styles.css']
+      .map(name => 'src/api/Notifications/' + name),
+    ...['Paragraph.tsx', 'Text.tsx', 'Text.css', 'settings/tabs/vencord/NotificationSettings.tsx',
+      'ErrorCard.tsx', 'ErrorCard.css', 'Flex.tsx', 'Heading.tsx', 'margins.ts'].map(name => 'src/components/' + name),
+    'src/utils/Queue.ts', 'src/api/Notices.tsx', 'src/utils/react.tsx', 'src/utils/lazyReact.tsx', 'src/utils/lazy.ts', 'src/shared/debounce.ts', 'src/api/DataStore/index.ts',
     ...['index', 'activity', 'application', 'channel', 'commands', 'guild', 'messages', 'misc', 'settings', 'user', 'voice']
       .map(name => 'packages/discord-types/enums/' + name + '.ts'),
   ];
@@ -114,6 +118,39 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
       }
     });
   `);
+  // Invoke the original helper in isolation, without simulating a Discord relationship event.
+  for (const file of ['utils.ts', 'settings.ts']) {
+    const source = await execute(tar, ['-xOf', 'Vencord.zip',
+      'Vencord-d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/relationshipNotifier/' + file],
+      { ...options, encoding: 'buffer' });
+    await write('src/plugins/alerts/' + file, source.stdout);
+  }
+  await write('src/plugins/alerts/index.tsx', `
+    import definePlugin from "@utils/types";
+    import { notify } from "./utils";
+    import { showNotification } from "@api/Notifications";
+    import { Settings } from "@api/Settings";
+    import * as DataStore from "@api/DataStore";
+    import { WindowStore } from "@webpack/common";
+    const actions = [];
+    globalThis.changePosition = () => Settings.notifications.position = "top-right";
+    globalThis.alertState = () => [
+      document.querySelector(".vc-notification-title")?.textContent,
+      document.querySelector(".vc-notification-p")?.textContent,
+      actions.join(), document.hasFocus() === WindowStore.isFocused()
+    ].join(":");
+    globalThis.inspectLog = () => DataStore.get("notification-log").then(log => {
+      globalThis.saved = log?.length === 1 && log[0].body === "Local test" && !!log[0].id && !("onClick" in log[0]);
+    });
+    export default definePlugin({
+      name: "NotificationProbe",
+      start() {
+        notify("Local test", undefined, () => actions.push("original"));
+        showNotification({ title: "Next", body: "Queued", permanent: true, noPersist: true,
+          dismissOnClick: false, onClick: () => actions.push("click"), onClose: () => actions.push("close") });
+      }
+    });
+  `);
   // The plugin imports its CSS first. Its own rules still follow the shared base styles.
   await write('src/plugins/probe/local.css', '.custom { background-color: #123478; }');
   await write('src/plugins/probe/Link.ts', 'globalThis.localLink = (globalThis.localLink || 0) + 1;');
@@ -128,6 +165,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
   const probe = await execute(audit, ['--test-components'], options);
   if (!probe.stdout.includes('PASS original CustomIdle handler deduplication action and worker-local event') ||
       !probe.stdout.includes('PASS original Vencord Notices queue') ||
+      !probe.stdout.includes('PASS original Vencord Notifications') ||
       !probe.stdout.includes('PASS original DataStore transactions') ||
       !probe.stdout.includes('PASS original repository components TSX CSS nested hover mouse keyboard disabled isolation teardown'))
     throw Error('Incomplete component import checks.');

@@ -13,7 +13,7 @@ betterGifPicker	compiled
 betterRoleContext	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/UserSettings
 betterRoleDot	compiled
 betterSearch	compiled
-betterSessions	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/Notifications
+betterSessions	compiled
 betterSettings	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @plugins/vencordToolbox/menu
 betterUploadButton	compiled
 betterYoutubeEmbeds.desktop	compiled
@@ -35,7 +35,7 @@ customIdle	compiled
 customRPC	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/UserSettings
 dearrow	compiled
 decor	compiled
-devCompanion.dev	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/Notifications
+devCompanion.dev	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @debug/testPatch
 directFileDownload.desktop	compiled
 disableCallIdle	compiled
 dontRoundMyTimestamps	compiled
@@ -111,7 +111,7 @@ quickMention	compiled
 quickReply	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @plugins/noBlockedMessages
 reactErrorDecoder	compiled
 readAllNotificationsButton	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/ServerList
-relationshipNotifier	blocked	Vencord import failed. Error: utils.ts needs an unsupported import: @api/Notifications
+relationshipNotifier	compiled
 replaceGoogleSearch	compiled
 replyTimestamp	compiled
 revealAllSpoilers	compiled
@@ -154,7 +154,7 @@ validReply	compiled
 validUser	compiled
 vcDoubleClick	compiled
 vcNarrator	compiled
-vencordToolbox	blocked	Vencord import failed. Error: menu.tsx needs an unsupported import: @api/Notifications/notificationLog
+vencordToolbox	blocked	Vencord import failed. Error: @utils/updater.ts needs an unsupported import: ~git-hash
 viewIcons	compiled
 viewRaw	compiled
 voiceDownload	compiled

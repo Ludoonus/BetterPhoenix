@@ -6,19 +6,19 @@ import { runInNewContext } from 'node:vm';
 
 const source = async file => readFile(new URL('../native/plugins/compat/vencord/' + file, import.meta.url), 'utf8');
 const code = (await source('utils-types.js')).replace('export const OptionType', 'const T').split('export default')[0]
-    + (await source('api-Settings.js')).replace(/^import .*$/gm, '').replaceAll('export function', 'function')
-    + '\n({ definePluginSettings, T })';
+    + (await source('api-Settings.js')).replace(/^import .*$/gm, '').replace(/^export (?=function |const )/gm, '')
+    + '\n({ definePluginSettings, useSettings, Settings, T })';
 
-function worker() {
-    let saved = null, writes = 0, full = false;
+function worker(saved = new Map()) {
+    let writes = 0, full = false;
     const localStorage = {
-        getItem: () => saved,
-        setItem(_, value) {
+        getItem: key => saved.get(key) ?? null,
+        setItem(key, value) {
             if (full) throw RangeError('quota');
-            saved = value;
+            saved.set(key, value);
             writes++;
         },
-        removeItem() { saved = null; }
+        removeItem(key) { saved.delete(key); }
     };
     const subscriptions = [];
     function useSyncExternalStore(subscribe, get) {
@@ -28,14 +28,34 @@ function worker() {
         });
         subscriptions.push(record);
     }
-    const { definePluginSettings, T } = runInNewContext(code, { localStorage, useSyncExternalStore, Object, Array });
+    const { definePluginSettings, useSettings, Settings, T } = runInNewContext(code, { localStorage, useSyncExternalStore, Object, Array });
     const def = {
         list: { type: T.CUSTOM, default: [{ id: 'a' }, { id: 'b' }] },
         labels: { type: T.CUSTOM, default: {} }
     };
-    return { open: () => definePluginSettings(def), def, subscriptions,
-        writes: () => writes, saved: () => JSON.parse(saved), quota: value => { full = value; } };
+    return { open: () => definePluginSettings(def), def, subscriptions, useSettings, Settings,
+        writes: () => writes, saved: () => JSON.parse(localStorage.getItem("vencord.settings.v1")), quota: value => { full = value; } };
 }
+
+test('notification preferences persist without changing a plugin option of the same name', () => {
+    const disk = new Map();
+    const w = worker(disk);
+    const plugin = w.open();
+    plugin.store.timeout = 25;
+    const { notifications } = w.useSettings(['notifications.position', 'notifications.timeout']);
+    assert.equal(notifications.position, 'bottom-right');
+    assert.equal(notifications.timeout, 5000);
+    assert.equal(notifications.logLimit, 50);
+    notifications.timeout = 0;
+    notifications.position = 'top-right';
+    assert.equal(w.subscriptions[0].renders, 2);
+    assert.equal(plugin.store.timeout, 25);
+    const next = worker(disk);
+    assert.equal(next.open().store.timeout, 25);
+    assert.equal(next.Settings.notifications.timeout, 0);
+    assert.equal(next.Settings.notifications.position, 'top-right');
+    assert.equal(worker().Settings.notifications.position, 'bottom-right');
+});
 
 test('nested settings notify the owner once per array edit and restore after reordering', () => {
     const w = worker(), s = w.open(), changes = [];

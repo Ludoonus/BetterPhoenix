@@ -8,6 +8,8 @@ export const {
     useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState
 } = React;
 export const ReactDOM = globalThis.BdApi.ReactDOM;
+export const createRoot = ReactDOM.createRoot;
+export const WindowStore = globalThis.BdApi.Webpack.getStore("WindowStore");
 export const FluxDispatcher = globalThis.BdApi.Webpack.getByKeys("dispatch", "subscribe");
 
 export const SpotifyStore = globalThis.BdApi.Webpack.getStore("SpotifyStore");

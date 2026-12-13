@@ -30,6 +30,19 @@ R"STORES(
             cleanups.push(() => { listeners.clear(); reset(); });
         }
 
+        let focused = false;
+        const focusChange = Symbol();
+        class WindowStore {
+            static displayName = "WindowStore";
+            isFocused() { return focused; }
+        }
+        register(WindowStore.displayName, focusChange, new WindowStore(), next => {
+            if (next === focused) return false;
+            focused = next;
+            return true;
+        }, () => { focused = false; });
+        document.hasFocus = () => focused;
+
         // Keep track identity stable across timeline ticks. A local track
         // has no canonical id. Never manufacture one from the title.
         let track = null, signature, playing = false;
@@ -68,6 +81,7 @@ R"STORES(
 
         return {
             entries: Object.freeze(entries),
+            focus(value) { this.dispatch(focusChange, value); },
             dispatch(type, event) {
                 const reduce = reducers.get(type);
                 if (reduce) for (const update of reduce) update(event);

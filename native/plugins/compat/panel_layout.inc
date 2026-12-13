@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Evaluated once per styled document. Only the runtime holds this closure.
-R"panel((nativeColor => {
+R"panel(((nativeColor,wrappedHeight) => {
     const defaults = {
+        "--background-base-low": "#242429", "--brand-500": "#5865f2",
         "--text-strong": "#f2f3f5", "--text-default": "#dbdee1",
         "--interactive-icon-default": "#b5bac1", "--interactive-icon-hover": "#fff",
         "--status-danger": "#f23f43", "--interactive-icon-active": "#f2f3f5", "--background-mod-strong": "#ffffff26",
@@ -64,11 +65,18 @@ R"panel((nativeColor => {
             }));
             for (const raw of selectors) {
                 if (result.length >= 512) throw Error("Too many panel selectors");
-                const parts = raw.trim().replace(/\s*>\s*/g," > ").split(/\s+/).reverse();
-                const tokens=raw.replace(/\[[^\]]*\]/g,".attribute");
+                const negative=raw.match(/^([^()]+):not\(([^()]+)\)$/);
+                const split=text=>text.trim().replace(/\s*>\s*/g," > ").split(/\s+/).reverse();
+                const parts=split(negative?.[1] ?? raw);
+                if (negative && !negative[2].trim()) continue;
+                const excluded=negative && split(negative[2]).map(compile);
+                // Never turn an unsupported exclusion into a universal match.
+                if (excluded && (excluded.length>96 || excluded.some((p,i)=>p.invalid ||
+                    (p===">" && (!i || i===excluded.length-1 || excluded[i-1]===">"))))) continue;
+                const tokens=(negative ? negative[1]+" "+negative[2] : raw).replace(/\[[^\]]*\]/g,".attribute");
                 const score=(tokens.match(/#/g)||[]).length*1048576 +
                     (tokens.match(/[.:]/g)||[]).length*1024 + (tokens.match(/(?:^|[\s>])[a-z]/ig)||[]).length;
-                if (parts.length <= 96) result.push({parts:parts.map(compile), score, props});
+                if (parts.length <= 96) result.push({parts:parts.map(compile), excluded, score, props});
             }
         }
         // Keep declarations before and after nested rules in source order.
@@ -128,7 +136,7 @@ R"panel((nativeColor => {
         let wantsHover = false;
         while (tokens.lastIndex < part.length) {
             const m = tokens.exec(part);
-            if (!m) return {test: () => false};
+            if (!m || !part) return {invalid:true, test: () => false};
             const [,prefix,name,attr,op,expected] = m;
             if (m[0] === "*") continue;
             if (m[0] === ":hover") wantsHover = true;
@@ -206,11 +214,16 @@ R"panel((nativeColor => {
         return expand(value,0) ?? "";
     }
     function pixels(v, em, basis, fallback=0) {
+        if (v?.startsWith("min(") && v.endsWith(")")) {
+            const args=v.slice(4,-1).split(",");
+            if (args.length>8 || args.some(x=>!/^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:px|rem|em|vw|vh|%)?\s*$/.test(x))) return fallback;
+            return Math.min(...args.map(x=>pixels(x.trim(),em,basis,fallback)));
+        }
         // Evaluate a bounded sum of lengths with scalar factors. Unsupported
         // math falls back to the property's normal default.
         if (v?.startsWith("calc(") && v.endsWith(")")) {
             const expr=v.slice(5,-1);
-            const term=/\s*([+-]?)\s*((?:\d+\.?\d*|\.\d+)(?:px|rem|em|%)?)(?:\s*([*/])\s*([+-]?(?:\d+\.?\d*|\.\d+)))?\s*/gy;
+            const term=/\s*([+-]?)\s*((?:\d+\.?\d*|\.\d+)(?:px|rem|em|vw|vh|%)?)(?:\s*([*/])\s*([+-]?(?:\d+\.?\d*|\.\d+)))?\s*/gy;
             let total=0;
             for(let i=0;i<16;i++) {
                 const m=term.exec(expr);
@@ -224,8 +237,21 @@ R"panel((nativeColor => {
         }
         const n = parseFloat(v);
         if (!Number.isFinite(n)) return fallback;
-        const value = v.endsWith("%") ? n*basis/100 : v.endsWith("rem") ? n*16 : v.endsWith("em") ? n*em : n;
+        const value = v.endsWith("vw") ? n*window.innerWidth/100 : v.endsWith("vh") ? n*window.innerHeight/100 :
+            v.endsWith("%") ? n*basis/100 : v.endsWith("rem") ? n*16 : v.endsWith("em") ? n*em : n;
         return Math.max(-4096, Math.min(4096,value));
+    }
+    // Cache repeated labels across animation frames. Limit new font work per frame.
+    const textHeights=new Map();
+    let measures=0;
+    function wrap(item,text,width) {
+        const key=[width,item.fs,item.weight,item.mono,text].join("|");
+        if (textHeights.has(key)) return textHeights.get(key);
+        if (++measures>32) return;
+        const height=wrappedHeight(text,width,item.fs,item.mono,item.weight>=600);
+        if (textHeights.size>=64) textHeights.delete(textHeights.keys().next().value);
+        textHeights.set(key,height);
+        return height;
     }
     const colors=new Map();
     function color(v) {
@@ -256,8 +282,11 @@ R"panel(    function tree(node, parent, depth, budget) {
         if (depth>48 || --budget.nodes<0) throw Error("Panel tree limit");
         if (node.hidden) return;
         const style = Object.create(parent?.vars ?? defaults);
+        if (node.tagName==="SVG") for (const dim of ["width","height"]) {
+            if (node.props?.[dim]!=null) style[dim]=String(node.props[dim]);
+        }
         let priority;
-        for (const r of rules) if (selector(node,r.parts)) {
+        for (const r of rules) if (selector(node,r.parts) && (!r.excluded || !selector(node,r.excluded))) {
             Object.assign(style,r.props.normal);
             if (r.props.important) Object.assign(priority ??= Object.create(null),r.props.important);
         }
@@ -294,7 +323,8 @@ R"panel(    function tree(node, parent, depth, budget) {
         const row=s.display==="flex" ? s["flex-direction"]!=="column" :
             children.length>0 && children.every(c=>c.tag==="SPAN");
         const gap=px(s.gap??props.gap?.toString());
-        const text=String(node.textContent||"").slice(0,2048);
+        let text=String(node.textContent||"").slice(0,2048);
+        if (s["text-transform"]==="uppercase") text=text.toUpperCase();
         const img=tag==="IMG"||tag==="SVG";
         const range=tag==="INPUT"&&props.type==="range";
         let h=px(s.height,height,0);
@@ -307,6 +337,8 @@ R"panel(    function tree(node, parent, depth, budget) {
             const cs=c.style;
             const size=pixels(cs.width,c.fs,inside,-1);
             if (size>=0) return size+pixels(cs["margin-left"],c.fs,inside)+pixels(cs["margin-right"],c.fs,inside);
+            if (c.children.length===1 && c.children[0].tag==="SVG" && cs.all==="unset")
+                return pixels(c.children[0].style.width,c.fs,inside,-1);
             if (c.tag==="IMG"||c.tag==="SVG") return pixels(cs.height,c.fs,h,-1);
             return -1;
         });
@@ -315,6 +347,13 @@ R"panel(    function tree(node, parent, depth, budget) {
         const auto=fixed.filter(x=>x<0).length;
         let offset=row&&!auto&&s["justify-content"]==="center" ? space/2 : 0;
         let used=text ? Math.ceil(fs*1.3) : range ? 24 : 0;
+        if (text && !h && s["line-height"] && !s["text-overflow"] && s["white-space"]!=="nowrap" && wrappedHeight) {
+            const measured=wrap(item,text,inside);
+            if (measured) {
+                item.wrap=true;
+                used=measured;
+            }
+        }
         if (!img) for (let i=0;i<flow.length;i++) {
             const c=flow[i];
             layout(c,row ? (fixed[i]<0?space/auto:fixed[i]) : inside,h);
@@ -330,6 +369,8 @@ R"panel(    function tree(node, parent, depth, budget) {
         }
         if (!h && px(s.height,height,-1)!==0) h=used+pt+pb;
         h=Math.max(0,px(s["min-height"],height),Math.min(h,px(s["max-height"],height,Infinity)));
+        if(!row && flow.length && flow.at(-1).style["margin-top"]==="auto")
+            flow.at(-1).y+=Math.max(0,h-pt-pb-used);
         if(row && s["align-items"]==="center") for(const c of flow)
             c.y+=(h-pt-pb-c.outerH)/2;
         for(const c of children) if(c.style.position==="absolute") {
@@ -422,7 +463,7 @@ R"panel(    function tree(node, parent, depth, budget) {
                 ops.push([0,x+pos,bar-5,10,13,color("#ffffff"),4]);
             }
         } else {
-            if(text) ops.push([1,...rect,fg,text,fs,item.weight,item.mono?1:0,item.align||0,item.underline?1:0]);
+            if(text) ops.push([1,...rect,fg,text,fs,item.weight,item.mono?1:0,item.align||0,item.underline?1:0,item.wrap?1:0]);
             for(const c of children) draw(c,x,y,ops,path);
         }
         // Opacity alone does not remove an element from pointer hit testing.
@@ -451,6 +492,7 @@ R"panel(    function tree(node, parent, depth, budget) {
             tip?.style??"primary",tip?.preventFlip?1:0,tip?0:1];
     }
     function paint(width, popup = false, overrides = "", now = 0, reduced = false) {
+        measures=0;
         frameTime=now;
         moving=false;
         reduceMotion=reduced || popup;
@@ -462,11 +504,30 @@ R"panel(    function tree(node, parent, depth, budget) {
             rules=parse(css).concat(overrides ? parse(overrides) : []).sort((a,b)=>a.score-b.score);
             colors.clear();
             userSheet=overrides;
-            hoverSelectors=[...new Set(rules.flatMap(r=>r.parts).filter(p=>p.wantsHover))];
+            hoverSelectors=[...new Set(rules.flatMap(r=>r.excluded ? r.parts.concat(r.excluded) : r.parts).filter(p=>p.wantsHover))];
             sheet=css;
         }
-        const root=tree(popup?popupRoot:document.body,null,0,{nodes:2048});
-        layout(root,width,0);
+        let root=tree(popup?popupRoot:document.body,null,0,{nodes:2048});
+        // A single viewport-anchored surface only needs a bitmap of its own size.
+        // Keep mixed content, named slots and positioned ancestors in normal layout.
+        let placement;
+        if (!popup) for (let parent=root; parent.children.length===1; ) {
+            const child=parent.children[0], s=child.style;
+            if (child.node.slot) break;
+            if ((s.position==="absolute" || s.position==="fixed") &&
+                (s.left || s.right) && (s.top || s.bottom)) {
+                const w=window.innerWidth, h=window.innerHeight;
+                root=child;
+                layout(root,w,h);
+                const x=s.left ? pixels(s.left,root.fs,w) : w-root.outerW-pixels(s.right,root.fs,w);
+                const y=s.top ? pixels(s.top,root.fs,h) : h-root.outerH-pixels(s.bottom,root.fs,h);
+                placement=[Math.ceil(root.outerW),Math.round(x),Math.round(y)];
+                break;
+            }
+            if (s.position || s["background-color"] || child.node.textContent || child.props.onClick) break;
+            parent=child;
+        }
+        if (!placement) layout(root,width,0);
         const ops=[];
         if (root.children.some(item=>item.node.slot==="accountPanel"))
             ops.push([0,0,0,width,root.outerH,color("#1c1c1f"),0]);
@@ -486,7 +547,7 @@ R"panel(    function tree(node, parent, depth, budget) {
             }
         }
         return [Math.ceil(root.outerH),ops,hits.map(r=>[r.x,r.y,r.x+r.w,r.y+r.h,r.range,
-            r.id,r.label,r.role,r.value,focused===r.node?1:0,r.hand?1:0]),moving?1:0,tooltip()];
+            r.id,r.label,r.role,r.value,focused===r.node?1:0,r.hand?1:0]),moving?1:0,tooltip(),placement];
     }
 )panel"
 R"panel(    function send(node,prop,value) {
