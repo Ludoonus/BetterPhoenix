@@ -114,9 +114,13 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
         }
         return result;
     }
-    function resolve(s, value) {
+    const invalid=Symbol("invalid custom property");
+    function resolve(s, value, property) {
         if (!value?.includes("var(")) return value;
-        let remaining=64;
+        const path=new Set(property ? [property] : []);
+        let remaining=64, cycle;
+        // Keep malformed syntax and budget failures distinct from a
+        // missing or cyclic custom property, which can use a fallback.
         function expand(input,depth) {
             if (depth>24 || input.length>2048) return null;
             let out="", pos=0;
@@ -133,9 +137,23 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
                 const body=input.slice(start+4,end), comma=body.indexOf(",");
                 const name=(comma<0 ? body : body.slice(0,comma)).trim();
                 if (!/^--[\w-]+$/.test(name)) return null;
-                const raw=s[name] ?? (comma<0 ? null : body.slice(comma+1).trim());
-                if (raw==null) return null;
-                const replacement=expand(raw,depth+1);
+                let replacement=invalid;
+                if (s[name]!=null) {
+                    if (path.has(name)) {
+                        cycle=name;
+                        return invalid;
+                    }
+                    path.add(name);
+                    replacement=expand(s[name],depth+1);
+                    path.delete(name);
+                }
+                if (replacement===invalid) {
+                    if (cycle && cycle!==name) return invalid;
+                    cycle=undefined;
+                    if (comma<0) return invalid;
+                    replacement=expand(body.slice(comma+1).trim(),depth+1);
+                    if (replacement===invalid) return invalid;
+                }
                 if (replacement==null) return null;
                 out+=input.slice(pos,start)+replacement;
                 if (out.length>2048) return null;
@@ -144,7 +162,8 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
             out+=input.slice(pos);
             return out.length<=2048 ? out : null;
         }
-        return expand(value,0) ?? "";
+        const result=expand(value,0);
+        return result===invalid ? "" : result ?? "";
     }
     function pixels(v, em, basis, fallback=0) {
         if (v?.startsWith("min(") && v.endsWith(")")) {
@@ -220,7 +239,7 @@ R"panel(    function tree(node, parent, depth, budget) {
         if (style.display==="none") return;
         const vars = Object.create(parent?.vars ?? defaults);
         for (const k of Object.keys(style)) {
-            if (k.startsWith("--")) vars[k] = resolve(style,style[k]) || null;
+            if (k.startsWith("--")) vars[k] = resolve(style,style[k],k) || null;
             else style[k] = resolve(style,style[k]);
         }
         const base = parent?.fs ?? 16;

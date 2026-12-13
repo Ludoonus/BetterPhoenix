@@ -721,6 +721,20 @@ void testQuickCss(const fs::path& root) {
                             "rgb(var(--x,1);height:10px)", "var(--x,expression(1))"}) {
         require(quick_css::panel::value("color",bad).empty(),"Unsafe channel token");
     }
+    const auto aliases=R"CSS(
+        :root { --broken:var(--missing); --accent:var(--broken,#123456);
+                --a:var(--b,#abc); --b:var(--a,#def); --text-normal:var(--a,#fedcba);
+                --missing-in-root:var(--unavailable); }
+        body { --unavailable:#111; --local:#234;
+               --sidebar:var(--missing-in-root,var(--local)); }
+    )CSS";
+    for (auto mode:{quick_css::Target::desktop,quick_css::Target::paletteOnly}) {
+        const auto aliasTheme=quick_css::compile(base,aliases,mode);
+        require(aliasTheme.theme.colors[4]==RGB(18,52,86) && aliasTheme.theme.colors[6]==RGB(254,220,186) &&
+                aliasTheme.theme.colors[1]==RGB(34,51,68),"Missing and cyclic aliases with consumer fallbacks");
+    }
+    for (auto bad:{":root{--accent:var(--accent,#123)}",":root{--wrong:12px;--accent:var(--wrong,#123)}"})
+        rejects([&]{quick_css::compile(base,bad);},"Fallback inside cycle or wrong value type");
     std::puts("PASS native RGB HSL channel variables palette panel fallback alpha and invalid syntax");
     const auto tinted=R"CSS(
         :root { --sourceA: #f00; --accent: color-mix(in srgb, var(--sourceA), #00f); }

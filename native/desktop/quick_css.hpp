@@ -8,6 +8,7 @@
 #include "linked_css.hpp"
 #include "background_css.hpp"
 #include "../../vendor/phoenix-themes/src/theme_css.hpp"
+#include <array>
 #include <map>
 #include <optional>
 #include <sstream>
@@ -45,8 +46,14 @@ inline std::string trim(const std::string& value) { return phoenix_theme::TrimAs
 // Account for total substitutions across siblings to cap repeated expansion.
 inline std::string resolve(const std::string& value, const Variables& vars,const Variables* inherited=nullptr) {
     unsigned substitutions=0;
+    struct InvalidReference : std::runtime_error { using std::runtime_error::runtime_error; };
+    // Track declarations by identity so a body override can refer to an
+    // inherited value with the same name in a different scope.
+    std::array<const std::string*,25> path{};
+    const std::string* cycle=nullptr;
     const auto expand=[&](auto&& self, const std::string& input, unsigned depth,const Variables& scope) -> std::string {
-        if (depth>24) throw std::runtime_error("Circular or deeply nested CSS variables.");
+        if (depth>=path.size()) throw std::runtime_error("Deeply nested CSS variables.");
+        path[depth]=&input;
         if (input.size()>8192) throw std::runtime_error("CSS color expression is too long.");
         std::string out;
         size_t pos=0;
@@ -69,11 +76,28 @@ inline std::string resolve(const std::string& value, const Variables& vars,const
             // Compute inherited values in the ancestor scope. Descendants cannot
             // change the variables that were used to compute an inherited token.
             const auto& owner=inherited && !scope.contains(key) ? *inherited : scope;
-            if (auto it=owner.find(key);it!=owner.end()) {
+            const auto it=owner.find(key);
+            const auto* source=it==owner.end() ? nullptr : &it->second.value;
+            bool fallback=!source;
+            if (source) {
                 it->second.consumed=true;
-                out+=self(self,it->second.value,depth+1,owner);
-            } else if (comma!=body.npos) out+=self(self,trim(body.substr(comma+1)),depth+1,scope);
-            else throw std::runtime_error("Missing CSS variable "+key);
+                for (unsigned i=0;i<=depth;++i) if (path[i]==source) {
+                    cycle=source;
+                    throw InvalidReference("Circular CSS variable "+key);
+                }
+                try { out+=self(self,*source,depth+1,owner); }
+                catch (const InvalidReference&) {
+                    // Only a consumer outside a cycle can supply a replacement.
+                    if (cycle && cycle!=source) throw;
+                    cycle=nullptr;
+                    if (comma==body.npos) throw;
+                    fallback=true;
+                }
+            }
+            if (fallback) {
+                if (comma==body.npos) throw InvalidReference("Missing CSS variable "+key);
+                out+=self(self,trim(body.substr(comma+1)),depth+1,scope);
+            }
             if (out.size()>2048) throw std::runtime_error("CSS color expansion is too long.");
             pos=close+1;
         }

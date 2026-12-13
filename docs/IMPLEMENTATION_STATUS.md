@@ -110,6 +110,8 @@ The [component reader](../native/desktop/css_rules.hpp) keeps quoted delimiters,
 
 The [native player test](../native/plugins/compat/spotify_js_live_tests.cpp) now uses the same grouped selector for a plugin query and Quick CSS. It requires exactly one result, checks the original play icon against a reference frame and verifies that adjacent controls retain their pixels. The [BetterDiscord test](../native/plugins/compat/bd_package_tests.cpp) checks class changes, ancestor changes and updated React attributes after a native click. These tests establish matching inside plugin panels only.
 
+In the current checkout, a theme can define `--ink: var(--optional)` and use `color: var(--ink, #18db82)`. If the optional variable is missing, the plugin receives the fallback. The palette and panel resolvers also accept a fallback outside a cycle encountered during expansion. A fallback within the cycle cannot repair it. A defined value of the wrong type, such as a length used as a color, still fails color validation. The resolvers follow selected references only and do not analyze cycles through unused fallback branches.
+
 The reader implements part of [CSS Syntax](https://www.w3.org/TR/css-syntax-3/). Arbitrary selector matching, full CSS nesting, relative color calculations and more complex media or container conditions remain open. The eight native palette roles require opaque colors. Translucent scoped surfaces keep the underlying palette color. Mode selection is local to BetterPhoenix.
 
 | Original with linked CSS, Dark mode | Before | Now | Roles mapped |
