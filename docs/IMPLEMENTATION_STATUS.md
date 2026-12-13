@@ -80,6 +80,10 @@ The v0.1.8 selector budget left ClearVision and Frosted Glass with root rules on
 | Frosted Glass | 434 | 35,351 | 395 | 2 of 8 |
 | midnight | 100 | 18,498 | 495 | 7 of 8 |
 
+In v0.1.10 each panel caches the parsed Quick CSS rules independently of the plugin’s own styles. A new Quick CSS revision has up to 200 ms to parse in its worker. Normal layout retains its 50 ms limit. Clearing Quick CSS releases the previous rules on the next paint.
+
+In a Windows QuickJS timing run, one button used a 1,024-selector sheet with the matching rule last. Changing the plugin’s own width rule 24 times averaged 32.2–32.3 ms per layout before caching and 1.9 ms afterward. The first layout still took about 30–32 ms. The test alternated the old and new implementations in four fresh runtimes, checked the button height each time and excluded native drawing and IPC. These numbers describe a synthetic large stylesheet. [Related regression tests](../tests/panel-motion.test.mjs) check isolation, cascade order and clearing.
+
 In v0.1.9 the same midnight snapshot produced 13 additional computed color variables, including feedback and reaction colors. Gradients still fall outside the supported subset. The [BetterDiscord pixel checks](../native/plugins/compat/bd_package_tests.cpp) cover translucent sRGB and OKLab mixes plus hue interpolation.
 
 The [portable component test](../scripts/lib/vencord-component-probe.mjs) imports the original PlainFolderIcon and ReviewDB stylesheets from the pinned Vencord archive into an isolated test panel. [Pixel checks](../native/plugins/compat/component_tests.hpp) verify a fallback variable and both vote tints, including the unhovered sibling and restoration. This tests the CSS with local rows. The test does not load either plugin’s logic or use Discord data.

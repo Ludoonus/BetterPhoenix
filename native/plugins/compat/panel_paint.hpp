@@ -316,10 +316,13 @@ inline bool reducedMotion() {
     return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) && !enabled;
 }
 
+bool prepareOverrides(JSContext* ctx, JSValue renderer, JSValue css);
+
 inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::Cover* cover,
                   std::vector<uint8_t>& out, int& width, int& height, std::vector<HitArea>& regions, JSValue userCss, bool popup = false, bool* animating = nullptr, Hint* hint = nullptr, POINT* placement = nullptr, JSValue detached = JS_UNDEFINED, float scale = 1.f) {
     static GraphicsRuntime runtime;
     if (!runtime.token || !(scale >= 1 && scale <= 5) || available < 1 || available > 2048) return false;
+    if (JS_IsString(userCss) && !prepareOverrides(ctx,renderer,userCss)) return false;
     Value paintFn(ctx, JS_GetPropertyStr(ctx, renderer, "paint"));
     const auto now = std::chrono::steady_clock::now().time_since_epoch();
     JSValue args[]{JS_NewFloat64(ctx, available / static_cast<double>(scale)), JS_NewBool(ctx, popup), userCss,

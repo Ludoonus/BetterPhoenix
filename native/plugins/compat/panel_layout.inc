@@ -462,6 +462,15 @@ R"panel(    function draw(item,left,top,ops,ancestors) {
         return [area.x,area.y,area.w,area.h,label.slice(0,1024),tip?.side??"top",
             tip?.style??"primary",tip?.preventFlip?1:0,tip?0:1];
     }
+    // The host can prepare an approved sheet before starting the frame.
+    // Keep selector closures local to this renderer (hover, focus, root).
+    let preparedCss="", preparedRules=[];
+    function prepare(css) {
+        if (css===preparedCss) return;
+        const next=css ? parse(css,1024) : [];
+        preparedRules=next;
+        preparedCss=css;
+    }
     function paint(width, popup = false, overrides = "", now = 0, reduced = false, detached) {
         measures=0;
         frameTime=now;
@@ -472,7 +481,8 @@ R"panel(    function draw(item,left,top,ops,ancestors) {
         const css=(detached?detached.baseCss:popup?menuCss:"")+document.head.childNodes.filter(n=>n.tagName==="STYLE").map(n=>n.textContent).join("\n");
         if(css.length>131072) throw Error("Stylesheet too large");
         if(css!==sheet || overrides!==userSheet) {
-            const sorted=parse(css).concat(overrides ? parse(overrides,1024) : []).sort((a,b)=>a.score-b.score);
+            prepare(overrides);
+            const sorted=parse(css).concat(preparedRules).sort((a,b)=>a.score-b.score);
             rules=matcher.index(sorted);
             colors.clear();
             userSheet=overrides;
@@ -700,5 +710,5 @@ R"panel(    function send(node,prop,value) {
             {type:context?"contextmenu":"click",target:node,currentTarget:node,button:context?2:0,
              clientX:x,clientY:y,preventDefault(){this.defaultPrevented=true;},stopPropagation(){}});
     }
-    return {paint,event,menuViewport};
+    return {paint,event,menuViewport,prepare,get preparedCss(){return preparedCss;}};
 }))panel"

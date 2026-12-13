@@ -1402,7 +1402,10 @@ int main(int argc, char** argv) {
             const auto waitFor=[&](auto ready) {
                 for (int i=0;i<80;++i) {
                     pumpFor(std::chrono::milliseconds(40));
-                    if (!isolated.stopTimedOut().empty()) return false;
+                    if (const auto stopped=isolated.stopTimedOut(); !stopped.empty()) {
+                        std::printf("Worker stopped: %ls\n",stopped.c_str());
+                        return false;
+                    }
                     if (ready()) return true;
                 }
                 return false;
@@ -1426,8 +1429,15 @@ int main(int argc, char** argv) {
                 bulk+=".unrelated-"+std::to_string(n)+" .action:hover{height:92px;}\n";
             bulk+="button{height:47px;}\n";
             if (bulk.size()<=32768 || bulk.size()>bp::maxPanelCssBytes) return 1;
+            const auto published=GetTickCount64();
             isolated.setPanelCss(bulk);
-            if (!waitFor([&]{return sizeIs(3*47+24);})) {std::puts("FAIL large worker CSS"); return 1;}
+            if (!waitFor([&]{return sizeIs(3*47+24);})) {
+                RECT rect{};
+                GetClientRect(remote,&rect);
+                std::printf("FAIL large worker CSS after %llu ms, same panel %d, height %ld, expected %d\n",
+                    GetTickCount64()-published,isolated.keyboardPanel(id)==remote,rect.bottom,3*47+24);
+                return 1;
+            }
             std::puts("PASS isolated large stylesheet final selector changed the native window");
             for (int n=0;n<30;++n) isolated.setPanelCss("button{height:"+std::to_string(20+n)+"px;}");
             if (!waitFor([&]{return sizeIs(3*49+24);})) {std::puts("FAIL worker CSS burst"); return 1;}

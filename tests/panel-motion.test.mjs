@@ -224,6 +224,30 @@ test('large theme overrides keep specificity and order, and clearing restores th
   assert.equal(ui.paint(320,false,'')[0],22);
 });
 
+test('preparing a theme is atomic and addon restyles reuse it without leaking into another panel', () => {
+  const style={tagName:'STYLE',textContent:'.tile{height:22px}'};
+  const button={tagName:'BUTTON',nodeType:1,className:'tile'};
+  const body={tagName:'BODY',nodeType:1,childNodes:[button]};
+  button.parentNode=body;
+  const document={body,head:{childNodes:[style]}};
+  const factory=runInNewContext(source(layout),{document,window:{}});
+  const ui=factory(), other=factory();
+  const theme='.tile{height:38px}';
+  ui.prepare(theme);
+  assert.equal(ui.preparedCss,theme);
+  assert.equal(other.preparedCss,'');
+  assert.equal(ui.paint(320,false,theme)[0],38);
+  style.textContent='.tile{height:51px!important}';
+  assert.equal(ui.paint(320,false,theme)[0],51);
+  assert.throws(()=>ui.prepare(theme.repeat(1025)),/Too many/);
+  assert.equal(ui.preparedCss,theme);
+  style.textContent='.tile{height:19px}';
+  assert.equal(ui.paint(320,false,theme)[0],38);
+  assert.equal(other.paint(320,false)[0],19);
+  assert.equal(ui.paint(320,false)[0],19);
+  assert.equal(ui.preparedCss,'');
+});
+
 test('sibling selectors follow element order, hover and bounded backtracking', () => {
   let hover;
   const engine = runInNewContext(source(matcher) + '\ncreateSelectorEngine')(()=>null,()=>null,n=>n===hover);

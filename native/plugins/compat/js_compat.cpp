@@ -569,6 +569,24 @@ JsCompatRuntime* JsCompatRuntime::fromContext(JSContext* ctx) {
     return it == registry().byContext.end() ? nullptr : it->second;
 }
 
+// A new Quick CSS revision can contain 1,024 selectors. Parse it once per
+// layout under a separate deadline. Plugin CSS, layout and input retain
+// their normal limits, including when a plugin replaces its own styles.
+bool panel::prepareOverrides(JSContext* ctx, JSValue renderer, JSValue css) {
+    Value previous(ctx, JS_GetPropertyStr(ctx,renderer,"preparedCss"));
+    if (JS_IsException(previous.v)) return false;
+    if (JS_IsStrictEqual(ctx,previous.v,css)) return true;
+    auto* runtime=JsCompatRuntime::fromContext(ctx);
+    if (!runtime) return false;
+    Value prepare(ctx, JS_GetPropertyStr(ctx,renderer,"prepare"));
+    if (JS_IsException(prepare.v)) return false;
+    auto* state=runtime->impl();
+    state->budget(200);
+    Value result(ctx, JS_Call(ctx,prepare.v,renderer,1,&css));
+    state->budget(50);
+    return !JS_IsException(result.v);
+}
+
 void JsCompatRuntime::setPanelCss(const std::string& css) {
     auto* i=impl_;
     if (!i->context || !nativePanel_ || i->interrupted) return;
