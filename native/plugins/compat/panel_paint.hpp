@@ -84,7 +84,7 @@ inline const wchar_t* textFamily(bool mono, bool bold) {
 inline JSValue wrappedHeight(JSContext* ctx, JSValueConst, int argc, JSValueConst* args) {
     using namespace Gdiplus;
     double width{}, size{};
-    if ((argc!=5 && argc!=6) || !JS_IsString(args[0]) || JS_ToFloat64(ctx,&width,args[1]) ||
+    if ((argc<5 || argc>7) || !JS_IsString(args[0]) || JS_ToFloat64(ctx,&width,args[1]) ||
         JS_ToFloat64(ctx,&size,args[2]) || !(width>=1 && width<=2048 && size>=1 && size<=128))
         return JS_UNDEFINED;
     size_t bytes{};
@@ -100,9 +100,10 @@ inline JSValue wrappedHeight(JSContext* ctx, JSValueConst, int argc, JSValueCons
     graphics.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
     Font font(textFamily(JS_ToBool(ctx,args[3])>0,JS_ToBool(ctx,args[4])>0),static_cast<float>(size),FontStyleRegular,UnitPixel);
     StringFormat format(StringFormat::GenericTypographic());
-    const bool intrinsic=argc==6 && JS_ToBool(ctx,args[5])>0;
+    const bool intrinsic=argc>=6 && JS_ToBool(ctx,args[5])>0;
+    const bool scrollable=argc==7 && JS_ToBool(ctx,args[6])>0;
     format.SetFormatFlags(intrinsic ? StringFormatFlagsNoWrap : StringFormatFlagsLineLimit);
-    const RectF box(0,0,static_cast<float>(width),std::min(1024.f,12*font.GetHeight(&graphics)+1));
+    const RectF box(0,0,static_cast<float>(width),scrollable ? 8192.f : std::min(1024.f,12*font.GetHeight(&graphics)+1));
     RectF measured{};
     int lines{};
     if (graphics.MeasureString(text,count,&font,box,&format,&measured,nullptr,&lines)!=Ok) return JS_UNDEFINED;
@@ -319,15 +320,16 @@ inline bool reducedMotion() {
 bool prepareOverrides(JSContext* ctx, JSValue renderer, JSValue css);
 
 inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::Cover* cover,
-                  std::vector<uint8_t>& out, int& width, int& height, std::vector<HitArea>& regions, JSValue userCss, bool popup = false, bool* animating = nullptr, Hint* hint = nullptr, POINT* placement = nullptr, JSValue detached = JS_UNDEFINED, float scale = 1.f) {
+                  std::vector<uint8_t>& out, int& width, int& height, std::vector<HitArea>& regions, JSValue userCss, bool popup = false, bool* animating = nullptr, Hint* hint = nullptr, POINT* placement = nullptr, JSValue detached = JS_UNDEFINED, float scale = 1.f, int maxHeight = 2048) {
     static GraphicsRuntime runtime;
     if (!runtime.token || !(scale >= 1 && scale <= 5) || available < 1 || available > 2048) return false;
     if (JS_IsString(userCss) && !prepareOverrides(ctx,renderer,userCss)) return false;
     Value paintFn(ctx, JS_GetPropertyStr(ctx, renderer, "paint"));
     const auto now = std::chrono::steady_clock::now().time_since_epoch();
     JSValue args[]{JS_NewFloat64(ctx, available / static_cast<double>(scale)), JS_NewBool(ctx, popup), userCss,
-        JS_NewFloat64(ctx, std::chrono::duration<double, std::milli>(now).count()), JS_NewBool(ctx, reducedMotion()), detached};
-    Value frame(ctx, JS_Call(ctx, paintFn.v, renderer, 6, args));
+        JS_NewFloat64(ctx, std::chrono::duration<double, std::milli>(now).count()), JS_NewBool(ctx, reducedMotion()), detached,
+        JS_NewFloat64(ctx, std::clamp(maxHeight, 1, 2048) / static_cast<double>(scale))};
+    Value frame(ctx, JS_Call(ctx, paintFn.v, renderer, 7, args));
     if (JS_IsException(frame.v)) return false;
     // Layout and plugin events stay in CSS pixels. Rasterize vectors and text
     // at native resolution, keeping the exact measured width even at 125%.

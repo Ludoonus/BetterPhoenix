@@ -65,6 +65,17 @@ function load(key) {
 for (const key of files.keys()) {
     if (key.startsWith("@components/") && key.endsWith(".css")) load(key);
 }
+// Upstream initStyles builds utilities as well as loading ordinary CSS.
+// Only initialize components supplied by this graph. Pass their own output
+// through the normal style registry before plugin rules are evaluated.
+for (const [key, exportName] of [
+    ["@components/Text.tsx", "generateTextCss"],
+    ["@components/margins.ts", "generateMarginCss"]
+]) {
+    if (!files.has(key)) continue;
+    const generate = load(key)[exportName];
+    if (typeof generate === "function") globalThis.VencordHost.enableStyle(generate());
+}
 const plugin = load(entry).default;
 if (!plugin || typeof plugin.name !== "string") throw Error("Missing Vencord plugin definition");
 // Reuse the original API modules instantiated by this graph. Never evaluate

@@ -62,7 +62,7 @@ Offline tests also cover version ordering, manifest and URL validation, tamperin
 
 ## Check the published automatic update
 
-**Verified on Windows with [v0.1.11](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.11)**. The published v0.1.10 app fetched the update from GitHub at startup in a disposable installation. After restart all eight installed file hashes matched a separate download. The saved theme, wallpaper, Quick CSS and plugin data survived. This test covers a single upgrade on Windows x64.
+The [published v0.1.11 to v0.1.12 update](IMPLEMENTATION_STATUS.md#verified-public-update-to-v0112) passed on Windows x64. The previous app found the release at startup, restarted in a disposable installation and matched all eight files from an independent download. The saved theme, wallpaper, Quick CSS and plugin data survived.
 
 For v0.1.8 and earlier, choose a short writable installation path. A temporary filename can exceed the Windows path limit even if every installed file fits. Versions 0.1.9 and later use extended Windows paths for these temporary writes. This change does not guarantee support for arbitrary installation depths.
 

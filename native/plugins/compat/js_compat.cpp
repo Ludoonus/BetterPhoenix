@@ -20,6 +20,7 @@
 #include "toast_layer.hpp"
 #include "panel_access.hpp"
 #include "popup.hpp"
+#include "dialog_backdrop.hpp"
 #include <shellapi.h>
 #include "vencord_runtime.hpp"
 #include "account_anchor.hpp"
@@ -225,6 +226,9 @@ struct JsCompatRuntime::Impl {
     struct Key { const char* type; uint32_t control; };
     std::vector<Key> keys;
     bool keyboard = false;
+    uint32_t dialogId = 0;
+    int wheelDelta = 0;
+    panel::DialogBackdrop backdrop{[this] { queueKey("key:Escape"); }};
     void queueKey(const char* type, uint32_t control = 0) {
         if (keys.size() < 32) keys.push_back({type,control});
         requestInputFrame();
@@ -245,7 +249,9 @@ struct JsCompatRuntime::Impl {
         auto pending=std::move(keys);
         keys.clear();
         for (const auto& key:pending) {
-            if (!keyboard && !key.control && strcmp(key.type,"key:blur")) continue;
+            const bool dialogEvent=dialogId && (!strcmp(key.type,"key:Escape") ||
+                !strcmp(key.type,"key:WheelUp") || !strcmp(key.type,"key:WheelDown"));
+            if (!keyboard && !key.control && !dialogEvent && strcmp(key.type,"key:blur")) continue;
             panel::Value type(context,JS_NewString(context,key.type));
             JSValue args[]{JS_NewInt32(context,0),JS_NewInt32(context,0),type.v,JS_NewUint32(context,key.control)};
             userAction = !key.control && (!strcmp(key.type,"key:Enter") || !strcmp(key.type,"key: "));
@@ -294,7 +300,13 @@ struct JsCompatRuntime::Impl {
         case WM_KEYDOWN:
             if (!self.keyboard || self.popup.active()) return 0;
             switch (wp) {
-            case VK_ESCAPE: self.returnToClient(); self.endFocus(); return 0;
+            case VK_ESCAPE:
+                if (self.dialogId) {
+                    if (!(lp & (1LL<<30))) self.queueKey("key:Escape");
+                } else { self.returnToClient(); self.endFocus(); }
+                return 0;
+            case VK_PRIOR: if (self.dialogId) self.queueKey("key:PageUp"); break;
+            case VK_NEXT: if (self.dialogId) self.queueKey("key:PageDown"); break;
             case VK_TAB: self.queueKey(GetKeyState(VK_SHIFT)<0?"key:BackTab":"key:Tab"); break;
             case VK_RETURN: case VK_SPACE:
                 if (!(lp & (1LL<<30))) self.queueKey(wp==VK_RETURN?"key:Enter":"key: ");
@@ -310,10 +322,12 @@ struct JsCompatRuntime::Impl {
             }
             return 0;
         case WM_CLOSE:
+            if (self.dialogId) { self.queueKey("key:Escape"); return 0; }
             self.returnToClient();
             self.endFocus();
             return 0;
         case WM_NCHITTEST:
+            if (self.dialogId) return HTCLIENT;
             ScreenToClient(w, &point);
             return self.hit(point) >= 0 ? HTCLIENT : HTTRANSPARENT;
         case WM_SETCURSOR: {
@@ -326,7 +340,16 @@ struct JsCompatRuntime::Impl {
             return TRUE;
         }
         case WM_MOUSEACTIVATE:
-            return MA_NOACTIVATE;
+            return self.dialogId ? MA_ACTIVATE : MA_NOACTIVATE;
+        case WM_MOUSEWHEEL:
+            if (self.dialogId && !self.popup.active()) {
+                self.wheelDelta+=GET_WHEEL_DELTA_WPARAM(wp);
+                while (std::abs(self.wheelDelta)>=WHEEL_DELTA) {
+                    self.queueKey(self.wheelDelta>0 ? "key:WheelUp" : "key:WheelDown");
+                    self.wheelDelta+=self.wheelDelta>0 ? -WHEEL_DELTA : WHEEL_DELTA;
+                }
+            }
+            return 0;
         case WM_RBUTTONDOWN:
         case WM_LBUTTONDOWN:
             self.tooltip.close();
@@ -459,6 +482,7 @@ struct JsCompatRuntime::Impl {
     }
 
     void clearLayer() {
+        backdrop.close();
         setMotionTimer(false);
         returnToClient();
         endFocus();
@@ -487,6 +511,7 @@ struct JsCompatRuntime::Impl {
     }
 
     void hideLayer() {
+        backdrop.close();
         tooltip.close();
         setMotionTimer(false);
         if (animating) panelDirty = true;
@@ -494,7 +519,7 @@ struct JsCompatRuntime::Impl {
         if (overlay && IsWindowVisible(overlay)) { endFocus(); resetPointer(); ShowWindow(overlay, SW_HIDE); }
     }
 
-    bool presentLayer(HWND client, POINT target, bool changed) {
+    bool presentLayer(HWND client, POINT target, bool changed, bool front = false) {
         const bool moved = lastPosition.x != target.x || lastPosition.y != target.y;
         if (changed) {
             POINT source{};
@@ -506,7 +531,7 @@ struct JsCompatRuntime::Impl {
             }
             ++framesRendered;
         }
-        if (!panel::placeLayer(overlay,client,target,moved,keyboard)) { hideLayer(); return false; }
+        if (!panel::placeLayer(overlay,client,target,moved,keyboard,false,front)) { hideLayer(); return false; }
         lastPosition = target;
         return true;
     }
@@ -1240,7 +1265,9 @@ R"JS(
     const ui = {
         createTooltip: dom.createTooltip,
         showToast,
-        showNotice(...args) { return react().showNotice(...args); }
+        showNotice(...args) { return react().showNotice(...args); },
+        alert(...args) { return react().alert(...args); },
+        showConfirmationModal(...args) { return react().showConfirmationModal(...args); }
     };
     let revision, installed = [], byKey = new Map();
     function refreshPlugins() {
@@ -1304,12 +1331,15 @@ R"JS(
         this.Logger = loggerScope(name);
         this.Hooks = hookScope(name);
         this.UI = ui;
+        this.alert = ui.alert;
+        this.showConfirmationModal = ui.showConfirmationModal;
         this.Plugins = plugins;
         this.Patcher = patches.scope(name);
         this.ContextMenu = menu;
         this.DOM = dom.scope(name);
     }
     Object.assign(Api, {Plugins: plugins, Logger: loggerScope(), Hooks: hookScope(), Patcher: patches.scope(), Data: data, DataStore: legacy, UI: ui, ContextMenu: menu,
+        alert: ui.alert, showConfirmationModal: ui.showConfirmationModal,
         loadData: data.load, saveData: data.save, deleteData: data.delete});
     for (const name of ['Components','Alerts','Modal','webpack','Notifier']) {
         const descriptor = {get() { throw new Error('unsupported contract: BdApi.' + name + ' is unavailable in native Phoenix'); }};
@@ -2020,7 +2050,8 @@ bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& wid
             i->panelLayout = panel::createLayout(i->context,"<panel-layout>");
         }
         const bool painted = JS_IsObject(i->panelLayout) &&
-            panel::paint(i->context, i->panelLayout, i->availableWidth, i->snapshot.cover.get(), out, width, height, i->hitRegions, i->userCss, false, &i->animating, &i->hint, &i->cssPosition, JS_UNDEFINED, i->panelScale);
+            panel::paint(i->context, i->panelLayout, i->availableWidth, i->snapshot.cover.get(), out, width, height, i->hitRegions, i->userCss, false, &i->animating, &i->hint, &i->cssPosition, JS_UNDEFINED, i->panelScale,
+                         i->dialogId ? i->viewportHeight-32 : 2048);
         if (JS_HasException(i->context)) {
             panel::Value error(i->context, JS_GetException(i->context));
             const char* message = JS_ToCString(i->context, error.v);
@@ -2414,18 +2445,38 @@ void JsCompatRuntime::tick() {
         DWORD clientPid{};
         GetWindowThreadProcessId(client, &clientPid);
         bool accountPanel = false, notice = false;
+        uint32_t dialogId=0;
+        int dialogWidth=0;
         {
             const panel::Value doc(i->context, JS_GetPropertyStr(i->context, i->global, "document"));
+            const auto dialog=doc.get("bpDialog");
+            if (JS_IsObject(dialog.v)) {
+                dialogId=dialog.get("dialogId").u32();
+                dialogWidth=static_cast<int>(std::clamp(dialog.get("dialogWidth").u32(),240u,960u));
+            }
             const auto nodes = doc.get("body").get("childNodes");
             auto root = nodes.at(0);
             const auto slot = JS_IsObject(root.v) ? root.get("slot").text() : std::string{};
             notice = slot == "notice" && nodes.get("length").u32()==1;
-            accountPanel = slot == "accountPanel" &&
+            accountPanel = !dialogId && slot == "accountPanel" &&
                 root.get("childNodes").get("length").u32() != 0;
         }
+        const bool dialogChanged=dialogId!=i->dialogId;
+        if (dialogChanged) {
+            if (i->popup.active()) i->popup.close(i->context,i->global);
+            if (!dialogId) {
+                i->backdrop.close();
+                i->returnToClient();
+                i->endFocus();
+            }
+            i->resetPointer();
+            i->wheelDelta=0;
+            i->dialogId=dialogId;
+            i->panelDirty=true;
+        }
         const bool needsAccount = accountPanel && clientPid != GetCurrentProcessId();
-        const UINT dpi = !accountPanel ? 96 : panelDpi_ ? panelDpi_(client) :
-            needsAccount ? GetDpiForWindow(client) : 96;
+        const UINT dpi = !accountPanel && !dialogId ? 96 : panelDpi_ ? panelDpi_(client) :
+            (needsAccount || dialogId) ? GetDpiForWindow(client) : 96;
         if (needsAccount) {
             if (!i->anchor || !i->anchor->owns(client, clientPid))
                 i->anchor = std::make_unique<panel::AccountAnchor>(client, clientPid);
@@ -2443,7 +2494,8 @@ void JsCompatRuntime::tick() {
                 i->endFocus();
         }
         const float scale = std::clamp(dpi, 96u, 480u) / 96.f;
-        const int available = needsAccount ? account.right - account.left :
+        const int available = dialogId ? std::max(1,std::min({2048,width-32,static_cast<int>(std::round(dialogWidth*scale))})) :
+            needsAccount ? account.right - account.left :
             notice ? std::min(width,2048) : static_cast<int>(std::round(320 * scale));
         if (i->availableWidth != available || i->panelScale != scale) {
             if (i->panelScale != scale) i->resetPointer();
@@ -2467,7 +2519,7 @@ void JsCompatRuntime::tick() {
                 i->lastSurfaceBuf.clear();
                 return;
             }
-            const bool interactive = !i->hitRegions.empty();
+            const bool interactive = dialogId || !i->hitRegions.empty();
             if (!i->overlay || i->acceptsInput != interactive) {
                 i->clearLayer();
                 if (!i->createLayer(w, h, L"BetterPhoenix.Panel", interactive)) {
@@ -2498,17 +2550,28 @@ void JsCompatRuntime::tick() {
         }
         if (i->overlay) {
             if (needsAccount && account.top < i->layerHeight) { i->hideLayer(); return; }
-            const POINT target = needsAccount ?
+            const POINT target = dialogId ?
+                POINT{origin.x + (width - i->layerWidth)/2, origin.y + (height - i->layerHeight)/2} :
+                needsAccount ?
                 POINT{origin.x + account.left, origin.y + account.top - i->layerHeight} :
                 notice ? POINT{origin.x + (width - i->layerWidth)/2, origin.y + std::min(36,height-i->layerHeight)} :
                 i->cssPosition.x>=0 ? POINT{origin.x + std::min<int>(i->cssPosition.x,width-i->layerWidth),
                                             origin.y + std::min<int>(i->cssPosition.y,height-i->layerHeight)} :
                 POINT{origin.x + std::min(i->surfaceX, width - i->layerWidth),
                       origin.y + std::min(i->surfaceY, height - i->layerHeight)};
-            if (!i->presentLayer(client, target, changed)) {
+            if (!i->presentLayer(client, target, changed,dialogChanged && dialogId) ||
+                (dialogId && !i->backdrop.present(i->overlay,client,origin,width,height))) {
+                i->hideLayer();
                 i->lastSurfaceBuf.clear();
                 i->panelDirty = true;
-            } else if (i->popup.active() || i->pressed>=0) i->tooltip.close();
+                return;
+            }
+            if (dialogChanged && dialogId) {
+                // Never pull an unrelated foreground application out of focus.
+                if (i->keyboard) i->queueKey("key:focus");
+                else if (GetForegroundWindow()==client) SetForegroundWindow(i->overlay);
+            }
+            if (i->popup.active() || i->pressed>=0) i->tooltip.close();
             else i->tooltip.update(i->overlay,target,i->hint);
         }
         return;

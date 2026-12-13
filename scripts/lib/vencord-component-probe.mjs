@@ -18,7 +18,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
       .map(name => 'src/api/Notifications/' + name),
     ...['CodeBlock.tsx', 'Paragraph.tsx', 'Text.tsx', 'Text.css', 'settings/tabs/vencord/NotificationSettings.tsx',
       'ErrorCard.tsx', 'ErrorCard.css', 'Flex.tsx', 'Heading.tsx', 'margins.ts'].map(name => 'src/components/' + name),
-    'src/utils/Queue.ts', 'src/api/Notices.tsx', 'src/utils/react.tsx', 'src/utils/lazyReact.tsx', 'src/utils/lazy.ts', 'src/shared/debounce.ts', 'src/api/DataStore/index.ts',
+    'src/utils/Queue.ts', 'src/utils/modal.tsx', 'src/api/Notices.tsx', 'src/utils/react.tsx', 'src/utils/lazyReact.tsx', 'src/utils/lazy.ts', 'src/shared/debounce.ts', 'src/api/DataStore/index.ts',
     ...['index', 'activity', 'application', 'channel', 'commands', 'guild', 'messages', 'misc', 'settings', 'user', 'voice']
       .map(name => 'packages/discord-types/enums/' + name + '.ts'),
   ];
@@ -158,6 +158,38 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
     'Vencord-d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/customIdle/index.ts'],
   { ...options, encoding: 'buffer' });
   await write('src/plugins/notice/original.ts', idle.stdout);
+  await write('src/plugins/dialogs/index.tsx', `
+    import definePlugin from "@utils/types";
+    import { Modal, openModalLazy, closeAllModals } from "@webpack/common";
+    import { ModalAPI, ModalRoot, ModalHeader, ModalContent, ModalFooter, ModalCloseButton } from "@utils/modal";
+
+    export default definePlugin({
+      name: "DialogProbe",
+      start() {
+        const state = globalThis.dialogTest = {requests:0, closed:0, renders:0, actions:0};
+        const legacy = props => {
+          state.renders++;
+          return <ModalRoot {...props} size="small">
+            <ModalHeader><div>Title</div><ModalCloseButton onClick={props.onClose} /></ModalHeader>
+            <ModalContent><p>Legacy body</p></ModalContent>
+            <ModalFooter><button onClick={() => { state.actions++; props.onClose(); }}>Continue</button></ModalFooter>
+          </ModalRoot>;
+        };
+        const options = {modalKey:"legacy", onCloseRequest:() => state.requests++, onCloseCallback:() => state.closed++};
+        state.open = () => ModalAPI.openModal(legacy, options);
+        state.close = () => ModalAPI.closeModal("legacy");
+        state.load = () => openModalLazy(async () => props => <Modal {...props} title="Lazy" size="lg">
+          <p>New body</p>
+        </Modal>, {onCloseCallback:() => state.closed++});
+        state.clear = closeAllModals;
+        state.cancelLoad = () => {
+          state.load();
+          closeAllModals();
+        };
+        if (state.open() !== "legacy" || state.open() !== "legacy") throw Error("Bad dialog key");
+      }
+    });
+  `);
   await write('src/plugins/notice/index.tsx', `
     import definePlugin from "@utils/types";
     import original from "./original";
@@ -263,6 +295,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
   const probe = await execute(audit, ['--test-components'], options);
   if (!probe.stdout.includes('PASS original CustomIdle handler deduplication action and worker-local event') ||
       !probe.stdout.includes('PASS original Vencord Notices queue') ||
+      !probe.stdout.includes('PASS original Vencord modal utility legacy exports keys lazy cancellation callbacks and stop') ||
       !probe.stdout.includes('PASS original ViewRaw empty message toast') ||
       !probe.stdout.includes('PASS original Vencord Notifications') ||
       !probe.stdout.includes('PASS original ImageFilename and FixImagesQuality URL helpers') ||

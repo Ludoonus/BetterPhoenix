@@ -2,6 +2,7 @@
 import React from "react";
 import { composer } from "./api-Commands";
 import { useStateFromStores } from "./hooks";
+import { Modal, openModal, closeModal, openModalLazy, closeAllModals, modalComponents } from "./modals";
 import { components as Menu } from "./menu";
 export { React };
 export const {
@@ -110,7 +111,31 @@ export const ContextMenuApi = {
 export { Menu };
 
 // Register the actual exports. Lookups and named imports share identity.
+export { Modal, openModal, closeModal, openModalLazy, closeAllModals };
+
+// Code stays plain text, including markup and angle brackets. Split large
+// blocks at line boundaries to fit the native text measurement budget.
+function codeBlock({ content, lang }) {
+    const text = String(content ?? "");
+    const blocks = [];
+    for (let pos = 0; pos < text.length;) {
+        let end = Math.min(text.length, pos + 2048);
+        if (end < text.length) {
+            const newline = text.lastIndexOf("\n", end - 1);
+            if (newline >= pos + 1024) end = newline + 1;
+            else if (/[\uD800-\uDBFF]/.test(text[end - 1])) --end;
+        }
+        blocks.push(React.createElement("pre", { key: pos }, text.slice(pos, end)));
+        pos = end;
+    }
+    return React.createElement("div", { className: "bp-code-block", lang }, blocks);
+}
+export const Parser = { defaultRules: { codeBlock: { react: codeBlock } } };
+
 const modules = globalThis.VencordHost.modules;
+modules.set("modals", { Modal, openModal, closeModal, openModalLazy, closeAllModals, ...modalComponents });
+modules.set("code-classes", { markup: "bp-markup", codeContainer: "bp-code-block" });
+modules.set("parser", Parser);
 modules.set("flux", Flux);
 modules.set("context-menu", ContextMenuApi);
 modules.set("menu-components", Menu);

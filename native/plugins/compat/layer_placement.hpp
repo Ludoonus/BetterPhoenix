@@ -3,7 +3,7 @@
 #include <windows.h>
 
 namespace bp::compat::panel {
-inline bool placeLayer(HWND overlay, HWND client, POINT target, bool moved, bool keyboard, bool passive=false) {
+inline bool placeLayer(HWND overlay, HWND client, POINT target, bool moved, bool keyboard, bool passive=false, bool front=false) {
     // Keep sibling layers together without reordering them on every tick.
     // Input routing looks up LayerClient. A passive window may share the
     // z-order group but must never be mistaken for a keyboard or mouse target.
@@ -11,11 +11,15 @@ inline bool placeLayer(HWND overlay, HWND client, POINT target, bool moved, bool
     if (GetPropW(overlay,key)!=client && !SetPropW(overlay,key,client)) return false;
     HWND before = GetWindow(client, GW_HWNDPREV);
     HWND sibling = before;
-    for (unsigned n = 0; sibling && sibling != overlay && n < 64; ++n) {
+    for (unsigned n = 0; sibling && (front || sibling != overlay) && n < 64; ++n) {
         if (GetPropW(sibling,L"BetterPhoenix.LayerClient")!=client &&
-            GetPropW(sibling,L"BetterPhoenix.ToastClient")!=client) break;
+            GetPropW(sibling,L"BetterPhoenix.ToastClient")!=client &&
+            GetPropW(sibling,L"BetterPhoenix.DialogClient")!=client) break;
         sibling = GetWindow(sibling, GW_HWNDPREV);
     }
+    // Promote once on open, only within this client's contiguous group.
+    // An unrelated application above the client stays above the dialog.
+    if (front && sibling!=overlay) before=sibling;
     const bool reorder = sibling != overlay && !(keyboard && GetForegroundWindow()==overlay);
     if (!reorder && !moved && IsWindowVisible(overlay)) return true;
     if (!before || (GetWindowLongPtrW(before, GWL_EXSTYLE) & WS_EX_TOPMOST)) before = HWND_TOP;

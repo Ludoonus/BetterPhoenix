@@ -9,6 +9,10 @@ export const filters = {
         const source = Function.prototype.toString.call(value);
         return tokens.every(token => typeof token === "string" ? source.includes(token) : token.test(source));
     },
+    componentByCode: (...tokens) => {
+        const matches = filters.byCode(...tokens);
+        return value => matches(value?.render || value?.type || value);
+    },
     byStoreName: registry.Filters.byStoreName
 };
 

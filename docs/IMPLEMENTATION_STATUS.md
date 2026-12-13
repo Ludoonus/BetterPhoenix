@@ -41,6 +41,12 @@ Version 0.1.8 loads Vencord's [in-app notification code and stylesheet](VENCORD_
 
 The extracted Windows app displayed a BetterDiscord test notice on Phoenix 2.0.101321 at 96 DPI. The test checked client-relative placement, sent a click to the worker-owned button and confirmed that the notice disappeared while the worker stayed running. Separate offscreen tests verified the original [Vencord notice queue and CustomIdle callback](VENCORD_COMPAT.md#notices). Exact appearance, other DPI settings and automatic Discord idle events remain open.
 
+### Plugin dialogs
+
+The [development build](VENCORD_COMPAT.md#plugin-dialogs) showed a BetterDiscord confirmation over Phoenix 2.0.101321 at 96 DPI. A notice opened a centered React dialog, a click invoked the plugin's confirmation callback, and the dialog and backdrop disappeared. The desktop probe sent input only to its own worker. Isolated tests covered 150% scaling, sibling panels, nested React state, focus return, scrolling, dismissal, shutdown and the original Vencord modal utility.
+
+[ViewRaw's original action](VENCORD_COMPAT.md#example-from-the-original-viewraw-plugin) rendered the synthetic message, its JSON and both copy buttons. The test captured the plugin's outgoing text in memory. Live Discord message menus are still unavailable.
+
 ## Unmodified theme entry files
 
 The [pinned source check](../scripts/check-theme-sources.mjs) verifies SHA-256 before running the palette compiler. The Windows manager also opened, saved and reopened each entry in a separate profile. All three retained the original CSS text after line ending normalization. These entry-only results use the default offline path. The manager can also [load linked styles](GETTING_STARTED.md#load-linked-css) on request.
@@ -236,6 +242,14 @@ With the black theme, manager minimized and both plugins visible, four concurren
 | Local clock | Below resolution | 2.37 | 12.98 | 0 |
 | Oneko | Below resolution | 2.28 | 13.59 | 0 |
 | Phoenix | 4.30% | 157.99 | 256.95 | 455,551 |
+
+## Verified public update to v0.1.12
+
+On December 13, 2026 the published v0.1.11 app automatically downloaded [v0.1.12](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.12) from GitHub in a disposable Windows x64 profile. The [release build](https://github.com/Ludoonus/BetterPhoenix/actions/runs/49098822519) uploaded one ZIP, 2,227,605 bytes. Its SHA-256 was `2bba0d465881f5fcf525167dc3c2bc905c9265ed78d607db01e93fd81abafd57`. The restarted window appeared, all eight installed files matched an independent download, and the profile retained the wallpaper, Quick CSS, plugin data and Vencord setting. The BetterDiscord package started a second time.
+
+The public ZIP ran against Phoenix 2.0.101321 at 96 DPI. Quick CSS applied and cleared, and Oneko stayed active across tray close and reopen. The original SpotifyControls component handled pause, seek and play with the muted Windows test player. For 100 hover events, median time to update the panel was 3.44 ms and p95 was 4.33 ms. Spotify itself and full visual parity remain unverified. The original NoReplyMention factory ran against a local action. Its live Discord connection remains unavailable.
+
+In separate 20-second idle samples the released manager peaked at 2.75 MiB private memory (2.67 MiB on v0.1.11), with no measured file writes or handle growth. The sample excludes Phoenix and plugin workers. It is too short to predict long-session resource use.
 
 ## Verified public update to v0.1.11
 

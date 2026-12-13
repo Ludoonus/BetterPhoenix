@@ -11,6 +11,7 @@
 #include "player_frame_test.hpp"
 #include "menu_patch_tests.hpp"
 #include "notice_tests.hpp"
+#include "modal_tests.hpp"
 #include "toast_tests.hpp"
 #include "bd_utils_tests.hpp"
 #include "bd_export_tests.hpp"
@@ -146,7 +147,8 @@ int main(int argc, char** argv) {
     if (components || composer || serverList || userSettings || (argc == 2 && std::strcmp(argv[1],"--test-search-menu")==0)) {
         const bool ok=userSettings ? bp::test::originalUserSettings(client) :
             serverList ? bp::test::originalServerList(client) :
-            composer ? bp::test::originalChatButton(client) : components ? bp::test::originalComponents(client) : bp::test::originalSearchMenu(client);
+            composer ? bp::test::originalChatButton(client) : components ? bp::test::originalComponents(client) :
+            (bp::test::originalSearchMenu(client) && bp::test::originalMessageDialog(client));
         DestroyWindow(client);
         CoUninitialize();
         return ok ? 0 : 1;
@@ -168,6 +170,9 @@ int main(int argc, char** argv) {
     }
     if (!bp::test::betterDiscordToasts(client,workspace)) {
         std::puts("FAIL BetterDiscord toast UI"); return 1;
+    }
+    if (!bp::test::betterDiscordDialogs(client,workspace)) {
+        std::puts("FAIL BetterDiscord modal UI"); return 1;
     }
     if (!bp::test::betterDiscordNotices(client,workspace)) {
         std::puts("FAIL BetterDiscord notice UI"); return 1;

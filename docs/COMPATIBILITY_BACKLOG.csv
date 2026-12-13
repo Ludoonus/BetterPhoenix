@@ -156,7 +156,7 @@ top,VoiceChatDoubleClick,M7f,Voice and notifications,unassessed,patch webpack,ht
 top,VcNarrator,M7f,Voice and notifications,unassessed,webpack flux,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/vcNarrator/index.tsx,,
 top,VencordToolbox,M7g,"Desktop, settings and diagnostics",unassessed,patch webpack settings css,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/vencordToolbox/index.tsx,,
 top,ViewIcons,M7d,Profiles and presence,unassessed,patch webpack settings menu,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/viewIcons/index.tsx,,
-top,ViewRaw,M7b,Message display and actions,unassessed,webpack settings css menu,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/viewRaw/index.tsx,,
+top,ViewRaw,M7b,Message display and actions,prototype,webpack settings css menu,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/viewRaw/index.tsx,,docs/VENCORD_COMPAT.md
 top,VoiceDownload,M7e,Media and embeds,unassessed,patch css,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/voiceDownload/index.tsx,,
 top,VoiceMessages,M7f,Voice and notifications,unassessed,patch webpack css menu,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/voiceMessages/index.tsx,,
 top,VolumeBooster,M7f,Voice and notifications,unassessed,patch settings,https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/volumeBooster/index.ts,,

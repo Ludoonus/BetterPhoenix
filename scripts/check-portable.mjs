@@ -74,6 +74,7 @@ try {
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
     if (!live.stdout.includes('PASS live tray reopen keyboard session and sprite continuity') ||
         !live.stdout.includes('PASS live Phoenix BetterDiscord toast after dismissal, placement, click-through and expiry') ||
+        !live.stdout.includes('PASS live Phoenix BetterDiscord centered React dialog backdrop confirmation and teardown') ||
         !live.stdout.includes('PASS live Phoenix BetterDiscord notice width placement native action dismissal cleanup') ||
         !live.stdout.includes('PASS live Phoenix automatic plugin window Oneko bounds click-through rescan manual selection restart cleanup'))
       throw Error('Incomplete live plugin window checks.');
@@ -173,6 +174,7 @@ try {
         !result.stdout.includes('PASS original cross-plugin ZIP imports, dependency isolation and unavailable client rollback') ||
         !result.stdout.includes('PASS original server list ZIP import and unavailable connection rollback') ||
         !result.stdout.includes('PASS original user settings ZIP import and unavailable connection rollback') ||
+        !result.stdout.includes('PASS original ViewRaw ZIP disabled import') ||
         !result.stdout.includes('PASS original ReplaceGoogleSearch import and unavailable Phoenix menu rollback') ||
         !result.stdout.includes('PASS original TextReplace multiline conditional exempt channel and invalid regex log') ||
         !result.stdout.includes('PASS original CustomCommands and IgnoreActivities settings add delete push splice rerender reload') ||
@@ -227,9 +229,16 @@ try {
     const search = await execute(audit, ['--test-search-menu'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
     if (!search.stdout.includes('PASS original ReplaceGoogleSearch default submenu keyboard mouse and captured URLs') ||
-        !search.stdout.includes('PASS original ReplaceGoogleSearch unchanged native menu selection action URL capture restoration cleanup'))
-      throw Error('Original menu probe did not exercise the search action.');
+        !search.stdout.includes('PASS original ReplaceGoogleSearch unchanged native menu selection action URL capture restoration cleanup') ||
+        !search.stdout.includes('PASS original ViewRaw native modal headings code and both copy actions local message dismiss teardown'))
+      throw Error('Original menu and dialog probes did not complete.');
     console.log(search.stdout.trim());
+    if (capturePanel) {
+      const evidence = await mkdtemp(path.join(base, 'dialog-frames-'));
+      const frame = await readFile(path.join(temporary, 'dialog.png'));
+      await writeFile(path.join(evidence, 'dialog.png'), frame, { flag: 'wx' });
+      console.log('Test dialog image in ' + evidence);
+    }
   }
   if (args.includes('--reply-factory')) {
     const bytes = await readFile(option('--reply-factory'));

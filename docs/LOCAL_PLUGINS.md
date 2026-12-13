@@ -172,6 +172,7 @@ A `plugin.json` package declares its own relative JavaScript entry. A `manifest.
 | `BdApi.Plugins.isEnabled(idOrFile)` | Check an enabled plugin by ID or an installed script by filename. Also available on `new BdApi(name).Plugins`. |
 | [`BdApi.UI.showToast(message, options)`](VENCORD_COMPAT.md#toast-messages) | The manager shows a short message. Versions 0.1.8 and later also show a temporary, click-through message over Phoenix with plugin windows enabled. |
 | `BdApi.UI.showNotice(content, options)` | [Native notice](VENCORD_COMPAT.md#notices) with buttons, timeout, close callback and a returned close function. |
+| `BdApi.UI.alert(title, content)` and `BdApi.UI.showConfirmationModal(title, content, options)` | [Development build](VENCORD_COMPAT.md#plugin-dialogs) supports native dialogs with text, React content, buttons and callbacks. |
 | `crypto.randomUUID()` | Generates a fresh UUID in the worker. |
 | [`BdApi.UI.createTooltip(node, text, options)`](#tooltips) | Display a text hint on hover or call `show()` and `hide()`. |
 | [`BdApi.Patcher`](VENCORD_COMPAT.md#betterdiscord-method-patches) | Wrap JavaScript methods inside the current worker with `before`, `instead` and `after`. Supports individual removal, `getPatchesByCaller` and `unpatchAll`. |

@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <objbase.h>
+#include <gdiplus.h>
+
+namespace bp::test {
+inline HWND dialogShade(HWND client) {
+    struct Find { HWND owner, found; } state{client,nullptr};
+    EnumThreadWindows(GetCurrentThreadId(),[](HWND w, LPARAM data)->BOOL {
+        auto& s=*reinterpret_cast<Find*>(data);
+        if (GetPropW(w,L"BetterPhoenix.DialogClient")!=s.owner || !IsWindowVisible(w)) return TRUE;
+        s.found=w;
+        return FALSE;
+    },reinterpret_cast<LPARAM>(&state));
+    return state.found;
+}
+inline bool centeredDialog(compat::JsCompatRuntime& runtime, HWND client, int width, RECT& size) {
+    runtime.tick();
+    auto panel=runtime.keyboardPanel(), shade=dialogShade(client);
+    RECT view{}, background{}, screen{};
+    POINT origin{};
+    if (!panel || !shade || !GetWindowRect(panel,&screen) || !GetClientRect(panel,&size) ||
+        !GetWindowRect(shade,&background) || !GetClientRect(client,&view) || !ClientToScreen(client,&origin) ||
+        size.right!=width || size.bottom<=60 || size.bottom>view.bottom-32 ||
+        screen.left!=origin.x+(view.right-size.right)/2 || screen.top!=origin.y+(view.bottom-size.bottom)/2 ||
+        background.left!=origin.x || background.top!=origin.y ||
+        background.right-origin.x!=view.right || background.bottom-origin.y!=view.bottom ||
+        GetWindow(panel,GW_HWNDNEXT)!=shade) {
+        std::printf("FAIL dialog panel=%d shade=%d size=%ldx%ld expected=%d %ls\n",
+            !!panel,!!shade,size.right,size.bottom,width,runtime.lastError().c_str());
+        return false;
+    }
+    return true;
+}
+inline void dialogKey(compat::JsCompatRuntime& runtime, WPARAM key) {
+    const auto panel=runtime.keyboardPanel();
+    if (!panel) return;
+    SendMessageW(panel,WM_SETFOCUS,0,0);
+    SendMessageW(panel,WM_KEYDOWN,key,0);
+    runtime.tick();
+}
+
+inline bool betterDiscordDialogs(HWND client, const fs::path& workspace) {
+    const auto source=workspace/L"Dialogs.plugin.js";
+    std::ofstream(source) << R"JS(
+        /** @name Dialogs */
+        module.exports = class {
+            start() {
+                const api = new BdApi("Dialogs"), React = api.React;
+                globalThis.events = [];
+                globalThis.openTest = (content, size) => api.UI.showConfirmationModal("Continue?", content, {
+                    key:"question", size, danger:true, confirmText:"Apply",
+                    onCancel: () => events.push("cancel"), onClose: () => events.push("close"),
+                    onConfirm: () => events.push("confirm")
+                });
+                function Child() {
+                    const [count, set] = React.useState(0);
+                    return React.createElement("button", {id:"child", onClick() {
+                        set(n => n + 1);
+                        BdApi.alert("Details", "A second dialog");
+                    }}, "Details " + count);
+                }
+                if (openTest(["First row", React.createElement(Child)]) !== "question" ||
+                    openTest("Duplicate") !== "question") throw Error("Key mismatch");
+            }
+            stop() {}
+        };
+    )JS";
+    ShowWindow(client,SW_SHOWNOACTIVATE);
+    compat::JsCompatRuntime runtime(client,{},source);
+    runtime.enableNativePanel();
+    UINT dpi=96;
+    runtime.setPanelDpiResolver([&](HWND){ return dpi; });
+    if (!runtime.start() || !runtime.invokeLifecycle("start")) {
+        std::printf("FAIL BD dialog activation %ls %ls\n",runtime.error().c_str(),runtime.lastError().c_str());
+        return false;
+    }
+    RECT r{};
+    const auto state=[&](const char* step) {
+        std::printf("FAIL %s %s %ls\n",step,runtime.debugRun(R"JS(JSON.stringify([
+            events,document.bpDialog?.dialogId,document.querySelector("#child")?.textContent,
+            document.activeElement?.textContent,document.body.childNodes.length]))JS").c_str(),runtime.lastError().c_str());
+        return false;
+    };
+    // A second worker already has a surface above this same client.
+    HWND peer=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,L"Static",L"",WS_POPUP,
+        -30000,-30000,50,50,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    const auto predecessor=GetWindow(client,GW_HWNDPREV);
+    if (!peer || !SetPropW(peer,L"BetterPhoenix.ToastClient",client) ||
+        !SetWindowPos(peer,predecessor?predecessor:HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW)) return false;
+    const bool stacked=centeredDialog(runtime,client,440,r) && GetWindow(dialogShade(client),GW_HWNDNEXT)==peer;
+    RemovePropW(peer,L"BetterPhoenix.ToastClient");
+    DestroyWindow(peer);
+    if (!stacked ||
+        runtime.debugRun("document.body.childNodes.length===1 && document.querySelector('#child').textContent==='Details 0'")!="true")
+        return state("initial dialog");
+    dialogKey(runtime,VK_TAB);
+    dialogKey(runtime,VK_RETURN);
+    if (!centeredDialog(runtime,client,440,r) ||
+        runtime.debugRun("document.body.childNodes.length===2 && document.bpDialog.querySelector('.bp-dialog-title').textContent==='Details'")!="true")
+        return state("nested alert");
+    dialogKey(runtime,VK_ESCAPE);
+    if (!centeredDialog(runtime,client,440,r) ||
+        runtime.debugRun("!events.length && document.activeElement===document.querySelector('#child') && document.activeElement.textContent==='Details 1'")!="true" ||
+        !clickPanel(runtime,client,340,r.bottom-32) || runtime.debugRun("events.join()")!="confirm,close" ||
+        runtime.overlayVisible() || dialogShade(client)) return state("nested state or confirmation");
+
+    dpi=144;
+    runtime.debugRun("openTest('Use Escape')");
+    if (!centeredDialog(runtime,client,660,r)) return false;
+    dialogKey(runtime,VK_ESCAPE);
+    if (runtime.debugRun("events.join()")!="confirm,close,cancel,close" || dialogShade(client))
+        return state("escape");
+    dpi=96;
+    runtime.debugRun("openTest('Use the background')");
+    if (!centeredDialog(runtime,client,440,r)) return false;
+    HWND shade=dialogShade(client);
+    SendMessageW(shade,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(5,5));
+    SendMessageW(shade,WM_LBUTTONUP,0,MAKELPARAM(5,5));
+    runtime.tick();
+    if (runtime.debugRun("events.join()")!="confirm,close,cancel,close,cancel,close" ||
+        IsWindow(shade) || runtime.overlayVisible()) return state("backdrop");
+    runtime.debugRun(R"JS(openTest("Long line\n".repeat(65),"xl"))JS");
+    if (!centeredDialog(runtime,client,768,r) || r.bottom!=568) return state("scroll bounds");
+    HWND panel=runtime.keyboardPanel();
+    if (!panel) return false;
+    std::vector<uint8_t> before,after;
+    int w=0,h=0;
+    if (!runtime.paintCompositorSurface(before,w,h)) return false;
+    SendMessageW(panel,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),0);
+    runtime.tick();
+    if (!runtime.paintCompositorSurface(after,w,h) || before==after) return state("scroll wheel");
+    SendMessageW(panel,WM_SETFOCUS,0,0);
+    SendMessageW(panel,WM_KEYDOWN,VK_NEXT,0);
+    SendMessageW(panel,WM_KEYDOWN,VK_NEXT,0);
+    runtime.tick();
+    SendMessageW(panel,WM_KEYDOWN,VK_RETURN,0);
+    runtime.tick();
+    if (!dialogShade(client) || runtime.debugRun("events.length")!="6") return state("hidden action");
+    SendMessageW(panel,WM_KEYDOWN,VK_NEXT,0);
+    SendMessageW(panel,WM_KEYDOWN,VK_NEXT,0);
+    runtime.tick();
+    if (!clickPanel(runtime,client,550,r.bottom-32) || runtime.debugRun("events.slice(-2).join()")!="confirm,close" ||
+        dialogShade(client) || runtime.overlayVisible()) return state("scroll action");
+
+    runtime.debugRun("openTest('Stop without accepting'); BdApi.UI.alert('Nested','Stop both')");
+    if (!centeredDialog(runtime,client,440,r)) return false;
+    ShowWindow(client,SW_HIDE);
+    runtime.tick();
+    if (runtime.overlayVisible() || dialogShade(client)) return state("hidden");
+    ShowWindow(client,SW_SHOWNOACTIVATE);
+    if (!centeredDialog(runtime,client,440,r) || !runtime.invokeLifecycle("stop") ||
+        runtime.debugRun("!document.bpDialog && !document.body.firstChild && !document.head.firstChild && events.length===8")!="true")
+        return state("shutdown");
+    runtime.stop();
+    if (dialogShade(client) || panelFor(client)) return false;
+    ShowWindow(client,SW_HIDE);
+    std::puts("PASS BetterDiscord dialog React state nested alert key reuse 150% DPI scroll input dismiss shutdown");
+    return true;
+}
+
+inline bool originalModalApi(HWND client, const fs::path& root, const std::string& script) {
+    if (script.find("@utils/modal.tsx")==std::string::npos) {
+        std::puts("FAIL expected the original modal utility"); return false;
+    }
+    const auto file=root/L"dialogs.vencord.js";
+    std::ofstream(file,std::ios::binary)<<script;
+    compat::JsCompatRuntime runtime(client,{},file);
+    runtime.enableNativePanel();
+    runtime.setPanelDpiResolver([](HWND){return 96u;});
+    ShowWindow(client,SW_SHOWNOACTIVATE);
+    if (!runtime.start() || !runtime.invokeLifecycle("start")) {
+        std::printf("FAIL modal API start %ls %ls\n",runtime.error().c_str(),runtime.lastError().c_str());
+        return false;
+    }
+    const auto expect=[&](const char* code) {
+        const auto result=runtime.debugRun(code);
+        if (result=="true") return true;
+        std::printf("FAIL modal API %.180s returned %.130s %ls\n",code,result.c_str(),runtime.lastError().c_str());
+        return false;
+    };
+    RECT r{};
+    if (!centeredDialog(runtime,client,440,r) ||
+        !expect("dialogTest.renders===1 && document.querySelector('p').textContent==='Legacy body'")) return false;
+    dialogKey(runtime,VK_ESCAPE);
+    if (!expect("dialogTest.requests===1 && !dialogTest.closed && !!document.bpDialog") ||
+        !clickPanel(runtime,client,220,r.bottom-24) ||
+        !expect("dialogTest.actions===1 && dialogTest.closed===1 && !document.bpDialog")) return false;
+    runtime.debugRun("dialogTest.open(); dialogTest.load()");
+    if (!centeredDialog(runtime,client,720,r) ||
+        !expect("document.bpDialog.querySelector('p').textContent==='New body' && document.body.childNodes.length===2"))
+        return false;
+    if (!expect("dialogTest.close(); dialogTest.close(); dialogTest.closed===2 && document.body.childNodes.length===1"))
+        return false;
+    runtime.debugRun("dialogTest.clear(); dialogTest.cancelLoad()");
+    runtime.tick();
+    if (runtime.overlayVisible() || dialogShade(client) ||
+        !expect("dialogTest.closed===3 && !document.bpDialog && !document.body.firstChild")) return false;
+    runtime.debugRun("dialogTest.open(); dialogTest.load()");
+    if (!runtime.invokeLifecycle("stop")) return false;
+    runtime.tick();
+    if (!expect("dialogTest.closed===3 && !document.bpDialog && !document.body.firstChild && !document.head.firstChild"))
+        return false;
+    runtime.stop();
+    std::puts("PASS original Vencord modal utility legacy exports keys lazy cancellation callbacks and stop");
+    return true;
+}
+
+// Compare the install to a fresh build from the original ZIP. No Discord
+// messages or global clipboard data are read or written by this probe.
+inline bool originalMessageDialog(HWND client) {
+    const auto root=fs::current_path();
+    const auto script=root/L"data/plugins/vc-ViewRaw.vencord.js";
+    if (!root.filename().wstring().starts_with(L"portable-") ||
+        !fs::is_regular_file(root/L"portable.flag") || !fs::is_regular_file(script)) return false;
+    PluginArchive archive(root/L"Vencord.zip");
+    const auto& entries=archive.entries();
+    const auto entry=std::find_if(entries.begin(),entries.end(),[](const auto& item){ return item.label=="viewRaw"; });
+    std::ifstream input(script,std::ios::binary);
+    const std::string installed((std::istreambuf_iterator<char>(input)),{});
+    if (entry==entries.end() || installed!=vencord::compile(archive,*entry).script) return false;
+    compat::JsCompatRuntime runtime(client,{},script);
+    runtime.enableNativePanel();
+    runtime.setPanelDpiResolver([](HWND){return 96u;});
+    ShowWindow(client,SW_SHOWNOACTIVATE);
+    if (!runtime.start()) {
+        std::printf("FAIL original dialog load %ls %ls\n",runtime.error().c_str(),runtime.lastError().c_str());
+        return false;
+    }
+    const auto probe=[&](const char* code) {
+        auto result=runtime.debugRun(code);
+        if (result=="true") return true;
+        std::printf("FAIL original dialog %.110s returned %.200s %ls\n",code,result.c_str(),runtime.lastError().c_str());
+        return false;
+    };
+    if (!probe(R"JS((()=>{
+        globalThis.registered = new Map();
+        globalThis.copies = [];
+        BetterPhoenixUI.copy = text => { copies.push(text); return true; };
+        globalThis.BetterPhoenixMenus = {register(id, show) {
+            registered.set(id, show);
+            return () => registered.delete(id);
+        }};
+        return true;
+    })())JS") || !runtime.invokeLifecycle("start")) {
+        std::printf("FAIL original dialog start %ls\n",runtime.lastError().c_str());
+        return false;
+    }
+    if (!probe(R"JS((()=>{
+        const message = { id:"123", content:"<test> & plain text", author:{ id:"abcd" }, deleted:true };
+        const render = Vencord.Plugins.plugins.ViewRaw.messagePopoverButton.render;
+        globalThis.showData = () => render(message).onClick();
+        showData();
+        return registered.has("message") && message.deleted && !!document.bpDialog;
+    })())JS")) return false;
+    RECT r{};
+    if (!centeredDialog(runtime,client,768,r) ||
+        !probe(R"JS((()=>{
+            const blocks=document.querySelectorAll("pre");
+            return document.querySelector(".bp-dialog-title")?.textContent==="Raw Message Data" &&
+                document.querySelector(".vc-margin-bottom-8")?.textContent==="Message Content" &&
+                document.querySelector(".vc-margin-top-16")?.textContent==="Message Data" &&
+                document.head.childNodes.some(node=>node.textContent?.includes(".vc-text-md{font-size:1rem;}")) &&
+                blocks.length===2 && blocks[0].textContent==="<test> & plain text" &&
+                JSON.parse(blocks[1].textContent).author.id==="abcd" &&
+                !("deleted" in JSON.parse(blocks[1].textContent));
+        })())JS")) return false;
+    {
+        // Capture just this synthetic message surface, never the desktop.
+        std::vector<uint8_t> pixels;
+        int width{},height{};
+        if (!runtime.paintCompositorSurface(pixels,width,height) || width!=r.right || height!=r.bottom)
+            return false;
+        const auto frame=root/L"dialog.png";
+        CLSID encoder{};
+        Gdiplus::Bitmap image(width,height,width*4,PixelFormat32bppPARGB,pixels.data());
+        if (fs::exists(frame) || FAILED(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}",&encoder)) ||
+            image.Save(frame.c_str(),&encoder,nullptr)!=Gdiplus::Ok) return false;
+    }
+    if (!clickPanel(runtime,client,170,r.bottom-33) || !clickPanel(runtime,client,550,r.bottom-33) ||
+        !probe(R"JS(copies.length===2 && copies[0]===document.querySelectorAll("pre")[1].textContent &&
+            copies[1]==="<test> & plain text")JS")) return false;
+    dialogKey(runtime,VK_ESCAPE);
+    if (!probe("!document.bpDialog") || dialogShade(client) || runtime.overlayVisible() ||
+        !probe("showData(); !!document.bpDialog") || !centeredDialog(runtime,client,768,r) ||
+        !runtime.invokeLifecycle("stop") || !probe("!document.bpDialog && !registered.size")) return false;
+    runtime.stop();
+    if (dialogShade(client) || panelFor(client)) return false;
+    std::puts("PASS original ViewRaw native modal headings code and both copy actions local message dismiss teardown");
+    return true;
+}
+} // namespace bp::test

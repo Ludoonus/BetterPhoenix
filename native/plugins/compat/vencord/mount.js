@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import "./bootstrap";
+import { clearModals } from "./modals";
 import { connectNotices } from "./notices";
 import { connectServerList } from "./server-list";
 import { connectUserSettings } from "./user-settings";
@@ -45,6 +46,7 @@ function teardown(started) {
     attempt(() => host.clearMenus());
     if (started) attempt(() => plugin.stop?.());
     for (const dispose of disposers.splice(0).reverse()) attempt(dispose);
+    attempt(clearModals);
     attempt(clearPatches);
     attempt(clearCommands);
     attempt(() => host.clearStyles());

@@ -274,7 +274,7 @@ void makeBmp(const fs::path& path) {
 struct LayerProbe {
     DWORD worker;
     HWND client;
-    HWND sprite{}, player{}, notice{}, toast{};
+    HWND sprite{}, player{}, notice{}, toast{}, dialog{}, shade{};
     unsigned count{};
 };
 BOOL CALLBACK findLayer(HWND window, LPARAM value) {
@@ -287,6 +287,10 @@ BOOL CALLBACK findLayer(HWND window, LPARAM value) {
         constexpr auto required=WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_NOACTIVATE;
         RECT frame{}, view{};
         POINT start{};
+        if (GetPropW(window,L"BetterPhoenix.DialogClient")==probe.client &&
+            GetClientRect(probe.client,&view) && ClientToScreen(probe.client,&start) &&
+            GetWindowRect(window,&frame) && frame.left==start.x && frame.top==start.y &&
+            frame.right==start.x+view.right && frame.bottom==start.y+view.bottom) probe.shade=window;
         if (GetPropW(window,L"BetterPhoenix.ToastClient")==probe.client &&
             (GetWindowLongPtrW(window,GWL_EXSTYLE)&required)==required &&
             GetClientRect(probe.client,&view) && ClientToScreen(probe.client,&start) &&
@@ -299,17 +303,22 @@ BOOL CALLBACK findLayer(HWND window, LPARAM value) {
     RECT bounds{},area{};
     POINT origin{};
     const auto flags=GetWindowLongPtrW(window,GWL_EXSTYLE);
-    if (client==probe.client && !(flags&WS_EX_TRANSPARENT) && GetWindowRect(window,&bounds) &&
+    if (client!=probe.client || !GetClientRect(client,&area) ||
+        !ClientToScreen(client,&origin) || !GetWindowRect(window,&bounds)) return TRUE;
+    if (!(flags&WS_EX_TRANSPARENT) &&
         bounds.right-bounds.left>=MulDiv(200,GetDpiForWindow(client),96) &&
         bounds.bottom-bounds.top==static_cast<LONG>((155*GetDpiForWindow(client)+95)/96)) probe.player=window;
-    if (client==probe.client && !(flags&WS_EX_TRANSPARENT) && (flags&WS_EX_NOACTIVATE) &&
-        GetClientRect(client,&area) && ClientToScreen(client,&origin) && GetWindowRect(window,&bounds) &&
+    if (!(flags&WS_EX_TRANSPARENT) && (flags&WS_EX_NOACTIVATE) &&
         bounds.right-bounds.left==std::min(2048L,area.right) && bounds.bottom-bounds.top==36 &&
         bounds.left==origin.x+(area.right-(bounds.right-bounds.left))/2 && bounds.top==origin.y+36)
         probe.notice=window;
-    if (client==probe.client && (flags&WS_EX_TRANSPARENT) && (flags&WS_EX_NOACTIVATE) &&
-        GetWindowRect(window,&bounds) && bounds.right-bounds.left==32 && bounds.bottom-bounds.top==32 &&
-        GetClientRect(client,&area) && ClientToScreen(client,&origin) &&
+    if (!(flags&WS_EX_TRANSPARENT) &&
+        bounds.right-bounds.left==std::min({2048L,area.right-32,static_cast<LONG>(MulDiv(440,GetDpiForWindow(client),96))}) &&
+        bounds.bottom-bounds.top>80 && bounds.bottom-bounds.top<=area.bottom-32 &&
+        bounds.left==origin.x+(area.right-(bounds.right-bounds.left))/2 &&
+        bounds.top==origin.y+(area.bottom-(bounds.bottom-bounds.top))/2) probe.dialog=window;
+    if ((flags&WS_EX_TRANSPARENT) && (flags&WS_EX_NOACTIVATE) &&
+        bounds.right-bounds.left==32 && bounds.bottom-bounds.top==32 &&
         bounds.left>=origin.x && bounds.top>=origin.y &&
         bounds.right<=origin.x+area.right && bounds.bottom<=origin.y+area.bottom) probe.sprite=window;
     return TRUE;
@@ -631,6 +640,12 @@ void verifyVencordZip(const fs::path& exe) {
     close(app);
     std::cout << "PASS original TextReplace multiline conditional exempt channel and invalid regex log\n";
     launch(app,exe,{},{},folder/L"Vencord.zip");
+    chooseFromZip(app,L"viewRaw");
+    require(fs::is_regular_file(plugins/L"vc-ViewRaw.vencord.js") && text(control(app,811))==L"Enable" &&
+        workers(app,exe).empty(),"Expected the unmodified dialog plugin disabled");
+    close(app);
+    std::cout << "PASS original ViewRaw ZIP disabled import\n";
+    launch(app,exe,{},{},folder/L"Vencord.zip");
     chooseFromZip(app,L"replaceGoogleSearch");
     require(fs::is_regular_file(plugins/L"vc-ReplaceGoogleSearch.vencord.js") &&
         text(control(app,811))==L"Enable","Expected the unmodified search plugin");
@@ -907,7 +922,11 @@ void verifyLivePlugins(const fs::path& exe) {
                 this.close = BdApi.UI.showNotice("BetterPhoenix notice test", {
                     type: "info", buttons: [{label: "Dismiss", onClick: close => {
                         close(true);
-                        BdApi.UI.showToast("Notice dismissed", {type:"success",timeout:1200});
+                        BdApi.UI.showConfirmationModal("Dismiss this notice?", [
+                            "This is a local BetterPhoenix test.",
+                            BdApi.React.createElement("p", null, "No Discord data will change.")
+                        ], { confirmText:"Dismiss", onConfirm: () =>
+                            BdApi.UI.showToast("Notice dismissed", {type:"success",timeout:1200}) });
                     }}]
                 });
             },
@@ -936,7 +955,20 @@ void verifyLivePlugins(const fs::path& exe) {
             bar==layer(pid).notice,"Missing notice action");
     send(bar,WM_LBUTTONDOWN,MK_LBUTTON,point);
     send(bar,WM_LBUTTONUP,0,point);
-    wait(app,[&]{return !IsWindow(bar) && !layer(pid).count;},"Notice survived dismissal");
+    HWND dialog{}, shade{};
+    wait(app,[&]{
+        const auto sample=layer(pid);
+        dialog=sample.dialog;
+        shade=sample.shade;
+        return dialog && shade && !sample.notice && sample.count==1 &&
+            GetWindow(dialog,GW_HWNDNEXT)==shade && choice.target.current()==client;
+    },"Missing centered plugin dialog and backdrop");
+    require(GetClientRect(dialog,&area)!=FALSE && layer(pid).dialog==dialog,"Lost the dialog layer");
+    const auto action=MAKELPARAM(3*area.right/4,area.bottom-MulDiv(32,GetDpiForWindow(client),96));
+    send(dialog,WM_LBUTTONDOWN,MK_LBUTTON,action);
+    send(dialog,WM_LBUTTONUP,0,action);
+    wait(app,[&]{return !IsWindow(dialog) && !IsWindow(shade) && !layer(pid).count;},
+        "Dialog layer survived dismissal");
     HWND feedback{};
     wait(app,[&]{
         feedback=layer(pid).toast;
@@ -949,6 +981,7 @@ void verifyLivePlugins(const fs::path& exe) {
     click(app,816);
     close(app);
     std::puts("PASS live Phoenix BetterDiscord toast after dismissal, placement, click-through and expiry");
+    std::puts("PASS live Phoenix BetterDiscord centered React dialog backdrop confirmation and teardown");
     std::puts("PASS live Phoenix BetterDiscord notice width placement native action dismissal cleanup");
     std::cout<<"PASS live Phoenix automatic plugin window Oneko bounds click-through rescan manual selection restart cleanup "
              <<utf8(choice.target.executable.parent_path().filename().wstring())<<" dpi="<<GetDpiForWindow(client)<<"\n";

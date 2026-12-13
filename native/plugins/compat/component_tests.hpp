@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "notification_tests.hpp"
+#include "modal_tests.hpp"
 
 namespace bp::test {
 // check-portable builds this small repository from pinned, unmodified
@@ -10,7 +11,7 @@ inline bool originalComponents(HWND client) {
     if (!root.filename().wstring().starts_with(L"portable-") || !fs::is_regular_file(root/L"portable.flag")) return false;
     try {
         PluginArchive archive(root/L"components.zip");
-        if (archive.entries().size()!=12) return false;
+        if (archive.entries().size()!=13) return false;
         const auto reject=[](auto compile,const char* expected) {
             try { compile(); } catch (const std::runtime_error& e) {
                 return std::string(e.what()).find(expected)!=std::string::npos;
@@ -20,11 +21,12 @@ inline bool originalComponents(HWND client) {
         if (!reject([&]{vencord::compile(root/L"src/plugins/probe");},"full Vencord repository ZIP")) {
             std::puts("FAIL standalone component isolation"); return false;
         }
-        std::string script, notices, alerts, feedback;
+        std::string script, notices, alerts, feedback, dialogs;
         for (const auto& e:archive.entries()) {
             if (e.label=="probe") script=vencord::compile(archive,e).script;
             else if (e.label=="feedback") feedback=vencord::compile(archive,e).script;
             else if (e.label=="alerts") alerts=vencord::compile(archive,e).script;
+            else if (e.label=="dialogs") dialogs=vencord::compile(archive,e).script;
             else if (e.label=="notice") notices=vencord::compile(archive,e).script;
             else if (e.label=="provider" || e.label=="imageFilename" || e.label=="fixImagesQuality" ||
                      e.label=="noBlockedMessages") continue;
@@ -33,7 +35,7 @@ inline bool originalComponents(HWND client) {
             }
         }
         if (!originalNotices(client,root,notices) || !originalNotifications(client,root,alerts) ||
-            !originalFeedback(client,root,feedback)) return false;
+            !originalFeedback(client,root,feedback) || !originalModalApi(client,root,dialogs)) return false;
         if (script.find("@api/DataStore/index.ts")==std::string::npos ||
             script.find("@plugins/imageFilename/index.ts")==std::string::npos ||
             script.find("@plugins/noBlockedMessages/index.ts")==std::string::npos ||

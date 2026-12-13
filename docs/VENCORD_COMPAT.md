@@ -107,6 +107,26 @@ A standalone notice appears 36 pixels below the top of the Phoenix client, up to
 
 The [integration check](../native/plugins/compat/notice_tests.hpp) imports the unchanged CustomIdle source into a disposable test plugin and calls its return handler twice. The original handler queues one notice. Clicking **Exit idle** sends one worker-local event. Discord account status stays untouched. CustomIdle still needs an idle patch to run normally. WebRichPresence (arRPC) also compiles, but its connection is unavailable.
 
+### Plugin dialogs
+
+The development build adds one native dialog stack per plugin worker. The plugin supplies the React content, button labels and callbacks. The host measures the visible area, renders the top dialog and dims only the selected client. No browser or WebView is involved.
+
+| API | Verified behavior |
+| --- | --- |
+| [BetterDiscord](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/ui/modals.ts) `BdApi.UI.alert` and `BdApi.UI.showConfirmationModal` | Strings, arrays, React elements, custom button text, danger styling, optional cancel, named keys and close callbacks. Static, bound and legacy entry points share the same implementation. |
+| Vencord `@webpack/common` | `openModal`, `openModalLazy`, `closeModal`, `closeAllModals` and `Modal` with a title, subtitle, content and action buttons. The plugin decides when an action closes the dialog. |
+| Original [`@utils/modal`](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/utils/modal.tsx) | `ModalAPI` and the legacy root, header, content, footer and close button. The portable check exercises duplicate keys, close requests, lazy loading and cancellation during shutdown. |
+
+Use **Tab** or **Shift+Tab** to move between controls, **Enter** or **Space** to activate one and **Escape** to request dismissal. Click the dimmed area to dismiss. Long dialogs support the wheel and **Page Up** or **Page Down**. A covered React tree keeps its state and regains keyboard focus when revealed. The stack is limited to eight dialogs per worker. Stopping the plugin clears its dialogs without confirming or cancelling on the user's behalf.
+
+#### Example from the original ViewRaw plugin
+
+The [portable test](../native/plugins/compat/modal_tests.hpp) compares the installed code against a fresh import from the pinned Vencord ZIP. It gives the original message button a synthetic object and invokes its click handler. The plugin supplies both headings, the formatted JSON, the action labels and the text sent to an in-memory clipboard. Shared component styles come from Vencord's original text and margin generators.
+
+![ViewRaw rendering a synthetic message and its JSON with two copy buttons in the native test window](../assets/screenshots/viewraw-dialog.png)
+
+The example uses a local menu provider. **ViewRaw still needs a live Discord message menu.** No real messages or system clipboard contents were read. Code blocks display plain text. Syntax highlighting, media dialogs, arbitrary Markdown, text input and full visual parity remain unverified. The separate live check uses an independent BetterDiscord package to open and confirm a dialog on Phoenix.
+
 ### Toast messages
 
 Versions 0.1.8 and later show transient messages over the selected Phoenix window when plugin windows are enabled. Each worker has independent top and bottom stacks. The messages ignore pointer input and leave the existing interactive panel and keyboard focus alone.
@@ -115,7 +135,7 @@ Versions 0.1.8 and later show transient messages over the selected Phoenix windo
 - Vencord plugins can import [`showToast` from `@webpack/common`](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/packages/discord-types/src/toasts.d.ts). The adapter accepts `text`, `variant`, `position`, `duration`, `icon` and `iconColor`. Custom icon components use the native React renderer.
 - Quick CSS can target `#bd-toasts`, `.bd-toast` and type selectors such as `.bd-toast.toast-success`. The worker keeps up to five messages per edge and limits each message to 512 UTF-8 bytes and one minute. Separate workers can overlap. Native symbols and fonts can differ from Discord's. Entry and exit animations are not implemented.
 
-The [portable component check](../scripts/lib/vencord-component-probe.mjs) invokes the original [ViewRaw](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/viewRaw/index.tsx) right-click callback on an empty local message. It checks the plugin's own warning, positioning, styling and cleanup. The real message popover and raw-data modal still need integration.
+The [portable component check](../scripts/lib/vencord-component-probe.mjs) invokes the original [ViewRaw](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/viewRaw/index.tsx) right-click callback on an empty local message. It checks the plugin's own warning, positioning, styling and cleanup. The [raw-data dialog](#example-from-the-original-viewraw-plugin) runs on a synthetic message. The real message popover is still unavailable.
 
 ### In-app notifications
 

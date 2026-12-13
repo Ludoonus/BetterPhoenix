@@ -194,13 +194,25 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
         return Math.max(-4096, Math.min(4096,value));
     }
     // Cache repeated labels across animation frames. Limit new font work per frame.
+    const scrollPositions=new WeakMap();
+    let dialog, scroll, revealFocus;
+    function scrollKey(key) {
+        const page=Math.max(24,scroll.page-32);
+        const target=key==="PageUp" ? scroll.top-page : key==="PageDown" ? scroll.top+page :
+            key==="WheelUp" ? scroll.top-54 : key==="WheelDown" ? scroll.top+54 : null;
+        if (target===null) return;
+        revealFocus=false;
+        scroll.top=Math.max(0,Math.min(scroll.limit,target));
+        setHover(undefined);
+        return true;
+    }
     const textHeights=new Map();
     let measures=0;
     function wrap(item,text,width,intrinsic=false) {
-        const key=[intrinsic,width,item.fs,item.weight,item.mono,text].join("|");
+        const key=[!!dialog,intrinsic,width,item.fs,item.weight,item.mono,text].join("|");
         if (textHeights.has(key)) return textHeights.get(key);
         if (++measures>32) return;
-        const height=wrappedHeight(text,width,item.fs,item.mono,item.weight>=600,intrinsic);
+        const height=wrappedHeight(text,width,item.fs,item.mono,item.weight>=600,intrinsic,!!dialog);
         if (textHeights.size>=64) textHeights.delete(textHeights.keys().next().value);
         textHeights.set(key,height);
         return height;
@@ -490,7 +502,7 @@ R"panel(    function draw(item,left,top,ops,ancestors) {
         preparedRules=next;
         preparedCss=css;
     }
-    function paint(width, popup = false, overrides = "", now = 0, reduced = false, detached) {
+    function paint(width, popup = false, overrides = "", now = 0, reduced = false, detached, maxHeight = 2048) {
         measures=0;
         frameTime=now;
         moving=false;
@@ -508,12 +520,28 @@ R"panel(    function draw(item,left,top,ops,ancestors) {
             hoverSelectors=matcher.index([...new Set(sorted.flatMap(r=>r.hovers))]);
             sheet=css;
         }
-        styleRoot=detached || (popup?popupRoot:document.body);
+        const next=(!popup && !detached) ? document.bpDialog : undefined;
+        if (next!==dialog) {
+            if (scroll) scroll.focus=focused;
+            setHover(undefined);
+            dialog=next;
+            scroll=undefined;
+            if (dialog) {
+                scroll=scrollPositions.get(dialog) || {top:0};
+                scrollPositions.set(dialog,scroll);
+                if (scroll.focus?.isConnected && dialog.contains(scroll.focus)) {
+                    focused=scroll.focus;
+                    document.activeElement=focused;
+                    revealFocus=true;
+                }
+            }
+        }
+        styleRoot=detached || (popup?popupRoot:dialog||document.body);
         let root=tree(styleRoot,null,0,{nodes:2048});
         // A single viewport-anchored surface only needs a bitmap of its own size.
         // Keep mixed content, named slots and positioned ancestors in normal layout.
         let placement;
-        if (!popup && !detached) for (let parent=root; parent.children.length===1; ) {
+        if (!popup && !detached && !dialog) for (let parent=root; parent.children.length===1; ) {
             const child=parent.children[0], s=child.style;
             if (child.node.slot) break;
             if ((s.position==="absolute" || s.position==="fixed") &&
@@ -576,6 +604,32 @@ R"panel(    function draw(item,left,top,ops,ancestors) {
                     ops.push([0,...box,ink,0]);
             }
         }
+        if (dialog) {
+            // Transform drawing and input together. Only the viewport is
+            // rasterized, even for a long document on a high-DPI display.
+            scroll.page=Math.min(surfaceHeight,Math.max(1,Math.floor(maxHeight)));
+            scroll.limit=Math.max(0,Math.ceil(surfaceHeight-scroll.page));
+            if (revealFocus && focused) {
+                const target=hits.find(h=>h.node===focused);
+                if (target) {
+                    if (target.y<scroll.top+6) scroll.top=target.y-6;
+                    else if (target.y+target.h>scroll.top+scroll.page-6)
+                        scroll.top=target.y+target.h-scroll.page+6;
+                }
+            }
+            revealFocus=false;
+            scroll.top=Math.max(0,Math.min(scroll.limit,Math.round(scroll.top)));
+            if (scroll.top) {
+                for (const op of ops) if (op[0]<=3) op[2]-=scroll.top;
+                for (const hit of hits) hit.y-=scroll.top;
+            }
+            if (scroll.limit) {
+                const thumb=Math.max(12,scroll.page*scroll.page/surfaceHeight);
+                const y=(scroll.page-thumb)*scroll.top/scroll.limit;
+                ops.push([0,width-6,y,4,thumb,color("#ffffff52"),2]);
+            }
+            surfaceHeight=scroll.page;
+        }
         return [Math.ceil(surfaceHeight),ops,hits.map(r=>[r.x,r.y,r.x+r.w,r.y+r.h,r.range,
             r.id,r.label,r.role,r.value,focused===r.node?1:0,r.hand?1:0]),moving?1:0,tooltip(),placement];
     }
@@ -622,6 +676,7 @@ R"panel(    function send(node,prop,value) {
     function focus(node) {
         if (node===focused) return false;
         const previous=focused;
+        revealFocus=!!dialog && !!node;
         focused=node;
         document.activeElement=node || document.body;
         if (previous) send(previous,"onBlur",{type:"blur",target:previous,currentTarget:previous,relatedTarget:node});
@@ -630,10 +685,22 @@ R"panel(    function send(node,prop,value) {
     }
     function keyboard(key,id) {
         if (key==="blur") return focus(null);
+        if (dialog) {
+            if (dialog!==document.bpDialog) return false;
+            if (key==="Escape") { dialog.dismiss(); return true; }
+            if (scrollKey(key)) return true;
+        }
         const choices=hits.filter(h=>h.id && h.node.isConnected && !(h.node.props||h.node).disabled)
             .sort((a,b)=>(a.tab||Infinity)-(b.tab||Infinity));
         const hit=choices.find(h=>id ? h.id===id : h.node===focused);
         if (id && !hit) return false;
+        if (dialog && hit && (key==="Enter" || key===" " || key==="ContextMenu") &&
+            (hit.y<0 || hit.y+hit.h>scroll.page)) {
+            // First reveal a control scrolled out of sight. Do not activate
+            // a hidden action on the user's first keypress.
+            revealFocus=true;
+            return true;
+        }
         if (!choices.length) return focus(null);
         if (key==="focus") return focus((hit||choices[0]).node);
         const node=hit?.node;
@@ -677,6 +744,7 @@ R"panel(    function send(node,prop,value) {
     }
     function event(x,y,type,rangeId=0) {
         if (type.startsWith("key:")) return keyboard(type.slice(4),rangeId);
+        if (!popupRoot && dialog!==document.bpDialog) return false;
         if(rangeId) {
             const active=hits.find(h=>h.range===rangeId);
             return !!active && (popupRoot ?? document.body).contains(active.node) && moveRange(active,x,type);
