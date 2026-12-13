@@ -2,6 +2,7 @@
 // Rehearse with local candidate responses or verify a published release
 // through the previous manager's automatic startup check.
 import assert from 'node:assert/strict';
+import { bundledPlugins } from './lib/bundled-plugins.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -18,6 +19,7 @@ const { values } = parseArgs({ options: {
 } });
 const releases = 'https://github.com/Ludoonus/BetterPhoenix/releases';
 const archiveName = 'BetterPhoenix-windows-x64.zip';
+const builtins = await bundledPlugins(root);
 const build = await outputDirectory(values['test-dir']);
 const probe = path.join(build, 'upgrade-probe.exe');
 assert.equal(await realpath(probe), probe, 'Build the desktop tests first.');
@@ -27,7 +29,7 @@ const live = values['published-dist'] !== undefined;
 const zipMode = live || values.zip;
 // Exercise each update format with an intact published manager and helper.
 const [previous, archiveSize, archiveDigest] = zipMode
-  ? ['0.1.14', 2303170, '2390ed5ad558dd509619198bf5cd7ce45f3e4a308b09f4c3f331084e71acb9c3']
+  ? ['0.1.15', 2326499, '1fa66976cc5d89971ff7b97e337c84adee0b6785802b0e2d1822e9f13c3440aa']
   : ['0.1.4', 1616444, 'c495122805831d66c550bebc23528d1ca710916459779812f7b3f8bf760e8c2c'];
 if (live && !values['published-dist'].trim()) throw Error('Pass the extracted official ZIP folder.');
 const candidate = await verifyDistribution(values['published-dist'] ?? path.join(build, 'dist'));
@@ -158,7 +160,7 @@ async function saveProfile() {
 
   // These formats postdate the legacy v0.1.4 app. Seed them separately, including
   // a user plugin with the same ID as the incoming embedded package.
-  const custom = path.join(data, 'plugins/oneko-js');
+  const custom = path.join(data, 'plugins', builtins.folders[0]);
   await mkdir(custom, { recursive: true });
   const files = [
     [path.join(local, 'quick.css'), ':root { --accent: #aabbcc; }'],
@@ -167,7 +169,7 @@ async function saveProfile() {
       { file: 'Ember.theme.css', enabled: false, original: "@import 'https://styles.example.org/layer.css';",
         offline: ':root{--accent:#ce925a}' }
     ] })],
-    [path.join(custom, 'plugin.json'), JSON.stringify({ id: 'oneko-js', name: 'Rehearsal plugin',
+    [path.join(custom, 'plugin.json'), JSON.stringify({ id: builtins.folders[0], name: 'Rehearsal plugin',
       runtime: 'js', api: 1, version: '1.0.0', entry: 'index.js', capabilities: 0 })],
     [path.join(custom, 'index.js'), `module.exports = {
       start() {
@@ -259,6 +261,7 @@ async function verifyStagedCandidate() {
   return pending;
 }
 
+const observedPhases = [];
 async function completion(parentPid) {
   const file = path.join(updates, 'apply-last.json');
   for (let i = 0; i < 450; i++) {
@@ -268,13 +271,15 @@ async function completion(parentPid) {
     if (receipt) {
       assert.equal(receipt.parentPid, parentPid);
       assert.equal(receipt.installRoot, app);
+      if (observedPhases.at(-1) !== receipt.phase) observedPhases.push(receipt.phase);
       if (receipt.phase === 'complete') return receipt;
       if (!['verifying', 'preparing', 'applying', 'starting', 'installed'].includes(receipt.phase))
         throw Error(receipt.phase + ' ' + receipt.message);
     }
     await delay(100);
   }
-  throw Error('The published updater did not complete within 45 seconds');
+  const progress = observedPhases.length ? observedPhases.join(' → ') : 'no receipt written';
+  throw Error('The published updater did not complete within 45 seconds (' + progress + ').');
 }
 
 let success = false;
@@ -320,11 +325,11 @@ try {
   assert.deepEqual((await readdir(updates)).filter(name => /^runner-.*\.exe$/i.test(name)), [unrelated],
     'The detached helper must retire only its own executable');
   for (const [file, hash] of preserved) assert.equal(await digest(file), hash, 'Modified ' + path.relative(app, file));
-  const resources = ['plugin.json', 'assets/oneko-original.js', 'assets/oneko.gif', 'assets/oneko-LICENSE.txt'];
-  for (const name of resources)
-    assert.equal(await digest(path.join(local, 'bundled/oneko-js', name)), await digest(path.join(root, 'plugins/oneko-js', name)));
+  const resources = builtins.files.map(file => file.relative);
+  for (const { relative, sha256 } of builtins.files)
+    assert.equal(await digest(path.join(local, 'bundled', relative)), sha256, relative);
   const evidence = {
-    from: previous, archiveDigest, to: candidate.version, transport: live ? 'automatic startup via GitHub Releases' : zipMode ? 'local ZIP responses' : 'local candidate responses',
+    from: previous, archiveDigest, to: candidate.version, observedPhases, transport: live ? 'automatic startup via GitHub Releases' : zipMode ? 'local ZIP responses' : 'local candidate responses',
     appliedBy: 'published updater', startupProof: receipt.startupProof, inspectedVisibleWindow: true,
     installed: candidate.manifest.files.map(({ path, sha256 }) => ({ path, sha256 })),
     preserved: [...preserved.keys()].map(file => path.relative(app, file).replaceAll('\\', '/')),

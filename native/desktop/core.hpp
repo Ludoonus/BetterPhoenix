@@ -91,6 +91,8 @@ public:
     explicit Model(fs::path projectRoot, fs::path installRoot = {});
     const fs::path& root() const noexcept;
     void prepareBundledPlugins() const;
+    std::string repositoryCache(size_t limit) const;
+    bool cacheRepository(const std::string& bytes) const;
     Theme load() const;
     std::string save(const Theme& theme);
     ImageInfo pasteImage() const;

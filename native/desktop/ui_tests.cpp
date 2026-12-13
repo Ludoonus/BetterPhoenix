@@ -7,6 +7,7 @@
 #include "quick_css.hpp"
 #include "client_refresh.hpp"
 #include "plugin_client.hpp"
+#include "plugin_repository.hpp"
 #include "updates.hpp"
 #include "../probe/media_fixture.hpp"
 #include <commctrl.h>
@@ -672,6 +673,8 @@ void verifyPluginZip(const fs::path& executable, const fs::path& workspace, cons
     std::cout << "PASS ZIP selection cancel original TSX CSS BetterDiscord source identity limits duplicates\n";
 }
 
+#include "repository_tests.inc"
+
 void verifyVencordZip(const fs::path& exe) {
     const auto folder=exe.parent_path(), plugins=folder/L"data/plugins";
     const auto file=plugins/L"vc-SpotifyControls.vencord.js";
@@ -687,10 +690,23 @@ void verifyVencordZip(const fs::path& exe) {
     click(app,816);
     require(!fs::exists(file),"Could not remove the test installation");
     close(app);
+    verifyRepositoryInput(folder);
+    const Model cached(folder/L"data");
+    require(cached.cacheRepository(pluginBytes(folder/L"Vencord.zip")),"Could not stage the original catalog fixture");
+    launch(app,exe);
+    openRepository(app,exe,true);
+    click(app,826);
+    const auto browserModule=pluginBytes(file);
+    require(text(control(app,811))==L"Enable" && workers(app,exe).empty(),"Catalog installed an active plugin");
+    click(app,816);
+    require(!fs::exists(file),"Could not remove the catalog installation");
+    close(app);
     launch(app,exe,{},{},folder/L"Vencord.zip");
     require(send(control(app,810),LB_GETCOUNT)==168,"Pinned repository plugin count");
     chooseFromZip(app,L"spotifyControls");
     const auto original=pluginBytes(file);
+    require(original==browserModule,"The browser did not use the original repository modules");
+    std::cout << "PASS offline catalog keyboard, ranked search, disabled install and byte-identical manual import\n";
     require(original.size()>standalone.size() && original.find("@components/Flex.tsx")!=std::string::npos &&
         original.find("@components/Icons.tsx")!=std::string::npos && original.find("@components/Text.css")!=std::string::npos &&
         original.find("@plugins/openInApp/index.ts")!=std::string::npos &&
@@ -1091,11 +1107,50 @@ module.exports={start(){},stop(){}};
             request(IDYES,2,1);
             std::puts("PASS original plugin shortcut decline enable disable and worker isolation");
         }
+        const auto previewing=[&](bool enabled) {
+            const auto library=control(app,853);
+            const auto length=send(library,LB_GETTEXTLEN,0);
+            if (length<=0 || length>1024) return false;
+            std::vector<wchar_t> row(static_cast<size_t>(length)+1);
+            send(library,LB_GETTEXT,0,reinterpret_cast<LPARAM>(row.data()));
+            return std::wstring_view(row.data()).ends_with(enabled ? L"·   Enabled" : L"·   Disabled");
+        };
+        if (!pass) {
+            const auto path=profile/L".local/themes.json";
+            const auto old=pluginBytes(path);
+            HANDLE blocked=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+            require(blocked!=INVALID_HANDLE_VALUE,"Could not hold a read-only theme viewer");
+            const std::unique_ptr<void,ProcessCloser> lock(blocked);
+            focusList();
+            require(PostMessageW(list,WM_KEYDOWN,VK_F8,1)!=FALSE,"Could not test blocked theme switch");
+            wait(app,[&]{ return previewing(true); },"No preview before the blocked save");
+            require(saved(false) && IsWindowEnabled(list),"Pending switch lost keyboard focus or wrote through the lock");
+            wait(app,[&]{ return text(control(app,700)).starts_with(L"Restored your saved themes.") &&
+                                 previewing(false) && IsWindowEnabled(control(app,500)); },
+                 "Failed plugin save did not restore its previous layer");
+            require(saved(false) && old==pluginBytes(path),"Failed switch changed the saved theme library");
+            std::puts("PASS original plugin preview before save, rollback, focus and unchanged theme file");
+        }
+        if (!pass) {
+            focusList();
+            require(PostMessageW(list,WM_KEYDOWN,VK_F8,1)!=FALSE,"Could not begin paired switch");
+            wait(app,[&]{return previewing(true);},"First paired preview was not visible");
+            const bool saving=!IsWindowEnabled(control(app,500));
+            require(IsWindowEnabled(list) && PostMessageW(list,WM_KEYDOWN,VK_F8,1)!=FALSE,
+                    "A second shortcut was lost during the save");
+            wait(app,[&]{return previewing(false) && IsWindowEnabled(control(app,500)) && saved(false);},
+                 "A stale completion overwrote the last shortcut");
+            require(!text(control(app,700)).starts_with(L"Restored your saved themes."),
+                    "Paired switches fell back to the old state");
+            std::cout<<"PASS paired theme changes keep final state, second key during save="<<saving<<"\n";
+        }
         const auto press=[&] {
             focusList();
             const auto begin=GetTickCount64();
             require(PostMessageW(list,WM_KEYDOWN,VK_F8,1)!=FALSE,"Could not send a selected plugin shortcut");
-            // Drain the key before changing focus. Only owned windows get messages.
+            // Measure the manager preview independently of durable publication.
+            wait(app,[&]{return previewing(pass!=1);},"No preview after the selected shortcut");
+            std::cout<<"Shortcut preview "<<(GetTickCount64()-begin)<<" ms, pass "<<pass<<"\n";
             wait(app,[&]{return dirty ? text(control(app,700)).starts_with(L"Preview updated") : saved(pass==0);},
                  "Theme shortcut did not persist or preview the requested state");
             std::cout<<"Shortcut response "<<(GetTickCount64()-begin)<<" ms, pass "<<pass<<"\n";
@@ -1478,6 +1533,7 @@ int wmain(int argc, wchar_t** argv) {
         }
         if (inputWorkspace==L"--theme-url") { verifyOriginalUrl(executable); return 0; }
         if (inputWorkspace==L"--theme-zip") { verifyOriginalTheme(executable); return 0; }
+        if (inputWorkspace==L"--browse-vencord") { verifyRepositoryDownload(executable); return 0; }
         if (inputWorkspace==L"--vencord-zip") { verifyVencordZip(executable); return 0; }
         if (inputWorkspace==L"--live-theme-shortcut") { verifyCurrentLink(executable,true); return 0; }
         if (inputWorkspace==L"--live-navigation") { verifyCurrentLink(executable); return 0; }

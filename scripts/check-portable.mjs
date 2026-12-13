@@ -18,6 +18,8 @@ function option(name, fallback) {
   if (!args[at + 1] || args[at + 1].startsWith('--')) throw new Error(name + ' requires a value.');
   return args[at + 1];
 }
+const browseVencord = args.includes('--browse-vencord');
+if (browseVencord && !args.includes('--vencord-zip')) throw Error('Use --browse-vencord with the pinned --vencord-zip.');
 const capturePanel = args.includes('--capture-panel');
 if (capturePanel && !args.includes('--phoenix-panel')) throw Error('--capture-panel needs --phoenix-panel.');
 const notificationTheme = option('--notification-theme');
@@ -107,6 +109,19 @@ try {
       throw Error('Expected the desktop UI probe from this build.');
     const audit = path.join(path.dirname(ui), 'bd-package-tests.exe');
     if (await realpath(audit) !== audit) throw Error('Expected the native package probe from this build.');
+    if (browseVencord) {
+      const browse = await mkdtemp(path.join(temporary, 'portable-catalog-'));
+      const executable = path.join(browse, 'betterphoenix.exe');
+      await writeFile(executable, await readFile(path.join(temporary, 'betterphoenix.exe')), { flag: 'wx' });
+      await writeFile(path.join(browse, 'portable.flag'), '', { flag: 'wx' });
+      await writeFile(path.join(browse, 'Vencord.zip'), repository, { flag: 'wx' });
+      const result = await execute(ui, [executable, '--browse-vencord'], {
+        cwd: browse, env: environment, windowsHide: true, timeout: 60000, maxBuffer: 65536
+      });
+      if (!result.stdout.includes('PASS Vencord public download, search, back, restart, disabled install and byte-identical manual import'))
+        throw Error('Catalog test did not complete.');
+      console.log(result.stdout.trim());
+    }
     if (notificationTheme) {
       const compiler = path.join(path.dirname(ui), 'theme-compiler.exe');
       if (await realpath(compiler) !== compiler) throw Error('Expected the local theme compiler.');
@@ -178,7 +193,9 @@ try {
     await writeFile(path.join(rules, 'index.ts'), ruleProbe(await source('textReplace/index.tsx')), { flag: 'wx' });
     const result = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--vencord-zip'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
-    if (!result.stdout.includes('PASS original repository folder and ZIP produced identical player modules') ||
+    if (!result.stdout.includes('PASS Vencord source integrity, cancellation, cache recovery, offline reuse and 168 static descriptions') ||
+        !result.stdout.includes('PASS offline catalog keyboard, ranked search, disabled install and byte-identical manual import') ||
+        !result.stdout.includes('PASS original repository folder and ZIP produced identical player modules') ||
         !result.stdout.includes('PASS original cross-plugin ZIP imports, dependency isolation and unavailable client rollback') ||
         !result.stdout.includes('PASS original server list ZIP import and unavailable connection rollback') ||
         !result.stdout.includes('PASS original user settings ZIP import and unavailable connection rollback') ||
@@ -286,7 +303,9 @@ try {
       if (await realpath(ui) !== ui) throw Error('Expected the native shortcut probe from this build.');
       const live = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--live-theme-shortcut'],
         { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
-      if (!live.stdout.includes('PASS original plugin shortcut decline enable disable and worker isolation') ||
+      if (!live.stdout.includes('PASS paired theme changes keep final state') ||
+          !live.stdout.includes('PASS original plugin preview before save, rollback, focus and unchanged theme file') ||
+          !live.stdout.includes('PASS original plugin shortcut decline enable disable and worker isolation') ||
           !live.stdout.includes('PASS live original theme shortcut native form, save, restart, outline, peer isolation and file identity') ||
           !(await readFile(installed)).equals(bytes)) throw Error('Live theme shortcut failed.');
       console.log(live.stdout.trim());

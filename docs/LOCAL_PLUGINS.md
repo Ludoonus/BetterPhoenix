@@ -4,6 +4,21 @@ Use [BetterPhoenix v0.1.6 or newer for Windows](GETTING_STARTED.md) for these st
 
 Windows plugin panels follow the [open Phoenix window](GETTING_STARTED.md#start-a-plugin). You can start an addon before Discord. If you minimize or close the client, its overlays hide until a matching visible window returns.
 
+## Browse Vencord
+
+Available in v0.1.16 and later. On earlier versions, use [Install from a ZIP](#install-from-a-zip).
+
+1. Choose **Plugins → Browse Vencord**. The first visit downloads about 1.3 MB from GitHub. BetterPhoenix verifies the [tested source archive](https://github.com/Vendicated/Vencord/tree/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2) and reads its plugin names and descriptions. It runs no plugin code while browsing.
+2. Search for a name or a phrase, such as **Spotify Controls**. Name matches come first. Select a row to read its full description. Descriptions come from Vencord and may mention features that are unavailable in Phoenix.
+3. Choose **Install plugin** to import just that entry and its dependencies. The original plugin stays disabled until you review it and choose **Enable**. For the player, start playback and [choose a music source](#choose-a-music-source). For Oneko, disable any other copy first.
+4. **Back** returns to your library. **Ctrl+F** focuses search. **Enter** or **↓** moves to a list of matches. **Enter** on a selected row or a unique search installs it. **Esc** clears the search, then goes back.
+
+![BetterPhoenix on Windows showing SpotifyControls selected after a search in the original Vencord plugin catalog](../assets/screenshots/plugin-browser.png)
+
+The catalog uses a fixed release snapshot. Reopening it checks the saved archive in `data/.local/vencord-source.zip` and works offline when that copy is intact. If it cannot be verified, the next visit tries a fresh copy. If GitHub is unavailable, you can [open a local ZIP](#install-from-a-zip). The catalog does not check for newer code on startup or replace previously installed plugins.
+
+The [compatibility report](IMPLEMENTATION_STATUS.md) distinguishes compilation, activation and live behavior. An entry in search means the original source is available. Review the permission list and enable only code you trust.
+
 ## Install from a ZIP
 
 1. Download the [tested Vencord source ZIP](https://codeload.github.com/Vendicated/Vencord/zip/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2) or use a ZIP containing a trusted BetterDiscord plugin. Keep the ZIP intact.
@@ -94,6 +109,8 @@ The check requires SHA-256 `60643ad0a76297afecd36177183eadb3c54f2fe0dee874467373
 3. With Phoenix open and **Plugins ready** visible, choose **Settings**. Under **Themes**, select the hotkey field for Lagoon. Press **F8**, then **Enter**. Close settings with **Esc**.
 4. Click the plugin's row in BetterPhoenix and press **F8**. Check Lagoon’s switch on **Themes**. Repeat the shortcut to restore it. If you have unsaved edits, changes stay in the preview until you save.
 5. For a plugin shortcut, use a different key under **Plugins** in the same form. Press it with the switcher selected, then choose **Review request**. Check the target and any linked plugins. Choose **Yes** to make the change or **No** to leave them alone.
+
+From v0.1.16, the preview responds while BetterPhoenix saves. You can switch again while the first save finishes. If saving fails, BetterPhoenix restores the last saved selection and shows the error. Edits you have not saved remain separate.
 
 Shortcuts work while the **Plugins** list has focus. Use **F1–F24** or **Ctrl+Shift+letter**. In this plugin, check **Ctrl** and **Shift** beside the chosen letter for the modifiers to match. The manager sends each shortcut to the selected, running plugin. It does not listen to typing in the search box, Discord chat or other apps.
 

@@ -25,7 +25,7 @@ class PluginArchive {
         ~Reader() { if (zip.m_pState) mz_zip_reader_end(&zip); }
     };
     std::filesystem::path path_;
-    std::vector<char> bytes_;
+    std::string bytes_;
     Reader reader_;
     std::map<std::string, mz_uint> files_;
 
@@ -171,6 +171,15 @@ private:
         std::sort(entries_.begin(), entries_.end(), [](const Entry& a,const Entry& b){return a.key < b.key;});
     }
 public:
+    // Repository bytes are owned for the whole chooser lifetime. No unpacking
+    // or reopening of a cache file occurs when the user chooses a plugin.
+    struct Repository { std::string bytes; };
+    explicit PluginArchive(Repository source) : bytes_(std::move(source.bytes)) {
+        if (bytes_.empty() || bytes_.size()>32*1024*1024 ||
+            !mz_zip_reader_init_mem(&reader_.zip,bytes_.data(),bytes_.size(),MZ_ZIP_FLAG_DO_NOT_SORT_CENTRAL_DIRECTORY))
+            throw std::runtime_error("Cannot open the source archive.");
+        index(Filter::plugins);
+    }
     explicit PluginArchive(const std::filesystem::path& path, Filter filter=Filter::plugins) : path_(path) {
         if (path.native().starts_with(L"\\\\") || GetDriveTypeW(path.root_path().c_str())==DRIVE_REMOTE)
             throw std::runtime_error("Choose a ZIP on a local drive.");
@@ -194,7 +203,7 @@ public:
     bool isFolder() const { return folder_; }
     const std::vector<Entry>& entries() const { return entries_; }
     const std::filesystem::path& path() const { return path_; }
-    std::string_view bytes() const { return {bytes_.data(),bytes_.size()}; }
+    const std::string& bytes() const { return bytes_; }
 
     std::optional<std::string> read(const std::string& key, size_t limit) {
         if (!safe(key)) throw std::runtime_error("Invalid module path in ZIP.");

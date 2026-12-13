@@ -607,7 +607,7 @@ async function build(config) {
         await safeFile(output, path.join(output, 'desktop-ui-tests.exe'));
         await fs.copyFile(uiTests, path.join(output, 'desktop-ui-tests.exe'));
         const upgrade = path.join(stage, 'upgrade-probe.exe');
-        await run('compile-upgrade-probe', cl, [...desktopCommon, '/Fo' + path.join(obj, 'upgrade-probe.obj'),
+        await run('compile-upgrade-probe', cl, [...desktopCommon, '/I' + obj, '/Fo' + path.join(obj, 'upgrade-probe.obj'),
           path.join(desktopSource, 'upgrade_probe.cpp'), desktopObjects[2], zipObject, '/Fe' + upgrade, ...desktopLibs]);
         await safeFile(output, path.join(output, 'upgrade-probe.exe'));
         await fs.copyFile(upgrade, path.join(output, 'upgrade-probe.exe'));

@@ -9,6 +9,7 @@
 #include "theme_archive.hpp"
 #include "linked_download.hpp"
 #include "plugin_options.hpp"
+#include "plugin_repository.hpp"
 #include <fstream>
 #include <sstream>
 #include "updates.hpp"
@@ -99,7 +100,7 @@ constexpr int kPluginToggle = 811;
 constexpr int kPluginAdd = 812, kPluginSearch = 813, kPluginReload = 814, kPluginFolder = 815;
 constexpr int kPluginRemove = 816, kPluginUndo = 817;
 constexpr int kPluginLog = 828, kLogText = 829, kLogRefresh = 833;
-constexpr int kPluginFocus = 819, kMusicSource = 825, kReviewPlugin = 835;
+constexpr int kPluginFocus = 819, kMusicSource = 825, kReviewPlugin = 835, kPluginBrowse = 836;
 constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOptionsNext = 832;
 constexpr int kOptionAction = 840, kOptionText = 843, kOptionChoice = 846;
 constexpr int kCss = 820, kImportCss = 821, kClearCss = 822, kLinkedCss = 823, kCssMode = 824, kWallpaper = 834;
@@ -296,9 +297,10 @@ HICON makeIcon() {
     return icon;
 }
 
-enum class ResultKind { Links, Image, Scan, Refresh, Save, PluginThemes, Export, Launch };
+enum class ResultKind { Links, Repository, Image, Scan, Refresh, Save, PluginThemes, Export, Launch };
 struct Result {
     ResultKind kind = ResultKind::Save;
+    bp::repository::Catalog catalog;
     bp::ImageInfo image;
     std::wstring editor;
     ThemeSource previousTheme,updatedTheme;
@@ -440,7 +442,7 @@ public:
             }
             // A shortcut is an explicit action on the selected plugin. Only
             // accept it in our list, never in search, text fields or Phoenix.
-            if (page_==2 && !busy_ && !updateRestarting_ && !archive_ && optionsId_.empty() &&
+            if (page_==2 && (!busy_ || durableLayers_) && !closeAfterThemes_ && !updateRestarting_ && !archive_ && optionsId_.empty() &&
                 (message.message==WM_KEYDOWN || (message.message==WM_SYSKEYDOWN && message.wParam==VK_F10)) &&
                 message.hwnd==control(kPluginList) && GetFocus()==message.hwnd && GetKeyState(VK_MENU)>=0) {
                 const auto key=message.wParam;
@@ -454,7 +456,7 @@ public:
                                 setMessage(L"Please try that shortcut again.",true);
                             else {
                                 shortcutUntil_=GetTickCount64()+750;
-                                SetTimer(hwnd_,kShortcutTimer,32,nullptr);
+                                SetTimer(hwnd_,kShortcutTimer,USER_TIMER_MINIMUM,nullptr);
                             }
                         }
                         continue;
@@ -466,6 +468,32 @@ public:
                 const bool ctrl=(GetKeyState(VK_CONTROL)&0x8000)!=0;
                 const auto focus=GetFocus();
                 const bool repeat=(message.lParam & (1LL<<30))!=0;
+                if (page_==2 && optionsId_.empty() && message.hwnd==focus && GetKeyState(VK_MENU)>=0) {
+                    const auto search=control(kPluginSearch), list=control(kPluginList);
+                    if (ctrl && key=='F') {
+                        SetFocus(search);
+                        SendMessageW(search,EM_SETSEL,0,-1);
+                        continue;
+                    }
+                    if (archive_ && !ctrl && key==VK_ESCAPE) {
+                        if (!repeat) {
+                            if (GetWindowTextLengthW(search)) { SetWindowTextW(search,L""); SetFocus(search); }
+                            else SendMessageW(control(kArchiveBack),BM_CLICK,0,0);
+                        }
+                        continue;
+                    }
+                    if (archive_ && !ctrl && (focus==search || focus==list)) {
+                        const auto count=SendMessageW(list,LB_GETCOUNT,0,0);
+                        if (focus==search && (key==VK_DOWN || (key==VK_RETURN && count>1))) {
+                            if (count>0) SetFocus(list);
+                            continue;
+                        }
+                        if (key==VK_RETURN) {
+                            if (!repeat && count>0 && IsWindowEnabled(control(kArchiveAdd))) addSelected();
+                            continue;
+                        }
+                    }
+                }
                 if (ctrl && key=='S' && IsWindowVisible(control(kSave))) {
                     if (!repeat) save();
                     continue;
@@ -535,11 +563,15 @@ private:
     bool dirty_ = false;
     bool updating_ = false;
     std::unique_ptr<bp::PluginArchive> archive_;
+    std::vector<bp::repository::Details> catalog_;
+    bool browsing_=false;
     bool archiveFromCss_ = false;
     bool archiveToThemes_=false;
     bool themeLinks_=false;
     size_t currentTheme_=0, undoThemeIndex_=0;
     std::optional<std::vector<bp::ThemeLayer>> undoThemes_;
+    std::optional<std::vector<bp::ThemeLayer>> durableLayers_;
+    bool closeAfterThemes_=false;
     std::wstring musicOwner_;
     bool musicDirty_ = false;
     bp::MusicSources musicSources_;
@@ -655,6 +687,7 @@ private:
         const auto search = add(L"EDIT", L"", ES_AUTOHSCROLL, kPluginSearch, WS_EX_CLIENTEDGE);
         SendMessageW(search, EM_SETLIMITTEXT, 128, 0);
         SendMessageW(search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search plugins or authors"));
+        button(L"Browse Vencord",kPluginBrowse);
         button(L"Add plugin...", kPluginAdd);
         button(L"Open folder", kPluginFolder);
         button(L"Add selected", kArchiveAdd);
@@ -799,11 +832,12 @@ private:
         move(kUpdateStatus, left + 20, 362, content - 40, 78); show(kUpdateStatus, page_ == 4);
         const bool plugins = page_ == 2 && optionsId_.empty();
         const bool listing = plugins && !archive_;
-        move(kPluginSearch, left, 122, archive_ ? content : content - 292, 36); show(kPluginSearch, plugins);
+        move(kPluginSearch, left, 122, archive_ ? content : content - 424, 36); show(kPluginSearch, plugins);
         move(kArchiveAdd, left, 490, 146, 38); show(kArchiveAdd, plugins && archive_);
         move(kArchiveBack, left + 158, 490, 104, 38); show(kArchiveBack, plugins && archive_);
-        move(kPluginAdd, left + content - 280, 122, 135, 36); show(kPluginAdd, listing);
-        move(kPluginFolder, left + content - 135, 122, 135, 36); show(kPluginFolder, listing);
+        move(kPluginBrowse,left+content-414,122,158,36); show(kPluginBrowse,listing);
+        move(kPluginAdd,left+content-246,122,120,36); show(kPluginAdd,listing);
+        move(kPluginFolder,left+content-116,122,116,36); show(kPluginFolder,listing);
         move(kPluginList, left, 174, content, 294); show(kPluginList, plugins);
         move(kPluginToggle, left, 490, 94, 38); show(kPluginToggle, listing);
         move(kPluginSettings, left + 102, 490, 92, 38); show(kPluginSettings, listing);
@@ -875,7 +909,7 @@ private:
         for (HWND child : controls_) {
             const int id = GetDlgCtrlID(child);
             const bool permanent = (id >= kNavFirst && id < kNavFirst + static_cast<int>(kPageNames.size())) || id == kOpenFiles || id == kMessage || id == kConnection;
-            bool enabled = !busy_ || permanent;
+            bool enabled = !busy_ || permanent || (id==kPluginList && durableLayers_ && !closeAfterThemes_);
             if (id>=kLayerToggle && id<=kLayerUndo) {
                 const auto* row=selectedTheme();
                 if (id==kLayerUndo) enabled=enabled && undoThemes_.has_value();
@@ -904,6 +938,10 @@ private:
             if (id == kAutomaticUpdates || id == kCheckUpdates) enabled = !updateBusy_ && updatesLoaded_;
             if (id == kApplyUpdate) enabled = !updateBusy_ && !busy_ && updatesLoaded_ && pendingUpdate_.has_value() && !dirty_;
             if (id == kUpdateStatus) enabled = true;
+            if (id==kPluginBrowse) {
+                if (browsing_) enabled=!cancelLinks_.load();
+                SetWindowTextW(child,browsing_ ? L"Cancel" : L"Browse Vencord");
+            }
             if (id == kArchiveAdd) enabled = enabled && archive_ && SendMessageW(control(kPluginList), LB_GETCURSEL, 0, 0) != LB_ERR;
             if (id == kPluginLog) {
                 const auto* plugin = selectedPlugin();
@@ -1098,6 +1136,14 @@ private:
             loadingWallpaper_=false;
             if (cancelLinks_.load()) result->error=L"Download cancelled. Your background is unchanged.";
         }
+        if (result->kind==ResultKind::Repository) {
+            browsing_=false;
+            if (cancelLinks_.load() || page_!=2) {
+                setMessage(L"Cancelled. No plugin was installed.");
+                refreshEnabled();
+                return;
+            }
+        }
         if (result->kind==ResultKind::Links) {
             loadingLinks_=false;
             if (cancelLinks_.load()) result->error=L"Download cancelled. Your CSS is unchanged.";
@@ -1106,7 +1152,13 @@ private:
         if (result->kind == ResultKind::Image && !scanned_)
             acceptClients(std::move(result->clients));
         if (!result->error.empty()) {
-            if (result->kind==ResultKind::PluginThemes) plugins_.confirmThemes(enabledThemes());
+            if (result->kind==ResultKind::PluginThemes && durableLayers_) {
+                auto previous=std::move(*durableLayers_);
+                durableLayers_.reset();
+                closeAfterThemes_=false;
+                previewPluginLayers(std::move(previous));
+                result->error=L"Restored your saved themes. "+result->error;
+            }
             if (result->kind == ResultKind::Image && !preview_ && !result->fallbackImage.file.empty()) {
                 try { setPreview(std::move(result->fallbackImage)); }
                 catch (...) { /* Preserve the original import error if the saved preview is unavailable. */ }
@@ -1119,6 +1171,17 @@ private:
         }
         try {
             switch (result->kind) {
+            case ResultKind::Repository: {
+                auto& catalog=result->catalog;
+                archiveFromCss_=archiveToThemes_=false;
+                showArchive(std::move(catalog.archive),std::move(catalog.details));
+                refreshArchive();
+                setMessage(catalog.fromCache ? L"Opened the verified copy on this PC." :
+                           catalog.saved ? L"Verified the Vencord source from GitHub. Available offline." :
+                           L"Verified the Vencord source. Could not keep an offline copy.");
+                SetFocus(control(kPluginSearch));
+                break;
+            }
             case ResultKind::Links:
                 if (result->updatedTheme) {
                     if (!result->review->pending.empty()) {
@@ -1158,11 +1221,30 @@ private:
                 if (page_ == 3) setMessage(clients_.empty() ? L"Could not find an installed copy of Phoenix." : L"Phoenix is ready to connect.");
                 else setMessage(dirty_ ? L"Unsaved changes." : L"");
                 break;
-            case ResultKind::PluginThemes:
-                changeLayers(result->savedTheme.layers,currentTheme_,false,true);
+            case ResultKind::PluginThemes: {
+                undoThemes_=std::move(*durableLayers_);
+                undoThemeIndex_=currentTheme_;
+                durableLayers_.reset();
+                if (enabledThemes()!=enabledLayers(result->savedTheme.layers)) {
+                    // The worker saved an intermediate selection. Use only the
+                    // layers from the preview and the other fields it saved.
+                    durableLayers_=std::move(result->savedTheme.layers);
+                    result->savedTheme.layers=theme_.layers;
+                    savePluginLayers(std::move(result->savedTheme));
+                    break;
+                }
+                if (closeAfterThemes_) {
+                    closeAfterThemes_=false;
+                    PostMessageW(hwnd_,WM_CLOSE,0,0);
+                }
                 [[fallthrough]];
+            }
             case ResultKind::Save:
-                theme_ = result->savedTheme; dirty_ = false; pendingRevision_ = result->revision; nativeFeedback_.clear();
+                if (result->kind==ResultKind::Save) {
+                    theme_=std::move(result->savedTheme);
+                    dirty_=false;
+                }
+                pendingRevision_ = result->revision; nativeFeedback_.clear();
                 refreshUntil_ = GetTickCount64() + 5000;
                 setMessage(L"Saved. Waiting for Phoenix."); updateNativeStatus(); break;
             case ResultKind::Export:
@@ -1367,13 +1449,14 @@ private:
         show(kLayerList,page_==kThemes && !theme_.layers.empty());
         InvalidateRect(list,nullptr,FALSE);
     }
-    uint32_t enabledThemes() const {
+    static uint32_t enabledLayers(const std::vector<bp::ThemeLayer>& layers) {
         static_assert(bp::theme_library::maxThemes<=bp::compat::maxThemeEntries);
         uint32_t bits=0;
-        for (size_t i=0;i<theme_.layers.size();++i)
-            if (theme_.layers[i].enabled) bits|=uint32_t{1}<<i;
+        for (size_t i=0;i<layers.size();++i)
+            if (layers[i].enabled) bits|=uint32_t{1}<<i;
         return bits;
     }
+    uint32_t enabledThemes() const { return enabledLayers(theme_.layers); }
     void publishThemes() {
         std::vector<bp::compat::PluginRecord> entries;
         for (const auto& layer:theme_.layers) {
@@ -1384,36 +1467,52 @@ private:
         }
         plugins_.setThemeLibrary(entries,enabledThemes());
     }
+    void previewPluginLayers(std::vector<bp::ThemeLayer> layers) {
+        theme_.layers=std::move(layers);
+        plugins_.confirmThemes(enabledThemes());
+        showCssSummary();
+        refreshThemes(currentTheme_);
+        if (page_==kThemes) layout();
+    }
+    void savePluginLayers(bp::Theme snapshot) {
+        startJob(ResultKind::PluginThemes,L"Preview updated. Saving themes...",
+            [this,snapshot=std::move(snapshot)](Result& result) mutable {
+                result.revision=model_.save(snapshot);
+                result.savedTheme=std::move(snapshot);
+            });
+    }
     void applyThemeRequests() {
-        if (busy_ || updateRestarting_ || closing_) return;
+        if ((busy_ && !durableLayers_) || updateRestarting_ || closing_ || closeAfterThemes_) return;
         const auto changes=plugins_.takeThemeChanges();
         if (changes.empty()) return;
         const auto before=enabledThemes();
         const auto next=changes.apply(before);
         try {
-            auto snapshot=theme_;
-            bool different=false;
-            for (size_t i=0;i<snapshot.layers.size();++i) {
-                const bool active=(next & (uint32_t{1}<<i))!=0;
-                if (snapshot.layers[i].enabled!=active) different=true;
-                snapshot.layers[i].enabled=active;
-            }
-            if (!different) {
+            auto layers=theme_.layers;
+            for (size_t i=0;i<layers.size();++i)
+                layers[i].enabled=(next & (uint32_t{1}<<i))!=0;
+            if (enabledLayers(layers)==before) {
                 plugins_.confirmThemes(before);
                 return;
             }
-            bp::theme_library::validate(snapshot.layers);
-            // Never commit other edits as a side effect of a plugin action.
+            bp::theme_library::validate(layers);
+            // A plugin may preview the user's draft, but cannot save it.
             if (dirty_) {
-                changeLayers(std::move(snapshot.layers),currentTheme_,false,true);
+                changeLayers(std::move(layers),currentTheme_,false,true);
                 return;
             }
-            startJob(ResultKind::PluginThemes,L"Applying themes...",[this,snapshot](Result& result) {
-                result.revision=model_.save(snapshot);
-                result.savedTheme=snapshot;
-            });
+            // Keep exactly one writer. Switches received during disk flushes
+            // update the preview now. Completion persists the latest choice.
+            const bool start=!durableLayers_;
+            if (start) durableLayers_=theme_.layers;
+            previewPluginLayers(std::move(layers));
+            if (start) savePluginLayers(theme_);
         } catch (const std::exception& error) {
-            plugins_.confirmThemes(before);
+            if (!busy_ && durableLayers_) {
+                auto previous=std::move(*durableLayers_);
+                durableLayers_.reset();
+                previewPluginLayers(std::move(previous));
+            } else plugins_.confirmThemes(before);
             setMessage(bp::wide(error.what()),true);
         }
     }
@@ -1968,6 +2067,22 @@ private:
         }
     }
 
+    void browseRepository() {
+        if (browsing_) {
+            cancelLinks_.store(true);
+            setMessage(L"Cancelling...");
+            refreshEnabled();
+            return;
+        }
+        if (page_!=2 || archive_ || !optionsId_.empty() || busy_ || closing_ || updateRestarting_) return;
+        browsing_=true;
+        cancelLinks_.store(false);
+        startJob(ResultKind::Repository,L"Opening the Vencord source...",[this](Result& result) {
+            result.catalog=bp::repository::browse(model_,cancelLinks_,[this](const auto& source,size_t limit) {
+                return bp::linked_css::Download(cancelLinks_)(source,limit);
+            });
+        });
+    }
     void openArchive(const bp::fs::path& source,bp::PluginArchive::Filter filter,bool library=false) {
         auto archive=std::make_unique<bp::PluginArchive>(source,filter);
         const auto& entries=archive->entries();
@@ -1984,13 +2099,21 @@ private:
         setMessage(archiveFromCss_ ? L"Choose a stylesheet to preview." : L"Themes open in Quick CSS. Plugins start disabled.");
         SetFocus(control(kPluginSearch));
     }
-    void showArchive(std::unique_ptr<bp::PluginArchive> archive) {
+    void showArchive(std::unique_ptr<bp::PluginArchive> archive,std::vector<bp::repository::Details> details={}) {
         archive_ = std::move(archive);
+        catalog_=std::move(details);
+        SetWindowTextW(control(kArchiveAdd),catalog_.empty() ? L"Add selected" : L"Install plugin");
+        SetWindowTextW(control(kArchiveBack),catalog_.empty() ? L"Cancel" : L"Back");
         const auto search = control(kPluginSearch);
         SendMessageW(search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(
+            !catalog_.empty() ? L"Search names and descriptions" :
             archive_ ? (archive_->isFolder() ? L"Search this repository" : L"Search this ZIP") : L"Search plugins or authors"));
         SetWindowTextW(search,L"");
         layout();
+    }
+    static std::wstring searchName(std::wstring value) {
+        std::erase_if(value,[](wchar_t c) { return c==L' ' || c==L'-' || c==L'_' || c==L'.'; });
+        return value;
     }
     void refreshArchive() {
         const HWND list = control(kPluginList);
@@ -1998,13 +2121,32 @@ private:
         wchar_t filter[129]{};
         GetWindowTextW(control(kPluginSearch),filter,129);
         const auto& entries = archive_->entries();
+        const auto compact=searchName(filter);
+        const auto match=[](const std::wstring& text,const wchar_t* part) {
+            return text.empty() || !*part ? -1 : FindStringOrdinal(FIND_FROMSTART,text.c_str(),-1,part,-1,TRUE);
+        };
+        // Keep source indices in the list even when hits are ranked. Selecting
+        // a description match must compile that module, not the displayed row.
+        struct Row { size_t index; std::wstring text; };
+        std::array<std::vector<Row>,4> groups;
         for (size_t i=0; i<entries.size(); ++i) {
             const auto& item = entries[i];
-            const auto name = bp::wide(item.label);
-            if (filter[0] && FindStringOrdinal(FIND_FROMSTART,name.c_str(),-1,filter,-1,TRUE)<0) continue;
-            const auto row = L"  " + name + L"   ·   " + item.type();
-            const auto at = SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(row.c_str()));
-            if (at>=0) SendMessageW(list,LB_SETITEMDATA,at,static_cast<LPARAM>(i));
+            const auto* info=i<catalog_.size() ? &catalog_[i] : nullptr;
+            const auto name = info ? info->name : bp::wide(item.label);
+            unsigned priority=0;
+            if (filter[0]) {
+                const auto normalized=searchName(name);
+                const auto found=match(normalized,compact.c_str());
+                if (found==0) priority=normalized.size()==compact.size() ? 0 : 1;
+                else if (found>0 || match(name,filter)>=0 || (info && match(bp::wide(item.label),filter)>=0)) priority=2;
+                else if (info && match(info->description,filter)>=0) priority=3;
+                else continue;
+            }
+            groups[priority].push_back({i,L"  "+name+L"   ·   "+(info ? info->description : item.type())});
+        }
+        for (const auto& rows:groups) for (const auto& row:rows) {
+            const auto at=SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(row.text.c_str()));
+            if (at>=0) SendMessageW(list,LB_SETITEMDATA,at,static_cast<LPARAM>(row.index));
         }
         SendMessageW(list,LB_SETCURSEL,0,0);
         refreshEnabled();
@@ -2219,6 +2361,7 @@ private:
     }
     void command(int id, int notification) {
         if (id >= kNavFirst && id < kNavFirst + static_cast<int>(kPageNames.size())) {
+            if (browsing_ && id!=kNavFirst+2) cancelLinks_.store(true);
             closeOptions();
             if (archive_) { showArchive(nullptr); refreshPlugins(); setMessage(L""); }
             page_ = static_cast<unsigned>(id - kNavFirst); layout();
@@ -2244,7 +2387,11 @@ private:
         }
         if (id == kPluginSearch && notification == EN_CHANGE && !updating_) { refreshPlugins({}, false); return; }
         if (id == kPluginList && notification == LBN_DBLCLK && archive_) { addSelected(); return; }
-        if (id == kPluginList && notification == LBN_SELCHANGE) { refreshEnabled(); return; }
+        if (id == kPluginList && notification == LBN_SELCHANGE) {
+            refreshEnabled();
+            if (!catalog_.empty()) invalidate();
+            return;
+        }
         if (id == kMusicSource && notification == CBN_SELENDOK && !busy_) {
             const auto index = static_cast<size_t>(SendMessageW(control(kMusicSource), CB_GETCURSEL, 0, 0));
             const auto* plugin = selectedPlugin();
@@ -2376,6 +2523,7 @@ private:
             showArchive(nullptr); refreshPlugins(); setMessage(L"");
             if (page_==kThemes) showCssSummary();
             SetFocus(control(page_==5 ? kCss : page_==kThemes ? kLayerAdd : kPluginSearch)); break;
+        case kPluginBrowse: browseRepository(); break;
         case kPluginAdd: installScript(); break;
         case kPluginFolder: {
             const auto folder = workspace_ / L"plugins";
@@ -2434,7 +2582,10 @@ private:
             }
             const auto index=static_cast<size_t>(item.itemData);
             std::wstring name, detail;
-            if (archive_ && index<archive_->entries().size()) {
+            if (index<catalog_.size()) {
+                name=catalog_[index].name;
+                detail=catalog_[index].description;
+            } else if (archive_ && index<archive_->entries().size()) {
                 const auto& source=archive_->entries()[index];
                 name=bp::wide(source.label);
                 if (!source.theme && !source.betterDiscord && !name.empty() && name[0]>=L'a' && name[0]<=L'z')
@@ -2451,10 +2602,11 @@ private:
             auto left=bounds, right=bounds;
             left.left+=scale(16);
             right.right-=scale(16);
-            right.left=right.right-(archive_?scale(130):(bounds.right-bounds.left)/2);
+            const bool source=index<catalog_.size();
+            right.left=source ? left.left+scale(214) : right.right-(archive_?scale(130):(bounds.right-bounds.left)/2);
             left.right=right.left-scale(10);
             text(item.hDC,name,left,strong_,pressed?kAccent:kText);
-            text(item.hDC,detail,right,small_,pressed?kText:kMuted,DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+            text(item.hDC,detail,right,small_,pressed?kText:kMuted,(source?DT_LEFT:DT_RIGHT)|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
             if (focused) DrawFocusRect(item.hDC,&bounds);
             return;
         }
@@ -2570,9 +2722,11 @@ private:
         text(dc, L"BetterPhoenix", rect(57, 31, 132, 28), strong_, kText);
         text(dc, L"DESKTOP", rect(26, 68, 158, 18), small_, kMuted);
         const int left = 230, content = std::max(600, width_ - 262);
-        text(dc, page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, 30, content - 215, 39), heading_, kText);
+        text(dc, page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, 30, content - 215, 39), heading_, kText);
         const std::array<const wchar_t*, 7> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", L"Edit overrides or import a copy. Use Themes to keep the original separate.", L"Enabled themes apply from top to bottom. Quick CSS comes last." };
-        if (page_==2 && archive_) label(dc, std::to_wstring(archive_->entries().size()) +
+        if (page_==2 && !catalog_.empty()) label(dc,
+            std::to_wstring(catalog_.size()) + L" original plugins. New installs start disabled. Some features may be unavailable in Phoenix.",left,76,content);
+        else if (page_==2 && archive_) label(dc, std::to_wstring(archive_->entries().size()) +
             (archive_->isFolder() ? L" plugins found. Choose one to install." :
              archiveFromCss_ ? L" stylesheets found. Choose a theme to preview." :
                 L" items found. Choose a theme to preview or a plugin to install."), left, 76, content);
@@ -2600,7 +2754,12 @@ private:
             label(dc, std::to_wstring(static_cast<int>(std::lround(theme_.panelOpacity * 100))) + L"%", left + content - 73, 575, 73, 22, true, kAccent);
         } else if (page_ == 2 && archive_) {
             const bool empty = SendMessageW(control(kPluginList),LB_GETCOUNT,0,0)==0;
-            label(dc, empty ? L"No matches. Try a different name." :
+            const auto row=SendMessageW(control(kPluginList),LB_GETCURSEL,0,0);
+            const auto selected=static_cast<size_t>(SendMessageW(control(kPluginList),LB_GETITEMDATA,row,0));
+            if (selected<catalog_.size()) {
+                const auto& info=catalog_[selected];
+                text(dc,info.description,rect(left,542,content,66),body_,kText,DT_LEFT|DT_WORDBREAK|DT_END_ELLIPSIS|DT_NOPREFIX);
+            } else label(dc, empty ? L"No matches. Try a different name." :
                 archiveFromCss_ ? L"Your saved theme stays unchanged until you save." :
                 L"You can review themes before saving. Plugins start disabled.",left,545,content,26);
         } else if (page_ == 2 && !optionsId_.empty()) {
@@ -2826,7 +2985,7 @@ private:
             if (wparam == kOptionsTimer) { pollOptions(); return 0; }
             if (wparam == kCssTimer) { KillTimer(hwnd_, kCssTimer); showCssSummary(); return 0; }
             if (wparam==kShortcutTimer) {
-                if (GetTickCount64()<shortcutUntil_ && (busy_ || plugins_.pendingShortcut())) return 0;
+                if (GetTickCount64()<shortcutUntil_ && ((busy_ && !durableLayers_) || plugins_.pendingShortcut())) return 0;
                 KillTimer(hwnd_,kShortcutTimer);
                 applyThemeRequests();
                 refreshPanelAction();
@@ -2844,6 +3003,11 @@ private:
             else if (wparam == kQuitTimer) { KillTimer(hwnd_, kQuitTimer); PostMessageW(hwnd_, WM_CLOSE, 0, 0); }
             return 0;
         case WM_CLOSE:
+            if (durableLayers_) {
+                closeAfterThemes_=true;
+                refreshEnabled();
+                return 0;
+            }
             if (dirty_ && !options_.quitAfterMs && !IsWindowVisible(hwnd_)) showEditor();
             if (dirty_ && !options_.quitAfterMs && MessageBoxW(hwnd_, L"There are unsaved theme changes. Close without saving?", L"BetterPhoenix", MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) != IDYES) return 0;
             closing_.store(true); cancelLinks_.store(true); updates_.cancel();

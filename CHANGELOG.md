@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.16 — 2026-12-13
+
+- [Browse Vencord](docs/LOCAL_PLUGINS.md#browse-vencord) in the desktop app. Search original names and descriptions, install a single plugin disabled and reuse the verified source offline.
+- Apply theme previews while saving. A second shortcut updates the selection immediately. If a file is locked, restore the last saved layers.
+- Check shipped packages against the same inventory during updates and report the last observed phase if a restart stalls. [Release notes](docs/releases/v0.1.16.md)
+
 ## 0.1.15 — 2026-12-13
 
 - [Import all 168 Vencord entries](docs/releases/v0.1.15.md) from the tested source ZIP. Local JavaScript workers and asynchronous startup are supported. Some plugins still need unavailable Discord integrations or remote resources.

@@ -415,13 +415,15 @@ The ordinary package check imports the original player and both observer fixture
 
 ### Verify the repository ZIP
 
+The desktop picker can [browse the tested repository](LOCAL_PLUGINS.md#browse-vencord) without a manual download. For a reproducible test, supply the same pinned source as an independent fixture. The portable ZIP suite checks a cold cache, altered data, cancellation, offline reuse, descriptions and keyboard selection. Add `--browse-vencord` to the command below to also run a fresh desktop download from GitHub in its own profile and compare the selected plugin against a manual import.
+
 Download the [pinned Vencord source ZIP](https://codeload.github.com/Vendicated/Vencord/zip/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2) as `Vencord.zip` in your project build directory. After building and packaging the Windows desktop, run the command below with one supported Phoenix window open.
 
 ~~~powershell
 node scripts/check-portable.mjs --vencord-zip .\build\Vencord.zip --managed-media
 ~~~
 
-The optional check expects archive SHA-256 `f04142a418795d221c2bd267bf6c703a1dcb6c6fd6d7cbf8816de9b392f6ed8f`. This pins the test input only. The desktop picker also accepts other archives. The test uses a disposable extraction. It checks the 17 shared component and utility files in the ZIP installation and compares the compiled local player modules byte for byte with a folder import after normalizing only the shared dependency paths. It also starts and removes Oneko, then runs the [two-player test](#verify-the-managed-music-source) with the ZIP-installed player.
+The optional check expects archive SHA-256 `f04142a418795d221c2bd267bf6c703a1dcb6c6fd6d7cbf8816de9b392f6ed8f`. The in-app catalog and its test use this pin. The manual file picker also accepts other archives. The test uses a disposable extraction. It checks the 17 shared component and utility files in the ZIP installation and compares the compiled local player modules byte for byte with a folder import after normalizing only the shared dependency paths. It also starts and removes Oneko, then runs the [two-player test](#verify-the-managed-music-source) with the ZIP-installed player.
 
 The [component probe](../scripts/lib/vencord-component-probe.mjs) builds a temporary repository with an independent test plugin and unmodified Vencord Button, Icons and Link files. The [native test](../native/plugins/compat/component_tests.hpp) verifies equal-specificity plugin overrides, minimum control height, background and hover pixels, mouse and keyboard callbacks, disabled controls, teardown, separate same-name local imports and rejection of cross-tree paths. This checks a component on an isolated panel. Each plugin still needs its own activation and behavior tests.
 

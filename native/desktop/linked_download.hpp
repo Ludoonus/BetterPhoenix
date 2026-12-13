@@ -19,7 +19,7 @@ class Download {
     };
     const std::atomic<bool>& cancelled;
     const Clock::time_point deadline=Clock::now()+std::chrono::seconds(30);
-    Handle session{WinHttpOpen(L"BetterPhoenix CSS",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    Handle session{WinHttpOpen(L"BetterPhoenix",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                               WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0)};
     void check() const {
         if (cancelled.load()) throw std::runtime_error("Download cancelled. Your editor is unchanged.");
@@ -33,7 +33,8 @@ public:
     std::string operator()(const Link& target,size_t remaining) const {
         check();
         const bool image=target.resource==Resource::image;
-        const auto accept=image ? L"Accept: image/jpeg, image/png, image/webp\r\n" : L"Accept: text/css, text/plain;q=0.9\r\n";
+        const bool repository=target.resource==Resource::repository;
+        const auto accept=repository ? L"Accept: application/zip\r\n" : image ? L"Accept: image/jpeg, image/png, image/webp\r\n" : L"Accept: text/css, text/plain;q=0.9\r\n";
         const auto host=wide(target.host), path=wide(target.path);
         Handle server(WinHttpConnect(session.value,host.c_str(),INTERNET_DEFAULT_HTTPS_PORT,0));
         Handle request(WinHttpOpenRequest(server.value,L"GET",path.c_str(),nullptr,WINHTTP_NO_REFERER,
@@ -54,7 +55,10 @@ public:
         if (!WinHttpQueryHeaders(request.value,WINHTTP_QUERY_CONTENT_TYPE,WINHTTP_HEADER_NAME_BY_INDEX,type,&size,WINHTTP_NO_HEADER_INDEX))
             throw std::runtime_error(target.host+" did not identify the file type.");
         const auto mime=std::wstring(type).substr(0,std::wstring_view(type).find(';'));
-        if (image) {
+        if (repository) {
+            if (_wcsicmp(mime.c_str(),L"application/zip") && _wcsicmp(mime.c_str(),L"application/x-zip-compressed"))
+                throw std::runtime_error("The Vencord source did not return a ZIP.");
+        } else if (image) {
             if (_wcsicmp(mime.c_str(),L"image/jpeg") && _wcsicmp(mime.c_str(),L"image/png") &&
                 _wcsicmp(mime.c_str(),L"image/webp"))
                 throw std::runtime_error(target.host+" did not return a JPEG, PNG or WebP image.");
@@ -68,7 +72,8 @@ public:
             if (!WinHttpReadData(request.value,block,sizeof(block),&count))
                 throw std::runtime_error("Incomplete Download from "+target.host+".");
             if (!count) break;
-            if (count>remaining-data.size()) throw std::runtime_error(image ? "Use a background up to 20 MiB." : "Keep linked CSS within 512 KiB.");
+            if (count>remaining-data.size()) throw std::runtime_error(repository ?
+                "The Vencord source is larger than expected." : image ? "Use a background up to 20 MiB." : "Keep linked CSS within 512 KiB.");
             data.append(block,count);
         }
         check();

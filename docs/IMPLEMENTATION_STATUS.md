@@ -15,6 +15,18 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 - The [event tests](VENCORD_COMPAT.md#check-event-delivery-from-the-portable-zip) cover declared Vencord handlers and BetterDiscord dispatcher lookup against the same Windows media session. They establish the dispatcher and media source only.
 - Isolated tests exercise overlapping independent probes, stale output rejection, JS timers and lifecycle, package reloads, GPU readback, file transactions, native desktop controls and updater rollback. A green run establishes those behaviors only.
 
+### Original plugin browser
+
+**v0.1.16** adds [Browse Vencord](LOCAL_PLUGINS.md#browse-vencord). The native [source reader](../native/desktop/plugin_repository.hpp) checks the length and SHA-256 of the complete pinned repository before indexing it. An explicit visit reads names and descriptions from original source literals. It never runs a module to build the list. The checked archive stays in memory until you leave the picker.
+
+The [Windows tests](../native/desktop/repository_tests.inc) verify all 168 descriptions, reject changed bytes, cancel a fetch, replace a damaged cache, and reopen without a second network call. The separate live download test opens GitHub’s repository ZIP from a clean portable profile. It checks a description query, ranked matches, keyboard navigation, cancel, restart and a disabled install. The resulting SpotifyControls module matched the manual import byte for byte. These tests cover the installer. Actual activation depends on each plugin's APIs.
+
+### Preview while a plugin saves themes
+
+In eight fresh profiles, the original Toggle Your Stuff plugin switched a test theme on, off and on again with an unrelated unsaved edit. Across 24 observations, the median time to the manager’s selected layer state was 31 ms, the 95th percentile was 32 ms and the maximum was 46 ms. The test polls at 15 ms intervals. Reading back the intended saved selection took up to 516 ms on this machine. Only the first two switches in each profile are persisted. The separate outline check verifies the selected Phoenix link and its neighbor, with no display timing claim.
+
+In each profile a locked destination showed the pending preview and then restored the previous layer and unchanged file. Four additional runs delivered a second shortcut during the first save and checked the final selection on disk. The manager serializes writes and skips superseded intermediate selections. It still flushes the changed files and handles rollback.
+
 ### Asynchronous plugins and local workers
 
 The Windows importer compiles all 168 pinned entries. The original Shiki entry reaches its external resource request and rolls back when that resource is unavailable. The [worker tests](VENCORD_COMPAT.md#dedicated-workers-and-async-startup) cover local IPC separately. An isolated development run completed 100 create, reply and shutdown cycles in 969 ms. The process held 166 Windows handles before and after. This measures the local test process only.
@@ -298,6 +310,12 @@ With the black theme, manager minimized and both plugins visible, four concurren
 | Local clock | Below resolution | 2.37 | 12.98 | 0 |
 | Oneko | Below resolution | 2.28 | 13.59 | 0 |
 | Phoenix | 4.30% | 157.99 | 256.95 | 455,551 |
+
+## Verified public update to v0.1.15
+
+The published v0.1.14 manager found [v0.1.15](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.15) automatically on startup in an isolated Windows profile. It installed the single ZIP, restarted to a visible window, matched all eight updated files against an independent public download, and preserved 17 files. The pre-existing BetterDiscord plugin started again and the original Vencord setting was retained. The first hosted rehearsal of the legacy v0.1.4 updater timed out. [The full retry on the same tagged source](https://github.com/Ludoonus/BetterPhoenix/actions/runs/49123163304) passed both updater paths before publication.
+
+The public ZIP passed the original plugin checks on Phoenix 2.0.101321. The SpotifyControls component handled pause, seek and resume using a test-owned silent Windows session. Across 100 events the 95th percentile from hover to native layer update was 3.35 ms. In a separate 20-second sample of the disconnected manager, peak private memory was 2.77 MiB and total CPU time was 15.6 ms with zero bytes written. These measurements exclude Discord frame timing and the full plugin workload.
 
 ## Verified public update to v0.1.14
 

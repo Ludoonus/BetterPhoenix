@@ -8,7 +8,7 @@
 namespace bp::theme_archive {
 inline std::array<BYTE,32> fingerprint(const PluginArchive& archive) {
     std::array<BYTE,32> result{};
-    const auto bytes=archive.bytes();
+    const auto& bytes=archive.bytes();
     if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,
         reinterpret_cast<PUCHAR>(const_cast<char*>(bytes.data())),static_cast<ULONG>(bytes.size()),
         result.data(),static_cast<ULONG>(result.size()))<0)

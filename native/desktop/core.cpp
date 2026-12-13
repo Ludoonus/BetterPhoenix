@@ -578,6 +578,32 @@ Model::Model(fs::path projectRoot, fs::path installRoot) : root_(fs::canonical(s
     checkedPath(root_, root_ / L".local"); checkedPath(root_, root_ / L"exports");
 }
 const fs::path& Model::root() const noexcept { return root_; }
+// This file is a disposable copy of a public source archive. Refuse links
+// even if they point to another file inside our profile.
+static fs::path repositoryPath(const fs::path& root) {
+    const auto file=root / L".local" / L"vencord-source.zip";
+    if (checkedPath(root,file)!=file)
+        throw std::runtime_error("The source cache must be an ordinary local file.");
+    return file;
+}
+
+std::string Model::repositoryCache(size_t limit) const {
+    try {
+        const auto path=repositoryPath(root_);
+        if (fs::is_regular_file(path)) return readBytes(path,limit);
+    } catch (const std::exception&) {} // Cache misses are recoverable.
+    return {};
+}
+
+bool Model::cacheRepository(const std::string& bytes) const {
+    try {
+        atomicWrite(root_,repositoryPath(root_),bytes);
+        return true;
+    } catch (const std::exception&) {
+        return false; // The checked in-memory copy is still usable.
+    }
+}
+
 void Model::prepareBundledPlugins() const {
     // The portable manifest verifies the EXE, including these resources.
     // Publish only package files from the release. Keep plugin preferences

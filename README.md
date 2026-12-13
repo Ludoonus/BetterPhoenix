@@ -31,7 +31,8 @@ BetterPhoenix is a portable Windows app for customizing Discord Phoenix. Set a w
 | Layer themes | Open **[Themes](docs/GETTING_STARTED.md#install-and-manage-themes)** to add a file, folder, ZIP or HTTPS link. Move or disable a theme while keeping your Quick CSS separate. |
 | Try a theme | Open **Quick CSS** and drop a [theme ZIP](docs/GETTING_STARTED.md#open-a-theme-zip), [folder](docs/GETTING_STARTED.md#import-a-theme-folder) or [Lagoon.theme.css](examples/Lagoon.theme.css) into the editor. For a [theme wallpaper](docs/GETTING_STARTED.md#use-a-theme-background), review **Load linked CSS** and **Use background…** before saving. |
 | Try Oneko | Open Phoenix normally. In **Plugins**, wait for **Plugins ready**, then select **Oneko → Enable**. You can close the editor to the [system tray](docs/GETTING_STARTED.md#start-a-plugin). |
-| Import a plugin | Drop a trusted [Vencord repository ZIP](docs/LOCAL_PLUGINS.md#install-from-a-zip), [extracted folder](docs/LOCAL_PLUGINS.md#install-a-vencord-plugin) or [BetterDiscord script](docs/LOCAL_PLUGINS.md) onto **Plugins**. Review permissions before enabling. |
+| Browse Vencord | Choose **[Plugins → Browse Vencord](docs/LOCAL_PLUGINS.md#browse-vencord)**, search for a plugin and choose **Install plugin**. It starts disabled. Available from v0.1.16. |
+| Use your own plugin | Drop a trusted [BetterDiscord script](docs/LOCAL_PLUGINS.md#try-a-single-file), [Vencord ZIP](docs/LOCAL_PLUGINS.md#install-from-a-zip) or [source folder](docs/LOCAL_PLUGINS.md#install-a-vencord-plugin) on **Plugins**. Review permissions before enabling. |
 | Update an existing copy | From v0.1.4 or earlier, [move to the new ZIP once](docs/UPDATES.md#upgrade-from-v014-or-earlier). For later updates, use **Updates → Check now** and **Restart to update**. |
 
 > [!IMPORTANT]
@@ -46,7 +47,7 @@ The goal is to run original Vencord and BetterDiscord plugins with their own UI,
 - **[Quick CSS](docs/GETTING_STARTED.md#outline-the-current-page-link)** can outline the current navigation link, style supported plugin panels and apply [translucent panel colors](docs/GETTING_STARTED.md#panel-and-border-transparency). [Theme folders](docs/GETTING_STARTED.md#import-a-theme-folder) can mix local files and approved HTTPS imports. Most Discord layout selectors remain unsupported.
 - **[BetterDiscord plugins](docs/LOCAL_PLUGINS.md#betterdiscord-entry-points)** can export a class or factory that receives its original header metadata. Plugins that need Discord’s internal modules may still fail to start.
 - **Plugin notices** support buttons and dismissal through [BetterDiscord and Vencord APIs](docs/VENCORD_COMPAT.md#notices). Vencord’s own module handles its queue. [Toasts](docs/VENCORD_COMPAT.md#toast-messages) and [in-app notifications](docs/VENCORD_COMPAT.md#in-app-notifications) also work on supported surfaces.
-- **[Version 0.1.15](docs/releases/v0.1.15.md)** adds local JavaScript workers, waits for asynchronous startup and keeps [plugin shortcuts](docs/LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut) in order. [Manage themes](docs/GETTING_STARTED.md#install-and-manage-themes) independently of Quick CSS.
+- **[Version 0.1.16](docs/releases/v0.1.16.md)** adds the offline-capable plugin catalog and [theme previews during saves](docs/IMPLEMENTATION_STATUS.md#preview-while-a-plugin-saves-themes).
 - **SpotifyCrack** and plugins requiring unsupported Discord internals remain unavailable.
 
 The Windows importer compiles all **168 entries** in the pinned Vencord ZIP. See [verified results](docs/IMPLEMENTATION_STATUS.md), [the import report](docs/research/PARITY_CATALOG.md) and [the compatibility plan](PLAN.md#what-counts-as-compatible). Compiling a plugin alone does not establish that it works.

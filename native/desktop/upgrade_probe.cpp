@@ -2,6 +2,7 @@
 // Test binary only. Drive the published and restarted GUIs in one disposable
 // portable installation, without adding control switches to either release.
 #include "updates.hpp"
+#include "builtin_catalog.hpp"
 #include "../plugins/plugin_store.hpp"
 #include <cstdio>
 #include <fstream>
@@ -47,9 +48,12 @@ void stage(const fs::path& app, const fs::path& build, const std::string& previo
             "The production manager did not stage all eight files");
 }
 
+// The first shipped package is shadowed by a user installation in this profile.
+std::wstring fixtureKey() { return std::wstring(L"js:")+bp::bundled::folders[0]; }
+
 void seedPlugin(const fs::path& data) {
     bp::addon::Store storage(data);
-    require(storage.save(L"js:oneko-js", {}, {{"Lupgrade-fixture", "preserve me"}}), "Cannot seed plugin settings");
+    require(storage.save(fixtureKey(), {}, {{"Lupgrade-fixture", "preserve me"}}), "Cannot seed plugin settings");
 }
 
 struct Desktop {
@@ -190,7 +194,7 @@ struct Desktop {
         wait([&] { return enabled(800); }, "Updated app did not load preferences");
         require(send(800, BM_GETCHECK) == BST_UNCHECKED && !enabled(802), "Unexpected update state after restart");
         bp::addon::Store storage(app / L"data");
-        const auto values = storage.load(L"js:oneko-js");
+        const auto values = storage.load(fixtureKey());
         require(values.at("Lupgrade-fixture") == "preserve me" && values.at("Lupgrade-readback") == "recovered",
                 "The user plugin failed to read and persist its data");
     }
