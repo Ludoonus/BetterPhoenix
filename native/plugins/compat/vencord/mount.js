@@ -38,13 +38,16 @@ function declaredMounts(plugin) {
     return mounts;
 }
 const disposers = [];
-function teardown(started) {
+async function teardown(started) {
     let failure;
     function attempt(fn) {
         try { fn(); } catch (error) { failure ??= error; }
     }
     attempt(() => host.clearMenus());
-    if (started) attempt(() => plugin.stop?.());
+    if (started) {
+        try { await plugin.stop?.(); }
+        catch (error) { failure ??= error; }
+    }
     for (const dispose of disposers.splice(0).reverse()) attempt(dispose);
     attempt(clearModals);
     attempt(clearPatches);
@@ -65,7 +68,7 @@ host.event = (node, prop, value) => {
 };
 globalThis.module.exports = {
     editSettings: editor(plugin.settings, commit),
-    start() {
+    async start() {
         if (plugin.onMessageClick)
             throw Error("No Phoenix message connection. Message clicks are unavailable.");
         if (host.serverList && !GuildStore.isReady())
@@ -87,8 +90,9 @@ globalThis.module.exports = {
             registerMenus(plugin.contextMenus, disposers);
             connectNotices(host.notices, FluxDispatcher, disposers);
             connectComposer(plugin, host, disposers);
-            plugin.start?.();
+            const pending = plugin.start?.();
             started = true;
+            if (pending && typeof pending.then === "function") await pending;
             if (host.serverList) connectServerList(host.serverList, plugin.settings, disposers);
             for (const [type, handler] of handlers) {
                 const listener = handler.bind(plugin);
@@ -101,10 +105,10 @@ globalThis.module.exports = {
                 document.body.childNodes.at(-1).slot = slot;
             }
         } catch (error) {
-            try { teardown(started); }
+            try { await teardown(started); }
             catch (cleanupError) { console.error("Failed to clean up plugin", cleanupError); }
             throw error;
         }
     },
-    stop() { teardown(true); }
+    stop() { return teardown(true); }
 };

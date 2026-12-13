@@ -46,10 +46,10 @@ The goal is to run original Vencord and BetterDiscord plugins with their own UI,
 - **[Quick CSS](docs/GETTING_STARTED.md#outline-the-current-page-link)** can outline the current navigation link, style supported plugin panels and apply [translucent panel colors](docs/GETTING_STARTED.md#panel-and-border-transparency). [Theme folders](docs/GETTING_STARTED.md#import-a-theme-folder) can mix local files and approved HTTPS imports. Most Discord layout selectors remain unsupported.
 - **[BetterDiscord plugins](docs/LOCAL_PLUGINS.md#betterdiscord-entry-points)** can export a class or factory that receives its original header metadata. Plugins that need Discord’s internal modules may still fail to start.
 - **Plugin notices** support buttons and dismissal through [BetterDiscord and Vencord APIs](docs/VENCORD_COMPAT.md#notices). Vencord’s own module handles its queue. [Toasts](docs/VENCORD_COMPAT.md#toast-messages) and [in-app notifications](docs/VENCORD_COMPAT.md#in-app-notifications) also work on supported surfaces.
-- **[Version 0.1.14](docs/releases/v0.1.14.md)** adds an ordered theme library, native HTML settings forms and [shortcuts from the original Toggle Your Stuff plugin](docs/LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut). Quick CSS stays separate and applies last.
+- **[Version 0.1.15](docs/releases/v0.1.15.md)** adds local JavaScript workers, waits for asynchronous startup and keeps [plugin shortcuts](docs/LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut) in order. [Manage themes](docs/GETTING_STARTED.md#install-and-manage-themes) independently of Quick CSS.
 - **SpotifyCrack** and plugins requiring unsupported Discord internals remain unavailable.
 
-The pinned Vencord ZIP has 168 entries. The v0.1.14 Windows importer compiles 167. See [verified results](docs/IMPLEMENTATION_STATUS.md), [the import report](docs/research/PARITY_CATALOG.md) and [the compatibility plan](PLAN.md#what-counts-as-compatible). Compiling a plugin alone does not establish that it works.
+The Windows importer compiles all **168 entries** in the pinned Vencord ZIP. See [verified results](docs/IMPLEMENTATION_STATUS.md), [the import report](docs/research/PARITY_CATALOG.md) and [the compatibility plan](PLAN.md#what-counts-as-compatible). Compiling a plugin alone does not establish that it works.
 
 ## Development
 

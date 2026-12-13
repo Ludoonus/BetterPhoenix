@@ -19,6 +19,7 @@
 #include <iostream>
 #include <limits>
 #include <sstream>
+#include <thread>
 
 namespace {
 using namespace bp;
@@ -978,6 +979,67 @@ void testQuickCss(const fs::path& root) {
     require(model.load().quickCss.empty() && read(cssPath) != saved, "Removing CSS should restore the base theme");
 }
 
+void testThemeSharing(const fs::path& root) {
+    const auto dir = root / L"Reading while switching themes";
+    fs::create_directories(dir);
+    Model model(dir);
+    auto theme = model.load();
+    const auto source = dir / L"layer.theme.css";
+    write(source, ".custom{color:#28cf86}");
+    theme.layers = {{theme_library::imported(theme_source::read(source)), false}};
+    theme.quickCss = ":root{--accent:#123456}";
+    model.save(theme);
+    const auto local = dir / L".local";
+    const auto file = local / L"themes.json";
+    const auto denyRename = [&] {
+        HANDLE reader = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        require(reader != INVALID_HANDLE_VALUE, "Open a theme reader without rename sharing");
+        return reader;
+    };
+    // An external viewer or an older manager can hold a short read. The
+    // publication should finish once the handle closes, without user action.
+    auto reader = denyRename();
+    std::jthread release([reader] { Sleep(24); CloseHandle(reader); });
+    theme.quickCss = ":root{--accent:#456789}";
+    theme.name = L"Saved after sharing";
+    theme.layers[0].enabled = true;
+    model.save(theme);
+    release.join();
+    require(model.load().name == theme.name && model.load().quickCss == theme.quickCss,
+            "Save did not outlast a brief locked reader");
+
+    // With a persistent reader, every earlier file must roll back. No
+    // temporary sibling or new renderer revision may escape the transaction.
+    const std::vector<fs::path> files{local / L"quick.css", file, local / L"theme.json",
+        local / L"native/config.json", local / L"native/themes/betterphoenix.theme.css"};
+    std::vector<std::string> before;
+    for (const auto& path : files) before.push_back(read(path));
+    reader = denyRename();
+    theme.quickCss = ":root{--accent:#abcdef}";
+    theme.name = L"Unsaved";
+    theme.layers[0].enabled = false;
+    std::string detail;
+    try { model.save(theme); }
+    catch (const std::exception& error) { detail = error.what(); }
+    CloseHandle(reader);
+    require(detail.find("themes.json") != std::string::npos && detail.find("in use") != std::string::npos,
+            "A locked save must identify the file in use. Got " + detail);
+    for (size_t i = 0; i < files.size(); ++i)
+        require(read(files[i]) == before[i], "A failed save left a partial theme revision");
+    for (const auto& item : fs::recursive_directory_iterator(local))
+        require(item.path().extension() != L".tmp", "Leaked temporary theme file");
+    model.save(theme);
+    require(model.load().name == theme.name, "Save could not recover after the file was released");
+    // A name-only save must leave the locked, unchanged library in place.
+    reader = denyRename();
+    theme.name = L"Name only";
+    try { model.save(theme); }
+    catch (...) { CloseHandle(reader); throw; }
+    CloseHandle(reader);
+    require(model.load().name == theme.name, "Unchanged library prevented an unrelated save");
+    std::puts("PASS concurrent theme reader, bounded retry, unchanged files, rollback and recovery");
+}
+
 void testThemeLibrary(const fs::path& root) {
     const auto folder=root/L"Library source 雪",dir=root/L"Library profile";
     const auto first=folder/L"First.theme.css",second=folder/L"Second.css";
@@ -1415,7 +1477,7 @@ int wmain(int argc, wchar_t** argv) {
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
         testContract(fs::path(argv[2]));
-        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testPaletteAlpha(testRoot); testQuickCss(testRoot); testThemeLibrary(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
+        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testPaletteAlpha(testRoot); testQuickCss(testRoot); testThemeSharing(testRoot); testThemeLibrary(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
         std::cout << "PASS: Native desktop core: " << checks << " checks passed (shared theme contract, WIC images, persistence, receipts, portable export).\n";
         // This unique task-owned directory is the only recursive cleanup target.
         const auto physical = fs::canonical(testRoot);

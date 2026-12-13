@@ -12,7 +12,7 @@ In version 0.1.6, the importer follows static references into the same repositor
 
 Each root has its own path boundary. All roots share the module cache, size limits and deadline. An explicit `.js` reference can resolve to a TypeScript source file if JavaScript is absent. Import the ZIP again to pick up upstream changes. Imports of `@plugins/<selected-folder>` and its subpaths share module identity with relative imports. A `file://` import reads a relative text resource under the same path and size limits. The importer keeps the text separate from executable modules, even for a TSX example. In v0.1.12, the importer reads `~git-hash` from the Git archive comment and `~git-remote` from the root `package.json` repository field. It supplies the seven-character revision and GitHub owner/repository declared by the archive. These values are metadata only. A fork may still declare its upstream repository. Repacking a ZIP can discard the revision, so keep the original download. No Git installation or local checkout is required.
 
-The [pinned catalog](research/VENCORD_IMPORT.tsv) records 167 successful compilations and one blocked entry in v0.1.12 through v0.1.14. The v0.1.11 release compiled 148 and v0.1.10 compiled 135. Versions 0.1.8 and 0.1.9 compiled 133. Version 0.1.7 compiled 131 and 0.1.6 compiled 113. The compiler does not run their code.
+The [pinned catalog](research/VENCORD_IMPORT.tsv) records 168 successful compilations in the current source. Versions 0.1.12 through 0.1.14 compiled 167. The v0.1.11 release compiled 148 and v0.1.10 compiled 135. Versions 0.1.8 and 0.1.9 compiled 133. Version 0.1.7 compiled 131 and 0.1.6 compiled 113. The compiler does not run their code.
 
 ### Imports from other plugins
 
@@ -38,7 +38,7 @@ The resolver also follows original modules under `src/api` inside the selected r
 
 ### Worker utilities
 
-The importer packages only the libraries a plugin imports. It includes the pinned `gifenc` encoder, `p-limit` task queue and the synchronous `deflateSync` and `inflateSync` exports of `fflate`. The Windows worker test encodes a two-pixel GIF, checks an exact compression round trip, and runs three asynchronous tasks in order. These tests cover local operations. Cloud sync and external workers remain unavailable.
+The importer packages only the libraries a plugin imports. It includes the pinned `gifenc` encoder, `p-limit` task queue and the synchronous `deflateSync` and `inflateSync` exports of `fflate`. The Windows worker test encodes a two-pixel GIF, checks an exact compression round trip, and runs three asynchronous tasks in order. These tests cover local operations. Remote worker scripts and cloud sync remain unavailable.
 
 **Versions 0.1.9 and later** expose `URL` and `URLSearchParams` on both the worker global and `window`. The [pinned pure JavaScript implementation](../scripts/vencord-tools/url.cjs) loads on first access. Plugins can resolve relative paths, parse hostnames, and edit repeated query parameters without starting React or a browser. Parsing a URL grants no network or navigation access.
 
@@ -46,13 +46,30 @@ The [component check](../scripts/lib/vencord-component-probe.mjs) imports unmodi
 
 Both plugin formats have a UTF-8 `TextEncoder` with `encode` and `encodeInto`. The Vencord worker bundles the original `@intrnl/xxhash64` 0.1.2 package pinned by [Vencord's lockfile](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/pnpm-lock.yaml). The [portable check](../scripts/lib/vencord-component-probe.mjs) runs the repository's original `@utils/intlHash` against ASCII, Unicode and multi-block inputs. The one-shot `hash` function is the path used by that helper. Two successive 60-byte updates can throw in the upstream streaming API, also reproduced under Node.
 
-The 17 additional entries include `ircColors`, `userVoiceShow` and `petpet`. The original `shikiCodeblocks.desktop` still requires `@vap/core/ipc` and a web worker. Compiling a browser plugin does not give Phoenix a browser runtime.
+The Windows host exposes the Vencord production desktop build flags to every imported module. BetterPhoenix manages updates independently.
 
 The worker loads ordinary shared stylesheets before plugin styles, so equal-specificity plugin rules win even when the entry point imports its CSS first. Managed stylesheets stay under plugin control.
 
 The panel renderer supports simple nested selectors beginning with `&`, including `&:hover` and `&:disabled`. It supplies overridable dark control colors. It lacks a full browser cascade, all Discord theme values and exact native layout parity.
 
 The [resource manifest](../scripts/vencord-tools/assets.json) pins two script versions and a shared GIF by URL and SHA-256. The original [Vencord Oneko](../tests/fixtures/bd-package/ts-fixture/index.ts) and [BetterDiscord OnekoPlugin](../tests/fixtures/oneko-betterdiscord/) each fetch their requested version from the offline registry. Other URLs fail. Each wrapper runs its own startup and teardown logic.
+
+### Dedicated workers and async startup
+
+Both plugin formats can start a classic `Worker` from a `Blob` URL they create themselves. `Blob` accepts strings, byte views and other blobs. `fetch` can read a local object URL or an existing packaged text resource as text, JSON, a blob or an array buffer. `TextEncoder` and `TextDecoder` handle UTF-8. The worker gets its own QuickJS runtime, message events, timers and microtasks. It has no DOM, plugin APIs, filesystem or network connection. Worker creation is on demand and an idle worker waits for a message or timer.
+
+| Resource | Per plugin or worker |
+| --- | --- |
+| Active dedicated workers | Two per plugin |
+| Worker script and JS heap | 512 KiB of local script, 16 MiB of JS heap per worker |
+| Posted values | 1 MiB serialized per message, 64 messages and 2 MiB per queue |
+| Blobs and object URLs | 4 MiB per blob, 128 simultaneous URLs per plugin |
+
+Message copies preserve repeated references, cycles and typed arrays. An explicit transfer list can hand off an `ArrayBuffer`. Failed sends keep the source attached. Shared memory, nested workers, JavaScript modules in workers, and loading scripts from remote URLs remain outside this contract. Termination cancels pending work and joins the thread before the plugin context is freed.
+
+The host awaits `start()` and `stop()` within the existing 250 ms lifecycle budget. During that time it services local microtasks, timers and worker replies. Rejected or stalled startup leaves the plugin inactive and discards uncommitted settings. Plugins waiting for an unavailable service can still fail to start.
+
+The [native tests](../native/plugins/compat/async_tests.hpp) check an independent BetterDiscord consumer, the real `WorkerClient` from `@vap/core/ipc` with a test responder, and cleanup over 100 reloads. The [original Shiki entry](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/shikiCodeblocks.desktop/api/shiki.ts) requests a remote worker script. The opt-in pinned ZIP test verifies the failed request leaves the plugin disabled. Highlighting still needs those resources, WebAssembly and a native code-block connection.
 
 ### Shared runtime and settings
 
@@ -489,6 +506,8 @@ Other API notes that cost time:
   ever mounted (`hosts=0`, `dom-paint visible=0`).
 
 ## Native layers
+
+Sprite layers use the first element with an inline background image or position and a locally supplied sheet. The original style controls width, height, offsets, opacity, visibility, background position, size and repeat within the supported subset. A native test moves and resizes a tile on a non-square sheet, hides it and replaces it with an ordinary panel. Multiple simultaneous sheets and arbitrary remote images remain unsupported.
 
 Sprites and unstyled text remain passive Windows layers. In v0.1.10 and later, React panels also use CSS layout when they have only inline styles. Adjacent text nodes paint as a single label and full-width inline rows wrap. For documents with stylesheets, the shared renderer handles a subset of CSS variables, selectors, flex rows and columns, spacing, positioning, text and colors. It supports local media cover art, range controls and filled SVG paths using M, L, H, V, C, S and Z commands. Versions 0.1.8 and later also handle elliptical arcs (A), quadratic curves (Q and T), relative commands and even-odd fills. A native pixel test checks that the hands of the original ClockIcon remain visible inside the clock face. Only hit-tested controls receive pointer events. CSS transitions, arbitrary image URLs, full browser layout, keyboard text input and drag gestures outside range inputs remain incomplete. No browser engine ships with the app.
 

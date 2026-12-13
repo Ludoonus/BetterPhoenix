@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Build the pinned Windows adapter with installed MSVC/SDK tools only. */
+import { bundledPlugins } from './lib/bundled-plugins.mjs';
 import { pluginZipFixtures } from './lib/plugin-zip-fixtures.mjs';
 import { embedVencordTools } from './vencord-tools/embed.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -219,6 +220,7 @@ async function build(config) {
     const actualStage = await fs.realpath(stage);
     if (!within(output, actualStage)) throw new Error('Staging directory escaped its allowed output.');
     stage = actualStage;
+    const builtins = config.desktop ? await bundledPlugins(project) : null;
     const stageDist = await safeDirectory(stage, path.join(stage, 'dist'));
     const obj = await safeDirectory(stage, path.join(stage, 'obj'));
     const vendor = path.join(project, 'vendor', 'phoenix-themes');
@@ -244,10 +246,11 @@ async function build(config) {
       const desktopVersion = JSON.parse(await fs.readFile(path.join(project, 'package.json'), 'utf8')).version;
       if (!/^\d+\.\d+\.\d+$/.test(desktopVersion)) throw new Error('The desktop release version must be a stable semantic version.');
       const desktopCommon = ['/nologo', '/std:c++20', '/utf-8', '/O2', '/MT', '/W4', '/WX', '/EHsc', '/DUNICODE', '/D_UNICODE', '/DWIN32_LEAN_AND_MEAN', '/DNOMINMAX', '/DBETTERPHOENIX_VERSION="' + desktopVersion + '"'];
+      await fs.writeFile(path.join(obj, 'builtin_catalog.hpp'), builtins.header, { flag: 'wx' });
       const desktopObjects = [];
       for (const name of ['core', 'images', 'updates', 'main']) {
         const object = path.join(obj, 'desktop-' + name + '.obj');
-        await run('compile-desktop-' + name, cl, [...desktopCommon, '/c', '/Fo' + object, path.join(desktopSource, name + '.cpp')]);
+        await run('compile-desktop-' + name, cl, [...desktopCommon, '/I' + obj, '/c', '/Fo' + object, path.join(desktopSource, name + '.cpp')]);
         desktopObjects.push(object);
       }
       await embedVencordTools(path.join(obj, 'vencord_bundle.hpp'));
@@ -284,17 +287,11 @@ async function build(config) {
       const desktopLibs = ['user32.lib', 'gdi32.lib', 'gdiplus.lib', 'comctl32.lib', 'comdlg32.lib', 'shell32.lib', 'ole32.lib', 'oleaut32.lib', 'uuid.lib', 'dwmapi.lib', 'uxtheme.lib', 'windowscodecs.lib', 'bcrypt.lib', 'windowsapp.lib', 'runtimeobject.lib', 'shlwapi.lib', 'winhttp.lib'];
       // Keep the established eight-file update contract. The executable carries
       // the built-in package, while the user's plugins live outside these files.
-      const builtins = ['plugin.json', 'assets/oneko-original.js', 'assets/oneko.gif', 'assets/oneko-LICENSE.txt'];
       const resourceScript = path.join(stage, 'builtin.rc');
       const resourceObject = path.join(obj, 'builtin.res');
       const resources = [];
-      for (const [i, relative] of builtins.entries()) {
-        const file = path.join(project, 'plugins', 'oneko-js', relative);
-        const digest = await hash(file);
-        if ((i === 1 && digest !== 'e5e069ce9461a882e2b39ec00fd576925f1240b7558ffedd70320bc4372c196f') ||
-            (i === 2 && digest !== 'f4c5688eb8ee6f22b08ab8df361222307dc6fe2d5bdcfa12582cea694707e66d'))
-          throw new Error('Oneko source or sprite differs from the pinned original.');
-        await fs.copyFile(file, path.join(stage, 'builtin-' + i + '.bin'));
+      for (const [i, { content }] of builtins.files.entries()) {
+        await fs.writeFile(path.join(stage, 'builtin-' + i + '.bin'), content, { flag: 'wx' });
         resources.push((2001 + i) + ' RCDATA "builtin-' + i + '.bin"');
       }
       await fs.writeFile(resourceScript, resources.join('\r\n') + '\r\n');
@@ -344,11 +341,12 @@ async function build(config) {
       await fs.copyFile(pinnedSprite, path.join(assetsDir, 'oneko.gif'));
       await fs.copyFile(path.join(project, 'plugins', 'oneko', 'assets', 'oneko-LICENSE.txt'), path.join(assetsDir, 'oneko-LICENSE.txt'));
       await fs.copyFile(path.join(project, 'plugins', 'oneko', 'PROVENANCE.md'), path.join(pluginDir, 'PROVENANCE.md'));
-      // Original-JS plugin package: unmodified source + original sprite.
-      const onekoJsDir = await safeDirectory(stage, path.join(stageDist, 'plugins', 'oneko-js'));
-      await fs.copyFile(path.join(project, 'plugins', 'oneko-js', 'plugin.json'), path.join(onekoJsDir, 'plugin.json'));
-      const onekoJsAssets = await safeDirectory(stage, path.join(onekoJsDir, 'assets'));
-      for (const name of ['oneko-original.js', 'oneko.gif', 'oneko-LICENSE.txt']) await fs.copyFile(path.join(project, 'plugins', 'oneko-js', 'assets', name), path.join(onekoJsAssets, name));
+      // Stage only the hashed entries, using exactly the embedded bytes.
+      for (const { relative, content } of builtins.files) {
+        const file = path.join(stageDist, 'plugins', relative);
+        await safeDirectory(stage, path.dirname(file));
+        await fs.writeFile(file, content, { flag: 'wx' });
+      }
       if (config.test) {
         // Behavioral parity gate against the pinned original engine.
         const parityTests = path.join(stage, 'oneko-parity-tests.exe');
@@ -484,7 +482,13 @@ async function build(config) {
             !bd.stdout.includes('PASS linked plugins metadata missing cycle approval rollback restart reverse shutdown removal') ||
             !bd.stdout.includes('PASS repository folder sibling discovery and linked source rejection') ||
             !bd.stdout.includes('PASS installed plugin metadata aliases immutable list disabled discovery and removal') ||
+            !bd.stdout.includes('PASS consecutive shortcut delivery and final theme state') ||
             !bd.stdout.includes('PASS BdApi.Themes metadata, aliases, state, coalescing, worker refresh and stale requests') ||
+            !bd.stdout.includes('PASS asynchronous BD and Vencord startup, rollback, retry and stop') ||
+            !bd.stdout.includes('PASS Blob URLs, isolated worker messages, binary transfers, bounds, errors and cancellation') ||
+            !bd.stdout.includes('PASS sprite CSS crop, size, position, repeat, alpha, resize, move and removal') ||
+            !bd.stdout.includes('PASS 100 worker reloads and busy child cancellation') ||
+            !bd.stdout.includes('PASS original IPC WorkerClient handshake, request, response and destroy') ||
             !bd.stdout.includes('PASS Vencord registry identity predicates type shadows GIF DEFLATE and queued work') ||
             !bd.stdout.includes('PASS isolated BetterDiscord and Vencord registry startup rollback toggles restart removal') ||
             !bd.stdout.includes('PASS isolated Quick CSS startup coalesced preview removal same window') ||
@@ -536,10 +540,12 @@ async function build(config) {
       await run('compile-update-helper', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-update-apply.obj'), path.join(desktopSource, 'update_apply.cpp'), ...desktopObjects.slice(0, 3), zipObject, '/Fe' + path.join(stageDist, 'betterphoenix-update.exe'), ...desktopLibs, '/link', '/SUBSYSTEM:WINDOWS', '/DYNAMICBASE', '/NXCOMPAT', '/MANIFEST:EMBED']);
       publishNames.push('betterphoenix.exe', 'betterphoenix-update.exe', 'LICENSE-BetterPhoenix.txt', 'NOTICE-BetterPhoenix.txt');
       await fs.copyFile(path.join(project, 'LICENSE'), path.join(stageDist, 'LICENSE-BetterPhoenix.txt'));
-      const notices = await Promise.all(['NOTICE', 'vendor/quickjs-ng/LICENSE', 'plugins/oneko-js/assets/oneko-LICENSE.txt', 'scripts/vencord-tools/NOTICE.txt', 'vendor/miniz/LICENSE']
-        .map(file => fs.readFile(path.join(project, file), 'utf8')));
+      const [notice, engine, tools, archive] = await Promise.all([
+        'NOTICE', 'vendor/quickjs-ng/LICENSE', 'scripts/vencord-tools/NOTICE.txt', 'vendor/miniz/LICENSE'
+      ].map(file => fs.readFile(path.join(project, file), 'utf8')));
       await fs.writeFile(path.join(stageDist, 'NOTICE-BetterPhoenix.txt'),
-        notices[0] + '\nQuickJS-NG\n' + notices[1] + '\nOneko by adryd\n' + notices[2] + '\nVencord source importer and shared plugin host\n' + notices[3] + '\nminiz ZIP reader\n' + notices[4]);
+        notice + '\nQuickJS-NG\n' + engine + '\n' + builtins.notices +
+        '\nVencord source importer and shared plugin host\n' + tools + '\nminiz ZIP reader\n' + archive);
       if (config.test) {
         const tests = path.join(stage, 'desktop-core-tests.exe');
         await run('compile-desktop-core-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-core-tests.obj'), path.join(desktopSource, 'core_tests.cpp'), ...desktopObjects.slice(0, 2), '/Fe' + tests, ...desktopLibs]);
@@ -558,6 +564,8 @@ async function build(config) {
             !result.stdout.includes('PASS native RGB HSL channel variables palette panel fallback alpha and invalid syntax') ||
             !result.stdout.includes('PASS plugin window discovery identity selection isolation restart and update') || !result.stdout.includes('PASS: Native desktop core:'))
           throw new Error('Desktop model or window selection tests did not report PASS.');
+        if (!result.stdout.includes('PASS concurrent theme reader, bounded retry, unchanged files, rollback and recovery'))
+          throw Error('Theme storage checks did not finish.');
         receipt.checks.push({ name: 'desktop-model-and-images', passed: true });
         const updateTests = path.join(stage, 'desktop-update-tests.exe');
         await run('compile-desktop-update-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-update-tests.obj'), path.join(desktopSource, 'update_tests.cpp'), ...desktopObjects.slice(0, 3), zipObject, '/Fe' + updateTests, ...desktopLibs]);
@@ -702,13 +710,12 @@ async function build(config) {
         await fs.copyFile(path.join(pluginSource, name), target);
         receipt.artifacts.push({ name: path.join('plugins', 'oneko', name), bytes: (await fs.stat(target)).size, sha256: await hash(target) });
       }
-      const onekoJsSource = path.join(stageDist, 'plugins', 'oneko-js');
-      const onekoJsTarget = await safeDirectory(output, path.join(dist, 'plugins', 'oneko-js'));
-      const onekoJsAssetsTarget = await safeDirectory(output, path.join(onekoJsTarget, 'assets'));
-      for (const rel of ['plugin.json', 'assets/oneko-original.js', 'assets/oneko.gif', 'assets/oneko-LICENSE.txt']) {
-        const target = path.join(onekoJsTarget, rel); await safeFile(output, target);
-        await fs.copyFile(path.join(onekoJsSource, rel), target);
-        receipt.artifacts.push({ name: path.join('plugins', 'oneko-js', rel), bytes: (await fs.stat(target)).size, sha256: await hash(target) });
+      for (const { relative, content, sha256 } of builtins.files) {
+        const target = path.join(dist, 'plugins', relative);
+        await safeDirectory(output, path.dirname(target));
+        await safeFile(output, target);
+        await fs.writeFile(target, content);
+        receipt.artifacts.push({ name: path.join('plugins', relative), bytes: content.length, sha256 });
       }
     }
     receipt.sourceManifestSha256 = await hash(path.join(vendor, 'SOURCE.json'));

@@ -26,6 +26,8 @@
 #include <shellapi.h>
 #include "vencord_runtime.hpp"
 #include "account_anchor.hpp"
+#include "web_workers.hpp"
+#include "sprite_frame.hpp"
 
 
 
@@ -53,7 +55,6 @@ constexpr UINT_PTR kTickTimer = 101;
 constexpr UINT_PTR kInputTimer = 102;
 constexpr UINT_PTR kMotionTimer = 103;
 constexpr UINT kInputFrame = WM_APP + 1;
-constexpr int kCell = 32;
 
 std::string wideToNarrow(const std::wstring& text) {
     if (text.empty()) return {};
@@ -97,7 +98,7 @@ bool decodeSheet(const std::filesystem::path& file, std::vector<uint32_t>& pixel
                         WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeMedianCut)) && converter;
             }
             if (ok) {
-                ok = SUCCEEDED(frame->GetSize(&width, &height)) && width >= kCell && height >= kCell && width <= 2048 && height <= 2048;
+                ok = SUCCEEDED(frame->GetSize(&width, &height)) && width > 0 && height > 0 && width <= 2048 && height <= 2048;
             }
             if (ok) {
                 pixels.assign(width * height, 0);
@@ -135,6 +136,7 @@ struct JsCompatRuntime::Impl {
     std::shared_ptr<music::Player> media;
     music::State snapshot;
     JSValue mediaReply = JS_UNDEFINED;
+    std::unique_ptr<web::Workers> workers;
     bool allowMediaControl{};
     ULONGLONG deadline = 0;
     bool interrupted = false;
@@ -183,13 +185,12 @@ struct JsCompatRuntime::Impl {
         inputPending = PostMessageW(tickHwnd,kInputFrame,0,0) != 0;
     }
     std::chrono::steady_clock::time_point startedAt;
-    int left = 0, top = 0;
     HDC layerDc = nullptr;
     HBITMAP layerBitmap = nullptr;
     HGDIOBJ previousBitmap = nullptr;
     uint32_t* pixels = nullptr;
     POINT lastPosition{};
-    int lastCellX = -1, lastCellY = -1;
+    sprite::Frame lastSprite{};
 
     int layerWidth = 0, layerHeight = 0;
     bool panelDirty = true;
@@ -572,7 +573,7 @@ struct JsCompatRuntime::Impl {
         layerBitmap = nullptr;
         pixels = nullptr;
         layerWidth = layerHeight = 0;
-        lastCellX = lastCellY = -1;
+        lastSprite = {};
     }
 
     void hideLayer() {
@@ -603,18 +604,49 @@ struct JsCompatRuntime::Impl {
         return true;
     }
 
-    void presentSprite(HWND client, POINT origin, int width, int height, int sx, int sy) {
-        if (!client || width < kCell || height < kCell) { hideLayer(); return; }
-        POINT target{origin.x + std::clamp(left, 0, width - kCell),
-                     origin.y + std::clamp(top, 0, height - kCell)};
-        const bool changed = lastCellX != sx || lastCellY != sy;
-        if (changed) {
-            for (int row = 0; row < kCell; ++row) {
-                const auto* source = sheet.data() + (sy + row) * sheetWidth + sx;
-                std::memcpy(pixels + row * kCell, source, kCell * sizeof(uint32_t));
-            }
+    enum class SpriteState { Absent, Hidden, Visible };
+    SpriteState spriteFrame(int width, int height, sprite::Frame& frame, POINT& position) {
+        budget(10);
+        auto fail = [&] {
+            if (JS_HasException(context)) JS_FreeValue(context, JS_GetException(context));
+            return SpriteState::Hidden;
+        };
+        panel::Value layout(context, JS_GetPropertyStr(context, tree, "spriteLayout"));
+        if (!JS_IsFunction(context, layout.v)) return fail();
+        JSValue args[]{JS_NewInt32(context, sheetWidth), JS_NewInt32(context, sheetHeight),
+                       JS_NewInt32(context, width), JS_NewInt32(context, height)};
+        panel::Value result(context, JS_Call(context, layout.v, tree, 4, args));
+        if (JS_IsUndefined(result.v)) return SpriteState::Absent;
+        if (!JS_IsArray(result.v)) return fail();
+        int32_t values[10]{};
+        for (uint32_t i = 0; i < std::size(values); ++i) {
+            panel::Value field(context, JS_GetPropertyUint32(context, result.v, i));
+            if (!JS_IsNumber(field.v) || JS_ToInt32(context, &values[i], field.v) < 0) return fail();
         }
-        if (presentLayer(client, target, changed)) { lastCellX = sx; lastCellY = sy; }
+        frame = {values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7]};
+        position = {values[8], values[9]};
+        return frame.valid() ? SpriteState::Visible : SpriteState::Hidden;
+    }
+
+    void presentSprite(HWND client, POINT origin, int width, int height) {
+        sprite::Frame frame;
+        POINT position{};
+        if (!client || spriteFrame(width, height, frame, position) != SpriteState::Visible ||
+            width < frame.width || height < frame.height) {
+            hideLayer();
+            return;
+        }
+        if (!overlay) {
+            if (!createLayer(frame.width, frame.height, L"BetterPhoenix.Sprite")) return;
+        } else if (layerWidth != frame.width || layerHeight != frame.height) {
+            releaseBitmap();
+            if (!allocateBitmap(frame.width, frame.height)) { clearLayer(); return; }
+        }
+        POINT target{origin.x + std::clamp<LONG>(position.x, 0, width - frame.width),
+                     origin.y + std::clamp<LONG>(position.y, 0, height - frame.height)};
+        const bool changed = lastSprite != frame;
+        if (changed) frame.paint(sheet, sheetWidth, sheetHeight, reinterpret_cast<uint8_t*>(pixels), true);
+        if (presentLayer(client, target, changed)) lastSprite = frame;
     }
     bool started = false;
     unsigned long long ticks = 0;
@@ -627,6 +659,8 @@ struct JsCompatRuntime::Impl {
         std::chrono::steady_clock::time_point due;
         std::chrono::milliseconds interval;
     };
+    void runTimers(std::wstring& error);
+    JSValue settle(JSValue returned, std::wstring& error);
     std::vector<Timer> timers;
     unsigned long long nextTimerId = 1;
     addon::Values storage, saved;
@@ -1168,6 +1202,62 @@ static JSValue randomUUID(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     return JS_NewString(ctx,wideToNarrow(std::wstring(text+1,36)).c_str());
 }
 
+static JSValue startWorker(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* self = JsCompatRuntime::fromContext(ctx);
+    if (!self) return JS_ThrowInternalError(ctx, "Missing parent runtime");
+    auto* state = self->impl();
+    if (!state->workers) {
+        try { state->workers = std::make_unique<web::Workers>(); }
+        catch (...) { return JS_ThrowOutOfMemory(ctx); }
+        state->workers->attach(state->tickHwnd);
+    }
+    return state->workers->start(ctx, argc, argv);
+}
+static JSValue postWorker(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    uint32_t id{};
+    auto* self = JsCompatRuntime::fromContext(ctx);
+    if (argc != 2 || !self || !self->impl()->workers) return JS_UNDEFINED;
+    if (JS_ToUint32(ctx, &id, argv[0]) < 0) return JS_EXCEPTION;
+    return self->impl()->workers->post(ctx, id, argv[1]);
+}
+static JSValue stopWorker(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    uint32_t id{};
+    auto* self = JsCompatRuntime::fromContext(ctx);
+    if (argc != 1 || !self || !self->impl()->workers) return JS_UNDEFINED;
+    if (JS_ToUint32(ctx, &id, argv[0]) < 0) return JS_EXCEPTION;
+    self->impl()->workers->terminate(id);
+    return JS_UNDEFINED;
+}
+
+// Resolve the optional APIs only when an add-on asks for them. Plugins
+// without worker or byte APIs need no second realm, JS classes or URL table.
+static JSValue loadWorkerApi(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    static const char source[] =
+R"JS(
+((startWorker, postWorker, stopWorker, detach, decodeBytes) => {
+)JS"
+#include "web_text.inc"
+#include "worker_events.inc"
+#include "worker_api.inc"
+R"JS(
+    return { TextEncoder, TextDecoder, Blob, Worker, createObjectURL, revokeObjectURL,
+        lookup: url => objectURLs.get(url), receiveWorker, disposeWorkers };
+})
+)JS";
+    panel::Value factory(ctx, JS_Eval(ctx, source, sizeof(source)-1, "<local-workers>", JS_EVAL_TYPE_GLOBAL));
+    if (JS_IsException(factory.v)) return JS_EXCEPTION;
+    JSValue args[] = {
+        JS_NewCFunction(ctx, startWorker, "startWorker", 2),
+        JS_NewCFunction(ctx, postWorker, "postWorker", 2),
+        JS_NewCFunction(ctx, stopWorker, "stopWorker", 1),
+        JS_NewCFunction(ctx, web::detach, "detach", 1),
+        JS_NewCFunction(ctx, web::decodeBytes, "decodeBytes", 4)
+    };
+    JSValue result = JS_Call(ctx, factory.v, JS_UNDEFINED, int(std::size(args)), args);
+    for (auto arg : args) JS_FreeValue(ctx, arg);
+    return result;
+}
+
 static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTree) {
     static const char tree[] =
 #include "addon_dom.inc"
@@ -1176,7 +1266,8 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     if (JS_IsException(dom)) return false;
     pluginTree = JS_DupValue(ctx, dom);
     static const char source[] = R"JS(
-((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls, loadServerList, pluginCatalog, themeAction, requestPlugin) => {
+((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls, loadServerList, pluginCatalog, themeAction, requestPlugin,
+  loadWorkerApi) => {
     const stringify = JSON.stringify, parse = JSON.parse;
     const scoped = (type, name, key) => type + stringify([String(name), String(key)]);
     const local = {
@@ -1191,16 +1282,22 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
 
     // Keep URL parsing out of startup for workers that never use it.
     // During feature detection the library must see the original empty realm.
-    let urlApi, loadingUrls = false;
-    for (const name of ["URL", "URLSearchParams"]) {
+    let urlApi, loadingUrls = false, workerApi;
+    const localWorkers = () => workerApi ??= loadWorkerApi();
+    for (const name of ["URL", "URLSearchParams", "TextEncoder", "TextDecoder", "Blob", "Worker"]) {
         for (const scope of new Set([globalThis, window])) {
             Object.defineProperty(scope, name, {
                 configurable: true,
                 get() {
+                    if (name !== "URL" && name !== "URLSearchParams") return localWorkers()[name];
                     if (loadingUrls) return undefined;
                     if (!urlApi) {
                         loadingUrls = true;
-                        try { urlApi = loadUrls(); }
+                        try {
+                            urlApi = loadUrls();
+                            urlApi.URL.createObjectURL = blob => localWorkers().createObjectURL(blob);
+                            urlApi.URL.revokeObjectURL = url => workerApi?.revokeObjectURL(url);
+                        }
                         finally { loadingUrls = false; }
                     }
                     return urlApi[name];
@@ -1212,40 +1309,6 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
         }
     }
 
-    // Web TextEncoder for both plugin formats. Never split a UTF-8 sequence
-    // when the destination fills. The read count is in UTF-16 code units.
-    function encodeUtf8(text, target) {
-        let read = 0, written = 0;
-        while (read < text.length) {
-            let cp = text.codePointAt(read);
-            if (cp >= 0xd800 && cp <= 0xdfff) cp = 0xfffd;
-            const width = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-            if (width > target.length - written) break;
-            read += width === 4 ? 2 : 1;
-            if (width === 1) {
-                target[written++] = cp;
-                continue;
-            }
-            const prefix = width === 2 ? 0xc0 : width === 3 ? 0xe0 : 0xf0;
-            target[written++] = prefix | (cp >> (6 * (width - 1)));
-            for (let remaining = width - 2; remaining >= 0; --remaining)
-                target[written++] = 0x80 | ((cp >> (6 * remaining)) & 63);
-        }
-        return { read, written };
-    }
-    globalThis.TextEncoder = window.TextEncoder = class TextEncoder {
-        get encoding() { return "utf-8"; }
-        encode(input = "") {
-            const text = "" + input;
-            const bytes = new Uint8Array(text.length * 3);
-            const { written } = encodeUtf8(text, bytes);
-            return written === bytes.length ? bytes : bytes.slice(0, written);
-        }
-        encodeInto(input, destination) {
-            if (!(destination instanceof Uint8Array)) throw new TypeError("Expected a Uint8Array");
-            return encodeUtf8("" + input, destination);
-        }
-    };
 )JS"
 #include "indexeddb.inc"
 R"JS(
@@ -1506,9 +1569,14 @@ R"JS(
 #include "webpack.inc"
 R"JS(
     window.fetch = globalThis.fetch = async input => {
-        const body = resource(String(input));
-        if (body === undefined) throw TypeError("This resource is unavailable offline.");
-        return { ok: true, status: 200, text: async () => body };
+        const url = String(input);
+        const blob = workerApi?.lookup(url);
+        const body = blob ? undefined : resource(url);
+        if (!blob && body === undefined) throw TypeError("This resource is unavailable offline.");
+        const read = async () => blob ? blob.text() : body;
+        const asBlob = () => blob ?? new Blob([body]);
+        return { ok: true, status: 200, url, text: read, json: async () => parse(await read()),
+            blob: async () => asBlob(), arrayBuffer: () => asBlob().arrayBuffer() };
     };
     for (const target of [Api, Api.prototype]) {
         Object.defineProperties(target, {
@@ -1523,8 +1591,9 @@ R"JS(
     globalThis.BdApi = window.BdApi = Api;
     const dispose = () => {
         try { renderer?.dispose(); }
-        finally { dataListeners.clear(); patches.clear(); flux.clear(); dom.dispose(); }
+        finally { workerApi?.disposeWorkers(); dataListeners.clear(); patches.clear(); flux.clear(); dom.dispose(); }
     };
+    dispose.worker = (id, type, data) => workerApi?.receiveWorker(id, type, data);
     dispose.media = flux.media;
     dispose.shortcut = dom.shortcut;
     dispose.openSettings = function (name) {
@@ -1559,7 +1628,8 @@ R"JS(
         JS_NewCFunction(ctx, loadServerListActions, "loadServerList", 0),
         JS_NewCFunction(ctx, pluginCatalogQuery, "pluginCatalog", 2),
         JS_NewCFunction(ctx, themeAction, "themeAction", 3),
-        JS_NewCFunction(ctx, requestPlugin, "requestPlugin", 2)
+        JS_NewCFunction(ctx, requestPlugin, "requestPlugin", 2),
+        JS_NewCFunction(ctx, loadWorkerApi, "loadWorkerApi", 0)
     };
     JSValue result = JS_Call(ctx, factory, JS_UNDEFINED, static_cast<int>(std::size(args)), args);
     for (auto& arg : args) JS_FreeValue(ctx, arg);
@@ -1616,7 +1686,7 @@ std::wstring JsCompatRuntime::takeNotice() {
 }
 
 LRESULT CALLBACK tickWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
-    if (message == kInputFrame || (message == WM_TIMER && (wparam == kTickTimer || wparam == kInputTimer || wparam == kMotionTimer))) {
+    if (message == web::replyMessage || message == kInputFrame || (message == WM_TIMER && (wparam == kTickTimer || wparam == kInputTimer || wparam == kMotionTimer))) {
         auto* self = reinterpret_cast<JsCompatRuntime*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (self) {
             auto* state = self->impl();
@@ -2065,15 +2135,11 @@ bool JsCompatRuntime::start(Prepare prepare) {
     i->tickHwnd = CreateWindowExW(0, L"BetterPhoenixJsCompat", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!i->tickHwnd) { error_ = L"Could not create the tick window"; return false; }
     SetWindowLongPtrW(i->tickHwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    if (i->workers) i->workers->attach(i->tickHwnd);
     if (!SetTimer(i->tickHwnd, kTickTimer, 100, nullptr)) {
         error_ = L"Could not start the plugin timer."; stop(); return false;
     }
 
-    if (i->surfaceDir.empty() && !i->sheet.empty() && !i->createLayer(kCell, kCell, L"BetterPhoenix.Sprite")) {
-        error_ = L"Could not create the native sprite layer.";
-        stop();
-        return false;
-    }
     i->started = true;
     return true;
 }
@@ -2167,30 +2233,20 @@ std::wstring jsToW(std::string_view sv) {
 bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& width, int& height) {
     auto* i = impl_;
     if (!i || !i->context) return false;
-    // Sprite plugins (oneko): publish the live 32x32 animation cell at the
-    // engine's current position; the compositor places it via meta x/y.
+    i->surfaceX = i->surfaceY = 20;
     if (!i->sheet.empty()) {
-        const auto style = i->spriteStyle();
-        const std::wstring bgText = readStyleString(i->context, style.v, "backgroundPosition");
-        int posX = 0, posY = 0;
-        if (!bgText.empty() && i->sheetWidth && i->sheetHeight &&
-            swscanf_s(bgText.c_str(), L"%dpx %dpx", &posX, &posY) == 2) {
-            const std::wstring leftText = readStyleString(i->context, style.v, "left");
-            const std::wstring topText = readStyleString(i->context, style.v, "top");
-            swscanf_s(leftText.c_str(), L"%dpx", &i->left);
-            swscanf_s(topText.c_str(), L"%dpx", &i->top);
-            const auto sheetX = ((-static_cast<int64_t>(posX)) % static_cast<int>(i->sheetWidth) + static_cast<int>(i->sheetWidth)) % static_cast<int>(i->sheetWidth);
-            const auto sheetY = ((-static_cast<int64_t>(posY)) % static_cast<int>(i->sheetHeight) + static_cast<int>(i->sheetHeight)) % static_cast<int>(i->sheetHeight);
-            if (sheetX + kCell > static_cast<int>(i->sheetWidth) || sheetY + kCell > static_cast<int>(i->sheetHeight)) return false;
-            out.assign(static_cast<size_t>(kCell) * kCell * 4, 0);
-            for (int row = 0; row < kCell; ++row) {
-                const uint32_t* src = i->sheet.data() + (sheetY + row) * i->sheetWidth + sheetX;
-                memcpy(out.data() + static_cast<size_t>(row) * kCell * 4, src, static_cast<size_t>(kCell) * 4);
-            }
-            i->surfaceX = i->left;
-            i->surfaceY = i->top;
-            width = kCell;
-            height = kCell;
+        sprite::Frame frame;
+        POINT position{};
+        // A bundled image can be unused. Only a matched element owns the frame.
+        const auto state = i->spriteFrame(i->viewportWidth, i->viewportHeight, frame, position);
+        if (state == Impl::SpriteState::Hidden) return false;
+        if (state == Impl::SpriteState::Visible) {
+            width = frame.width;
+            height = frame.height;
+            out.resize(static_cast<size_t>(width) * height * 4);
+            frame.paint(i->sheet, i->sheetWidth, i->sheetHeight, out.data(), false);
+            i->surfaceX = position.x;
+            i->surfaceY = position.y;
             return true;
         }
     }
@@ -2252,9 +2308,10 @@ bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& wid
             JS_FreeValue(ctx, lenVal);
             JS_FreeValue(ctx, kids);
             // Element's own box (if it has content) occupies this row band.
-            char textBuf[256];
+            char textBuf[256]{};
             JSValue style = JS_GetPropertyStr(ctx, node, "style");
             int rowH = 18;
+            bool sized = false;
             bool hasBg = false;
             CompositorColor bg{0,0,0,0};
             if (!JS_IsException(style)) {
@@ -2265,7 +2322,11 @@ bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& wid
                 }
                 char hStr[32];
                 if (styleString(ctx, style, "height", hStr, sizeof hStr)) {
-                    float f = 0; if (sscanf_s(hStr, "%f", &f) == 1 && f > 4 && f <= 2048) rowH = (int)f;
+                    float f = 0;
+                    if (sscanf_s(hStr, "%f", &f) == 1 && f > 4 && f <= 2048) {
+                        rowH = static_cast<int>(f);
+                        sized = true;
+                    }
                 }
                 JS_FreeValue(ctx, style);
             }
@@ -2273,15 +2334,13 @@ bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& wid
             if (JS_IsString(tc)) {
                 const char* s = JS_ToCString(ctx, tc);
                 if (s) { strncpy_s(textBuf, sizeof textBuf, s, _TRUNCATE); JS_FreeCString(ctx, s); }
-                else textBuf[0] = 0;
-                if (textBuf[0]) {
-                    Row r; r.y = y; r.h = rowH; r.hasBg = hasBg; r.bg = bg;
-                    r.hasText = true; r.text = jsToW(textBuf); r.fontSize = 14; r.fg = {235,235,235,255};
-                    rows.push_back(r);
-                    y += rowH;
-                }
             }
             JS_FreeValue(ctx, tc);
+            if (textBuf[0] || (hasBg && sized && !n)) {
+                Row row{y, rowH, hasBg, bg, textBuf[0] != 0, jsToW(textBuf), 14, {235,235,235,255}};
+                rows.push_back(std::move(row));
+                y += rowH;
+            }
             return y;
         }
     };
@@ -2419,6 +2478,83 @@ void JsCompatRuntime::setSurfaceName(std::string name) {
     if (impl_ && !name.empty()) impl_->surfaceName = std::move(name);
 }
 
+void JsCompatRuntime::Impl::runTimers(std::wstring& error) {
+    // Snapshot IDs only. A callback may erase itself, cancel a later callback
+    // or grow the vector. Newly scheduled work belongs to the next tick.
+    const auto timerNow = std::chrono::steady_clock::now();
+    std::vector<unsigned long long> due;
+    for (const auto& timer : timers)
+        if (timer.due <= timerNow) due.push_back(timer.id);
+    for (const auto id : due) {
+        if (interrupted || GetTickCount64() >= deadline) break;
+        const auto it = std::find_if(timers.begin(), timers.end(),
+            [id](const auto& timer) { return timer.id == id; });
+        if (it == timers.end()) continue;
+        panelDirty = true;
+        JSValue callback = JS_DupValue(context, it->callback);
+        if (it->interval.count()) {
+            // Skip missed periods after suspension without drifting or replaying a backlog.
+            it->due += it->interval * (1 + (timerNow - it->due) / it->interval);
+        } else {
+            JS_FreeValue(context, it->callback);
+            timers.erase(it);
+        }
+        JSValue returned = JS_Call(context, callback, global, 0, nullptr);
+        JS_FreeValue(context, callback);
+        if (JS_IsException(returned)) {
+            JSValue exception = JS_GetException(context);
+            const char* message = JS_ToCString(context, exception);
+            error = L"timer callback threw: " + narrowToWide(message ? message : "unknown");
+            if (message) JS_FreeCString(context, message);
+            JS_FreeValue(context, exception);
+        }
+        JS_FreeValue(context, returned);
+    }
+}
+
+// Keep async startup inside the same activation transaction as a synchronous
+// plugin. The parent records Running and accepts settings only after success.
+// Pump just this realm's tasks. A nested Win32 loop could reenter the host.
+JSValue JsCompatRuntime::Impl::settle(JSValue returned, std::wstring& error) {
+    if (!JS_IsPromise(returned)) return returned;
+    panel::Value promise(context, returned);
+    JS_PromiseMarkAsHandled(context, promise.v);
+    for (unsigned jobs = 0; ; ++jobs) {
+        const auto status = JS_PromiseState(context, promise.v);
+        if (status == JS_PROMISE_REJECTED)
+            return JS_Throw(context, JS_PromiseResult(context, promise.v));
+        if (status == JS_PROMISE_FULFILLED) return JS_UNDEFINED;
+        const auto now = GetTickCount64();
+        if (interrupted || now >= deadline || jobs >= 4096)
+            return JS_ThrowInternalError(context, "The plugin did not finish its lifecycle method in time.");
+        if (JS_IsJobPending(runtime)) {
+            JSContext* job = context;
+            if (JS_ExecutePendingJob(runtime, &job) < 0) return JS_EXCEPTION;
+            continue;
+        }
+        const bool canReply = workers && workers->active();
+        if (canReply && workers->dispatch(context, cleanup)) {
+            if (JS_HasException(context)) return JS_EXCEPTION;
+            continue;
+        }
+        if (timers.empty() && !canReply)
+            return JS_ThrowInternalError(context, "The plugin is waiting for an unavailable event.");
+        auto wait = static_cast<DWORD>(deadline - now);
+        if (!timers.empty()) {
+            const auto next = std::min_element(timers.begin(), timers.end(),
+                [](const Timer& a, const Timer& b) { return a.due < b.due; });
+            const auto until = next->due - std::chrono::steady_clock::now();
+            if (until <= std::chrono::steady_clock::duration::zero()) {
+                runTimers(error);
+                continue;
+            }
+            wait = std::min<DWORD>(wait, static_cast<DWORD>(std::chrono::ceil<std::chrono::milliseconds>(until).count()));
+        }
+        if (canReply) workers->wait(int(wait));
+        else Sleep(wait);
+    }
+}
+
 void JsCompatRuntime::tick() {
     auto* i = impl_;
     if (!i) return;
@@ -2455,9 +2591,23 @@ void JsCompatRuntime::tick() {
             i->panelDirty = true;
         }
     };
+    if (i->workers && i->workers->active()) {
+        i->budget(50);
+        for (int count = 0; count < 32 && !i->interrupted && GetTickCount64() < i->deadline; ++count) {
+            if (!i->workers->dispatch(i->context, i->cleanup)) break;
+            if (JS_HasException(i->context)) {
+                JS_FreeValue(i->context, JS_GetException(i->context));
+                lastError_ = L"Worker message listener failed.";
+                break;
+            }
+            i->panelDirty = true;
+            drainJobs();
+        }
+    }
     // A host resolver is authoritative. Never fall back to an old HWND or
     // sample global pointer coordinates while a client is unavailable.
-    if (nativePanel_ || (resolver_ && !i->surfaceDir.empty()) || i->overlay) {
+    if (nativePanel_ || (resolver_ && !i->surfaceDir.empty()) || i->overlay ||
+        (!i->sheet.empty() && i->surfaceDir.empty())) {
         DWORD cloaked = 0;
         if (!client || !IsWindow(client) || !IsWindowVisible(client) || IsIconic(client) ||
             (SUCCEEDED(DwmGetWindowAttribute(client, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)) {
@@ -2556,36 +2706,7 @@ void JsCompatRuntime::tick() {
         JS_FreeValue(i->context, argv[0]);
     }
 
-    // Snapshot IDs only. A callback may erase itself, cancel a later callback
-    // or grow the vector. Newly scheduled work belongs to the next tick.
-    const auto timerNow = std::chrono::steady_clock::now();
-    std::vector<unsigned long long> due;
-    for (const auto& timer : i->timers)
-        if (timer.due <= timerNow) due.push_back(timer.id);
-    for (const auto id : due) {
-        const auto it = std::find_if(i->timers.begin(), i->timers.end(),
-            [id](const auto& timer) { return timer.id == id; });
-        if (it == i->timers.end()) continue;
-        i->panelDirty = true;
-        JSValue callback = JS_DupValue(i->context, it->callback);
-        if (it->interval.count()) {
-            // Skip missed periods after suspension without drifting or replaying a backlog.
-            it->due += it->interval * (1 + (timerNow - it->due) / it->interval);
-        } else {
-            JS_FreeValue(i->context, it->callback);
-            i->timers.erase(it);
-        }
-        JSValue returned = JS_Call(i->context, callback, i->global, 0, nullptr);
-        JS_FreeValue(i->context, callback);
-        if (JS_IsException(returned)) {
-            JSValue exception = JS_GetException(i->context);
-            const char* message = JS_ToCString(i->context, exception);
-            lastError_ = L"timer callback threw: " + narrowToWide(message ? message : "unknown");
-            if (message) JS_FreeCString(i->context, message);
-            JS_FreeValue(i->context, exception);
-        }
-        JS_FreeValue(i->context, returned);
-    }
+    i->runTimers(lastError_);
     if (nativePanel_) {
         for (int edge=0;edge<2;++edge) {
             auto& stack=i->toasts[edge];
@@ -2735,26 +2856,12 @@ void JsCompatRuntime::tick() {
         }
         return;
     }
+    if (!i->sheet.empty()) {
+        i->viewportWidth = width;
+        i->viewportHeight = height;
+        if (i->surfaceDir.empty()) i->presentSprite(client, origin, width, height);
+    }
     publishCompositorSurface();
-
-    // Render whatever style the original engine last set.
-    if (!i->overlay || i->sheet.empty()) return;
-    const auto style = i->spriteStyle();
-    if (!JS_IsObject(style.v)) { i->hideLayer(); return; }
-    const std::wstring leftText = readStyleString(i->context, style.v, "left");
-    const std::wstring topText = readStyleString(i->context, style.v, "top");
-    const std::wstring bgText = readStyleString(i->context, style.v, "backgroundPosition");
-    if (bgText.empty()) return;
-    int posX = 0, posY = 0;
-    if (swscanf_s(bgText.c_str(), L"%dpx %dpx", &posX, &posY) != 2) return;
-    // Cell origin in sheet pixels (background-position is negative offsets).
-    const auto sheetX = ((-static_cast<int64_t>(posX)) % static_cast<int>(i->sheetWidth) + static_cast<int>(i->sheetWidth)) % static_cast<int>(i->sheetWidth);
-    const auto sheetY = ((-static_cast<int64_t>(posY)) % static_cast<int>(i->sheetHeight) + static_cast<int>(i->sheetHeight)) % static_cast<int>(i->sheetHeight);
-    swscanf_s(leftText.c_str(), L"%dpx", &i->left);
-    swscanf_s(topText.c_str(), L"%dpx", &i->top);
-
-    if (sheetX + kCell > static_cast<int>(i->sheetWidth) || sheetY + kCell > static_cast<int>(i->sheetHeight)) return;
-    i->presentSprite(client, origin, width, height, static_cast<int>(sheetX), static_cast<int>(sheetY));
 }
 
 std::string JsCompatRuntime::debugRun(const char* script) {
@@ -2861,12 +2968,14 @@ bool JsCompatRuntime::hasLifecycle() const { return impl_ && impl_->hasLifecycle
 bool JsCompatRuntime::invokeLifecycle(const char* which) {
     auto* i = impl_;
     if (!i || !i->hasLifecycle || !i->context || i->interrupted) return false;
+    lastError_.clear();
     i->budget(250);
     i->panelDirty = true;
     JSValue fn = JS_GetPropertyStr(i->context, i->lifecycle, which);
     if (!JS_IsFunction(i->context, fn)) { JS_FreeValue(i->context, fn); return false; }
     JSValue returned = JS_Call(i->context, fn, i->lifecycle, 0, nullptr);
     JS_FreeValue(i->context, fn);
+    returned = i->settle(returned, lastError_);
     const bool failed = JS_IsException(returned);
     const bool stopping = !strcmp(which, "stop");
     if ((stopping || failed) && !i->interrupted && JS_IsFunction(i->context, i->cleanup)) {
@@ -2883,7 +2992,8 @@ bool JsCompatRuntime::invokeLifecycle(const char* which) {
     if (JS_IsException(returned)) {
         JSValue exception = JS_GetException(i->context);
         const char* message = JS_ToCString(i->context, exception);
-        lastError_ = std::wstring(L"lifecycle ") + narrowToWide(which) + L" threw: " + narrowToWide(message ? message : "unknown");
+        lastError_ = stopping ? L"Could not stop the plugin. " : L"Could not start the plugin. ";
+        lastError_ += narrowToWide(message ? message : "Unknown plugin error.");
         if (message) JS_FreeCString(i->context, message);
         JS_FreeValue(i->context, exception);
         JS_FreeValue(i->context, returned);
@@ -2908,6 +3018,7 @@ void JsCompatRuntime::stop() {
         i->lastSurfaceEmpty = true;
         i->lastSurfaceBuf.clear();
     }
+    if (i->workers) i->workers->clear();
     if (i->tickHwnd) {
         i->setMotionTimer(false);
         KillTimer(i->tickHwnd,kTickTimer);
@@ -2965,6 +3076,7 @@ void JsCompatRuntime::stop() {
         i->accepted = false;
         i->hasLifecycle = false;
     i->betterDiscord = false;
+        i->workers.reset();
         JS_FreeContext(i->context);
     }
     if (i->runtime) JS_FreeRuntime(i->runtime);

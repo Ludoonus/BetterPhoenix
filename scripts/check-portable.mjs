@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { root, distribution, outputDirectory, sha256, verifyDistribution } from './lib/release.mjs';
+import { bundledPlugins } from './lib/bundled-plugins.mjs';
 import { checkComponents } from './lib/vencord-component-probe.mjs';
 import { ruleProbe } from './lib/vencord-rule-probe.mjs';
 import { settingsProbe } from './lib/vencord-settings-probe.mjs';
@@ -85,10 +86,10 @@ try {
   await execute(path.join(temporary, 'betterphoenix.exe'), ['--no-update-check', '--no-plugin-windows', '--quit-after-ms', '1000'], { cwd: base, env: environment, windowsHide: false, timeout: 15000, maxBuffer: 65536 });
   const data = path.join(temporary, 'data'), dataAttributes = await lstat(data), physicalData = await realpath(data);
   if (!dataAttributes.isDirectory() || dataAttributes.isSymbolicLink() || path.dirname(physicalData) !== await realpath(temporary)) throw new Error('First launch did not create adjacent portable data.');
-  for (const file of ['plugin.json', 'assets/oneko-original.js', 'assets/oneko.gif', 'assets/oneko-LICENSE.txt']) {
-    const bundled = await readFile(path.join(data, '.local', 'bundled', 'oneko-js', file));
-    const source = await readFile(path.join(project, 'plugins', 'oneko-js', file));
-    if (!bundled.equals(source)) throw new Error('Packaged Oneko differs from source: ' + file);
+  const builtins = await bundledPlugins(project);
+  for (const { relative, content } of builtins.files) {
+    const installed = await readFile(path.join(data, '.local', 'bundled', relative));
+    if (!installed.equals(content)) throw new Error('Packaged plugin differs from source: ' + relative);
   }
   const install = source => execute(path.join(temporary, 'betterphoenix.exe'),
     ['--install-plugin', source, '--no-update-check', '--no-plugin-windows', '--quit-after-ms', '1100'],
@@ -138,8 +139,8 @@ try {
       if (status === 'compiled') compiled.add(folder);
       return line;
     });
-    if (entries.size !== 168 || !compiled.has('oneko') || !compiled.has('spotifyControls'))
-      throw Error('Missing pinned Vencord entries or required compiler support.');
+    if (entries.size !== 168 || compiled.size !== entries.size)
+      throw Error('Expected all 168 pinned Vencord entries to compile. ' + rows.filter(line => line.includes('\tblocked\t')).join('\n'));
     const baseline = path.join(project, 'docs/research/VENCORD_IMPORT.tsv');
     const snapshot = ['folder\tcompiler\tfirst_error', ...rows].join('\n') + '\n';
     const previous = (await readFile(baseline, 'utf8')).replaceAll('\r\n', '\n');
@@ -149,6 +150,11 @@ try {
       throw Error('Vencord compiler results changed. Review docs/research/VENCORD_IMPORT.tsv.\n' + changed.join('\n'));
     }
     console.log('PASS compile-only catalogue %d compiled, %d blocked, %d checked', compiled.size, entries.size - compiled.size, entries.size);
+    const asyncStart = await execute(audit, ['--test-async-original'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 15000 });
+    if (!asyncStart.stdout.includes('PASS original ShikiCodeblocks import and unavailable offline resource rollback'))
+      throw Error('An unavailable original plugin was incorrectly activated.');
+    console.log(asyncStart.stdout.trim());
     // The SHA-256 above pins the full inventory before extracting any source.
     // Never unpack an arbitrary user-supplied repository here.
     const checkout = path.join(temporary, 'Source checkout');
@@ -404,14 +410,15 @@ try {
       !guide.includes('Restart to update') || !guide.includes('/blob/v' + receipt.version + '/docs/GETTING_STARTED.md'))
     throw Error('The portable guide lacks setup, tray or update instructions for this version.');
   const notice = (await readFile(path.join(temporary, 'NOTICE-BetterPhoenix.txt'), 'utf8')).replaceAll('\r\n', '\n');
-  for (const license of ['vendor/quickjs-ng/LICENSE', 'plugins/oneko-js/assets/oneko-LICENSE.txt', 'scripts/vencord-tools/NOTICE.txt', 'vendor/miniz/LICENSE']) {
+  if (!notice.includes(builtins.notices.replaceAll('\r\n', '\n'))) throw Error('Missing bundled plugin license.');
+  for (const license of ['vendor/quickjs-ng/LICENSE', 'scripts/vencord-tools/NOTICE.txt', 'vendor/miniz/LICENSE']) {
     const text = (await readFile(path.join(project, license), 'utf8')).replaceAll('\r\n', '\n');
     if (!text.trim() || !notice.includes(text)) throw new Error('Missing license: ' + license);
   }
   const after = await readFile(originalPath).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
   if ((original === null) !== (after === null) || (original && !original.equals(after))) throw new Error('Portable first launch changed checkout appearance settings.');
   passed = true;
-  console.log('PASS: portable ZIP extracted by Windows tar, all eleven files verified, Oneko and dependency notices verified, standalone EXE created adjacent data, imported original TSX offline, verified read-only event fixtures and preserved checkout settings.');
+  console.log('PASS: portable ZIP extracted by Windows tar, all eleven files verified, bundled plugin and dependency notices verified, standalone EXE created adjacent data, imported original TSX offline, verified read-only event fixtures and preserved checkout settings.');
 } finally {
   if (passed) {
     const physical = await realpath(temporary);

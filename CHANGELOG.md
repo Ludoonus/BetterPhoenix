@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.15 — 2026-12-13
+
+- [Import all 168 Vencord entries](docs/releases/v0.1.15.md) from the tested source ZIP. Local JavaScript workers and asynchronous startup are supported. Some plugins still need unavailable Discord integrations or remote resources.
+- Use the plugin’s own CSS dimensions, position, opacity and repeat rules for sprites. Keep normal panels visible when the bundled image is unused.
+- Keep quick shortcut sequences in order. Allow theme saves to finish when a reader briefly holds a file open.
+
+## Recent releases
+
+- [0.1.14](docs/releases/v0.1.14.md) Add a theme library, native settings forms and plugin shortcuts.
+- [0.1.13](docs/releases/v0.1.13.md) Show original plugin settings and dialogs and resolve more Discord theme colors.
+- [0.1.12](docs/releases/v0.1.12.md) Keep plugins running from the notification area and import Vencord folders.
+- [0.1.11](docs/releases/v0.1.11.md) Read theme ZIPs and cache Quick CSS per native layout.
+- [0.1.10](docs/releases/v0.1.10.md) Apply theme wallpaper placement and scale music panels with the display.
+- [0.1.9](docs/releases/v0.1.9.md) Mix CSS colors and navigate nested menus.
+- [0.1.8](docs/releases/v0.1.8.md) Outline navigation links and display plugin toasts.
+
 ## 0.1.7 — 2026-12-12
 
 - Import supported wallpapers from unchanged theme CSS. Approve remote images separately and keep the imported background available offline.

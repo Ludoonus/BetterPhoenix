@@ -217,7 +217,52 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
     return {
         scope, createTooltip, shortcut,
         get spriteStyle() {
-            return search(document.body, null, true, node => !!node.style?.backgroundPosition)?.style;
+            return search(document.body, null, true, node => !!(node.style?.backgroundPosition ||
+                node.style?.backgroundPositionX || node.style?.backgroundPositionY || node.style?.backgroundImage))?.style;
+        },
+        spriteLayout(sw, sh, vw, vh) {
+            const style = this.spriteStyle;
+            if (!style) return undefined;
+            if (style.display === "none" || style.visibility === "hidden" ||
+                style.visibility === "collapse" || style.backgroundImage === "none") return null;
+            const length = (input, reference, fallback) => {
+                const text = String(input ?? "").trim();
+                if (!text || text === "auto") return fallback;
+                if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:px|%)?$/.test(text)) return NaN;
+                return parseFloat(text) * (text.endsWith("%") ? reference / 100 : 1);
+            };
+            const width = Math.round(length(style.width, vw, sw));
+            const height = Math.round(length(style.height, vh, sh));
+            const place = (start, end, space, size) => Math.round(length(start, space,
+                space - size - length(end, space, space - size)));
+            const left = place(style.left, style.right, vw, width);
+            const top = place(style.top, style.bottom, vh, height);
+            const size = String(style.backgroundSize ?? "").trim().split(/\s+/);
+            let bw, bh;
+            if (size[0] === "cover" || size[0] === "contain") {
+                const scale = (size[0] === "cover" ? Math.max : Math.min)(width / sw, height / sh);
+                bw = sw * scale; bh = sh * scale;
+            } else {
+                bw = length(size[0], width, null);
+                bh = length(size[1], height, null);
+                if (bw === null) bw = bh === null ? sw : bh * sw / sh;
+                if (bh === null) bh = bw * sh / sw;
+            }
+            bw = Math.round(bw); bh = Math.round(bh);
+            const position = String(style.backgroundPosition || "0 0").trim().split(/\s+/);
+            if (position.length > 2 || size.length > 2) return null;
+            let [x, y] = position;
+            if (x === "top" || x === "bottom" || y === "left" || y === "right") [x, y] = [y, x];
+            const offset = (value, space, low, high) => Math.round(value === low ? 0 : value === high ? space :
+                !value || value === "center" ? space / 2 : length(value, space, 0));
+            const dx = offset(style.backgroundPositionX || x, width - bw, "left", "right");
+            const dy = offset(style.backgroundPositionY || y, height - bh, "top", "bottom");
+            const repeat = String(style.backgroundRepeat || "repeat").trim().split(/\s+/);
+            const rx = repeat[0] !== "no-repeat" && repeat[0] !== "repeat-y";
+            const ry = (repeat[1] ?? repeat[0]) !== "no-repeat" && repeat[0] !== "repeat-x";
+            const alpha = Math.round(Math.min(1, length(style.opacity, 1, 1)) * 255);
+            const args = [width, height, bw, bh, dx, dy, +rx + 2 * ry, alpha, left, top];
+            return args.every(n => Number.isFinite(n) && Math.abs(n) <= 1048576) ? args : null;
         },
         dispose() { activeTip?.hide(); for (const tag of styles.values()) tag.remove(); styles.clear(); }
     };

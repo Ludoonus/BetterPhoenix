@@ -43,7 +43,7 @@ BetterPhoenix runs one QuickJS worker per enabled JS package and exposes [a subs
 
 [Toggle Your Stuff](LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut) uses the shared library and plugin registry. Its original settings form and shortcut handler ran against a live Phoenix window. The selected plugin receives shortcuts from the focused BetterPhoenix list. Global hotkeys and arbitrary HTML remain unsupported.
 
-The [Windows compiler report](research/PARITY_CATALOG.md#windows-compiler-check) records 167 successful compilations and one blocked entry in v0.1.12 through v0.1.14. The v0.1.11 release compiled 148 and v0.1.10 compiled 135. Runtime and visual support vary by plugin. The inventory covers 168 top-level Vencord plugins, six core plugins and 14 internal API modules. See the [priority specifications](research/PRIORITY_PLUGINS.md) and [SDK design](PLUGIN_PLATFORM.md).
+The [Windows compiler report](research/PARITY_CATALOG.md#windows-compiler-check) records 168 successful compilations in the current source. Versions 0.1.12 through 0.1.14 compiled 167. The v0.1.11 release compiled 148 and v0.1.10 compiled 135. Runtime and visual support vary by plugin. The inventory covers 168 top-level Vencord plugins, six core plugins and 14 internal API modules. See the [priority specifications](research/PRIORITY_PLUGINS.md) and [SDK design](PLUGIN_PLATFORM.md).
 
 ## Interpreting checks
 

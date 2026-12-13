@@ -1,10 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "../shortcut_queue.hpp"
 
 namespace bp::test {
 
 inline bool themeSwitches() {
     using namespace bp::compat;
+    addon::ShortcutQueue keys{};
+    for (unsigned pass=0; pass<30; ++pass) {
+        if (keys.pending() || keys.front() || keys.enqueue(0)) return false;
+        for (int n=0; n<keys.capacity; ++n)
+            if (!keys.enqueue(MAKEWORD(VK_F1+n, HOTKEYF_CONTROL))) return false;
+        if (keys.enqueue(VK_F10)) return false;
+        for (int n=0; n<keys.capacity; ++n) {
+            if (!keys.pending() || keys.front()!=MAKEWORD(VK_F1+n,HOTKEYF_CONTROL)) return false;
+            keys.complete();
+        }
+    }
+    if (keys.pending()) return false;
     // Check composition against sequential execution, including opposite
     // requests and two independent toggles of the same bit.
     for (uint32_t before : {0u, 1u, 0xffffffffu})
@@ -120,7 +133,13 @@ inline bool themeWorker(HWND client,const fs::path& workspace,const fs::path& ap
         reload->action!=compat::PluginAction::Reload || host.status(other)==L"Running in a separate process")
         return false;
     host.confirmThemes(1);
-    if (!host.shortcut(id) || !host.shortcut(id,VK_F8) || !wait(1,0)) return false;
+    if (!host.shortcut(id)) return false;
+    for (unsigned press=0; press<3; ++press) if (!host.shortcut(id,VK_F8)) {
+        std::printf("FAIL dropped shortcut %u while the worker was busy\n", press+1); return false;
+    }
+    for (int n=0; host.pendingShortcut() && n<80; ++n) pumpFor(std::chrono::milliseconds(15));
+    if (host.pendingShortcut() || !wait(1,0)) return false;
+    std::puts("PASS consecutive shortcut delivery and final theme state");
     host.confirmThemes(0);
     // Remove a target after queuing a request. Review must reject the old
     // catalog revision even though the requesting worker is still alive.

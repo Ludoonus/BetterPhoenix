@@ -16,6 +16,8 @@
 #include "toast_tests.hpp"
 #include "bd_utils_tests.hpp"
 #include "bd_export_tests.hpp"
+#include "async_tests.hpp"
+#include "sprite_tests.hpp"
 #include "component_tests.hpp"
 #include "composer_tests.hpp"
 #include "server_list_tests.hpp"
@@ -136,6 +138,12 @@ int main(int argc, char** argv) {
         -30000, -30000, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!client) { std::printf("FAIL: client window\n"); return 1; }
 
+    if (argc==2 && std::strcmp(argv[1],"--test-async-original")==0) {
+        const bool ok=bp::test::originalAsyncFailure(client);
+        DestroyWindow(client);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
     if (argc==2 && std::strcmp(argv[1],"--test-theme-shortcut")==0) {
         const bool ok=bp::test::originalThemeShortcut(client);
         DestroyWindow(client);
@@ -172,6 +180,15 @@ int main(int argc, char** argv) {
 
     if (argc>=3 && !bp::test::themeWorker(client,workspace,bp::fs::path(argv[2]))) {
         std::puts("FAIL theme worker contract"); return 1;
+    }
+    if (!bp::test::spriteStyles(client,workspace)) {
+        std::puts("FAIL CSS sprite style contract"); return 1;
+    }
+    if (!bp::test::webWorkers(client,workspace) || !bp::test::workerReloads(client,workspace)) {
+        std::puts("FAIL background worker contract"); return 1;
+    }
+    if (!bp::test::asyncLifecycle(client,workspace)) {
+        std::puts("FAIL asynchronous plugin lifecycle"); return 1;
     }
     if (!bp::test::betterDiscordExports(client,workspace)) return 1;
 

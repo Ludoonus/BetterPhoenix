@@ -15,13 +15,17 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 - The [event tests](VENCORD_COMPAT.md#check-event-delivery-from-the-portable-zip) cover declared Vencord handlers and BetterDiscord dispatcher lookup against the same Windows media session. They establish the dispatcher and media source only.
 - Isolated tests exercise overlapping independent probes, stale output rejection, JS timers and lifecycle, package reloads, GPU readback, file transactions, native desktop controls and updater rollback. A green run establishes those behaviors only.
 
+### Asynchronous plugins and local workers
+
+The Windows importer compiles all 168 pinned entries. The original Shiki entry reaches its external resource request and rolls back when that resource is unavailable. The [worker tests](VENCORD_COMPAT.md#dedicated-workers-and-async-startup) cover local IPC separately. An isolated development run completed 100 create, reply and shutdown cycles in 969 ms. The process held 166 Windows handles before and after. This measures the local test process only.
+
 ### BetterDiscord startup
 
 The [single-file worker](LOCAL_PLUGINS.md#betterdiscord-entry-points) resolves constructor, factory, static and default exports. The [native tests](../native/plugins/compat/bd_export_tests.hpp) exercise metadata, module scope, instance identity, activation failures and teardown. The optional published-plugin check covers a local reply action only. The live Phoenix reply target remains unavailable.
 
 ### User settings
 
-The [compiler report](research/VENCORD_IMPORT.tsv) records **167 of 168** original entries compiling in v0.1.12 through v0.1.14. The [shared plugin registry](VENCORD_COMPAT.md#plugin-registry), original API imports, optional libraries and TypeScript type handling account for 17 more entries. The remaining entry, `shikiCodeblocks.desktop`, requires a worker module. The count measures compilation only. MusicRichPresence and DevCompanion now compile from the original repository ZIP. The desktop test installs MusicRichPresence disabled and checks its source metadata. Neither entry has a verified live integration. Version 0.1.11 compiled 148 entries. Loading the [original settings API](VENCORD_COMPAT.md#user-settings) adds AutoDNDWhilePlaying, BetterRoleContext, CustomRPC, IgnoreActivities, PermissionsViewer and UserMessagesPronouns. The Windows test exercises AutoDNDWhilePlaying with local events. Live account settings and game events are still unavailable.
+The Windows [compiler report](research/VENCORD_IMPORT.tsv) records **168 of 168** original entries compiling in v0.1.15, up from 167 in v0.1.12 through v0.1.14. The [worker module](VENCORD_COMPAT.md#dedicated-workers-and-async-startup) lets ShikiCodeblocks compile. Its startup test reaches the unsupported download and verifies rollback. The count measures compilation only. MusicRichPresence and DevCompanion now compile from the original repository ZIP. The desktop test installs MusicRichPresence disabled and checks its source metadata. Neither entry has a verified live integration. Version 0.1.11 compiled 148 entries. Loading the [original settings API](VENCORD_COMPAT.md#user-settings) adds AutoDNDWhilePlaying, BetterRoleContext, CustomRPC, IgnoreActivities, PermissionsViewer and UserMessagesPronouns. The Windows test exercises AutoDNDWhilePlaying with local events. Live account settings and game events are still unavailable.
 
 ### Imports from other plugins
 
@@ -294,6 +298,12 @@ With the black theme, manager minimized and both plugins visible, four concurren
 | Local clock | Below resolution | 2.37 | 12.98 | 0 |
 | Oneko | Below resolution | 2.28 | 13.59 | 0 |
 | Phoenix | 4.30% | 157.99 | 256.95 | 455,551 |
+
+## Verified public update to v0.1.14
+
+The [Windows release](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.14) shipped as one ZIP. The published v0.1.13 manager checked GitHub at startup, downloaded the update and restarted in an isolated installation. All eight installed files matched the independent download. The test verified 17 preserved files, including the theme list, wallpaper, Quick CSS and plugin data. The plugin recovered its data on reactivation.
+
+The first plugin shortcut run against the published ZIP failed during a theme file replacement. A second run passed. A separate test reproduced the failure by briefly keeping the destination open. Version 0.1.15 allows concurrent readers to share file replacement and retries short sharing conflicts. The test still requires an error if the destination remains inaccessible.
 
 ## Verified public update to v0.1.13
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "core.hpp"
 #include "quick_css.hpp"
+#include "builtin_catalog.hpp"
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <roapi.h>
@@ -61,14 +62,42 @@ fs::path directory(const fs::path& root, const fs::path& value) {
     fs::create_directories(resolved);
     return checkedPath(root, fs::canonical(resolved));
 }
+struct NativeHandle {
+    HANDLE value = nullptr;
+    NativeHandle() = default;
+    explicit NativeHandle(HANDLE handle) : value(handle) {}
+    NativeHandle(const NativeHandle&) = delete;
+    NativeHandle& operator=(const NativeHandle&) = delete;
+    ~NativeHandle() { reset(); }
+    void reset() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); value = nullptr; }
+};
 std::string readBytes(const fs::path& file, std::uint64_t limit = 1024 * 1024) {
     if (!fs::is_regular_file(file)) throw std::runtime_error("Expected a regular file.");
-    const auto length = fs::file_size(file);
-    if (length > limit) throw std::runtime_error("File exceeds the supported size limit.");
-    std::ifstream stream(file, std::ios::binary);
-    if (!stream) throw std::runtime_error("The file could not be opened.");
-    std::string bytes(static_cast<std::size_t>(length), '\0');
-    if (length && !stream.read(bytes.data(), static_cast<std::streamsize>(length))) throw std::runtime_error("The file could not be read completely.");
+    // A reader must not prevent another BetterPhoenix window from
+    // atomically replacing this file. Size and bytes come from one handle
+    // even if a new revision is published between the two calls.
+    // Extended Windows paths do not normalize the forward slashes used in
+    // portable manifests (for example an asset in a subdirectory).
+    NativeHandle input(CreateFileW(extendedFilePath(fs::path(file).make_preferred()).c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+    if (input.value == INVALID_HANDLE_VALUE) {
+        const auto error = GetLastError();
+        throw std::runtime_error("Could not open " + utf8(file.filename().wstring()) +
+                                 " (Windows error " + std::to_string(error) + ").");
+    }
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(input.value, &size) || size.QuadPart < 0 || static_cast<std::uint64_t>(size.QuadPart) > limit)
+        throw std::runtime_error("File exceeds the supported size limit.");
+    std::string bytes(static_cast<std::size_t>(size.QuadPart), '\0');
+    std::size_t cursor = 0;
+    while (cursor < bytes.size()) {
+        const DWORD count = static_cast<DWORD>((std::min)(bytes.size() - cursor, std::size_t{1024 * 1024}));
+        DWORD received{};
+        if (!ReadFile(input.value, bytes.data() + cursor, count, &received, nullptr) || !received)
+            throw std::runtime_error("The file could not be read completely.");
+        cursor += received;
+    }
     return bytes;
 }
 std::string guid() {
@@ -97,11 +126,31 @@ void atomicWrite(const fs::path& root, const fs::path& target, const std::string
         offset += written;
     }
     if (complete) complete = FlushFileBuffers(handle) != FALSE;
+    DWORD error = complete ? ERROR_SUCCESS : GetLastError();
+    if (!complete && !error) error = ERROR_WRITE_FAULT;
     CloseHandle(handle);
-    if (!complete || !MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileW(temporary.c_str());
-        throw std::runtime_error("Could not publish a project file; the previous file was preserved.");
+    if (complete) {
+        // Legacy readers can briefly hold a destination without delete sharing.
+        // Reuse the same flushed sibling, preserving atomic replacement.
+        for (const DWORD delay : {0u, 4u, 8u, 16u, 32u}) {
+            if (delay) Sleep(delay);
+            if (MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                return;
+            error = GetLastError();
+            if (error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION && error != ERROR_ACCESS_DENIED)
+                break;
+            const auto attrs = GetFileAttributesW(destination.c_str());
+            if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_READONLY)))
+                break;
+        }
     }
+    DeleteFileW(temporary.c_str());
+    const auto name = utf8(target.filename().wstring());
+    if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION)
+        throw std::runtime_error(name + " is in use. Close the file and save again.");
+    if (error == ERROR_ACCESS_DENIED)
+        throw std::runtime_error("Could not save " + name + ". The file may be in use or read-only. Check that you can edit it.");
+    throw std::runtime_error("Could not save " + name + " (Windows error " + std::to_string(error) + ").");
 }
 struct Output { fs::path file; std::string bytes; };
 void publish(const fs::path& root, const std::vector<Output>& outputs) {
@@ -111,15 +160,23 @@ void publish(const fs::path& root, const std::vector<Output>& outputs) {
         if (fs::exists(output.file)) previous.push_back(readBytes(output.file, 80 * 1024 * 1024));
         else previous.push_back(std::nullopt);
     }
-    std::size_t committed = 0;
+    // A single theme toggle often changes only the library and revision.
+    // Avoid replacing unrelated files or invalidating their readers.
+    std::vector<std::size_t> committed;
+    committed.reserve(outputs.size());
     try {
-        for (const auto& output : outputs) { atomicWrite(root, output.file, output.bytes); ++committed; }
+        for (std::size_t i = 0; i < outputs.size(); ++i) {
+            if (previous[i] && *previous[i] == outputs[i].bytes) continue;
+            atomicWrite(root, outputs[i].file, outputs[i].bytes);
+            committed.push_back(i);
+        }
     } catch (...) {
-        for (std::size_t i = committed; i > 0; --i) {
+        for (auto it = committed.rbegin(); it != committed.rend(); ++it) {
+            const auto index = *it;
             try {
-                if (previous[i - 1]) atomicWrite(root, outputs[i - 1].file, *previous[i - 1]);
-                else DeleteFileW(outputs[i - 1].file.c_str());
-            } catch (...) { /* Original failure remains the actionable error. */ }
+                if (previous[index]) atomicWrite(root, outputs[index].file, *previous[index]);
+                else DeleteFileW(extendedFilePath(outputs[index].file).c_str());
+            } catch (...) { /* Keep the original failure for the user. */ }
         }
         throw;
     }
@@ -383,15 +440,6 @@ RendererFiles rendererFiles(const fs::path& workspace, const fs::path& installRo
     }
     throw std::runtime_error("The bundled native renderer is missing. Extract the complete BetterPhoenix ZIP and run betterphoenix.exe beside betterphoenix-native.exe and phoenix-themes.dll.");
 }
-struct NativeHandle {
-    HANDLE value = nullptr;
-    NativeHandle() = default;
-    explicit NativeHandle(HANDLE handle) : value(handle) {}
-    NativeHandle(const NativeHandle&) = delete;
-    NativeHandle& operator=(const NativeHandle&) = delete;
-    ~NativeHandle() { reset(); }
-    void reset() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); value = nullptr; }
-};
 struct InheritedHandles {
     std::vector<BYTE> storage;
     std::array<HANDLE, 2> handles;
@@ -532,10 +580,10 @@ Model::Model(fs::path projectRoot, fs::path installRoot) : root_(fs::canonical(s
 const fs::path& Model::root() const noexcept { return root_; }
 void Model::prepareBundledPlugins() const {
     // The portable manifest verifies the EXE, including these resources.
-    // Publish just the four managed files. Plugin preferences and the separate
-    // user-owned plugins directory survive upgrades and downgrades.
-    const auto folder = root_ / L".local" / L"bundled" / L"oneko-js";
-    const wchar_t* names[] = {L"plugin.json", L"assets/oneko-original.js", L"assets/oneko.gif", L"assets/oneko-LICENSE.txt"};
+    // Publish only package files from the release. Keep plugin preferences
+    // and the separate user-owned plugins directory across upgrades.
+    const auto folder = root_ / L".local" / L"bundled";
+    constexpr auto& names = bundled::files;
     std::vector<Output> files;
     const auto module = GetModuleHandleW(nullptr);
     for (std::size_t i = 0; i < std::size(names); ++i) {

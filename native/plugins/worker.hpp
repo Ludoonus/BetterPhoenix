@@ -2,6 +2,7 @@
 #pragma once
 #include "host.hpp"
 #include "panel_limits.hpp"
+#include "shortcut_queue.hpp"
 #include <optional>
 #include <algorithm>
 #include <cstdint>
@@ -16,7 +17,7 @@ struct Channel {
     DWORD protocol;
     wchar_t id[257], entry[1024], error[512], notice[513];
     DWORD capabilities, hasSettings, shortcuts;
-    volatile LONG shortcutWord;
+    ShortcutQueue shortcutKeys;
     // The settings page and log viewer are mutually exclusive. Both use
     // the same single-flight channel without allocating another shared buffer.
     enum : LONG { Idle, Edit, ReadLog, Reply };
@@ -235,7 +236,7 @@ public:
         if (!mapping_.attach(CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE,
                 0, sizeof(Channel), nullptr))) return false;
         auto& channel = *mapping_.data;
-        channel.protocol = 10;
+        channel.protocol = 11;
         if (!channel.publishRegistry(registry)) {
             p.status = L"Enabled plugin names exceed the 64 KiB worker limit.";
             return false;
@@ -328,12 +329,12 @@ public:
     }
     bool hasRequest() const { return mapping_.data->hasRequest(); }
     std::optional<compat::PluginRequest> takeRequest() { return mapping_.data->takeRequest(); }
-    bool pendingShortcut() const { return InterlockedCompareExchange(&mapping_.data->shortcutWord,0,0)!=0; }
+    bool pendingShortcut() const { return mapping_.data->shortcutKeys.pending(); }
     bool shortcut(WORD word) const {
         auto& c=*mapping_.data;
         if (!c.shortcuts) return false;
         if (!word) return true;
-        if (WaitForSingleObject(process_,0)!=WAIT_TIMEOUT || InterlockedCompareExchange(&c.shortcutWord,word,0)) return false;
+        if (WaitForSingleObject(process_,0)!=WAIT_TIMEOUT || !c.shortcutKeys.enqueue(word)) return false;
         // Wake an idle plugin without increasing its timer frequency. The
         // request itself stays in the private channel for this worker.
         PostThreadMessageW(thread_,WM_NULL,0,0);
@@ -392,7 +393,7 @@ inline int runWorker(HANDLE handle) {
     Mapping mapping;
     if (!mapping.attach(handle)) return 2;
     auto& c = *mapping.data;
-    if (c.protocol != 10 || c.id[std::size(c.id) - 1] || c.entry[std::size(c.entry) - 1]) return 2;
+    if (c.protocol != 11 || c.id[std::size(c.id) - 1] || c.entry[std::size(c.entry) - 1]) return 2;
     const auto fail = [&](const std::wstring& message) {
         wcsncpy_s(c.error, message.c_str(), _TRUNCATE);
         InterlockedExchange(&c.ready, -1);
@@ -425,11 +426,12 @@ inline int runWorker(HANDLE handle) {
             c.receiveRegistry(host);
             TranslateMessage(&message);
             DispatchMessageW(&message);
-            if (c.shortcutWord) {
-                const auto key=static_cast<WORD>(InterlockedCompareExchange(&c.shortcutWord,0,0));
+            for (LONG count=0; count<ShortcutQueue::capacity; ++count) {
+                const auto key=c.shortcutKeys.front();
+                if (!key || InterlockedCompareExchange(&c.stopping,0,0)) break;
                 if (!host.shortcut(id,key)) c.publish(L"The plugin could not handle this shortcut.");
                 c.sendChanges(host);
-                InterlockedExchange(&c.shortcutWord,0);
+                c.shortcutKeys.complete();
             }
             if (message.message != WM_TIMER) continue;
             InterlockedExchange64(&c.lastTick, GetTickCount64());

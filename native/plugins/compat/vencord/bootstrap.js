@@ -7,8 +7,14 @@ import { noticeComponents } from "./notices";
 import { load as loadReact } from "./betterdiscord";
 import { findByProps, findByPropsLazy } from "./webpack";
 
-// Original platform checks need only these two desktop values.
-globalThis.IS_REPORTER = false;
+// src/globals.d.ts declares these build-time booleans. The original
+// modules run in a Windows desktop production realm. BetterPhoenix owns
+// updates, so Vencord's independent updater stays disabled.
+for (const [key, value] of Object.entries({
+    IS_DISCORD_DESKTOP: true, IS_UPDATER_DISABLED: true,
+    IS_WEB: false, IS_EXTENSION: false, IS_USERSCRIPT: false, IS_VESKTOP: false,
+    IS_STANDALONE: false, IS_DEV: false, IS_REPORTER: false, IS_ANTI_CRASH_TEST: false
+})) Object.defineProperty(globalThis, key, { value });
 globalThis.navigator ??= Object.freeze({ platform: "Win32", userAgent: "BetterPhoenix/Windows" });
 // Plugin-panel key events are local to a focused control. A document
 // listener needs a client connection that the panel cannot provide.

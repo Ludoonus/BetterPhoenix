@@ -5,6 +5,7 @@
 #include "folder_package.hpp"
 #include "bd_metadata.hpp"
 #include "worker.hpp"
+#include "builtin_catalog.hpp"
 #include <memory>
 #include "compat/js_compat.hpp"
 #include "compat/source_import.hpp"
@@ -273,8 +274,13 @@ std::vector<PluginInfo> PluginHost::scan() {
     std::error_code ec;
     std::vector<fs::directory_entry> entries;
     for (const auto& entry : fs::directory_iterator(impl_->root(), ec)) entries.push_back(entry);
-    const auto builtin = impl_->workspace / L".local" / L"bundled" / L"oneko-js";
-    if (fs::is_regular_file(builtin / L"plugin.json", ec)) entries.emplace_back(builtin);
+    // Discover only packages shipped by this build. User packages retain
+    // precedence by ID and older unlisted bundles stay inactive.
+    const auto builtin = impl_->workspace / L".local" / L"bundled";
+    for (const auto* folder : bundled::folders) {
+        const auto path = builtin / folder;
+        if (fs::is_regular_file(path / L"plugin.json", ec)) entries.emplace_back(path);
+    }
     for (const auto& entry : entries) {
         const auto attrs = GetFileAttributesW(entry.path().c_str());
         if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
@@ -285,10 +291,10 @@ std::vector<PluginInfo> PluginHost::scan() {
         PluginInfo info;
         try {
             info=package::describe(entry.path());
-            if (entry.path()==builtin && std::any_of(discovered.begin(),discovered.end(),[&](const auto& p) {
+            if (entry.path().parent_path()==builtin && std::any_of(discovered.begin(),discovered.end(),[&](const auto& p) {
                 return _wcsicmp(p.id.c_str(),info.id.c_str())==0;
             })) continue;
-            info.folderPackage=entry.path()!=builtin && info.runtime==L"js";
+            info.folderPackage=entry.path().parent_path()!=builtin && info.runtime==L"js";
         } catch (const std::exception& error) {
             info.directory=entry.path();
             info.name=entry.path().filename().wstring();
@@ -317,8 +323,8 @@ std::vector<PluginInfo> PluginHost::scan() {
                 const auto settings = store->load(switchOwner(candidate, impl_->workspace));
                 candidate.enabled = settings.contains("enabled") && settings.at("enabled") == "1";
                 // Only the manager-owned built-in can inherit the old switch.
-                if (settings.empty() && candidate.directory == builtin) {
-                    std::ifstream previous(builtin / L"state.json");
+                if (settings.empty() && candidate.directory.parent_path() == builtin) {
+                    std::ifstream previous(candidate.directory / L"state.json");
                     std::string text;
                     std::getline(previous, text);
                     candidate.enabled = text == "{\"enabled\":true}";

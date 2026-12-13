@@ -1,0 +1,13 @@
+[
+  {
+    "folder": "oneko-js",
+    "credit": "Oneko by adryd",
+    "notice": "assets/oneko-LICENSE.txt",
+    "hashes": {
+      "plugin.json": "6da6389a34529880a9f1a1ed398dd246002f1eac887de12afdec1f412a2a41ee",
+      "assets/oneko-original.js": "e5e069ce9461a882e2b39ec00fd576925f1240b7558ffedd70320bc4372c196f",
+      "assets/oneko.gif": "f4c5688eb8ee6f22b08ab8df361222307dc6fe2d5bdcfa12582cea694707e66d",
+      "assets/oneko-LICENSE.txt": "ba0be99dbdda22bac4304913466ea138214e52ee46df862ffe8ff84343ea6c56"
+    }
+  }
+]

@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <windows.h>
+
+namespace bp::addon {
+// The focused manager list is the sole producer. Its selected plugin's
+// worker is the sole consumer. Keep the front item pending until its JS
+// callback has delivered its effects. The indices are shared across the
+// two processes and can never be used as unchecked array offsets.
+struct ShortcutQueue {
+    static constexpr LONG capacity = 8;
+    static constexpr LONG slots = capacity + 1;
+    volatile LONG head, tail;
+    WORD keys[slots];
+
+    static LONG load(volatile LONG& value) { return InterlockedCompareExchange(&value, 0, 0); }
+    static bool valid(LONG index) { return index >= 0 && index < slots; }
+    bool pending() { return load(head) != load(tail); }
+    bool enqueue(WORD key) {
+        const LONG write = load(tail), read = load(head);
+        if (!key || !valid(write) || !valid(read)) return false;
+        const LONG next = (write + 1) % slots;
+        if (next == read) return false;
+        keys[write] = key;
+        InterlockedExchange(&tail, next);
+        return true;
+    }
+    WORD front() {
+        const LONG read = load(head), write = load(tail);
+        return valid(read) && valid(write) && read != write ? keys[read] : 0;
+    }
+    void complete() {
+        const LONG read = load(head);
+        if (valid(read) && read != load(tail)) {
+            keys[read] = 0;
+            InterlockedExchange(&head, (read + 1) % slots);
+        }
+    }
+};
+} // namespace bp::addon

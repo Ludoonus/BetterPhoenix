@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Rebuild the embedded import tools. End users do not run this script.
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { readFile, writeFile, readdir } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -38,6 +39,7 @@ function recordPackages(result) {
 // just the packages it actually references, evaluated in its own worker.
 const libraries = {};
 for (const [name, exports] of Object.entries({
+    "@vap/core/ipc": "*",
     fflate: "{ deflateSync, inflateSync }",
     gifenc: "*",
     "p-limit": "{ default, limitFunction }"
@@ -82,8 +84,16 @@ for (const name of [...packages].sort()) {
     const base = path.join(modules,name);
     const meta = JSON.parse(await readFile(path.join(base,"package.json"),"utf8"));
     const license = (await readdir(base)).find(f => /^licen[cs]e(\.(txt|md))?$/i.test(f));
-    if (!license) throw Error("Missing license for " + name);
-    notices.push(name + " " + meta.version + "\n" + (await readFile(path.join(base,license),"utf8")).replaceAll("\r\n","\n").trim());
+    let text;
+    if (license) text = await readFile(path.join(base,license),"utf8");
+    else if (name === "@vap/core" && meta.version === "0.0.12") {
+        // The npm tarball omitted LICENSE. Preserve the notice from the exact gitHead.
+        // https://github.com/Vap0r1ze/vapcord/blob/a6d3c6af4e5a533f91363d2c617b849b9f08ce10/LICENSE
+        text = (await readFile(path.join(here,"LICENSE-vap-core.txt"),"utf8")).replaceAll("\r\n","\n");
+        if (createHash("sha256").update(text).digest("hex") !== "0ea62b4fa6c9aa6686296acc5704dd13dd44fd3ddb5afeb8a3688ac646ce32ed")
+            throw Error("Unexpected @vap/core notice");
+    } else throw Error("Missing license for " + name);
+    notices.push(name + " " + meta.version + "\n" + text.replaceAll("\r\n","\n").trim());
 }
 console.log([...packages].sort().join(", "));
 await writeFile(path.join(here, "NOTICE.txt"), notices.join("\n\n") + "\n");

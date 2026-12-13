@@ -122,7 +122,7 @@ secretRingTone	compiled
 sendTimestamps	compiled
 serverInfo	compiled
 serverListIndicators	compiled
-shikiCodeblocks.desktop	blocked	Vencord import failed. Error: api/shiki.ts needs an unsupported import: @vap/core/ipc
+shikiCodeblocks.desktop	compiled
 showAllMessageButtons	compiled
 showConnections	compiled
 showHiddenChannels	compiled
