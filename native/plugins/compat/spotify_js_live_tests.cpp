@@ -443,6 +443,8 @@ int main(int argc, char** argv) {
             R"CSS(:root{--tone:.7848714 .18878064 155.37418;}[aria-label="play"]{color:oklch(var(--tone))!important;})CSS",
             R"CSS([aria-label="play"]{color:oklab(.7848714 -.17161074 .0786631)!important;})CSS",
             R"CSS(:root{--channels:24 219 130;}[aria-label="play"]{color:rgb(var(--channels))!important;})CSS",
+            R"CSS(:root{--Source:#18db82;}[aria-label="play"]{color:hsl(from var(--Source) h s l/alpha)!important;})CSS",
+            R"CSS([aria-label="play"]{color:rgb(from #0cdb82 calc(r * 2) g b)!important;})CSS",
             R"CSS([aria-label="play"]{--alias:var(--absent);color:var(--alias,#18db82)!important;})CSS",
             R"CSS([aria-label="play"]{--a:var(--b,#f00);--b:var(--a);color:var(--a,#18db82)!important;})CSS",
             R"CSS([aria-label="play"]{color:var(--missing,rgba(var(--ink,24,219,130),1))!important;})CSS"}) {

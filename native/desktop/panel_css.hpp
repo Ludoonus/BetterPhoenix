@@ -140,6 +140,43 @@ inline bool channels(std::string_view s, unsigned depth=0) {
 }
 
 inline std::string value(const std::string& key,const std::string& text,unsigned depth=0);
+// Keep safe unexpanded channel formulas for the per-element cascade. Check
+// the grammar with typed placeholders, then parse the actual values again
+// in the renderer once custom properties have been resolved.
+inline bool formula(std::string_view text, unsigned depth) {
+    if (depth>12 || text.size()>512) return false;
+    std::string check;
+    size_t from=0;
+    for (unsigned count=0;;++count) {
+        const auto open=text.find("var(",from);
+        if (open==text.npos) { check+=text.substr(from); break; }
+        if (count>=16) return false;
+        check+=text.substr(from,open-from);
+        const auto nameEnd=text.find_first_of(",)",open+4);
+        if (nameEnd==text.npos || !variable(bp::css::trimToken(text.substr(open+4,nameEnd-open-4)))) return false;
+        const auto before=bp::css::trimToken(check);
+        const bool source=before.size()>=4 && phoenix_theme::LowerAscii(std::string(before.substr(before.size()-4)))=="from";
+        size_t close=nameEnd;
+        if (text[close]==',') {
+            unsigned level=0;
+            for (++close;close<text.size();++close) {
+                if (text[close]=='(') ++level;
+                else if (text[close]==')') {
+                    if (!level) break;
+                    --level;
+                }
+            }
+            if (close==text.size()) return false;
+            const auto fallback=bp::css::trimToken(text.substr(nameEnd+1,close-nameEnd-1));
+            if (source ? value("color",std::string(fallback),depth+1).empty() : !channels(fallback,depth+1))
+                return false;
+        }
+        check+=source ? "#123456" : "1";
+        from=close+1;
+    }
+    return bp::css::parse(check).has_value();
+}
+
 inline std::string color(const std::string& v,unsigned depth=0) {
     if (const auto parsed=bp::css::parse(v)) return parsed->hex();
     if (!v.ends_with(')') || v.find("var(")==v.npos) return {};
@@ -153,7 +190,10 @@ inline std::string color(const std::string& v,unsigned depth=0) {
     const auto open=v.find('(');
     const auto fn=phoenix_theme::LowerAscii(v.substr(0,open));
     if (fn!="rgb" && fn!="rgba" && fn!="hsl" && fn!="hsla" && fn!="oklab" && fn!="oklch") return {};
-    return channels(std::string_view(v).substr(open+1,v.size()-open-2)) ? v : "";
+    const auto args=bp::css::trimToken(std::string_view(v).substr(open+1,v.size()-open-2));
+    const auto keywords=phoenix_theme::LowerAscii(std::string(args));
+    if (keywords.starts_with("from") || keywords.find("calc(")!=keywords.npos) return formula(v,depth) ? v : "";
+    return channels(args) ? v : "";
 }
 
 inline bool decimal(std::string_view text, double maximum) {

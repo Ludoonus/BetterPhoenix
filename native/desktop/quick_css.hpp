@@ -5,6 +5,7 @@
 #include "panel_css.hpp"
 #include "navigation_css.hpp"
 #include "css_rules.hpp"
+#include "surface_css.hpp"
 #include "linked_css.hpp"
 #include "background_css.hpp"
 #include "../../vendor/phoenix-themes/src/theme_css.hpp"
@@ -52,7 +53,8 @@ inline std::string trim(const std::string& value) { return phoenix_theme::TrimAs
 
 // Resolve references inside functions as well as standalone var() values.
 // Account for total substitutions across siblings to cap repeated expansion.
-inline std::string resolve(const std::string& value, const Variables& vars,const Variables* inherited=nullptr) {
+inline std::string resolve(const std::string& value, const Variables& vars,const Variables* inherited=nullptr,
+                           const Variables* rootScope=nullptr) {
     unsigned substitutions=0;
     struct InvalidReference : std::runtime_error { using std::runtime_error::runtime_error; };
     // Track declarations by identity so a body override can refer to an
@@ -83,7 +85,8 @@ inline std::string resolve(const std::string& value, const Variables& vars,const
             if (!panel::variable(key)) throw std::runtime_error("Invalid CSS variable name.");
             // Compute inherited values in the ancestor scope. Descendants cannot
             // change the variables that were used to compute an inherited token.
-            const auto& owner=inherited && !scope.contains(key) ? *inherited : scope;
+            const auto& parent=(&scope==&vars && inherited && !scope.contains(key)) ? *inherited : scope;
+            const auto& owner=(&parent==inherited && rootScope && !parent.contains(key)) ? *rootScope : parent;
             const auto it=owner.find(key);
             const auto* source=it==owner.end() ? nullptr : &it->second.value;
             bool fallback=!source;
@@ -140,6 +143,9 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
     std::map<std::string,Variables> layers;
     const std::string imageKey="background-image";
     Variables bodyVars, navigationRules;
+    std::array<std::map<std::string,Variables>,static_cast<size_t>(surface::Element::count)> surfaces;
+    size_t surfaceDeclarations=0;
+    bool surfaceLimit=false;
     // Resolve style queries after the full root cascade. A later :root rule
     // can enable an earlier @container. Keep body declarations in source order.
     struct BodyRule { size_t group; std::string key; Declaration declaration; };
@@ -173,11 +179,18 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
         syntax::Scope match;
         std::string selectors,properties;
         unsigned count=0, linkRank=0;
+        std::vector<surface::Match> subjects;
         bool panelEligible=!group && target!=Target::paletteOnly;
         syntax::selectors(raw,[&](std::string_view part) {
             if (part.empty()) fail("Missing selector.");
             if (!group) match.root=std::max(match.root,syntax::rootMatch(part,mode));
             if (part=="body") match.body=2;
+            if (!group && !surfaceLimit) {
+                if (const auto candidate=surface::match(part,mode)) {
+                    if (subjects.size()<32) subjects.push_back(*candidate);
+                    else { gap(start,"surface selector limit"); surfaceLimit=true; }
+                }
+            }
             if (!panelEligible) return;
             if (!panel::selector(part)) { panelEligible=false; return; }
             linkRank=std::max(linkRank,navigation::specificity(part));
@@ -192,7 +205,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
         const auto subject=std::string_view(raw).substr(0,pseudo ? raw.rfind("::") : raw.size());
         const bool layer=!group && target!=Target::paletteOnly && raw.size()<=512 &&
             subject.find_first_of(",:")==subject.npos && panel::selector(subject);
-        if (!panelEligible && !match.root && !match.body && !layer) {
+        if (!panelEligible && !match.root && !match.body && !layer && subjects.empty()) {
             gap(start,raw);
             reader.skipBlock();
             return;
@@ -235,6 +248,20 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
                         assign(propertiesForLayer,"background-size",declaration);
                     }
                 }
+                const bool surfaceColor=key=="background-color" || key=="background";
+                if (!surfaceLimit && (custom || surfaceColor)) {
+                    for (const auto& candidate:subjects) {
+                        if (++surfaceDeclarations>1024 || value.size()>8192) {
+                            gap(start,"surface declaration limit");
+                            surfaceLimit=true;
+                            break;
+                        }
+                        auto& bySubject=surfaces[static_cast<size_t>(candidate.element)];
+                        auto& local=bySubject[std::string(candidate.subject)];
+                        assign(local,custom ? key : "background-color",
+                            {value,start,important,false,candidate.rank,true,key=="background"});
+                    }
+                }
                 const bool global=match.root && (custom || image || layout || filter || key=="container-name");
                 const bool onBody=match.body && (custom || image || layout || filter);
                 const bool shorthand=image && key=="background";
@@ -256,7 +283,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
                     if (root) forwarded.insert(key);
                 } else if (panelEligible && linkRank && key=="outline") {
                     assign(navigationRules,key,{value,start,important,false,linkRank});
-                } else if (!global && !onBody) gap(start,key);
+                } else if (!global && !onBody && (subjects.empty() || (!custom && !surfaceColor))) gap(start,key);
             }
             if (item.end=='}') break;
         }
@@ -475,7 +502,51 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
         {"--text-normal","--text-default","--text-primary","--header-primary","--foreground","--normal-text"},
         {"--text-muted","--text-secondary","--header-secondary","--muted","--muted-text"}
     };
+    // Named tokens remain the primary source for the portable palette.
+    // A selector can fill a missing surface only when all matching CSS
+    // modules agree. A plugin panel, highlight or icon is never a sample.
+    const auto projected=[&](surface::Element element) -> std::optional<bp::css::Color> {
+        if (surfaceLimit) return {};
+        std::optional<bp::css::Color> found;
+        for (const auto& [subject,scope]:surfaces[static_cast<size_t>(element)]) {
+            const auto it=scope.find("background-color");
+            if (it==scope.end()) continue;
+            const auto& rule=it->second;
+            std::optional<bp::css::Color> color;
+            try {
+                auto resolved=trim(resolve(rule.value,scope,&bodyVars,&vars));
+                if (rule.shorthand && phoenix_theme::LowerAscii(resolved)=="none") resolved="transparent";
+                color=bp::css::parse(resolved);
+            } catch (const std::runtime_error&) { /* Unsupported or cyclic local value. */ }
+            if (!color || (found && found->argb()!=color->argb() && (found->a || color->a))) {
+                gap(rule.line,subject);
+                return {};
+            }
+            found=color;
+        }
+        return found;
+    };
+    const auto apply=[&](size_t slot,const bp::css::Color& color) {
+        const bool surface=slot<4;
+        const auto previous=base.colors[slot];
+        const unsigned alpha=color.a;
+        if (surface && alpha<255 && base.wallpaperAsset.empty()) {
+            // Without an image the native window still needs a solid
+            // backing. Blend against the user's original palette once.
+            const auto mix=[alpha](unsigned front, unsigned back) {
+                return (front*alpha + back*(255-alpha) + 127)/255;
+            };
+            result.theme.colors[slot]=RGB(mix(color.r,GetRValue(previous)),
+                mix(color.g,GetGValue(previous)),mix(color.b,GetBValue(previous)));
+            ++result.blended;
+        } else {
+            result.alpha[slot]=alpha;
+            result.theme.colors[slot]=surface && !alpha ? previous : RGB(color.r,color.g,color.b);
+        }
+        ++result.mapped;
+    };
     for (size_t slot=0;slot<std::size(aliases);++slot) {
+        bool mapped=false;
         for (const auto* key:aliases[slot]) {
             const bool onBody=bodyVars.contains(key);
             const auto& scope=onBody ? bodyVars : vars;
@@ -506,24 +577,17 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
                 fail(std::string(key)+" needs an opaque color (hex, RGB, HSL, OKLab, OKLCH or color-mix).");
             }
             declaration.consumed=true;
-            const auto previous=base.colors[slot];
-            const unsigned alpha=color->a;
-            if (surface && alpha<255 && base.wallpaperAsset.empty()) {
-                // Without an image the native window still needs a solid
-                // backing. Blend against the user's original palette once.
-                const auto mix=[alpha](unsigned front, unsigned back) {
-                    return (front*alpha + back*(255-alpha) + 127)/255;
-                };
-                result.theme.colors[slot]=RGB(mix(color->r,GetRValue(previous)),
-                    mix(color->g,GetGValue(previous)),mix(color->b,GetBValue(previous)));
-                ++result.blended;
-            } else {
-                result.alpha[slot]=alpha;
-                result.theme.colors[slot]=surface && !alpha ? previous : RGB(color->r,color->g,color->b);
-            }
-            ++result.mapped;
+            apply(slot,*color);
+            mapped=true;
             break;
         }
+        if (slot>=4 || mapped) continue;
+        auto color=projected(static_cast<surface::Element>(slot));
+        if (slot==2) {
+            if (const auto inner=projected(surface::Element::chatContent))
+                color=color ? surface::over(*inner,*color) : *inner;
+        }
+        if (color) apply(slot,*color);
     }
     for (const auto& [key, variable] : vars)
         if (!variable.consumed && !forwarded.contains(key)) gap(variable.line,key);

@@ -1327,6 +1327,9 @@ int main(int argc, char** argv) {
             !colorPixel(R"JS(BdApi.DOM.addStyle("channels",".counter{background:var(--miss,rgba(var(--raw, 17, 34, 51),1))}"))JS",0xff112233) ||
             !colorPixel(R"JS(BdApi.DOM.addStyle("channels",".counter{--tone:75% 0.1 215;background:oklch(var(--tone))}"))JS",0xff58bed5) ||
             !colorPixel(R"JS(BdApi.DOM.addStyle("channels",".counter{background:oklab(.6 -.1 .1)}"))JS",0xff599233) ||
+            !colorPixel(R"JS(BdApi.DOM.addStyle("channels",".counter{background-color:rebeccapurple}"))JS",0xff663399) ||
+            !colorPixel(R"JS(BdApi.DOM.addStyle("channels",".counter{--x:blue;background:hsl(from var(--x) calc(h + 120) s l/50%)}"))JS",0x80800000) ||
+            !colorPixel(R"JS(BdApi.DOM.addStyle("channels",".counter{background:rgb(from #123 b calc(g * 2) r)}"))JS",0xff334411) ||
             !colorPixel(R"JS(BdApi.DOM.addStyle("channels",".counter{--x:#f00;background:color-mix(in srgb,var(--x) 14%,transparent)}"))JS",0x24240000) ||
             !colorPixel(R"JS(BdApi.DOM.addStyle("channels",".counter{background-color:color-mix(in oklab,var(--missing,var(--blue,#00f)) 40%,transparent)}"))JS",0x66000066) ||
             !colorPixel(R"JS(BdApi.DOM.addStyle("channels",".counter{background:color-mix(in hsl,#f00,#00f)}"))JS",0xffff00ff) ||

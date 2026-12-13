@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "../vendor/phoenix-themes/src/theme_css.hpp"
+#include "css_named_colors.hpp"
 #include <charconv>
 #include <cmath>
 #include <optional>
@@ -245,9 +246,116 @@ inline Rgba interpolate(const Mix& mix, Rgba a, Rgba b) {
     }
     return {encodeSrgb(rgb.r),encodeSrgb(rgb.g),encodeSrgb(rgb.b),out};
 }
+// Channel keywords in relative colors are numbers in the destination color
+// space. Preserve percentages and angles as dimensions inside calc(), and
+// convert to the destination range only once the expression is complete.
+struct ColorChannels {
+    std::string_view names{};
+    double values[4]{};
+    unsigned terms{};
+
+    bool component(std::string_view& s, Channel& out, unsigned depth=0) {
+        if (depth>8 || ++terms>64) return false;
+        const bool calc=s.starts_with("calc(");
+        if (calc || (depth && s.starts_with('('))) {
+            s.remove_prefix(calc ? 5 : 1);
+            space(s);
+            if (!sum(s,out,depth+1)) return false;
+            space(s);
+            if (!s.starts_with(')')) return false;
+            s.remove_prefix(1);
+            return true;
+        }
+        if (!names.empty() && !s.empty()) {
+            const auto key=s.substr(0,s.find_first_not_of("abcdefghijklmnopqrstuvwxyz"));
+            if (!key.empty()) {
+                const auto index=key=="alpha" ? 3u : names.find(key);
+                if (index==names.npos || (index!=3 && key.size()!=1)) return false;
+                out={values[index],{}};
+                s.remove_prefix(key.size());
+                return true;
+            }
+        }
+        if (!channel(s,out)) return false;
+        if (out.unit.empty() || out.unit=="%") return true;
+        // Angles inside a sum must stay unwrapped until all operations finish.
+        if (depth) {
+            out.n*=out.unit=="turn" ? 360. : out.unit=="rad" ? 180./3.141592653589793 :
+                out.unit=="grad" ? .9 : 1.;
+            out.unit="deg";
+        }
+        return std::isfinite(out.n);
+    }
+
+private:
+    bool product(std::string_view& s, Channel& out, unsigned depth) {
+        if (!component(s,out,depth)) return false;
+        for (;;) {
+            auto rest=s;
+            space(rest);
+            if (!rest.starts_with('*') && !rest.starts_with('/')) return true;
+            const bool divide=rest.front()=='/';
+            rest.remove_prefix(1);
+            space(rest);
+            Channel right;
+            if (!component(rest,right,depth)) return false;
+            if (divide) {
+                if (!right.unit.empty() || right.n==0) return false;
+                out.n/=right.n;
+            } else {
+                if (!right.unit.empty()) {
+                    if (!out.unit.empty()) return false;
+                    out.unit=right.unit;
+                }
+                out.n*=right.n;
+            }
+            if (!std::isfinite(out.n)) return false;
+            s=rest;
+        }
+    }
+
+    bool sum(std::string_view& s, Channel& out, unsigned depth) {
+        if (!product(s,out,depth)) return false;
+        while (space(s) && (s.starts_with('+') || s.starts_with('-'))) {
+            const bool subtract=s.front()=='-';
+            s.remove_prefix(1);
+            Channel right;
+            if (!space(s) || !product(s,right,depth) || out.unit!=right.unit) return false;
+            out.n+=subtract ? -right.n : right.n;
+            if (!std::isfinite(out.n)) return false;
+        }
+        return true;
+    }
+};
+
+// Consume one complete source color, including nested color functions.
+// An origin and the first channel must be separated by whitespace.
+inline std::string_view originToken(std::string_view& s) {
+    size_t depth=0;
+    for (size_t pos=0;pos<s.size();++pos) {
+        if (s[pos]=='(') ++depth;
+        if (s[pos]==')') {
+            if (!depth) return {};
+            --depth;
+        }
+        if (!depth && std::string_view(" \t\r\n\f").find(s[pos])!=s.npos) {
+            const auto result=s.substr(0,pos);
+            s.remove_prefix(pos);
+            space(s);
+            return result;
+        }
+    }
+    return {};
+}
+
 inline std::optional<Rgba> computed(std::string text, unsigned depth) {
     if (depth>12) return {};
     if (text=="transparent") return Rgba{};
+    if (!text.empty() && text.front()!='#' && text.back()!=')') {
+        const auto rgb=namedColor(text);
+        if (!rgb) return {};
+        return Rgba{(*rgb>>16)/255.,((*rgb>>8)&255)/255.,(*rgb&255)/255.,1};
+    }
     if (text.starts_with("color-mix(")) {
         const auto mix=readMix(text);
         if (!mix) return {};
@@ -279,13 +387,29 @@ inline std::optional<Rgba> computed(std::string text, unsigned depth) {
     s.remove_prefix(s.find('(')+1);
     s.remove_suffix(1);
     space(s);
+    ColorChannels channels;
+    const bool relative=s.starts_with("from");
+    if (relative) {
+        if (lab || lch) return {};
+        s.remove_prefix(4);
+        if (!space(s)) return {};
+        const auto token=originToken(s);
+        if (token.empty()) return {};
+        const auto origin=computed(std::string(token),depth+1);
+        if (!origin) return {};
+        a=origin->a;
+        if (hsl) {
+            const auto base=toHsl(*origin);
+            channels={"hsl",{base.hue*360.,base.saturation*100.,base.light*100.,a}};
+        } else channels={"rgb",{origin->r*255.,origin->g*255.,origin->b*255.,a}};
+    }
     Channel c[4]{};
     bool commas=false;
     for (int i=0;i<3;++i) {
-        if (!channel(s,c[i])) return {};
+        if (!channels.component(s,c[i])) return {};
         const bool separated=space(s);
         if (i==2) break;
-        if (!i) commas=s.starts_with(',');
+        if (!i) commas=!relative && s.starts_with(',');
         if (commas) {
             if (!s.starts_with(',')) return {};
             s.remove_prefix(1);
@@ -296,7 +420,7 @@ inline std::optional<Rgba> computed(std::string text, unsigned depth) {
         if (!s.starts_with(commas ? ',' : '/')) return {};
         s.remove_prefix(1);
         space(s);
-        if (!channel(s,c[3]) || (!c[3].unit.empty() && c[3].unit!="%")) return {};
+        if (!channels.component(s,c[3]) || (!c[3].unit.empty() && c[3].unit!="%")) return {};
         space(s);
         if (!s.empty()) return {};
         a=std::clamp(c[3].n/(c[3].unit=="%" ? 100. : 1.),0.,1.);

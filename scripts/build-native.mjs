@@ -550,6 +550,9 @@ async function build(config) {
             !result.stdout.includes('PASS relative images nested source bases modes local boundaries and separate remote approval') ||
             !result.stdout.includes('PASS local CSS imports nested order repeats comments offline limits containment and cycles') ||
             !result.stdout.includes('PASS native OKLab OKLCH sRGB gamut hue alpha variables and accent priority') ||
+            !result.stdout.includes('PASS native CSS surface selectors role cascade clip nesting inheritance ambiguity and wallpaper export') ||
+            !result.stdout.includes('PASS long portable path atomic save replacement reopen export and cleanup') ||
+            !result.stdout.includes('PASS native relative RGB HSL arithmetic inherited alpha dimensions and invalid formulas') ||
             !result.stdout.includes('PASS native RGB HSL channel variables palette panel fallback alpha and invalid syntax') ||
             !result.stdout.includes('PASS plugin window discovery identity selection isolation restart and update') || !result.stdout.includes('PASS: Native desktop core:'))
           throw new Error('Desktop model or window selection tests did not report PASS.');

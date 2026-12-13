@@ -15,7 +15,8 @@ const sources = [
     name: 'ClearVision',
     url: 'https://raw.githubusercontent.com/ClearVision/ClearVision-v7/81822515a91db4b821e2573f635e80fec3e763a0/ClearVision-v7-BetterDiscord.theme.css',
     hash: '6d9970c318c8aa457cf082d2737c174459bf49e2921f7d35cadad4476e531204',
-    expectedPalette: '3 #151216 #1d1820 #241e27 #302733 #2780e6 #443449 #d8d8db #aeaeb4',
+    expectedPalette: '6 #151216 #1d1820 #161217 #131014 #2780e6 #443449 #d8d8db #aeaeb4',
+    overWallpaper: '6 #151216 #1d182000 #00000066 #00000099 #2780e6 #443449 #d8d8db #aeaeb4',
     sheets: [
       ['clear-main.css', 'https://clearvision.github.io/ClearVision-v7/main.css',
         'f78c589285182cf5c77bb78bf4da967cedfeddffe26a569368912739476df3b5'],
@@ -30,6 +31,7 @@ const sources = [
     hash: 'a5abb873fb6148902df48ef6db4693a3be6003d08c0194dc22952ac0b311d3f4',
     wallpaper: 'https://i.imgur.com/kYW2H5C.jpg\ncover 0.5 0.5 5',
     expectedPalette: '7 #151216 #141116 #241e27 #302733 #f4a77f #ffffff1a #ffffff #aaaaaa',
+    overWallpaper: '7 #15121600 #0000004d #241e2700 #30273300 #f4a77f #ffffff1a #ffffff #aaaaaa',
     sheets: [
       ['FrostedGlass-link.css', 'https://discordstyles.github.io/FrostedGlass/dist/FrostedGlass.css',
         '8f27d075733e49d4dcee9cb482415b4b9e3d4d3a3dde2f0c9002a37e0fb2e0e5'],
@@ -52,6 +54,7 @@ const sources = [
     url: 'https://raw.githubusercontent.com/refact0r/midnight-discord/fe87a21144207852cdfe382af32bdf05eda1cfb8/themes/midnight.theme.css',
     hash: '70981accbba0a5c737b75c0ea277944c5d383b19eb98c62ce372bf5b49892756',
     expectedPalette: '8 #16181d #16181d #1c1f26 #1c1f26 #46aec5 #53607933 #8592ad #363d49',
+    overWallpaper: '8 #16181d #16181d #1c1f26 #1c1f26 #46aec5 #53607933 #8592ad #363d49',
     sheets: [
       ['midnight.css', 'https://refact0r.github.io/midnight-discord/build/midnight.css',
         '2acac37c71ec7cfd8044c57705d87cad77dffbefed42bb3131d563f7602d6592']
@@ -79,14 +82,19 @@ const wallpapers = args[0] === '--wallpapers';
 if (wallpapers) args.shift();
 const linked = args[0] === '--linked-palettes';
 if (linked) args.shift();
+const measure = args[0] === '--benchmark';
+if (measure) {
+  if (!linked) throw Error('--benchmark requires --linked-palettes.');
+  args.shift();
+}
 const preview = args[0] === '--zip-preview';
 if (preview) args.shift();
 if (args.length !== 1 || (args[0].startsWith('-') && args[0] !== '--download'))
-  throw Error('Usage: node scripts/check-theme-sources.mjs [--build-dir DIR] [--wallpapers] [--linked-palettes] [--zip-preview] (--download | SOURCE_DIR)');
+  throw Error('Usage: node scripts/check-theme-sources.mjs [--build-dir DIR] [--wallpapers] [--linked-palettes [--benchmark]] [--zip-preview] (--download | SOURCE_DIR)');
 const build = await realpath(path.dirname(compiler));
 const folder = await mkdtemp(path.join(build, 'pinned-themes-'));
 try {
-  for (const { name, url, hash, accent, text, muted, wallpaper, sheets, expectedPalette } of sources) {
+  for (const { name, url, hash, accent, text, muted, wallpaper, sheets, expectedPalette, overWallpaper } of sources) {
     const file = path.basename(new URL(url).pathname);
     const bytes = args[0] === '--download' ? await download(url) : await readFile(path.join(args[0], file));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), hash, name + ' source mismatch');
@@ -116,7 +124,7 @@ try {
         pairs.push(address, local);
       }
       const inspect = option => {
-        const result = spawnSync(compiler, [option, input, ...pairs], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
+        const result = spawnSync(compiler, [option, input, ...pairs], { encoding: 'utf8', windowsHide: true, timeout: option === '--benchmark-linked' ? 120000 : 10000 });
         if (result.error) throw result.error;
         assert.equal(result.status, 0, result.stderr);
         return result.stdout.trim().replaceAll('\r\n', '\n');
@@ -128,7 +136,11 @@ try {
       if (linked) {
         const palette = inspect('--linked-palette');
         assert.equal(palette, expectedPalette, name + ' linked palette or alpha changed');
-        console.log(name + ' | linked palette ' + palette[0] + '/8 roles | border ' + palette.split(' ')[6]);
+        if (measure) console.log(name + ' | compiler | ' + inspect('--benchmark-linked'));
+        const withImage = inspect('--linked-wallpaper-palette');
+        assert.equal(withImage, overWallpaper, name + ' palette over a wallpaper changed');
+        console.log(name + ' | linked palette ' + palette[0] + '/8 roles | border ' + palette.split(' ')[6]
+          + ' | with wallpaper ' + withImage.split(' ').slice(1, 5).join(' '));
       }
     }
     if (!accent) {

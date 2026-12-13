@@ -82,10 +82,10 @@ std::string guid() {
 }
 void atomicWrite(const fs::path& root, const fs::path& target, const std::string& bytes) {
     const auto parent = directory(root, target.parent_path());
-    const auto destination = checkedPath(root, target);
+    const auto destination = extendedFilePath(checkedPath(root, target));
     if (fs::exists(destination) && (GetFileAttributesW(destination.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)) throw std::runtime_error("Refusing to overwrite a linked output file.");
     // Keep the sibling staging path independent of a long destination name.
-    const auto temporary = parent / (wide(guid()) + L".tmp");
+    const auto temporary = extendedFilePath(parent / (wide(guid()) + L".tmp"));
     HANDLE handle = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (handle == INVALID_HANDLE_VALUE) throw std::runtime_error("Could not stage a project file (Windows error " + std::to_string(GetLastError()) + ").");
     bool complete = true;

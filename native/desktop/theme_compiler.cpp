@@ -3,14 +3,39 @@
 #include "quick_css.hpp"
 #include "theme_source.hpp"
 #include <iostream>
+#include <chrono>
+
+// Measure only the native compiler with an already expanded local stylesheet.
+// Network, archive parsing, image decoding, the renderer and file IO are excluded.
+static void benchmark(const std::string& source) {
+    using Clock=std::chrono::steady_clock;
+    const auto base=bp::preset(0);
+    std::array<double,2000> samples{};
+    const auto expected=bp::quick_css::compile(base,source);
+    for (int i=-50;i<static_cast<int>(samples.size());++i) {
+        const auto start=Clock::now();
+        const auto result=bp::quick_css::compile(base,source);
+        const auto end=Clock::now();
+        if (result.mapped!=expected.mapped || result.panelSelectors!=expected.panelSelectors ||
+            result.panelCss!=expected.panelCss || result.alpha!=expected.alpha || result.theme.colors!=expected.theme.colors)
+            throw std::runtime_error("Native compiler output varied across identical inputs.");
+        if (i>=0) samples[i]=std::chrono::duration<double,std::milli>(end-start).count();
+    }
+    std::sort(samples.begin(),samples.end());
+    std::cout << "runs=" << samples.size() << " p50_ms=" << (samples[999]+samples[1000])/2
+              << " p95_ms=" << samples[1899] << " p99_ms=" << samples[1979]
+              << " selectors=" << expected.panelSelectors << " bytes=" << expected.panelCss.size() << '\n';
+}
 
 int wmain(int argc, wchar_t** argv) {
     try {
         const bool panel=argc==3 && std::wstring_view(argv[1])==L"--panel";
         const bool wallpaper=argc>=3 && std::wstring_view(argv[1])==L"--wallpaper";
-        const bool linkedPalette=argc>=3 && std::wstring_view(argv[1])==L"--linked-palette";
+        const bool overImage=argc>=3 && std::wstring_view(argv[1])==L"--linked-wallpaper-palette";
+        const bool measure=argc>=3 && std::wstring_view(argv[1])==L"--benchmark-linked";
+        const bool linkedPalette=measure || overImage || (argc>=3 && std::wstring_view(argv[1])==L"--linked-palette");
         if (!panel && !wallpaper && !linkedPalette && argc!=2)
-            throw std::runtime_error("Expected [--panel | --wallpaper | --linked-palette] FILE [URL SNAPSHOT ...].");
+            throw std::runtime_error("Expected [--panel | --wallpaper | --linked-palette | --linked-wallpaper-palette | --benchmark-linked] FILE [URL SNAPSHOT ...].");
         auto sheet=bp::theme_source::read(argv[panel || wallpaper || linkedPalette ? 2 : 1]);
         if (wallpaper || linkedPalette) {
             // Offline verification. Only caller-supplied snapshots can satisfy
@@ -39,7 +64,12 @@ int wmain(int argc, wchar_t** argv) {
                 },sheet.imports);
                 sheet.css=std::move(snapshot.css);
             }
-            const auto result=bp::quick_css::compile(bp::preset(0),std::move(sheet.css));
+            if (measure) { benchmark(sheet.css); return 0; }
+            auto base=bp::preset(0);
+            // Inspect the colors a selected image would receive. The color
+            // compiler only needs to know whether there is an image layer.
+            if (overImage) base.wallpaperAsset=L"palette-test.png";
+            const auto result=bp::quick_css::compile(base,std::move(sheet.css));
             if (linkedPalette) {
                 std::cout << result.mapped;
                 for (size_t i=0;i<result.theme.colors.size();++i)

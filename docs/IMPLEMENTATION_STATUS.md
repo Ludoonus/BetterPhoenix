@@ -118,6 +118,26 @@ The [native notification check](../native/plugins/compat/notification_tests.hpp)
 
 To repeat the pixel check, save the linked theme's offline CSS snapshot as `build/linked.css`. Follow [Verify the repository ZIP](VENCORD_COMPAT.md#verify-the-repository-zip) and add `--notification-theme build/linked.css` to the portable check. The test requires a background change and restoration. It prints the premultiplied RGBA values and writes three PNGs under the test build directory. It does not fetch additional styles or read Discord messages.
 
+### Development build palette comparison
+
+On 13 December 2026 the same three entry files and ten linked CSS files were compiled on Windows x64 before and after adding [relative colors and module selectors](GETTING_STARTED.md#relative-colors-and-surface-selectors). The baseline was [07389fb](https://github.com/Ludoonus/BetterPhoenix/commit/07389fb7d5c877797906808326e01c94a3afbe93). Each row shows how many of the eight native palette roles come from the original theme. The counts exclude layout changes and unsupported rules.
+
+| Linked theme | Roles before → after | Median before → after | 95th percentile before → after | New plugin CSS |
+| --- | --- | --- | --- | --- |
+| ClearVision | 3 → 6 | 2.02 → 2.10 ms | 3.01 → 3.36 ms | 775 selectors, 59,318 bytes |
+| Frosted Glass | 7 → 7 | 1.38 → 1.48 ms | 1.60 → 1.70 ms | 434 selectors, 35,351 bytes |
+| midnight | 8 → 8 | 1.38 → 1.44 ms | 1.57 → 1.65 ms | 100 selectors, 23,916 bytes |
+
+With a wallpaper, ClearVision supplies a transparent sidebar, 40% black chat background and 60% black popovers. Without one, the same colors blend over the base palette. The check compares every role in both cases.
+
+Both optimized builds used the same timer, 50 warmups and 2,000 measured compilations per theme. Each output was checked against its first compilation. Times cover the in-memory compiler when applying a theme and exclude downloading, opening files, decoding images, drawing and input. To repeat the current measurement after a desktop build, run the following command.
+
+```sh
+node scripts/check-theme-sources.mjs --wallpapers --linked-palettes --benchmark --zip-preview --download
+```
+
+The profile tests also save, replace, reopen and export from a long portable folder. Temporary file names generated during a save can push an otherwise usable folder beyond the legacy Windows path limit.
+
 ### CSS modes and palette coverage
 
 The [component reader](../native/desktop/css_rules.hpp) keeps quoted delimiters, comments, balanced function arguments and selector lists separate. The [native compiler](../native/desktop/quick_css.hpp) projects a document element and its body. It applies importance, specificity and source order per custom property before resolving aliases for the eight native roles. The body inherits root values in their original scope.

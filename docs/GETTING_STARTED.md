@@ -90,6 +90,31 @@ The renderer applies surface opacity to recognized panels. Buttons and small con
 .example { background-color: hsl(var(--mint) / 25%); color: oklch(75% 0.1 215); }
 ```
 
+### Relative colors and surface selectors
+
+The development build can derive an accent or a translucent background from another color. Paste this into **Quick CSS** to try it.
+
+```css
+:root {
+    --ink: rebeccapurple;
+    --accent-color: hsl(from var(--ink) calc(h + 20) s l);
+}
+[class^="chatContent_"] {
+    background: rgb(from var(--ink) r g b / 40%);
+}
+```
+
+Existing themes can also set surface colors through recognizable Discord selectors. BetterPhoenix checks the theme’s palette variables first, then uses matching background declarations to fill missing colors.
+
+| Native surface | Recognized selectors |
+| --- | --- |
+| Server rail | CSS modules named `guilds` or `guildList`, or `[data-list-id="guildsnav"]` |
+| Channel list | `sidebar` or `channelList` modules, `#channels` or `[data-list-id="channels"]` |
+| Chat | `chat` and `chatContent` modules, or `[data-list-id="chat-messages"]` |
+| Popovers | `popout` or `popover` modules |
+
+A module selector can include the original class hash or a class prefix such as `[class^="sidebar_"]`. You can scope these rules to the current theme or `#app-mount`. The compiler skips ambiguous matches, interactions such as `:hover`, and unrelated descendants when choosing a global color. It can combine translucent chat content with the chat surface below it. Arbitrary CSS layout rules still require native support.
+
 ### Choose a theme mode
 
 Use the **Mode** menu in **Quick CSS** to select Dark, Light, Darker or Midnight. This selects the matching Discord class in the stylesheet. It leaves Discord’s own appearance preference alone. Dark is the default for older profiles. **Save and apply** remembers your selection, and changing the mode leaves the CSS text intact.

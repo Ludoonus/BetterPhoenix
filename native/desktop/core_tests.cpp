@@ -640,6 +640,69 @@ void testPaletteAlpha(const fs::path& root) {
         engine::RemapBorderColor(sheet,border);
         require(matchesAlpha(border.a,0.1f), "Native border became more opaque");
     }
+    base.quickCss=R"CSS(
+        :root { --root:#00f; --input:var(--root); --half:50%; --tone:#135; }
+        body { --root:#0f0; --page:var(--root); }
+        #app-mount .guilds_aBc1-2 { background: var(--input) }
+        .guilds_aBc1-2 { background:#fff }
+        .theme-light .guilds_aBc1-2 { background:#eee !important }
+        .sidebar__7f901 { --root:#fff; --tint:var(--page); background-color:rgb(from var(--tint) r g b / 25%) }
+        .sidebar__7f901:hover { background: #ff0 }
+        .chat-21aZpq { background:#ff000080; }
+        [class^="chatContent_"] { background:hsl(from #00f h s l/calc(var(--half) * 1)) }
+        #app-mount .popout_i58_M3 { background-color:#ccc; }
+        .popout_i58_M3 { background:var(--tone) !important }
+    )CSS";
+    base.cssMode=L"dark";
+    for (const auto target : {quick_css::Target::desktop,quick_css::Target::paletteOnly,quick_css::Target::linkedPreview}) {
+        auto palette=quick_css::compile(base,base.quickCss,target);
+        require(palette.mapped==4 && palette.nativeColor(0).hex()=="#0000ff" &&
+            palette.nativeColor(1).hex()=="#00ff0040" && palette.nativeColor(2).hex()=="#5500aac0" &&
+            palette.nativeColor(3).hex()=="#113355", "CSS module scopes, inheritance or two-layer chat alpha");
+    }
+    model.save(base);
+    require(model.load().quickCss==base.quickCss && model.load().colors==base.colors,
+        "Surface projection changed the original stylesheet or editable colors");
+    const auto written=read(saved);
+    require(written.find("--bg-secondary: #00ff0040;")!=written.npos &&
+        written.find("--bg-primary: #5500aac0;")!=written.npos,"Missing projected native role colors");
+    const auto projected=engine::ParseThemeCss(written);
+    auto sample=engine::RgbToHsla(.28f,.28f,.28f,1);
+    engine::RemapQuadColor(projected,sample,true,false,true,false,Role::Sidebar);
+    require(matchesAlpha(sample.a,64/255.f),"Projected sidebar opacity missed the native role");
+    base.cssMode=L"light";
+    require(quick_css::compile(base,base.quickCss).nativeColor(0).hex()=="#eeeeee","Projected mode cascade");
+    base.cssMode=L"dark";
+    const auto list=quick_css::compile(base,R"CSS(
+        [data-list-id="guildsnav"] { background-color:#777 }
+        [data-list-id='channels'] { background:rgb(255 255 255 / .5) }
+        [data-list-id=chat-messages] { background:none }
+        [class*=" popover_"] { background-color:var(--c,#fff) }
+    )CSS");
+    require(list.mapped==4 && list.nativeColor(0).hex()=="#777777" &&
+        list.nativeColor(1).hex()=="#ffffff80" && list.alpha[2]==0 &&
+        list.nativeColor(3).hex()=="#ffffff","Discord list and class-prefix selectors");
+    const auto named=quick_css::compile(base,R"CSS(
+        :root { --sidebar:#def; --bg-primary:#acde; }
+        .sidebar_CdYrP7, .chatContent_08v4z5 { background:#777 !important }
+        #channels { background:#fff }
+    )CSS");
+    require(named.mapped==2 && named.nativeColor(1).hex()=="#ddeeff" && named.nativeColor(2).hex()=="#aaccddee",
+            "A projected alias replaced explicit palette tokens");
+    const auto ambiguous=quick_css::compile(base,R"CSS(
+        :root { --accent:#123; }
+        .card { background:red } .guilds_xx22yy .icon_p2f3w0 { background: #000 }
+        .popover_645c12 { background:#eee } .popout_fbe33c { background:#aaa }
+        .chat_preview { background:#111 } .guilds_custom { background:#888 }
+        .chat-preview { background:#333 } .plugin .chatContent_q12_sa { background:#eee }
+        .chat_abc123:hover { background:#abc } .sidebar { background:#eee }
+        .sidebar_af1234::before { background:#ddd }
+        [class*="sidebar_"] .link { background:#123 }
+        #channels { background:linear-gradient(#0ff,#ff0) }
+    )CSS");
+    require(ambiguous.mapped==1 && ambiguous.skipped && ambiguous.nativeColor(4).hex()=="#112233",
+        "Unrelated, ambiguous or conditional CSS escaped its scope");
+    std::puts("PASS native CSS surface selectors role cascade clip nesting inheritance ambiguity and wallpaper export");
     base.quickCss.clear();
     model.save(base);
     const auto cleared=engine::ParseThemeCss(read(saved));
@@ -796,7 +859,47 @@ void testQuickCss(const fs::path& root) {
     }
     for (auto bad:{":root{--accent:var(--accent,#123)}",":root{--wrong:12px;--accent:var(--wrong,#123)}"})
         rejects([&]{quick_css::compile(base,bad);},"Fallback inside cycle or wrong value type");
+    for (const auto* css : {"rgb(var(--from-palette))", "hsl(var(--from, 200 64% 51%) / 85%)",
+                            "HSL(FROM var(--original) h s CALC(l + 10))"})
+        require(quick_css::panel::value("color",css)==css,"Channel aliases or case-insensitive relative functions");
     std::puts("PASS native RGB HSL channel variables palette panel fallback alpha and invalid syntax");
+    for (auto [expression,expected]:std::initializer_list<std::pair<const char*,const char*>>{
+            {"AliceBlue","#f0f8ff"}, {"darkseagreen","#8fbc8f"}, {"YELLOWGREEN","#9acd32"},
+            {"slategrey","#708090"}, {"gray","#808080"}, {"lime","#00ff00"},
+            {"hsl(from rebeccapurple h s l / 50%)","#66339980"},
+            {"hsl(from #1e3b4a80 h s l)","#1e3b4a80"},
+            {"rgb(from #123 b g r / 50%)","#33221180"},
+            {"hsl(from #f00 calc(h + 180) s l)","#00ffff"},
+            {"HSL(from rgb(0,255,0,.4) h calc(0.5 * s) l/alpha)","#40bf4066"},
+            {"hsl(from hsl(from #000 h calc(1 * s) l/alpha) h s l/calc(100% * 0.4))","#00000066"},
+            {"rgb(from color-mix(in srgb,#00f 50%,transparent) r g b / calc(alpha / 2))","#0000ff40"},
+            {"rgb(from #001133 calc(b + 3 * (8 - 2)) calc(g * 2) r)","#452200"},
+            {"rgb(calc(5 * 4) calc((1 + 2) * 10) 50% / calc(60% - 10%))","#141e8080"},
+            {"hsl(calc(0.5turn + 60deg) 100% 50%)","#0000ff"}}) {
+        const auto color=bp::css::parse(expression);
+        require(color && color->hex()==expected,expression);
+    }
+    for (const auto* bad:{"hsl(from #abc h s)","hsl(from #fff r g b)","rgb(from #111 r,g,b)",
+             "rgb(from #fff r g b / alpha / 2)","rgb(from #111 red g b)","rgb(from unknowncolor r g b)",
+             "rgb(from #111 calc(r + 20%) g b)","hsl(from #111 calc(h + 30deg) s l)",
+             "rgb(from #111 calc(2 / 0) g b)","hsl(from #111 h calc(2% * 3%) l)",
+             "rgb(from #123 calc(r+1) g b)","rgb(from #123 calc(1e308 * 10) g b)",
+             "rgb(from #123 calc((((((((((r)))))))))) g b)"})
+        require(!bp::css::parse(bad),bad);
+    for (const auto* bad:{"rgb(from var(--A,url(test)) r g b)","hsl(from var(--A) h s calc(l + var(--B, url(x))))",
+                          "rgb(from var(--ink) r g b); background:url(bad)","hsl(from var(--A) h calc(bad) l)"})
+        require(quick_css::panel::value("color",bad).empty(),"Invalid relative color variable");
+    const auto relativeSource=R"CSS(
+        :root { --Swatch:#00f; --sat:.5; --alpha:80%;
+            --accent:hsl(from var(--Swatch) calc(h + 120) s l);
+            --border-subtle:rgb(from var(--Swatch) r g b / calc(var(--alpha) * 0.5)); }
+        .test { color:hsl(from var(--Swatch,#abc) h calc(var(--sat,1) * s) l / alpha); }
+    )CSS";
+    const auto relative=quick_css::compile(base,relativeSource);
+    require(relative.nativeColor(4).hex()=="#ff0000" && relative.nativeColor(5).hex()=="#0000ff66" &&
+        relative.panelCss.find("color:hsl(from var(--Swatch,#abc) h calc(var(--sat,1) * s) l / alpha);")!=std::string::npos,
+        "Relative channels with dynamic case-sensitive custom properties");
+    std::puts("PASS native relative RGB HSL arithmetic inherited alpha dimensions and invalid formulas");
     const auto tinted=R"CSS(
         :root { --sourceA: #f00; --accent: color-mix(in srgb, var(--sourceA), #00f); }
         .foo { background:color-mix(in oklab, var(--sourceA, var(--backup)) 40%, transparent); }
@@ -976,6 +1079,27 @@ void testDiscovery(const fs::path& root) {
 }
 
 void testModel(const fs::path& root) {
+    // The target is valid but a GUID-based sibling can cross MAX_PATH.
+    // The same location must support repeated saves, load and export.
+    const auto deep=root/std::wstring(root.native().size()<200 ? 200-root.native().size() : 4,L'x');
+    fs::create_directories(deep);
+    Model longFolder(deep);
+    auto first=preset(0);
+    first.quickCss=":root{--accent-color:#123abc}";
+    longFolder.save(first);
+    first.quickCss=":root{--accent-color:#cba321}";
+    longFolder.save(first);
+    const auto native=deep/L".local/native/themes";
+    const auto exportedPath=longFolder.exportTheme(longFolder.load())/L"themes/betterphoenix.theme.css";
+    require((native/std::wstring(40,L'x')).native().size()>=MAX_PATH &&
+        longFolder.load().quickCss==first.quickCss &&
+        read(extendedFilePath((native/L"betterphoenix.theme.css").make_preferred())).find("#cba321")!=std::string::npos &&
+        read(extendedFilePath(fs::path(exportedPath).make_preferred())).find("#cba321")!=std::string::npos,
+        "Portable profile lost CSS at a long but valid destination");
+    for (const auto& entry:fs::directory_iterator(native))
+        require(entry.path().extension()!=L".tmp","Pending theme file survived a successful save");
+    std::puts("PASS long portable path atomic save replacement reopen export and cleanup");
+
     Model model(root);
     require(model.load().name == L"Ember", "Missing settings must load defaults");
     for (unsigned index = 0; index < 3; ++index) {

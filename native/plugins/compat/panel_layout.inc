@@ -227,7 +227,7 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
             return parseInt((hex.slice(6)||"ff")+hex.slice(0,6),16);
         }
         if (colors.has(v)) return colors.get(v);
-        const result=/^(?:rgba?|hsla?|oklab|oklch|color-mix)\(/i.test(v) ? nativeColor(v) : undefined;
+        const result=/^(?:[a-z]{3,20}$|(?:rgba?|hsla?|oklab|oklch|color-mix)\()/i.test(v) ? nativeColor(v) : undefined;
         if (colors.size>=256) colors.clear();
         colors.set(v,result);
         return result;
