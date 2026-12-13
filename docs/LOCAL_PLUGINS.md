@@ -23,6 +23,20 @@ The catalog uses a fixed release snapshot. Reopening it checks the saved archive
 
 The [compatibility report](IMPLEMENTATION_STATUS.md) distinguishes compilation, activation and live behavior. An entry in search means the original source is available. Review the permission list and enable only code you trust.
 
+## Configure a disabled plugin
+
+As of v0.1.20, **Configure** is available for installed, disabled JavaScript plugins, including imported BetterDiscord scripts and Vencord source packages. You can use it with Phoenix closed. Some plugins only provide settings after startup or require Discord data.
+
+1. Choose **Plugins → Browse Vencord**. Use **Edit while off** to see the entries with verified editor controls. **Partial editors** lists entries where a component failed but another control was available. The startup filters answer a separate question.
+2. Select **TextReplace** and choose **Install plugin**. Select the installed copy and click **Configure**. Check the filename and approve only code you trust. This evaluates the module and runs its settings code, including any initialization at the top of the file. The initial choice is **No**.
+3. Open a rule, enter a shortcut and a replacement, then check the local preview. To reorder rules, drag a rule by its header. **Esc** cancels a drag. Close the editor to end the temporary worker. Reopen it to verify the saved order.
+
+![Original TextReplace rules during a drag in BetterPhoenix](../assets/screenshots/rule-dragging.png)
+
+A disabled plugin stays off. BetterPhoenix skips its startup and shutdown callbacks. It does not connect media controls, publish commands or bind shortcuts from the editor. The saved settings share the installed plugin’s profile. A change may only take effect after the plugin can start. TextReplace still cannot intercept live messages.
+
+For older imports you may see **Open editor**. That action can load the matching shared Vencord controls from the verified cache or GitHub. If only some fields render, keep the working ones and check the [compatibility report](research/VENCORD_RUNTIME.tsv). A plugin without a settings provider cannot be configured this way.
+
 ## Bring your BetterDiscord folder
 
 Use **Plugins → Import folder** in v0.1.19 or later. Choose your BetterDiscord folder, its `plugins` folder or its `themes` folder. You can also drag several files onto the app at once. The review shows the names and versions supplied by the files.

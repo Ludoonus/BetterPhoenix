@@ -64,6 +64,7 @@ export function load(installEventHandler = true) {
     };
     return {
         React, ReactDOM, hooks, showNotice, alert, showConfirmationModal,
+        get ReactUtils() { return require("./bd-react").ReactUtils; },
         openSettings, buildSettingItem, buildSettingsPanel, showChangelogModal, Components,
         dispose() {
             clearModals();

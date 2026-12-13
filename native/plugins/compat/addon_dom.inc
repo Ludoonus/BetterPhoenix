@@ -6,6 +6,8 @@ R"DOM((function(document, window) {
 R"DOM(    const create = document.createElement.bind(document);
     const nodes = new WeakSet();
     const classes = new WeakMap();
+    const rendererVersion=Symbol.for("betterphoenix.renderer.version");
+    const scalarText=Symbol("legacy scalar text");
     const tokens = node => String(node.className || "").split(/\s+/).filter(Boolean);
     const words = node => new Set(tokens(node));
     function classList(node) {
@@ -90,11 +92,57 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
         row?.signal?.removeEventListener("abort", row.remove);
         if (type === "mousemove") updateMove();
     }
-    const element = {
+)DOM"
+#include "dom_geometry.inc"
+R"DOM(    const element = {
+        getBoundingClientRect() { return rectOf(boxOf(this)); },
+        getClientRects() {
+            const box=boxOf(this);
+            const rects=box ? [rectOf(box)] : [];
+            Object.defineProperty(rects,"item",{value(index){return this[index]??null;}});
+            return rects;
+        },
+        get offsetWidth() { return Math.round(boxOf(this)?.w??0); },
+        get offsetHeight() { return Math.round(boxOf(this)?.h??0); },
+        get clientWidth() { return this===document.body ? window.innerWidth : this.offsetWidth; },
+        get clientHeight() { return this===document.body ? window.innerHeight : this.offsetHeight; },
         set title(value) {
             document.interactive = true;
             Object.defineProperty(this,"title",{value:String(value),writable:true,enumerable:true,configurable:true});
         },
+        get textContent() {
+            if (this.nodeType===3) return this.data;
+            const children=this.childNodes;
+            if (!children.length) return "";
+            if (children.length===1 && children[0].nodeType===3) return children[0].data;
+            const stack=[this],parts=[];
+            let visited=0;
+            while (stack.length) {
+                const node=stack.pop();
+                if (++visited>2048) throw RangeError("Too many descendants");
+                if (node.nodeType===3) parts.push(node.data);
+                else for (let i=node.childNodes.length;i--;) stack.push(node.childNodes[i]);
+            }
+            return parts.join("");
+        },
+        set textContent(value) {
+            const text=value==null ? "" : String(value);
+            if (this.nodeType===3) { this.data=text; return; }
+            // The first embedded host wrote textContent="" after *every*
+            // props update, including parents with mounted React children.
+            // Only clear scalar text that host supplied itself. Explicit
+            // text nodes, just like child components, belong to React.
+            const legacy=this.props && !this[rendererVersion] &&
+                Object.hasOwn(this,"className") && Object.hasOwn(this,"id");
+            if (legacy && value==="" && this.childNodes.length &&
+                !(this.childNodes.length===1 && this.firstChild[scalarText])) return;
+            if (!text) { this.replaceChildren(); return; }
+            const child=document.createTextNode(text);
+            if (legacy) child[scalarText]=true;
+            this.replaceChildren(child);
+        },
+        get nodeValue() { return this.nodeType===3 ? this.data : null; },
+        set nodeValue(value) { if (this.nodeType===3) this.textContent=value; },
         get firstChild() { return this.childNodes[0] ?? null; },
         get lastChild() { return this.childNodes.at(-1) ?? null; },
         get children() { return this.childNodes.filter(x => x.nodeType === 1); },
@@ -120,7 +168,7 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
             return false;
         },
         insertBefore(child, before = null) {
-            if (!nodes.has(child) || child.contains(this)) throw TypeError("Invalid child");
+            if (this.nodeType===3 || !nodes.has(child) || child.contains(this)) throw TypeError("Invalid child");
             if (before !== null && before.parentNode !== this) throw Error("Reference is not a child");
             if (child === before) return child;
             if (this.childNodes.length >= 2048 && child.parentNode !== this) throw RangeError("Too many children");
@@ -160,7 +208,8 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
         querySelectorAll(selector) { return search(this, selector, false); },
         dispatchEvent,
         addEventListener(type, fn, options) {
-            if (!["click","contextmenu","input","change","focus","blur","keydown","mouseenter","mouseleave"].includes(type) || typeof fn !== "function") return;
+            if (!["click","contextmenu","input","change","focus","blur","keydown","mouseenter","mouseleave",
+                  "dragstart","dragenter","dragleave","dragover","drop","dragend"].includes(type) || typeof fn !== "function") return;
             addListener(this, type, fn, options);
         },
         removeEventListener(type, fn, options) {
@@ -173,12 +222,13 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
     }
     adopt(document.head);
     adopt(document.body);
+    document.documentElement=document.body;
     document.createElement = tag => adopt(create(tag));
     document.createTextNode = text => {
         const node = document.createElement("span");
         node.nodeType = 3;
         node.nodeName = "#text";
-        node.textContent = String(text);
+        node.data = String(text);
         return node;
     };
     const root = {childNodes:[document.head,document.body]};

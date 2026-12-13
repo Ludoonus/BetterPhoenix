@@ -71,6 +71,27 @@ The host awaits `start()` and `stop()` within the existing 250 ms lifecycle budg
 
 The [native tests](../native/plugins/compat/async_tests.hpp) check an independent BetterDiscord consumer, the real `WorkerClient` from `@vap/core/ipc` with a test responder, and cleanup over 100 reloads. The [original Shiki entry](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/shikiCodeblocks.desktop/api/shiki.ts) requests a remote worker script. The opt-in pinned ZIP test verifies the failed request leaves the plugin disabled. Highlighting still needs those resources, WebAssembly and a native code-block connection.
 
+### Configure without activating
+
+[Configure](LOCAL_PLUGINS.md#configure-a-disabled-plugin) starts a temporary worker only after the user approves the installed file. The process reads the existing plugin profile and evaluates the module. Its settings factory and event handlers can run code and write settings. BetterPhoenix skips the plugin’s startup and shutdown hooks, leaves the enable switch unchanged and never publishes the worker’s command registry, shortcuts or media controls. Only an explicit settings request can open a panel. Closing the dialog, leaving the editor or quitting the manager releases the worker. Native DLLs and multi-file SDK projects are outside this mode.
+
+The `configuration` column in the [catalog](research/VENCORD_RUNTIME.tsv) records a second, independent test. It asks for the real editor, opens it above an offscreen test owner and counts accessible children other than the dialog’s Close button. A control counts even when its live data provider is absent. Inspect individual behavior separately.
+
+| Result | Observation |
+| --- | --- |
+| `controls` | Controls appeared, no React boundary reported a failure and the dialog closed cleanly. |
+| `partial` | At least one control appeared, but a component failed to render. |
+| `no-controls` | The dialog opened without any other accessible control. |
+| `no-visible-fields` | The plugin declared settings but had no visible fields. |
+| `needs-source` | The editor requires additional shared modules from the verified archive. |
+| `error` | The check failed or no control survived an error. |
+| `none` | The module offered no settings to inspect. |
+| `-` | Evaluation failed before the check could run. |
+
+The [drag handler](../native/plugins/compat/panel_drag.inc) dispatches the browser drag events to plugin-owned nodes. Drop requires an accepting target. Data stays in the worker and is limited to 16 text formats of up to 8,192 UTF-16 code units each. There is no operating-system file transfer. Escape and capture loss cancel the gesture. The TextReplace test checks both cancellation and a successful drop, reopens the saved rules and passes local text through the plugin’s own handlers.
+
+The shared parser supports inline code and [timestamp styles](https://docs.discord.com/developers/reference#timestamp-styles). An unsupported mention or invalid date remains literal. Absolute labels use [Windows ICU](https://learn.microsoft.com/en-us/windows/win32/intl/international-components-for-unicode--icu-) and do not schedule updates. Relative labels share a timer until the last one unmounts. This parser covers a subset of Discord formatting inside plugin surfaces.
+
 ### Shared runtime and settings
 
 Imports with `@betterphoenix-host 1` contain the compiled module graph and local resources. The worker loads the current embedded host on activation. Unknown host versions fail before startup. The importer also validates the combined script before saving. The [runtime loader](../native/plugins/compat/vencord_runtime.hpp) recognizes the previous development host by its exact byte length and SHA-256, substituting the current host in memory. Other legacy bundles retain their own runtime.
@@ -204,6 +225,14 @@ A single positioned panel can follow the client's edges using CSS viewport units
 Accessing `BdApi.React` or `BdApi.ReactDOM` starts the [shared renderer](../native/plugins/compat/vencord/betterdiscord.js) in that plugin's worker. The [native test](../native/plugins/compat/bd_package_tests.cpp) mounts a counter, sends a Windows click and checks the new state, CSS pixels, portal, rerender and effect cleanup. It also checks that stopping the plugin releases forgotten roots and styles. This is a test component. Third-party React plugins still need individual checks.
 
 The [plugin tree](../native/plugins/compat/addon_dom.inc) supports basic elements, class lists, simple tag, ID and class queries, child moves and scoped styles. It contains only the plugin's nodes. `Webpack.getModule` and `getByKeys` can resolve the [Flux dispatcher](LOCAL_PLUGINS.md#plugin-events), React and ReactDOM. Looking up the dispatcher by its keys alone does not load the BetterDiscord React renderer. Discord's private modules and document are unavailable.
+
+### BetterDiscord React utilities
+
+The static and plugin-bound [ReactUtils](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/reactutils.ts) operate on committed React trees inside the current worker. `rootInstance`, `getInternalInstance` and `getOwnerInstance` follow the current render, including portals. Plain DOM nodes and unmounted components have no internal instance. The worker has no React tree for native Phoenix controls or another plugin’s document.
+
+[Tests](../native/plugins/compat/bd_react_tests.hpp) cover element wrapping, type resolution, hook overrides, node patch cleanup and targeted re-renders. A counter changes before patching. Refreshing the patched component preserves that value and leaves an unrelated sibling alone. [React error handlers](https://react.dev/reference/react-dom/client/createRoot) record recovered failures so a working sibling stays interactive and a partial editor is visible in the report. Plugins that depend on Discord’s own React or Webpack internals still require a native provider.
+
+Older compiled packages can contain the first BetterPhoenix renderer. That renderer writes an empty text value when updating a parent with React-managed children. The DOM bridge preserves those children and still clears scalar values. The current host identifies its own renderer and uses ordinary DOM replacement for text. Both [the bundled player and a fresh source import](../native/plugins/compat/spotify_js_live_tests.cpp) must retain the timeline, native hit targets and accessible bounds across updates.
 
 ### Reactive hooks
 
@@ -467,7 +496,7 @@ A [first-party settings fixture](../scripts/lib/vencord-settings-probe.mjs) chec
 
 #### Check the isolated runtime inventory
 
-Add `--inspect-runtime` to the repository ZIP command above to evaluate the verified snapshot in disposable workers. This flag runs third-party code. Use only the pinned source and the matching test build. The [report](research/VENCORD_RUNTIME.tsv) separates entry evaluation, lifecycle start, stop, the availability of settings, command path counts and the first error. A dash means that step was skipped or no error was recorded. No Discord account, connected store, media player or network resource is supplied to these workers. Plugin features that depend on these providers require separate checks.
+Add `--inspect-runtime` to the repository ZIP command above to evaluate the verified snapshot in disposable workers. This flag runs third-party code. Use only the pinned source and the matching test build. The [report](research/VENCORD_RUNTIME.tsv) separates entry evaluation, lifecycle start, stop, the availability of settings, command path counts, the independent inactive editor result and the first error. A dash means that step was skipped or no error was recorded. No Discord account, connected store, media player or network resource is supplied to these workers. Plugin features that depend on these providers require separate checks.
 
 The same option starts 100 fresh instances of the original SpotifyControls worker after five warmups. Each one opens the original settings dialog, dismisses it and stops. It records setup time, first panel preparation, handles, GUI resources and process private bytes. The measurement excludes source compilation, live playback and compositor latency. Use `--live-plugins` separately on a Windows desktop with one visible supported Phoenix window to test the manager, original settings and the older source path.
 

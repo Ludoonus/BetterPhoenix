@@ -15,6 +15,8 @@
 #include "bd_settings_tests.hpp"
 #include "vencord_settings_tests.hpp"
 #include "command_tests.hpp"
+#include "bd_react_tests.hpp"
+#include "bd_drag_tests.hpp"
 #include "vencord_audit.hpp"
 #include "module_tests.hpp"
 #include "toast_tests.hpp"
@@ -56,6 +58,7 @@ void pumpFor(std::chrono::milliseconds duration) {
 } // namespace
 
 #include "bd_theme_tests.hpp"
+#include "bd_config_tests.hpp"
 
 int main(int argc, char** argv) {
     // Simulate the fixed trailer of a Git-generated ZIP without depending on Git.
@@ -191,6 +194,7 @@ int main(int argc, char** argv) {
         return ok ? 0 : 1;
     }
 
+    if (argc>=3 && !bp::test::settingsOnlyWorker(client,workspace,bp::fs::absolute(argv[2]))) return 1;
     if (argc>=3 && !bp::test::themeWorker(client,workspace,bp::fs::path(argv[2]))) {
         std::puts("FAIL theme worker contract"); return 1;
     }
@@ -226,6 +230,8 @@ int main(int argc, char** argv) {
     }
     if (!bp::test::betterDiscordSettings(client,workspace)) return 1;
     if (!bp::test::localCommandApi(client,workspace)) return 1;
+    if (!bp::test::reactUtilities(client,workspace)) return 1;
+    if (!bp::test::panelDrag(client,workspace)) return 1;
     if (!bp::test::betterDiscordNotices(client,workspace)) {
         std::puts("FAIL BetterDiscord notice UI"); return 1;
     }

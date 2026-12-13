@@ -55,6 +55,27 @@ R"intl((native => {
     function DateTimeFormat(locales, options = {}) {
         if (!new.target) return new DateTimeFormat(locales, options);
         const locale = choose(locales), utc = options.timeZone === "UTC";
+        if (options.dateStyle !== undefined || options.timeStyle !== undefined) {
+            if (options.timeZone !== undefined && !utc) throw RangeError("Only local time and UTC are available");
+            if (Object.keys(options).some(key => !["timeZone","localeMatcher","dateStyle","timeStyle"].includes(key)))
+                throw TypeError("Do not mix date and time styles with individual fields");
+            const styles = ["full","long","medium","short"];
+            function style(name) {
+                if (name === undefined) return -1;
+                const id = styles.indexOf(name);
+                if (id < 0) throw RangeError("Invalid date or time style");
+                return id;
+            }
+            const date = style(options.dateStyle), time = style(options.timeStyle);
+            this.resolvedOptions = () => ({locale, ...(utc && {timeZone:"UTC"}),
+                ...(date >= 0 && {dateStyle:styles[date]}), ...(time >= 0 && {timeStyle:styles[time]})});
+            this.format = (value = Date.now()) => {
+                const ms = +new Date(Number(value));
+                if (!Number.isFinite(ms)) throw RangeError("Invalid time value");
+                return output(native(4, locale, ms, date, time, utc));
+            };
+            return;
+        }
         if ((options.timeZone && !utc) || Object.keys(options).some(key =>
             !["timeZone","localeMatcher","year","month","day"].includes(key) ||
             (["year","month","day"].includes(key) && options[key] !== "numeric")))
@@ -69,6 +90,22 @@ R"intl((native => {
             return output(native(2, locale, packed));
         };
     }
+    const relativeUnits = ["year","quarter","month","week","day","hour","minute","second"];
+    class RelativeTimeFormat {
+        constructor(locales, options = {}) {
+            const locale = choose(locales);
+            const style = options.style ?? "long", numeric = options.numeric ?? "always";
+            const width = ["long","short","narrow"].indexOf(style);
+            if (width < 0 || !["always","auto"].includes(numeric)) throw RangeError("Invalid relative time options");
+            this.resolvedOptions = () => ({locale, style, numeric});
+            this.format = (value, unit) => {
+                const code = relativeUnits.indexOf(String(unit).replace(/s$/, ""));
+                const amount = Number(value);
+                if (code < 0 || !Number.isFinite(amount)) throw RangeError("Invalid relative time");
+                return output(native(5, locale, amount, code, width, numeric === "auto"));
+            };
+        }
+    }
     class DisplayNames {
         constructor(locales, options) {
             if (options?.type !== "language") throw RangeError("Only language names are available");
@@ -79,5 +116,5 @@ R"intl((native => {
             this.of = tag => native(3, locale, String(tag)) ?? (fallback === "code" ? String(tag) : undefined);
         }
     }
-    return { NumberFormat, DateTimeFormat, DisplayNames };
+    return { NumberFormat, DateTimeFormat, RelativeTimeFormat, DisplayNames };
 }))intl"

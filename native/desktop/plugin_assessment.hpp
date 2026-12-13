@@ -12,11 +12,13 @@ enum class Status {
     unknown, passed, importFailed, startup, shutdown, layout, account, composer,
     menu, keyboard, servers, messages, network, dependency
 };
+enum class Editor { none, controls, partial };
 struct Assessment {
     std::string_view folder;
     Status status=Status::unknown;
     bool settings=false;
     unsigned commands=0;
+    Editor editor=Editor::none;
 
     bool passed() const { return status==Status::passed; }
     bool blocked() const { return !passed() && status!=Status::unknown; }
@@ -26,12 +28,20 @@ struct Assessment {
         case 2: return passed() && settings;
         case 3: return passed() && commands;
         case 4: return blocked();
+        case 5: return editor==Editor::controls;
+        case 6: return editor==Editor::partial;
         default: return true;
         }
     }
     const wchar_t* label() const {
         if (passed()) return L"Startup passed";
+        if (blocked() && editor==Editor::controls) return L"Settings only";
         return blocked() ? L"Blocked" : L"Untested";
+    }
+    const wchar_t* editorHint() const {
+        if (editor==Editor::controls) return L"Install and choose Configure to edit settings while off. ";
+        if (editor==Editor::partial) return L"Configure opens some settings. Other fields failed to render. ";
+        return L"";
     }
     const wchar_t* summary() const {
         switch (status) {

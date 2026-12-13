@@ -15,6 +15,22 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 - The [event tests](VENCORD_COMPAT.md#check-event-delivery-from-the-portable-zip) cover declared Vencord handlers and BetterDiscord dispatcher lookup against the same Windows media session. They establish the dispatcher and media source only.
 - Isolated tests exercise overlapping independent probes, stale output rejection, JS timers and lifecycle, package reloads, GPU readback, file transactions, native desktop controls and updater rollback. A green run establishes those behaviors only.
 
+### Settings without activation
+
+In v0.1.20, [Configure](LOCAL_PLUGINS.md#configure-a-disabled-plugin) opens an installed plugin’s own editor over the desktop manager. The [process test](../native/plugins/compat/bd_config_tests.hpp) records the entire lifecycle across two workers. Only evaluation and settings ran. Neither commands nor shortcuts were exposed. Windows desktop tests check that declining starts no worker, a TextReplace rule survives a fresh process, and the BetterDiscord demo switch changes without running its startup changelog. They compare the imported files before and after.
+
+The [inactive editor check](VENCORD_COMPAT.md#configure-without-activating) opened **92 editors with controls** and five partial editors from the pinned Vencord archive. Of the 92, **82 failed the independent startup check**. A successful editor check proves that controls are present. It cannot establish that the plugin changes anything in Discord.
+
+- TextReplace received native drag events. Its own code handled cancellation, reordering and storage. The tests compare the order after reopening and run the rule against local text. Live messages are outside this check.
+- ConsoleJanitor persisted a nested checkbox after label activation. SendTimestamps rendered six examples through the shared parser.
+- The [BetterDiscord React utilities](VENCORD_COMPAT.md#betterdiscord-react-utilities) resolve ownership and target updates inside a worker. Unrelated components keep their state.
+
+On 13 December 2026, the extracted Windows x64 v0.1.20 candidate passed the original player, Oneko, settings, local command and theme shortcut checks on Phoenix 2.0.101321 at 96 DPI. Across 100 fresh worker lifetimes in the test process, startup was 28.85 ms median and 41.16 ms p95. Opening settings took 17.14 ms median and 23.07 ms p95. The initial and final counts matched at 155 handles, seven USER objects and three GDI objects. Private bytes went from 6.51 to 14.35 MiB with a 14.61 MiB peak. This short run cannot establish long-term memory stability.
+
+In a separate 20.016 s sample, the disconnected manager peaked at 2.65 MiB private memory and an 18.29 MiB working set. It used 15.63 ms CPU time and wrote no bytes. This excludes the client and workers. Upgrade rehearsals from v0.1.19 and v0.1.4 both restarted with all eight hashes verified. The recent upgrade preserved 17 profile items, including plugin data.
+
+![Original SendTimestamps examples in the Windows settings worker](../assets/screenshots/time-examples.png)
+
 ### Local commands and folder import
 
 In v0.1.19, [the command registry](VENCORD_COMPAT.md#local-commands) is available to Vencord and BetterDiscord workers. **Browse Vencord → Commands found** filters the pinned archive by observed registrations. A running plugin exposes its current list through **Commands**. The native form takes names, options and choices from the worker. Execution calls the original plugin.

@@ -28,6 +28,20 @@ R"panel(((nativeColor,wrappedHeight) => {
     // The open path holds the parent menu items, never plugin actions.
     const menuViewport={left:false,below:2048};
     let menuPath=[], column=0, columnWidth=0;
+    const recordBox=globalThis.document?.[Symbol.for("betterphoenix.box")];
+    const surface={revision:0,dx:0,dy:0,root:null};
+    let dropTargets=[];
+    function translate(ops,dx,dy) {
+        for (const op of ops) {
+            if (op[0]===4 || op[0]===5) continue; // opacity delimiters
+            op[1]+=dx;
+            op[2]+=dy;
+        }
+        for (const hit of hits) { hit.x+=dx; hit.y+=dy; }
+        for (const area of dropTargets) { area.x+=dx; area.y+=dy; }
+        surface.dx+=dx;
+        surface.dy+=dy;
+    }
     function setHover(path) {
         hover=path;
         document.hoveredElements=path ? new WeakSet(path) : undefined;
@@ -272,7 +286,7 @@ R"panel(    function tree(node, parent, depth, budget) {
             else style[k] = resolve(style,style[k]);
         }
         const base = parent?.fs ?? 16;
-        const item = {node,style,vars,tag:node.tagName,props:node.props||node,children:[],
+        const item = {node,style,vars,tag:node.tagName,props:node.props||node,children:[],order:-budget.nodes,
             pointer:style["pointer-events"] ?? parent?.pointer,
             inert:parent?.inert || !!(node.props||node).inert,
             fs:Math.max(1,Math.min(128,pixels(style["font-size"],base,base,base))),
@@ -295,6 +309,9 @@ R"panel(    function tree(node, parent, depth, budget) {
             }
             return item;
         }
+        // Only leaves paint their own text. Reading a container's public
+        // textContent would measure every descendant again at each ancestor.
+        item.run=node.childNodes?.length ? "" : String(node.textContent??"").slice(0,2048);
         for (const child of node.childNodes||[]) {
             if (popupRoot && item.props.role==="menuitem" && (child.props||child).role==="menu") {
                 item.branch=true;
@@ -311,7 +328,31 @@ R"panel(    function tree(node, parent, depth, budget) {
         return item.node.nodeType===3 || (item.style.display
             ? ["inline","inline-block","inline-flex","inline-grid"].includes(item.style.display) : inlineTags.has(item.tag));
     }
-    function layout(item, width, height) {
+    // A run can be nested under inline wrappers (for example a link
+    // containing a strong label and an icon). Measure those children as
+    // a group. Unknown block or flex widths keep the normal sizing path.
+    function inlineWidth(item, available, depth=0) {
+        if (depth>6 || !inlineChild(item)) return -1;
+        const {style:s,fs}=item;
+        const horizontal=key=>pixels(s[key+"-left"],fs,available)+pixels(s[key+"-right"],fs,available);
+        let width=pixels(s.width,fs,available,-1);
+        if (width<0) {
+            if (item.run) width=wrap(item,String(item.run).slice(0,2048),available,true) ?? -1;
+            else if (item.children.length && !["inline-flex","inline-grid"].includes(s.display)) {
+                width=0;
+                for (const child of item.children) {
+                    if (child.style.position==="absolute") continue;
+                    const childWidth=inlineWidth(child,available,depth+1);
+                    if (childWidth<0) return -1;
+                    width+=childWidth;
+                }
+            }
+            if (width<=0) return -1;
+            width+=horizontal("padding");
+        }
+        return Math.min(available,width+horizontal("margin"));
+    }
+    function layout(item, width, height, stretch) {
         const {node,tag,style:s,fs,children,props}=item;
         const px=(v,basis=width,fallback=0)=>pixels(v,fs,basis,fallback);
         const [mt,mr,mb,ml]=sides.map(k=>px(s["margin-"+k]));
@@ -321,7 +362,7 @@ R"panel(    function tree(node, parent, depth, budget) {
         const row=flex ? s["flex-direction"]!=="column" :
             !grid && children.length>0 && children.every(inlineChild);
         const gap=px(s[row?"column-gap":"row-gap"]??s.gap??props.gap?.toString());
-        let text=item.run ?? String(node.textContent??"").slice(0,2048);
+        let text=item.run;
         if (s["text-transform"]==="uppercase") text=text.toUpperCase();
         const img=tag==="IMG"||tag==="SVG";
         const range=tag==="INPUT"&&props.type==="range";
@@ -334,7 +375,7 @@ R"panel(    function tree(node, parent, depth, budget) {
             item.file=true;
             text=String(props.placeholder||"Choose a file…").slice(0,120);
         }
-        let h=px(s.height,height,0);
+        let h=px(s.height,height,stretch??0);
         let w=px(s.width,width,img&&h ? h : width-ml-mr);
         if (img && !h) h=w;
         w=Math.max(0,px(s["min-width"]),Math.min(w,px(s["max-width"],width,Infinity)));
@@ -344,8 +385,7 @@ R"panel(    function tree(node, parent, depth, budget) {
             for (const c of children) {
                 const fixedWidth=pixels(c.style.width,c.fs,w,-1);
                 if (fixedWidth>=0) natural+=fixedWidth;
-                else if (c.node.textContent)
-                    natural+=wrap(c,String(c.node.textContent).slice(0,2048),w,true) ?? w;
+                else if (c.run) natural+=wrap(c,c.run,w,true) ?? w;
                 else { natural=w; break; }
             }
             w=Math.min(w,natural);
@@ -358,15 +398,13 @@ R"panel(    function tree(node, parent, depth, budget) {
             if (size>=0) return size+pixels(cs["margin-left"],c.fs,inside)+pixels(cs["margin-right"],c.fs,inside);
             // Adjacent text nodes and inline marks take their measured width.
             // Keep flex children on their own sizing path.
-            if (row && !flex && !c.children.length && wrappedHeight) {
-                const run=c.run ?? c.node.textContent;
-                const size=run && wrap(c,String(run).slice(0,2048),inside,true);
-                if (size) return Math.min(inside,size+["left","right"].reduce((n,side)=>n+
-                    pixels(cs["padding-"+side],c.fs,inside)+pixels(cs["margin-"+side],c.fs,inside),0));
+            if (row && !flex && wrappedHeight) {
+                const measured=inlineWidth(c,inside);
+                if (measured>=0) return measured;
             }
             // A neutral wrapper around a fixed-size child has that
             // child's intrinsic width. Leave the rest for adjacent text.
-            if (c.children.length===1 && !c.node.textContent && !cs.flex && !cs["flex-grow"]) {
+            if (c.children.length===1 && !c.run && !cs.flex && !cs["flex-grow"]) {
                 const child=c.children[0],style=child.style;
                 if (style.position!=="absolute" && style.width && !style.width.includes("%")) {
                     const fixed=pixels(style.width,child.fs,inside,-1);
@@ -438,10 +476,15 @@ R"panel(    function tree(node, parent, depth, budget) {
             c.y+=(h-pt-pb-c.outerH)/2;
         for(const c of children) if(c.style.position==="absolute") {
             const cs=c.style;
-            layout(c,inside,h);
-            c.x+=pl+px(cs.left,inside);
-            c.y+=pt+px(cs.top,h);
-            if (cs.right!==undefined) c.align=2;
+            const inset=(name,span)=>cs[name]==null || cs[name]==="auto" ? null : pixels(cs[name],c.fs,span);
+            const left=inset("left",inside),right=inset("right",inside);
+            const top=inset("top",h),bottom=inset("bottom",h);
+            const fillWidth=left!=null && right!=null && (!cs.width || cs.width==="auto");
+            const stretch=top!=null && bottom!=null ? Math.max(0,h-top-bottom) : undefined;
+            layout(c,fillWidth ? Math.max(0,inside-left-right) : inside,h,stretch);
+            c.x+=pl+(left ?? (right==null ? 0 : inside-c.outerW-right));
+            c.y+=pt+(top ?? (bottom==null ? 0 : h-c.outerH-bottom));
+            if (left==null && right!=null && !cs.width) c.align=2;
             if (cs.transform?.includes("translate(-50%")) {
                 c.x-=c.w/2;
                 c.y-=c.h/2;
@@ -511,12 +554,13 @@ R"panel(    // Map nested SVG viewports once. The same bounds drive paths and
         }
     }
 )panel"
-R"panel(    function draw(item,left,top,ops,ancestors,legend) {
+R"panel(    function draw(item,left,top,ops,ancestors,legend,dragId=0,dropParent=false) {
         const {node,tag,style:s,props,fs,fg,children,text,w,h}=item;
         if (!(w>0&&h>0)) return;
         const group=item.opacity<1 ? ops.length : -1;
         const x=left+item.x,y=top+item.y;
         const rect=[x,y,w,h], path=[node,...ancestors];
+        if (recordBox && node.nodeType===1) recordBox(node,surface,x,y,w,h);
         const background=color(s["background-color"]);
         const radius=pixels(s["border-radius"],fs,w);
         if (background) ops.push([0,...rect,background,radius]);
@@ -539,9 +583,20 @@ R"panel(    function draw(item,left,top,ops,ancestors,legend) {
             !path.some(n => { const p=n.props||n; return p.inert || String(p["aria-hidden"])==="true"; });
         const hint=!popupRoot && (props.title!=null || props.onMouseEnter || props.onMouseLeave ||
             node.onmouseenter || node.onmouseleave || node.listeners?.mouseenter?.length || node.listeners?.mouseleave?.length);
-        const interactive = enabled && (action||context||focusable||hoverSelectors(node).some(test=>test(node)));
+        const dragSource=!popupRoot && enabled && !item.range && (props.draggable===true || props.draggable==="true");
+        const dropArea=!popupRoot && enabled && !item.inert && item.pointer!=="none" &&
+            (dropParent || props.onDragOver || props.onDrop || props.onDragEnter || props.onDragLeave ||
+             node.ondragover || node.ondrop || node.ondragenter || node.ondragleave ||
+             node.listeners?.dragover?.length || node.listeners?.drop?.length ||
+             node.listeners?.dragenter?.length || node.listeners?.dragleave?.length);
+        if (dropArea && node.nodeType===1) dropTargets.push({node,x,y,w,h,path});
+        // A nested label or icon can have its own hit region. Keep the nearest
+        // draggable ancestor as the source until a new handle or a field.
+        if (item.range || field || !enabled) dragId=0;
+        const interactive = enabled && (action||context||focusable||dragSource||hoverSelectors(node).some(test=>test(node)));
         if (!item.inert && item.pointer!=="none" && (hint||interactive)) {
-            if ((item.range||focusable) && !controlIds.has(node)) controlIds.set(node,nextControlId++);
+            if ((item.range||focusable||dragSource) && !controlIds.has(node)) controlIds.set(node,nextControlId++);
+            if (dragSource) dragId=controlIds.get(node);
             const id=focusable ? controlIds.get(node) : 0;
             const inputCheck=tag==="INPUT" && props.type==="checkbox";
             const check=inputCheck || props.role==="switch" || props.role==="checkbox" || props.role==="radio";
@@ -553,8 +608,9 @@ R"panel(    function draw(item,left,top,ops,ancestors,legend) {
                 : check ? String(inputCheck ? !!(props.checked??node.checked??props.defaultChecked) : props["aria-checked"]??false).slice(0,8)
                 : expanded ? String(props["aria-expanded"]).slice(0,5) : "";
             const label=id ? controlName(item)||legend?.text||"" : "";
-            const hit={x,y,w,h,node,path,column,branch:item.branch,submenu:item.submenu,action:enabled&&action,context:enabled&&context,tab,id,role,value,
-                hand:enabled && (action || s.cursor==="pointer"),label,inputCheck,range:enabled&&item.range?controlIds.get(node):0};
+            const hit={x,y,w,h,node,path,column,order:item.order,branch:item.branch,submenu:item.submenu,action:enabled&&action,context:enabled&&context,tab,id,role,value,
+                dragId,
+                hand:enabled && (action || dragSource || s.cursor==="pointer"),label,inputCheck,range:enabled&&item.range?controlIds.get(node):0};
             if (inputCheck && hit.action && legend && !legend.target) {
                 legend.target=hit;
                 // An enclosing label shares the checkbox's pointer action
@@ -589,7 +645,19 @@ R"panel(    function draw(item,left,top,ops,ancestors,legend) {
             }
             if (tag==="LABEL" && !item.inert && item.pointer!=="none" && !action)
                 legend={text:controlName(item),start:hits.length,box:{x,y,w,h,node,path,column,role:"",value:"",label:""}};
-            for(const c of children) draw(c,x,y,ops,path,legend);
+            // Sort only when a sibling requests explicit stacking. Use the
+            // same order for pixels and pointer targets, never for layout.
+            let paintOrder=children;
+            if (children.length>1 && children.some(c=>c.style["z-index"]!=null)) {
+                const stackable=["flex","grid","inline-flex","inline-grid"].includes(s.display);
+                const level=c=>{
+                    if (!stackable && (!c.style.position || c.style.position==="static")) return 0;
+                    const n=Number(c.style["z-index"]);
+                    return Number.isSafeInteger(n) ? n : 0;
+                };
+                paintOrder=children.slice().sort((a,b)=>level(a)-level(b));
+            }
+            for(const c of paintOrder) draw(c,x,y,ops,path,legend,dragId,!!dropArea);
         }
         // Opacity alone does not remove an element from pointer hit testing.
         if(item.opacity===0) ops.length=group;
@@ -646,12 +714,16 @@ R"panel(    function draw(item,left,top,ops,ancestors,legend) {
         preparedRules=next;
         preparedCss=css;
     }
-    function paint(width, popup = false, overrides = "", now = 0, reduced = false, detached, maxHeight = 2048) {
+)panel"
+R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduced = false, detached, maxHeight = 2048) {
         measures=0;
         frameTime=now;
         moving=false;
         reduceMotion=reduced || popup || !!detached;
         hits=[];
+        dropTargets=[];
+        ++surface.revision;
+        surface.dx=surface.dy=0;
         if(popup && popupRoot!==document.popup) { popupRoot=document.popup; menuPath=[]; setHover(undefined); }
         const css=(detached?detached.baseCss:popup?menuCss:"")+document.head.childNodes.filter(n=>n.tagName==="STYLE").map(n=>n.textContent).join("\n");
         if(css.length>131072) throw Error("Stylesheet too large");
@@ -681,7 +753,9 @@ R"panel(    function draw(item,left,top,ops,ancestors,legend) {
             }
         }
         styleRoot=detached || (popup?popupRoot:dialog||document.body);
+        surface.root=styleRoot;
         let root=tree(styleRoot,null,0,{nodes:2048});
+        if (!root) return [0,[],[],0];
         // A single viewport-anchored surface only needs a bitmap of its own size.
         // Keep mixed content, named slots and positioned ancestors in normal layout.
         let placement;
@@ -698,7 +772,7 @@ R"panel(    function draw(item,left,top,ops,ancestors,legend) {
                 placement=[Math.ceil(root.outerW),Math.round(x),Math.round(y)];
                 break;
             }
-            if (s.position || s["background-color"] || s["background-image"] || child.node.textContent || child.props.onClick) break;
+            if (s.position || s["background-color"] || s["background-image"] || child.run || child.props.onClick) break;
             parent=child;
         }
         if (!placement) layout(root,width,0);
@@ -728,8 +802,7 @@ R"panel(    function draw(item,left,top,ops,ancestors,legend) {
             // left or up. Opacity group delimiters contain no coordinates.
             const dx=menuViewport.left ? column*width : 0;
             if (dx || top) {
-                for (const op of ops) if (op[0]<=3) { op[1]+=dx; op[2]-=top; }
-                for (const hit of hits) { hit.x+=dx; hit.y-=top; }
+                translate(ops,dx,-top);
                 surfaceHeight-=top;
             }
             if (column || rise) placement=[(column+1)*width,dx,rise-top];
@@ -764,8 +837,7 @@ R"panel(    function draw(item,left,top,ops,ancestors,legend) {
             revealFocus=false;
             scroll.top=Math.max(0,Math.min(scroll.limit,Math.round(scroll.top)));
             if (scroll.top) {
-                for (const op of ops) if (op[0]<=3) op[2]-=scroll.top;
-                for (const hit of hits) hit.y-=scroll.top;
+                translate(ops,0,-scroll.top);
             }
             if (scroll.limit) {
                 const thumb=Math.max(12,scroll.page*scroll.page/surfaceHeight);
@@ -776,9 +848,10 @@ R"panel(    function draw(item,left,top,ops,ancestors,legend) {
         }
         if (ops.some(op=>op[0]===4)) boundGroups(ops);
         return [Math.ceil(surfaceHeight),ops,hits.map(r=>[r.x,r.y,r.x+r.w,r.y+r.h,r.range,
-            r.id,r.label,r.role,r.value,focused===r.node?1:0,r.hand?1:0]),moving?1:0,tooltip(),placement];
+            r.id,r.label,r.role,r.value,focused===r.node?1:0,r.hand?1:0,r.dragId||0]),moving?1:0,tooltip(),placement];
     }
 )panel"
+#include "panel_drag.inc"
 R"panel(    function send(node,prop,value) {
         if(typeof node.props?.[prop]==="function") {
             if(globalThis.VencordHost?.event) return VencordHost.event(node,prop,value);
@@ -874,6 +947,7 @@ R"panel(    function send(node,prop,value) {
     }
     function controlName(item, depth=0) {
         const {props,text}=item;
+        if (depth && String(props["aria-hidden"])==="true") return "";
         const name=props["aria-label"] || props.alt || props.title || text;
         if (name) return String(name).slice(0,256);
         if (depth<6) for (const child of item.children) {
@@ -900,7 +974,7 @@ R"panel(    function send(node,prop,value) {
             if (scrollKey(key)) return true;
         }
         const choices=hits.filter(h=>h.id && h.node.isConnected && !(h.node.props||h.node).disabled)
-            .sort((a,b)=>(a.tab||Infinity)-(b.tab||Infinity));
+            .sort((a,b)=>(a.tab||Infinity)-(b.tab||Infinity) || a.order-b.order);
         const hit=choices.find(h=>id ? h.id===id : h.node===focused);
         if (id && !hit) return false;
         if (dialog && hit && (key==="Enter" || key===" " || key==="ContextMenu") &&
@@ -956,7 +1030,9 @@ R"panel(    function send(node,prop,value) {
     }
     function event(x,y,type,rangeId=0) {
         if (type.startsWith("key:")) return keyboard(type.slice(4),rangeId);
-        if (!popupRoot && dialog!==document.bpDialog) return false;
+        if (type==="dragcancel") return finishDrag(x,y,false);
+        if (!popupRoot && dialog!==document.bpDialog) return finishDrag(x,y,false);
+        if (type==="dragstart" || type==="dragover" || type==="drop") return dragEventAt(x,y,type,rangeId);
         if (type==="files") return finishFiles(rangeId,x,y);
         if (type==="edit") return finishEdit(rangeId,x,y);
         if(rangeId) {

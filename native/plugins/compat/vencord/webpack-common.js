@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import React from "react";
 import { composer } from "./api-Commands";
+import { parse } from "./markup";
 import { useStateFromStores } from "./hooks";
 import { Modal, openModal, closeModal, openModalLazy, closeAllModals, modalComponents } from "./modals";
 import { components as Menu } from "./menu";
-import { Select, TextArea, TextInput } from "./inputs";
-export { React, Select, TextArea, TextInput };
+import { Checkbox, Select, TextArea, TextInput } from "./inputs";
+export { React, Checkbox, Select, TextArea, TextInput };
 export const {
     useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState
 } = React;
@@ -137,7 +138,7 @@ function codeBlock({ content, lang }) {
     }
     return React.createElement("div", { className: "bp-code-block", lang }, blocks);
 }
-export const Parser = { defaultRules: { codeBlock: { react: codeBlock } } };
+export const Parser = { parse, defaultRules: { codeBlock: { react: codeBlock } } };
 
 const modules = globalThis.VencordHost.modules;
 modules.set("modals", { Modal, openModal, closeModal, openModalLazy, closeAllModals, ...modalComponents });
@@ -146,7 +147,7 @@ modules.set("parser", Parser);
 modules.set("flux", Flux);
 modules.set("context-menu", ContextMenuApi);
 modules.set("menu-components", Menu);
-modules.set("common", { showToast, Clickable, Tooltip, Slider, Select, TextArea, TextInput, useStateFromStores });
+modules.set("common", { showToast, Clickable, Tooltip, Slider, Checkbox, Select, TextArea, TextInput, useStateFromStores });
 modules.set("button-classes", {
     button: "bp-button", buttonWrapper: "bp-button-wrapper", notificationDot: "bp-notification-dot"
 });

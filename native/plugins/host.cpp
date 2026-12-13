@@ -537,9 +537,21 @@ bool PluginHost::pollView(const std::wstring& id, std::string& response) {
     return it != impl_->workers.end() && it->second->pollView(response);
 }
 
-bool PluginHost::start(const std::wstring& id) {
+const PluginRegistrySnapshot& PluginHost::registrySnapshot() const { return impl_->snapshot; }
+const std::string& PluginHost::panelCss() const { return impl_->panelCss; }
+
+bool PluginHost::settingsDialogOpen(const std::wstring& id) const {
+    const auto* p=impl_->byId(id);
+    return p && p->jsRuntime && static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->settingsDialogOpen();
+}
+
+bool PluginHost::start(const std::wstring& id) { return loadModule(id,false); }
+bool PluginHost::startSettings(const std::wstring& id) { return loadModule(id,true); }
+
+bool PluginHost::loadModule(const std::wstring& id, bool settingsOnly) {
     auto* p = impl_->byId(id);
     if (!p || !p->available) return false;
+    if (settingsOnly && (!impl_->workerApp.empty() || !p->canConfigure())) return false;
     if (p->running) return true;
     if (p->runtime == L"js") {
         if (!fs::exists(p->entryFile) || (!p->spriteFile.empty() && !fs::exists(p->spriteFile))) { p->status = L"Plugin source or sprite is missing"; return false; }
@@ -551,13 +563,16 @@ bool PluginHost::start(const std::wstring& id) {
             p->status = L"Running in a separate process";
             return true;
         }
-        auto* runtime = new bp::compat::JsCompatRuntime(clientWindow(), p->spriteFile, p->entryFile);
+        auto* runtime = new bp::compat::JsCompatRuntime(clientWindow(), settingsOnly ? fs::path{} : p->spriteFile, p->entryFile);
         if (p->folderPackage && p->spriteFile.empty() && !vencord::generated(p->entryFile))
             runtime->setPackageRoot(p->directory);
         runtime->setPluginCatalog(impl_->catalog);
         runtime->setThemeCatalog(impl_->themes);
-        runtime->setPluginRequests(impl_->requests);
-        runtime->setCommandWindow(impl_->commandWindow);
+        if (settingsOnly) runtime->enableSettingsOnly();
+        else {
+            runtime->setPluginRequests(impl_->requests);
+            runtime->setCommandWindow(impl_->commandWindow);
+        }
         runtime->setPluginLookup([this](const std::string& key) { return impl_->enabledKeys.contains(key); });
         runtime->setClientWindowResolver([this] { return clientWindow(); });
         runtime->setMotionPreference(motionPreference_);
@@ -573,7 +588,12 @@ bool PluginHost::start(const std::wstring& id) {
             delete runtime;
             return false;
         }
-        if (p->capabilities & BPH_CAP_MEDIA_READ) {
+        if (settingsOnly && !runtime->hasSettings()) {
+            p->status=L"This plugin doesn't expose a settings editor before it starts.";
+            delete runtime;
+            return false;
+        }
+        if (!settingsOnly && (p->capabilities & BPH_CAP_MEDIA_READ)) {
             try {
                 const auto saved = addon::Store(impl_->workspace).load(switchOwner(*p, impl_->workspace));
                 const auto source = saved.contains("player") ? narrowToWide(saved.at("player")) : std::wstring{};
@@ -588,7 +608,7 @@ bool PluginHost::start(const std::wstring& id) {
         p->jsRuntime = runtime;
         p->running = true;
         // BetterDiscord contract: module.exports.start() after evaluation.
-        if (runtime->hasLifecycle() && !runtime->invokeLifecycle("start")) {
+        if (!settingsOnly && runtime->hasLifecycle() && !runtime->invokeLifecycle("start")) {
             p->status = runtime->lastError();
             runtime->stop();
             delete runtime;
@@ -599,7 +619,7 @@ bool PluginHost::start(const std::wstring& id) {
         if (!runtime->flushStorage(true)) {
             stop(id); p->status = L"Could not save plugin settings."; return false;
         }
-        p->status = L"Running";
+        p->status = settingsOnly ? L"Settings open" : L"Running";
         return true;
     }
     if (!p->status.empty() && p->status.find(L"missing") != std::wstring::npos) return false;
@@ -672,7 +692,7 @@ void PluginHost::stop(const std::wstring& id) {
     if (p->jsRuntime) {
         auto* runtime = static_cast<bp::compat::JsCompatRuntime*>(p->jsRuntime);
         // BetterDiscord contract: module.exports.stop() before teardown.
-        if (runtime->hasLifecycle()) runtime->invokeLifecycle("stop");
+        if (!runtime->settingsOnly() && runtime->hasLifecycle()) runtime->invokeLifecycle("stop");
         delete runtime;
         p->jsRuntime = nullptr;
     }
@@ -696,6 +716,10 @@ std::wstring PluginHost::stopTimedOut() {
         }
         const auto* runtime = static_cast<bp::compat::JsCompatRuntime*>(plugin.jsRuntime);
         if (!runtime || !runtime->timedOut()) continue;
+        if (runtime->settingsOnly()) {
+            stop(plugin.id);
+            return plugin.name + L" settings took too long and were closed.";
+        }
         const bool saved = setEnabled(plugin.id, false, plan(plugin.id, false).also);
         if (!saved) stop(plugin.id);
         return plugin.name + (saved ? L" took too long and was disabled." : L" timed out. Stopped for this session only.");

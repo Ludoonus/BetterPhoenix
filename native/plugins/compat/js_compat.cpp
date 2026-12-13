@@ -24,6 +24,8 @@
 #include "popup.hpp"
 #include "dialog_backdrop.hpp"
 #include <shellapi.h>
+#include <cmath>
+#include <icu.h>
 #include "vencord_runtime.hpp"
 #include "account_anchor.hpp"
 #include "web_workers.hpp"
@@ -140,7 +142,8 @@ struct JsCompatRuntime::Impl {
     bool allowMediaControl{};
     ULONGLONG deadline = 0;
     bool interrupted = false;
-    void budget(DWORD ms) { deadline = GetTickCount64() + ms; }
+    ULONGLONG textDelay=0;
+    void budget(DWORD ms) { deadline = GetTickCount64() + ms; textDelay=0; }
     JSContext* context = nullptr;
     JSValue global = JS_UNDEFINED;
     struct Frame { uint32_t id; JSValue callback; };
@@ -218,7 +221,17 @@ struct JsCompatRuntime::Impl {
     POINT pointer{};
     bool hoverChanged = false;
     bool acceptsInput = false;
-    struct Press { POINT point; bool context; uint32_t range; bool drag; };
+    enum class Transfer { none, start, over, drop, cancel };
+    struct Press {
+        POINT point;
+        bool context;
+        uint32_t range;
+        bool drag;
+        Transfer transfer=Transfer::none;
+    };
+    uint32_t dragSource=0;
+    POINT dragOrigin{};
+    bool draggingItem=false;
     std::vector<Press> clicks;
     panel::FilePicker files;
     panel::InlineEdit editor{[this]() { requestInputFrame(); }};
@@ -336,6 +349,29 @@ struct JsCompatRuntime::Impl {
         return -1;
     }
 
+    void cancelItemDrag() {
+        if (draggingItem) {
+            if (!clicks.empty() && clicks.back().transfer==Transfer::over) clicks.pop_back();
+            clicks.push_back({dragOrigin,false,dragSource,true,Transfer::cancel});
+            requestInputFrame();
+        }
+        dragSource=0;
+        draggingItem=false;
+    }
+    void moveItem(POINT point) {
+        if (!draggingItem) {
+            if (std::abs(point.x-dragOrigin.x)<GetSystemMetrics(SM_CXDRAG) &&
+                std::abs(point.y-dragOrigin.y)<GetSystemMetrics(SM_CYDRAG)) return;
+            if (clicks.size()>5) return; // Start, move and release must all fit.
+            clicks.push_back({dragOrigin,false,dragSource,true,Transfer::start});
+            draggingItem=true;
+        }
+        if (!clicks.empty() && clicks.back().transfer==Transfer::over)
+            clicks.back().point=point;
+        else if (clicks.size()<7)
+            clicks.push_back({point,false,dragSource,true,Transfer::over});
+    }
+
     // This subclass only runs on the worker's own layered window. Queue
     // callbacks until the tick to avoid re-entering JS while presenting.
     static LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data) {
@@ -360,6 +396,12 @@ struct JsCompatRuntime::Impl {
         case WM_GETDLGCODE:
             return DLGC_WANTALLKEYS;
         case WM_KEYDOWN:
+            if (wp==VK_ESCAPE && self.dragSource) {
+                self.cancelItemDrag();
+                self.pressed=-1;
+                if (GetCapture()==w) ReleaseCapture();
+                return 0;
+            }
             if (!self.keyboard || self.popup.active()) return 0;
             switch (wp) {
             case VK_ESCAPE:
@@ -415,23 +457,33 @@ struct JsCompatRuntime::Impl {
         case WM_RBUTTONDOWN:
         case WM_LBUTTONDOWN:
             self.tooltip.close();
+            self.cancelItemDrag();
             self.rightPressed = msg == WM_RBUTTONDOWN;
             self.pressed = self.hit(point);
             self.activeRange = self.pressed >= 0 && !self.rightPressed ? self.hitRegions[self.pressed].rangeId : 0;
-            if (self.pressed >= 0) SetCapture(w);
+            self.dragOrigin=point;
+            if (self.pressed>=0 && !self.rightPressed && !self.activeRange)
+                self.dragSource=self.hitRegions[self.pressed].dragId;
+            if (self.pressed >= 0 && GetCapture()!=w) SetCapture(w);
             return 0;
         case WM_RBUTTONUP:
         case WM_LBUTTONUP:
-            if (self.pressed >= 0 && self.rightPressed == (msg == WM_RBUTTONUP) &&
+            if (self.draggingItem && msg==WM_LBUTTONUP) {
+                self.clicks.push_back({point,false,self.dragSource,true,Transfer::drop});
+                self.draggingItem=false;
+            } else if (self.draggingItem) self.cancelItemDrag();
+            else if (self.pressed >= 0 && self.rightPressed == (msg == WM_RBUTTONUP) &&
                 (self.activeRange || self.pressed == self.hit(point)) && self.clicks.size() < 8)
                 self.clicks.push_back({point,self.rightPressed,self.activeRange,false});
             if (!self.clicks.empty()) self.requestInputFrame();
+            self.dragSource=0;
             self.activeRange = 0;
             self.pressed = -1;
             if (GetCapture() == w) ReleaseCapture();
             return 0;
         case WM_CANCELMODE:
         case WM_CAPTURECHANGED:
+            self.cancelItemDrag();
             if (self.activeRange && !self.clicks.empty() && self.clicks.back().drag &&
                 self.clicks.back().range == self.activeRange) self.clicks.pop_back();
             self.activeRange = 0;
@@ -439,7 +491,8 @@ struct JsCompatRuntime::Impl {
             if (msg == WM_CANCELMODE && GetCapture()==w) ReleaseCapture();
             return 0;
         case WM_MOUSEMOVE: {
-            if ((wp & MK_LBUTTON) && self.activeRange) {
+            if ((wp & MK_LBUTTON) && self.dragSource) self.moveItem(point);
+            else if ((wp & MK_LBUTTON) && self.activeRange) {
                 // Coalesce high-frequency samples and reserve room for release.
                 if (!self.clicks.empty() && self.clicks.back().drag && self.clicks.back().range == self.activeRange)
                     self.clicks.back().point = point;
@@ -454,7 +507,7 @@ struct JsCompatRuntime::Impl {
                 TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, w, 0};
                 TrackMouseEvent(&track);
             }
-            if (self.hoverChanged || !self.clicks.empty()) self.requestInputFrame(self.activeRange!=0);
+            if (self.hoverChanged || !self.clicks.empty()) self.requestInputFrame(self.activeRange!=0 || self.draggingItem);
             return 0;
         }
         case WM_MOUSELEAVE:
@@ -490,6 +543,12 @@ struct JsCompatRuntime::Impl {
         clicks.clear();
         for (const auto& press : pending) {
             if (popup.active()) popup.close(context,global);
+            if (press.transfer!=Transfer::none) {
+                const char* type=press.transfer==Transfer::start ? "dragstart" :
+                    press.transfer==Transfer::over ? "dragover" : press.transfer==Transfer::drop ? "drop" : "dragcancel";
+                invoke(press.point,type,press.range);
+                continue;
+            }
             userAction = !press.context && !press.drag;
             invoke(press.point, press.context ? "context" : press.drag ? "drag" : "click",press.range);
             userAction = false;
@@ -499,12 +558,19 @@ struct JsCompatRuntime::Impl {
 
     void resetPointer() {
         tooltip.close();
+        const auto cancelled=draggingItem ? dragSource : 0;
+        draggingItem=false;
+        dragSource=0;
         if (overlay && GetCapture() == overlay) ReleaseCapture();
         activeRange = 0;
         pressed = hovered = -1;
         pointer = {-1, -1};
         hoverChanged = true;
         clicks.clear();
+        if (cancelled) {
+            clicks.push_back({dragOrigin,false,cancelled,true,Transfer::cancel});
+            requestInputFrame();
+        }
     }
 
     bool allocateBitmap(int width, int height) {
@@ -647,7 +713,7 @@ struct JsCompatRuntime::Impl {
         if (changed) frame.paint(sheet, sheetWidth, sheetHeight, reinterpret_cast<uint8_t*>(pixels), true);
         if (presentLayer(client, target, changed)) lastSprite = frame;
     }
-    bool started = false;
+    bool started = false, hadEventTurn = false;
     unsigned long long ticks = 0;
     unsigned long long framesRendered = 0;
     std::deque<std::string> log;
@@ -688,12 +754,27 @@ struct JsCompatRuntime::Impl {
     bool clientFocused = false;
     JSValue lifecycle = JS_UNDEFINED;
     bool hasLifecycle = false;
+    bool settingsOnly = false, requestedDialog = false;
     bool betterDiscord = false;
 };
 
 JsCompatRuntime* JsCompatRuntime::fromContext(JSContext* ctx) {
     auto it = registry().byContext.find(ctx);
     return it == registry().byContext.end() ? nullptr : it->second;
+}
+
+// The OS occasionally pauses while resolving fonts. Only charge the
+// measured GDI+ section, after converting all JS arguments, to this small
+// separate allowance. Neither callbacks nor arbitrary JS get extra time.
+void panel::accountTextTime(JSContext* ctx,std::chrono::steady_clock::duration elapsed) {
+    const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+    if (ms<1) return;
+    auto* runtime=JsCompatRuntime::fromContext(ctx);
+    if (!runtime) return;
+    auto* state=runtime->impl();
+    const auto credit=std::min<ULONGLONG>(300-state->textDelay,static_cast<ULONGLONG>(ms));
+    state->textDelay+=credit;
+    state->deadline+=credit;
 }
 
 // A new Quick CSS revision can contain 1,024 selectors. Parse it once per
@@ -1218,7 +1299,7 @@ static JSValue loadCommandApi(JSContext* ctx,JSValueConst,int,JSValueConst*) {
     panel::Value factory(ctx,JS_Eval(ctx,source,sizeof(source)-1,"<command-api>",JS_EVAL_TYPE_GLOBAL));
     if (JS_IsException(factory.v)) return JS_EXCEPTION;
     const auto* self=JsCompatRuntime::fromContext(ctx);
-    JSValue args[] = { JS_NewBool(ctx,self && self->hasCommandWindow()),
+    JSValue args[] = { JS_NewBool(ctx,self && self->canRegisterCommands()),
         JS_NewCFunction(ctx,commandPresence,"presence",1) };
     auto result=JS_Call(ctx,factory.v,JS_UNDEFINED,2,args);
     for (auto arg:args) JS_FreeValue(ctx,arg);
@@ -1559,6 +1640,7 @@ R"JS(
         Object.defineProperties(target, {
             React: {get: () => react().React},
             ReactDOM: {get: () => react().ReactDOM},
+            ReactUtils: {get: () => react().ReactUtils},
             Components: {get: () => react().Components},
             Utils: {value: utils},
             Webpack: {value: webpack}
@@ -2007,7 +2089,7 @@ bool JsCompatRuntime::start(Prepare prepare) {
     JS_SetPropertyStr(i->context,desktop,"open",
         JS_NewCFunctionMagic(i->context,desktopAction,"open",1,JS_CFUNC_generic_magic,1));
     JS_SetPropertyStr(i->context,i->global,"BetterPhoenixUI",desktop);
-    if (!installPluginApi(i->context, i->cleanup, i->tree,hasCommandWindow())) {
+    if (!installPluginApi(i->context, i->cleanup, i->tree,canRegisterCommands())) {
         error_ = L"Unable to initialize the plugin API.";
         stop();
         return false;
@@ -2123,6 +2205,7 @@ bool JsCompatRuntime::start(Prepare prepare) {
         error_ = L"Could not start the plugin timer."; stop(); return false;
     }
 
+    i->hadEventTurn = false;
     i->started = true;
     return true;
 }
@@ -2284,6 +2367,16 @@ bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& wid
             if (!JS_IsException(lenVal) && JS_ToUint32(ctx, &n, lenVal) == 0) {
                 for (uint32_t k = 0; k < n && !overflow; ++k) {
                     JSValue child = JS_GetPropertyUint32(ctx, kids, k);
+                    // A text-only element is one styled row. Containers with
+                    // multiple children are painted recursively, exactly once.
+                    if (n==1 && JS_IsObject(child)) {
+                        panel::Value type(ctx,JS_GetPropertyStr(ctx,child,"nodeType"));
+                        if (type.u32()==3) {
+                            JS_FreeValue(ctx,child);
+                            n=0;
+                            break;
+                        }
+                    }
                     y = walk(ctx, child, y, rows, depth + 1);
                     JS_FreeValue(ctx, child);
                 }
@@ -2313,7 +2406,7 @@ bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& wid
                 }
                 JS_FreeValue(ctx, style);
             }
-            JSValue tc = JS_GetPropertyStr(ctx, node, "textContent");
+            JSValue tc = n ? JS_UNDEFINED : JS_GetPropertyStr(ctx, node, "textContent");
             if (JS_IsString(tc)) {
                 const char* s = JS_ToCString(ctx, tc);
                 if (s) { strncpy_s(textBuf, sizeof textBuf, s, _TRUNCATE); JS_FreeCString(ctx, s); }
@@ -2636,7 +2729,7 @@ void JsCompatRuntime::tick() {
     // viewport, with viewport-relative coordinates. Sampling the global
     // cursor every tick made the plugin chase the pointer off-window, so
     // the clipped cat blinked out and jumped. Dispatch only inside bounds.
-    if (!JS_IsUndefined(i->mouseCallback)) {
+    if (!i->settingsOnly && !JS_IsUndefined(i->mouseCallback)) {
         POINT cursor{};
         GetCursorPos(&cursor);
         POINT local = cursor;
@@ -2692,8 +2785,9 @@ void JsCompatRuntime::tick() {
     }
 
     i->runTimers(lastError_);
+    i->hadEventTurn = true;
     if (nativePanel_) {
-        for (int edge=0;edge<2;++edge) {
+        for (int edge=0;!i->settingsOnly && edge<2;++edge) {
             auto& stack=i->toasts[edge];
             if (!stack.active()) continue;
             i->budget(50);
@@ -2723,6 +2817,7 @@ void JsCompatRuntime::tick() {
             accountPanel = !dialogId && slot == "accountPanel" &&
                 root.get("childNodes").get("length").u32() != 0;
         }
+        if (i->settingsOnly && !i->requestedDialog) return;
         const bool dialogChanged=dialogId!=i->dialogId;
         if (dialogChanged) {
             i->files.cancel();
@@ -2737,6 +2832,16 @@ void JsCompatRuntime::tick() {
             i->wheelDelta=0;
             i->dialogId=dialogId;
             i->panelDirty=true;
+        }
+        if (i->settingsOnly && !dialogId) {
+            // Never display a plugin's body, account slot or notice over the
+            // manager, including the frame just after a modal is dismissed.
+            if (dialogChanged) {
+                i->setMotionTimer(false);
+                i->clearLayer();
+                i->lastSurfaceBuf.clear();
+            }
+            return;
         }
         const bool needsAccount = accountPanel && clientPid != GetCurrentProcessId();
         const UINT dpi = !accountPanel && !dialogId ? 96 : panelDpi_ ? panelDpi_(client) :
@@ -2933,6 +3038,13 @@ std::string JsCompatRuntime::commandView(const std::string& request) {
     return response;
 }
 
+void JsCompatRuntime::enableSettingsOnly() {
+    impl_->settingsOnly=true;
+    enableNativePanel();
+}
+bool JsCompatRuntime::settingsOnly() const { return impl_->settingsOnly; }
+bool JsCompatRuntime::settingsDialogOpen() const { return impl_->dialogId!=0; }
+
 bool JsCompatRuntime::hasSettings() {
     auto* i = impl_;
     if (!i || !i->context || !i->hasLifecycle || i->interrupted) return false;
@@ -2949,6 +3061,13 @@ bool JsCompatRuntime::hasSettings() {
 std::string JsCompatRuntime::editSettings(const std::string& request, const vencord::SettingViews* views) {
     if (!hasSettings()) return {};
     auto* i = impl_;
+    // A dialog is a separate user event. A newly launched worker may receive
+    // it before its first timer tick, while lazy imports still defer property
+    // reads for same-turn destructuring. Run the normal due tasks once.
+    if (!i->hadEventTurn && (i->betterDiscord || request=="dialog")) {
+        tick();
+        if (i->interrupted || !i->context) return {};
+    }
     auto* ctx = i->context;
     i->budget(150);
     std::string title;
@@ -2984,6 +3103,7 @@ std::string JsCompatRuntime::editSettings(const std::string& request, const venc
         panel::Value error(ctx, JS_GetException(ctx));
         return {};
     }
+    if (i->settingsOnly && (i->betterDiscord || request=="dialog")) i->requestedDialog=true;
     if (i->betterDiscord || !request.empty()) i->panelDirty = true;
     std::string out;
     if (!JS_IsString(result.v) || !readString(ctx, result.v, out) || !flushStorage()) return {};
@@ -2994,7 +3114,7 @@ bool JsCompatRuntime::hasLifecycle() const { return impl_ && impl_->hasLifecycle
 
 bool JsCompatRuntime::invokeLifecycle(const char* which) {
     auto* i = impl_;
-    if (!i || !i->hasLifecycle || !i->context || i->interrupted) return false;
+    if (!i || !i->hasLifecycle || !i->context || i->interrupted || i->settingsOnly) return false;
     lastError_.clear();
     i->budget(250);
     i->panelDirty = true;

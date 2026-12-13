@@ -227,9 +227,9 @@ int main(int argc, char** argv) {
         return 1;
     }
     runtime->tick();
-    if (!bp::test::checkPlayerFrame(*runtime, false) ||
-        !bp::test::clickPanel(*runtime, client, 160, 127)) {
-        std::puts("FAIL original component native pixels or input");
+    const bool playerFrame=bp::test::checkPlayerFrame(*runtime, false);
+    if (!playerFrame || !bp::test::clickPanel(*runtime, client, 160, 127)) {
+        std::puts(playerFrame ? "FAIL original player pause hit test" : "FAIL original player frame");
         host.stopAll(); DestroyWindow(client); CoUninitialize();
         return 1;
     }
@@ -291,7 +291,10 @@ int main(int argc, char** argv) {
             long x{},y{},w{},h{};
             POINT pt{160,127};
             if (!ClientToScreen(panel,&pt) || reader->accLocation(&x,&y,&w,&h,child)!=S_OK ||
-                pt.x<x || pt.y<y || pt.x>=x+w || pt.y>=y+h) return "accessible bounds";
+                pt.x<x || pt.y<y || pt.x>=x+w || pt.y>=y+h) {
+                std::printf("Pause control relative to expected center: %ld,%ld %ldx%ld\n",x-pt.x,y-pt.y,w,h);
+                return "accessible bounds";
+            }
             VARIANT picked{};
             if (reader->accHitTest(pt.x,pt.y,&picked)!=S_OK || picked.vt!=VT_I4 || picked.lVal!=i)
                 return "accessible hit";

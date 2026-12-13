@@ -70,13 +70,13 @@ void openRepository(OwnedApp& app,const fs::path& exe,bool offline) {
     };
     const auto search=control(app,813),list=control(app,810);
     const auto filter=control(app,838);
-    require(IsWindowVisible(filter) && send(filter,CB_GETCOUNT)==5 && send(filter,CB_GETCURSEL)==0,
+    require(IsWindowVisible(filter) && send(filter,CB_GETCOUNT)==7 && send(filter,CB_GETCURSEL)==0,
             "Startup filter must open on the complete catalog");
     const auto selectFilter=[&](unsigned index) {
         require(send(filter,CB_SETCURSEL,index)==index,"Could not select a startup filter");
         send(app.window,WM_COMMAND,MAKEWPARAM(838,CBN_SELCHANGE),reinterpret_cast<LPARAM>(filter));
     };
-    for (const unsigned index : {1u,2u,3u,4u}) {
+    for (const unsigned index : {1u,2u,3u,5u,6u,4u}) {
         selectFilter(index);
         const auto count=std::count_if(std::begin(repository::assessments),std::end(repository::assessments),
             [index](const auto& item) { return item.matches(index); });
@@ -91,6 +91,14 @@ void openRepository(OwnedApp& app,const fs::path& exe,bool offline) {
     selectFilter(2);
     require(send(list,LB_GETCOUNT)==1 && text(search)==L"Spotify Controls" && IsWindowEnabled(control(app,826)),
             "Filter reset search or lost a matching settings entry");
+    selectFilter(5);
+    require(query(L"TextReplace")==1 && IsWindowEnabled(control(app,826)) && workers(app,exe).empty(),
+            "Missing an original settings editor for a plugin that cannot start");
+    selectFilter(1);
+    require(!send(list,LB_GETCOUNT) && !IsWindowEnabled(control(app,826)),
+            "A settings-only result must not be promoted to a startup pass");
+    selectFilter(6);
+    require(!send(list,LB_GETCOUNT) && workers(app,exe).empty(),"Partial editor filter mixed in a clean result");
     selectFilter(0);
     require(query(L"spotify")>1,"Need both title and description hits");
     const auto length=send(list,LB_GETTEXTLEN,0);

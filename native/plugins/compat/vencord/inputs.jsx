@@ -31,6 +31,29 @@ function textEntry(multiline) {
 export const TextInput = textEntry(false);
 export const TextArea = textEntry(true);
 
+// A real checkbox keeps the native label, keyboard and accessibility
+// actions on the same input. Vencord listeners receive (event, nextValue).
+export const Checkbox = forwardRef(function Checkbox({
+    value = false, disabled, readOnly, size = 20, onChange, children, className = "", style,
+    "aria-label": label, ...props
+}, ref) {
+    const dim = Math.max(12, Math.min(Number(size) || 20, 48)) + "px";
+    return <label className={"bp-checkbox " + className} style={{
+        display: "flex", alignItems: "center", gap: "6px", opacity: disabled ? 0.5 : 1, ...style
+    }}>
+        <span style={{ position: "relative", width: dim, height: dim }}>
+            <input {...props} type="checkbox" ref={ref} aria-label={label}
+                disabled={disabled} readOnly={readOnly} checked={!!value}
+                onChange={e => onChange?.(e, !!e.currentTarget.checked)}
+                style={{ width: dim, height: dim, borderRadius: "5px",
+                    backgroundColor: value ? "var(--brand-500)" : "var(--background-modifier-accent, #4e5058)" }} />
+            {value && <span aria-hidden="true" style={{ position: "absolute", top: 0, left: 0,
+                width: dim, height: dim, textAlign: "center", pointerEvents: "none", color: "#fff" }}>✓</span>}
+        </span>
+        {children}
+    </label>;
+});
+
 export function Select({ options = [], isSelected, isDisabled, select, placeholder, className = "",
     serialize, renderOptionLabel, renderOptionValue, closeOnSelect, style, "aria-label": label }) {
     useFieldStyle();

@@ -50,7 +50,7 @@ R"grid(
             if (fixed>=0) return fixed+margin;
         }
         let content=0;
-        const text=String(cell.run??node.textContent??"").slice(0,2048);
+        const text=cell.run;
         if (text) {
             const run=shortest ? text.split(/\s+/).reduce((a,b)=>a.length>=b.length?a:b,"") : text;
             content=wrappedHeight && wrap(cell,run,width,true) || run.length*fs*.58;

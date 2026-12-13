@@ -25,7 +25,7 @@ function Fields({ settings, views, visible, write, onClose }) {
                     setError(String(reason?.message || reason).slice(0, 200));
                 }
             }
-            const fallback = <div>{setting.displayName || id} could not be displayed.</div>;
+            const fallback = <div role="alert" className="vc-plugins-setting-error">{setting.displayName || id} could not be displayed.</div>;
             // Standalone source can supply its own component even when the
             // selected folder does not contain Vencord's editor registry.
             if (!Component && setting.type === OptionType.COMPONENT && typeof setting.component === "function")
@@ -46,7 +46,7 @@ function Fields({ settings, views, visible, write, onClose }) {
 export function openPluginSettings(plugin, visible, write) {
     const views = globalThis.VencordHost.settingViews?.();
     return openModal(({ onClose }) => <Modal title={plugin.name} subtitle="Settings" onClose={onClose}>
-        {plugin.settingsAboutComponent && <ErrorBoundary fallback={<div>The plugin's information could not be displayed.</div>}>
+        {plugin.settingsAboutComponent && <ErrorBoundary fallback={<div role="alert" className="vc-plugins-setting-error">The plugin's information could not be displayed.</div>}>
             <plugin.settingsAboutComponent />
         </ErrorBoundary>}
         {plugin.settings?.def && <Fields settings={plugin.settings} {...{ views, visible, write, onClose }} />}

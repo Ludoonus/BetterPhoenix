@@ -305,7 +305,7 @@ HICON makeIcon() {
     return icon;
 }
 
-enum class ResultKind { ReadAddons, InstallAddons, Links, Repository, SettingViews, Image, Scan, Refresh, Save, PluginThemes, Export, Launch };
+enum class ResultKind { ReadAddons, InstallAddons, Links, Repository, Configure, SettingViews, Image, Scan, Refresh, Save, PluginThemes, Export, Launch };
 struct Result {
     ResultKind kind = ResultKind::Save;
     bp::repository::Catalog catalog;
@@ -314,6 +314,7 @@ struct Result {
     std::vector<std::wstring> installErrors;
     bool toLibrary=false;
     std::wstring optionsOwner;
+    std::unique_ptr<bp::addon::Worker> configuration;
     bp::ImageInfo image;
     std::wstring editor;
     ThemeSource previousTheme,updatedTheme;
@@ -593,6 +594,8 @@ private:
     std::optional<bp::commands::Screen> commandScreen_;
     bool preparingOptions_ = false;
     std::wstring optionsId_, optionsName_;
+    std::unique_ptr<bp::addon::Worker> configuration_;
+    ULONGLONG dialogDeadline_=0;
     std::vector<bp::options::Row> optionsRows_;
     size_t firstOption_ = 0;
     ULONGLONG optionsDeadline_ = 0;
@@ -758,7 +761,7 @@ private:
         const auto search = add(L"EDIT", L"", ES_AUTOHSCROLL, kPluginSearch, WS_EX_CLIENTEDGE);
         SendMessageW(search, EM_SETLIMITTEXT, 128, 0);
         SendMessageW(search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search plugins or authors"));
-        add(L"COMBOBOX",L"Startup test",CBS_DROPDOWNLIST | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL,kCatalogFilter);
+        add(L"COMBOBOX",L"Compatibility",CBS_DROPDOWNLIST | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL,kCatalogFilter);
         button(L"Browse Vencord",kPluginBrowse);
         button(L"Add plugin...", kPluginAdd);
         button(L"Open folder", kPluginFolder);
@@ -915,7 +918,7 @@ private:
         const bool catalog=plugins && !catalog_.empty();
         move(kPluginSearch, left, 122, archive_ ? content-(catalog?218:0) : content-424, 36);
         show(kPluginSearch,plugins);
-        move(kCatalogFilter,left+content-208,122,208,190);
+        move(kCatalogFilter,left+content-208,122,208,252);
         show(kCatalogFilter,catalog);
         move(kArchiveAdd, left, 490, 146, 38); show(kArchiveAdd, plugins && archive_);
         move(kArchiveBack, left + 158, 490, 104, 38); show(kArchiveBack, plugins && archive_);
@@ -1066,16 +1069,18 @@ private:
             }
             if (id == kPluginSettings) {
                 const auto* plugin = selectedPlugin();
-                enabled = enabled && plugin && plugin->running && plugins_.hasSettings(plugin->id);
+                const bool configure=plugin && plugin->canConfigure() && !options_.noPluginWindows;
+                enabled = enabled && plugin && (configure || (plugin->running && plugins_.hasSettings(plugin->id)));
+                SetWindowTextW(child, configure ? L"Configure" : L"Settings");
             }
             if (id >= kOptionAction && id < kOptionChoice+3) {
                 const auto* row = option((id-kOptionAction)%3);
-                enabled = enabled && row && !row->disabled && !optionsDeadline_;
+                enabled = enabled && row && !row->disabled && !optionsDeadline_ && !dialogDeadline_;
             }
-            if (id >= kOptionsBack && id <= kLogRefresh) enabled = enabled && !optionsDeadline_;
+            if (id >= kOptionsBack && id <= kLogRefresh) enabled = enabled && !optionsDeadline_ && !dialogDeadline_;
             if (id==kOptionsOpen) {
-                enabled=preparingOptions_ ? !cancelLinks_.load() : enabled && !optionsDeadline_;
-                SetWindowTextW(child,preparingOptions_ ? L"Cancel" : L"Open in Phoenix");
+                enabled=preparingOptions_ ? !cancelLinks_.load() : enabled && !optionsDeadline_ && !dialogDeadline_;
+                SetWindowTextW(child,preparingOptions_ ? L"Cancel" : configuration_ ? L"Open editor" : L"Open in Phoenix");
             }
             if (id == kPluginUndo) enabled = enabled && !removedScript_.empty();
             if (id == kPluginToggle || id == kPluginReload || id == kPluginRemove) {
@@ -1262,6 +1267,13 @@ private:
             if (!readingAddons_) { setMessage(L"Import cancelled."); refreshEnabled(); return; }
             readingAddons_=false;
         }
+        if (result->kind==ResultKind::Configure) {
+            if (page_!=2 || optionsId_.empty() || optionsId_!=result->optionsOwner) {
+                refreshEnabled();
+                return;
+            }
+            if (!result->error.empty()) { closeOptions(); layout(); }
+        }
         if (result->kind==ResultKind::SettingViews) {
             preparingOptions_=false;
             if (cancelLinks_.load() || page_!=2 || optionsId_!=result->optionsOwner) {
@@ -1312,8 +1324,13 @@ private:
             case ResultKind::InstallAddons:
                 finishImport(result->installErrors);
                 break;
+            case ResultKind::Configure:
+                configuration_=std::move(result->configuration);
+                if (configuration_) requestOptions({});
+                else endConfiguration(L"Couldn't open this plugin's settings.");
+                break;
             case ResultKind::SettingViews:
-                if (pluginClient_.target.current()) requestOptions("cached-dialog");
+                if (configuration_ || pluginClient_.target.current()) requestOptions("cached-dialog");
                 else setMessage(L"Open Phoenix first, then try again.",true);
                 break;
             case ResultKind::Repository: {
@@ -1501,6 +1518,7 @@ private:
     }
     void applyUpdate() {
         if (busy_ || updateBusy_ || updateRestarting_ || dirty_ || !pendingUpdate_) return;
+        if (configuration_) { closeOptions(); layout(); }
         updateRestarting_ = true;
         setUpdateMessage(L"Preparing the verified update for restart...");
         startUpdateJob(UpdateKind::Apply, [this](UpdateResult& result) {
@@ -2188,8 +2206,57 @@ private:
         }
         layout();
     }
+    void configurePlugin(bp::PluginInfo plugin) {
+        if (busy_ || closing_ || updateRestarting_ || options_.noPluginWindows ||
+            !plugin.canConfigure() || !optionsId_.empty()) return;
+        const auto name=plugin.name.empty() ? plugin.id : plugin.name;
+        const auto message=L"Open settings for "+name+L"?\n\nThis runs code from "+
+            plugin.entryFile.filename().wstring()+
+            L" in a temporary process. Only open plugins you trust.\n\n"
+            L"The plugin stays off. Changes to its settings are saved.";
+        if (MessageBoxW(hwnd_,message.c_str(),L"Configure plugin",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)
+            return;
+        const auto* current=selectedPlugin();
+        if (busy_ || closing_ || updateRestarting_ || page_!=2 || !current || !current->canConfigure() ||
+            current->id!=plugin.id || current->entryFile!=plugin.entryFile || !optionsId_.empty()) return;
+        // Only this explicit command may evaluate a disabled package. Snapshot
+        // the manager state on its UI thread. Startup stays off that thread.
+        optionsId_=plugin.id;
+        optionsName_=name;
+        layout();
+        startJob(ResultKind::Configure,L"Opening settings...",
+            [app=executablePath(),root=workspace_,owner=hwnd_,plugin=std::move(plugin),
+             css=plugins_.panelCss(),registry=plugins_.registrySnapshot()](Result& result) mutable {
+                result.optionsOwner=plugin.id;
+                auto worker=std::make_unique<bp::addon::Worker>();
+                if (!worker->launch(app,root,plugin,owner,css,registry,true)) {
+                    result.error=plugin.status.empty() ? L"Couldn't open this plugin's settings." : plugin.status;
+                    return;
+                }
+                result.configuration=std::move(worker);
+            });
+    }
+    void endConfiguration(const wchar_t* error=nullptr) {
+        closeOptions();
+        layout();
+        if (GetForegroundWindow()==hwnd_) SetFocus(control(kPluginSettings));
+        setMessage(error ? error : L"Settings closed. The plugin is still off.",error!=nullptr);
+    }
+    void pollConfiguration() {
+        if (!configuration_ || !dialogDeadline_) return;
+        switch (configuration_->dialog()) {
+        case bp::addon::Channel::Closed: endConfiguration(); break;
+        case bp::addon::Channel::Waiting:
+            if (IsIconic(hwnd_) || !IsWindowVisible(hwnd_)) dialogDeadline_=GetTickCount64()+5000;
+            else if (GetTickCount64()>=dialogDeadline_) endConfiguration(L"Could not display the settings editor.");
+            break;
+        case bp::addon::Channel::Open: break;
+        }
+    }
     void closeOptions() {
         KillTimer(hwnd_, kOptionsTimer);
+        configuration_.reset();
+        dialogDeadline_=0;
         resetCommands();
         if (viewingLog_) SetWindowTextW(control(kLogText), L"");
         if (preparingOptions_) cancelLinks_.store(true);
@@ -2199,7 +2266,8 @@ private:
     }
     void requestOptions(const std::string& request) {
         if (optionsDeadline_) return;
-        const bool sent=commandScreen_ ? plugins_.requestCommands(optionsId_,request) :
+        const bool sent=configuration_ ? configuration_->requestView(request,bp::addon::Channel::Edit) :
+            commandScreen_ ? plugins_.requestCommands(optionsId_,request) :
             viewingLog_ ? plugins_.requestLog(optionsId_) : plugins_.requestSettings(optionsId_,request);
         if (!sent) {
             closeOptions(); layout();
@@ -2217,7 +2285,7 @@ private:
     void pollOptions() {
         if (!optionsDeadline_) return;
         std::string response;
-        const bool received = plugins_.pollView(optionsId_, response);
+        const bool received = configuration_ ? configuration_->pollView(response) : plugins_.pollView(optionsId_, response);
         if (!received && GetTickCount64() < optionsDeadline_) return;
         KillTimer(hwnd_, kOptionsTimer);
         optionsDeadline_ = 0;
@@ -2239,6 +2307,13 @@ private:
                 return;
             }
             auto reply = bp::options::parse(response);
+            if (configuration_ && reply.dialog && reply.error.empty()) {
+                dialogDeadline_=GetTickCount64()+5000;
+                SetTimer(hwnd_,kOptionsTimer,120,nullptr);
+                setMessage(L"Editing settings. The plugin is still off.");
+                layout();
+                return;
+            }
             if (reply.dialog || (reply.rows.empty() && !reply.error.empty())) {
                 closeOptions();
                 layout();
@@ -2255,13 +2330,20 @@ private:
                 return;
             }
             const bool opening = optionsRows_.empty();
+            if (configuration_ && opening && reply.error.empty()) {
+                if (reply.canOpen && !reply.needsSource) { requestOptions("dialog"); return; }
+                if (reply.rows.empty() && !reply.canOpen) {
+                    endConfiguration(L"This plugin has no visible settings.");
+                    return;
+                }
+            }
             canOpenOptions_ = reply.canOpen;
             optionsNeedSource_ = reply.needsSource;
             optionsRows_ = std::move(reply.rows);
             if (firstOption_ >= optionsRows_.size()) firstOption_ = 0;
             displayOptions();
             if (!reply.error.empty()) setMessage(reply.error, true);
-            else if (reply.restart) setMessage(L"Saved. Reload the plugin to apply this change.");
+            else if (reply.restart && !configuration_) setMessage(L"Saved. Reload the plugin to apply this change.");
             else setMessage(opening ? L"" : L"Saved.");
         } catch (...) {
             const bool commands=commandScreen_.has_value();
@@ -2287,7 +2369,7 @@ private:
         catch (...) { setMessage(L"Could not send this value.", true); }
     }
     void paintOptions(HDC dc, int left, int content) {
-        if (optionsRows_.empty() && !optionsDeadline_)
+        if (optionsRows_.empty() && !optionsDeadline_ && !busy_ && !configuration_)
             label(dc, canOpenOptions_ ? L"Open in Phoenix to see this plugin’s panel." : L"No visible options.", left, 184, content);
         if (optionsRows_.size() > 3)
             label(dc, std::to_wstring(firstOption_ / 3 + 1) + L" of " + std::to_wstring((optionsRows_.size()+2)/3),
@@ -2307,7 +2389,7 @@ private:
         }
     }
 
-    void openOptionsInPhoenix() {
+    void openOptionsEditor() {
         if (preparingOptions_) {
             cancelLinks_.store(true);
             setMessage(L"Cancelling...");
@@ -2315,7 +2397,7 @@ private:
             return;
         }
         if (!canOpenOptions_ || optionsId_.empty() || optionsDeadline_ || busy_ || closing_ || updateRestarting_) return;
-        if (!pluginClient_.target.current()) {
+        if (!configuration_ && !pluginClient_.target.current()) {
             setMessage(L"Open Phoenix first, then try again.",true);
             return;
         }
@@ -2370,7 +2452,8 @@ private:
         const auto filter=control(kCatalogFilter);
         SendMessageW(filter,CB_RESETCONTENT,0,0);
         if (!catalog_.empty()) {
-            const wchar_t* titles[]={L"All plugins",L"Startup passed",L"Settings found",L"Commands found",L"Blocked"};
+            const wchar_t* titles[]={L"All plugins",L"Startup passed",L"Active settings",L"Commands found",L"Startup blocked",
+                L"Edit while off",L"Partial editors"};
             for (unsigned i=0;i<std::size(titles);++i) {
                 const auto count=std::count_if(catalog_.begin(),catalog_.end(),
                     [i](const auto& info) { return info.assessment.matches(i); });
@@ -2421,7 +2504,7 @@ private:
                 else if (info && match(info->description,filter)>=0) priority=3;
                 else continue;
             }
-            groups[priority].push_back({i,L"  "+name+L"   ·   "+(info ? std::wstring(info->assessment.label())+L"   ·   "+info->description+L"   ·   "+info->assessment.summary() : item.type())});
+            groups[priority].push_back({i,L"  "+name+L"   ·   "+(info ? std::wstring(info->assessment.label())+L"   ·   "+info->assessment.editorHint()+info->description+L"   ·   "+info->assessment.summary() : item.type())});
         }
         for (const auto& rows:groups) for (const auto& row:rows) {
             const auto at=SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(row.text.c_str()));
@@ -2815,7 +2898,9 @@ private:
             break;
         case kPluginLog:
         case kPluginSettings:
-            if (const auto* plugin = selectedPlugin(); plugin && plugin->running &&
+            if (const auto* plugin = selectedPlugin(); id==kPluginSettings && plugin && plugin->canConfigure()) {
+                configurePlugin(*plugin);
+            } else if (plugin && plugin->running &&
                 (id == kPluginLog ? plugin->runtime == L"js" : plugins_.hasSettings(plugin->id))) {
                 viewingLog_ = id == kPluginLog;
                 optionsId_ = plugin->id;
@@ -2823,7 +2908,7 @@ private:
                 requestOptions({});
             }
             break;
-        case kOptionsOpen: openOptionsInPhoenix(); break;
+        case kOptionsOpen: openOptionsEditor(); break;
         case kLogRefresh: if (viewingLog_) requestOptions({}); break;
         case kOptionsBack: {
             const int previous=commandScreen_ ? kPluginCommands : viewingLog_ ? kPluginLog : kPluginSettings;
@@ -3082,6 +3167,8 @@ private:
                 L" items found. Choose a theme to preview or a plugin to install."), left, 76, content);
         else if (commandScreen_) label(dc,L"Local commands   ·   Run a plugin command here. Nothing is sent to Discord.",left,76,content);
         else label(dc, optionsId_.empty() ? descriptions[page_] : viewingLog_ ? L"Recent messages from this plugin. Reloading or disabling it clears the log." :
+            configuration_ ? (optionsNeedSource_ ? L"Plugin off. Open editor uses Vencord controls from this PC or GitHub." :
+            L"The plugin stays off while you edit its settings.") :
             optionsNeedSource_ ? L"Open in Phoenix uses the local Vencord source or downloads it once from GitHub." :
             L"Plugin settings", left, 76, content);
         if (page_ == 0) {
@@ -3115,8 +3202,8 @@ private:
                 const auto& info=catalog_[selected];
                 label(dc,info.assessment.summary(),left,538,content,24,true,
                       info.assessment.passed()?kLavender:kAccent);
-                text(dc,info.description,rect(left,566,content,45),body_,kText,DT_LEFT|DT_WORDBREAK|DT_END_ELLIPSIS|DT_NOPREFIX);
-            } else label(dc, empty ? (catalog_.empty() ? L"No matches. Try a different name." : L"No matches. Change the search or startup filter.") :
+                text(dc,info.assessment.editorHint()+info.description,rect(left,566,content,45),body_,kText,DT_LEFT|DT_WORDBREAK|DT_END_ELLIPSIS|DT_NOPREFIX);
+            } else label(dc, empty ? (catalog_.empty() ? L"No matches. Try a different name." : L"No matches. Change the search or filter.") :
                 archiveFromCss_ ? L"Your saved theme stays unchanged until you save." :
                 L"You can review themes before saving. Plugins start disabled.",left,545,content,26);
         } else if (page_ == 2 && !optionsId_.empty()) {
@@ -3223,6 +3310,9 @@ private:
             if ((wparam & 0xfff0) == SC_CLOSE && !updateRestarting_ &&
                 (plugins_.hasRunning() || outline_.width)) {
                 if (IsWindowVisible(hwnd_)) {
+                    // A settings worker may still be starting. Discard the request
+                    // before a late reply could open a dialog over a hidden owner.
+                    if (!optionsId_.empty()) { closeOptions(); layout(); }
                     if (tray_.add(hwnd_, icon_)) ShowWindow(hwnd_, SW_HIDE);
                     else {
                         setMessage(L"No notification area. Use Alt+Space and Quit BetterPhoenix to stop plugins.");
@@ -3349,7 +3439,7 @@ private:
         case kUpdateResult: completeUpdate(std::unique_ptr<UpdateResult>(reinterpret_cast<UpdateResult*>(lparam))); return 0;
         case WM_TIMER:
             if (wparam == kNavigationTimer) { syncNavigation(); return 0; }
-            if (wparam == kOptionsTimer) { pollOptions(); return 0; }
+            if (wparam == kOptionsTimer) { if (dialogDeadline_) pollConfiguration(); else pollOptions(); return 0; }
             if (wparam == kCssTimer) { KillTimer(hwnd_, kCssTimer); showCssSummary(); return 0; }
             if (wparam==kShortcutTimer) {
                 if (GetTickCount64()<shortcutUntil_ && ((busy_ && !durableLayers_) || plugins_.pendingShortcut())) return 0;
@@ -3360,10 +3450,12 @@ private:
             }
             if (wparam == kStatusTimer) {
                 updateNativeStatus(); maybeCheckUpdates();
+                if (configuration_ && !configuration_->healthy(hwnd_))
+                    endConfiguration(L"The settings editor stopped responding. The plugin is still off.");
                 auto warning = plugins_.stopTimedOut();
                 applyThemeRequests();
                 if (page_==2) { refreshPanelAction(); syncCommands(); }
-                if (!warning.empty()) { if (!optionsId_.empty() && !plugins_.hasSettings(optionsId_)) { closeOptions(); layout(); } if (page_ == 2) refreshPlugins(); setMessage(std::move(warning), true); }
+                if (!warning.empty()) { if (!configuration_ && !optionsId_.empty() && !plugins_.hasSettings(optionsId_)) { closeOptions(); layout(); } if (page_ == 2) refreshPlugins(); setMessage(std::move(warning), true); }
                 else if (auto notice = plugins_.takeNotice(); !notice.empty() && !busy_ && !messageError_)
                     setMessage(std::move(notice));
             }
@@ -3382,6 +3474,7 @@ private:
             if (updateWorker_.joinable()) updateWorker_.join();
             if (worker_.joinable()) worker_.join(); DestroyWindow(hwnd_); return 0;
         case WM_DESTROY: {
+            configuration_.reset();
             session_.detach(hwnd_);
             tray_.remove();
             KillTimer(hwnd_,kNavigationTimer);

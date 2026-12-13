@@ -400,7 +400,79 @@ inline bool originalSettingViews(HWND client,bool stress=false) {
             runtime.stop();
         }
         std::puts("PASS original Vencord text selection and slider editors native keyboard live values cleanup");
+        const auto filters=compile("consoleJanitor");
+        for (int pass=0;pass<2;++pass) {
+            compat::JsCompatRuntime runtime(client,{},filters);
+            runtime.setPanelDpiResolver([](HWND){return 96u;});
+            runtime.enableSettingsOnly();
+            RECT r{};
+            if (!runtime.loadStorage(root,L"filter-checks") || !runtime.start() || !runtime.flushStorage(true) ||
+                runtime.editSettings("dialog").find("\"dialog\":true")==std::string::npos ||
+                !centeredDialog(runtime,client,560,r)) return fail("open checks");
+            dialogKey(runtime,VK_NEXT);
+            SettingControl warn;
+            const auto checked=[&](bool state) {
+                return findSetting(runtime,L"Warn",warn) && warn.role==ROLE_SYSTEM_CHECKBUTTON &&
+                    !!(warn.state&STATE_SYSTEM_CHECKED)==state;
+            };
+            if (!saveDialog(runtime,r,root/(pass?L"filter-restored.png":L"filter-settings.png")) || !checked(pass!=0))
+                return fail("checkbox accessible state");
+            if (!pass) {
+                // Activate the label text, not just the square.
+                if (!clickPanel(runtime,client,warn.box.right+12,(warn.box.top+warn.box.bottom)/2) ||
+                    !checked(true) || !runtime.flushStorage(true)) return fail("label toggle");
+            }
+            if (runtime.debugRun("Vencord.Plugins.plugins.ConsoleJanitor.settings.store.allowLevel.warn")!="true" ||
+                runtime.debugRun("document.querySelectorAll('.vc-plugins-setting-error').length")!="0")
+                return fail("unmodified checkbox listener");
+            dialogKey(runtime,VK_ESCAPE);
+            if (runtime.overlayVisible() || dialogShade(client)) return fail("checkbox cleanup");
+            runtime.stop();
+        }
+        std::puts("PASS original ConsoleJanitor nested checkbox labels, native state and restart");
+        {
+            const auto script=compile("sendTimestamps");
+            compat::JsCompatRuntime runtime(client,{},script);
+            runtime.setPanelDpiResolver([](HWND){return 96u;});
+            runtime.enableSettingsOnly();
+            RECT r{};
+            if (!runtime.start() || runtime.editSettings("dialog").find("\"dialog\":true")==std::string::npos ||
+                !centeredDialog(runtime,client,560,r) || !saveDialog(runtime,r,root/L"time-examples.png"))
+                return fail("open timestamps");
+            const auto result=runtime.debugRun(R"JS(JSON.stringify([
+                document.bpDialog.querySelectorAll("time").length,
+                document.bpDialog.querySelectorAll(".vc-plugins-setting-error").length,
+                document.bpDialog.textContent.slice(-440)
+            ]))JS");
+            if (runtime.debugRun("document.bpDialog.querySelectorAll('time').length===6 && !document.bpDialog.querySelector('.vc-plugins-setting-error')")!="true") {
+                std::printf("FAIL original timestamp samples %.560s\n",result.c_str()); return false;
+            }
+            dialogKey(runtime,VK_ESCAPE);
+            if (runtime.overlayVisible() || dialogShade(client)) return fail("timestamp cleanup");
+            std::puts("PASS original SendTimestamps time examples rendered without a chat connection");
+        }
         const auto rules=compile("textReplace");
+        {
+            compat::JsCompatRuntime runtime(client,{},rules);
+            runtime.setPanelDpiResolver([](HWND){return 96u;});
+            runtime.enableSettingsOnly();
+            RECT r{};
+            SettingControl item;
+            if (!runtime.loadStorage(root,L"unstarted-editor") || !runtime.start() || !runtime.hasSettings() ||
+                runtime.invokeLifecycle("start") || runtime.editSettings("").find("component")==std::string::npos ||
+                runtime.editSettings("dialog").find("\"dialog\":true")==std::string::npos ||
+                !centeredDialog(runtime,client,560,r) || !saveDialog(runtime,r,root/L"rule-inactive.png") ||
+                !findSetting(runtime,L"Empty Rule 1",item) || !runtime.settingsDialogOpen() ||
+                runtime.invokeLifecycle("stop")) {
+                std::printf("FAIL settings-only editor %ls %ls %.360s\n",runtime.error().c_str(),
+                    runtime.lastError().c_str(),runtime.debugRun("document.bpDialog?.textContent").c_str());
+                return false;
+            }
+            dialogKey(runtime,VK_ESCAPE);
+            if (runtime.settingsDialogOpen() || runtime.overlayVisible() || dialogShade(client)) return fail("inactive close");
+            runtime.stop();
+            std::puts("PASS original rule editor without activating plugin or providing a composer");
+        }
         for (int cycle=0;cycle<2;++cycle) {
             compat::JsCompatRuntime runtime(client,{},rules);
             runtime.setPanelDpiResolver([](HWND){return 96u;});
@@ -447,10 +519,78 @@ inline bool originalSettingViews(HWND client,bool stress=false) {
                 dialogKey(runtime,VK_PRIOR);
                 if (!saveDialog(runtime,r,root/L"rule-preview.png")) return error("preview");
                 dialogKey(runtime,VK_ESCAPE);
+                // Give the unmodified editor two order-dependent rules.
+                // Measure its actual drag source and target in CSS pixels.
+                if (runtime.debugRun(R"JS((()=>{
+                    const rules=Vencord.Plugins.plugins.TextReplace.settings.store.stringRules;
+                    rules.push({name:"Short form",find:"later",replace:"brb",onlyIfIncludes:"",id:"second"});
+                    return rules.length===2 && rules[0].find==="brb";
+                })())JS")!="true") return error("prepare second rule");
+                if (runtime.editSettings("dialog").find("\"dialog\":true")==std::string::npos ||
+                    !centeredDialog(runtime,client,560,r)) return error("reopen rules");
+                const auto bounds=runtime.debugRun(R"JS((()=>{
+                    const handles=Array.from(document.bpDialog.querySelectorAll("div")).filter(n=>n.props?.draggable);
+                    const src=handles[1].getBoundingClientRect();
+                    let target=handles[0];
+                    while (target && !target.props?.onDragOver) target=target.parentNode;
+                    const dest=target.getBoundingClientRect();
+                    return [src.left+src.width/2,src.top+src.height/2,
+                            dest.left+dest.width/2,dest.top,dest.bottom].map(Math.round).join(",");
+                })())JS");
+                int startX{},startY{},endX{},firstTop{},firstBottom{};
+                if (sscanf_s(bounds.c_str(),"%d,%d,%d,%d,%d",&startX,&startY,&endX,&firstTop,&firstBottom)!=5 ||
+                    startX<=0 || endX<=0 || startY<=firstBottom || firstTop<=0 || firstBottom-firstTop<12 || startY>=r.bottom || endX>=r.right) {
+                    std::printf("Unexpected rule boxes %.128s\n",bounds.c_str());
+                    return error("rule bounds");
+                }
+                const auto panel=runtime.keyboardPanel();
+                // Compare pixels in the middle of both edges. Merely observing
+                // a new DOM node misses markers painted behind the row.
+                const auto edges=[&] {
+                    int width{},height{};
+                    std::vector<uint8_t> pixels;
+                    std::pair<int,int> sample{-1,-1};
+                    if (!runtime.paintCompositorSurface(pixels,width,height) ||
+                        width<=endX || height<=firstBottom) return sample;
+                    for (int offset=0;offset<2;++offset) {
+                        sample.first=std::max(sample.first,int(pixels[4*((firstTop+offset)*width+endX)]));
+                        sample.second=std::max(sample.second,int(pixels[4*((firstBottom-1-offset)*width+endX)]));
+                    }
+                    return sample;
+                };
+                const auto baseline=edges();
+                const auto drag=[&](int endY) {
+                    SendMessageW(panel,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(startX,startY));
+                    SendMessageW(panel,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(endX,endY));
+                    runtime.tick();
+                };
+                drag(firstBottom-8);
+                auto marker=edges();
+                if (baseline.first<0 || marker.second<=baseline.second+60 || marker.first!=baseline.first)
+                    return error("lower marker");
+                SendMessageW(panel,WM_KEYDOWN,VK_ESCAPE,0);
+                runtime.tick();
+                if (GetCapture()==panel || !centeredDialog(runtime,client,560,r) ||
+                    runtime.debugRun("Vencord.Plugins.plugins.TextReplace.settings.store.stringRules[0].find")!="brb")
+                    return error("cancel original drag");
+                if (edges()!=baseline) return error("cancel marker");
+                const auto endY=firstTop+8;
+                drag(endY);
+                marker=edges();
+                if (marker.first<=baseline.first+60 || marker.second!=baseline.second)
+                    return error("upper marker");
+                if (!saveDialog(runtime,r,root/L"rule-dragging.png")) return error("drag frame");
+                SendMessageW(panel,WM_LBUTTONUP,0,MAKELPARAM(endX,endY));
+                runtime.tick();
+                if (GetCapture()==panel || !centeredDialog(runtime,client,560,r) ||
+                    runtime.debugRun("Vencord.Plugins.plugins.TextReplace.settings.store.stringRules.map(r=>r.find).join(',')")!="later,brb" ||
+                    !saveDialog(runtime,r,root/L"rule-reordered.png") || !runtime.flushStorage(true))
+                    return error("drop original rule");
+                dialogKey(runtime,VK_ESCAPE);
             }
             runtime.debugRun(R"JS(
                 globalThis.localResult="pending";
-                const draft={content:"brb soon"};
+                const draft={content:"later soon"};
                 BetterPhoenixComposer.api.beforeSend("offline",draft,{},{}).then(cancelled=>{
                     globalThis.localResult=cancelled?"cancelled":draft.content;
                 });
@@ -458,6 +598,7 @@ inline bool originalSettingViews(HWND client,bool stress=false) {
             runtime.tick();
             if (runtime.debugRun("localResult")!="be right back soon") return error("local dispatch");
             if (cycle) {
+                std::puts("PASS original TextReplace rule drag cancel, reorder, persistence and dispatch");
                 // Exercise the original plugin through the registered event bus.
                 // These edits are ordinary settings values in our test profile.
                 const auto firstLog=runtime.pluginLog().size();

@@ -14,7 +14,10 @@ namespace bp::addon {
 // identity before launch and updates the client window only on status changes.
 // This is fault containment, not a sandbox for arbitrary native code.
 struct Channel {
-    DWORD protocol;
+    static constexpr DWORD version=13;
+    DWORD protocol, settingsOnly;
+    enum Dialog : LONG { Waiting, Open, Closed };
+    volatile LONG dialog;
     wchar_t id[257], entry[1024], error[512], notice[513];
     DWORD capabilities, hasSettings, shortcuts;
     volatile LONG commandRevision;
@@ -219,6 +222,7 @@ public:
     ~Worker() {
         if (process_ && WaitForSingleObject(process_, 0) == WAIT_TIMEOUT) {
             InterlockedExchange(&mapping_.data->stopping, 1);
+            PostThreadMessageW(thread_,WM_NULL,0,0);
             WaitForSingleObject(process_, 850);
         }
         // Only our per-plugin job is closed. A hung child cannot outlive it.
@@ -230,13 +234,15 @@ public:
     }
 
     bool launch(const fs::path& app, const fs::path& workspace, PluginInfo& p, HWND client,
-                const std::string& css, const PluginRegistrySnapshot& registry) {
+                const std::string& css, const PluginRegistrySnapshot& registry, bool settingsOnly=false) {
         p.status = L"Could not start an isolated plugin process.";
         SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
         if (!mapping_.attach(CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE,
                 0, sizeof(Channel), nullptr))) return false;
         auto& channel = *mapping_.data;
-        channel.protocol = 12;
+        channel.protocol = Channel::version;
+        channel.settingsOnly = settingsOnly;
+        if (settingsOnly && !p.canConfigure()) return false;
         if (!channel.publishRegistry(registry)) {
             p.status = L"Enabled plugin names exceed the 64 KiB worker limit.";
             return false;
@@ -341,6 +347,9 @@ public:
         return true;
     }
     bool hasSettings() const { return mapping_.data->hasSettings != 0; }
+    Channel::Dialog dialog() const {
+        return static_cast<Channel::Dialog>(InterlockedCompareExchange(&mapping_.data->dialog,0,0));
+    }
 
     LONG commandRevision() const {
         return InterlockedCompareExchange(&mapping_.data->commandRevision,0,0);
@@ -348,7 +357,7 @@ public:
     bool requestView(const std::string& request, Channel::View view) {
         auto& c = *mapping_.data;
         const auto state = InterlockedCompareExchange(&c.viewState, 0, 0);
-        if ((view==Channel::Edit && !hasSettings()) || (view==Channel::Commands && !commandRevision()) ||
+        if ((c.settingsOnly && view!=Channel::Edit) || (view==Channel::Edit && !hasSettings()) || (view==Channel::Commands && !commandRevision()) ||
             request.size()>=sizeof(c.view) || request.find('\0')!=request.npos ||
             (state != Channel::Idle && state != Channel::Reply)) return false;
         // Starting a new request also discards any abandoned reply.
@@ -399,7 +408,7 @@ inline int runWorker(HANDLE handle) {
     Mapping mapping;
     if (!mapping.attach(handle)) return 2;
     auto& c = *mapping.data;
-    if (c.protocol != 12 || c.id[std::size(c.id) - 1] || c.entry[std::size(c.entry) - 1]) return 2;
+    if (c.protocol != Channel::version || c.settingsOnly>1 || c.id[std::size(c.id) - 1] || c.entry[std::size(c.entry) - 1]) return 2;
     const auto fail = [&](const std::wstring& message) {
         wcsncpy_s(c.error, message.c_str(), _TRUNCATE);
         InterlockedExchange(&c.ready, -1);
@@ -408,10 +417,12 @@ inline int runWorker(HANDLE handle) {
     try {
         const auto workspace = fs::current_path();
         const std::wstring id = c.id;
+        const bool configuring=c.settingsOnly!=0;
+        const bool media=!configuring && (c.capabilities & BPH_CAP_MEDIA_READ);
         PluginHost host(workspace);
         host.setClientWindowResolver([&] { return c.resolve(); });
-        host.setPluginRequests([&](const compat::PluginRequest& request) { return c.propose(request); });
-        host.setCommandWindow([&c,generation=0u](bool visible) mutable {
+        if (!configuring) host.setPluginRequests([&](const compat::PluginRequest& request) { return c.propose(request); });
+        if (!configuring) host.setCommandWindow([&c,generation=0u](bool visible) mutable {
             // Changes, including replacement under the same name, notify the
             // desktop without querying the JS realm during its idle timer.
             generation=(generation%0x7fffffffu)+1;
@@ -425,11 +436,12 @@ inline int runWorker(HANDLE handle) {
         if (selected == plugins.end()) return fail(L"Plugin changed. Refresh the plugin list.");
         c.receiveRegistry(host);
         c.receiveCss(host);
-        if (!host.start(id)) return fail(host.status(id));
-        c.sendChanges(host);
+        if (configuring && !selected->canConfigure()) return fail(L"Plugin changed. Refresh the plugin list.");
+        if (!(configuring ? host.startSettings(id) : host.start(id))) return fail(host.status(id));
+        if (!configuring) c.sendChanges(host);
         c.hasSettings = host.hasSettings(id);
-        c.shortcuts = host.shortcut(id);
-        if (c.capabilities & BPH_CAP_MEDIA_READ) { c.sourceQuery = 1; c.updateSources(host,id); }
+        c.shortcuts = !configuring && host.shortcut(id);
+        if (media) { c.sourceQuery = 1; c.updateSources(host,id); }
         c.publish(host.takeNotice());
         InterlockedExchange64(&c.lastTick, GetTickCount64());
         InterlockedExchange(&c.ready, 1);
@@ -438,7 +450,7 @@ inline int runWorker(HANDLE handle) {
             c.receiveRegistry(host);
             TranslateMessage(&message);
             DispatchMessageW(&message);
-            for (LONG count=0; count<ShortcutQueue::capacity; ++count) {
+            for (LONG count=0; !configuring && count<ShortcutQueue::capacity; ++count) {
                 const auto key=c.shortcutKeys.front();
                 if (!key || InterlockedCompareExchange(&c.stopping,0,0)) break;
                 if (!host.shortcut(id,key)) c.publish(L"The plugin could not handle this shortcut.");
@@ -449,10 +461,17 @@ inline int runWorker(HANDLE handle) {
             InterlockedExchange64(&c.lastTick, GetTickCount64());
             if (!host.stopTimedOut().empty()) return 3;
             c.receiveCss(host);
-            if (c.capabilities & BPH_CAP_MEDIA_READ) c.updateSources(host,id);
-            InterlockedExchange(&c.panel,HandleToLong(host.keyboardPanel(id)));
+            if (media) c.updateSources(host,id);
+            const HWND panel=host.keyboardPanel(id);
+            InterlockedExchange(&c.panel,HandleToLong(panel));
+            if (configuring) {
+                // Minimizing the owner hides the layer but keeps its dialog.
+                if (panel && host.settingsDialogOpen(id)) InterlockedExchange(&c.dialog,Channel::Open);
+                else if (!host.settingsDialogOpen(id))
+                    InterlockedCompareExchange(&c.dialog,Channel::Closed,Channel::Open);
+            }
             const auto view = InterlockedCompareExchange(&c.viewState, 0, 0);
-            if (view == Channel::Edit || view == Channel::ReadLog || view == Channel::Commands) {
+            if (view == Channel::Edit || (!configuring && (view == Channel::ReadLog || view == Channel::Commands))) {
                 const std::string request(c.view, strnlen_s(c.view, sizeof(c.view)));
                 const auto response = view == Channel::ReadLog ? host.pluginLog(id) :
                     view == Channel::Commands ? host.commandView(id,request) : host.editSettings(id,request);
@@ -463,7 +482,7 @@ inline int runWorker(HANDLE handle) {
                 InterlockedExchange(&c.viewState, Channel::Reply);
             }
 
-            c.sendChanges(host);
+            if (!configuring) c.sendChanges(host);
             if (!InterlockedCompareExchange(&c.hasNotice, 0, 0)) c.publish(host.takeNotice());
         }
         host.stopAll();

@@ -43,6 +43,7 @@ struct PluginInfo {
     bool singleFile = false;
     bool folderPackage = false;
     bool removable() const { return available && (singleFile || folderPackage); }
+    bool canConfigure() const { return available && singleFile && runtime==L"js" && !enabled && !running; }
     uint32_t capabilities = 0;
     fs::path directory;      // <workspace>/plugins/<id>
     fs::path entryFile;      // DLL or original JS source
@@ -78,6 +79,12 @@ public:
     std::vector<PluginInfo> scan();
     // Starts one plugin by id; returns false with status set on failure.
     bool start(const std::wstring& id);
+    // A separate settings worker evaluates the installed module and its UI
+    // without invoking either lifecycle method or changing the enable switch.
+    bool startSettings(const std::wstring& id);
+    bool settingsDialogOpen(const std::wstring& id) const;
+    const PluginRegistrySnapshot& registrySnapshot() const;
+    const std::string& panelCss() const;
     // Stops one plugin by id; idempotent.
     void stop(const std::wstring& id);
     void startEnabled();
@@ -137,6 +144,7 @@ public:
     bool setEnabled(const std::wstring& id, bool enabled, const std::vector<std::wstring>& approved = {});
 
 private:
+    bool loadModule(const std::wstring& id, bool settingsOnly);
     std::wstring installInput(const fs::path& source, bool undoRemoval, PluginArchive* archive, size_t index,
                               const ScriptSnapshot* snapshot=nullptr, std::vector<PluginInfo>* inventory=nullptr);
     struct Impl;

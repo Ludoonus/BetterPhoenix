@@ -95,7 +95,17 @@ try {
     const installed = await readFile(path.join(data, '.local', 'bundled', relative));
     if (!installed.equals(content)) throw new Error('Packaged plugin differs from source: ' + relative);
   }
-  const install = source => execute(path.join(temporary, 'betterphoenix.exe'),
+  // Each editor check gets the same verified binary and a new portable
+  // profile. Earlier settings or a running plugin must not help it pass.
+  const isolated = async (label, input, content) => {
+    const folder = await mkdtemp(path.join(temporary, 'portable-' + label + '-'));
+    const manager = path.join(folder, 'betterphoenix.exe');
+    await writeFile(manager, await readFile(path.join(temporary, 'betterphoenix.exe')), { flag: 'wx' });
+    await writeFile(path.join(folder, 'portable.flag'), '', { flag: 'wx' });
+    await writeFile(path.join(folder, input), content, { flag: 'wx' });
+    return { folder, manager };
+  };
+  const install = (source, manager = path.join(temporary, 'betterphoenix.exe')) => execute(manager,
     ['--install-plugin', source, '--no-update-check', '--no-plugin-windows', '--quit-after-ms', '1100'],
     { cwd: base, env: { ...environment, NODE_PATH: '', PATH: path.dirname(tar) }, windowsHide: true, timeout: 15000 });
   await install(path.join(project, 'plugins', 'spotify-controls-js', 'upstream'));
@@ -112,17 +122,21 @@ try {
     const audit = path.join(path.dirname(ui), 'bd-package-tests.exe');
     if (await realpath(audit) !== audit) throw Error('Expected the native package probe from this build.');
     if (browseVencord) {
-      const browse = await mkdtemp(path.join(temporary, 'portable-catalog-'));
-      const executable = path.join(browse, 'betterphoenix.exe');
-      await writeFile(executable, await readFile(path.join(temporary, 'betterphoenix.exe')), { flag: 'wx' });
-      await writeFile(path.join(browse, 'portable.flag'), '', { flag: 'wx' });
-      await writeFile(path.join(browse, 'Vencord.zip'), repository, { flag: 'wx' });
+      const { folder: browse, manager: executable } = await isolated('catalog', 'Vencord.zip', repository);
       const result = await execute(ui, [executable, '--browse-vencord'], {
         cwd: browse, env: environment, windowsHide: true, timeout: 60000, maxBuffer: 65536
       });
       if (!result.stdout.includes('PASS Vencord public download, search, back, restart, disabled install and byte-identical manual import'))
         throw Error('Catalog test did not complete.');
       console.log(result.stdout.trim());
+    }
+    {
+      const { folder, manager } = await isolated('off-vencord', 'Vencord.zip', repository);
+      const configured = await execute(ui, [manager, '--configure-plugins'],
+        { cwd: folder, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
+      if (!configured.stdout.includes('PASS disabled original Vencord editor consent, native input, saved rules, fresh process, worker exit and unchanged source'))
+        throw Error('Vencord settings-only verification failed.');
+      console.log(configured.stdout.trim());
     }
     if (notificationTheme) {
       const compiler = path.join(path.dirname(ui), 'theme-compiler.exe');
@@ -189,6 +203,10 @@ try {
     for (const marker of [
       'PASS original Vencord setting components lazy UI checkbox label keyboard persistent reload cleanup',
       'PASS original Vencord text selection and slider editors native keyboard live values cleanup',
+      'PASS original ConsoleJanitor nested checkbox labels, native state and restart',
+      'PASS original SendTimestamps time examples rendered without a chat connection',
+      'PASS original rule editor without activating plugin or providing a composer',
+      'PASS original TextReplace rule drag cancel, reorder, persistence and dispatch',
       'PASS original TextReplace multiline conditional exempt channel and invalid regex log',
       'PASS original Vencord custom component native rule edit preview local dispatch restart cleanup',
       'PASS original CustomCommands nested form validation local registration arguments multiline reload removal cleanup',
@@ -199,7 +217,9 @@ try {
     if (capturePanel) {
       const evidence = await mkdtemp(path.join(base, 'vencord-settings-'));
       for (const frame of ['player-settings', 'player-settings-enabled', 'search-settings', 'volume-settings',
-        'rule-settings', 'rule-expanded', 'rule-preview', 'tag-create', 'tag-invalid', 'tag-filled', 'tag-list']) {
+        'filter-settings', 'filter-restored', 'time-examples',
+        'rule-settings', 'rule-inactive', 'rule-expanded', 'rule-preview', 'rule-dragging', 'rule-reordered',
+        'tag-create', 'tag-invalid', 'tag-filled', 'tag-list']) {
         const image = await readFile(path.join(viewDir, frame + '.png'));
         await writeFile(path.join(evidence, frame + '.png'), image, { flag: 'wx' });
       }
@@ -215,11 +235,7 @@ try {
     if (args.includes('--live-plugins')) {
       await writeFile(path.join(data, '.local', 'vencord-source.zip'), repository, { flag: 'wx' });
       await liveSettings('--live-cached-settings', 'cached');
-      const folder = await mkdtemp(path.join(temporary, 'portable-commands-'));
-      const manager = path.join(folder, 'betterphoenix.exe');
-      await writeFile(manager, await readFile(path.join(temporary, 'betterphoenix.exe')), { flag: 'wx' });
-      await writeFile(path.join(folder, 'portable.flag'), '', { flag: 'wx' });
-      await writeFile(path.join(folder, 'Vencord.zip'), repository, { flag: 'wx' });
+      const { folder, manager } = await isolated('commands', 'Vencord.zip', repository);
       const commands = await execute(ui, [manager, '--live-commands'],
         { cwd: folder, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
       if (!commands.stdout.includes('PASS live original CustomCommands create modal, dynamic fields, local draft, delete and worker cleanup'))
@@ -367,9 +383,19 @@ try {
       await writeFile(path.join(evidence, 'shortcut.png'), await readFile(path.join(temporary, 'shortcut.png')), { flag: 'wx' });
       console.log('Theme shortcut image in ' + evidence);
     }
-    if (flag === '--settings-demo' && args.includes('--live-plugins')) {
+    if (flag === '--settings-demo') {
       const ui = path.join(path.dirname(probe), 'desktop-ui-tests.exe');
       if (await realpath(ui) !== ui) throw Error('Expected the native desktop UI probe in this build.');
+      const { folder, manager } = await isolated('off-bd', entry, bytes);
+      await install(path.join(folder, entry), manager);
+      const configured = await execute(ui, [manager, '--configure-bd'],
+        { cwd: folder, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+      if (!configured.stdout.includes('PASS disabled original BetterDiscord settings switch, no startup changelog, worker exit and unchanged source'))
+        throw Error('BetterDiscord settings-only verification failed.');
+      console.log(configured.stdout.trim());
+    }
+    if (flag === '--settings-demo' && args.includes('--live-plugins')) {
+      const ui = path.join(path.dirname(probe), 'desktop-ui-tests.exe');
       const live = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--live-settings'],
         { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
       if (!live.stdout.includes('PASS live Phoenix original BetterDiscord settings startup switch callback reload cleanup') ||

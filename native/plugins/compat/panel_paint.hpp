@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <array>
+#include <memory>
 #include <cmath>
 #include <gdiplus.h>
 #include "js_compat.hpp"
@@ -76,9 +78,28 @@ inline JSValue parseColor(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     return parsed ? JS_NewUint32(ctx,parsed->argb()) : JS_UNDEFINED;
 }
 
-inline const wchar_t* textFamily(bool mono, bool bold) {
-    return mono ? L"Consolas" : (bold ? L"Segoe UI Semibold" : L"Segoe UI");
+// GDI+ looks up the family when constructing a font. Reuse the same
+// objects for measurement and drawing. Rotating storage bounds arbitrary
+// user-defined font sizes and keeps GDI+ objects on the rendering thread.
+inline Gdiplus::Font* panelFont(bool mono,bool bold,float size,int style) {
+    struct Entry {
+        unsigned family{};
+        float size{};
+        int style{};
+        std::unique_ptr<Gdiplus::Font> font;
+    };
+    static thread_local std::array<Entry,16> entries;
+    static thread_local size_t next=0;
+    const unsigned family=mono ? 2 : bold ? 1 : 0;
+    for (auto& e:entries) if (e.family==family && e.size==size && e.style==style && e.font)
+        return e.font.get();
+    constexpr const wchar_t* names[]={L"Segoe UI",L"Segoe UI Semibold",L"Consolas"};
+    auto& e=entries[next++%entries.size()];
+    e={family,size,style,std::make_unique<Gdiplus::Font>(names[family],size,style,Gdiplus::UnitPixel)};
+    return e.font.get();
 }
+
+void accountTextTime(JSContext* ctx,std::chrono::steady_clock::duration elapsed);
 
 // Measurements use the same font and text rendering mode as the panel.
 // No screen DC or client-sized allocation is needed for word wrapping.
@@ -95,19 +116,23 @@ inline JSValue wrappedHeight(JSContext* ctx, JSValueConst, int argc, JSValueCons
     const int count=bytes<=8192 ? MultiByteToWideChar(CP_UTF8,0,utf8,static_cast<int>(bytes),text,2048) : 0;
     JS_FreeCString(ctx,utf8);
     if (!count) return JS_UNDEFINED;
+    const bool mono=JS_ToBool(ctx,args[3])>0, bold=JS_ToBool(ctx,args[4])>0;
+    const bool intrinsic=argc>=6 && JS_ToBool(ctx,args[5])>0;
+    const bool scrollable=argc==7 && JS_ToBool(ctx,args[6])>0;
+    const auto start=std::chrono::steady_clock::now();
     Bitmap bitmap(1,1,PixelFormat32bppPARGB);
     Graphics graphics(&bitmap);
     graphics.SetPageUnit(UnitPixel);
     graphics.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
-    Font font(textFamily(JS_ToBool(ctx,args[3])>0,JS_ToBool(ctx,args[4])>0),static_cast<float>(size),FontStyleRegular,UnitPixel);
+    auto* font=panelFont(mono,bold,static_cast<float>(size),FontStyleRegular);
     StringFormat format(StringFormat::GenericTypographic());
-    const bool intrinsic=argc>=6 && JS_ToBool(ctx,args[5])>0;
-    const bool scrollable=argc==7 && JS_ToBool(ctx,args[6])>0;
     format.SetFormatFlags(intrinsic ? StringFormatFlagsNoWrap | StringFormatFlagsMeasureTrailingSpaces : StringFormatFlagsLineLimit);
-    const RectF box(0,0,static_cast<float>(width),scrollable ? 8192.f : std::min(1024.f,12*font.GetHeight(&graphics)+1));
+    const RectF box(0,0,static_cast<float>(width),scrollable ? 8192.f : std::min(1024.f,12*font->GetHeight(&graphics)+1));
     RectF measured{};
     int lines{};
-    if (graphics.MeasureString(text,count,&font,box,&format,&measured,nullptr,&lines)!=Ok) return JS_UNDEFINED;
+    const auto status=graphics.MeasureString(text,count,font,box,&format,&measured,nullptr,&lines);
+    accountTextTime(ctx,std::chrono::steady_clock::now()-start);
+    if (status!=Ok) return JS_UNDEFINED;
     if (intrinsic) return JS_NewFloat64(ctx,std::ceil(measured.Width+2));
     if (lines<2) return JS_UNDEFINED;
     return JS_NewFloat64(ctx,std::ceil(measured.Height+1));
@@ -279,14 +304,14 @@ inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cove
         std::wstring text(count, L' ');
         MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), text.data(), count);
         const bool bold = op.number(8) >= 600;
-        const auto family = textFamily(op.number(9)!=0,bold);
-        Font font(family, std::clamp(op.number(7), 1.f, 128.f), op.at(11).u32() ? FontStyleUnderline : FontStyleRegular, UnitPixel);
+        auto* font=panelFont(op.number(9)!=0,bold,std::clamp(op.number(7),1.f,128.f),
+                             op.at(11).u32() ? FontStyleUnderline : FontStyleRegular);
         StringFormat format(StringFormat::GenericTypographic());
         format.SetFormatFlags(op.at(12).u32() ? StringFormatFlagsLineLimit : StringFormatFlagsNoWrap);
         format.SetLineAlignment(StringAlignmentCenter);
         format.SetAlignment(static_cast<StringAlignment>(std::min(2u, op.at(10).u32())));
         format.SetTrimming(StringTrimmingEllipsisCharacter);
-        g.DrawString(text.data(), count, &font, rect, &format, &brush);
+        g.DrawString(text.data(), count, font, rect, &format, &brush);
     } else if (kind == 2) {
         const float w = op.number(9), h = op.number(10);
         if (w < 1 || h < 1) return;
@@ -348,6 +373,7 @@ struct HitArea : RECT {
     std::wstring label, value;
     std::string role;
     bool focused, hand;
+    uint32_t dragId=0;
 };
 
 inline std::wstring controlText(const Value& field) {
@@ -475,7 +501,7 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
                   static_cast<LONG>(std::ceil(region.number(2)*scale)), static_cast<LONG>(std::ceil(region.number(3)*scale))};
         const RECT viewport{0, 0, width, height};
         if (IntersectRect(&rect, &rect, &viewport)) regions.push_back({rect,region.at(4).u32(),region.at(5).u32(),
-            controlText(region.at(6)),controlText(region.at(8)),region.at(7).text(),region.at(9).u32()!=0,region.at(10).u32()!=0});
+            controlText(region.at(6)),controlText(region.at(8)),region.at(7).text(),region.at(9).u32()!=0,region.at(10).u32()!=0,region.at(11).u32()});
     }
     if (!regions.empty()) {
         g.Flush(Gdiplus::FlushIntentionSync);

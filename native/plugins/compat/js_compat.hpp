@@ -52,10 +52,16 @@ public:
     void setPanelCss(const std::string& css);
     bool shortcut(WORD word=0);
     void setCommandWindow(std::function<void(bool)> notify) { commandWindow_=std::move(notify); }
-    bool hasCommandWindow() const { return static_cast<bool>(commandWindow_); }
-    void notifyCommands(bool visible) { if (commandWindow_) commandWindow_(visible); }
+    // A module may register at evaluation time. Keep those registrations in
+    // its own realm without publishing a picker or allowing a command request.
+    bool canRegisterCommands() const { return settingsOnly() || static_cast<bool>(commandWindow_); }
+    bool hasCommandWindow() const { return !settingsOnly() && static_cast<bool>(commandWindow_); }
+    void notifyCommands(bool visible) { if (hasCommandWindow()) commandWindow_(visible); }
     std::string commandView(const std::string& request);
     bool hasSettings();
+    void enableSettingsOnly();
+    bool settingsOnly() const;
+    bool settingsDialogOpen() const;
     std::string editSettings(const std::string& request, const vencord::SettingViews* views = nullptr);
     std::wstring takeNotice();
     const std::wstring& lastError() const { return lastError_; }

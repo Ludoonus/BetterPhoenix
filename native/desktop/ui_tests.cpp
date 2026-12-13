@@ -1166,17 +1166,31 @@ auto findDialogControl(HWND dialog,const wchar_t* name) {
         "Missing native form accessibility");
     VARIANT child{};
     child.vt=VT_I4;
+    // An accessibility action posts input to the next worker tick. Wait
+    // for the requested control, without repeating any action.
+    const auto deadline=GetTickCount64()+1800;
+    do {
+        long count{};
+        require(reader->get_accChildCount(&count)==S_OK,"Unreadable settings");
+        for (child.lVal=1;child.lVal<=count;++child.lVal) {
+            BSTR label{};
+            reader->get_accName(child,&label);
+            const bool match=label && std::wstring_view(label)==name;
+            SysFreeString(label);
+            if (match) return std::pair{reader,child};
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    } while (GetTickCount64()<deadline && IsWindow(dialog));
+    std::string labels;
     long count{};
-    require(reader->get_accChildCount(&count)==S_OK,"Unreadable settings");
-    for (child.lVal=1;child.lVal<=count;++child.lVal) {
-        BSTR label{};
-        reader->get_accName(child,&label);
-        const bool match=label && std::wstring_view(label)==name;
-        SysFreeString(label);
-        if (match) break;
+    if (reader->get_accChildCount(&count)==S_OK) {
+        for (child.lVal=1;child.lVal<=count && labels.size()<512;++child.lVal) {
+            BSTR label{};
+            if (reader->get_accName(child,&label)==S_OK && label) labels+=" ["+utf8(label)+"]";
+            SysFreeString(label);
+        }
     }
-    require(child.lVal<=count,"The original dialog did not expose the requested control");
-    return std::pair{reader,child};
+    throw std::runtime_error("The original dialog did not expose "+utf8(name)+". Child count "+std::to_string(count)+labels);
 }
 
 // Route every action to the test manager or its verified child. Phoenix is
@@ -1563,6 +1577,23 @@ void verifyLiveSettings(const fs::path& exe) {
 // importer verified the input archive and retained the complete source.
 // Use only the disposable manager and windows owned by its one plugin worker.
 // The selected Phoenix window supplies a read-only layout anchor.
+void typeOwnedField(OwnedApp& app,DWORD pid,HWND dialog,const wchar_t* value) {
+    HWND field{};
+    wait(app,[&] {
+        for (HWND w=nullptr;(w=FindWindowExW(nullptr,w,L"Edit",nullptr));) {
+            DWORD owner{};
+            if (GetWindowThreadProcessId(w,&owner) && owner==pid && IsWindowVisible(w) &&
+                GetPropW(w,L"BetterPhoenix.PopupOwner")==dialog) {field=w;return true;}
+        }
+        return false;
+    },"Missing plugin-owned text editor");
+    send(field,EM_SETSEL,0,-1);
+    for (;*value;++value) send(field,WM_CHAR,*value,1);
+    send(field,WM_KEYDOWN,VK_TAB,0);
+    wait(app,[&]{return !IsWindow(field);},"Plugin editor did not commit the field");
+}
+#include "configuration_tests.inc"
+
 void verifyLiveCommands(const fs::path& exe) {
     const auto root=exe.parent_path(),data=root/L"data",archive=root/L"Vencord.zip";
     require(root.filename().wstring().starts_with(L"portable-") && fs::canonical(root)==root &&
@@ -1614,19 +1645,7 @@ void verifyLiveCommands(const fs::path& exe) {
     };
     const auto type=[&](const wchar_t* label,const wchar_t* value) {
         press(label);
-        HWND field{};
-        wait(app,[&] {
-            for (HWND w=nullptr;(w=FindWindowExW(nullptr,w,L"Edit",nullptr));) {
-                DWORD owner{};
-                if (GetWindowThreadProcessId(w,&owner) && owner==pid && IsWindowVisible(w) &&
-                    GetPropW(w,L"BetterPhoenix.PopupOwner")==dialog) {field=w;return true;}
-            }
-            return false;
-        },"Missing plugin-owned text editor");
-        send(field,EM_SETSEL,0,-1);
-        for (;*value;++value) send(field,WM_CHAR,*value,1);
-        send(field,WM_KEYDOWN,VK_TAB,0);
-        wait(app,[&]{return !IsWindow(field);},"Plugin editor did not commit the field");
+        typeOwnedField(app,pid,dialog,value);
     };
     type(L"greet",L"welcome");
     type(L"Hello {{user}}! I am feeling {{mood = great}}.",L"Welcome, {{name}}! Good to see you in {{place = the lounge}}.");
@@ -1896,6 +1915,8 @@ int wmain(int argc, wchar_t** argv) {
         if (inputWorkspace==L"--live-theme-shortcut") { verifyCurrentLink(executable,true); return 0; }
         if (inputWorkspace==L"--live-navigation") { verifyCurrentLink(executable); return 0; }
         if (inputWorkspace==L"--live-plugins") { verifyLivePlugins(executable); return 0; }
+        if (inputWorkspace==L"--configure-bd") { verifyDisabledDemo(executable); return 0; }
+        if (inputWorkspace==L"--configure-plugins") { verifyConfiguration(executable); return 0; }
         if (inputWorkspace==L"--live-commands") { verifyLiveCommands(executable); return 0; }
         if (inputWorkspace==L"--live-cached-settings") { verifyLiveVencordSettings(executable,true); return 0; }
         if (inputWorkspace==L"--live-vencord-settings") { verifyLiveVencordSettings(executable); return 0; }
@@ -2417,8 +2438,9 @@ export default definePlugin({ name: "SettingsProbe", description: "Shared API te
         }
         launch(app, portableExecutable, {}, {}, probe);
         filter(L"SettingsProbe");
-        require(send(control(app,810), LB_GETCOUNT) == 1 && !IsWindowEnabled(control(app,818)),
-                "A new plugin must begin disabled");
+        require(send(control(app,810), LB_GETCOUNT)==1 && text(control(app,811))==L"Enable" &&
+            workers(app,portableExecutable).empty() && !IsWindowEnabled(control(app,818)),
+            "A new plugin must begin disabled and respect the no-plugin-windows flag");
         click(app,811);
         reopenProfile(app, portableExecutable, portableExecutable.parent_path() / L"data", false);
         std::puts("PASS desktop close and reopen retains one worker");

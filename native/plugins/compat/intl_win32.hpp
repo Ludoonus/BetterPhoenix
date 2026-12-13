@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "intl_dates.hpp"
 
 // Included by js_compat.cpp. Only the plugin asking for Intl loads the
 // small JS wrapper. Windows NLS supplies the same data used by native apps.
@@ -14,6 +15,7 @@ static JSValue localFormat(JSContext* ctx, JSValueConst, int argc, JSValueConst*
         if (!GetUserDefaultLocaleName(locale,capacity)) return JS_UNDEFINED;
     } else if (!ResolveLocaleName(narrowToWide(tag).c_str(),locale,capacity)) return JS_UNDEFINED;
     if (!kind) return JS_NewString(ctx,wideToNarrow(locale).c_str());
+    if (kind==4 || kind==5) return formatDateStyle(ctx,kind==5,wideToNarrow(locale),argc,argv);
     wchar_t result[1024]{};
     constexpr int count=static_cast<int>(std::size(result));
     if (kind==1) {

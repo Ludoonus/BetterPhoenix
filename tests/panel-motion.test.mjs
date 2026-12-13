@@ -6,13 +6,13 @@ import { runInNewContext } from 'node:vm';
 
 const file = relative => readFile(new URL('../' + relative, import.meta.url), 'utf8');
 const base = 'native/plugins/compat/';
-const fileContents = await file(base + 'panel_motion.inc');
-const matcher = await file(base + 'selectors.inc');
-const grid = await file(base + 'panel_grid.inc');
-const layout = (await file(base + 'panel_layout.inc'))
-  .replace('#include "panel_grid.inc"', () => grid)
-  .replace('#include "panel_motion.inc"', () => fileContents)
-  .replace('#include "selectors.inc"', () => matcher);
+// Match the production translation unit, including newly added handlers.
+const template = await file(base + 'panel_layout.inc');
+const include = /^#include "(\w+\.inc)"/gm;
+const fragments = new Map();
+for (const [, name] of template.matchAll(include)) fragments.set(name, await file(base + name));
+const matcher = fragments.get('selectors.inc');
+const layout = template.replace(include, (_, name) => fragments.get(name));
 function source(text) {
   return [...text.matchAll(/R"(\w+)\(([\s\S]*?)\)\1"/g)].map(m => m[2]).join('');
 }
@@ -521,6 +521,26 @@ test('invalid channel references cannot expand unboundedly or turn into a differ
     const panel = create('div{' + vars + 'height:24px;background:rgb(var(--a) 10 20 30)}');
     assert.equal(panel.paint(0)[1].length, 0);
   }
+});
+
+test('nested inline labels share a line and wrap as a group', () => {
+  const row = {
+    tagName: 'LI',
+    childNodes: [
+      { tagName: 'SPAN', childNodes: [{ tagName: 'CODE', textContent: 'Example', childNodes: [] }] },
+      { tagName: 'SPAN', nodeType: 3, textContent: ' → ' },
+      { tagName: 'TIME', style: { display: 'inline-block' }, textContent: '12:00', childNodes: [] }
+    ]
+  };
+  const document = { body: {tagName:'BODY',childNodes:[row]}, head:{childNodes:[]} };
+  const measure = (text, width, size, mono, bold, intrinsic) => intrinsic ? text.length * 8 : undefined;
+  const panel = runInNewContext(source(layout), { document }, { timeout: 1000 })(undefined, measure);
+  const labels = width => Array.from(panel.paint(width, false, '', 0, false)[1],
+    op => [op[1], op[2], op[3], op[6]]);
+  assert.deepEqual(labels(320), [[0, 0, 56, 'Example'], [56, 0, 24, ' → '], [80, 0, 40, '12:00']]);
+  const narrow = labels(104);
+  assert.equal(narrow[2][0], 0);
+  assert.ok(narrow[2][1] > 0);
 });
 
 test('React text runs use parent alignment and full-width inline siblings wrap without clipping', () => {
