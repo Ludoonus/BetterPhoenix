@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // A small form reader for older getSettingsPanel() results. It builds the
 // same private nodes as BdApi.DOM. No browser, remote resources or scripts.
-const elements = new Set("div span form section p b strong small em i h1 h2 h3 h4 h5 h6 br hr style label button input".split(" "));
+const elements = new Set("div span form section p b strong small em i h1 h2 h3 h4 h5 h6 br hr style label button input textarea".split(" "));
 const empty = new Set(["br", "hr", "input"]);
 const entities = {amp:"&", lt:"<", gt:">", quot:'"', apos:"'", nbsp:"\u00a0"};
 function decode(text) {
@@ -47,7 +47,7 @@ function prepare(control) {
     const group = caption(label ? label.parentNode : parent);
     const title = caption(label) || control.placeholder || caption(control) || control.name;
     if (title) control["aria-label"] ??= group ? group + " · " + title : title;
-    if (control.tagName === "BUTTON") return;
+    if (control.tagName === "BUTTON" || control.tagName === "TEXTAREA") return;
     const type = control.type = (control.type || "text").toLowerCase();
     control.value ??= "";
     if (type === "hidden") { control.style.display = "none"; return; }
@@ -59,22 +59,11 @@ function prepare(control) {
         "aria-checked": {get() { return control.checked; }},
         textContent: {get() { return control.checked ? "✓" : ""; }}
     });
-    const click = control.onclick;
-    control.onclick = event => {
-        if (control.disabled) return;
-        const before = control.checked;
-        control.checked = !before;
-        if (click?.call(control, event) === false || event.defaultPrevented) {
-            control.checked = before;
-            return;
-        }
-        control.dispatchEvent(new Event("input", {bubbles:true}));
-        control.dispatchEvent(new Event("change", {bubbles:true}));
-    };
 }
 
 const base = [
     ".bd-html-form label{display:flex;align-items:center;gap:8px;min-height:29px}",
+    ".bd-html-form textarea{min-height:84px;max-height:200px;padding:6px 9px;line-height:20px;background:#18181d;border-radius:5px}",
     ".bd-html-form input,.bd-html-form button{height:32px;padding:5px 9px;margin:3px 0;background-color:var(--background-base-lowest);border-radius:5px;line-height:21px}",
     ".bd-html-form input[type=checkbox]{width:21px;height:21px;padding:0;text-align:center;background-color:var(--background-mod-strong)}",
     ".bd-html-form input[aria-checked=true]{background-color:var(--brand-500);color:white}",
@@ -135,9 +124,17 @@ export function readForm(html) {
         }
         const single = html[at] === "/";
         at += single ? 2 : 1;
-        if (name === "input" || name === "button") controls.push(node);
+        if (name === "input" || name === "button" || name === "textarea") controls.push(node);
         if (single || empty.has(name)) continue;
-        if (name === "style") {
+        if (name === "textarea") {
+            // RCDATA. A tag inside this text is content, never a control.
+            const close = /<\/textarea\s*>/ig;
+            close.lastIndex = at;
+            const end = close.exec(html);
+            if (!end || end.index - at > 32768) malformed();
+            node.value = decode(html.slice(at, end.index)).replace(/\r\n?/g, "\n").replace(/^\n/, "");
+            at = close.lastIndex;
+        } else if (name === "style") {
             const close = /<\/style\s*>/ig;
             close.lastIndex = at;
             const end = close.exec(html);

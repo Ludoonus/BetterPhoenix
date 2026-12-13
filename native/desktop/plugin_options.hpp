@@ -20,7 +20,7 @@ struct Row {
 struct Reply {
     std::vector<Row> rows;
     std::wstring error;
-    bool restart = false, dialog = false;
+    bool restart = false, dialog = false, canOpen = false, needsSource = false;
 };
 
 inline Reply parse(const std::string& json) {
@@ -30,6 +30,8 @@ inline Reply parse(const std::string& json) {
     reply.error = root.GetNamedString(L"error").c_str();
     reply.restart = root.GetNamedBoolean(L"restart");
     reply.dialog = root.GetNamedBoolean(L"dialog", false);
+    reply.canOpen = root.GetNamedBoolean(L"canOpen", false);
+    reply.needsSource = root.GetNamedBoolean(L"needsSource", false);
     const auto rows = root.GetNamedArray(L"rows");
     for (uint32_t i = 0; i < rows.Size(); ++i) {
         const auto obj = rows.GetObjectAt(i);

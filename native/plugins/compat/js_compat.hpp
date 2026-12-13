@@ -25,6 +25,7 @@
 
 struct JSContext;
 namespace bp::music { class Player; }
+namespace bp::vencord { class SettingViews; }
 
 namespace bp::compat {
 
@@ -51,7 +52,7 @@ public:
     void setPanelCss(const std::string& css);
     bool shortcut(WORD word=0);
     bool hasSettings();
-    std::string editSettings(const std::string& request);
+    std::string editSettings(const std::string& request, const vencord::SettingViews* views = nullptr);
     std::wstring takeNotice();
     const std::wstring& lastError() const { return lastError_; }
     // console.* lines emitted by the plugin source, in order.

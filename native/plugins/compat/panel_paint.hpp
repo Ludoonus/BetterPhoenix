@@ -103,7 +103,7 @@ inline JSValue wrappedHeight(JSContext* ctx, JSValueConst, int argc, JSValueCons
     StringFormat format(StringFormat::GenericTypographic());
     const bool intrinsic=argc>=6 && JS_ToBool(ctx,args[5])>0;
     const bool scrollable=argc==7 && JS_ToBool(ctx,args[6])>0;
-    format.SetFormatFlags(intrinsic ? StringFormatFlagsNoWrap : StringFormatFlagsLineLimit);
+    format.SetFormatFlags(intrinsic ? StringFormatFlagsNoWrap | StringFormatFlagsMeasureTrailingSpaces : StringFormatFlagsLineLimit);
     const RectF box(0,0,static_cast<float>(width),scrollable ? 8192.f : std::min(1024.f,12*font.GetHeight(&graphics)+1));
     RectF measured{};
     int lines{};

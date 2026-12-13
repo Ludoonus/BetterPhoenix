@@ -156,15 +156,59 @@ export function definePluginSettings(def, checks = {}) {
 
 // A source import can evaluate settings declarations from several plugins
 // in one worker. Imported copies never read another installed worker's data.
-export function sourceSettings(folder) {
+const syncPlain = new WeakMap();
+export function sourceSettings(folder, sourceName) {
     const key = folder ? "vencord.import." + folder + ".v1" : "vencord.settings.v1";
     const pending = [];
     let owner;
+    // Bind the active import's own data before top-level migrations. A
+    // sibling import receives a separate namespace, including during load.
+    const plain = Object.create(null), reactive = Object.create(null);
+    const PlainSettings = Object.freeze({ plugins: plain });
+    const localSettings = Object.freeze(Object.create(Settings, {
+        plugins: { value: reactive, enumerable: true }
+    }));
+    let current;
+    function expose(name, settings) {
+        if (current && current.name !== name) {
+            delete plain[current.name];
+            delete reactive[current.name];
+        }
+        if (!name || !settings?.plain || !settings?.store) return;
+        current = { name, settings };
+        plain[name] = settings.plain;
+        reactive[name] = settings.store;
+    }
+    const SettingsStore = Object.freeze({
+        plain: PlainSettings,
+        markAsChanged() {
+            if (!current) return;
+            const { name, settings } = current;
+            const next = plain[name];
+            if (!next || typeof next !== "object" || Array.isArray(next)) return;
+            if (next !== settings.plain) {
+                for (const key of Object.keys(settings.plain)) delete settings.plain[key];
+                Object.assign(settings.plain, next);
+                for (const [key, d] of Object.entries(settings.def))
+                    settings.plain[key] = settingValue(d, settings.plain[key]);
+                plain[name] = settings.plain;
+            }
+            syncPlain.get(settings)?.();
+        }
+    });
+    // The local namespace follows the import, independent of display name.
+    // Resolve old names only inside this worker for chained key migrations.
+    const renamed = new Map();
+    function migratePluginSettings(name, ...previous) {
+        if (typeof name !== "string") return;
+        for (const old of previous) if (typeof old === "string" && old !== name) renamed.set(old, name);
+    }
     function migratePluginSetting(name, from, to) {
         if (!owner) {
             pending.push([name, from, to]);
             return;
         }
+        for (let n = 0; name !== owner.name && n < renamed.size && renamed.has(name); n++) name = renamed.get(name);
         if (name !== owner.name || typeof from !== "string" || typeof to !== "string") return;
         let saved;
         try { saved = JSON.parse(localStorage.getItem(key)); } catch { return; }
@@ -181,14 +225,30 @@ export function sourceSettings(folder) {
         }
     }
     return {
-        definePluginSettings: (def, checks = {}) => createSettings(def, checks, key),
-        migratePluginSetting,
+        PlainSettings, Settings: localSettings, SettingsStore,
+        useSettings(paths) {
+            if (current && paths?.length && paths.every(path =>
+                path === "plugins." + current.name || path.startsWith("plugins." + current.name + "."))) {
+                current.settings.use();
+                return localSettings;
+            }
+            return useSettings(paths);
+        },
+        definePluginSettings(def, checks = {}) {
+            const settings = createSettings(def, checks, key);
+            if (!owner) expose(sourceName, settings);
+            return settings;
+        },
+        migratePluginSetting, migratePluginSettings,
         // The literal plugin name is available after module evaluation.
         // Resolve top-level migrations before the first lifecycle callback.
         bind(plugin) {
             if (owner) return;
             owner = plugin;
-            if (plugin.settings) plugin.settings.pluginName = plugin.name;
+            if (plugin.settings) {
+                plugin.settings.pluginName = plugin.name;
+                expose(plugin.name, plugin.settings);
+            }
             for (const args of pending.splice(0)) migratePluginSetting(...args);
         }
     };
@@ -240,24 +300,48 @@ function createSettings(def, checks, storageKey) {
             return store;
         }
     };
+    syncPlain.set(settings, () => {
+        persist();
+        ++version;
+        for (const key of Object.keys(data)) revisions.set(key, version);
+        for (const listener of listeners) listener();
+    });
     return settings;
 }
 
 // Only the worker sees plugin functions. The manager exchanges strings and
 // selected indices. It never evaluates source or infers behavior from a key.
-export function editor(settings, commit) {
-    if (!settings?.def || !Object.keys(settings.def).length) return;
+export function editor(plugin, commit, openDialog) {
+    const { settings, settingsAboutComponent } = plugin;
+    const def = settings?.def ?? {};
+    if (!Object.keys(def).length && !settingsAboutComponent) return;
     const flag = value => Boolean(typeof value === "function" ? value.call(settings) : value);
     const visible = d => d.target !== "WEB" && !flag(d.hidden) && d.type !== T.CUSTOM;
-    return request => {
-        const { def, store } = settings;
+    function field(key) {
+        const d = Object.hasOwn(def, key) && def[key];
+        if (!d || !visible(d) || flag(d.disabled)) throw Error("This setting is unavailable.");
+        return d;
+    }
+    function write(key, value) {
+        const d = field(key);
+        // The original editor already ran isValid. Never repeat that callback.
+        if (!validType(d, value)) throw Error("Choose a valid value.");
+        settings.store[key] = value;
+    }
+    return (request, controls) => {
+        const store = settings?.store;
         let error = "", restart = false;
-        if (request) {
+        if (request === "dialog") {
+            try {
+                if (controls) globalThis.VencordHost.installSettingViews(controls);
+                openDialog(plugin, visible, write);
+                return JSON.stringify({ rows: [], error, restart, dialog: true });
+            } catch (e) { error = String(e.message || e).slice(0, 240); }
+        } else if (request) {
             try {
                 const { key, input } = JSON.parse(request);
-                const d = Object.hasOwn(def, key) && def[key];
-                if (!d || !visible(d) || flag(d.disabled) || !kinds.has(d.type))
-                    throw Error("This setting is unavailable.");
+                const d = field(key);
+                if (!kinds.has(d.type)) throw Error("This setting is unavailable.");
                 const value = decode(d, input);
                 if (value === undefined || !validType(d, value)) throw Error("Choose a valid value.");
                 const accepted = d.isValid ? d.isValid.call(settings, value) : true;
@@ -267,8 +351,10 @@ export function editor(settings, commit) {
             } catch (e) { error = String(e.message || e).slice(0, 240); }
         }
         const rows = [];
+        let canOpen = !!settingsAboutComponent;
         for (const [key, d] of Object.entries(def)) {
             if (!visible(d)) continue;
+            if (globalThis.VencordHost.settingViews || (d.type === T.COMPONENT && typeof d.component === "function")) canOpen = true;
             const description = d.description || "";
             const acronyms = description.match(/\b[A-Z]{2,}s?\b/g) || [];
             const title = d.displayName || key.replace(/([a-z\d])([A-Z])/g, "$1 $2")
@@ -277,10 +363,11 @@ export function editor(settings, commit) {
                     acronyms.find(term => term.toLowerCase() === word.toLowerCase()) || word);
             const select = d.type === T.SELECT;
             const value = select ? d.options.findIndex(o => Object.is(o.value, store[key])) : store[key];
-            rows.push({ key, title, description, kind: kinds.get(d.type) || "unsupported",
+            rows.push({ key, title, description, kind: kinds.get(d.type) || (d.type === T.COMPONENT ? "component" : "unsupported"),
                 disabled: flag(d.disabled), value: String(value ?? ""),
                 choices: select ? d.options.map(o => o.label) : [] });
         }
-        return JSON.stringify({ rows, error, restart });
+        const needsSource = !globalThis.VencordHost.settingViews && rows.some(row => row.kind !== "unsupported" && row.kind !== "component");
+        return JSON.stringify({ rows, error, restart, canOpen: canOpen || needsSource, needsSource });
     };
 }

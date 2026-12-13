@@ -810,18 +810,17 @@ void verifyVencordZip(const fs::path& exe) {
         close(app);
     }
     std::puts("PASS original cross-plugin ZIP imports, dependency isolation and unavailable client rollback");
-    // These handlers come from the pinned repository, with command delivery
-    // and activity events isolated to the disposable test worker.
+    // Test the settings proxy independently of any upstream plugin.
     launch(app,exe,{},{},folder/L"settings-test"/L"index.ts");
     send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"NestedSettings"));
     require(send(control(app,810),LB_GETCOUNT)==1 && text(control(app,811))==L"Enable",
-        "Could not install the original settings probe");
+        "Could not install the nested settings fixture");
     click(app,811);
     const auto inspect = [&](const wchar_t* expected) {
         wait(app,[&]{ return IsWindowEnabled(control(app,818)); },"Missing worker settings");
         click(app,818);
         wait(app,[&]{ return text(control(app,700)).empty() && IsWindowEnabled(control(app,840)) &&
-            text(control(app,844))==expected; },"Original settings did not survive worker startup");
+            text(control(app,844))==expected; },"Nested settings did not survive worker startup");
     };
     inspect(L"empty");
     for (auto expected : {L"hello/42",L"empty"}) {
@@ -839,26 +838,22 @@ void verifyVencordZip(const fs::path& exe) {
     require(workers(app,exe).empty() && original==pluginBytes(file) &&
         !fs::exists(plugins/L"vc-NestedSettings.vencord.js"),"Settings probe left a worker or changed another plugin");
     close(app);
-    std::cout << "PASS original CustomCommands and IgnoreActivities settings add delete push splice rerender reload\n";
-    launch(app,exe,{},{},folder/L"rule-test"/L"index.ts");
-    send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"RuleProbe"));
-    require(send(control(app,810),LB_GETCOUNT)==1 && text(control(app,811))==L"Enable",
-        "Could not install the original rule test");
+    std::cout << "PASS nested settings add delete push splice rerender reload\n";
+    launch(app,exe,{},{},folder/L"Vencord.zip");
+    chooseFromZip(app,L"textReplace");
+    const auto ruleFile=plugins/L"vc-TextReplace.vencord.js";
+    const auto rules=pluginBytes(ruleFile);
+    require(rules.find("@api/MessageEvents.ts")!=std::string::npos && workers(app,exe).empty() &&
+        text(control(app,811))==L"Enable","Expected the disabled original message plugin and event bus");
     click(app,811);
-    wait(app,[&]{ return IsWindowEnabled(control(app,828)); },"TextReplace handler failed");
-    require(!IsWindowEnabled(control(app,818)),"Log availability must not require settings");
-    click(app,828);
-    wait(app,[&]{return IsWindowEnabled(control(app,833)) && IsWindowVisible(control(app,829));},
-        "No log reply from the original handler");
-    const std::wstring message=L"error: [Vencord] TextReplace: Invalid regex: [\r\n";
-    require(text(control(app,829))==message+message,"Expected two errors and no log from the exempt channel");
-    click(app,830);
-    click(app,811);
+    wait(app,[&]{return text(control(app,700)).find(L"No Phoenix composer connection")!=std::wstring::npos;},
+         "The message listener requires a composer");
+    require(text(control(app,811))==L"Enable" && workers(app,exe).empty() &&
+        original==pluginBytes(file) && rules==pluginBytes(ruleFile),"Unconnected message listener changed plugin state");
     click(app,816);
-    require(workers(app,exe).empty() && original==pluginBytes(file) &&
-        !fs::exists(plugins/L"vc-RuleProbe.vencord.js"),"Rule test cleanup failed");
+    require(!fs::exists(ruleFile),"Rule test cleanup failed");
     close(app);
-    std::cout << "PASS original TextReplace multiline conditional exempt channel and invalid regex log\n";
+    std::puts("PASS original TextReplace import and unavailable Phoenix composer rollback");
     launch(app,exe,{},{},folder/L"Vencord.zip");
     chooseFromZip(app,L"viewRaw");
     require(fs::is_regular_file(plugins/L"vc-ViewRaw.vencord.js") && text(control(app,811))==L"Enable" &&
@@ -978,18 +973,7 @@ void verifyManagedMusic(const fs::path& exe, DWORD secondPid) {
     std::cout << "PASS managed music original plugin two players pause seek resume persisted source retirement explicit reconnect cleanup\n";
 }
 
-// Route every action to the test manager or its verified child. Phoenix is
-// a read-only target for the existing outline check.
-void configureShortcut(OwnedApp& app,DWORD pid,HWND client,const wchar_t* name,BYTE key) {
-    click(app,818);
-    HWND dialog{};
-    wait(app,[&]{
-        LayerProbe sample{pid,client};
-        sample.dialogWidth=560;
-        EnumWindows(findLayer,reinterpret_cast<LPARAM>(&sample));
-        dialog=sample.dialog;
-        return dialog && sample.shade && sample.count==1;
-    },"Missing original shortcut settings dialog");
+auto findDialogControl(HWND dialog,const wchar_t* name) {
     Microsoft::WRL::ComPtr<IAccessible> reader;
     require(SUCCEEDED(AccessibleObjectFromWindow(dialog,static_cast<DWORD>(OBJID_CLIENT),IID_PPV_ARGS(&reader))),
         "Missing native form accessibility");
@@ -1004,7 +988,23 @@ void configureShortcut(OwnedApp& app,DWORD pid,HWND client,const wchar_t* name,B
         SysFreeString(label);
         if (match) break;
     }
-    require(child.lVal<=count,"The original form did not list the installed theme");
+    require(child.lVal<=count,"The original dialog did not expose the requested control");
+    return std::pair{reader,child};
+}
+
+// Route every action to the test manager or its verified child. Phoenix is
+// a read-only target for the existing outline check.
+void configureShortcut(OwnedApp& app,DWORD pid,HWND client,const wchar_t* name,BYTE key) {
+    click(app,818);
+    HWND dialog{};
+    wait(app,[&]{
+        LayerProbe sample{pid,client};
+        sample.dialogWidth=560;
+        EnumWindows(findLayer,reinterpret_cast<LPARAM>(&sample));
+        dialog=sample.dialog;
+        return dialog && sample.shade && sample.count==1;
+    },"Missing original shortcut settings dialog");
+    auto [reader,child]=findDialogControl(dialog,name);
     HWND field{};
     const auto find=[&] {
         HWND w{};
@@ -1372,6 +1372,83 @@ void verifyLiveSettings(const fs::path& exe) {
              <<utf8(choice.target.executable.parent_path().filename().wstring())<<" dpi="<<GetDpiForWindow(client)<<"\n";
 }
 
+// Drive only the disposable manager and its own worker. The portable
+// importer verified the input archive and retained the complete source.
+void verifyLiveVencordSettings(const fs::path& exe,bool legacy=false) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    const auto root=exe.parent_path(), data=root/L"data";
+    const auto source=data/L"plugins/vc-SpotifyControls.vencord.js";
+    require(root.filename().wstring().starts_with(L"portable-") && fs::canonical(root)==root &&
+        fs::is_regular_file(root/L"portable.flag") && fs::is_regular_file(source),
+        "Expected the disposable app with the original repository player installed");
+    const auto original=pluginBytes(source);
+    const auto sourceCache=data/L".local"/repository::cacheFile;
+    require((original.find("@components/settings/tabs/plugins/components/index.ts")==std::string::npos)==legacy,
+        "Expected an unchanged original package of the selected generation");
+    if (legacy) require(repository::verified(pluginBytes(sourceCache)),"Expected the verified offline source");
+    OwnedApp app;
+    launch(app,exe,{},{},{},PluginWindows::Automatic);
+    const auto choice=plugin_client::choose(Model(data).inspectClients(),plugin_client::visible(),{},{});
+    const HWND client=choice.target.current();
+    require(client && !choice.ambiguous,"Open one supported native Phoenix client");
+    wait(app,[&]{return text(control(app,701))==L"Plugins ready";},"No native client for original settings");
+    send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"SpotifyControls"));
+    require(send(control(app,810),LB_GETCOUNT)==1 && text(control(app,811))==L"Enable" && workers(app,exe).empty(),
+        "Expected just the disabled player");
+    click(app,811);
+    const auto manager=[&](const wchar_t* expected) {
+        wait(app,[&]{return IsWindowEnabled(control(app,818)) && IsWindowVisible(control(app,818));},
+            "Manager did not offer the plugin settings");
+        click(app,818);
+        wait(app,[&]{return IsWindowVisible(control(app,837)) && IsWindowEnabled(control(app,837)) &&
+            IsWindowVisible(control(app,840)) && text(control(app,840))==expected;},"Unknown manager setting state");
+    };
+    manager(L"Off");
+    auto children=workers(app,exe);
+    require(children.size()==1,"Expected one original player worker");
+    const auto pid=GetProcessId(children.front().get());
+    const auto layer=[&] {
+        LayerProbe sample{pid,client};
+        sample.dialogWidth=560;
+        require(choice.target.current()==client && EnumWindows(findLayer,reinterpret_cast<LPARAM>(&sample)),
+            "Player settings lost the native target");
+        return sample;
+    };
+    click(app,837);
+    HWND panel{};
+    wait(app,[&]{
+        const auto sample=layer();
+        panel=sample.dialog;
+        return panel && sample.shade && sample.count==1 && GetWindow(panel,GW_HWNDNEXT)==sample.shade &&
+            text(control(app,700))==L"Settings opened in Phoenix.";
+    },"No centered Vencord settings dialog on Phoenix");
+    auto [reader,child]=findDialogControl(panel,L"Hover Controls");
+    const auto checked=[&](bool expected) {
+        VARIANT role{},state{};
+        return reader->get_accRole(child,&role)==S_OK && role.vt==VT_I4 && role.lVal==ROLE_SYSTEM_CHECKBUTTON &&
+            reader->get_accState(child,&state)==S_OK && state.vt==VT_I4 && !!(state.lVal&STATE_SYSTEM_CHECKED)==expected;
+    };
+    require(layer().dialog==panel && checked(false) && reader->accDoDefaultAction(child)==S_OK,
+        "Original checkbox did not expose its accessible action");
+    wait(app,[&]{return layer().dialog==panel && checked(true);},"No checked state after activation");
+    reader.Reset();
+    send(panel,WM_CLOSE);
+    wait(app,[&]{return !layer().dialog && !layer().shade;},"Original dialog did not close");
+    manager(L"On");
+    click(app,840);
+    wait(app,[&]{return IsWindowEnabled(control(app,830)) && text(control(app,840))==L"Off";},
+        "Could not restore the original preference");
+    click(app,830);
+    click(app,811);
+    wait(app,[&]{return workers(app,exe).empty() && !layer().count && !layer().shade;},"Player worker did not stop");
+    require(pluginBytes(source)==original,"Player modules changed during the live settings test");
+    close(app);
+    if (legacy) require(repository::verified(pluginBytes(sourceCache)),"Lost the verified source");
+    std::cout<<"PASS live Phoenix original Vencord settings manager dialog checkbox synchronized restore cleanup "
+        <<(legacy?"cached ":"installed ")
+        <<utf8(choice.target.executable.parent_path().filename().wstring())<<" dpi="<<GetDpiForWindow(client)<<"\n";
+}
+
 void verifyLivePlugins(const fs::path& exe) {
     const auto folder=exe.parent_path(), data=folder/L"data";
     require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
@@ -1538,6 +1615,8 @@ int wmain(int argc, wchar_t** argv) {
         if (inputWorkspace==L"--live-theme-shortcut") { verifyCurrentLink(executable,true); return 0; }
         if (inputWorkspace==L"--live-navigation") { verifyCurrentLink(executable); return 0; }
         if (inputWorkspace==L"--live-plugins") { verifyLivePlugins(executable); return 0; }
+        if (inputWorkspace==L"--live-cached-settings") { verifyLiveVencordSettings(executable,true); return 0; }
+        if (inputWorkspace==L"--live-vencord-settings") { verifyLiveVencordSettings(executable); return 0; }
         if (inputWorkspace==L"--live-settings") { verifyLiveSettings(executable); return 0; }
         require(inputWorkspace.is_absolute() && fs::is_directory(inputWorkspace), "Pass an existing absolute project-owned test workspace");
         const auto parent = fs::canonical(inputWorkspace);

@@ -50,7 +50,7 @@ npm run upgrade:check
 npm run upgrade:check -- --zip
 ```
 
-The [upgrade check](../scripts/check-upgrade.mjs) downloads the official v0.1.4 ZIP by default or v0.1.15 with **--zip** and verifies its pinned length and SHA-256 before extracting it. To use a previously downloaded copy offline, run `npm run upgrade:check -- --previous-zip "D:\Downloads\BetterPhoenix-windows-x64.zip"`. Add **--zip** when supplying v0.1.15. The same checks apply. The test opens temporary windows in a unique portable installation under `build/desktop/verification`.
+The [upgrade check](../scripts/check-upgrade.mjs) downloads the official v0.1.4 ZIP by default or v0.1.16 with **--zip** and verifies its pinned length and SHA-256 before extracting it. To use a previously downloaded copy offline, run `npm run upgrade:check -- --previous-zip "D:\Downloads\BetterPhoenix-windows-x64.zip"`. Add **--zip** when supplying v0.1.15. The same checks apply. The test opens temporary windows in a unique portable installation under `build/desktop/verification`.
 
 The published app imports a photo, saves a named theme and turns off automatic checks. The test separately adds Quick CSS, an ordered library with a disabled cached theme, a disabled user package sharing the built-in Oneko ID, and a SQLite setting. These formats were added after v0.1.4. The current production staging code reads local candidate files through a test transport. The published helper must reject a changed byte, accept the restored file and apply the update through the published manager's **Restart to update** button.
 
@@ -64,7 +64,7 @@ Offline tests also cover version ordering, manifest and URL validation, tamperin
 
 ## Check the published automatic update
 
-The [published v0.1.14 to v0.1.15 update](IMPLEMENTATION_STATUS.md#verified-public-update-to-v0115) passed on Windows x64. The previous app found the release at startup, restarted in a disposable installation and matched all eight files from an independent download. The saved theme, wallpaper, Quick CSS and plugin data survived.
+The [published v0.1.15 to v0.1.16 update](IMPLEMENTATION_STATUS.md#verified-public-update-to-v0116) passed on Windows x64. The previous app downloaded the release on startup and restarted with all eight program files verified and the test profile intact.
 
 For v0.1.8 and earlier, choose a short writable installation path. A temporary filename can exceed the Windows path limit even if every installed file fits. Versions 0.1.9 and later use extended Windows paths for these temporary writes. This change does not guarantee support for arbitrary installation depths.
 
@@ -74,6 +74,6 @@ After publication, extract the new official ZIP in a **fresh** directory under t
 npm run upgrade:check -- --published-dist build/verified-release
 ~~~
 
-The **--zip** rehearsal runs the original published v0.1.15 manager and helper in a disposable installation. It tests a valid ZIP and rejects missing or wrong digests, an incomplete inventory and an altered payload. The original v0.1.4 binaries only support the legacy rehearsal.
+The **--zip** rehearsal runs the original published v0.1.16 manager and helper in a disposable installation. It tests a valid ZIP and rejects missing or wrong digests, an incomplete inventory and an altered payload. The original v0.1.4 binaries only support the legacy rehearsal.
 
-The **--published-dist** test uses the published v0.1.15 manager with default automatic checks enabled. It waits for the app to download the current GitHub release on startup, compares staged files with the independently extracted distribution and exercises the same tamper, restart and preservation checks. It saves **published-upgrade-receipt.json** beside the local rehearsal receipt. Run this while the latest release matches the checkout version. The test uses a disposable profile and requires an interactive Windows desktop.
+The **--published-dist** test uses the published v0.1.16 manager with default automatic checks enabled. It waits for the app to download the current GitHub release on startup, compares staged files with the independently extracted distribution and exercises the same tamper, restart and preservation checks. It saves **published-upgrade-receipt.json** beside the local rehearsal receipt. Run this while the latest release matches the checkout version. The test uses a disposable profile and requires an interactive Windows desktop.

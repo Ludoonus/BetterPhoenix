@@ -104,7 +104,7 @@ const settingsSource = (await source('vencord/webpack.js') + '\n' +
     await source('vencord/user-settings.js')).replace(/^import .*$/gm, '').replace(/^export /gm, '');
 
 function providerWorker() {
-  const host = {};
+  const host = { modules: new Map() };
   const store = worker(host);
   const realm = { BdApi: { Webpack: store.webpack }, store: store.UserSettingsProtoStore };
   const bridge = runInNewContext(settingsSource + '\n({connectUserSettings,findModuleId,wreq})', realm, {timeout:1000});
@@ -135,6 +135,8 @@ test('native setting references are scoped to a connection and expose only suppl
   assert.equal(a.ready(),false);
   const close = a.connect([value]);
   assert.equal(a.ready(),true);
+  assert.equal(a.host.modules.get("user-settings")['"display","contrast"'],a.get());
+  assert.equal(b.host.modules.size,0);
   assert.equal(b.lookup(),undefined);
   assert.equal(a.bridge.findModuleId('contrast'),undefined);
   assert.equal(a.bridge.findModuleId('"display","contrast"','extra'),undefined);
@@ -151,6 +153,7 @@ test('native setting references are scoped to a connection and expose only suppl
   assert.equal(a.changes(),1);
   assert.equal(a.ready(),false);
   assert.equal(a.lookup(),undefined);
+  assert.equal(a.host.modules.size,0);
   assert.throws(()=>setting.getSetting(), /closed/);
 });
 

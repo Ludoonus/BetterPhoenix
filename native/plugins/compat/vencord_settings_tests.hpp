@@ -1,0 +1,500 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include "bd_settings_tests.hpp"
+#include "source_import.hpp"
+#include <chrono>
+#include <psapi.h>
+
+namespace bp::test {
+
+// Exercise the nested modal and dynamic slash commands of the complete
+// plugin. This in-memory transport never opens a real channel.
+inline bool originalCommandViews(HWND client,const fs::path& root,const fs::path& path) {
+    for (int cycle=0;cycle<2;++cycle) {
+        compat::JsCompatRuntime runtime(client,{},path);
+        runtime.setPanelDpiResolver([](HWND){return 96u;});
+        runtime.enableNativePanel();
+        const auto fail=[&](const char* label) {
+            std::printf("FAIL original command editor %s %ls %ls %.300s\n",label,runtime.error().c_str(),
+                runtime.lastError().c_str(),runtime.debugRun(R"JS(JSON.stringify([
+                    !!document.bpDialog,document.activeElement?.props?.['aria-label'],
+                    Array.from(document.querySelectorAll("button"),b=>b.textContent || b.props["aria-label"]).slice(0,12)
+                ]))JS").c_str());
+            return false;
+        };
+        if (!runtime.loadStorage(root,L"command-editor") || !runtime.start()) return fail("load");
+        if (runtime.debugRun(R"JS(
+            globalThis.testCommands=new Map();
+            globalThis.BetterPhoenixComposer={
+                register(command) {
+                    testCommands.set(command.name,command);
+                    return ()=>testCommands.delete(command.name);
+                },
+                sendBotMessage(id,{content}) { if (id==="local") globalThis.testResponse=content; },
+                getPendingReply() {},
+                getSendMessageOptionsForReply() { return {}; }
+            };
+            true
+        )JS")!="true" || !runtime.invokeLifecycle("start")) return fail("start");
+        RECT r{};
+        if (runtime.editSettings("dialog").find("\"dialog\":true")==std::string::npos ||
+            !centeredDialog(runtime,client,560,r)) return fail("settings");
+        const auto click=[&](const wchar_t* label) {
+            SettingControl field;
+            if (!findSetting(runtime,label,field)) return false;
+            const auto box=field.box;
+            return clickPanel(runtime,client,(box.left+box.right)/2,(box.top+box.bottom)/2) &&
+                pumpPanel(runtime,50);
+        };
+        const auto type=[&](const char* label,const wchar_t* text) {
+            if (!focusSetting(runtime,label)) return false;
+            dialogKey(runtime,VK_RETURN);
+            return typeSetting(runtime,text,VK_TAB) && pumpPanel(runtime,50);
+        };
+        if (!cycle) {
+            if (runtime.debugRun("testCommands.size===1 && testCommands.has('tags')")!="true" ||
+                !click(L"Create Tag") || !centeredDialog(runtime,client,560,r) ||
+                !saveDialog(runtime,r,root/L"tag-create.png")) return fail("create");
+            constexpr auto response="Hello {{user}}! I am feeling {{mood = great}}.";
+            if (!type("greet",L"localtest") || !type(response,L"Hello {{ephemeral}}")) return fail("arguments");
+            if (!centeredDialog(runtime,client,560,r) || !saveDialog(runtime,r,root/L"tag-invalid.png") ||
+                runtime.debugRun("document.bpDialog.querySelector('.bp-dialog-notice')?.textContent?.includes('reserved')")!="true" ||
+                runtime.debugRun("testCommands.size")!="1")
+                return fail("validation");
+            if (!type(response,L"Hello {{person}}\r{{mood = great}}") ||
+                !centeredDialog(runtime,client,560,r) || !saveDialog(runtime,r,root/L"tag-filled.png") || !click(L"Create") ||
+                !centeredDialog(runtime,client,560,r) || !saveDialog(runtime,r,root/L"tag-list.png") ||
+                !runtime.flushStorage(true)) return fail("submit");
+        }
+        runtime.debugRun(R"JS(
+            globalThis.testResponse="pending";
+            testCommands.get("localtest")?.execute([{name:"person",value:"world"},{name:"ephemeral",value:true}],
+                {channel:{id:"local"}}).catch(e=>{testResponse=String(e)});
+        )JS");
+        runtime.tick();
+        if (runtime.debugRun("testResponse")!="Hello world\ngreat" || runtime.debugRun("testCommands.size")!="2")
+            return fail("registered command");
+        if (cycle && (!click(L"Delete Tag") || runtime.debugRun("testCommands.size")!="1" ||
+            runtime.debugRun("Object.keys(Vencord.Plugins.plugins.CustomCommands.settings.store.tagsList).length")!="0" ||
+            !runtime.flushStorage(true))) return fail("remove");
+        dialogKey(runtime,VK_ESCAPE);
+        if (!runtime.invokeLifecycle("stop") || runtime.debugRun("!document.bpDialog && !testCommands.size")!="true")
+            return fail("cleanup");
+        runtime.stop();
+    }
+    std::puts("PASS original CustomCommands nested form validation local registration arguments multiline reload removal cleanup");
+    return true;
+}
+
+// A folder without Vencord's shared UI exercises the verified fallback. Its
+// own header must coexist with the framework's standard fields.
+inline bool cachedSettingViews(HWND client,const fs::path& root,const std::string& bytes) {
+    const auto dir=root/L"standalone", cache=dir/L".local"/repository::cacheFile;
+    if (!fs::create_directory(dir) || !fs::create_directory(cache.parent_path())) return false;
+    const auto fail=[](const char* label) {
+        std::printf("FAIL cached setting views %s\n",label);
+        return false;
+    };
+    const auto rejected=[&] {
+        try { (void)vencord::SettingViews::fromCache(dir); }
+        catch (const std::exception&) { return true; }
+        return false;
+    };
+    if (!rejected()) return fail("missing");
+    auto damaged=bytes;
+    damaged[damaged.size()/2]^=1;
+    std::ofstream(cache,std::ios::binary)<<damaged;
+    if (!rejected()) return fail("changed bytes");
+    std::ofstream(cache,std::ios::binary)<<bytes;
+    const auto views=vencord::SettingViews::fromCache(dir);
+    std::ofstream(dir/L"index.tsx",std::ios::binary)<<R"JS(
+        import definePlugin, {OptionType as T} from "@utils/types";
+        import {definePluginSettings,migratePluginSettings,migratePluginSetting,PlainSettings,SettingsStore,Settings} from "@api/Settings";
+        migratePluginSettings("LocalFields","PreviousName");
+        migratePluginSetting("PreviousName","oldField","notes");
+        const settings=definePluginSettings({
+            notes:{type:T.STRING,multiline:true,description:"Notes",placeholder:"Notes",default:"first",
+                isValid(v) { globalThis.validations++; return v.length>2 || "Use at least three letters"; },
+                onChange() { globalThis.edits++; }},
+            count:{type:T.NUMBER,description:"Count",placeholder:"Count",min:0,max:10,default:5},
+            large:{type:T.BIGINT,description:"Big number",placeholder:"Big number",default:1n},
+            hiddenText:{type:T.STRING,description:"Hidden",placeholder:"Hidden",hidden() { return true; }},
+            locked:{type:T.STRING,description:"Locked",placeholder:"Locked",default:"locked",
+                disabled() { return this.store.count<9; }},
+            speed:{type:T.SLIDER,description:"Speed",markers:[0,2,10,11],default:2,componentProps:{"aria-label":"Speed"}}
+        });
+        if (PlainSettings.plugins.LocalFields!==settings.plain || Settings.plugins.LocalFields!==settings.store ||
+            Object.keys(SettingsStore.plain.plugins).length!==1) throw Error("Expected import-local settings before startup");
+        globalThis.rekey=()=>{
+            const saved=PlainSettings.plugins.LocalFields;
+            saved.oldField=saved.notes;
+            delete saved.notes;
+            SettingsStore.markAsChanged();
+        };
+        export default definePlugin({
+            name:"LocalFields",description:"Typed control test",settings,
+            settingsAboutComponent:()=><div>Local editor</div>,
+            start(){ globalThis.edits=globalThis.validations=0; globalThis.values=settings.store; }
+        });
+    )JS";
+    const auto script=dir/L"fields.vencord.js";
+    const auto compiled=vencord::compile(dir);
+    if (compiled.script.find("globalThis.__bpSettingViews = ")!=std::string::npos) return fail("unexpected graph");
+    std::ofstream(script,std::ios::binary)<<compiled.script;
+    for (int cycle=0;cycle<2;++cycle) {
+        compat::JsCompatRuntime runtime(client,{},script);
+        runtime.setPanelDpiResolver([](HWND){return 96u;});
+        runtime.enableNativePanel();
+        if (!runtime.loadStorage(root,L"typed-fields") || !runtime.start() || !runtime.invokeLifecycle("start")) {
+            std::printf("FAIL cached settings worker %ls %ls\n",runtime.error().c_str(),runtime.lastError().c_str());
+            return false;
+        }
+        const auto saved=[&] {return runtime.debugRun(R"JS(
+            values.notes==="first\nsecond" && values.count===9 && values.large===9007199254740993n &&
+            values.locked==="unlocked" && values.speed===10
+        )JS")=="true";};
+        if (cycle && (!saved() || runtime.debugRun("!(\"oldField\" in values)")!="true")) return fail("reload");
+        if (runtime.editSettings({}).find("\"needsSource\":true")==std::string::npos ||
+            runtime.editSettings("dialog",&views).find("\"dialog\":true")==std::string::npos ||
+            runtime.editSettings({}).find("\"needsSource\":false")==std::string::npos) return fail("lazy install");
+        RECT r{};
+        if (!centeredDialog(runtime,client,560,r)) return fail("dialog");
+        if (!cycle) {
+            const auto type=[&](const char* label,const wchar_t* text) {
+                if (!focusSetting(runtime,label)) return false;
+                dialogKey(runtime,VK_RETURN);
+                return typeSetting(runtime,text,VK_TAB) && pumpPanel(runtime,50);
+            };
+            if (runtime.debugRun(R"JS(
+                !document.querySelector("input[placeholder=Hidden]") &&
+                !!document.querySelector("input[placeholder=Locked]")?.props.disabled
+            )JS")!="true") return fail("visibility");
+            if (!type("Notes",L"first") ||
+                runtime.debugRun("document.activeElement?.props?.placeholder==='Count' && !validations && !edits")!="true")
+                return fail("unchanged tab");
+            if (!type("Notes",L"x") || runtime.debugRun("validations===1 && !edits && values.notes==='first'")!="true" ||
+                !type("Notes",L"first\rsecond") || runtime.debugRun("validations===2 && edits===1")!="true")
+                return fail("validation callback");
+            if (!type("Count",L"55") || runtime.debugRun("values.count")!="5" ||
+                !type("Count",L"9") || !type("Big number",L"9007199254740993") ||
+                !type("Locked",L"unlocked") || !focusSetting(runtime,"Speed")) return fail("typed edits");
+            dialogKey(runtime,VK_RIGHT);
+            if (!saved()) return fail("typed values");
+            if (runtime.debugRun("rekey(); values.oldField===\"first\\nsecond\"")!="true" ||
+                !runtime.flushStorage(true)) return fail("migration setup");
+        }
+        dialogKey(runtime,VK_ESCAPE);
+        if (!runtime.invokeLifecycle("stop")) return fail("cleanup");
+        runtime.stop();
+    }
+    std::puts("PASS verified controls cache missing changed mixed fields validation newline unchanged tab ranges bigint slider reload");
+    return true;
+}
+
+// Measure worker lifetime and dialog preparation separately from compilation.
+// Sample Windows resources after each destroyed realm, including warmup.
+inline bool stressSettingViews(HWND client,const fs::path& player) {
+    using Clock=std::chrono::steady_clock;
+    struct Sample { DWORD handles, user, gdi; SIZE_T bytes; };
+    const auto resources=[]() {
+        HANDLE process=GetCurrentProcess();
+        PROCESS_MEMORY_COUNTERS_EX m{};
+        DWORD handles{};
+        if (!GetProcessHandleCount(process,&handles) ||
+            !GetProcessMemoryInfo(process,reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m),sizeof(m)))
+            throw std::runtime_error("Cannot read worker resource counts.");
+        return Sample{handles,GetGuiResources(process,GR_USEROBJECTS),GetGuiResources(process,GR_GDIOBJECTS),m.PrivateUsage};
+    };
+    const auto elapsed=[](auto from) {
+        return std::chrono::duration<double,std::milli>(Clock::now()-from).count();
+    };
+    std::vector<double> load, panel;
+    Sample base{}, peak{}, last{};
+    for (int cycle=-5;cycle<100;++cycle) {
+        if (cycle==0) base=peak=resources();
+        {
+            const auto start=Clock::now();
+            compat::JsCompatRuntime runtime(client,{},player);
+            runtime.setPanelDpiResolver([](HWND){return 96u;});
+            runtime.enableNativePanel();
+            if (!runtime.start() || !runtime.invokeLifecycle("start")) return false;
+            if (cycle>=0) load.push_back(elapsed(start));
+            const auto opening=Clock::now();
+            RECT r{};
+            if (runtime.editSettings("dialog").find("\"dialog\":true")==std::string::npos ||
+                !centeredDialog(runtime,client,560,r) || !runtime.keyboardPanel()) return false;
+            if (cycle>=0) panel.push_back(elapsed(opening));
+            dialogKey(runtime,VK_ESCAPE);
+            if (dialogShade(client) || runtime.debugRun("!!document.bpDialog")!="false" ||
+                !runtime.invokeLifecycle("stop")) return false;
+            runtime.stop();
+        }
+        if (cycle<0) continue;
+        last=resources();
+        peak.handles=std::max(peak.handles,last.handles);
+        peak.user=std::max(peak.user,last.user);
+        peak.gdi=std::max(peak.gdi,last.gdi);
+        peak.bytes=std::max(peak.bytes,last.bytes);
+        if (cycle==0 || (cycle+1)%10==0)
+            std::printf("sample %d handles=%lu user=%lu gdi=%lu private=%zu\n",
+                cycle+1,last.handles,last.user,last.gdi,last.bytes);
+    }
+    std::sort(load.begin(),load.end());
+    std::sort(panel.begin(),panel.end());
+    std::printf("worker_ms median=%.3f p95=%.3f panel_ms median=%.3f p95=%.3f\n",
+        (load[49]+load[50])/2,load[94],(panel[49]+panel[50])/2,panel[94]);
+    std::printf("after_cleanup initial/peak/end handles=%lu/%lu/%lu user=%lu/%lu/%lu gdi=%lu/%lu/%lu private=%zu/%zu/%zu\n",
+        base.handles,peak.handles,last.handles,base.user,peak.user,last.user,base.gdi,peak.gdi,last.gdi,
+        base.bytes,peak.bytes,last.bytes);
+    if (last.handles>base.handles+3 || last.user>base.user || last.gdi>base.gdi ||
+        last.bytes>base.bytes+8*1024*1024) return false;
+    std::puts("PASS original player 100 fresh worker lifetimes settings open dismiss resource bounds");
+    return true;
+}
+
+// The caller verifies the original repository digest before launching this
+// probe. Keep storage and screenshots in a fresh test-owned directory.
+inline bool originalSettingViews(HWND client,bool stress=false) {
+    const auto root=fs::current_path()/(stress ? L"settings-stress" : L"vencord-views");
+    if (!fs::create_directory(root)) return false;
+    const auto fail=[](const char* label) {
+        std::printf("FAIL Vencord setting views %s\n",label);
+        return false;
+    };
+    const auto launch=[](compat::JsCompatRuntime& runtime) {
+        if (runtime.start() && runtime.invokeLifecycle("start")) return true;
+        std::printf("FAIL settings launch %ls %ls\n",runtime.error().c_str(),runtime.lastError().c_str());
+        return false;
+    };
+    try {
+        PluginArchive archive(fs::current_path()/L"Vencord.zip");
+        if (!repository::verified(archive.bytes())) return fail("source digest");
+        const auto compile=[&](const char* id) {
+            for (const auto& entry:archive.entries()) {
+                if (entry.label!=id) continue;
+                const auto source=vencord::compile(archive,entry);
+                if (source.script.find("globalThis.__bpSettingViews = ")==std::string::npos ||
+                    source.script.find("@components/settings/tabs/plugins/components/index.ts")==std::string::npos ||
+                    source.script.find("@components/Switch.tsx")==std::string::npos)
+                    throw std::runtime_error("Missing original setting components");
+                const auto path=root/(source.name+".vencord.js");
+                std::ofstream out(path,std::ios::binary);
+                out<<source.script;
+                out.close();
+                if (!out) throw std::runtime_error("Could not stage setting worker");
+                return path;
+            }
+            throw std::runtime_error("Expected an original repository entry");
+        };
+        const auto player=compile("spotifyControls");
+        ShowWindow(client,SW_SHOWNOACTIVATE);
+        if (stress) return stressSettingViews(client,player);
+        for (int cycle=0; cycle<2; ++cycle) {
+            compat::JsCompatRuntime runtime(client,{},player);
+            runtime.setPanelDpiResolver([](HWND){return 96u;});
+            runtime.enableNativePanel();
+            const auto error=[&](const char* label) {
+                std::printf("FAIL player settings %s %ls %ls %.350s\n",label,runtime.error().c_str(),
+                    runtime.lastError().c_str(),runtime.debugRun(R"JS(JSON.stringify([
+                        !!document.bpDialog,document.querySelectorAll('input').length,
+                        Array.from(document.querySelectorAll('p'),p=>p.textContent).slice(0,8)
+                    ]))JS").c_str());
+                return false;
+            };
+            if (!runtime.loadStorage(root,L"original-settings") || !runtime.start() ||
+                !runtime.invokeLifecycle("start") || !runtime.hasSettings()) return error("start");
+            const auto options=runtime.editSettings({});
+            if (options.find("\"canOpen\":true")==options.npos ||
+                runtime.debugRun("document.head.childNodes.some(n=>n.textContent?.includes('.vc-switch-container'))")!="false")
+                return error("deferred views");
+            runtime.setClientWindowResolver([] {return HWND{};});
+            if (runtime.editSettings("dialog").find("Open Phoenix")==std::string::npos ||
+                runtime.debugRun("!!document.bpDialog")!="false") return error("no client");
+            runtime.setClientWindowResolver([client] {return client;});
+            const auto show=runtime.editSettings("dialog");
+            RECT r{};
+            if (show.find("\"dialog\":true")==show.npos || !centeredDialog(runtime,client,560,r)) {
+                std::printf("Dialog reply %.250s\n",show.c_str());
+                return error("open");
+            }
+            if (!cycle && !saveDialog(runtime,r,root/L"player-settings.png")) return error("image");
+            const auto toggled=[&](bool checked) {
+                SettingControl item;
+                return findSetting(runtime,L"Hover Controls",item) && item.role==ROLE_SYSTEM_CHECKBUTTON &&
+                    ((item.state&STATE_SYSTEM_CHECKED)!=0)==checked &&
+                    runtime.debugRun("document.querySelectorAll('.vc-switch-input').length===3 && "
+                        "document.querySelector('.vc-switch-input').checked")==(checked?"true":"false");
+            };
+            if (!toggled(cycle!=0)) return error("initial switches");
+            if (!cycle) {
+                SettingControl toggle;
+                if (!findSetting(runtime,L"Hover Controls",toggle) ||
+                    !clickPanel(runtime,client,(toggle.box.left+toggle.box.right)/2,(toggle.box.top+toggle.box.bottom)/2) ||
+                    !toggled(true) || !saveDialog(runtime,r,root/L"player-settings-enabled.png")) return error("pointer");
+                if (!clickPanel(runtime,client,41,(toggle.box.top+toggle.box.bottom)/2) || !toggled(false))
+                    return error("label");
+                for (int i=0;i<5 && runtime.debugRun("document.activeElement===document.querySelector('.vc-switch-input')")!="true";i++)
+                    dialogKey(runtime,VK_TAB);
+                dialogKey(runtime,VK_SPACE);
+                if (!toggled(true) || !runtime.flushStorage(true)) return error("keyboard");
+            }
+            dialogKey(runtime,VK_ESCAPE);
+            if (dialogShade(client) || runtime.debugRun("!!document.bpDialog")!="false" ||
+                !runtime.invokeLifecycle("stop")) return error("dismiss");
+            runtime.stop();
+        }
+        std::puts("PASS original Vencord setting components lazy UI checkbox label keyboard persistent reload cleanup");
+        {
+            const auto source=compile("replaceGoogleSearch");
+            compat::JsCompatRuntime runtime(client,{},source);
+            runtime.enableNativePanel();
+            runtime.setPanelDpiResolver([](HWND){return 96u;});
+            if (!runtime.loadStorage(root,L"select-settings") || !runtime.start() ||
+                runtime.debugRun(R"JS(
+                    globalThis.BetterPhoenixMenus={
+                        register(id,show) {
+                            if (id!=="message" || this.show) throw Error("Unexpected menu subscription");
+                            this.show=show;
+                            return ()=>delete this.show;
+                        }
+                    };
+                    true
+                )JS")!="true" || !runtime.invokeLifecycle("start")) return fail("search settings start");
+            RECT r{};
+            if (runtime.editSettings("dialog").find("\"dialog\":true")==std::string::npos ||
+                !centeredDialog(runtime,client,560,r) || !focusSetting(runtime,"Google")) return fail("edit name");
+            dialogKey(runtime,VK_RETURN);
+            if (!typeSetting(runtime,L"Local",VK_TAB) || !focusSetting(runtime,"Select an option")) return fail("select");
+            dialogKey(runtime,VK_RETURN);
+            if (!centeredDialog(runtime,client,560,r) || !saveDialog(runtime,r,root/L"search-settings.png") ||
+                !focusSetting(runtime,"Custom Engine")) return fail("select options");
+            dialogKey(runtime,VK_RETURN);
+            const auto state=runtime.editSettings({});
+            if (state.find("\"value\":\"Local\"")==state.npos || state.find("\"value\":\"1\"")==state.npos ||
+                !runtime.invokeLifecycle("stop") || runtime.debugRun("!BetterPhoenixMenus.show")!="true")
+                return fail("select original values");
+            runtime.stop();
+        }
+        {
+            const auto source=compile("fixSpotifyEmbeds.desktop");
+            compat::JsCompatRuntime runtime(client,{},source);
+            runtime.enableNativePanel();
+            runtime.setPanelDpiResolver([](HWND){return 96u;});
+            if (!runtime.loadStorage(root,L"slider-settings") || !launch(runtime)) return fail("volume settings start");
+            RECT r{};
+            if (runtime.editSettings("dialog").find("\"dialog\":true")==std::string::npos ||
+                !centeredDialog(runtime,client,560,r)) return fail("slider open");
+            for (int i=0;i<4 && runtime.debugRun("document.activeElement?.props?.type")!="range";++i)
+                dialogKey(runtime,VK_TAB);
+            dialogKey(runtime,VK_RIGHT);
+            if (runtime.editSettings({}).find("\"value\":\"11\"")==std::string::npos ||
+                !saveDialog(runtime,r,root/L"volume-settings.png")) return fail("slider step");
+            dialogKey(runtime,VK_END);
+            if (runtime.editSettings({}).find("\"value\":\"100\"")==std::string::npos ||
+                !runtime.invokeLifecycle("stop")) return fail("slider end");
+            runtime.stop();
+        }
+        std::puts("PASS original Vencord text selection and slider editors native keyboard live values cleanup");
+        const auto rules=compile("textReplace");
+        for (int cycle=0;cycle<2;++cycle) {
+            compat::JsCompatRuntime runtime(client,{},rules);
+            runtime.setPanelDpiResolver([](HWND){return 96u;});
+            runtime.enableNativePanel();
+            const auto error=[&](const char* label) {
+                std::printf("FAIL original custom editor %s %ls %ls %.350s\n",label,runtime.error().c_str(),
+                    runtime.lastError().c_str(),runtime.debugRun(R"JS(JSON.stringify([
+                        !!document.bpDialog,document.querySelectorAll('input').length,
+                        document.activeElement?.props?.['aria-label'],
+                        Array.from(document.querySelectorAll('input'),p=>p.props.placeholder).slice(0,8)
+                    ]))JS").c_str());
+                return false;
+            };
+            if (!runtime.loadStorage(root,L"custom-editor") || !runtime.start()) return error("load");
+            // Local test-only sink. The original API dispatches to the
+            // original plugin. No channel or network operation is involved.
+            if (runtime.debugRun(R"JS(
+                globalThis.BetterPhoenixComposer = {
+                    bindMessageEvents(api) { this.api=api; return ()=>delete this.api; }
+                };
+                true
+            )JS")!="true" || !runtime.invokeLifecycle("start")) return error("start");
+            RECT r{};
+            if (!cycle) {
+                const auto show=runtime.editSettings("dialog");
+                if (show.find("\"dialog\":true")==show.npos || !centeredDialog(runtime,client,560,r) ||
+                    !saveDialog(runtime,r,root/L"rule-settings.png")) return error("open");
+                SettingControl expand;
+                if (!findSetting(runtime,L"Empty Rule 1",expand) ||
+                    !clickPanel(runtime,client,expand.box.left+16,(expand.box.top+expand.box.bottom)/2) ||
+                    !centeredDialog(runtime,client,560,r) ||
+                    !saveDialog(runtime,r,root/L"rule-expanded.png")) return error("expand");
+                const auto type=[&](const char* label,const wchar_t* text) {
+                    if (!focusSetting(runtime,label)) return false;
+                    dialogKey(runtime,VK_RETURN);
+                    if (!typeSetting(runtime,text,VK_TAB)) return false;
+                    return pumpPanel(runtime,50);
+                };
+                if (!type("The text to replace",L"brb") ||
+                    !type("The text to replace the found text with",L"be right back")) return error("rule inputs");
+                if (!type("Type a message to test rules on",L"brb soon") ||
+                    runtime.debugRun("document.querySelectorAll('input')[1].props.value")!="be right back soon" ||
+                    !runtime.flushStorage(true)) return error("rule tester");
+                dialogKey(runtime,VK_PRIOR);
+                if (!saveDialog(runtime,r,root/L"rule-preview.png")) return error("preview");
+                dialogKey(runtime,VK_ESCAPE);
+            }
+            runtime.debugRun(R"JS(
+                globalThis.localResult="pending";
+                const draft={content:"brb soon"};
+                BetterPhoenixComposer.api.beforeSend("offline",draft,{},{}).then(cancelled=>{
+                    globalThis.localResult=cancelled?"cancelled":draft.content;
+                });
+            )JS");
+            runtime.tick();
+            if (runtime.debugRun("localResult")!="be right back soon") return error("local dispatch");
+            if (cycle) {
+                // Exercise the original plugin through the registered event bus.
+                // These edits are ordinary settings values in our test profile.
+                const auto firstLog=runtime.pluginLog().size();
+                runtime.debugRun(R"JS(
+                    globalThis.ruleResults="pending";
+                    (async () => {
+                        const s=Vencord.Plugins.plugins.TextReplace.settings.store;
+                        s.stringRules=[{find:"hello",replace:"good morning",onlyIfIncludes:"friend"}];
+                        s.regexRules=[{find:"/friend/gi",replace:"world"},{find:"[",replace:""}];
+                        const check=async (channel,content)=>{
+                            const draft={content};
+                            const cancelled=await BetterPhoenixComposer.api.beforeSend(channel,draft,{},{});
+                            if (cancelled) throw Error("cancelled");
+                            return draft.content;
+                        };
+                        const sample="hello friend\nFRIEND";
+                        const exempt=await check("1102784112584040479",sample);
+                        const changed=await check("offline",sample);
+                        const kept=await check("offline","hello");
+                        ruleResults=exempt===sample && changed==="good morning world\nworld" && kept==="hello"
+                            ? "ok" : JSON.stringify([exempt,changed,kept]);
+                    })().catch(e=>{ruleResults=String(e);});
+                )JS");
+                runtime.tick();
+                const auto result=runtime.debugRun("ruleResults");
+                if (result!="ok") {
+                    std::printf("Unexpected rule result %s\n",result.c_str());
+                    return error("rule behavior");
+                }
+                const auto& log=runtime.pluginLog();
+                if (log.size()!=firstLog+2 || log[firstLog].find("TextReplace: Invalid regex: [")==std::string::npos ||
+                    log[firstLog+1]!=log[firstLog]) return error("invalid regex log");
+                std::puts("PASS original TextReplace multiline conditional exempt channel and invalid regex log");
+            }
+            if (!runtime.invokeLifecycle("stop") ||
+                runtime.debugRun("!BetterPhoenixComposer.api && !document.bpDialog")!="true") return error("cleanup");
+            runtime.stop();
+        }
+        std::puts("PASS original Vencord custom component native rule edit preview local dispatch restart cleanup");
+        return originalCommandViews(client,root,compile("customCommands")) &&
+            cachedSettingViews(client,root,archive.bytes());
+    } catch (const std::exception& e) { return fail(e.what()); }
+}
+
+} // namespace bp::test

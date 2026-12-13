@@ -177,6 +177,7 @@ function createSelectorEngine(root, focused, hovered) {
                         else if (name==="only-child") checks.push(node=>!elementSibling(node,-1) && !elementSibling(node,1));
                         else if (name==="root") checks.push(node=>node===root());
                         else if (name==="disabled") checks.push(node=>attribute(node,"disabled")!=null);
+                        else if (name==="checked") checks.push(node=>!!(node.props?.checked??node.checked??node.props?.defaultChecked));
                         else if (name==="focus" || name==="focus-visible") checks.push(node=>node===focused());
                         else if (name==="focus-within") checks.push(node=>focused() && node.contains(focused()));
                         else return null;

@@ -13,6 +13,9 @@
 #include "notice_tests.hpp"
 #include "modal_tests.hpp"
 #include "bd_settings_tests.hpp"
+#include "vencord_settings_tests.hpp"
+#include "vencord_audit.hpp"
+#include "module_tests.hpp"
 #include "toast_tests.hpp"
 #include "bd_utils_tests.hpp"
 #include "bd_export_tests.hpp"
@@ -138,6 +141,12 @@ int main(int argc, char** argv) {
         -30000, -30000, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!client) { std::printf("FAIL: client window\n"); return 1; }
 
+    if (argc==2 && std::strcmp(argv[1],"--inspect-vencord-runtime")==0) {
+        const int result=bp::test::inspectOriginalRuntime(client);
+        DestroyWindow(client);
+        CoUninitialize();
+        return result;
+    }
     if (argc==2 && std::strcmp(argv[1],"--test-async-original")==0) {
         const bool ok=bp::test::originalAsyncFailure(client);
         DestroyWindow(client);
@@ -164,12 +173,15 @@ int main(int argc, char** argv) {
         return ok ? 0 : 1;
     }
 
+    const bool stressSettings=argc==2 && std::strcmp(argv[1],"--stress-vencord-settings")==0;
+    const bool settingViews=stressSettings || (argc==2 && std::strcmp(argv[1],"--test-vencord-settings")==0);
     const bool components=argc==2 && std::strcmp(argv[1],"--test-components")==0;
     const bool composer=argc==2 && std::strcmp(argv[1],"--test-composer")==0;
     const bool serverList=argc==2 && std::strcmp(argv[1],"--test-server-list")==0;
     const bool userSettings=argc==2 && std::strcmp(argv[1],"--test-user-settings")==0;
-    if (components || composer || serverList || userSettings || (argc == 2 && std::strcmp(argv[1],"--test-search-menu")==0)) {
-        const bool ok=userSettings ? bp::test::originalUserSettings(client) :
+    if (settingViews || components || composer || serverList || userSettings || (argc == 2 && std::strcmp(argv[1],"--test-search-menu")==0)) {
+        const bool ok=settingViews ? bp::test::originalSettingViews(client,stressSettings) :
+            userSettings ? bp::test::originalUserSettings(client) :
             serverList ? bp::test::originalServerList(client) :
             composer ? bp::test::originalChatButton(client) : components ? bp::test::originalComponents(client) :
             (bp::test::originalSearchMenu(client) && bp::test::originalMessageDialog(client));
@@ -181,6 +193,7 @@ int main(int argc, char** argv) {
     if (argc>=3 && !bp::test::themeWorker(client,workspace,bp::fs::path(argv[2]))) {
         std::puts("FAIL theme worker contract"); return 1;
     }
+    if (!bp::test::moduleSubscriptions(client,workspace)) return 1;
     if (!bp::test::spriteStyles(client,workspace)) {
         std::puts("FAIL CSS sprite style contract"); return 1;
     }
@@ -936,10 +949,15 @@ int main(int argc, char** argv) {
             return window && SendMessageTimeoutW(window, WM_SETFOCUS, 0, 0, SMTO_ABORTIFHUNG, 1000, nullptr) &&
                 SendMessageTimeoutW(window, WM_KEYDOWN, VK_SPACE, 0, SMTO_ABORTIFHUNG, 1000, nullptr);
         };
-        if (!isolated.setEnabled(id, true) || !press(panel(36)) || !panel(58) || !isolated.reload(id) ||
-            !press(panel(58)) || !panel(36) || !isolated.setEnabled(id, false) || isolated.keyboardPanel(id)) {
-            std::puts("FAIL timer isolated worker cycle"); return 1;
-        }
+        const auto failWorker = [&](const char* phase) {
+            std::printf("FAIL timer isolated worker %s %ls\n",phase,isolated.status(id).c_str());
+            return 1;
+        };
+        if (!isolated.setEnabled(id,true)) return failWorker("start");
+        if (!press(panel(36)) || !panel(58)) return failWorker("first key");
+        if (!isolated.reload(id)) return failWorker("reload");
+        if (!press(panel(58)) || !panel(36)) return failWorker("second key");
+        if (!isolated.setEnabled(id,false) || isolated.keyboardPanel(id)) return failWorker("disable");
         ShowWindow(client, SW_HIDE);
         std::puts("PASS reactive hooks single update equality key switch cleanup timer native click expiry worker reload");
     }

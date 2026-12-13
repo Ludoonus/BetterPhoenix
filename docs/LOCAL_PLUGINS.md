@@ -67,7 +67,20 @@ Go to **Plugins**, select an enabled plugin and choose **Settings**. For Vencord
 
 For example, enable **Hover Controls** in SpotifyControls to collapse the playback buttons until the pointer enters the player. Turn off **Previous Button Restarts Track** to let the plugin request the previous track even after three seconds. Whether the player accepts the request depends on the active media session.
 
-Changes are saved by plugin ID in the portable profile. New imports use the host bundled with BetterPhoenix, so updating the app can improve compatibility without recompiling the plugin. If you imported a plugin with an older development build and its settings are unavailable, remove the installed copy and add the original source folder again. Keep the same plugin name to reuse its stored values.
+The portable profile stores changes by plugin ID. Current source imports use the host that ships with BetterPhoenix, so an app update can improve compatibility without replacing the original files.
+
+### Vencord settings in Phoenix
+
+1. Open the native Phoenix client. In **Plugins**, enable a trusted Vencord plugin and wait for **Plugins ready**.
+2. Select the enabled plugin. Choose **Settings → Open in Phoenix**. The plugin supplies its own option definitions, layout components, validation and change callbacks.
+3. Click a field to edit it. Use **Tab** to apply and move forward. **Enter** applies a single line. In a multiline field, **Enter** adds a line and **Ctrl+Enter** applies the edit. **Esc** cancels the current edit or closes the panel.
+4. Reopen **Settings** to check a saved choice. If the plugin asks for a restart, choose **Back to plugins → Reload**.
+
+![Original SpotifyControls switches in the native settings test](../assets/screenshots/vencord-settings.png)
+
+**Already have a plugin installed?** Try its settings first. Source imports without the editor modules use the verified Vencord archive in `data/.local/vencord-source.zip`. If the cache is missing or invalid, **Open in Phoenix** can download it from GitHub. Choose **Cancel** while it loads to stop the request. Opening settings leaves the installed plugin file unchanged.
+
+A plugin that cannot start will stay disabled. Some options depend on missing Discord features. See the [per-entry results](research/VENCORD_RUNTIME.tsv) and [verified behavior](IMPLEMENTATION_STATUS.md#original-vencord-settings).
 
 You can also open the manager with a local folder from PowerShell. The path must be absolute.
 

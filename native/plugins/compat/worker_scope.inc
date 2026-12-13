@@ -16,7 +16,7 @@ R"JS(
     }
     const cancel = id => { timers.delete(id); };
     Object.assign(globalThis, {
-        name, self: globalThis, TextEncoder, TextDecoder,
+        name, self: globalThis, TextEncoder, TextDecoder, AbortController, AbortSignal,
         close: shutdown,
         postMessage(data, options) { sendClone(send, data, options); },
         queueMicrotask(fn) { Promise.resolve().then(fn); },

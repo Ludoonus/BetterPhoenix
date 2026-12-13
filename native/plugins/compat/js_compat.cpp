@@ -147,7 +147,6 @@ struct JsCompatRuntime::Impl {
     uint32_t nextFrame = 0;
     std::vector<Frame> frames;
     JSValue mouseCallback = JS_UNDEFINED;
-    std::vector<std::pair<std::string, JSValue>> windowListeners;
     JSValue tree = JS_UNDEFINED;
     panel::Value spriteStyle() {
         budget(10);
@@ -826,6 +825,17 @@ static JSValue bpAddEventListener(JSContext* ctx, JSValueConst, int argc, JSValu
     return JS_UNDEFINED;
 }
 
+static JSValue bpRemoveEventListener(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* self = JsCompatRuntime::fromContext(ctx);
+    if (!self || argc < 2) return JS_UNDEFINED;
+    auto& callback = self->impl()->mouseCallback;
+    if (JS_IsStrictEqual(ctx,callback,argv[1])) {
+        JS_FreeValue(ctx,callback);
+        callback = JS_UNDEFINED;
+    }
+    return JS_UNDEFINED;
+}
+
 // ---------------------------------------------------------------------------
 // The shared JS prototype in addon_dom.inc implements tree mutations.
 
@@ -856,70 +866,6 @@ static JSValue bpCreateElementV2(JSContext* ctx, JSValueConst, int argc, JSValue
     JSValue element = bpCreateRealElement(ctx, doc, tag.c_str());
     JS_FreeValue(ctx, doc);
     return element;
-}
-
-// window.addEventListener/removeEventListener: newer oneko.js revisions
-// register beforeunload listeners with an AbortSignal. Listeners are stored
-// per runtime; beforeunload is dispatched once from stop().
-static JSValue bpWindowAddEventListener(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    auto* self = JsCompatRuntime::fromContext(ctx);
-    if (!self || argc < 2 || !JS_IsFunction(ctx, argv[1])) return JS_ThrowTypeError(ctx, "window.addEventListener expects (type, function)");
-    const char* type = JS_ToCString(ctx, argv[0]);
-    std::string name = type ? type : "";
-    if (type) JS_FreeCString(ctx, type);
-    // An already-aborted signal means the listener never registers.
-    if (argc >= 3 && JS_IsObject(argv[2])) {
-        JSValue signal = JS_GetPropertyStr(ctx, argv[2], "signal");
-        bool aborted = false;
-        if (JS_IsObject(signal)) {
-            JSValue flag = JS_GetPropertyStr(ctx, signal, "aborted");
-            aborted = JS_ToBool(ctx, flag) == 1;
-            JS_FreeValue(ctx, flag);
-        }
-        JS_FreeValue(ctx, signal);
-        if (aborted) return JS_UNDEFINED;
-    }
-    if (name.size() > 256 || self->impl()->windowListeners.size() >= 1024)
-        return JS_ThrowRangeError(ctx, "Listener limit reached");
-    JS_DupValue(ctx, argv[1]);
-    self->impl()->windowListeners.push_back({ name, argv[1] });
-    return JS_UNDEFINED;
-}
-
-static JSValue bpWindowRemoveEventListener(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    auto* self = JsCompatRuntime::fromContext(ctx);
-    if (!self || argc < 2) return JS_UNDEFINED;
-    const char* type = JS_ToCString(ctx, argv[0]);
-    std::string name = type ? type : "";
-    if (type) JS_FreeCString(ctx, type);
-    auto& list = self->impl()->windowListeners;
-    for (auto it = list.begin(); it != list.end(); ++it) {
-        if (it->first == name && JS_IsStrictEqual(ctx, it->second, argv[1])) {
-            JS_FreeValue(ctx, it->second);
-            list.erase(it);
-            break;
-        }
-    }
-    return JS_UNDEFINED;
-}
-
-// AbortController: signal{aborted} + abort() flipping it; new-able.
-static JSValue bpAbortFn(JSContext* ctx, JSValueConst this_val, int, JSValueConst*) {
-    JSValue signal = JS_GetPropertyStr(ctx, this_val, "signal");
-    if (JS_IsObject(signal)) {
-        JS_SetPropertyStr(ctx, signal, "aborted", JS_NewBool(ctx, true));
-    }
-    JS_FreeValue(ctx, signal);
-    return JS_UNDEFINED;
-}
-
-static JSValue bpAbortControllerCtor(JSContext* ctx, JSValueConst this_val, int, JSValueConst*) {
-    if (!JS_IsObject(this_val)) return JS_ThrowTypeError(ctx, "AbortController must be constructed with new");
-    JSValue signal = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, signal, "aborted", JS_NewBool(ctx, false));
-    JS_SetPropertyStr(ctx, this_val, "signal", signal);
-    JS_SetPropertyStr(ctx, this_val, "abort", JS_NewCFunction(ctx, bpAbortFn, "abort", 0));
-    return JS_DupValue(ctx, this_val);
 }
 
 // console.* → per-plugin log, in order, truthfully.
@@ -1180,6 +1126,8 @@ static JSValue loadServerListActions(JSContext* ctx, JSValueConst, int, JSValueC
     return JS_Eval(ctx,source,sizeof(source)-1,"<server-list-actions>",JS_EVAL_TYPE_GLOBAL);
 }
 
+#include "intl_win32.hpp"
+
 static JSValue loadUrlApi(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     const auto source = vencord::urlCode();
     return JS_Eval(ctx, source.c_str(), source.size(), "<worker-url>", JS_EVAL_TYPE_GLOBAL);
@@ -1240,7 +1188,7 @@ R"JS(
 #include "worker_events.inc"
 #include "worker_api.inc"
 R"JS(
-    return { TextEncoder, TextDecoder, Blob, Worker, createObjectURL, revokeObjectURL,
+    return { TextEncoder, TextDecoder, Blob, Worker, AbortController, AbortSignal, createObjectURL, revokeObjectURL,
         lookup: url => objectURLs.get(url), receiveWorker, disposeWorkers };
 })
 )JS";
@@ -1267,7 +1215,7 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     pluginTree = JS_DupValue(ctx, dom);
     static const char source[] = R"JS(
 ((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls, loadServerList, pluginCatalog, themeAction, requestPlugin,
-  loadWorkerApi) => {
+  loadWorkerApi, loadIntl) => {
     const stringify = JSON.stringify, parse = JSON.parse;
     const scoped = (type, name, key) => type + stringify([String(name), String(key)]);
     const local = {
@@ -1282,13 +1230,14 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
 
     // Keep URL parsing out of startup for workers that never use it.
     // During feature detection the library must see the original empty realm.
-    let urlApi, loadingUrls = false, workerApi;
+    let urlApi, loadingUrls = false, workerApi, intl;
     const localWorkers = () => workerApi ??= loadWorkerApi();
-    for (const name of ["URL", "URLSearchParams", "TextEncoder", "TextDecoder", "Blob", "Worker"]) {
+    for (const name of ["URL", "URLSearchParams", "Intl", "TextEncoder", "TextDecoder", "Blob", "Worker", "AbortController", "AbortSignal"]) {
         for (const scope of new Set([globalThis, window])) {
             Object.defineProperty(scope, name, {
                 configurable: true,
                 get() {
+                    if (name === "Intl") return intl ??= loadIntl();
                     if (name !== "URL" && name !== "URLSearchParams") return localWorkers()[name];
                     if (loadingUrls) return undefined;
                     if (!urlApi) {
@@ -1591,7 +1540,10 @@ R"JS(
     globalThis.BdApi = window.BdApi = Api;
     const dispose = () => {
         try { renderer?.dispose(); }
-        finally { workerApi?.disposeWorkers(); dataListeners.clear(); patches.clear(); flux.clear(); dom.dispose(); }
+        finally {
+            for (const cancel of moduleWaiters) cancel();
+            workerApi?.disposeWorkers(); dataListeners.clear(); patches.clear(); flux.clear(); dom.dispose();
+        }
     };
     dispose.worker = (id, type, data) => workerApi?.receiveWorker(id, type, data);
     dispose.media = flux.media;
@@ -1629,7 +1581,8 @@ R"JS(
         JS_NewCFunction(ctx, pluginCatalogQuery, "pluginCatalog", 2),
         JS_NewCFunction(ctx, themeAction, "themeAction", 3),
         JS_NewCFunction(ctx, requestPlugin, "requestPlugin", 2),
-        JS_NewCFunction(ctx, loadWorkerApi, "loadWorkerApi", 0)
+        JS_NewCFunction(ctx, loadWorkerApi, "loadWorkerApi", 0),
+        JS_NewCFunction(ctx, loadIntl, "loadIntl", 0)
     };
     JSValue result = JS_Call(ctx, factory, JS_UNDEFINED, static_cast<int>(std::size(args)), args);
     for (auto& arg : args) JS_FreeValue(ctx, arg);
@@ -1924,19 +1877,12 @@ bool JsCompatRuntime::start(Prepare prepare) {
     JS_SetPropertyStr(i->context, win, "matchMedia",
         JS_NewCFunction(i->context, bpMatchMedia, "matchMedia", 1));
     JS_SetPropertyStr(i->context, i->global, "matchMedia", JS_GetPropertyStr(i->context, win, "matchMedia"));
-    JS_SetPropertyStr(i->context, win, "addEventListener",
-        JS_NewCFunction(i->context, bpWindowAddEventListener, "addEventListener", 0));
-    JS_SetPropertyStr(i->context, win, "removeEventListener",
-        JS_NewCFunction(i->context, bpWindowRemoveEventListener, "removeEventListener", 0));
-    JSValue abortCtor = JS_NewCFunction2(i->context, bpAbortControllerCtor, "AbortController", 0, JS_CFUNC_constructor, 0);
-    JS_SetPropertyStr(i->context, win, "AbortController", abortCtor);
-    // Bare `new AbortController()` (as upstream oneko.js writes it) resolves
-    // through the global scope, not the window object.
-    JS_SetPropertyStr(i->context, i->global, "AbortController", JS_DupValue(i->context, abortCtor));
     JS_SetPropertyStr(i->context, doc, "createElement",
         JS_NewCFunction(i->context, bpCreateElementV2, "createElement", 0));
     JS_SetPropertyStr(i->context, doc, "addEventListener",
         JS_NewCFunction(i->context, bpAddEventListener, "addEventListener", 0));
+    JS_SetPropertyStr(i->context, doc, "removeEventListener",
+        JS_NewCFunction(i->context, bpRemoveEventListener, "removeEventListener", 0));
     JS_SetPropertyStr(i->context, doc, "body", body);
     JSValue head = bpCreateRealElement(i->context, doc, "HEAD");
     JS_SetPropertyStr(i->context, doc, "head", head);
@@ -2071,12 +2017,15 @@ bool JsCompatRuntime::start(Prepare prepare) {
         std::string text(static_cast<size_t>(length), 0);
         source.seekg(0);
         if (!source.read(text.data(), length)) { error_ = L"Could not read plugin source."; stop(); return false; }
-        if (i->sourceFile.filename().wstring().ends_with(L".vencord.js") && !vencord::attachHost(text)) {
+        std::string sourceName;
+        if (i->sourceFile.filename().wstring().ends_with(L".vencord.js") && !vencord::attachHost(text,&sourceName)) {
             error_ = L"This plugin needs a different BetterPhoenix host version. Update the app or import the source again.";
             stop();
             return false;
         }
 
+        if (!sourceName.empty())
+            JS_SetPropertyStr(i->context,i->global,"__bpSourceName",JS_NewStringLen(i->context,sourceName.data(),sourceName.size()));
         i->budget(500);
         result = betterDiscord ? evaluateBetterDiscord(i->context,i->sourceFile,text)
             : JS_Eval(i->context, text.c_str(), text.size(), "<plugin>", JS_EVAL_TYPE_GLOBAL);
@@ -2668,7 +2617,9 @@ void JsCompatRuntime::tick() {
             JS_SetPropertyStr(i->context, event, "clientX", JS_NewInt32(i->context, local.x));
             JS_SetPropertyStr(i->context, event, "clientY", JS_NewInt32(i->context, local.y));
             JSValue argv[1] = { event };
-            JSValue returned = JS_Call(i->context, i->mouseCallback, i->mouseCallback, 1, argv);
+            // A once listener can unregister the native callback during dispatch.
+            panel::Value callback(i->context,JS_DupValue(i->context,i->mouseCallback));
+            JSValue returned = JS_Call(i->context, callback.v, callback.v, 1, argv);
             if (JS_IsException(returned)) {
                 JSValue exception = JS_GetException(i->context);
                 const char* message = JS_ToCString(i->context, exception);
@@ -2931,16 +2882,18 @@ bool JsCompatRuntime::hasSettings() {
     return JS_IsFunction(i->context, fn.v);
 }
 
-std::string JsCompatRuntime::editSettings(const std::string& request) {
+std::string JsCompatRuntime::editSettings(const std::string& request, const vencord::SettingViews* views) {
     if (!hasSettings()) return {};
     auto* i = impl_;
     auto* ctx = i->context;
     i->budget(150);
     std::string title;
-    if (i->betterDiscord) {
+    if (i->betterDiscord || request == "dialog") {
         const auto client = resolver_ ? resolver_() : i->clientWindow;
         if (!client || !IsWindow(client))
             return R"({"rows":[],"restart":false,"error":"Open Phoenix to view this plugin's settings."})";
+    }
+    if (i->betterDiscord) {
         if (!request.empty()) return {};
         title=wideToNarrow(i->sourceFile.stem().stem().wstring());
     }
@@ -2952,7 +2905,17 @@ std::string JsCompatRuntime::editSettings(const std::string& request) {
         panel::Value error(ctx, JS_GetException(ctx));
         return {};
     }
-    panel::Value result(ctx, JS_Call(ctx, fn.v, i->lifecycle, 1, &arg.v));
+    // The factory contains only module records and comes from the checked
+    // local framework. No code or files are accepted over the view channel.
+    panel::Value factory(ctx, views && !i->betterDiscord && request=="dialog"
+        ? JS_Eval(ctx,views->factory().c_str(),views->factory().size(),"<setting-views>",JS_EVAL_TYPE_GLOBAL)
+        : JS_UNDEFINED);
+    if (JS_IsException(factory.v)) {
+        panel::Value error(ctx,JS_GetException(ctx));
+        return {};
+    }
+    JSValueConst args[]={arg.v,factory.v};
+    panel::Value result(ctx, JS_Call(ctx, fn.v, i->lifecycle, views ? 2 : 1, args));
     if (JS_IsException(result.v)) {
         panel::Value error(ctx, JS_GetException(ctx));
         return {};
@@ -3040,17 +3003,15 @@ void JsCompatRuntime::stop() {
                     lastError_ = L"Plugin UI cleanup failed.";
                 }
             }
-            std::vector<JSValue> onUnload;
-            for (const auto& listener : i->windowListeners)
-                if (!i->interrupted && listener.first == "beforeunload") onUnload.push_back(JS_DupValue(i->context, listener.second));
-            for (auto callback : onUnload) {
-                JSValue ret = JS_Call(i->context, callback, JS_UNDEFINED, 0, nullptr);
-                JS_FreeValue(i->context, ret);
-                JS_FreeValue(i->context, callback);
+            if (!i->interrupted && JS_IsObject(i->tree)) {
+                panel::Value unload(i->context,JS_GetPropertyStr(i->context,i->tree,"unload"));
+                panel::Value unloaded(i->context,JS_Call(i->context,unload.v,i->tree,0,nullptr));
+                if (JS_IsException(unloaded.v)) {
+                    panel::Value error(i->context,JS_GetException(i->context));
+                    lastError_ = L"Plugin unload callback failed.";
+                }
             }
         }
-        for (size_t li = 0; li < i->windowListeners.size(); ++li) JS_FreeValue(i->context, i->windowListeners[li].second);
-        i->windowListeners.clear();
         for (size_t ti = 0; ti < i->timers.size(); ++ti) JS_FreeValue(i->context, i->timers[ti].callback);
         i->timers.clear();
         for (const auto& frame : i->frames) JS_FreeValue(i->context, frame.callback);

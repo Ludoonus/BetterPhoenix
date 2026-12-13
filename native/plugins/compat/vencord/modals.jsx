@@ -13,6 +13,8 @@ const css = [
     ".bp-dialog-close{width:30px;height:30px;border-radius:6px;font-size:22px;text-align:center;color:var(--interactive-icon-default)}",
     ".bp-dialog-close:hover{color:var(--interactive-icon-hover);background:var(--background-mod-strong)}",
     ".bp-dialog-body{padding:0 22px 22px 22px}",
+    ".bp-dialog-notice{padding:10px 12px;margin-bottom:12px;border-radius:6px;background:var(--background-mod-strong)}",
+    ".bp-dialog-critical{background:#d83c3e38;color:#ffb4b6}",
     ".bp-dialog-body p{line-height:21px;margin:0 0 8px 0}",
     ".bp-dialog-body pre{font-family:var(--font-code);font-size:13px;line-height:18px}",
     ".bp-dialog-body code{font-family:var(--font-code);font-size:13px}",
@@ -62,7 +64,7 @@ function Action({ text, variant, onClick, disabled, loading, ...props }) {
         className={"bp-dialog-action" + tone + (inactive ? " bp-dialog-disabled" : "")}>{text}</button>;
 }
 
-export function Modal({ title, subtitle, actions, onClose, children, hideCloseButton, ...props }) {
+export function Modal({ title, subtitle, actions, notice, onClose, children, hideCloseButton, ...props }) {
     return <ModalRoot {...props}>
         <ModalHeader>
             <div>
@@ -71,7 +73,12 @@ export function Modal({ title, subtitle, actions, onClose, children, hideCloseBu
             </div>
             {!hideCloseButton && onClose && <ModalCloseButton onClick={onClose} />}
         </ModalHeader>
-        <ModalContent>{children}</ModalContent>
+        <ModalContent>
+            {notice?.message && <div role="alert" className={"bp-dialog-notice" + (notice.type === "critical" ? " bp-dialog-critical" : "")}>
+                {notice.message}
+            </div>}
+            {children}
+        </ModalContent>
         {!!actions?.length && <ModalFooter>
             {actions.map((action, index) => action && <Action key={index} {...action} />)}
         </ModalFooter>}

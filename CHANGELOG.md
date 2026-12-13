@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.17 — 2026-12-13
+
+- Open [original Vencord settings](docs/LOCAL_PLUGINS.md#vencord-settings-in-phoenix) from an enabled plugin. Existing source imports can use the verified offline cache without replacing their scripts.
+- Add multiline input, marker sliders, selections, nested forms and native layout improvements for plugin panels.
+- Support deferred worker module lookups, independent cancellation signals, local setting migrations and Windows number, date and language formatting.
+- Separate [runtime results](docs/research/VENCORD_RUNTIME.tsv) from compilation and live feature tests. [Release notes](docs/releases/v0.1.17.md)
+
 ## 0.1.16 — 2026-12-13
 
 - [Browse Vencord](docs/LOCAL_PLUGINS.md#browse-vencord) in the desktop app. Search original names and descriptions, install a single plugin disabled and reuse the verified source offline.

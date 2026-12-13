@@ -271,6 +271,10 @@ To reveal the buttons only when the pointer is over the player, go to **Plugins 
 2. Open **Plugins**. When you see **Plugins ready**, select **Oneko** and choose **Enable**. You can skip **Connect Phoenix** for plugins.
 3. Bring Phoenix to the foreground and move the pointer inside the window. The cat follows without intercepting clicks. On v0.1.11 and earlier, minimize BetterPhoenix to keep plugins running.
 
+**Open a Vencord settings panel**
+
+In v0.1.17 or later, open Phoenix and wait for **Plugins ready**. Select an enabled plugin and choose **Settings → Open in Phoenix**. Try **Hover Controls** in SpotifyControls. If you installed an earlier version, you can keep the existing plugin. BetterPhoenix may download the Vencord controls on first use. See [editing controls and offline setup](LOCAL_PLUGINS.md#vencord-settings-in-phoenix).
+
 **Open a BetterDiscord settings panel**
 
 In v0.1.13 and later, drop a trusted `.plugin.js` file on **Plugins** and enable it. Wait for **Plugins ready**, select the plugin and choose **Settings**. If the plugin provides `getSettingsPanel()`, its panel opens over Phoenix. Press **Esc** to cancel a field edit or close the panel. Try the [original BetterDiscord demo](LOCAL_PLUGINS.md#betterdiscord-settings-in-phoenix) for a working example.

@@ -44,6 +44,52 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
     function asNode(item) {
         return nodes.has(item) ? item : document.createTextNode(String(item));
     }
+    // Native pointer delivery is active only while this plugin has listeners.
+    // The native host supplies client-relative coordinates inside its own window.
+    const startMove = document.addEventListener.bind(document);
+    const stopMove = document.removeEventListener.bind(document);
+    const deliverMove = ({ clientX, clientY }) => document.dispatchEvent(
+        Object.assign(new Event("mousemove", { bubbles: true }), { clientX, clientY }));
+    let moving = false;
+    function updateMove() {
+        const next = !!(document.listeners?.mousemove?.length || window.listeners?.mousemove?.length);
+        if (next === moving) return;
+        (next ? startMove : stopMove)("mousemove", deliverMove);
+        moving = next;
+    }
+    const registrations = new WeakMap();
+    function addListener(target, type, fn, options) {
+        if (typeof fn !== "function" || options?.signal?.aborted) return;
+        const capture = type === "keydown" && (options === true || options?.capture);
+        const key = capture ? "captures" : "listeners";
+        const list = ((target[key] ??= Object.create(null))[type] ??= []);
+        if (list.some(item => (registrations.get(item)?.fn ?? item) === fn)) return;
+        if (list.length >= 1024) throw RangeError("Listener limit reached");
+        const { signal, once } = options ?? {};
+        let listener = fn;
+        if (signal || once) {
+            const remove = () => removeListener(target, type, fn, capture);
+            listener = function(event) {
+                if (once) remove();
+                return fn.call(this, event);
+            };
+            registrations.set(listener, { fn, signal, remove });
+            signal?.addEventListener("abort", remove, { once: true });
+        }
+        list.push(listener);
+        if (type === "mousemove") updateMove();
+        else if (type !== "beforeunload") document.interactive = true;
+    }
+    function removeListener(target, type, fn, options) {
+        const capture = type === "keydown" && (options === true || options?.capture);
+        const list = (capture ? target.captures : target.listeners)?.[type];
+        const i = list?.findIndex(item => (registrations.get(item)?.fn ?? item) === fn) ?? -1;
+        if (i < 0) return;
+        const [removed] = list.splice(i, 1);
+        const row = registrations.get(removed);
+        row?.signal?.removeEventListener("abort", row.remove);
+        if (type === "mousemove") updateMove();
+    }
     const element = {
         set title(value) {
             document.interactive = true;
@@ -115,15 +161,10 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
         dispatchEvent,
         addEventListener(type, fn, options) {
             if (!["click","contextmenu","input","change","focus","blur","keydown","mouseenter","mouseleave"].includes(type) || typeof fn !== "function") return;
-            const key = type === "keydown" && (options === true || options?.capture) ? "captures" : "listeners";
-            const list = ((this[key] ??= Object.create(null))[type] ??= []);
-            if (!list.includes(fn)) list.push(fn);
-            document.interactive = true;
+            addListener(this, type, fn, options);
         },
         removeEventListener(type, fn, options) {
-            const list = (type === "keydown" && (options === true || options?.capture) ? this.captures : this.listeners)?.[type];
-            const i = list?.indexOf(fn) ?? -1;
-            if (i >= 0) list.splice(i, 1);
+            removeListener(this, type, fn, options);
         }
     };
     function adopt(node) {
@@ -146,14 +187,16 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
     window.document = document;
     for (const target of [document, window]) {
         target.dispatchEvent = dispatchEvent;
-        for (const method of ["addEventListener","removeEventListener"]) {
-            const fallback = target[method];
-            target[method] = function(type, ...args) {
-                if (type === "keydown") return element[method].call(target, type, ...args);
-                return fallback?.call(target, type, ...args);
-            };
-        }
+        target.addEventListener = function(type, fn, options) {
+            if (type === "keydown" || type === "mousemove" || (type === "beforeunload" && target === window))
+                addListener(target, type, fn, options);
+        };
+        target.removeEventListener = function(type, fn, options) {
+            removeListener(target, type, fn, options);
+        };
     }
+    globalThis.addEventListener = window.addEventListener;
+    globalThis.removeEventListener = window.removeEventListener;
     document.bpShortcutEvent = shortcutEvent;
     document.activeElement = document.body;
     // One native hint per document. The public object remains owned by the
@@ -216,6 +259,10 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
     }
     return {
         scope, createTooltip, shortcut,
+        unload() {
+            if (window.listeners?.beforeunload?.length || window.onbeforeunload)
+                window.dispatchEvent(new Event("beforeunload"));
+        },
         get spriteStyle() {
             return search(document.body, null, true, node => !!(node.style?.backgroundPosition ||
                 node.style?.backgroundPositionX || node.style?.backgroundPositionY || node.style?.backgroundImage))?.style;

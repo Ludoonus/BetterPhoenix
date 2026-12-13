@@ -8,7 +8,9 @@ const file = relative => readFile(new URL('../' + relative, import.meta.url), 'u
 const base = 'native/plugins/compat/';
 const fileContents = await file(base + 'panel_motion.inc');
 const matcher = await file(base + 'selectors.inc');
+const grid = await file(base + 'panel_grid.inc');
 const layout = (await file(base + 'panel_layout.inc'))
+  .replace('#include "panel_grid.inc"', () => grid)
   .replace('#include "panel_motion.inc"', () => fileContents)
   .replace('#include "selectors.inc"', () => matcher);
 function source(text) {
@@ -62,8 +64,20 @@ test('nested translucent groups cover child overflow and untouched siblings stay
   assert.equal(ops[ops[0][6]][0], 5);
 });
 
+test('responsive grid keeps fractional widths, logical gaps and stable fallback order', () => {
+  function boxes(tracks) {
+    const css = '.rows{display:grid;width:310px;gap:6px 10px;padding-inline:5px;grid-template-columns:' +
+      tracks + '}.rows button{height:24px}';
+    const buttons = Array.from({length:3}, (_, i) => ({tagName:'BUTTON',textContent:String(i),childNodes:[]}));
+    return Array.from(create(css,{className:'rows'},buttons).paint(0)[1], op => Array.from(op.slice(1,5)));
+  }
+  assert.deepEqual(boxes('repeat(auto-fit, minmax(140px, 1fr))'), [[5,0,145,24],[160,0,145,24],[5,30,145,24]]);
+  assert.deepEqual(boxes('95px 1fr'), [[5,0,95,24],[110,0,195,24],[5,30,95,24]]);
+  assert.deepEqual(boxes('repeat(9999, 1fr)'), [[5,0,300,24],[5,30,300,24],[5,60,300,24]]);
+});
+
 test('settings input and picker results belong to one connected control in the current dialog', () => {
-  for (const type of ['text', 'file']) {
+  for (const type of ['text', 'textarea', 'file']) {
     const changes = [];
     const dialog = { tagName: 'DIV', childNodes: [], contains(n) { return this.childNodes.includes(n); } };
     const document = { bpDialog: dialog, body: {tagName:'BODY',childNodes:[]}, head: {childNodes:[]} };
@@ -71,7 +85,7 @@ test('settings input and picker results belong to one connected control in the c
       {timeout:1000})(() => null);
     const paint = () => panel.paint(320,false,'',0,false,undefined,180);
     function add() {
-      const node = { tagName:'INPUT', parentNode:dialog, childNodes:[], isConnected:true,
+      const node = { tagName:type==='textarea' ? 'TEXTAREA' : 'INPUT', parentNode:dialog, childNodes:[], isConnected:true,
         props:{type, value:'original', maxLength:20, accept:'.png', 'aria-label':'Example',
           onChange:e => changes.push([e.target,e.paths ?? e.target.value])},
         style:{height:'32px',width:'200px'} };
@@ -82,10 +96,10 @@ test('settings input and picker results belong to one connected control in the c
       paint();
       const result = panel.event(5,5,'click');
       assert.ok(Array.isArray(result) && result[0] > 0,type);
-      assert.deepEqual(result.slice(1).join(','),type === 'file' ? '0,0,.png' : '20');
+      assert.deepEqual(Array.from(result.slice(1)),type === 'file' ? [0,0,'.png'] : [20,type==='textarea' ? 1 : 0]);
       return result[0];
     };
-    const value = type === 'file' ? ['selected.png'] : 'updated';
+    const value = type === 'file' ? ['selected.png'] : type === 'textarea' ? 'line 1\nline 2' : 'updated';
     const commit = id => panel.event(value,false,type === 'file' ? 'files' : 'edit',id);
     const old = add();
     const previous = choose();

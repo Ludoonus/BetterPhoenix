@@ -6,7 +6,7 @@
 
 namespace bp::compat::panel {
 
-// A single-line edit exists only while the user edits a visible field on the
+// A Windows edit exists only while the user edits a visible field on the
 // worker's own dialog. Let Windows handle selection, Unicode input and IME.
 // Deliver one completed edit on the worker tick, never from a window procedure.
 class InlineEdit {
@@ -15,7 +15,8 @@ class InlineEdit {
     uint32_t control_{};
     bool done_{}, apply_{};
     int tab_{};
-    bool hotkey_{};
+    bool hotkey_{}, multiline_{};
+    size_t limit_{};
     static std::wstring shortcut(HWND field) {
         const auto value=SendMessageW(field,HKM_GETHOTKEY,0,0);
         const auto vk=LOBYTE(value), flags=HIBYTE(value);
@@ -62,12 +63,14 @@ class InlineEdit {
         switch (msg) {
         case WM_GETDLGCODE: return DLGC_WANTALLKEYS;
         case WM_KEYDOWN:
+            if (self.multiline_ && wp==VK_RETURN && GetKeyState(VK_CONTROL)>=0) break;
             if (wp==VK_RETURN || wp==VK_ESCAPE || wp==VK_TAB) {
                 self.finish(wp!=VK_ESCAPE,wp==VK_TAB ? (GetKeyState(VK_SHIFT)<0 ? -1 : 1) : 0);
                 return 0;
             }
             break;
         case WM_CHAR:
+            if (self.multiline_ && !self.done_ && wp==VK_RETURN) break;
             if (wp==VK_RETURN || wp==VK_ESCAPE || wp==VK_TAB) return 0;
             break;
         case WM_KILLFOCUS:
@@ -121,12 +124,22 @@ public:
         RECT r{};
         if (!control_ || !area || area->value.size()>limit || !position(owner,*area,r)) return;
         hotkey_=area->role=="hotkey";
+        multiline_=!hotkey_ && request.at(2).u32()!=0;
+        limit_=limit;
+        // A textarea exposes LF to script. A Win32 multiline EDIT uses
+        // CRLF and counts both characters against EM_SETLIMITTEXT.
+        std::wstring initial;
+        for (auto c : area->value) {
+            if (multiline_ && c==L'\n' && (initial.empty() || initial.back()!=L'\r')) initial.push_back(L'\r');
+            initial.push_back(c);
+        }
         if (hotkey_) {
             INITCOMMONCONTROLSEX init{sizeof(INITCOMMONCONTROLSEX),ICC_HOTKEY_CLASS};
             if (!InitCommonControlsEx(&init)) return;
         }
         window_=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_CLIENTEDGE,hotkey_ ? HOTKEY_CLASSW : L"EDIT",
-            hotkey_ ? L"" : area->value.c_str(),WS_POPUP|(hotkey_ ? 0 : ES_AUTOHSCROLL),
+            hotkey_ ? L"" : initial.c_str(),WS_POPUP|(hotkey_ ? 0 : multiline_
+                ? ES_MULTILINE|ES_AUTOVSCROLL|ES_WANTRETURN|WS_VSCROLL : ES_AUTOHSCROLL),
             r.left,r.top,r.right-r.left,r.bottom-r.top,
             owner,nullptr,GetModuleHandleW(nullptr),nullptr);
         if (!window_ || !SetWindowSubclass(window_,proc,1,reinterpret_cast<DWORD_PTR>(this)) ||
@@ -136,7 +149,7 @@ public:
             DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
         if (font_) SendMessageW(window_,WM_SETFONT,reinterpret_cast<WPARAM>(font_),FALSE);
         if (!hotkey_) {
-            SendMessageW(window_,EM_SETLIMITTEXT,limit,0);
+            SendMessageW(window_,EM_SETLIMITTEXT,multiline_ ? 2*limit : limit,0);
             SendMessageW(window_,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(5,5));
         }
         ShowWindow(window_,SW_SHOW);
@@ -162,9 +175,16 @@ public:
             if (!text.empty()) out={control_,tab_,std::move(text),
                 static_cast<WORD>(SendMessageW(window_,HKM_GETHOTKEY,0,0))};
         } else if (apply_) {
-            std::wstring text(4097,L'\0');
+            std::wstring text((multiline_ ? 2 : 1)*limit_+1,L'\0');
             const auto n=GetWindowTextW(window_,text.data(),static_cast<int>(text.size()));
             text.resize(static_cast<size_t>(n));
+            if (multiline_) {
+                std::erase(text,L'\r');
+                if (text.size()>limit_) {
+                    text.resize(limit_);
+                    if (IS_HIGH_SURROGATE(text.back())) text.pop_back();
+                }
+            }
             out={control_,tab_,std::move(text)};
         }
         close();

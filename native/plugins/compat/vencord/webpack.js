@@ -1,17 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 // The same registry backs both plugin APIs. Vencord also checks one level
 // of named exports by default and returns null for a missing module.
+import { LazyComponent } from "./utils-lazyReact";
+
 const registry = globalThis.BdApi.Webpack;
+// Framework imports are registered synchronously before the first source module.
+export const onceReady = Promise.resolve();
 export const filters = {
     byProps: registry.Filters.byKeys,
+    byClassNames: (...props) => value => value != null && typeof value === "object" &&
+        props.every(name => typeof value[name] === "string"),
     byCode: (...tokens) => value => {
         if (typeof value !== "function") return false;
         const source = Function.prototype.toString.call(value);
-        return tokens.every(token => typeof token === "string" ? source.includes(token) : token.test(source));
+        return tokens.every(token => {
+            if (typeof token === "string") return source.includes(token);
+            if (!(token instanceof RegExp)) return false;
+            // Repeated lookups must not consume a plugin’s global or sticky regex.
+            return new RegExp(token.source, token.flags).test(source);
+        });
     },
     componentByCode: (...tokens) => {
         const matches = filters.byCode(...tokens);
-        return value => matches(value?.render || value?.type || value);
+        return value => {
+            // React.memo and forwardRef can be nested. Do not traverse arbitrary object graphs.
+            for (let depth = 0; value && depth < 16; depth++) {
+                if (matches(value)) return true;
+                if (!value.$$typeof) break;
+                value = value.type ?? value.render;
+            }
+            return false;
+        };
     },
     byStoreName: registry.Filters.byStoreName
 };
@@ -36,8 +55,15 @@ const published = new Map();
 export function publishModule(id, exports, signatures) {
     if (published.has(id)) throw Error("Duplicate worker module");
     const record = { exports, signatures: new Set(signatures) };
+    const modules = globalThis.VencordHost.modules;
+    if (modules.has(id)) throw Error("Duplicate worker module");
     published.set(id, record);
-    return () => { if (published.get(id) === record) published.delete(id); };
+    modules.set(id, exports);
+    return () => {
+        if (published.get(id) !== record) return;
+        published.delete(id);
+        if (modules.get(id) === exports) modules.delete(id);
+    };
 }
 export function findModuleId(...tokens) {
     if (!tokens.length || !tokens.every(t => typeof t === "string" && t)) return;
@@ -103,9 +129,65 @@ export function findLazy(filter) {
     return proxyLazyWebpack(() => find(filter));
 }
 
+export function waitFor(filter, callback) {
+    if (typeof filter === "string") filter = filters.byProps(filter);
+    else if (Array.isArray(filter)) filter = filters.byProps(...filter);
+    if (typeof filter !== "function" || typeof callback !== "function")
+        throw TypeError("Expected a module filter and callback");
+    let remove;
+    function search() {
+        let id;
+        const value = find((item, mod, moduleId) => {
+            if (!filter(item, mod, moduleId)) return false;
+            id = moduleId;
+            return true;
+        });
+        if (value == null) return false;
+        remove?.();
+        callback(value, id);
+        return true;
+    }
+    if (!search()) remove = globalThis.VencordHost.modules.subscribe(search);
+}
+
+export function findByCode(...tokens) {
+    return find(filters.byCode(...tokens));
+}
+
+export function findByCodeLazy(...tokens) {
+    return findLazy(filters.byCode(...tokens));
+}
+
+export function findComponentByCode(...tokens) {
+    return find(filters.componentByCode(...tokens));
+}
+
+export function findComponentLazy(filter) {
+    return LazyComponent(() => {
+        const component = find(filter);
+        if (!component) throw Error("The requested component is unavailable in this plugin worker.");
+        return component;
+    });
+}
+
+export function findComponentByCodeLazy(...tokens) {
+    return findComponentLazy(filters.componentByCode(...tokens));
+}
+
+export function findExportedComponentLazy(...names) {
+    return LazyComponent(() => {
+        const component = findByProps(...names)?.[names[0]];
+        if (!component) throw Error("Unavailable component export: " + names[0]);
+        return component;
+    });
+}
+
+export function findCssClasses(...props) {
+    return find(filters.byClassNames(...props), { topLevelOnly: true }) ?? {};
+}
+
 export function findCssClassesLazy(...props) {
-    return proxyLazyWebpack(() => find(value =>
-        props.every(key => typeof value?.[key] === "string")));
+    return proxyLazyWebpack(() => findCssClasses(...props));
 }
 
 export function findByPropsLazy(...props) {

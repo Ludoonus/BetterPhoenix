@@ -64,6 +64,35 @@ test('module settings migrations respect owner, existing values, storage failure
     assert.equal(w.saved().keep, 2);
 });
 
+test('pre-bind migrations see only their own plain settings and notify subscribers on commit', () => {
+  const disk = new Map([['vencord.settings.v1', JSON.stringify({ previous: 'saved', score: 9 })]]);
+  const w = worker(disk);
+  const main = w.sourceSettings('', 'Primary'), sibling = w.sourceSettings('related', 'Elsewhere');
+  const def = { title:{ type:w.T.STRING, default:'fresh' } };
+  const a = main.definePluginSettings(def), b = sibling.definePluginSettings(def);
+  assert.equal(main.PlainSettings.plugins.Primary, a.plain);
+  assert.equal(main.SettingsStore.plain, main.PlainSettings);
+  assert.equal(main.Settings.plugins.Primary, a.store);
+  assert.equal(sibling.Settings.plugins.Primary, undefined);
+  assert.equal(main.PlainSettings.plugins.Elsewhere, undefined);
+  assert.equal(sibling.Settings.plugins.Elsewhere, b.store);
+  main.migratePluginSettings('Previous', 'Before');
+  main.migratePluginSettings('Primary', 'Previous');
+  main.migratePluginSetting('Before', 'previous', 'title');
+  main.bind({name:'Primary',settings:a});
+  assert.equal(a.store.title, 'saved');
+  assert.equal(b.store.title, 'fresh');
+  assert.equal(main.useSettings(['plugins.Primary.title']).plugins.Primary, a.store);
+  main.PlainSettings.plugins.Primary.title = 'new';
+  assert.equal(w.subscriptions[0].renders, 0);
+  assert.equal(w.saved().title, 'saved');
+  main.SettingsStore.markAsChanged();
+  assert.equal(w.subscriptions[0].renders, 1);
+  assert.deepEqual(w.saved(), {title:'new',score:9});
+  assert.equal(worker(disk).sourceSettings('', 'Primary').definePluginSettings(def).store.title, 'new');
+  assert.equal(disk.has('vencord.import.related.v1'), false);
+});
+
 test('notification preferences persist without changing a plugin option of the same name', () => {
     const disk = new Map();
     const w = worker(disk);

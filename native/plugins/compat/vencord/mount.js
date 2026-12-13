@@ -8,6 +8,7 @@ import { connectComposer } from "./composer";
 import { registerCommand, clearCommands } from "./api-Commands";
 import { installMenus, registerMenus, clearPatches } from "./menu";
 import { editor } from "./api-Settings";
+import { openPluginSettings } from "./plugin-settings";
 import { React, FluxDispatcher, GuildStore } from "@webpack/common";
 import { commit, mount } from "./renderer";
 import plugin from "betterphoenix:entry";
@@ -67,7 +68,7 @@ host.event = (node, prop, value) => {
     return true;
 };
 globalThis.module.exports = {
-    editSettings: editor(plugin.settings, commit),
+    editSettings: editor(plugin, commit, openPluginSettings),
     async start() {
         if (plugin.onMessageClick)
             throw Error("No Phoenix message connection. Message clicks are unavailable.");

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "core.hpp"
 #include "quick_css.hpp"
+#include "../plugins/compat/repository_pin.hpp"
 #include "builtin_catalog.hpp"
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -581,7 +582,7 @@ const fs::path& Model::root() const noexcept { return root_; }
 // This file is a disposable copy of a public source archive. Refuse links
 // even if they point to another file inside our profile.
 static fs::path repositoryPath(const fs::path& root) {
-    const auto file=root / L".local" / L"vencord-source.zip";
+    const auto file=root / L".local" / repository::cacheFile;
     if (checkedPath(root,file)!=file)
         throw std::runtime_error("The source cache must be an ordinary local file.");
     return file;

@@ -6,8 +6,8 @@ import path from 'node:path';
 import { root, distribution, outputDirectory, sha256, verifyDistribution } from './lib/release.mjs';
 import { bundledPlugins } from './lib/bundled-plugins.mjs';
 import { checkComponents } from './lib/vencord-component-probe.mjs';
-import { ruleProbe } from './lib/vencord-rule-probe.mjs';
 import { settingsProbe } from './lib/vencord-settings-probe.mjs';
+import { checkRuntime } from './lib/vencord-runtime-probe.mjs';
 import { verifyPluginIds } from './vencord-tools/catalog.mjs';
 const execute = promisify(execFile);
 if (process.platform !== 'win32') throw new Error('Portable first-launch checks require Windows.');
@@ -20,6 +20,8 @@ function option(name, fallback) {
 }
 const browseVencord = args.includes('--browse-vencord');
 if (browseVencord && !args.includes('--vencord-zip')) throw Error('Use --browse-vencord with the pinned --vencord-zip.');
+const inspectRuntime = args.includes('--inspect-runtime');
+if (inspectRuntime && !args.includes('--vencord-zip')) throw Error('Use --inspect-runtime with the pinned --vencord-zip.');
 const capturePanel = args.includes('--capture-panel');
 if (capturePanel && !args.includes('--phoenix-panel')) throw Error('--capture-panel needs --phoenix-panel.');
 const notificationTheme = option('--notification-theme');
@@ -165,6 +167,7 @@ try {
       throw Error('Vencord compiler results changed. Review docs/research/VENCORD_IMPORT.tsv.\n' + changed.join('\n'));
     }
     console.log('PASS compile-only catalogue %d compiled, %d blocked, %d checked', compiled.size, entries.size - compiled.size, entries.size);
+    if (inspectRuntime) await checkRuntime({ project, execute, audit, temporary, environment, entries });
     const asyncStart = await execute(audit, ['--test-async-original'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 15000 });
     if (!asyncStart.stdout.includes('PASS original ShikiCodeblocks import and unavailable offline resource rollback'))
@@ -181,16 +184,41 @@ try {
       prefix + 'src/', prefix + 'packages/discord-types/enums/', prefix + 'package.json'],
     { cwd: temporary, env: environment, windowsHide: true, timeout: 15000 });
     await verifyPluginIds(checkout, entries);
-    const source = async file => (await execute(tar, ['-xOf', 'Vencord.zip',
-      prefix + 'src/plugins/' + file],
-    { cwd: temporary, env: environment, windowsHide: true, timeout: 15000, maxBuffer: 256 * 1024 })).stdout;
+    const views = await execute(audit, ['--test-vencord-settings'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+    for (const marker of [
+      'PASS original Vencord setting components lazy UI checkbox label keyboard persistent reload cleanup',
+      'PASS original Vencord text selection and slider editors native keyboard live values cleanup',
+      'PASS original TextReplace multiline conditional exempt channel and invalid regex log',
+      'PASS original Vencord custom component native rule edit preview local dispatch restart cleanup',
+      'PASS original CustomCommands nested form validation local registration arguments multiline reload removal cleanup',
+      'PASS verified controls cache missing changed mixed fields validation newline unchanged tab ranges bigint slider reload',
+    ]) if (!views.stdout.includes(marker)) throw Error('Missing native settings result ' + marker);
+    console.log(views.stdout.trim());
+    const viewDir = path.join(temporary, 'vencord-views');
+    if (capturePanel) {
+      const evidence = await mkdtemp(path.join(base, 'vencord-settings-'));
+      for (const frame of ['player-settings', 'player-settings-enabled', 'search-settings', 'volume-settings',
+        'rule-settings', 'rule-expanded', 'rule-preview', 'tag-create', 'tag-invalid', 'tag-filled', 'tag-list']) {
+        const image = await readFile(path.join(viewDir, frame + '.png'));
+        await writeFile(path.join(evidence, frame + '.png'), image, { flag: 'wx' });
+      }
+      console.log('Vencord settings images in ' + evidence);
+    }
+    const liveSettings = async (mode, source) => {
+      const result = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), mode],
+        { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+      if (!result.stdout.includes('PASS live Phoenix original Vencord settings manager dialog checkbox synchronized restore cleanup ' + source))
+        throw Error('Original plugin settings were not synchronized with the manager.');
+      console.log(result.stdout.trim());
+    };
+    if (args.includes('--live-plugins')) {
+      await writeFile(path.join(data, '.local', 'vencord-source.zip'), repository, { flag: 'wx' });
+      await liveSettings('--live-cached-settings', 'cached');
+    }
     const input = path.join(temporary, 'settings-test');
     await mkdir(input);
-    await writeFile(path.join(input, 'index.ts'), settingsProbe(
-      await source('customCommands/settings.ts'), await source('ignoreActivities/index.tsx')), { flag: 'wx' });
-    const rules = path.join(temporary, 'rule-test');
-    await mkdir(rules);
-    await writeFile(path.join(rules, 'index.ts'), ruleProbe(await source('textReplace/index.tsx')), { flag: 'wx' });
+    await writeFile(path.join(input, 'index.ts'), settingsProbe(), { flag: 'wx' });
     const result = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--vencord-zip'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
     if (!result.stdout.includes('PASS Vencord source integrity, cancellation, cache recovery, offline reuse and 168 static descriptions') ||
@@ -201,8 +229,8 @@ try {
         !result.stdout.includes('PASS original user settings ZIP import and unavailable connection rollback') ||
         !result.stdout.includes('PASS original ViewRaw ZIP disabled import') ||
         !result.stdout.includes('PASS original ReplaceGoogleSearch import and unavailable Phoenix menu rollback') ||
-        !result.stdout.includes('PASS original TextReplace multiline conditional exempt channel and invalid regex log') ||
-        !result.stdout.includes('PASS original CustomCommands and IgnoreActivities settings add delete push splice rerender reload') ||
+        !result.stdout.includes('PASS original TextReplace import and unavailable Phoenix composer rollback') ||
+        !result.stdout.includes('PASS nested settings add delete push splice rerender reload') ||
         !result.stdout.includes('PASS Vencord repository ZIP 168 entries original SpotifyControls shared components disabled Oneko lifecycle'))
       throw Error('Unexpected plugin after the repository ZIP import.');
     // The repository contributes shared modules. Compare every emitted
@@ -214,9 +242,22 @@ try {
     const graphEnd = folder => '\n]),' + JSON.stringify(folder) + '];\n';
     const endGraph = graphEnd('spotifyControls');
     const standaloneEnd = graphEnd('upstream');
-    if (!repositoryPlayer.endsWith(endGraph) || !imported.endsWith(standaloneEnd))
+    if (repositoryPlayer !== await readFile(path.join(viewDir, 'SpotifyControls.vencord.js'), 'utf8'))
+      throw Error('The manager installed a different script from the original plugin settings test.');
+    const [mainGraph, settingsGraph, ...extra] = repositoryPlayer.split('globalThis.__bpSettingViews = ');
+    const settingsDir = '@components/settings/tabs/plugins/';
+    const settingsStart = '() => ["' + settingsDir + 'components/index.ts","' + settingsDir + 'styles.css",new Map([\n';
+    if (extra.length || !settingsGraph?.startsWith(settingsStart) || !settingsGraph.endsWith('\n])];\n') ||
+        !mainGraph.endsWith(endGraph) || !imported.endsWith(standaloneEnd))
       throw Error('Unexpected Vencord source folder or graph terminator.');
-    const graph = repositoryPlayer.slice(0, -endGraph.length).split(',\n["');
+    const settingsKeys = [...settingsGraph.matchAll(/^\["([^"]+)",\[\{/gm)].map(match => match[1]).sort();
+    const expectedViews = [
+      '@components/Switch.css', '@components/Switch.tsx', settingsDir + 'styles.css',
+      ...['index.ts', 'styles.css', 'BooleanSetting.tsx', 'Common.tsx', 'ComponentSetting.tsx', 'NumberSetting.tsx',
+        'SelectSetting.tsx', 'SliderSetting.tsx', 'TextSetting.tsx'].map(name => settingsDir + 'components/' + name),
+    ].sort();
+    if (settingsKeys.join() !== expectedViews.join()) throw Error('Unexpected setting modules ' + settingsKeys.join());
+    const graph = mainGraph.slice(0, -endGraph.length).split(',\n["');
     const keys = graph.filter(record => record.startsWith('@')).map(record => record.split('"', 1)[0]).sort();
     const expected = [
       '@components/Flex.tsx', '@components/Icons.tsx', '@components/Paragraph.tsx', '@components/Span.tsx',
@@ -235,6 +276,7 @@ try {
     }).join(',\n["') + standaloneEnd;
     if (local !== imported) throw Error('ZIP import changed the original player modules.');
     imported = repositoryPlayer;
+    if (args.includes('--live-plugins')) await liveSettings('--live-vencord-settings', 'installed');
     console.log(result.stdout.trim());
     const list = await execute(audit, ['--test-server-list'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });

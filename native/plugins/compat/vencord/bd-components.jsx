@@ -68,6 +68,6 @@ export const Components = Object.freeze({
     SettingItem, SettingGroup, Button, ErrorBoundary, Text, Flex,
     ColorInput: input("color"), DropdownInput: input("dropdown"), KeybindInput: input("keybind"),
     NumberInput: input("number"), RadioInput: input("radio"), SearchInput: input("text"),
-    SliderInput: input("slider"), SwitchInput: input("switch"), TextInput: input("text"),
+    SliderInput: input("slider"), SwitchInput: input("switch"), TextInput: input("text"), TextArea: input("textarea"),
     Checkbox: input("checkbox")
 });

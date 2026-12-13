@@ -60,10 +60,12 @@ function definition(source, file, tokens) {
         if (![",", "}"].includes(text(i))) fail("Use literal plugin metadata");
     };
     let name, dependencies;
+    const declarations = new Set();
     for (let i = start + 3; i < tokens.length; ++i) {
         if (tokens[i].contextId !== owner) continue;
         if (text(i) === "}") break;
         const key = text(i).replace(/^['"]|['"]$/g, "");
+        if (key === "chatBarButton" || key === "onBeforeMessageSend" || key === "onBeforeMessageEdit") declarations.add(key);
         if (key !== "name" && key !== "dependencies") continue;
         if (text(i+1) !== ":") fail("Expected a literal " + key);
         if (key === "name") {
@@ -85,7 +87,7 @@ function definition(source, file, tokens) {
         endValue(j+1);
     }
     if (!name) fail("Expected definePlugin with a literal plugin name");
-    return { name, dependencies: (dependencies || []).join(",") };
+    return { name, dependencies: (dependencies || []).join(","), declarations };
 }
 
 // Standalone imports may only read a known sibling's declared name.
@@ -294,20 +296,63 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
         if (root) throw Error("Missing " + request + " imported from " + from + ". Choose the full Vencord repository ZIP with " + root + " sources.");
         throw Error("Missing " + request + " imported from " + from + ".");
     }
+    function record([key, { code, deps }]) {
+        return "[" + JSON.stringify(key) + ",[" + JSON.stringify(deps) +
+            ",function(module,exports,require){\n" + code + "\n}]]";
+    }
+    function settingGraph() {
+        const root = "@components/settings/tabs/plugins/";
+        const before = modules.size;
+        const registry = resolve("root", root + "components");
+        const style = resolve("root", root + "styles.css");
+        const extra = [...modules].slice(before).map(record);
+        return "() => [" + JSON.stringify(registry) + "," + JSON.stringify(style) +
+            ",new Map([\n" + extra.join(",\n") + "\n])]";
+    }
+    // A native request for just the framework never resolves an add-on
+    // entry. Its source is the same verified ZIP as the desktop catalog.
+    if (!entry && repository) return { body: settingGraph() };
     const main = resolve("root", "./" + entry);
+    // Framework hooks can be declared without importing their API. Resolve
+    // that repository's module just as an explicit import would. A partial
+    // archive still imports and reports missing providers at activation.
+    function supply(file) {
+        if (!repository || modules.has(file)) return;
+        const source = readSource(file);
+        if (source == null) return;
+        sources.set(file, source);
+        resolve("root", file);
+    }
+    const { declarations } = metadata;
+    if (declarations.has("onBeforeMessageSend") || declarations.has("onBeforeMessageEdit"))
+        supply("@api/MessageEvents.ts");
+    if (declarations.has("chatBarButton")) supply("@api/ChatButtons.tsx");
+    delete metadata.declarations;
     // A framework dependency is supplied only when the original API is
     // actually present in this graph. Other plugin IDs still need a worker.
     const supplied = new Set();
     if (modules.has("@api/ServerList.tsx")) supplied.add("ServerListAPI");
     if (modules.has("@api/UserSettings.ts")) supplied.add("UserSettingsAPI");
     metadata.dependencies = metadata.dependencies.split(",").filter(id => !supplied.has(id)).join(",");
-    const files = [...modules].map(([key, { code, deps }]) =>
-        "[" + JSON.stringify(key) + ",[" + JSON.stringify(deps) +
-        ",function(module,exports,require){\n" + code + "\n}]]");
+    const assets = BP_RESOURCES.filter(resource => [...sources.values()].some(s => s.includes(resource.url)));
+    const files = [...modules].map(record);
     const label = /^[\w-][\w.-]{0,119}$/.test(folder) ? folder : "";
-    const body = "globalThis.__bpSource = [" + JSON.stringify(main) + ",new Map([\n" + files.join(",\n") + "\n])," + JSON.stringify(label) + "];\n";
+    let body = "globalThis.__bpSource = [" + JSON.stringify(main) + ",new Map([\n" + files.join(",\n") + "\n])," + JSON.stringify(label) + "];\n";
+
+    // A full Vencord checkout may provide its own setting editors. Resolve
+    // them through the same bounded importer. Defer their module records,
+    // initializers and styles until the user opens the settings dialog.
+    if (repository && [...modules.values()].some(item => Object.hasOwn(item.deps, "@api/Settings"))) {
+        const declared = { media, control };
+        try {
+            body += "globalThis.__bpSettingViews = " + settingGraph() + ";\n";
+        } catch {
+            // Older or partial repositories still have the manager editor.
+        }
+        // Importing optional UI cannot grant another media capability.
+        ({ media, control } = declared);
+    }
     // Each request must match an immutable cached URL. Never execute a
     // network response or copy unrelated files from the source directory.
-    const assets = BP_RESOURCES.filter(resource => [...sources.values()].some(s => s.includes(resource.url)));
     return { ...metadata, media, control, sprite: assets.find(a => a.sprite)?.sprite ?? "", body };
 };

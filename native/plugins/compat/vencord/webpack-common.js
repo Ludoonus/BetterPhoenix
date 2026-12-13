@@ -4,7 +4,8 @@ import { composer } from "./api-Commands";
 import { useStateFromStores } from "./hooks";
 import { Modal, openModal, closeModal, openModalLazy, closeAllModals, modalComponents } from "./modals";
 import { components as Menu } from "./menu";
-export { React };
+import { Select, TextArea, TextInput } from "./inputs";
+export { React, Select, TextArea, TextInput };
 export const {
     useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState
 } = React;
@@ -71,6 +72,9 @@ export class Slider extends React.Component {
     render() {
         const { minValue = 0, maxValue = 100, onValueChange, asValueChanges, onValueRender,
             disabled, className, step = 1, "aria-label": label } = this.props;
+        const { markers, stickToMarkers } = this.props;
+        const stops = stickToMarkers && Array.isArray(markers) && markers.length > 1 &&
+            markers.every((v, i) => Number.isFinite(v) && (!i || v > markers[i - 1])) ? markers : undefined;
         const value = this.state.value ?? minValue;
         const progress = Math.max(0, Math.min(1, (value - minValue) / (maxValue - minValue || 1))) * 100 + "%";
         const h = React.createElement;
@@ -78,7 +82,8 @@ export class Slider extends React.Component {
             h("div", { className: "bp-bar" }),
             h("div", { className: "bp-barFill", style: { width: progress } }),
             h("div", { className: "bp-grabber", style: { left: progress } }),
-            h("input", { type: "range", min: minValue, max: maxValue, value, step, disabled,
+            h("input", { type: "range", min: minValue, max: maxValue, value, step: stops ? "any" : step, disabled,
+                snapPoints: stops,
                 style: { appearance: "none" }, "aria-label": label, "aria-valuetext": onValueRender?.(value),
                 onChange: event => {
                     const next = event.currentTarget.valueAsNumber;
@@ -86,7 +91,9 @@ export class Slider extends React.Component {
                     if (event.type === "input") asValueChanges?.(next);
                     else onValueChange?.(next);
                 }
-            }));
+            }),
+            markers && h("div", { style: { fontSize: "13px", textAlign: "center", color: "var(--text-subtle)" } },
+                onValueRender?.(value) ?? String(value)));
     }
 }
 // Use native hit testing and the existing focus and tooltip paths. No
@@ -139,7 +146,7 @@ modules.set("parser", Parser);
 modules.set("flux", Flux);
 modules.set("context-menu", ContextMenuApi);
 modules.set("menu-components", Menu);
-modules.set("common", { showToast, Clickable, Tooltip, Slider, useStateFromStores });
+modules.set("common", { showToast, Clickable, Tooltip, Slider, Select, TextArea, TextInput, useStateFromStores });
 modules.set("button-classes", {
     button: "bp-button", buttonWrapper: "bp-button-wrapper", notificationDot: "bp-notification-dot"
 });

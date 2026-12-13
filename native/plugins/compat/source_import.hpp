@@ -3,6 +3,7 @@
 
 #include "../../../vendor/quickjs-ng/quickjs.h"
 #include "vencord_runtime.hpp"
+#include "repository_pin.hpp"
 #include "../plugin_archive.hpp"
 #include <filesystem>
 #include <fstream>
@@ -191,6 +192,13 @@ inline Output compileSource(Source& source, const std::string& filename, const s
     Value output(ctx, JS_Call(ctx, fn.v, JS_UNDEFINED, 4, args));
     output.check();
     Output package;
+    if (filename.empty()) {
+        if (!repository) throw std::runtime_error("A setting view requires a repository.");
+        package.script = output.get("body").string();
+        if (package.script.empty() || package.script.size()>1024*1024)
+            throw std::runtime_error("Invalid Vencord setting controls.");
+        return package;
+    }
     package.name = output.get("name").string();
     package.media = JS_ToBool(ctx, output.get("media").v) == 1;
     package.control = JS_ToBool(ctx, output.get("control").v) == 1;
@@ -209,6 +217,29 @@ inline Output compileSource(Source& source, const std::string& filename, const s
         JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY));
     check.check();
     return package;
+}
+
+// A previous or standalone import may have no editor modules. Read exactly
+// the manager's cached source, verify it independently before opening the
+// archive, and compile only Vencord's UI graph in a disposable realm.
+inline SettingViews SettingViews::fromCache(const fs::path& root) {
+    const auto file=root/L".local"/repository::cacheFile;
+    if (!file.is_absolute() || file.native().starts_with(L"\\\\") ||
+        GetDriveTypeW(file.root_path().c_str())==DRIVE_REMOTE || !fs::is_regular_file(file) ||
+        fs::canonical(file)!=file || fs::hard_link_count(file)!=1 ||
+        (GetFileAttributesW(file.c_str())&FILE_ATTRIBUTE_REPARSE_POINT) ||
+        fs::file_size(file)!=repository::size) throw std::runtime_error("Missing source cache.");
+    std::string bytes(repository::size,'\0');
+    std::ifstream input(file,std::ios::binary);
+    if (!input.read(bytes.data(),static_cast<std::streamsize>(bytes.size())) ||
+        input.peek()!=std::ifstream::traits_type::eof() || !repository::verified(bytes))
+        throw std::runtime_error("Source verification failed.");
+    PluginArchive zip(PluginArchive::Repository{std::move(bytes)});
+    Source source;
+    source.archive=&zip;
+    source.repositoryRoot=zip.entries().front().repositoryRoot;
+    if (!source.repositoryRoot) throw std::runtime_error("Missing source root.");
+    return SettingViews(compileSource(source,{},{}).script);
 }
 
 inline Output compile(fs::path selected) {

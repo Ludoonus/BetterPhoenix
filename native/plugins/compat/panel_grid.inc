@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: Apache-2.0
+// Row-major CSS Grid for the shared native panel renderer. Unsupported
+// line placement or track syntax falls back to the ordinary block layout.
+R"grid(
+    function gridTracks(value,width,fs,gap,count) {
+        if (!value || value.length>512) return;
+        const unit=/^(?:0|\d+(?:\.\d+)?(?:px|%|em|rem))$/;
+        const repeat=/^repeat\(\s*(\d+|auto-fill|auto-fit)\s*,\s*(.+)\)$/.exec(value);
+        let n=1;
+        if (repeat) {
+            value=repeat[2].trim();
+            n=Number(repeat[1]);
+            if (!Number.isFinite(n)) {
+                const min=/^minmax\(\s*([^,]+),/.exec(value)?.[1].trim();
+                if (!min || !unit.test(min)) return;
+                const size=pixels(min,fs,width);
+                if (!(size>0)) return;
+                n=Math.max(1,Math.floor((width+gap)/(size+gap)));
+                if (repeat[1]==="auto-fit") n=Math.min(n,Math.max(1,count));
+            }
+            if (n<1 || n>32) return;
+        }
+        const parts=value.replace(/minmax\([^()]*\)/g,s=>s.replace(/\s+/g,"")).trim().split(/\s+/);
+        if (parts.length*n>32) return;
+        const tracks=[];
+        for (let i=0;i<n;i++) for (let part of parts) {
+            const limit=/^minmax\(([^,]+),(\d+(?:\.\d+)?fr)\)$/.exec(part);
+            let min=0;
+            if (limit) {
+                if (!unit.test(limit[1])) return;
+                min=pixels(limit[1],fs,width);
+                part=limit[2];
+            }
+            const fr=/^(\d+(?:\.\d+)?)fr$/.exec(part);
+            if (fr && Number(fr[1])>=0.001 && Number(fr[1])<=1000) tracks.push({size:min,fr:Number(fr[1])});
+            else if (unit.test(part)) tracks.push({size:pixels(part,fs,width)});
+            else if (part==="auto" || part==="max-content" || part==="min-content")
+                tracks.push({intrinsic:part,size:0});
+            else return;
+        }
+        return tracks;
+    }
+    function naturalWidth(cell,width,shortest,depth=0) {
+        const {node,style,fs,children}=cell;
+        const px=name=>pixels(style[name],fs,width);
+        const padding=px("padding-left")+px("padding-right");
+        const margin=px("margin-left")+px("margin-right");
+        if (style.width && !style.width.includes("%")) {
+            const fixed=pixels(style.width,fs,width,-1);
+            if (fixed>=0) return fixed+margin;
+        }
+        let content=0;
+        const text=String(cell.run??node.textContent??"").slice(0,2048);
+        if (text) {
+            const run=shortest ? text.split(/\s+/).reduce((a,b)=>a.length>=b.length?a:b,"") : text;
+            content=wrappedHeight && wrap(cell,run,width,true) || run.length*fs*.58;
+        } else if (depth<6) {
+            const row=style.display==="flex" && style["flex-direction"]!=="column";
+            for (const child of children) {
+                if (child.style.position==="absolute") continue;
+                const size=naturalWidth(child,width,shortest,depth+1);
+                content=row ? content+size : Math.max(content,size);
+            }
+        }
+        return margin+Math.max(px("min-width"),padding+content);
+    }
+    function gridLayout(item,flow,inside,height,pl,pt) {
+        const {style:s,fs}=item;
+        const gx=Math.max(0,pixels(s["column-gap"],fs,inside));
+        const gy=Math.max(0,pixels(s["row-gap"],fs,inside));
+        const tracks=gridTracks(s["grid-template-columns"],inside,fs,gx,flow.length);
+        if (!tracks || s["grid-auto-flow"]==="column" || flow.some(c=>
+            c.style["grid-column"] || c.style["grid-row"] || c.style["grid-area"])) return;
+        const n=tracks.length;
+        for (let i=0;i<flow.length;i++) {
+            const t=tracks[i%n];
+            if (t.intrinsic) t.size=Math.max(t.size,naturalWidth(flow[i],inside,t.intrinsic==="min-content"));
+        }
+        const available=Math.max(0,inside-gx*(n-1));
+        let free=available,weight=0;
+        for (const t of tracks) {
+            if (t.fr) weight+=t.fr;
+            else free-=t.size;
+        }
+        // Freeze tracks whose minimum is larger than their flexible share.
+        for (const t of tracks.filter(t=>t.fr).sort((a,b)=>b.size/b.fr-a.size/a.fr)) {
+            t.size=Math.max(t.size,free*t.fr/weight);
+            free-=t.size;
+            weight-=t.fr;
+        }
+        const total=tracks.reduce((sum,t)=>sum+t.size,0);
+        if (total>available) for (const t of tracks) t.size*=available/total;
+        let top=0;
+        for (let i=0;i<flow.length;i+=n) {
+            let left=pl,line=0;
+            for (let j=0;j<n && i+j<flow.length;j++) {
+                const c=flow[i+j], width=tracks[j].size;
+                layout(c,width,height);
+                c.x+=left;
+                left+=width+gx;
+                line=Math.max(line,c.outerH);
+            }
+            for (let j=0;j<n && i+j<flow.length;j++) {
+                const c=flow[i+j],align=c.style["align-self"]||s["align-items"];
+                const rem=line-c.outerH;
+                c.y+=pt+top+(align==="center"?rem/2:align==="end"?rem:0);
+            }
+            top+=line+gy;
+        }
+        return Math.max(0,top-gy);
+    }
+)grid"

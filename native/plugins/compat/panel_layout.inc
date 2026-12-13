@@ -4,6 +4,8 @@ R"panel(((nativeColor,wrappedHeight) => {
     const defaults = {
         "--background-base-low": "#242429", "--brand-500": "#5865f2",
         "--text-strong": "#f2f3f5", "--text-default": "#dbdee1",
+        "--text-subtle": "#b5bac1", "--primary-400": "#80848e", "--radius-xs": "4px",
+        "--card-background-default": "#303036", "--card-secondary-bg": "#ffffff0d",
         "--interactive-icon-default": "#b5bac1", "--interactive-icon-hover": "#fff",
         "--status-danger": "#f23f43", "--interactive-icon-active": "#f2f3f5", "--background-mod-strong": "#ffffff26",
         "--border-subtle": "#ffffff14", "--radius-sm": "4px", "--font-code": "monospace"
@@ -54,12 +56,21 @@ R"panel(((nativeColor,wrappedHeight) => {
             if (name === "margin" || name === "padding") {
                 const [t, r=t, b=t, l=r] = value.split(/\s+/);
                 sides.forEach((side, i) => result[name + "-" + side] = [t,r,b,l][i]);
+            } else if (name==="gap" && !value.includes("(")) {
+                const [row,col=row]=value.split(/\s+/);
+                result["row-gap"]=row;
+                result["column-gap"]=col;
+            } else if (/^(margin|padding)-(inline|block)$/.test(name)) {
+                const [a,b=a]=value.split(/\s+/), [side,axis]=name.split("-");
+                result[side+(axis==="inline"?"-left":"-top")]=a;
+                result[side+(axis==="inline"?"-right":"-bottom")]=b;
             } else result[name] = value;
         }
         return {normal, important:Object.keys(important).length ? important : null};
     }
 )panel"
 #include "selectors.inc"
+#include "panel_grid.inc"
 R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>hover?.includes(node));
     function parse(css,limit=512) {
         const result = [], cache = new Map();
@@ -262,7 +273,8 @@ R"panel(    function tree(node, parent, depth, budget) {
             fg:color(style.color) ?? parent?.fg ?? color(defaults["--text-default"]),
             align:style["text-align"]==="center" ? 1 : style["text-align"]==="right" ? 2 :
                 style["text-align"]==="left" ? 0 : parent?.align ?? 0,
-            weight:Number(style["font-weight"])||parent?.weight||400,
+            weight:Number(style["font-weight"]) || (style["font-weight"]==="normal" ? 400 :
+                style["font-weight"]==="bold" || node.tagName==="B" || node.tagName==="STRONG" ? 700 : parent?.weight||400),
             mono:style["font-family"]==="monospace"||parent?.mono,
             underline:style["text-decoration"]==="underline"||parent?.underline};
         applyMotion(item);
@@ -288,20 +300,26 @@ R"panel(    function tree(node, parent, depth, budget) {
         }
         return item;
     }
+    const inlineTags=new Set(["A","B","CODE","EM","I","KBD","S","SMALL","SPAN","STRONG","U"]);
+    function inlineChild(item) {
+        return item.node.nodeType===3 || (item.style.display
+            ? ["inline","inline-block","inline-flex","inline-grid"].includes(item.style.display) : inlineTags.has(item.tag));
+    }
     function layout(item, width, height) {
         const {node,tag,style:s,fs,children,props}=item;
         const px=(v,basis=width,fallback=0)=>pixels(v,fs,basis,fallback);
         const [mt,mr,mb,ml]=sides.map(k=>px(s["margin-"+k]));
         const [pt,pr,pb,pl]=sides.map(k=>px(s["padding-"+k]));
         const flex=s.display==="flex" || s.display==="inline-flex";
+        const grid=s.display==="grid" || s.display==="inline-grid";
         const row=flex ? s["flex-direction"]!=="column" :
-            children.length>0 && children.every(c=>c.tag==="SPAN");
-        const gap=px(s.gap??props.gap?.toString());
+            !grid && children.length>0 && children.every(inlineChild);
+        const gap=px(s[row?"column-gap":"row-gap"]??s.gap??props.gap?.toString());
         let text=item.run ?? String(node.textContent??"").slice(0,2048);
         if (s["text-transform"]==="uppercase") text=text.toUpperCase();
         const img=tag==="IMG"||tag==="SVG";
         const range=tag==="INPUT"&&props.type==="range";
-        if (dialog && tag==="INPUT" && ["text","number","hotkey"].includes(props.type??"text")) {
+        if (dialog && (tag==="TEXTAREA" || (tag==="INPUT" && ["text","number","hotkey"].includes(props.type??"text")))) {
             const value=String(props.value??item.node.value??props.defaultValue??"");
             text=(value||props.placeholder||"").slice(0,2048);
             if (!props.readOnly && props.maxLength!==0 && value.length<=4096) item.field=value;
@@ -332,8 +350,24 @@ R"panel(    function tree(node, parent, depth, budget) {
             const cs=c.style;
             const size=pixels(cs.width,c.fs,inside,-1);
             if (size>=0) return size+pixels(cs["margin-left"],c.fs,inside)+pixels(cs["margin-right"],c.fs,inside);
-            if (c.children.length===1 && c.children[0].tag==="SVG" && cs.all==="unset")
-                return pixels(c.children[0].style.width,c.fs,inside,-1);
+            // Adjacent text nodes and inline marks take their measured width.
+            // Keep flex children on their own sizing path.
+            if (row && !flex && !c.children.length && wrappedHeight) {
+                const run=c.run ?? c.node.textContent;
+                const size=run && wrap(c,String(run).slice(0,2048),inside,true);
+                if (size) return Math.min(inside,size+["left","right"].reduce((n,side)=>n+
+                    pixels(cs["padding-"+side],c.fs,inside)+pixels(cs["margin-"+side],c.fs,inside),0));
+            }
+            // A neutral wrapper around a fixed-size child has that
+            // child's intrinsic width. Leave the rest for adjacent text.
+            if (c.children.length===1 && !c.node.textContent && !cs.flex && !cs["flex-grow"]) {
+                const child=c.children[0],style=child.style;
+                if (style.position!=="absolute" && style.width && !style.width.includes("%")) {
+                    const fixed=pixels(style.width,child.fs,inside,-1);
+                    if (fixed>=0) return fixed+["left","right"].reduce((n,side)=>n+
+                        pixels(cs["padding-"+side],c.fs,inside)+pixels(style["margin-"+side],child.fs,inside),0);
+                }
+            }
             if (c.tag==="IMG"||c.tag==="SVG") return pixels(cs.height,c.fs,h,-1);
             return -1;
         });
@@ -352,7 +386,7 @@ R"panel(    function tree(node, parent, depth, budget) {
             }
         }
         let used=text ? Math.ceil(fs*1.3) : range ? 24 : 0;
-        if (text && !h && s["line-height"] && !s["text-overflow"] && s["white-space"]!=="nowrap" && wrappedHeight) {
+        if (text && !h && (s["line-height"] || item.inlineRun) && !s["text-overflow"] && s["white-space"]!=="nowrap" && wrappedHeight) {
             const measured=wrap(item,text,inside);
             if (measured) {
                 item.wrap=true;
@@ -367,12 +401,15 @@ R"panel(    function tree(node, parent, depth, budget) {
         }
         const wrapInline=row && !flex && s["white-space"]!=="nowrap";
         let lineTop=0;
-        if (!img) for (let i=0;i<flow.length;i++) {
+        const gridHeight=grid ? gridLayout(item,flow,inside,h,pl,pt) : undefined;
+        if (gridHeight!=null) used=gridHeight;
+        else if (!img) for (let i=0;i<flow.length;i++) {
             const c=flow[i];
             // Percentage widths use the containing block as their basis,
             // not the already resolved width from the sizing pass.
             const basis=c.style.width?.endsWith("%") ? inside : fixed[i];
-            layout(c,row ? (fixed[i]<0?space/auto:basis) : inside,h);
+            if (wrapInline && (fixed[i]>=inside || fixed[i]<0)) c.inlineRun=true;
+            layout(c,row ? (fixed[i]<0 ? (wrapInline?inside:space/auto) : basis) : inside,h);
             if (wrapInline && offset>0 && offset+c.outerW>inside) {
                 lineTop=used;
                 offset=0;
@@ -389,7 +426,7 @@ R"panel(    function tree(node, parent, depth, budget) {
         }
         if (!h && px(s.height,height,-1)!==0) h=used+pt+pb;
         h=Math.max(0,px(s["min-height"],height),Math.min(h,px(s["max-height"],height,Infinity)));
-        if(!row && flow.length && flow.at(-1).style["margin-top"]==="auto")
+        if(gridHeight==null && !row && flow.length && flow.at(-1).style["margin-top"]==="auto")
             flow.at(-1).y+=Math.max(0,h-pt-pb-used);
         if(row && s["align-items"]==="center") for(const c of flow)
             c.y+=(h-pt-pb-c.outerH)/2;
@@ -399,7 +436,6 @@ R"panel(    function tree(node, parent, depth, budget) {
             c.x+=pl+px(cs.left,inside);
             c.y+=pt+px(cs.top,h);
             if (cs.right!==undefined) c.align=2;
-            if (cs.transform==="translateX(-50%)") c.x-=c.w/2;
             if (cs.transform?.includes("translate(-50%")) {
                 c.x-=c.w/2;
                 c.y-=c.h/2;
@@ -407,7 +443,10 @@ R"panel(    function tree(node, parent, depth, budget) {
             }
         }
         if (text && (pl||pt||pr||pb)) item.content=[pl,pt,inside,Math.max(0,h-pt-pb)];
-        Object.assign(item,{x:ml,y:mt,w,h,outerW:w+ml+mr,outerH:h+mt+mb,range,text});
+        const shift=s.transform?.match(/^translate([XY])\(([-+.\d]+(?:px|%|em|rem)?)\)$/);
+        const dx=shift?.[1]==="X" ? px(shift[2],w) : 0;
+        const dy=shift?.[1]==="Y" ? px(shift[2],h) : 0;
+        Object.assign(item,{x:ml+dx,y:mt+dy,w,h,outerW:w+ml+mr,outerH:h+mt+mb,range,text});
     }
     // Restrict masks to local monochrome paths in the same SVG. No external
     // references, nested masks or bitmap allocation for an icon.
@@ -429,7 +468,44 @@ R"panel(    function tree(node, parent, depth, budget) {
         return layers;
     }
 )panel"
-R"panel(    function draw(item,left,top,ops,ancestors) {
+R"panel(    // Map nested SVG viewports once. The same bounds drive paths and
+    // rounded geometry, including transparent inputs drawn over icons.
+    function svg(item, bounds, ops, depth=0) {
+        if (depth>8) return;
+        const {props,style,children}=item;
+        const vb=String(props.viewBox||"0 0 24 24").trim().split(/[\s,]+/).map(Number);
+        if (vb.length!==4 || !vb.every(Number.isFinite) || vb[2]<1 || vb[3]<1) return;
+        const zoom=Math.min(bounds[2]/vb[2],bounds[3]/vb[3]);
+        if (!Number.isFinite(zoom) || zoom<=0) return;
+        const w=vb[2]*zoom,h=vb[3]*zoom;
+        const align=String(props.preserveAspectRatio||"");
+        const x=bounds[0]+(bounds[2]-w)*(align.includes("xMin")?0:align.includes("xMax")?1:.5);
+        const y=bounds[1]+(bounds[3]-h)*(align.includes("YMin")?0:align.includes("YMax")?1:.5);
+        for (const c of children) {
+            const p=c.props,cs=c.style;
+            const fill=resolve(c.vars,cs.fill??p.fill??style.fill??props.fill);
+            const ink=color(fill)??c.fg;
+            if (c.tag==="PATH" && typeof p.d==="string") {
+                if (fill!=="none") ops.push([2,x,y,w,h,ink,p.d,...vb,maskPaths(p.mask,children),
+                    (cs["fill-rule"]??p.fillRule??style["fill-rule"]??props.fillRule)==="evenodd"?1:0]);
+                continue;
+            }
+            const size=(name,i=2,def=0)=>pixels(String(cs[name]??p[name]??""),c.fs,vb[i],def)*zoom;
+            const ox=x-vb[0]*zoom,oy=y-vb[1]*zoom;
+            if (c.tag==="CIRCLE" && fill!=="none") {
+                const r=size("r");
+                if (r>0) ops.push([0,ox+size("cx")-r,oy+size("cy",3)-r,2*r,2*r,ink,r]);
+            } else if (c.tag==="RECT" || c.tag==="SVG") {
+                const sub=c.tag==="SVG";
+                const box=[ox+size("x"),oy+size("y",3),size("width",2,sub?vb[2]:0),size("height",3,sub?vb[3]:0)];
+                if (box[2]<=0 || box[3]<=0) continue;
+                if (sub) svg(c,box,ops,depth+1);
+                else if (fill!=="none") ops.push([0,...box,ink,Math.min(size("rx")||size("ry",3),box[2]/2,box[3]/2)]);
+            }
+        }
+    }
+)panel"
+R"panel(    function draw(item,left,top,ops,ancestors,legend) {
         const {node,tag,style:s,props,fs,fg,children,text,w,h}=item;
         if (!(w>0&&h>0)) return;
         const group=item.opacity<1 ? ops.length : -1;
@@ -444,7 +520,8 @@ R"panel(    function draw(item,left,top,ops,ancestors) {
             ops.push([0,x,y+h-size,w,size,color(ink),0]);
         }
         const field=item.field!==undefined || item.file;
-        const action=!!(props.onClick||node.onclick||node.listeners?.click?.length||item.range||field);
+        const action=!!(props.onClick||node.onclick||node.listeners?.click?.length||item.range||field||
+            (tag==="INPUT" && props.type==="checkbox" && !props.readOnly));
         const context=!!(props.onContextMenu||node.oncontextmenu||node.listeners?.contextmenu?.length);
         const tab=Number(props.tabIndex??0);
         const enabled=!props.disabled && String(props["aria-disabled"])!=="true";
@@ -457,29 +534,31 @@ R"panel(    function draw(item,left,top,ops,ancestors) {
         if (!item.inert && item.pointer!=="none" && (hint||interactive)) {
             if ((item.range||focusable) && !controlIds.has(node)) controlIds.set(node,nextControlId++);
             const id=focusable ? controlIds.get(node) : 0;
-            const check=props.role==="switch" || props.role==="checkbox" || props.role==="radio";
+            const inputCheck=tag==="INPUT" && props.type==="checkbox";
+            const check=inputCheck || props.role==="switch" || props.role==="checkbox" || props.role==="radio";
             const expanded=props["aria-expanded"]!=null;
             const role=item.file ? "file" : field ? (props.type==="hotkey" || node.bpKeyInput ? "hotkey" : "textbox") :
-                item.range ? "slider" : check ? props.role :
+                item.range ? "slider" : inputCheck ? "checkbox" : check ? props.role :
                 props.role==="link" || tag==="A" ? "link" : expanded ? "disclosure" : "button";
             const value=field ? item.field??"" : item.range ? String(props["aria-valuetext"]??props.value??props.min??0).slice(0,128)
-                : check ? String(props["aria-checked"]??false).slice(0,8)
+                : check ? String(inputCheck ? !!(props.checked??node.checked??props.defaultChecked) : props["aria-checked"]??false).slice(0,8)
                 : expanded ? String(props["aria-expanded"]).slice(0,5) : "";
-            hits.push({x,y,w,h,node,path,column,branch:item.branch,submenu:item.submenu,action:enabled&&action,context:enabled&&context,tab,id,role,value,
-                hand:enabled && (action || s.cursor==="pointer"),
-                label:id ? controlName(item) : "",range:enabled&&item.range?controlIds.get(node):0});
+            const label=id ? controlName(item)||legend?.text||"" : "";
+            const hit={x,y,w,h,node,path,column,branch:item.branch,submenu:item.submenu,action:enabled&&action,context:enabled&&context,tab,id,role,value,
+                hand:enabled && (action || s.cursor==="pointer"),label,inputCheck,range:enabled&&item.range?controlIds.get(node):0};
+            if (inputCheck && hit.action && legend && !legend.target) {
+                legend.target=hit;
+                // An enclosing label shares the checkbox's pointer action
+                // without creating a duplicate tab stop or accessible item.
+                hits.splice(legend.start,0,{...legend.box,forward:hit,action:true,hand:true,id:0,range:0});
+            }
+            hits.push(hit);
         }
         if (tag==="SVG") {
-            const vb=(props.viewBox||"0 0 24 24").split(/[ ,]+/).map(Number);
-            const validViewBox=vb.length===4 && vb.every(Number.isFinite);
             const scale=Math.min(8,Math.max(0,Number(s.scale??1)));
             const bounds=Number.isFinite(scale) && scale!==1 ?
                 [x+w*(1-scale)/2,y+h*(1-scale)/2,w*scale,h*scale] : rect;
-            for (const c of children) if(c.tag==="PATH" && typeof c.props.d==="string") {
-                const fill=resolve(c.vars,c.style.fill??c.props.fill??s.fill??props.fill);
-                if(validViewBox && fill!=="none") ops.push([2,...bounds,color(fill)??c.fg,c.props.d,...vb,maskPaths(c.props.mask,children),
-                    (c.style["fill-rule"]??c.props.fillRule??s["fill-rule"]??props.fillRule)==="evenodd"?1:0]);
-            }
+            svg(item,bounds,ops);
         } else if (tag==="IMG") {
             if(props.src==="betterphoenix:media/cover") ops.push([3,...rect,0,radius,item.brightness]);
         } else if (item.range && s.appearance!=="none") {
@@ -499,7 +578,9 @@ R"panel(    function draw(item,left,top,ops,ancestors) {
                 if (bounds[2]>0 && bounds[3]>0)
                     ops.push([1,...bounds,fg,text,fs,item.weight,item.mono?1:0,item.align||0,item.underline?1:0,item.wrap?1:0]);
             }
-            for(const c of children) draw(c,x,y,ops,path);
+            if (tag==="LABEL" && !item.inert && item.pointer!=="none" && !action)
+                legend={text:controlName(item),start:hits.length,box:{x,y,w,h,node,path,column,role:"",value:"",label:""}};
+            for(const c of children) draw(c,x,y,ops,path,legend);
         }
         // Opacity alone does not remove an element from pointer hit testing.
         if(item.opacity===0) ops.length=group;
@@ -700,6 +781,30 @@ R"panel(    function send(node,prop,value) {
         }
         return true;
     }
+    function clickCheck(node, event) {
+        const props=node.props||node;
+        if (!node.isConnected || props.disabled || props.readOnly) return false;
+        const previous=!!(props.checked??node.checked??props.defaultChecked);
+        node.checked=!previous;
+        try {
+            if (!node.props) {
+                const action=new Event("click",{bubbles:true,cancelable:true});
+                for (const key of ["button","clientX","clientY","detail"]) action[key]=event[key];
+                if (!node.dispatchEvent(action)) { node.checked=previous; return true; }
+                if (node.isConnected) node.dispatchEvent(new Event("input",{bubbles:true}));
+                if (node.isConnected) node.dispatchEvent(new Event("change",{bubbles:true}));
+                return true;
+            }
+            send(node,"onClick",event);
+            if (event.defaultPrevented) { node.checked=previous; return true; }
+            if (node.isConnected) send(node,"onInput",{...event,type:"input"});
+            if (node.isConnected) send(node,"onChange",{...event,type:"change"});
+            return true;
+        } finally {
+            // Controlled React inputs get their final value back from props.
+            if (node.props?.checked!=null) node.checked=!!node.props.checked;
+        }
+    }
     const isField=hit=>hit.role==="textbox" || hit.role==="hotkey" || hit.role==="file";
     function beginEdit(hit) {
         const {node}=hit;
@@ -708,7 +813,7 @@ R"panel(    function send(node,prop,value) {
         focus(node);
         if (hit.y<0 || hit.y+hit.h>scroll.page) { revealFocus=true; return true; }
         if (hit.role==="file") return [hit.id,0,props.multiple?1:0,String(props.accept??"").slice(0,512)];
-        return [hit.id,Math.min(4096,Math.max(1,Number(props.maxLength)||4096))];
+        return [hit.id,Math.min(4096,Math.max(1,Number(props.maxLength)||4096)),node.tagName==="TEXTAREA"?1:0];
     }
     function finishFiles(id,paths,failed) {
         const hit=hits.find(h=>h.id===id && h.role==="file");
@@ -727,7 +832,8 @@ R"panel(    function send(node,prop,value) {
             event.target=event.currentTarget=node;
             if (node.onkeydown?.(event)===false || event.defaultPrevented || !node.isConnected) return true;
         }
-        if (value===hit.value) return false;
+        // A valid unchanged edit still consumes Tab, without firing change callbacks.
+        if (value===hit.value) return true;
         node.value=value;
         if (p.type==="number") node.valueAsNumber=value.trim() ? Number(value) : NaN;
         send(node,"onInput",{type:"input",target:node,currentTarget:node});
@@ -742,7 +848,12 @@ R"panel(    function send(node,prop,value) {
         let amount=min+(max-min)*(x-hit.x)/hit.w;
         if(type==="left" || type==="right")
             amount=Number(p.value??min)+(type==="left"?-1:1)*(step||1);
-        if(step) amount=min+Math.round((amount-min)/step)*step;
+        if (Array.isArray(p.snapPoints) && p.snapPoints.length) {
+            const current=Number(p.value??min), stops=p.snapPoints;
+            if (type==="right") amount=stops.find(v=>v>current)??max;
+            else if (type==="left") amount=stops.findLast(v=>v<current)??min;
+            else amount=stops.reduce((a,b)=>Math.abs(b-amount)<Math.abs(a-amount)?b:a);
+        } else if(step) amount=min+Math.round((amount-min)/step)*step;
         if(!Number.isFinite(amount)) return false;
         node.valueAsNumber=Math.max(min,Math.min(max,Number(amount.toPrecision(14))));
         node.value=String(node.valueAsNumber);
@@ -815,6 +926,7 @@ R"panel(    function send(node,prop,value) {
         if (context ? !hit.context : !hit.action || hit.range || (key!=="Enter"&&key!==" ")) return true;
         if (!context && isField(hit)) return beginEdit(hit);
         const x=hit.x+hit.w/2, y=hit.y+hit.h/2;
+        if (!context && hit.inputCheck) return clickCheck(node,{...e,type:"click",button:0,clientX:x,clientY:y,detail:0});
         send(node,context?"onContextMenu":"onClick",{...e,type:context?"contextmenu":"click",
             button:context?2:0,clientX:x,clientY:y,detail:0});
         return context ? [x,y] : true;
@@ -881,12 +993,15 @@ R"panel(    function send(node,prop,value) {
             if(!hit || (type!=="enter" && !hit.range)) return false;
         }
         if(!hit) return false;
+        if(hit.forward) hit=hit.forward;
         const {node}=hit;
         const context=type==="context";
         if (hit.branch && (type==="enter" || type==="click")) return enterBranch(hit);
         if (!context && type==="click" && isField(hit)) return beginEdit(hit);
         if(!context && hit.range) return type!=="enter" && moveRange(hit,x,type);
         if(type==="drag") return false;
+        if(!context && hit.inputCheck) return clickCheck(node,{type:"click",target:node,currentTarget:node,
+            button:0,clientX:x,clientY:y,preventDefault(){this.defaultPrevented=true;},stopPropagation(){}});
         return send(node,context?"onContextMenu":"onClick",
             {type:context?"contextmenu":"click",target:node,currentTarget:node,button:context?2:0,
              clientX:x,clientY:y,preventDefault(){this.defaultPrevented=true;},stopPropagation(){}});

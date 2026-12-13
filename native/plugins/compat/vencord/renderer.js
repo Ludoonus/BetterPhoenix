@@ -18,6 +18,8 @@ const remove = (parent, child) => parent.removeChild(child);
 function update(node, props) {
     const { children, ref, ...attributes } = props;
     node.props = attributes;
+    if (attributes.checked != null) node.checked = !!attributes.checked;
+    else if (node.checked == null && attributes.defaultChecked != null) node.checked = !!attributes.defaultChecked;
     if (attributes.onClick || attributes.onContextMenu) document.interactive = true;
     node.style = attributes.style || {};
     node.className = attributes.className || "";

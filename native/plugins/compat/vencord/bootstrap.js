@@ -53,10 +53,28 @@ globalThis.VencordNative = {
         }
     }
 };
+// Only provider registrations wake lookups. Waiting for a module costs no
+// polling or repeated inspection of the native client's window.
+class WorkerModules extends Map {
+    subscribe(listener) {
+        this.listeners ??= new Set();
+        if (this.listeners.size >= 256) throw RangeError("Too many pending module searches");
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+    }
+    set(id, value) {
+        super.set(id, value);
+        if (this.listeners?.size) for (const listener of [...this.listeners]) {
+            if (!this.listeners.has(listener)) continue;
+            try { listener(); } catch (error) { console.error(error); }
+        }
+        return this;
+    }
+}
 globalThis.VencordHost = {
     loadReact: () => loadReact(false),
     components: new Map([["notices", noticeComponents], ["modals", modalComponents]]),
-    modules: new Map([
+    modules: new WorkerModules([
         ["device", { getActiveSocketAndDevice: () => ({ socket: {} }) }],
         ["player", { vcSpotifyMarker: true, get: unavailable("Player requests"), post: mediaRequest, put: mediaRequest }]
     ]),

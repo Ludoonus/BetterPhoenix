@@ -101,7 +101,7 @@ constexpr int kPluginAdd = 812, kPluginSearch = 813, kPluginReload = 814, kPlugi
 constexpr int kPluginRemove = 816, kPluginUndo = 817;
 constexpr int kPluginLog = 828, kLogText = 829, kLogRefresh = 833;
 constexpr int kPluginFocus = 819, kMusicSource = 825, kReviewPlugin = 835, kPluginBrowse = 836;
-constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOptionsNext = 832;
+constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOptionsNext = 832, kOptionsOpen = 837;
 constexpr int kOptionAction = 840, kOptionText = 843, kOptionChoice = 846;
 constexpr int kCss = 820, kImportCss = 821, kClearCss = 822, kLinkedCss = 823, kCssMode = 824, kWallpaper = 834;
 constexpr unsigned kThemes=6;
@@ -297,10 +297,11 @@ HICON makeIcon() {
     return icon;
 }
 
-enum class ResultKind { Links, Repository, Image, Scan, Refresh, Save, PluginThemes, Export, Launch };
+enum class ResultKind { Links, Repository, SettingViews, Image, Scan, Refresh, Save, PluginThemes, Export, Launch };
 struct Result {
     ResultKind kind = ResultKind::Save;
     bp::repository::Catalog catalog;
+    std::wstring optionsOwner;
     bp::ImageInfo image;
     std::wstring editor;
     ThemeSource previousTheme,updatedTheme;
@@ -531,7 +532,8 @@ private:
     bp::PluginHost plugins_;
     std::vector<bp::PluginInfo> pluginList_;
     ULONGLONG shortcutUntil_=0;
-    bool viewingLog_ = false;
+    bool viewingLog_ = false, canOpenOptions_ = false, optionsNeedSource_ = false;
+    bool preparingOptions_ = false;
     std::wstring optionsId_, optionsName_;
     std::vector<bp::options::Row> optionsRows_;
     size_t firstOption_ = 0;
@@ -703,6 +705,7 @@ private:
         button(L"Focus controls", kPluginFocus);
         button(L"Review request...", kReviewPlugin);
         button(L"Back to plugins", kOptionsBack);
+        button(L"Open in Phoenix", kOptionsOpen);
         button(L"Previous", kOptionsPrev);
         button(L"Next", kOptionsNext);
         button(L"Refresh", kLogRefresh);
@@ -956,6 +959,10 @@ private:
                 enabled = enabled && row && !row->disabled && !optionsDeadline_;
             }
             if (id >= kOptionsBack && id <= kLogRefresh) enabled = enabled && !optionsDeadline_;
+            if (id==kOptionsOpen) {
+                enabled=preparingOptions_ ? !cancelLinks_.load() : enabled && !optionsDeadline_;
+                SetWindowTextW(child,preparingOptions_ ? L"Cancel" : L"Open in Phoenix");
+            }
             if (id == kPluginUndo) enabled = enabled && !removedScript_.empty();
             if (id == kPluginToggle || id == kPluginReload || id == kPluginRemove) {
                 const auto* plugin = selectedPlugin();
@@ -1136,6 +1143,14 @@ private:
             loadingWallpaper_=false;
             if (cancelLinks_.load()) result->error=L"Download cancelled. Your background is unchanged.";
         }
+        if (result->kind==ResultKind::SettingViews) {
+            preparingOptions_=false;
+            if (cancelLinks_.load() || page_!=2 || optionsId_!=result->optionsOwner) {
+                setMessage(L"Cancelled. Your plugin is unchanged.");
+                refreshEnabled();
+                return;
+            }
+        }
         if (result->kind==ResultKind::Repository) {
             browsing_=false;
             if (cancelLinks_.load() || page_!=2) {
@@ -1171,6 +1186,10 @@ private:
         }
         try {
             switch (result->kind) {
+            case ResultKind::SettingViews:
+                if (pluginClient_.target.current()) requestOptions("cached-dialog");
+                else setMessage(L"Open Phoenix first, then try again.",true);
+                break;
             case ResultKind::Repository: {
                 auto& catalog=result->catalog;
                 archiveFromCss_=archiveToThemes_=false;
@@ -1934,6 +1953,7 @@ private:
         move(kLogRefresh, left + content - 110, 120, 110, 36); show(kLogRefresh, open && viewingLog_);
         move(kLogText, left, 174, content, height_ - 302); show(kLogText, open && viewingLog_);
         move(kOptionsBack, left, 120, 135, 36); show(kOptionsBack, open);
+        move(kOptionsOpen, left + 145, 120, 150, 36); show(kOptionsOpen, open && canOpenOptions_);
         move(kOptionsPrev, left + content - 220, 120, 110, 36); show(kOptionsPrev, open && firstOption_ > 0);
         move(kOptionsNext, left + content - 98, 120, 98, 36); show(kOptionsNext, open && firstOption_ + 3 < optionsRows_.size());
         for (int i = 0; i < 3; ++i) {
@@ -1968,7 +1988,8 @@ private:
     void closeOptions() {
         KillTimer(hwnd_, kOptionsTimer);
         if (viewingLog_) SetWindowTextW(control(kLogText), L"");
-        viewingLog_ = false;
+        if (preparingOptions_) cancelLinks_.store(true);
+        viewingLog_ = canOpenOptions_ = optionsNeedSource_ = false;
         optionsId_.clear(); optionsName_.clear(); optionsRows_.clear();
         firstOption_ = 0; optionsDeadline_ = 0;
     }
@@ -1982,7 +2003,7 @@ private:
         }
         optionsDeadline_ = GetTickCount64() + 2500;
         SetTimer(hwnd_, kOptionsTimer, 30, nullptr);
-        setMessage(viewingLog_ ? L"Reading log..." : request.empty() ? L"Loading settings..." : L"Saving...");
+        setMessage(viewingLog_ ? L"Reading log..." : (request.empty() || request == "dialog" || request == "cached-dialog") ? L"Loading settings..." : L"Saving...");
         layout();
     }
     void pollOptions() {
@@ -2021,6 +2042,8 @@ private:
                 return;
             }
             const bool opening = optionsRows_.empty();
+            canOpenOptions_ = reply.canOpen;
+            optionsNeedSource_ = reply.needsSource;
             optionsRows_ = std::move(reply.rows);
             if (firstOption_ >= optionsRows_.size()) firstOption_ = 0;
             displayOptions();
@@ -2049,10 +2072,11 @@ private:
         catch (...) { setMessage(L"Could not send this value.", true); }
     }
     void paintOptions(HDC dc, int left, int content) {
-        if (optionsRows_.empty() && !optionsDeadline_) label(dc, L"No visible options.", left, 184, content);
+        if (optionsRows_.empty() && !optionsDeadline_)
+            label(dc, canOpenOptions_ ? L"Open in Phoenix to see this plugin’s panel." : L"No visible options.", left, 184, content);
         if (optionsRows_.size() > 3)
             label(dc, std::to_wstring(firstOption_ / 3 + 1) + L" of " + std::to_wstring((optionsRows_.size()+2)/3),
-                  left + 156, 126, 150);
+                  left + (canOpenOptions_ ? 305 : 156), 126, canOpenOptions_ ? 75 : 150);
         for (int i = 0; i < 3; ++i) {
             const auto* row = option(i);
             if (!row) break;
@@ -2060,6 +2084,7 @@ private:
             roundedRect(dc, rect(left, y, content, 126), kCard, kBorder, scale(14));
             const int span = content - (row->toggle() ? 156 : 40);
             const auto suffix = row->disabled ? L"  ·  Disabled" :
+                row->kind == L"component" && canOpenOptions_ ? L"  ·  Open in Phoenix" :
                 (!row->toggle() && !row->select() && !row->field()) ? L"  ·  Unsupported control" : L"";
             label(dc, row->title + suffix, left + 20, y + 12, span, 24, true, kText);
             text(dc, row->description, rect(left + 20, y + 39, span, row->toggle() ? 76 : 30),
@@ -2067,6 +2092,31 @@ private:
         }
     }
 
+    void openOptionsInPhoenix() {
+        if (preparingOptions_) {
+            cancelLinks_.store(true);
+            setMessage(L"Cancelling...");
+            refreshEnabled();
+            return;
+        }
+        if (!canOpenOptions_ || optionsId_.empty() || optionsDeadline_ || busy_ || closing_ || updateRestarting_) return;
+        if (!pluginClient_.target.current()) {
+            setMessage(L"Open Phoenix first, then try again.",true);
+            return;
+        }
+        if (!optionsNeedSource_) { requestOptions("dialog"); return; }
+        preparingOptions_=true;
+        cancelLinks_.store(false);
+        startJob(ResultKind::SettingViews,L"Preparing Vencord controls...",[this,id=optionsId_](Result& result) {
+            result.optionsOwner=id;
+            bool cached=false;
+            const auto bytes=bp::repository::verifiedSource(model_,cancelLinks_,[this](const auto& source,size_t limit) {
+                return bp::linked_css::Download(cancelLinks_)(source,limit);
+            },cached);
+            if (!cached && !cancelLinks_.load() && !model_.cacheRepository(bytes))
+                throw std::runtime_error("Couldn't save Vencord controls. Check the data folder and try again.");
+        });
+    }
     void browseRepository() {
         if (browsing_) {
             cancelLinks_.store(true);
@@ -2510,6 +2560,7 @@ private:
                 requestOptions({});
             }
             break;
+        case kOptionsOpen: openOptionsInPhoenix(); break;
         case kLogRefresh: if (viewingLog_) requestOptions({}); break;
         case kOptionsBack: {
             const int previous = viewingLog_ ? kPluginLog : kPluginSettings;
@@ -2730,7 +2781,9 @@ private:
             (archive_->isFolder() ? L" plugins found. Choose one to install." :
              archiveFromCss_ ? L" stylesheets found. Choose a theme to preview." :
                 L" items found. Choose a theme to preview or a plugin to install."), left, 76, content);
-        else label(dc, optionsId_.empty() ? descriptions[page_] : viewingLog_ ? L"Recent messages from this plugin. Reloading or disabling it clears the log." : L"Plugin settings", left, 76, content);
+        else label(dc, optionsId_.empty() ? descriptions[page_] : viewingLog_ ? L"Recent messages from this plugin. Reloading or disabling it clears the log." :
+            optionsNeedSource_ ? L"Open in Phoenix uses the local Vencord source or downloads it once from GitHub." :
+            L"Plugin settings", left, 76, content);
         if (page_ == 0) {
             label(dc, L"Theme name", left, 103, 246, 20);
             label(dc, L"Starting palette", left + 274, 103, content - 274, 20);

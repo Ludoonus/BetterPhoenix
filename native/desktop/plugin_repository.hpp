@@ -3,31 +3,13 @@
 #include "core.hpp"
 #include "linked_download.hpp"
 #include "../plugins/plugin_archive.hpp"
-#include <array>
+#include "../plugins/compat/repository_pin.hpp"
 #include <atomic>
-#include <bcrypt.h>
 #include <memory>
 
 namespace bp::repository {
-// This pin names the repository tested by check-portable. The index, labels
-// and module graph come from the archive. No executable code runs to list it.
-inline constexpr size_t size = 1310728;
-inline constexpr std::string_view digest = "f04142a418795d221c2bd267bf6c703a1dcb6c6fd6d7cbf8816de9b392f6ed8f";
 inline const linked_css::Link source{"codeload.github.com",
     "/Vendicated/Vencord/zip/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2", linked_css::Resource::repository};
-
-inline bool verified(std::string_view bytes) {
-    if (bytes.size() != size) return false;
-    std::array<BYTE,32> hash{};
-    if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,
-                   reinterpret_cast<PUCHAR>(const_cast<char*>(bytes.data())),static_cast<ULONG>(size),
-                   hash.data(),static_cast<ULONG>(hash.size())) < 0)
-        throw std::runtime_error("Windows could not check the Vencord download.");
-    constexpr char hex[] = "0123456789abcdef";
-    for (size_t i=0; i<hash.size(); ++i)
-        if (hex[hash[i]>>4] != digest[i*2] || hex[hash[i]&15] != digest[i*2+1]) return false;
-    return true;
-}
 
 struct Details {
     std::wstring name, description;
@@ -67,15 +49,14 @@ struct Catalog {
 };
 
 template<class Fetch>
-Catalog browse(const Model& model,const std::atomic<bool>& cancelled,Fetch&& fetch) {
+std::string verifiedSource(const Model& model,const std::atomic<bool>& cancelled,Fetch&& fetch,bool& cached) {
     const auto check=[&] {
         if (cancelled.load()) throw std::runtime_error("Cancelled. No plugin was installed.");
     };
     check();
-    Catalog result;
     auto bytes=model.repositoryCache(size);
-    result.fromCache=verified(bytes);
-    if (!result.fromCache) {
+    cached=verified(bytes);
+    if (!cached) {
         check();
         bytes=fetch(source,size);
         check();
@@ -83,6 +64,16 @@ Catalog browse(const Model& model,const std::atomic<bool>& cancelled,Fetch&& fet
             throw std::runtime_error("The download does not match the verified Vencord source. No plugin was installed.");
     }
     check();
+    return bytes;
+}
+
+template<class Fetch>
+Catalog browse(const Model& model,const std::atomic<bool>& cancelled,Fetch&& fetch) {
+    const auto check=[&] {
+        if (cancelled.load()) throw std::runtime_error("Cancelled. No plugin was installed.");
+    };
+    Catalog result;
+    auto bytes=verifiedSource(model,cancelled,fetch,result.fromCache);
     result.archive=std::make_unique<PluginArchive>(PluginArchive::Repository{std::move(bytes)});
     for (const auto& entry:result.archive->entries()) {
         check();

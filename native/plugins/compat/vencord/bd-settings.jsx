@@ -3,6 +3,7 @@
 // owns the values it persists and all callbacks, even for nested controls.
 import React, { useLayoutEffect, useState } from "react";
 import { readForm } from "./bd-html";
+import { ChoiceList } from "./choice-list";
 import { Modal, openModal, isModalOpen } from "./modals";
 
 const css = [
@@ -26,6 +27,7 @@ const css = [
     "color:var(--control-primary-text-default)}",
     ".bd-setting-options{display:flex;flex-direction:column;gap:4px;margin:6px 0 0}",
     ".bd-setting-input{width:200px}",
+    ".bd-setting-area{min-height:84px;max-height:200px}",
     ".bd-switch{display:flex;align-items:center;width:44px;height:24px;border-radius:12px;",
     "padding:3px;background:#72767d}",
     ".bd-switch-checked{justify-content:flex-end;background:#248751}",
@@ -173,24 +175,10 @@ export function buildSettingItem(item) {
 }
 
 function Choices({ item, value, disabled, change }) {
-    const radio = item.type === "radio";
-    const [expanded, setExpanded] = useState(false);
-    const selected = item.options.find(option => Object.is(option.value, value));
-    return <div className="bd-setting-options">
-        {!radio && <button className="bd-setting-control" aria-label={item.name}
-            disabled={disabled} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-            {selected?.label ?? item.placeholder ?? "Choose an option"}{"  ▾"}
-        </button>}
-        {(radio || expanded) && item.options.map((option, i) => <button key={i}
-            className={"bd-setting-control" + (selected === option ? " bd-setting-selected" : "")}
-            aria-label={option.name ?? option.label} role={radio ? "radio" : "option"}
-            aria-checked={radio ? selected === option : undefined} aria-selected={selected === option}
-            disabled={disabled || option.disabled}
-            onClick={() => { setExpanded(false); change(option.value); }}>
-            <div>{option.name ?? option.label}</div>
-            {option.description && <div className="bd-setting-note">{option.description}</div>}
-        </button>)}
-    </div>;
+    return <ChoiceList options={item.options} selected={item.options.find(o => Object.is(o.value, value))}
+        radio={item.type === "radio"} label={item.name} placeholder={item.placeholder}
+        disabled={disabled} select={change} className="bd-setting-options" optionClass="bd-setting-control"
+        selectedClass="bd-setting-selected" noteClass="bd-setting-note" />;
 }
 
 function NumberField({ item, value, disabled, change, invalid }) {
@@ -262,7 +250,10 @@ function ColorField({ item, value, disabled, change, invalid }) {
 }
 
 function TextField({ item, value, disabled, change }) {
-    return <input type="text" className={"bd-setting-control bd-setting-input " + (item.className ?? "")}
+    const multiline = item.multiline || item.type === "textarea";
+    const Tag = multiline ? "textarea" : "input";
+    return <Tag type={multiline ? undefined : "text"}
+        className={"bd-setting-control " + (multiline ? "bd-setting-area " : "bd-setting-input ") + (item.className ?? "")}
         aria-label={item.name} style={item.style} readOnly={item.readOnly}
         placeholder={item.placeholder} value={value ?? ""} maxLength={item.maxLength} disabled={disabled}
         onChange={event => change(event.target.value)} />;
@@ -369,6 +360,8 @@ function Setting({ item, value, disabled, change, bare }) {
             {item.clearable && <button aria-label={"Clear " + name}
                 className="bd-setting-control bd-step" disabled={disabled} onClick={() => update([])}>×</button>}
         </div>;
+    } else if (type === "textarea" || (type === "text" && item.multiline)) {
+        below = <TextField item={item} value={value} disabled={disabled} change={update} />;
     } else if (type === "text") {
         right = <TextField item={item} value={value} disabled={disabled} change={update} />;
     } else if (type === "number") {

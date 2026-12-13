@@ -297,7 +297,9 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
                 if (mode==="throw") throw Error("Example rejected");
                 if (mode==="unsupported") return {invalid:true};
                 if (mode==="form") return '<div id="form"><label><input type="checkbox" onchange="events.push(this.checked)">Allow &amp; remember</label>' +
+                    '<input type="checkbox" aria-label="Cancel" onclick="event.preventDefault()" onchange="events.push(404)">' +
                     '<input name="Nick" value="initial" onchange="events.push(event.target.value)">' +
+                    '<textarea aria-label="Notes" onchange="events.push(event.target.value)">First&#10;&lt;line&gt;</textarea>' +
                     '<button onclick="events.push(this.parentNode.id)">Confirm</button></div>';
                 if (mode==="dynamic") return '<button onclick="' + ['events','push(12)'].join('.') + '">Test</button>';
                 if (mode==="invalid") return "<div><script>events.push(42)</script></div>";
@@ -381,8 +383,11 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
     dialogKey(runtime,VK_ESCAPE);
     if (!check("!rootNode.isConnected && !rootNode.parentNode")) return fail("DOM detach");
     runtime.debugRun("mode='form'");
-    if (!open() || !activate("Allow & remember") || !check("events.at(-1)===true") ||
+    if (!open() || !activate("Allow & remember") || !check("events.at(-1)===true && events.at(-2)==='element'") ||
+        !activate("Cancel") || !check("events.at(-1)===true && !document.activeElement.checked") ||
+        !check("document.querySelector('textarea').value==='First\\n<line>'") ||
         !activate("Nick") || !typeSetting(runtime,L"Ada",VK_RETURN) || !check("events.at(-1)==='Ada'") ||
+        !activate("Notes") || !typeSetting(runtime,L"one\rtwo",VK_TAB) || !check("events.at(-1)==='one\\ntwo'") ||
         !activate("Confirm") || !check("events.at(-1)==='form'")) return fail("native HTML settings");
     dialogKey(runtime,VK_ESCAPE);
     for (const auto* mode:{"mode='dynamic'","mode='invalid'","mode='broken'"}) {

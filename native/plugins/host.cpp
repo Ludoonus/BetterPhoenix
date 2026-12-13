@@ -478,7 +478,16 @@ bool PluginHost::hasSettings(const std::wstring& id) {
 std::string PluginHost::editSettings(const std::wstring& id, const std::string& request) {
     const auto* p = impl_->byId(id);
     if (!p || !p->jsRuntime) return {};
-    return static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->editSettings(request);
+    auto* runtime=static_cast<compat::JsCompatRuntime*>(p->jsRuntime);
+    if (request=="cached-dialog") {
+        try {
+            const auto controls=vencord::SettingViews::fromCache(impl_->workspace);
+            return runtime->editSettings("dialog",&controls);
+        } catch (const std::exception&) {
+            return R"({"rows":[],"restart":false,"error":"Could not load the verified Vencord controls. Try Browse Vencord again."})";
+        }
+    }
+    return runtime->editSettings(request);
 }
 
 std::string PluginHost::pluginLog(const std::wstring& id) const {

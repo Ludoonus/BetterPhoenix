@@ -15,18 +15,26 @@ R"JS(
         for (const buffer of transfers) detach(buffer);
     }
 
-    function events(target) {
+    function events(target, abortOnly = false) {
         const listeners = new Map();
-        target.onmessage = target.onmessageerror = target.onerror = null;
+        if (!abortOnly) target.onmessage = target.onmessageerror = target.onerror = null;
         target.addEventListener = (type, fn, options) => {
-            if (!fn || options?.signal?.aborted) return;
+            if (!fn || options?.signal?.aborted || (abortOnly && type !== "abort")) return;
             let group = listeners.get(type);
             if (!group) listeners.set(type, group = new Map());
             if (group.has(fn)) return;
-            group.set(fn, !!options?.once);
-            options?.signal?.addEventListener("abort", () => group.delete(fn), { once: true });
+            const signal = options?.signal;
+            const cancel = signal && (() => target.removeEventListener(type, fn));
+            signal?.addEventListener("abort", cancel, { once: true });
+            group.set(fn, { once: !!options?.once, signal, cancel });
         };
-        target.removeEventListener = (type, fn) => { listeners.get(type)?.delete(fn); };
+        target.removeEventListener = (type, fn) => {
+            const group = listeners.get(type), row = group?.get(fn);
+            if (!row) return;
+            group.delete(fn);
+            row.signal?.removeEventListener("abort", row.cancel);
+            if (!group.size) listeners.delete(type);
+        };
         return (type, value) => {
             const event = { type, target, currentTarget: target, defaultPrevented: false,
                 preventDefault() { this.defaultPrevented = true; } };
@@ -35,15 +43,64 @@ R"JS(
                 event.error = Error(event.message);
             } else event.data = value;
             const handler = target["on" + type], group = listeners.get(type);
-            if (typeof handler === "function") handler.call(target, event);
-            if (group) for (const [fn, once] of [...group]) {
-                if (!group.has(fn)) continue;
-                if (once) group.delete(fn);
-                if (typeof fn === "function") fn.call(target, event);
-                else fn.handleEvent(event);
+            const call = fn => {
+                try {
+                    if (typeof fn === "function") fn.call(target, event);
+                    else fn.handleEvent(event);
+                } catch (error) {
+                    if (!abortOnly) throw error;
+                    console.error(error);
+                }
+            };
+            const pending = group ? [...group] : [];
+            if (typeof handler === "function") call(handler);
+            for (const [fn, row] of pending) {
+                if (group.get(fn) !== row) continue;
+                if (row.once) target.removeEventListener(type, fn);
+                call(fn);
             }
             if (type === "error" && !event.defaultPrevented && !handler && !group?.size)
                 console.error(event.message);
         };
+    }
+
+    // A controller and its signal are distinct, per-construction objects.
+    // The lazy API is shared by the main plugin realm and dedicated workers.
+    const signalState = new WeakMap();
+    const signalKey = {};
+    function abortSignal(signal, reason) {
+        const state = signalState.get(signal);
+        if (state.aborted) return;
+        state.aborted = true;
+        state.reason = reason === undefined
+            ? Object.assign(Error("The operation was aborted."), { name: "AbortError" }) : reason;
+        state.emit("abort");
+    }
+    class AbortSignal {
+        constructor(key) {
+            if (key !== signalKey) throw TypeError("Use AbortController");
+            this.onabort = null;
+            signalState.set(this, { aborted: false, emit: events(this, true) });
+        }
+        get aborted() { return signalState.get(this).aborted; }
+        get reason() { return signalState.get(this).reason; }
+        throwIfAborted() { if (this.aborted) throw this.reason; }
+        static abort(reason) {
+            const signal = new AbortSignal(signalKey);
+            abortSignal(signal, reason);
+            return signal;
+        }
+        static timeout(ms) {
+            if (!Number.isSafeInteger(ms) || ms < 0 || ms > 0x7fffffff) throw RangeError("Invalid timeout");
+            const signal = new AbortSignal(signalKey);
+            setTimeout(() => abortSignal(signal, Object.assign(Error("Timed out."), { name: "TimeoutError" })), ms);
+            return signal;
+        }
+    }
+    class AbortController {
+        constructor() {
+            Object.defineProperty(this, "signal", { value: new AbortSignal(signalKey), enumerable: true });
+        }
+        abort(reason) { abortSignal(this.signal, reason); }
     }
 )JS"

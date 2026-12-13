@@ -2,10 +2,11 @@
 // Only worker-owned exports participate. Keep the dispatcher first so a
 // metadata-only BetterDiscord listener can start without loading React.
 R"MODULES(
+    const moduleWaiters = new Set();
     const webpack = (() => {
         const records = new Map();
         function record(id, exports) {
-            if (!records.has(id)) records.set(id, { id, exports, loaded: true });
+            if (records.get(id)?.exports !== exports) records.set(id, { id, exports, loaded: true });
             return records.get(id);
         }
         function* modules() {
@@ -21,6 +22,19 @@ R"MODULES(
         const hasKeys = (obj, keys) => obj != null && keys.every(key => obj[key] !== undefined);
         const Filters = {
             byKeys: (...keys) => obj => hasKeys(obj, keys),
+            byStrings: (...tokens) => obj => {
+                if (typeof obj !== "function") return false;
+                const source = Function.prototype.toString.call(obj);
+                return tokens.every(token => source.includes(token));
+            },
+            byRegex: (pattern, select = value => value) => {
+                const test = new RegExp(pattern.source, pattern.flags);
+                return obj => {
+                    const fn = select(obj);
+                    test.lastIndex = 0;
+                    return typeof fn === "function" && test.test(Function.prototype.toString.call(fn));
+                };
+            },
             byPrototypeKeys: (...keys) => obj => hasKeys(obj?.prototype, keys),
             byStoreName: name => obj => stores.entries[name] !== undefined && stores.entries[name] === obj,
             byDisplayName: name => obj => obj?.displayName === name,
@@ -57,6 +71,36 @@ R"MODULES(
             if (hit.done && options.fatal) throw Error("No matching module in this plugin worker");
             return hit.value;
         }
+        function waitForModule(filter, options = {}) {
+            const { signal, fatal } = options;
+            return new Promise((resolve, reject) => {
+                const query = { ...options, first: true, fatal: false };
+                let unsubscribe;
+                function stop() {
+                    moduleWaiters.delete(cancel);
+                    signal?.removeEventListener("abort", cancel);
+                    unsubscribe?.();
+                }
+                function cancel() {
+                    stop();
+                    if (fatal) reject(Error("Module lookup cancelled in the plugin worker"));
+                    else resolve(undefined);
+                }
+                function search() {
+                    const result = getModule(filter, query);
+                    if (result === undefined) return false;
+                    stop();
+                    resolve(result);
+                    return true;
+                }
+                if (signal?.aborted) return cancel();
+                if (search()) return;
+                if (moduleWaiters.size >= 128) throw RangeError("Too many pending module requests");
+                signal?.addEventListener("abort", cancel, { once: true });
+                moduleWaiters.add(cancel);
+                unsubscribe = globalThis.VencordHost?.modules?.subscribe?.(search);
+            });
+        }
         function by(filter, all) {
             return (...args) => {
                 const options = typeof args.at(-1) === "object" ? args.pop() : {};
@@ -65,11 +109,15 @@ R"MODULES(
         }
         const query = options => getModule(options.filter, options);
         return {
-            Filters, getModule, Stores: stores.entries,
+            Filters, getModule, waitForModule, Stores: stores.entries,
             getStore: name => stores.entries[name],
             getModules: (filter, options) => getModule(filter, {...options, first:false}),
             getByKeys: by(Filters.byKeys, false),
             getAllByKeys: by(Filters.byKeys, true),
+            getByStrings: by(Filters.byStrings, false),
+            getAllByStrings: by(Filters.byStrings, true),
+            getByRegex: (regex, options) => getModule(Filters.byRegex(regex), options),
+            getAllByRegex: (regex, options) => getModule(Filters.byRegex(regex), {...options, first:false}),
             getByPrototypeKeys: by(Filters.byPrototypeKeys, false),
             getAllByPrototypeKeys: by(Filters.byPrototypeKeys, true),
             getWithKey: (filter, options) =>

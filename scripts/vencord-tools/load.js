@@ -6,6 +6,10 @@ import { moduleRegistry, registerSource } from "../../native/plugins/compat/venc
 // Discard resource copies produced by older importers. The worker serves pinned URLs.
 delete globalThis.__bpResources;
 const [entry, files, entryFolder] = globalThis.__bpSource;
+const sourceName = globalThis.__bpSourceName;
+delete globalThis.__bpSourceName;
+const settingViews = globalThis.__bpSettingViews;
+delete globalThis.__bpSettingViews;
 hostImports.set("~plugins", moduleRegistry);
 // Ordinary BetterDiscord workers retain their unsupported Vencord getter.
 // Install the actual namespace here without invoking that getter first.
@@ -18,7 +22,8 @@ const scopes = new Map();
 function settingsFor(folder) {
     if (!scopes.has(folder)) {
         const base = hostImports.get("@api/Settings");
-        const { bind, ...local } = base.sourceSettings(folder);
+        const name = folder ? BP_PLUGIN_IDS[folder] : sourceName ?? BP_PLUGIN_IDS[entryFolder];
+        const { bind, ...local } = base.sourceSettings(folder, name);
         scopes.set(folder, { bind, api: { ...base, ...local } });
     }
     return scopes.get(folder);
@@ -62,28 +67,54 @@ function load(key) {
 // Shared UI styles are the base layer even when the plugin imports its
 // own stylesheet first. Managed sheets stay under plugin control. A later
 // require reuses the cached module and never inserts a second style node.
-for (const key of files.keys()) {
-    if (key.startsWith("@components/") && key.endsWith(".css")) load(key);
+function prepareComponents(group) {
+    for (const key of group.keys()) {
+        if (key.startsWith("@components/") && key.endsWith(".css")) load(key);
+    }
+    // Upstream initStyles builds utilities as well as loading ordinary CSS.
+    // Each group contributes styles only once, whenever it becomes active.
+    for (const [key, exportName] of [
+        ["@components/Text.tsx", "generateTextCss"],
+        ["@components/margins.ts", "generateMarginCss"]
+    ]) {
+        if (!group.has(key)) continue;
+        const generate = load(key)[exportName];
+        if (typeof generate === "function") globalThis.VencordHost.enableStyle(generate());
+    }
 }
-// Upstream initStyles builds utilities as well as loading ordinary CSS.
-// Only initialize components supplied by this graph. Pass their own output
-// through the normal style registry before plugin rules are evaluated.
-for (const [key, exportName] of [
-    ["@components/Text.tsx", "generateTextCss"],
-    ["@components/margins.ts", "generateMarginCss"]
-]) {
-    if (!files.has(key)) continue;
-    const generate = load(key)[exportName];
-    if (typeof generate === "function") globalThis.VencordHost.enableStyle(generate());
-}
+prepareComponents(files);
 const plugin = load(entry).default;
 if (!plugin || typeof plugin.name !== "string") throw Error("Missing Vencord plugin definition");
 // Reuse the original API modules instantiated by this graph. Never evaluate
 // another copy of a registry that already owns the plugin's listeners.
 const api = globalThis.VencordHost;
+api.installSettingViews = build => {
+    if (api.settingViews || typeof build !== "function") return;
+    let registry;
+    api.settingViews = () => {
+        if (!registry) {
+            const [index, style, views] = build();
+            // Older imports may already own some modules. Leave their
+            // objects, styles and registries intact.
+            for (const [key, record] of views) {
+                if (files.has(key)) views.delete(key);
+                else files.set(key, record);
+            }
+            prepareComponents(views);
+            load(style);
+            registry = load(index).OptionComponentMap;
+            if (!registry) throw Error("This Vencord checkout has no option components.");
+        }
+        return registry;
+    };
+};
+api.installSettingViews(settingViews);
 api.userSettings = cache.get("@api/UserSettings.ts")?.exports;
 api.serverList = cache.get("@api/ServerList.tsx")?.exports;
 api.notices = cache.get("@api/Notices.tsx")?.exports;
-api.chatButtons = cache.get("@api/ChatButtons.tsx")?.exports;
-api.messageEvents = cache.get("@api/MessageEvents.ts")?.exports;
+function declaredApi(key, declared) {
+    return declared && files.has(key) ? load(key) : cache.get(key)?.exports;
+}
+api.chatButtons = declaredApi("@api/ChatButtons.tsx", plugin.chatBarButton);
+api.messageEvents = declaredApi("@api/MessageEvents.ts", plugin.onBeforeMessageSend || plugin.onBeforeMessageEdit);
 export default plugin;
