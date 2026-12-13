@@ -21,9 +21,13 @@ const imports = supported.map((key,i) => "import * as m" + i + " from " + JSON.s
 const resources = JSON.parse(await readFile(path.join(here,"assets.json"),"utf8"));
 
 const packages = new Set();
-for (const [file,source] of [["compiler", path.join(here, "compiler.js")], ["host", path.join(shim, "entry.cjs")]]) {
+for (const [file, source, globalName] of [
+    ["compiler", path.join(here, "compiler.js")],
+    ["host", path.join(shim, "entry.cjs"), "startHost"],
+    ["url", path.join(here, "url.cjs"), "urlApi"],
+]) {
     const result = await build({
-        ...(file === "host" ? { globalName: "startHost" } : {}),
+        ...(globalName ? { globalName } : {}),
         entryPoints: [source], bundle: true, write: false, format: "iife", minify: true,
         absWorkingDir: root, platform: "neutral", mainFields: ["module","main"],
         charset: "ascii", jsx: "automatic", metafile: true, legalComments: "none",
@@ -37,7 +41,7 @@ for (const [file,source] of [["compiler", path.join(here, "compiler.js")], ["hos
         }}]
     });
     const compiled = result.outputFiles[0].text;
-    const output = file === "host" ? "(()=>{" + compiled + "return startHost;})()" : compiled;
+    const output = globalName ? "(()=>{" + compiled + "return " + globalName + ";})()" : compiled;
     for (const [name, info] of Object.entries(Object.values(result.metafile.outputs)[0].inputs)) {
         if (!info.bytesInOutput) continue;
         const resolved = path.resolve(root,name);

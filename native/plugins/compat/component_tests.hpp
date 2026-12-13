@@ -48,6 +48,8 @@ inline bool originalComponents(HWND client) {
             return false;
         }
         runtime.tick();
+        if (runtime.debugRun("globalThis.imageUrlChecks")!="true") return false;
+        std::puts("PASS original ImageFilename and FixImagesQuality URL helpers");
         if (runtime.debugRun("globalThis.databaseResult")!="ok") {
             std::printf("FAIL original DataStore %.140s\n",runtime.debugRun("globalThis.databaseResult").c_str());
             return false;

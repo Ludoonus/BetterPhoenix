@@ -12,7 +12,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
     await writeFile(dest, data, { flag: 'wx' });
   };
   const upstream = [
-    ...['Button.tsx', 'Button.css', 'Link.tsx', 'Icons.tsx', 'iconStyles.css'].map(name => 'src/components/' + name),
+    ...['Button.tsx', 'Button.css', 'Card.tsx', 'Card.css', 'Link.tsx', 'Icons.tsx', 'iconStyles.css'].map(name => 'src/components/' + name),
     ...['types', 'text', 'constants', 'guards', 'css', 'misc', 'intlHash'].map(name => 'src/utils/' + name + '.ts'),
     ...['index.ts', 'NotificationComponent.tsx', 'Notifications.tsx', 'notificationLog.tsx', 'styles.css']
       .map(name => 'src/api/Notifications/' + name),
@@ -26,6 +26,12 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
     const key = 'Vencord-d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/' + file;
     const source = await execute(tar, ['-xOf', 'Vencord.zip', key], { ...options, encoding: 'buffer' });
     await write(file, source.stdout);
+  }
+  // Only the probe calls these helpers. Neither image patch is installed.
+  for (const [folder, ext] of [['imageFilename', 'ts'], ['fixImagesQuality', 'tsx']]) {
+    const key = 'Vencord-d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/' + folder + '/index.' + ext;
+    const original = await execute(tar, ['-xOf', 'Vencord.zip', key], { ...options, encoding: 'buffer' });
+    await write('src/plugins/probe/' + folder + '.' + ext, original.stdout);
   }
   await write('src/plugins/probe/index.tsx', `
     import "./local.css";
@@ -49,6 +55,20 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
     if (same !== Devs || !IS_WINDOWS || IS_MOBILE || !isNonNullish(0) || isNonNullish(null) ||
         formatDuration(125999) !== "02:05" || PermissionOverwriteType.MEMBER !== 1 ||
         typeof debounce(() => {}) !== "function") throw Error("Repository helper behavior");
+    import filename from "./imageFilename";
+    import quality from "./fixImagesQuality";
+    const src = "https://media.example.org/attachments/123/456/snow.gif?x=1&animated=true";
+    const image = { src, width: 4000, height: 2400, contentType: "image/gif" };
+    if (filename.getTitle(src) !== "snow.gif" || filename.getTitle("invalid") !== undefined ||
+        filename.getTitle("https://example.org/a.txt") !== undefined)
+      throw Error("Original filename selection");
+    const frozen = quality.getSrc(image, true);
+    const original = quality.getSrc({ ...image, trigger: "modal" });
+    if (frozen !== "https://media.example.org/attachments/123/456/snow.gif?x=1&animated=false&format=webp&width=2000&height=1200" ||
+        original !== "https://cdn.discordapp.com/attachments/123/456/snow.gif?x=1&animated=true" ||
+        quality.getSrc({ ...image, contentType: "video/webm" }) !== undefined)
+      throw Error("Original image URL transformation: " + frozen + " / " + original);
+    globalThis.imageUrlChecks = true;
     import * as store from "@api/DataStore";
     globalThis.databaseResult = "pending";
     (async () => {
@@ -203,6 +223,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
       !probe.stdout.includes('PASS original Vencord Notices queue') ||
       !probe.stdout.includes('PASS original ViewRaw empty message toast') ||
       !probe.stdout.includes('PASS original Vencord Notifications') ||
+      !probe.stdout.includes('PASS original ImageFilename and FixImagesQuality URL helpers') ||
       !probe.stdout.includes('PASS original DataStore transactions') ||
       !probe.stdout.includes('PASS original repository components TSX CSS nested hover mouse keyboard disabled isolation teardown'))
     throw Error('Incomplete component import checks.');

@@ -168,7 +168,8 @@ try {
     console.log(composer.stdout.trim());
     const search = await execute(audit, ['--test-search-menu'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
-    if (!search.stdout.includes('PASS original ReplaceGoogleSearch unchanged native menu selection action URL capture restoration cleanup'))
+    if (!search.stdout.includes('PASS original ReplaceGoogleSearch default submenu keyboard mouse and captured URLs') ||
+        !search.stdout.includes('PASS original ReplaceGoogleSearch unchanged native menu selection action URL capture restoration cleanup'))
       throw Error('Original menu probe did not exercise the search action.');
     console.log(search.stdout.trim());
   }

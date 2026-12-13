@@ -15,6 +15,7 @@ function Menu(props) {
 function MenuItem({ id, label, icon, leadingAccessory, disabled, action, dontCloseOnAction,
     checked, subtext, color, children }) {
     const Icon = leadingAccessory?.icon || icon;
+    const nested = React.Children.toArray(children).length > 0;
     const activate = event => {
         if (disabled) return;
         try { action?.(event); }
@@ -22,11 +23,12 @@ function MenuItem({ id, label, icon, leadingAccessory, disabled, action, dontClo
     };
     return <div id={id} role="menuitem" className="bp-menu-item"
         style={{ color: disabled ? "#85858e" : color === "danger" ? "#ff838b" : undefined }}
-        onClick={disabled ? undefined : activate}>
+        aria-disabled={disabled || undefined} onClick={disabled ? undefined : activate}>
         {Icon && <Icon style={{ height: "18px", width: "18px" }} />}
         <div><div>{label}</div>{subtext && <div className="bp-menu-hint">{subtext}</div>}</div>
         {checked && <span style={{width:"16px"}}>✓</span>}
-        {children}
+        {nested && <span style={{ width: "14px" }}>›</span>}
+        {nested && <div role="menu" className="bp-menu">{children}</div>}
     </div>;
 }
 

@@ -9,6 +9,7 @@ namespace bp::compat::panel {
 // One transient top-level window per active menu. Events wait for the worker
 // tick so a plugin callback cannot run recursively inside a window procedure.
 class Popup {
+    static constexpr int columnWidth = 240;
     struct Input { POINT point; const char* type; uint32_t range; };
     std::function<void(bool)> requestFrame_;
     HWND window_ = nullptr;
@@ -100,7 +101,7 @@ class Popup {
         return DefSubclassProc(window,msg,wp,lp);
     }
 
-    bool present(HWND parent, const std::vector<uint8_t>& pixels, int w, int h) {
+    bool present(HWND parent, const std::vector<uint8_t>& pixels, int w, int h, POINT offset) {
         POINT target = anchor_;
         if (!local_) {
             MONITORINFO monitor{};
@@ -108,8 +109,9 @@ class Popup {
             if (!GetMonitorInfoW(MonitorFromPoint(target, MONITOR_DEFAULTTONEAREST), &monitor)) return false;
             const auto& r = monitor.rcWork;
             if (w > r.right-r.left || h > r.bottom-r.top) return false;
-            if (target.x+w > r.right) target.x -= w;
-            if (target.y+h > r.bottom) target.y -= h;
+            if (target.x+columnWidth > r.right) target.x -= columnWidth;
+            target.x -= (std::max)(0L,offset.x);
+            target.y -= (std::max)(0L,offset.y);
             target.x = std::clamp(target.x,r.left,r.right-w);
             target.y = std::clamp(target.y,r.top,r.bottom-h);
         }
@@ -213,6 +215,18 @@ public:
         if (JS_IsUndefined(layout_))
             layout_ = createLayout(ctx,"<popup-layout>");
         if (!JS_IsObject(layout_)) { close(ctx,global); return true; }
+        if (requested_ && !local_) {
+            MONITORINFO monitor{};
+            monitor.cbSize=sizeof(monitor);
+            if (!GetMonitorInfoW(MonitorFromPoint(anchor_,MONITOR_DEFAULTTONEAREST),&monitor)) {
+                close(ctx,global); return true;
+            }
+            const auto& r=monitor.rcWork;
+            const LONG x=anchor_.x+columnWidth>r.right ? anchor_.x-columnWidth : anchor_.x;
+            Value viewport(ctx,JS_GetPropertyStr(ctx,layout_,"menuViewport"));
+            JS_SetPropertyStr(ctx,viewport.v,"left",JS_NewBool(ctx,x-r.left>r.right-x-columnWidth));
+            JS_SetPropertyStr(ctx,viewport.v,"below",JS_NewInt32(ctx,(std::max)(0L,r.bottom-anchor_.y)));
+        }
         Value doc(ctx,JS_GetPropertyStr(ctx,global,"document"));
         Value fn(ctx,JS_GetPropertyStr(ctx,layout_,"event"));
         auto events = std::move(input_);
@@ -232,7 +246,8 @@ public:
         if (changed || dirty) {
             std::vector<uint8_t> pixels;
             int w{},h{};
-            if (!paint(ctx,layout_,240,cover,pixels,w,h,areas_,userCss,true)) {
+            POINT surface{};
+            if (!paint(ctx,layout_,columnWidth,cover,pixels,w,h,areas_,userCss,true,nullptr,nullptr,&surface)) {
                 close(ctx,global);
                 return true;
             }
@@ -240,7 +255,7 @@ public:
             frame_.swap(pixels);
             width_ = w;
             height_ = h;
-            if (!present(parent,frame_,w,h)) {
+            if (!present(parent,frame_,w,h,surface)) {
                 close(ctx,global);
                 return true;
             }

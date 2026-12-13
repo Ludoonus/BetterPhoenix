@@ -140,6 +140,42 @@ inline bool originalSearchMenu(HWND client) {
     })())JS")!="true" || !runtime.invokeLifecycle("start")) {
         std::printf("FAIL search registration %ls\n",runtime.lastError().c_str()); return false;
     }
+    // The default setting produces a nested group. Exercise the installed
+    // plugin's actual engine URLs without allowing a browser to open.
+    runtime.tick();
+    runtime.debugRun("test.selected='  tea & cake  '");
+    for (int pointer=0;pointer<2;++pointer) {
+        const auto menu=openMenu(runtime,client,22,14);
+        if (!menu) {
+            std::printf("FAIL default search menu %ls\n",runtime.lastError().c_str()); return false;
+        }
+        if (pointer) SendMessageW(menu,WM_MOUSEMOVE,0,MAKELPARAM(30,20));
+        else {
+            SendMessageW(menu,WM_KEYDOWN,VK_DOWN,0);
+            SendMessageW(menu,WM_KEYDOWN,VK_RIGHT,0);
+        }
+        runtime.tick();
+        RECT r{};
+        if (!GetClientRect(menu,&r) || r.right!=480 || r.bottom<200) {
+            std::printf("FAIL search flyout %ldx%ld %ls\n",r.right,r.bottom,runtime.lastError().c_str());
+            return false;
+        }
+        if (pointer) chooseMenuItem(runtime,menu,274,30);
+        else {
+            SendMessageW(menu,WM_KEYDOWN,VK_DOWN,0);
+            SendMessageW(menu,WM_KEYDOWN,VK_RETURN,0);
+            runtime.tick();
+        }
+        if (IsWindow(menu)) return false;
+    }
+    if (runtime.debugRun(R"JS(test.requests.length===2 && test.original===0 &&
+        test.requests[0][0]==="https://duckduckgo.com/?q=tea%20%26%20cake" &&
+        test.requests[1][0]==="https://www.google.com/search?q=tea%20%26%20cake")JS")!="true") {
+        std::printf("FAIL submenu callback %s\n",runtime.debugRun("JSON.stringify(test.requests)").c_str());
+        return false;
+    }
+    runtime.debugRun("test.requests=[]");
+    std::puts("PASS original ReplaceGoogleSearch default submenu keyboard mouse and captured URLs");
     const auto result=runtime.editSettings(R"({"key":"replacementEngine","input":"3"})");
     if (result.find("DuckDuckGo")==std::string::npos) {
         std::printf("FAIL search engine setting %s\n",result.substr(0,180).c_str());return false;

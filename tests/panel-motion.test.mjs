@@ -110,6 +110,56 @@ test('grouped attributes respect CSS specificity and do not split quoted commas 
     assert.equal(height([css[0], selector+'{height:95px}']), 30, selector);
 });
 
+test('popup menus isolate nested actions across pointer, keyboard and dismissal', () => {
+  const node = (role, children, options={}) => {
+    const el={tagName:'DIV',nodeType:1,role,childNodes:children,
+      className:role==='menu'?'bp-menu':'bp-menu-item',...options};
+    for (const child of children) child.parentNode=el;
+    return el;
+  };
+  const chosen=[];
+  const item = (name, children=[], disabled=false) => node('menuitem',children,
+    {onclick:()=>chosen.push(name),disabled,style:{height:'36px'}});
+  const branch=node('menu',[item('disabled',[],true),item('one'),item('two')]);
+  const root=node('menu',[item('parent',[branch]),item('other')]);
+  const document={popup:root,head:{childNodes:[]}};
+  const ui=runInNewContext(source(layout),{document,window:{innerWidth:1280,innerHeight:720}})();
+  const paint=()=>ui.paint(240,true);
+  const key=name=>ui.event(0,0,name);
+  assert.equal(paint()[2].length,2);
+  ui.event(30,24,'hover');
+  const open=paint();
+  assert.equal(open[5][0],480);
+  assert.equal(open[2].length,4);
+  const [x,y]=open[2].at(-1);
+  ui.event(x+10,y+10,'hover');
+  assert.equal(paint()[5][0],480);
+  ui.event(x+10,y+10,'click');
+  assert.deepEqual(chosen,['two']);
+  ui.event(30,62,'hover');
+  assert.equal(paint()[5],undefined);
+  key('up'); key('right'); key('left');
+  assert.equal(paint()[5],undefined);
+  key('enter'); key('enter');
+  assert.deepEqual(chosen,['two','one']);
+  ui.menuViewport.left=true;
+  ui.menuViewport.below=96;
+  const reversed=paint();
+  const [,dx,dy]=reversed[5];
+  assert.equal(dx,240);
+  assert.ok(dy>0);
+  assert.equal(reversed[2][0][0]-dx,open[2][0][0]);
+  assert.equal(reversed[2][0][1]-dy,open[2][0][1]);
+  const [left,top]=reversed[2].at(-1);
+  assert.ok(left<240);
+  ui.event(left+6,top+6,'click');
+  assert.deepEqual(chosen,['two','one','two']);
+  document.popup=node('menu',[item('fresh')]);
+  assert.equal(paint()[2].length,1);
+  key('enter');
+  assert.deepEqual(chosen,['two','one','two']);
+});
+
 test('native hover follows branches inside grouped selectors', () => {
   const panel = create('.tile{height:40px}.tile:is(:hover,.active):not([hidden]){height:65px}', {className:'tile'});
   assert.equal(panel.paint(0)[0],40);

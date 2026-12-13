@@ -128,6 +128,29 @@ int main(int argc, char** argv) {
             return b.read === 2 && b.written === 4 && target.join() === "42,120,240,159,152,186,42";
         })())JS") != "true") { std::puts("FAIL UTF-8 TextEncoder"); return 1; }
         std::puts("PASS BetterDiscord TextEncoder Unicode, malformed input and partial output");
+        const auto urlResult = probe.debugRun(R"JS((() => {
+            const entries = new window.URLSearchParams([["tag","a b"],["tag","a+b"]]);
+            if (entries.getAll("tag").join("|") !== "a b|a+b" ||
+                String(entries) !== "tag=a+b&tag=a%2Bb") return "duplicates";
+            if (window.URL !== URL || window.URLSearchParams !== URLSearchParams) return "realm";
+            const link = new URL("../image.png?" + entries + "#x", "https://EXAMPLE.org:443/path/file");
+            if (link.origin !== "https://example.org" || link.pathname !== "/image.png") return "base";
+            const params = link.searchParams;
+            params.set("tag","\u2603");
+            if (link.href !== "https://example.org/image.png?tag=%E2%98%83#x") return "set";
+            link.search = "?name=one+two&n=1";
+            if (params !== link.searchParams || params.get("name") !== "one two") return "live";
+            params.delete("name");
+            if (link.search !== "?n=1" || !URL.canParse("/a",link) || URL.parse("bad") !== null)
+                return "static";
+            try { new URL("relative"); } catch (e) { return e instanceof TypeError ? "ok" : "error type"; }
+            return "invalid";
+        })())JS");
+        if (urlResult != "ok") {
+            std::printf("FAIL BetterDiscord URL %.140s %ls\n",urlResult.c_str(),probe.lastError().c_str());
+            return 1;
+        }
+        std::puts("PASS BetterDiscord URL and URLSearchParams base duplicates Unicode live edits and invalid input");
         // Repeated input frames cannot advance a debounce deadline.
         probe.debugRun("globalThis.timerResult = 0; setTimeout(()=>timerResult++,200)");
         const auto then = std::chrono::steady_clock::now();
@@ -1487,7 +1510,13 @@ int main(int argc, char** argv) {
                     {type:"group",items:[
                         {type:"text",label:"Disabled",disabled:true,action:()=>globalThis.result="wrong"},
                         {type:"separator"},
-                        {type:"toggle",label:"Mark read",active:true,action:()=>globalThis.result="read"}
+                        {type:"toggle",label:"Mark read",active:true,action:()=>globalThis.result="read"},
+                        {type:"submenu",label:"More",items:[
+                            {type:"text",label:"Unavailable",disabled:true,action:()=>globalThis.result="wrong"},
+                            {type:"submenu",label:"Folder",items:[
+                                {type:"text",label:"Move",action:()=>globalThis.result="moved"}
+                            ]}
+                        ]}
                     ]}
                 ]);
                 this.open = e => api.ContextMenu.open(e,items,{onClose(){globalThis.closed=true;}});
@@ -1513,6 +1542,25 @@ int main(int argc, char** argv) {
         if (IsWindow(popup) || probe.debugRun("result==='read' && closed===true")!="true") {
             std::puts("FAIL independent context menu callback"); return 1;
         }
+        const auto nested = bp::test::openMenu(probe,client,22,14);
+        if (!nested) return 1;
+        const auto popupWidth=[&] {
+            RECT r{};
+            return GetClientRect(nested,&r) ? r.right : 0L;
+        };
+        SendMessageW(nested,WM_KEYDOWN,VK_UP,0);
+        SendMessageW(nested,WM_KEYDOWN,VK_RIGHT,0);
+        SendMessageW(nested,WM_KEYDOWN,VK_RIGHT,0);
+        probe.tick();
+        if (popupWidth()!=720) { std::printf("FAIL nested menu width %ld\n",popupWidth()); return 1; }
+        SendMessageW(nested,WM_KEYDOWN,VK_LEFT,0);
+        probe.tick();
+        if (popupWidth()!=480) return 1;
+        SendMessageW(nested,WM_KEYDOWN,VK_RETURN,0);
+        SendMessageW(nested,WM_KEYDOWN,VK_RETURN,0);
+        probe.tick();
+        if (IsWindow(nested) || probe.debugRun("result")!="moved") return 1;
+        std::puts("PASS BetterDiscord submenu two levels disabled skip left right enter close");
         const auto second = bp::test::openMenu(probe,client,22,14);
         if (!second) return 1;
         ShowWindow(client,SW_HIDE);

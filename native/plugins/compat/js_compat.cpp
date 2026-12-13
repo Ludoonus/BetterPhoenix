@@ -971,6 +971,11 @@ static JSValue loadReactHost(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     return JS_Eval(ctx, source.c_str(), source.size(), "<shared-react-host>", JS_EVAL_TYPE_GLOBAL);
 }
 
+static JSValue loadUrlApi(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    const auto source = vencord::urlCode();
+    return JS_Eval(ctx, source.c_str(), source.size(), "<worker-url>", JS_EVAL_TYPE_GLOBAL);
+}
+
 static JSValue localResource(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc != 1 || !JS_IsString(argv[0])) return JS_UNDEFINED;
     std::string url;
@@ -996,7 +1001,7 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     if (JS_IsException(dom)) return false;
     pluginTree = JS_DupValue(ctx, dom);
     static const char source[] = R"JS(
-((get, put, keys, toast, dom, loadReact, resource, isEnabled) => {
+((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls) => {
     const stringify = JSON.stringify, parse = JSON.parse;
     const scoped = (type, name, key) => type + stringify([String(name), String(key)]);
     const local = {
@@ -1008,6 +1013,29 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
         clear() { for (const key of keys()) put('L' + key); }
     };
     globalThis.localStorage = window.localStorage = local;
+
+    // Keep URL parsing out of startup for workers that never use it.
+    // During feature detection the library must see the original empty realm.
+    let urlApi, loadingUrls = false;
+    for (const name of ["URL", "URLSearchParams"]) {
+        for (const scope of new Set([globalThis, window])) {
+            Object.defineProperty(scope, name, {
+                configurable: true,
+                get() {
+                    if (loadingUrls) return undefined;
+                    if (!urlApi) {
+                        loadingUrls = true;
+                        try { urlApi = loadUrls(); }
+                        finally { loadingUrls = false; }
+                    }
+                    return urlApi[name];
+                },
+                set(value) {
+                    Object.defineProperty(this, name, { value, configurable: true, writable: true });
+                }
+            });
+        }
+    }
 
     // Web TextEncoder for both plugin formats. Never split a UTF-8 sequence
     // when the destination fills. The read count is in UTF-16 code units.
@@ -1097,17 +1125,27 @@ R"JS(
                 for (const child of item.items || []) if (child) group.appendChild(menu.buildItem(child));
                 return group;
             }
-            if (!["text","toggle","radio","default",undefined].includes(item.type))
+            if (!["text","toggle","radio","default","submenu",undefined].includes(item.type))
                 throw Error("Unsupported menu item: " + item.type);
             const node = element("bp-menu-item");
             node.id = item.id || "";
+            node.role = "menuitem";
             node.appendChild(element("", item.label));
             if (item.checked || item.active) {
                 const mark = element("", "\u2713");
                 mark.style.width = "16px";
                 node.appendChild(mark);
             }
-            if (item.disabled) node.style.color = "#85858e";
+            if (item.type === "submenu") {
+                const arrow = element("", "\u203a");
+                arrow.style.width = "14px";
+                node.appendChild(arrow);
+                node.appendChild(menu.buildMenu(item.items ?? item.children ?? [])());
+            }
+            if (item.disabled) {
+                node.disabled = true;
+                node.style.color = "#85858e";
+            }
             else node.onclick = event => {
                 try { item.action?.(event); }
                 finally { if (!item.dontCloseOnAction) menu.close(); }
@@ -1117,6 +1155,7 @@ R"JS(
         buildMenu(items) {
             return () => {
                 const node = element("bp-menu");
+                node.role = "menu";
                 for (const item of items) if (item) node.appendChild(menu.buildItem(item));
                 return node;
             };
@@ -1249,7 +1288,8 @@ R"JS(
         dom,
         JS_NewCFunction(ctx, loadReactHost, "loadReact", 0),
         JS_NewCFunction(ctx, localResource, "resource", 1),
-        JS_NewCFunction(ctx, pluginEnabledQuery, "isEnabled", 1)
+        JS_NewCFunction(ctx, pluginEnabledQuery, "isEnabled", 1),
+        JS_NewCFunction(ctx, loadUrlApi, "loadUrls", 0)
     };
     JSValue result = JS_Call(ctx, factory, JS_UNDEFINED, static_cast<int>(std::size(args)), args);
     for (auto& arg : args) JS_FreeValue(ctx, arg);

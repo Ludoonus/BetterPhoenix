@@ -23,6 +23,9 @@ R"panel(((nativeColor,wrappedHeight) => {
         defaults[prefix+"-text-default"]=defaults[prefix+"-text-hover"]=text;
     }
     let sheet, userSheet, rules, hoverSelectors, hits = [], hover, popupRoot, styleRoot;
+    // The open path holds the parent menu items, never plugin actions.
+    const menuViewport={left:false,below:2048};
+    let menuPath=[], column=0, columnWidth=0;
     function setHover(path) {
         hover=path;
         document.hoveredElements=path ? new WeakSet(path) : undefined;
@@ -240,6 +243,11 @@ R"panel(    function tree(node, parent, depth, budget) {
             underline:style["text-decoration"]==="underline"||parent?.underline};
         applyMotion(item);
         for (const child of node.childNodes||[]) {
+            if (popupRoot && item.props.role==="menuitem" && (child.props||child).role==="menu") {
+                item.branch=true;
+                if (menuPath.includes(node)) item.submenu=tree(child,item,depth+1,budget);
+                continue;
+            }
             const c=tree(child,item,depth+1,budget);
             if (c) item.children.push(c);
         }
@@ -349,7 +357,8 @@ R"panel(    function tree(node, parent, depth, budget) {
         }
         return layers;
     }
-    function draw(item,left,top,ops,ancestors) {
+)panel"
+R"panel(    function draw(item,left,top,ops,ancestors) {
         const {node,tag,style:s,props,fs,fg,children,text,w,h}=item;
         if (!(w>0&&h>0)) return;
         const group=item.opacity<1 ? ops.length : -1;
@@ -378,7 +387,7 @@ R"panel(    function tree(node, parent, depth, budget) {
             const id=focusable ? controlIds.get(node) : 0;
             const role=item.range ? "slider" : props.role==="link" || tag==="A" ? "link" : "button";
             const value=item.range ? String(props["aria-valuetext"]??props.value??props.min??0).slice(0,128) : "";
-            hits.push({x,y,w,h,node,path,action:enabled&&action,context:enabled&&context,tab,id,role,value,
+            hits.push({x,y,w,h,node,path,column,branch:item.branch,submenu:item.submenu,action:enabled&&action,context:enabled&&context,tab,id,role,value,
                 hand:enabled && (action || s.cursor==="pointer"),
                 label:id ? controlName(item) : "",range:enabled&&item.range?controlIds.get(node):0});
         }
@@ -440,7 +449,7 @@ R"panel(    function tree(node, parent, depth, budget) {
         moving=false;
         reduceMotion=reduced || popup || !!detached;
         hits=[];
-        if(popup && popupRoot!==document.popup) { popupRoot=document.popup; setHover(undefined); }
+        if(popup && popupRoot!==document.popup) { popupRoot=document.popup; menuPath=[]; setHover(undefined); }
         const css=(detached?detached.baseCss:popup?menuCss:"")+document.head.childNodes.filter(n=>n.tagName==="STYLE").map(n=>n.textContent).join("\n");
         if(css.length>131072) throw Error("Stylesheet too large");
         if(css!==sheet || overrides!==userSheet) {
@@ -475,7 +484,35 @@ R"panel(    function tree(node, parent, depth, budget) {
         const ops=[];
         if (root.children.some(item=>item.node.slot==="accountPanel"))
             ops.push([0,0,0,width,root.outerH,color("#1c1c1f"),0]);
+        column=0;
         draw(root,0,0,ops,[]);
+        let surfaceHeight=root.outerH;
+        if (popup) {
+            columnWidth=width;
+            const rise=surfaceHeight>menuViewport.below ? Math.ceil(surfaceHeight) : 0;
+            const bottom=Math.min(2048,menuViewport.below+rise);
+            let top=0;
+            for (const parent of menuPath) {
+                const anchor=hits.find(h=>h.column===column && h.node===parent && h.action && h.submenu);
+                if (!anchor) break;
+                layout(anchor.submenu,width,0);
+                const y=Math.floor(Math.min(anchor.y,bottom-anchor.submenu.outerH));
+                top=Math.min(top,y);
+                const x=++column*width*(menuViewport.left ? -1 : 1);
+                draw(anchor.submenu,x,y,ops,anchor.path);
+                surfaceHeight=Math.max(surfaceHeight,y+anchor.submenu.outerH);
+            }
+            menuPath.length=column;
+            // Preserve the root's screen position when the bitmap grows
+            // left or up. Opacity group delimiters contain no coordinates.
+            const dx=menuViewport.left ? column*width : 0;
+            if (dx || top) {
+                for (const op of ops) if (op[0]<=3) { op[1]+=dx; op[2]-=top; }
+                for (const hit of hits) { hit.x+=dx; hit.y-=top; }
+                surfaceHeight-=top;
+            }
+            if (column || rise) placement=[(column+1)*width,dx,rise-top];
+        }
         if (!popup && focused) {
             const target=hits.find(h=>h.id && h.node===focused);
             if (!target) {
@@ -490,7 +527,7 @@ R"panel(    function tree(node, parent, depth, budget) {
                     ops.push([0,...box,ink,0]);
             }
         }
-        return [Math.ceil(root.outerH),ops,hits.map(r=>[r.x,r.y,r.x+r.w,r.y+r.h,r.range,
+        return [Math.ceil(surfaceHeight),ops,hits.map(r=>[r.x,r.y,r.x+r.w,r.y+r.h,r.range,
             r.id,r.label,r.role,r.value,focused===r.node?1:0,r.hand?1:0]),moving?1:0,tooltip(),placement];
     }
 )panel"
@@ -575,6 +612,20 @@ R"panel(    function send(node,prop,value) {
             button:context?2:0,clientX:x,clientY:y,detail:0});
         return context ? [x,y] : true;
     }
+    function openBranch(hit) {
+        menuPath.length=hit.column;
+        if (hit.branch && hit.action && hit.column<3) menuPath.push(hit.node);
+    }
+    function enterBranch(hit) {
+        if (hit.column>=3) return false;
+        openBranch(hit);
+        // More key presses can already be queued for this frame. Resolve
+        // the new hit areas before handling those events.
+        paint(columnWidth,true,userSheet,frameTime,true);
+        const first=hits.find(h=>h.column===hit.column+1 && h.action);
+        setHover(first?.path ?? hit.path);
+        return true;
+    }
     function event(x,y,type,rangeId=0) {
         if (type.startsWith("key:")) return keyboard(type.slice(4),rangeId);
         if(rangeId) {
@@ -586,6 +637,7 @@ R"panel(    function send(node,prop,value) {
         if(type==="hover") {
             if(hover?.[0]===hit?.node) return false;
             const old=hover||[], next=hit?.path||[];
+            if (popupRoot && hit) openBranch(hit);
             setHover(hit?.path);
             const notify=(node,enter,relatedTarget)=>{
                 const type=enter?"mouseenter":"mouseleave";
@@ -598,25 +650,35 @@ R"panel(    function send(node,prop,value) {
             return true;
         }
         if(type==="up" || type==="down" || type==="enter" || type==="left" || type==="right") {
-            const choices=hits.filter(h=>h.action);
+            const active=hits.find(h=>h.node===hover?.[0]);
+            const level=active?.column ?? menuPath.length;
+            if (type==="left" && menuPath.length && !active?.range) {
+                const parent=menuPath.pop();
+                setHover(hits.find(h=>h.node===parent)?.path);
+                return true;
+            }
+            const choices=hits.filter(h=>h.action && h.column===level);
             if(!choices.length) return false;
             const selected=choices.findIndex(h=>h.node===hover?.[0]);
             if(type==="up" || type==="down") {
                 const next=type==="down" ? selected+1 : selected<=0 ? choices.length-1 : selected-1;
+                menuPath.length=level;
                 setHover(choices[next%choices.length].path);
                 return true;
             }
             hit=choices[selected];
+            if (type==="right" && hit?.branch) return enterBranch(hit);
             if(!hit || (type!=="enter" && !hit.range)) return false;
         }
         if(!hit) return false;
         const {node}=hit;
         const context=type==="context";
+        if (hit.branch && (type==="enter" || type==="click")) return enterBranch(hit);
         if(!context && hit.range) return type!=="enter" && moveRange(hit,x,type);
         if(type==="drag") return false;
         return send(node,context?"onContextMenu":"onClick",
             {type:context?"contextmenu":"click",target:node,currentTarget:node,button:context?2:0,
              clientX:x,clientY:y,preventDefault(){this.defaultPrevented=true;},stopPropagation(){}});
     }
-    return {paint,event};
+    return {paint,event,menuViewport};
 }))panel"

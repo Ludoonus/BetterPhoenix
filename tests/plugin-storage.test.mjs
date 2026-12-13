@@ -8,6 +8,37 @@ const file = name => readFile(new URL('../' + name, import.meta.url), 'utf8');
 const compiler = await file('scripts/vencord-tools/compiler.min.js');
 const database = (await file('native/plugins/compat/indexeddb.inc')).match(/R"JS\(([\s\S]+)\)JS"/)[1];
 
+test('worker URL constructors parse and mutate offline links like the native reference', async () => {
+    const realm = {};
+    const { URL: WorkerURL, URLSearchParams: Params } = runInNewContext(
+        await file('scripts/vencord-tools/url.min.js'), realm, { timeout: 1000 });
+    assert.equal(realm.fetch, undefined);
+    assert.equal(realm.document, undefined);
+    const base = 'https://example.org/channels/current/';
+    for (const link of [
+        '../image.png?size=64&size=128#art', 'https://EXAMPLE.org:443/a/../b',
+        'https://bücher.example/雪', 'https://[::1]:8000/', 'mailto:test@example.com',
+        'a name?value=a+b&blank=', 'https://example.org/%E2%98%83'
+    ]) {
+        const expected = new URL(link, base);
+        const actual = new WorkerURL(link, base);
+        assert.equal(actual.href, expected.href);
+        assert.equal(actual.origin, expected.origin);
+        const params = actual.searchParams;
+        assert.ok(params instanceof Params);
+        for (const item of [expected, actual]) {
+            item.searchParams.append('unicode', '🐾 +');
+            item.searchParams.set('size', '512');
+            item.searchParams.sort();
+        }
+        assert.equal(String(params), String(expected.searchParams));
+        assert.equal(actual.toJSON(), expected.toJSON());
+    }
+    assert.equal(WorkerURL.parse('invalid'), null);
+    assert.equal(WorkerURL.canParse('/relative'), false);
+    assert.throws(() => new WorkerURL('://'), {name:'TypeError'});
+});
+
 test('self aliases reuse local modules and never load sibling source', () => {
     const requests = [];
     const realm = {
