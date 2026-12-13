@@ -1300,9 +1300,19 @@ export default definePlugin({ name: "SettingsProbe", description: "Shared API te
                 "The plugin did not receive the stored text, select and number before startup");
         close(app);
 
-        const auto physical = fs::canonical(workspace);
-        require(physical.parent_path() == parent && physical.filename().wstring().rfind(L"owned-ui-", 0) == 0, "Owned-app cleanup left the isolated workspace");
-        fs::remove_all(physical);
+        // Windows can briefly report a nonempty directory while deletion of
+        // its last child is pending. Preserve other errors and the path guard.
+        for (unsigned attempt=0;;++attempt) {
+            const auto physical = fs::canonical(workspace);
+            if (physical != workspace || physical.parent_path() != parent)
+                throw std::runtime_error("Owned-app cleanup left the isolated workspace");
+            std::error_code error;
+            fs::remove_all(physical,error);
+            if (!error) break;
+            if (error != std::errc::directory_not_empty || attempt == 10)
+                throw fs::filesystem_error("Owned-app cleanup",physical,error);
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
         std::cout << "Native desktop UI: PASS (" << checks << " checks; startup " << startupMs << " ms; working set " << memory.WorkingSetSize / 1024 << " KiB; CLI import callback; standalone portable save/restart).\n";
         return 0;
     } catch (const std::exception& error) {
