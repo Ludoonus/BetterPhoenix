@@ -65,7 +65,12 @@ jobs:
         run: node scripts/verify-release.mjs --tag "$env:RELEASE_TAG" --dist build/desktop/dist
       - name: Package the portable desktop
         shell: pwsh
-        run: node scripts/package-desktop.mjs
+        run: |
+          $env:GITHUB_SHA = $env:RELEASE_COMMIT
+          node scripts/package-desktop.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Packaging failed.' }
+          $receipt = Get-Content -LiteralPath 'build/desktop/releases/package-receipt.json' -Raw | ConvertFrom-Json
+          if ($receipt.sourceCommit -ne $env:RELEASE_COMMIT) { throw 'Package source differs from the tagged commit.' }
       - name: Check extracted portable first launch
         run: npm run package:check
       - name: Verify upgrade from the published Windows desktop
