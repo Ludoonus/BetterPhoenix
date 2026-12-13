@@ -810,6 +810,15 @@ void testImages(const fs::path& root) {
     const auto reopened = Model(root).imageInfo(image.assetPath);
     require(reopened.displayName == image.displayName && reopened.sourceBytes == image.sourceBytes, "Image details must survive reopening");
     require(model.importImage(source).assetPath == image.assetPath, "Identical images should reuse one content-addressed asset");
+    // Exercise MAX_PATH on normal short CI checkouts as well as deep build trees.
+    const auto deep = root / std::wstring(root.native().size()<186 ? 186-root.native().size() : 5,L'd');
+    fs::create_directories(deep);
+    const auto saved = Model(deep).importImage(source);
+    const auto restored = Model(deep).imageInfo(saved.assetPath);
+    require((deep / L".local" / saved.assetPath).native().size()>=MAX_PATH &&
+            restored.displayName==image.displayName && read(restored.file)==read(saved.file) &&
+            Model(deep).importImage(source).assetPath==saved.assetPath,
+            "Reopen and reuse an image when its hashed filename exceeds MAX_PATH");
     const auto linked=importLinkedImage(root,L"images.example",original);
     require(linked.assetPath==image.assetPath && Model(root).imageInfo(linked.assetPath).displayName==L"images.example",
             "Linked background failed native normalization or offline reopen");
@@ -849,7 +858,7 @@ void testImages(const fs::path& root) {
     rejects([&] { model.importImage(corruptSource); }, "Header-only PNG import");
     require(model.load().wallpaperAsset == image.assetPath, "Failed import must keep the previously selected asset");
     const auto corruptAsset = L"assets/" + hash(corrupt) + L".png";
-    write(root / L".local" / corruptAsset, corrupt);
+    write(extendedFilePath((root / L".local" / corruptAsset).make_preferred()), corrupt);
     auto bad = theme; bad.wallpaperAsset = corruptAsset;
     rejects([&] { model.imageInfo(corruptAsset); }, "Hash-valid but undecodable saved PNG");
     rejects([&] { model.save(bad); }, "Saving corrupt existing image");

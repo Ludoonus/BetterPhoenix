@@ -297,13 +297,17 @@ static ImageInfo normalizeImage(const fs::path& inputRoot, const std::wstring& d
         const auto directory = assetsDirectory(root, true);
         const auto filename = sha256(png) + L".png";
         ImageInfo info;
-        info.file = safe(root, directory / filename); info.assetPath = L"assets/" + filename;
+        const auto path = safe(root, directory / filename);
+        // Keep validation on canonical paths. The content hash can push the
+        // saved PNG past MAX_PATH even when the source and project root fit.
+        info.file = path.native().size() >= MAX_PATH ? extendedFilePath(path) : path;
+        info.assetPath = L"assets/" + filename;
         info.displayName = displayName; info.width = pixels.width; info.height = pixels.height;
         info.sourceWidth = pixels.sourceWidth; info.sourceHeight = pixels.sourceHeight; info.sourceBytes = original.size();
         // Write only after full source decoding and verification of the PNG round trip.
         const auto details = metadata(info);
-        if (!fs::exists(info.file) || sha256(read(info.file, assetLimit)) != filename.substr(0, 64)) atomicWrite(root, info.file, png);
-        atomicWrite(root, safe(root, fs::path(info.file.wstring() + L".meta.json")), Bytes(details.begin(), details.end()));
+        if (!fs::exists(info.file) || sha256(read(info.file, assetLimit)) != filename.substr(0, 64)) atomicWrite(root, path, png);
+        atomicWrite(root, safe(root, fs::path(path.wstring() + L".meta.json")), Bytes(details.begin(), details.end()));
         return info;
     } catch (const winrt::hresult_error& error) {
         throw std::runtime_error("The background metadata could not be saved: " + utf8(error.message().c_str()));
@@ -388,11 +392,12 @@ ImageInfo inspectImageAsset(const fs::path& inputRoot, const std::wstring& asset
         const auto root = fs::canonical(inputRoot), directory = assetsDirectory(root, false);
         const auto path = safe(root, directory / filename);
         if (!inside(directory, path) || path.parent_path() != directory) throw std::runtime_error("The saved background leaves its asset folder.");
-        auto bytes = read(path, assetLimit);
+        const auto file = path.native().size() >= MAX_PATH ? extendedFilePath(path) : path;
+        auto bytes = read(file, assetLimit);
         if (sha256(bytes) != filename.substr(0, 64)) throw std::runtime_error("The saved background has changed or is damaged. Import it again.");
         auto imaging = factory(); auto pixels = decode(imaging.get(), bytes, false);
         ImageInfo info;
-        info.file = path; info.assetPath = asset; info.displayName = L"Saved background";
+        info.file = file; info.assetPath = asset; info.displayName = L"Saved background";
         info.width = pixels.width; info.height = pixels.height;
         info.sourceWidth = pixels.sourceWidth; info.sourceHeight = pixels.sourceHeight; info.sourceBytes = bytes.size();
         readMetadata(extendedFilePath(safe(root, fs::path(path.wstring() + L".meta.json"))), info);
