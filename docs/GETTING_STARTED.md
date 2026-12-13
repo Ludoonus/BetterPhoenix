@@ -278,11 +278,21 @@ To reveal the buttons only when the pointer is over the player, go to **Plugins 
 
 Plugin panels can also draw a single linear gradient as a background. Try replacing the panel background with `background: linear-gradient(115deg, #072a32, #245848 65%, #214238);`. See the [supported gradient syntax](VENCORD_COMPAT.md#panel-gradients).
 
+### Move plugins and themes from BetterDiscord
+
+Open **Plugins → Import folder** and choose your BetterDiscord folder. Alternatively, drop multiple `.plugin.js`, `.theme.css` or `.css` files onto the app. Review the check marks and choose **Import**. Existing files stay intact. New scripts and themes start disabled.
+
+Enable a plugin from **Plugins**. For themes, open **Themes**, choose which ones to enable, then select **Save and apply**. BetterPhoenix keeps the originals separate from Quick CSS. See [folder selection and limits](LOCAL_PLUGINS.md#bring-your-betterdiscord-folder).
+
 ### Start a plugin
 
 1. Start Discord Phoenix normally and leave its window visible. You can also open BetterPhoenix first.
 2. Open **Plugins**. When you see **Plugins ready**, select **Oneko** and choose **Enable**. You can skip **Connect Phoenix** for plugins.
 3. Bring Phoenix to the foreground and move the pointer inside the window. The cat follows without intercepting clicks. On v0.1.11 and earlier, minimize BetterPhoenix to keep plugins running.
+
+**Try a command**
+
+In **Browse Vencord**, filter by **Commands found**. Install and enable **CustomCommands**, select **Commands**, then choose **/tags create → Run locally**. See the [first-command walkthrough](LOCAL_PLUGINS.md#run-a-plugin-command-locally). Results stay in BetterPhoenix until you copy them. There is no connection to Discord’s message composer.
 
 **Open a Vencord settings panel**
 

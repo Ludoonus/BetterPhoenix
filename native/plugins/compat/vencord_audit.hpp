@@ -2,6 +2,7 @@
 #pragma once
 #include "source_import.hpp"
 #include "js_compat.hpp"
+#include "../../desktop/command_view.hpp"
 #include <fstream>
 
 namespace bp::test {
@@ -27,7 +28,10 @@ inline int inspectOriginalRuntime(HWND client) {
                 out.close();
                 if (!out) return 1;
             }
+            bool registered=false;
+            unsigned commandCount=0;
             compat::JsCompatRuntime runtime(client,{},script);
+            runtime.setCommandWindow([&](bool visible){registered=visible;});
             std::string status="entry", settings="none";
             std::wstring reason;
             if (!runtime.start()) reason=runtime.error();
@@ -40,8 +44,13 @@ inline int inspectOriginalRuntime(HWND client) {
                         if (options.empty() || options.find("\"error\":\"\"")==options.npos) settings="error";
                         else settings=options.find("\"canOpen\":true")!=options.npos ? "available" : "no-visible-fields";
                     }
-                    if (runtime.invokeLifecycle("stop")) status="completed";
-                    else { status="stop"; reason=runtime.lastError(); }
+                    if (registered) {
+                        commands::Screen picker;
+                        if (!picker.receive(runtime.commandView({})).empty() || picker.commands.empty()) return 1;
+                        commandCount=static_cast<unsigned>(picker.commands.size());
+                    }
+                    if (runtime.invokeLifecycle("stop") && !registered) status="completed";
+                    else { status="stop"; reason=registered ? L"Command registry still active after shutdown" : runtime.lastError(); }
                 }
             }
             runtime.stop();
@@ -50,7 +59,7 @@ inline int inspectOriginalRuntime(HWND client) {
                 if (message.size()>=160) break;
                 message+=ch>=32 && ch<127 ? static_cast<char>(ch) : ' ';
             }
-            std::printf("%s\t%s\t%s\t%s\n",entry.label.c_str(),status.c_str(),settings.c_str(),message.c_str());
+            std::printf("%s\t%s\t%s\t%u\t%s\n",entry.label.c_str(),status.c_str(),settings.c_str(),commandCount,message.c_str());
             std::fflush(stdout);
         }
         fs::remove(script);

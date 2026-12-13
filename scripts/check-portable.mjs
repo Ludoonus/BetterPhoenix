@@ -215,6 +215,16 @@ try {
     if (args.includes('--live-plugins')) {
       await writeFile(path.join(data, '.local', 'vencord-source.zip'), repository, { flag: 'wx' });
       await liveSettings('--live-cached-settings', 'cached');
+      const folder = await mkdtemp(path.join(temporary, 'portable-commands-'));
+      const manager = path.join(folder, 'betterphoenix.exe');
+      await writeFile(manager, await readFile(path.join(temporary, 'betterphoenix.exe')), { flag: 'wx' });
+      await writeFile(path.join(folder, 'portable.flag'), '', { flag: 'wx' });
+      await writeFile(path.join(folder, 'Vencord.zip'), repository, { flag: 'wx' });
+      const commands = await execute(ui, [manager, '--live-commands'],
+        { cwd: folder, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+      if (!commands.stdout.includes('PASS live original CustomCommands create modal, dynamic fields, local draft, delete and worker cleanup'))
+        throw Error('Original command registration or local draft verification failed.');
+      console.log(commands.stdout.trim());
     }
     const input = path.join(temporary, 'settings-test');
     await mkdir(input);

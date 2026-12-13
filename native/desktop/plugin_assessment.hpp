@@ -16,6 +16,7 @@ struct Assessment {
     std::string_view folder;
     Status status=Status::unknown;
     bool settings=false;
+    unsigned commands=0;
 
     bool passed() const { return status==Status::passed; }
     bool blocked() const { return !passed() && status!=Status::unknown; }
@@ -23,7 +24,8 @@ struct Assessment {
         switch (filter) {
         case 1: return passed();
         case 2: return passed() && settings;
-        case 3: return blocked();
+        case 3: return passed() && commands;
+        case 4: return blocked();
         default: return true;
         }
     }
@@ -33,7 +35,10 @@ struct Assessment {
     }
     const wchar_t* summary() const {
         switch (status) {
-        case Status::passed: return settings ?
+        case Status::passed:
+            if (commands) return settings ? L"Commands and settings found. Live Discord actions are unavailable." :
+                L"Commands found. Live Discord actions are unavailable.";
+            return settings ?
             L"Start and stop passed. Settings found. Features may still be incomplete." :
             L"Start and stop passed. Features may still be incomplete.";
         case Status::importFailed: return L"The original plugin could not load in the test.";

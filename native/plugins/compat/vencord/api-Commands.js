@@ -1,17 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-// A command is active only while an actual composer owns its registration.
-// The desktop host has no verified channel binding yet. Fail at activation
-// instead of accepting a command that cannot be invoked.
+// Commands can target a local command window or a connected composer.
+// Headless workers without either provider must report the missing surface.
 const registered = new Map();
-export const ApplicationCommandInputType = Object.freeze({ BUILT_IN: 0, BUILT_IN_TEXT: 1 });
-export const ApplicationCommandOptionType = Object.freeze({ STRING: 3, INTEGER: 4, BOOLEAN: 5, NUMBER: 10 });
+export const ApplicationCommandInputType = Object.freeze({
+    BUILT_IN: 0, BUILT_IN_TEXT: 1, BUILT_IN_INTEGRATION: 2, BOT: 3, PLACEHOLDER: 4
+});
+export const ApplicationCommandOptionType = Object.freeze({
+    SUB_COMMAND: 1, SUB_COMMAND_GROUP: 2, STRING: 3, INTEGER: 4, BOOLEAN: 5, USER: 6,
+    CHANNEL: 7, ROLE: 8, MENTIONABLE: 9, NUMBER: 10, ATTACHMENT: 11
+});
+export const ApplicationCommandType = Object.freeze({
+    CHAT_INPUT: 1, USER: 2, MESSAGE: 3, PRIMARY_ENTRY_POINT: 4
+});
 export const OptionalMessageOption = Object.freeze({
     name: "message", type: ApplicationCommandOptionType.STRING, required: false
 });
 
 export function composer() {
-    const api = globalThis.BetterPhoenixComposer;
-    if (!api) throw Error("Slash commands require a connected Phoenix composer. This client has no channel adapter.");
+    const api = globalThis.BetterPhoenixComposer ?? globalThis.BetterPhoenixCommands;
+    if (!api) throw Error("Slash commands require a connected Phoenix composer or the local command window.");
     return api;
 }
 

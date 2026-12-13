@@ -262,6 +262,16 @@ Within a worker, BetterDiscord’s `BdApi.Webpack.getStore` and Vencord’s impo
 | `ActiveJoinedThreadsStore` | `getActiveJoinedThreadsForGuild` |
 | `ReadStateStore` | `hasUnread`, `lastMessageId` |
 
+### Local commands
+
+The [worker command registry](../native/plugins/compat/commands.inc) is shared by the [Vencord command adapter](../native/plugins/compat/vencord/api-Commands.js) and the bound and global forms of BetterDiscord’s [Commands API](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/commands.ts). The [command manager](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/modules/commandmanager.tsx) defines the upstream registration and ownership conventions. Each enabled script has a separate registry. Disabling or reloading retires its commands.
+
+The [Windows picker](../native/desktop/command_window.inc) reads the registered description, option types and fixed choices from the active worker. Subcommands and groups appear as paths. Execution rebuilds the nested option arrays in order and calls the original handler. The worker accepts string, integer, number and boolean values, validates required fields and ranges, and supports promise results. A stale selection must be selected again. Required live objects and dynamic suggestions remain unavailable.
+
+[Run a local command](LOCAL_PLUGINS.md#run-a-plugin-command-locally) to read a text result or open a plugin-owned dialog. The local provider uses a distinct draft ID, supplies no account, guild or real channel, and does not send or intercept Discord messages. Only a user action copies a result. Local results are limited to 8,000 UTF-16 code units. Rich embeds can contribute text fields. Images, files and rendered rich messages are outside this path.
+
+In the [pinned inventory](research/VENCORD_RUNTIME.tsv), CustomCommands, FriendInvites, PetPet and SpotifyShareCommands expose ten command paths in total. The live Windows check creates, runs and deletes a command through the original CustomCommands plugin, including its own template and default option logic. The other three results confirm registration only. [BetterDiscord tests](../native/plugins/compat/command_tests.hpp) cover registration cleanup, duplicate rejection, caller isolation, asynchronous callbacks and invalid input.
+
 ### Media store and share commands
 
 The [worker store registry](../native/plugins/compat/stores.inc) implements a read-only subset of [SpotifyStore](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/packages/discord-types/src/stores/SpotifyStore.d.ts). Each worker receives its own instance. It supports `getName()`, `getTrack()`, `addChangeListener(fn)` and `removeChangeListener(fn)`. The store updates before plugin Flux handlers. A timeline tick keeps the current track object. A playback change can notify listeners while retaining that object. Session retirement and worker teardown clear the track.
@@ -270,7 +280,7 @@ The [worker store registry](../native/plugins/compat/stores.inc) implements a re
 - Vencord supports the named `SpotifyStore` import from `@webpack/common`, `findStore`, `findStoreLazy` and `filters.byStoreName`. Importing a used named value or passing the literal store name to these lookups requests media read access. Computed names and indirect lookup aliases can require explicit access in the package.
 - A Windows media session can supply track name, artist, album, duration and local artwork. `getTrack()` returns `null` without a track. No Spotify account or socket is exposed. A track without a canonical identifier has a null ID. A title is insufficient to build a share link.
 
-**SpotifyShareCommands remains unavailable in live chat.** The [command registry](../native/plugins/compat/vencord/api-Commands.js) requires a composer provider at activation. If setup or rendering fails, the worker unregisters commands and removes its event subscriptions and mounted UI before retrying. The Windows app reports the missing adapter. It has no verified channel, native command picker, pending reply or message delivery path. Its offline probe registers the original handlers in memory, checks their output and discards it. No Discord message is sent.
+**SpotifyShareCommands remains unavailable in live chat.** The local picker can display the three registered commands. Actual output depends on usable media identifiers and supported data providers. The offline probe checks the upstream handlers with controlled inputs. No Discord message is sent.
 
 After building and packaging on Windows, download the pinned [original index.ts](https://raw.githubusercontent.com/Vendicated/Vencord/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/spotifyShareCommands/index.ts) to your project drive. The source is GPL-3.0-or-later and stays outside the distributed ZIP. Run the following command from the project root, replacing the path with your local file.
 
@@ -457,7 +467,7 @@ A [first-party settings fixture](../scripts/lib/vencord-settings-probe.mjs) chec
 
 #### Check the isolated runtime inventory
 
-Add `--inspect-runtime` to the repository ZIP command above to evaluate the verified snapshot in disposable workers. This flag runs third-party code. Use only the pinned source and the matching test build. The [report](research/VENCORD_RUNTIME.tsv) separates entry evaluation, lifecycle start, stop, the availability of settings and the first error. A dash means that step was skipped or no error was recorded. No Discord account, connected store, media player or network resource is supplied to these workers. Plugin features that depend on these providers require separate checks.
+Add `--inspect-runtime` to the repository ZIP command above to evaluate the verified snapshot in disposable workers. This flag runs third-party code. Use only the pinned source and the matching test build. The [report](research/VENCORD_RUNTIME.tsv) separates entry evaluation, lifecycle start, stop, the availability of settings, command path counts and the first error. A dash means that step was skipped or no error was recorded. No Discord account, connected store, media player or network resource is supplied to these workers. Plugin features that depend on these providers require separate checks.
 
 The same option starts 100 fresh instances of the original SpotifyControls worker after five warmups. Each one opens the original settings dialog, dismisses it and stops. It records setup time, first panel preparation, handles, GUI resources and process private bytes. The measurement excludes source compilation, live playback and compositor latency. Use `--live-plugins` separately on a Windows desktop with one visible supported Phoenix window to test the manager, original settings and the older source path.
 

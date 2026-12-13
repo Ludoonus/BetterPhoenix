@@ -14,6 +14,7 @@
 #include "modal_tests.hpp"
 #include "bd_settings_tests.hpp"
 #include "vencord_settings_tests.hpp"
+#include "command_tests.hpp"
 #include "vencord_audit.hpp"
 #include "module_tests.hpp"
 #include "toast_tests.hpp"
@@ -224,6 +225,7 @@ int main(int argc, char** argv) {
         std::puts("FAIL BetterDiscord modal UI"); return 1;
     }
     if (!bp::test::betterDiscordSettings(client,workspace)) return 1;
+    if (!bp::test::localCommandApi(client,workspace)) return 1;
     if (!bp::test::betterDiscordNotices(client,workspace)) {
         std::puts("FAIL BetterDiscord notice UI"); return 1;
     }

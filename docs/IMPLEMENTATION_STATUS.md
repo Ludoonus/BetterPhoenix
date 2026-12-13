@@ -15,6 +15,18 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 - The [event tests](VENCORD_COMPAT.md#check-event-delivery-from-the-portable-zip) cover declared Vencord handlers and BetterDiscord dispatcher lookup against the same Windows media session. They establish the dispatcher and media source only.
 - Isolated tests exercise overlapping independent probes, stale output rejection, JS timers and lifecycle, package reloads, GPU readback, file transactions, native desktop controls and updater rollback. A green run establishes those behaviors only.
 
+### Local commands and folder import
+
+In v0.1.19, [the command registry](VENCORD_COMPAT.md#local-commands) is available to Vencord and BetterDiscord workers. **Browse Vencord → Commands found** filters the pinned archive by observed registrations. A running plugin exposes its current list through **Commands**. The native form takes names, options and choices from the worker. Execution calls the original plugin.
+
+The [Windows tests](../native/desktop/ui_tests.cpp) use the untouched CustomCommands entry from the repository ZIP. The plugin opens its own create dialog over Phoenix, registers a new command, expands the typed argument and default value and deletes the command without a reload. The result stays in BetterPhoenix. Discord channel context, autocomplete and message delivery are unverified. Registration by the other three plugins is tracked separately from functional success.
+
+The [folder importer](LOCAL_PLUGINS.md#bring-your-betterdiscord-folder) reads local scripts and styles on a background thread. The reviewed bytes survive changes to the originals. Tests cover mixed drops, Explorer file lists, cancellation, duplicate IDs, a conflicting file created after review, disabled plugin state, preserved Quick CSS and a saved, disabled theme surviving restart. Enabling or styling arbitrary add-ons still depends on the APIs they call.
+
+The extracted v0.1.19 Windows x64 candidate passed the live editor, command registration, draft and deletion checks on Phoenix 2.0.101321 at 96 DPI. Both a fresh ZIP import and an installed v0.1.18 script passed. The previous script's SHA-256 stayed unchanged. The [native editor frame](../assets/screenshots/custom-commands-editor.png) comes from the render test. The [draft](../assets/screenshots/local-commands.png) comes from the extracted app. An existing v0.1.16 player also opened its cached settings. The published v0.1.18 and v0.1.4 managers upgraded to the candidate and restarted in disposable profiles.
+
+Across 100 fresh SpotifyControls workers after five warmups, startup took 28.01 ms median and 31.23 ms p95. The settings panel took 15.66 ms median and 21.20 ms p95. After cleanup, process handles remained at 155, USER objects at 7 and GDI objects at 3. Private bytes rose from 7.23 MiB to 13.80 MiB with a peak of 13.95 MiB. This measures worker setup and cleanup, excluding the running client, compositor and any long-session behavior.
+
 ### Results before installation
 
 **v0.1.18** adds [offline results in Browse Vencord](LOCAL_PLUGINS.md#browse-vencord) and a [theme report](GETTING_STARTED.md#find-the-rule-behind-a-color). The catalog is generated from the measured inventory of the verified archive and is read only by the manager. It does not change installation or plugin code. The importer now resolves more shared modules, including lazy utilities, enum exports and circular API imports. Loading improved from 153 to 167 entries. The remaining evaluation failure is `webPWA.browser`, which expects a browser location. The start and stop total is unchanged.
@@ -27,6 +39,8 @@ Across 100 isolated worker lifetimes, startup took 27.97 ms median and 31.24 ms 
 
 Over 20.02 s with the manager open and disconnected, the sampled manager used 2.74 MiB of private memory, an 18.35 MiB working set and 15.63 ms of CPU time. The process wrote zero bytes during that interval.
 
+The published [v0.1.18 ZIP](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.18) passed an independent update from the published v0.1.17 manager. All eight installed files matched the downloaded ZIP, 17 user files survived, and the previous Vencord setting and BetterDiscord plugin data were verified after restart.
+
 ### Original Vencord settings
 
 **v0.1.17** adds [Open in Phoenix](LOCAL_PLUGINS.md#vencord-settings-in-phoenix) for enabled Vencord plugins. The player exposes its own three switches. Existing imports can request the shared UI from a verified cache. The [native tests](../native/plugins/compat/vencord_settings_tests.hpp) cover fresh and cached controls, tampering, disabled fields, checkbox and selection callbacks, multiline edits, numeric ranges, large integers, slider steps and reloading.
@@ -37,8 +51,9 @@ The [runtime inventory](research/VENCORD_RUNTIME.tsv) uses the [same source snap
 | --- | ---: | --- |
 | Compile source | 168 / 168 | The original entry and its resolved modules passed the importer. |
 | Evaluate entry | 167 / 168 | The worker loaded the module. |
-| Start and stop | 19 / 168 | Both lifecycle callbacks returned successfully. |
-| Settings available | 12 / 168 | The running worker offered a settings panel. |
+| Start and stop | 23 / 168 | Both lifecycle callbacks returned successfully. |
+| Settings available | 13 / 168 | The running worker offered a settings panel. |
+| Commands available | 4 / 168 | Four workers registered ten local command paths. |
 
 These checks do not establish that a plugin can affect Discord. An entry may register a callback for an event that Phoenix never delivers. Conversely, a working plugin can need a provider unavailable in this isolated test. The manager never runs this inventory when it opens the catalog.
 

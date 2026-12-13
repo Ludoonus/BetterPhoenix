@@ -51,6 +51,10 @@ public:
     HWND keyboardPanel() const;
     void setPanelCss(const std::string& css);
     bool shortcut(WORD word=0);
+    void setCommandWindow(std::function<void(bool)> notify) { commandWindow_=std::move(notify); }
+    bool hasCommandWindow() const { return static_cast<bool>(commandWindow_); }
+    void notifyCommands(bool visible) { if (commandWindow_) commandWindow_(visible); }
+    std::string commandView(const std::string& request);
     bool hasSettings();
     std::string editSettings(const std::string& request, const vencord::SettingViews* views = nullptr);
     std::wstring takeNotice();
@@ -132,6 +136,7 @@ private:
     void deliverMedia();
     ThemeCatalog* themes_ = nullptr;
     PluginRequests requests_;
+    std::function<void(bool)> commandWindow_;
     const PluginCatalog* catalog_ = nullptr;
     std::function<bool(const std::string&)> lookup_;
     Impl* impl_ = nullptr;

@@ -10,6 +10,10 @@
 #include "theme_archive.hpp"
 #include "linked_download.hpp"
 #include "plugin_options.hpp"
+#include "command_view.hpp"
+#include "addon_import.hpp"
+#include <shlobj.h>
+#include <wrl/client.h>
 #include "plugin_repository.hpp"
 #include <fstream>
 #include <sstream>
@@ -19,6 +23,7 @@
 #include "../plugins/plugin_archive.hpp"
 #include <commctrl.h>
 #include <commdlg.h>
+#include <cderr.h>
 #include <dwmapi.h>
 #include <objidl.h>
 #include <gdiplus.h>
@@ -80,6 +85,9 @@ constexpr int kUndoImage = 403;
 constexpr int kSave = 500;
 constexpr int kExport = 501;
 constexpr int kReport=859, kReportList=860, kReportInfo=861, kReportGo=862;
+constexpr int kPluginCommands=863, kCommandSearch=864, kCommandList=865;
+constexpr int kCommandInput=866, kCommandChoice=868, kCommandText=870, kCommandCopy=871, kCommandRun=872;
+constexpr int kImportFolder=873, kImportList=874, kImportAll=875, kImportNone=876, kImportCancel=877, kImportCommit=878;
 constexpr int kOpenFiles = 502;
 constexpr int kOpenPlan = 503;
 constexpr int kScan = 600;
@@ -297,10 +305,14 @@ HICON makeIcon() {
     return icon;
 }
 
-enum class ResultKind { Links, Repository, SettingViews, Image, Scan, Refresh, Save, PluginThemes, Export, Launch };
+enum class ResultKind { ReadAddons, InstallAddons, Links, Repository, SettingViews, Image, Scan, Refresh, Save, PluginThemes, Export, Launch };
 struct Result {
     ResultKind kind = ResultKind::Save;
     bp::repository::Catalog catalog;
+    std::shared_ptr<bp::addon_import::Review> addons;
+    std::optional<bp::theme_source::Sheet> folderTheme;
+    std::vector<std::wstring> installErrors;
+    bool toLibrary=false;
     std::wstring optionsOwner;
     bp::ImageInfo image;
     std::wstring editor;
@@ -469,6 +481,41 @@ public:
                 const bool ctrl=(GetKeyState(VK_CONTROL)&0x8000)!=0;
                 const auto focus=GetFocus();
                 const bool repeat=(message.lParam & (1LL<<30))!=0;
+                if (importReview_ && message.hwnd==focus && GetKeyState(VK_MENU)>=0) {
+                    if (key==VK_ESCAPE || (ctrl && key=='A') || (ctrl && key==VK_RETURN)) {
+                        if (!repeat) {
+                            if (key==VK_ESCAPE) closeImport();
+                            else if (key=='A') selectImports(kImportAll);
+                            else commitImport();
+                        }
+                        continue;
+                    }
+                }
+                if (commandScreen_ && message.hwnd==focus && GetKeyState(VK_MENU)>=0) {
+                    const auto id=GetDlgCtrlID(focus);
+                    if (ctrl && key=='F') {
+                        SetFocus(control(kCommandSearch));
+                        SendMessageW(control(kCommandSearch),EM_SETSEL,0,-1);
+                        continue;
+                    }
+                    if (!ctrl && key==VK_ESCAPE && !optionsDeadline_ &&
+                        !((id==kCommandList || id==kCommandChoice || id==kCommandChoice+1) &&
+                            SendMessageW(focus,CB_GETDROPPEDSTATE,0,0))) {
+                        if (!repeat) command(kOptionsBack,BN_CLICKED);
+                        continue;
+                    }
+                    if (key==VK_RETURN && !repeat && !optionsDeadline_) {
+                        if (focus==control(kCommandSearch)) {
+                            SetFocus(control(kCommandList));
+                            SendMessageW(control(kCommandList),CB_SHOWDROPDOWN,TRUE,0);
+                            continue;
+                        }
+                        if (ctrl && IsWindowEnabled(control(kCommandRun))) {
+                            runCommand();
+                            continue;
+                        }
+                    }
+                }
                 if (report_ && !ctrl && (key==VK_ESCAPE || (key==VK_RETURN && focus==control(kReportList)))) {
                     if (!repeat) {
                         if (key==VK_ESCAPE) toggleReport();
@@ -476,7 +523,7 @@ public:
                     }
                     continue;
                 }
-                if (page_==2 && optionsId_.empty() && message.hwnd==focus && GetKeyState(VK_MENU)>=0) {
+                if (!importReview_ && page_==2 && optionsId_.empty() && message.hwnd==focus && GetKeyState(VK_MENU)>=0) {
                     const auto search=control(kPluginSearch), list=control(kPluginList);
                     if (ctrl && key=='F') {
                         SetFocus(search);
@@ -541,6 +588,9 @@ private:
     std::vector<bp::PluginInfo> pluginList_;
     ULONGLONG shortcutUntil_=0;
     bool viewingLog_ = false, canOpenOptions_ = false, optionsNeedSource_ = false;
+    bool commandControls_=false,pendingFilter_=false,updatingFilter_=false;
+    LONG commandRevision_=0;
+    std::optional<bp::commands::Screen> commandScreen_;
     bool preparingOptions_ = false;
     std::wstring optionsId_, optionsName_;
     std::vector<bp::options::Row> optionsRows_;
@@ -575,6 +625,11 @@ private:
     std::unique_ptr<bp::PluginArchive> archive_;
     std::vector<bp::repository::Details> catalog_;
     bool browsing_=false;
+    bool importControls_=false,installingAddons_=false,readingAddons_=false;
+    unsigned importPage_=2;
+    std::shared_ptr<bp::addon_import::Review> importReview_;
+    bp::addon_import::Selection importSelection_;
+    std::wstring importError_;
     bool archiveFromCss_ = false;
     bool archiveToThemes_=false;
     bool themeLinks_=false;
@@ -648,6 +703,8 @@ private:
         SendMessageW(control(kPluginList),LB_SETITEMHEIGHT,0,scale(42));
         SendMessageW(control(kLayerList),LB_SETITEMHEIGHT,0,scale(47));
         SendMessageW(control(kReportList),LB_SETITEMHEIGHT,0,scale(36));
+        if (importControls_) SendMessageW(control(kImportList),LB_SETITEMHEIGHT,0,scale(51));
+        if (commandControls_) sizeCommandChoices();
         SendMessageW(control(kMusicSource),CB_SETITEMHEIGHT,0,scale(28));
         SendMessageW(control(kMusicSource),CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),scale(29));
         SendMessageW(control(kCatalogFilter),CB_SETITEMHEIGHT,0,scale(28));
@@ -705,6 +762,7 @@ private:
         button(L"Browse Vencord",kPluginBrowse);
         button(L"Add plugin...", kPluginAdd);
         button(L"Open folder", kPluginFolder);
+        button(L"Import folder",kImportFolder);
         button(L"Add selected", kArchiveAdd);
         button(L"Cancel", kArchiveBack);
         button(L"View log", kPluginLog);
@@ -714,6 +772,7 @@ private:
         add(L"LISTBOX", L"Installed plugins", LBS_NOTIFY | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | WS_VSCROLL, kPluginList);
         button(L"Enable / Disable", kPluginToggle);
         button(L"Settings", kPluginSettings);
+        button(L"Commands",kPluginCommands);
         add(L"COMBOBOX", L"Music source", CBS_DROPDOWNLIST | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL, kMusicSource);
         button(L"Focus controls", kPluginFocus);
         button(L"Review request...", kReviewPlugin);
@@ -851,7 +910,7 @@ private:
         move(kCheckUpdates, left + 20, 254, 126, 38); show(kCheckUpdates, page_ == 4);
         move(kApplyUpdate, left + 20, 470, 170, 38); show(kApplyUpdate, page_ == 4);
         move(kUpdateStatus, left + 20, 362, content - 40, 78); show(kUpdateStatus, page_ == 4);
-        const bool plugins = page_ == 2 && optionsId_.empty();
+        const bool plugins = page_ == 2 && optionsId_.empty() && !importReview_;
         const bool listing = plugins && !archive_;
         const bool catalog=plugins && !catalog_.empty();
         move(kPluginSearch, left, 122, archive_ ? content-(catalog?218:0) : content-424, 36);
@@ -874,6 +933,10 @@ private:
         move(kPluginFocus, left + content - 154, 536, 154, 34);
         move(kReviewPlugin,left,574,158,31);
         layoutOptions(left, content);
+        layoutCommands(left,content);
+        move(kImportFolder,width_-304,height_-60,122,36);
+        show(kImportFolder,listing);
+        layoutImport(left,content);
         if (report_ && !themes && page_!=5) closeReport();
         move(kReport,width_-304,height_-60,122,36);
         SetWindowTextW(control(kReport),report_ ? L"Back" : L"Details");
@@ -930,8 +993,13 @@ private:
         invalidate();
     }
     void refreshPanelAction() {
-        const auto* plugin = page_==2 && optionsId_.empty() ? selectedPlugin() : nullptr;
+        const auto* plugin = !importReview_ && page_==2 && optionsId_.empty() ? selectedPlugin() : nullptr;
         refreshMusic(plugin);
+        const bool commands=plugin && !archive_ && plugin->running && plugins_.hasCommands(plugin->id);
+        if (commands!=((GetWindowLongPtrW(control(kPluginCommands),GWL_STYLE)&WS_VISIBLE)!=0)) {
+            show(kPluginCommands,commands);
+            invalidate();
+        }
         const bool review=plugin && !archive_ && plugin->running && plugins_.hasRequest(plugin->id);
         if (review!=((GetWindowLongPtrW(control(kReviewPlugin),GWL_STYLE)&WS_VISIBLE)!=0)) {
             show(kReviewPlugin,review);
@@ -982,10 +1050,19 @@ private:
                 if (browsing_) enabled=!cancelLinks_.load();
                 SetWindowTextW(child,browsing_ ? L"Cancel" : L"Browse Vencord");
             }
+            if (id==kImportCommit) enabled=enabled && importSelection_.size() && importError_.empty();
+            if (id==kImportNone) enabled=enabled && importSelection_.size();
+            if (installingAddons_ && id>=kNavFirst && id<kNavFirst+static_cast<int>(kPageNames.size())) enabled=false;
             if (id == kArchiveAdd) enabled = enabled && archive_ && SendMessageW(control(kPluginList), LB_GETCURSEL, 0, 0) != LB_ERR;
             if (id == kPluginLog) {
                 const auto* plugin = selectedPlugin();
                 enabled = enabled && plugin && plugin->running && plugin->runtime == L"js";
+            }
+            if (id>=kCommandSearch && id<=kCommandRun) {
+                if (id!=kCommandSearch || !commandScreen_ || commandScreen_->pending!=bp::commands::Request::select)
+                    enabled=enabled && !optionsDeadline_;
+                if (id==kCommandRun)
+                    enabled=enabled && commandScreen_ && commandScreen_->revision && commandScreen_->reason.empty();
             }
             if (id == kPluginSettings) {
                 const auto* plugin = selectedPlugin();
@@ -1180,6 +1257,11 @@ private:
             loadingWallpaper_=false;
             if (cancelLinks_.load()) result->error=L"Download cancelled. Your background is unchanged.";
         }
+        if (result->kind==ResultKind::InstallAddons) installingAddons_=false;
+        if (result->kind==ResultKind::ReadAddons) {
+            if (!readingAddons_) { setMessage(L"Import cancelled."); refreshEnabled(); return; }
+            readingAddons_=false;
+        }
         if (result->kind==ResultKind::SettingViews) {
             preparingOptions_=false;
             if (cancelLinks_.load() || page_!=2 || optionsId_!=result->optionsOwner) {
@@ -1223,6 +1305,13 @@ private:
         }
         try {
             switch (result->kind) {
+            case ResultKind::ReadAddons:
+                if (result->folderTheme) previewCss(std::move(*result->folderTheme),result->toLibrary);
+                else openImport(std::move(result->addons));
+                break;
+            case ResultKind::InstallAddons:
+                finishImport(result->installErrors);
+                break;
             case ResultKind::SettingViews:
                 if (pluginClient_.target.current()) requestOptions("cached-dialog");
                 else setMessage(L"Open Phoenix first, then try again.",true);
@@ -1989,13 +2078,10 @@ private:
     void loadCss(bp::fs::path file = {},bool library=false) {
         library=library || page_==kThemes;
         if (file.empty()) {
-            wchar_t filename[32768]{};
-            OPENFILENAMEW picker{}; picker.lStructSize = sizeof(picker); picker.hwndOwner = hwnd_;
-            picker.lpstrFilter = L"CSS themes and ZIPs\0*.css;*.zip\0\0"; picker.lpstrFile = filename;
-            picker.nMaxFile = static_cast<DWORD>(std::size(filename));
-            picker.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-            if (!GetOpenFileNameW(&picker)) return;
-            file = filename;
+            const auto paths=chooseAddons(library ? L"Add themes" : L"Open Quick CSS",L"CSS themes and ZIPs\0*.css;*.zip\0\0",library);
+            if (paths.empty()) return;
+            if (paths.size()>1) { reviewAddons(paths); return; }
+            file=paths.front();
         }
         try {
             if (!_wcsicmp(file.extension().c_str(),L".zip")) openArchive(file,bp::PluginArchive::Filter::themes,library);
@@ -2063,6 +2149,8 @@ private:
         const auto index = firstOption_ + static_cast<size_t>(slot);
         return index < optionsRows_.size() ? &optionsRows_[index] : nullptr;
     }
+#include "command_window.inc"
+#include "addon_import_window.inc"
     void layoutOptions(int left, int content) {
         const bool open = page_ == 2 && !optionsId_.empty();
         move(kLogRefresh, left + content - 110, 120, 110, 36); show(kLogRefresh, open && viewingLog_);
@@ -2102,6 +2190,7 @@ private:
     }
     void closeOptions() {
         KillTimer(hwnd_, kOptionsTimer);
+        resetCommands();
         if (viewingLog_) SetWindowTextW(control(kLogText), L"");
         if (preparingOptions_) cancelLinks_.store(true);
         viewingLog_ = canOpenOptions_ = optionsNeedSource_ = false;
@@ -2110,7 +2199,8 @@ private:
     }
     void requestOptions(const std::string& request) {
         if (optionsDeadline_) return;
-        const bool sent = viewingLog_ ? plugins_.requestLog(optionsId_) : plugins_.requestSettings(optionsId_, request);
+        const bool sent=commandScreen_ ? plugins_.requestCommands(optionsId_,request) :
+            viewingLog_ ? plugins_.requestLog(optionsId_) : plugins_.requestSettings(optionsId_,request);
         if (!sent) {
             closeOptions(); layout();
             setMessage(L"Could not reach the plugin. Reload it and try again.", true);
@@ -2118,7 +2208,10 @@ private:
         }
         optionsDeadline_ = GetTickCount64() + 2500;
         SetTimer(hwnd_, kOptionsTimer, 30, nullptr);
-        setMessage(viewingLog_ ? L"Reading log..." : (request.empty() || request == "dialog" || request == "cached-dialog") ? L"Loading settings..." : L"Saving...");
+        if (commandScreen_) {
+            const bool running=commandScreen_->pending==bp::commands::Request::run;
+            setMessage(running?L"Running command locally...":L"Loading commands...");
+        } else setMessage(viewingLog_ ? L"Reading log..." : (request.empty() || request == "dialog" || request == "cached-dialog") ? L"Loading settings..." : L"Saving...");
         layout();
     }
     void pollOptions() {
@@ -2129,6 +2222,11 @@ private:
         KillTimer(hwnd_, kOptionsTimer);
         optionsDeadline_ = 0;
         try {
+            if (commandScreen_) {
+                if (!received) throw std::runtime_error("Command timed out");
+                showCommandReply(response);
+                return;
+            }
             if (viewingLog_) {
                 const auto edit = control(kLogText);
                 if (!received || !SetWindowTextW(edit, response.empty() ? L"No messages yet." : bp::wide(response).c_str()))
@@ -2166,9 +2264,11 @@ private:
             else if (reply.restart) setMessage(L"Saved. Reload the plugin to apply this change.");
             else setMessage(opening ? L"" : L"Saved.");
         } catch (...) {
+            const bool commands=commandScreen_.has_value();
             const bool log = viewingLog_;
             closeOptions(); layout();
-            setMessage(log ? L"Could not read the plugin log. Try reloading the plugin." : L"Could not confirm settings. Reload the plugin and check its values.", true);
+            setMessage(commands ? L"No command reply. Check the plugin before retrying." :
+                log ? L"Could not read the plugin log. Try reloading the plugin." : L"Could not confirm settings. Reload the plugin and check its values.", true);
         }
     }
     void applyOption(int slot) {
@@ -2270,7 +2370,7 @@ private:
         const auto filter=control(kCatalogFilter);
         SendMessageW(filter,CB_RESETCONTENT,0,0);
         if (!catalog_.empty()) {
-            const wchar_t* titles[]={L"All plugins",L"Startup passed",L"Settings found",L"Blocked"};
+            const wchar_t* titles[]={L"All plugins",L"Startup passed",L"Settings found",L"Commands found",L"Blocked"};
             for (unsigned i=0;i<std::size(titles);++i) {
                 const auto count=std::count_if(catalog_.begin(),catalog_.end(),
                     [i](const auto& info) { return info.assessment.matches(i); });
@@ -2478,17 +2578,11 @@ private:
     }
     void installScript(bp::fs::path source = {}) {
         if (source.empty()) {
-            wchar_t filename[32768]{};
-            OPENFILENAMEW picker{};
-            picker.lStructSize = sizeof(picker);
-            picker.hwndOwner = hwnd_;
-            picker.lpstrFilter = L"Plugin files\0*.zip;*.plugin.js;index.ts;index.tsx;index.js;index.jsx;manifest.json;plugin.json;package.json\0Vencord repository\0package.json\0Plugin ZIPs\0*.zip\0Folder manifests\0manifest.json;plugin.json\0BetterDiscord plugins\0*.plugin.js\0Vencord entry points\0index.ts;index.tsx;index.jsx;index.js\0\0";
-            picker.lpstrFile = filename;
-            picker.nMaxFile = static_cast<DWORD>(std::size(filename));
-            picker.lpstrTitle = L"Add a local plugin";
-            picker.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
-            if (!GetOpenFileNameW(&picker)) return;
-            source = filename;
+            const auto paths=chooseAddons(L"Add local plugins",
+                L"Plugin files\0*.zip;*.plugin.js;index.ts;index.tsx;index.js;index.jsx;manifest.json;plugin.json;package.json\0Vencord repository\0package.json\0Plugin ZIPs\0*.zip\0Folder manifests\0manifest.json;plugin.json\0BetterDiscord plugins\0*.plugin.js\0Vencord entry points\0index.ts;index.tsx;index.jsx;index.js\0\0",true);
+            if (paths.empty()) return;
+            if (paths.size()>1) { reviewAddons(paths); return; }
+            source=paths.front();
         }
         try {
             if (source.filename()==L"package.json") {
@@ -2498,6 +2592,10 @@ private:
             }
             if (!_wcsicmp(source.extension().c_str(), L".zip") || repositoryFolder(source)) {
                 openArchive(source,bp::PluginArchive::Filter::addons);
+                return;
+            }
+            if (bp::fs::is_directory(source) && !bp::theme_source::pluginFolder(source)) {
+                reviewAddons({source});
                 return;
             }
             const auto id = plugins_.installScript(source, source == removedScript_);
@@ -2540,6 +2638,9 @@ private:
     }
     void command(int id, int notification) {
         if (id >= kNavFirst && id < kNavFirst + static_cast<int>(kPageNames.size())) {
+            if (installingAddons_) return;
+            readingAddons_=false;
+            closeImport();
             if (browsing_ && id!=kNavFirst+2) cancelLinks_.store(true);
             closeOptions();
             if (archive_) { showArchive(nullptr); refreshPlugins(); setMessage(L""); }
@@ -2553,6 +2654,29 @@ private:
             return;
         }
         if (updateRestarting_ && id != kOpenFiles) return;
+        if (id==kImportFolder && !busy_ && !importReview_) { chooseAddonFolder(); return; }
+        if (importReview_ && id!=kOpenFiles) {
+            if (busy_) return;
+            if (id==kImportCancel) closeImport();
+            else if (id==kImportCommit) commitImport();
+            else if (id==kImportAll || id==kImportNone || (id==kImportList && notification==LBN_SELCHANGE))
+                selectImports(id);
+            return;
+        }
+        if (id==kPluginCommands && !busy_) { openCommands(); return; }
+        if (id>=kCommandSearch && id<=kCommandRun) {
+            if (!commandScreen_ || busy_) return;
+            if (id==kCommandSearch && notification==EN_CHANGE && !updatingFilter_) filterCommands();
+            if (id==kCommandList && notification==CBN_SELCHANGE) selectCommand();
+            if (id==kCommandRun && notification==BN_CLICKED) runCommand();
+            if (id==kCommandCopy && notification==BN_CLICKED && !commandScreen_->text.empty()) {
+                const auto output=control(kCommandText);
+                SetFocus(output);
+                SendMessageW(output,EM_SETSEL,0,-1);
+                SendMessageW(output,WM_COPY,0,0);
+            }
+            return;
+        }
         if (id==kReport && !busy_) { toggleReport(); return; }
         if (id==kReportGo && !busy_) { goToReportSource(); return; }
         if (id==kReportList && report_ && !busy_) {
@@ -2702,11 +2826,11 @@ private:
         case kOptionsOpen: openOptionsInPhoenix(); break;
         case kLogRefresh: if (viewingLog_) requestOptions({}); break;
         case kOptionsBack: {
-            const int previous = viewingLog_ ? kPluginLog : kPluginSettings;
+            const int previous=commandScreen_ ? kPluginCommands : viewingLog_ ? kPluginLog : kPluginSettings;
             closeOptions(); layout(); SetFocus(control(previous)); break;
         }
-        case kOptionsPrev: if (firstOption_ >= 3) { firstOption_ -= 3; displayOptions(); } break;
-        case kOptionsNext: if (firstOption_+3 < optionsRows_.size()) { firstOption_ += 3; displayOptions(); } break;
+        case kOptionsPrev: if (commandScreen_) { pageCommands(false); break; } if (firstOption_ >= 3) { firstOption_ -= 3; displayOptions(); } break;
+        case kOptionsNext: if (commandScreen_) { pageCommands(true); break; } if (firstOption_+3 < optionsRows_.size()) { firstOption_ += 3; displayOptions(); } break;
         case kArchiveAdd: addSelected(); break;
         case kArchiveBack:
             if (archiveFromCss_) page_=archiveToThemes_ ? kThemes : 5;
@@ -2735,6 +2859,7 @@ private:
         const bool disabled = (item.itemState & ODS_DISABLED) != 0;
         const bool pressed = (item.itemState & ODS_SELECTED) != 0;
         const bool focused = (item.itemState & ODS_FOCUS) != 0;
+        if (id==kImportList) { drawImport(item,pressed,focused); return; }
         if (id==kReportList) {
             auto bounds=item.rcItem;
             fillRect(item.hDC,bounds,pressed ? RGB(65,47,53) : kControl);
@@ -2832,7 +2957,8 @@ private:
             if (focused) DrawFocusRect(item.hDC,&bounds);
             return;
         }
-        if (id==kCssMode || id==kMusicSource || id==kCatalogFilter) {
+        if (id==kCssMode || id==kMusicSource || id==kCatalogFilter || id==kCommandList ||
+            id==kCommandChoice || id==kCommandChoice+1) {
             const bool highlight=pressed && !(item.itemState & ODS_COMBOBOXEDIT);
             auto bounds=item.rcItem;
             fillRect(item.hDC,bounds,highlight ? kAccent : kControl);
@@ -2849,7 +2975,7 @@ private:
         }
         const bool nav = id >= kNavFirst && id < kNavFirst + static_cast<int>(kPageNames.size());
         const bool selectedNav = nav && static_cast<unsigned>(id - kNavFirst) == page_;
-        const bool primary = id == kArchiveAdd || id == kSave || id == kLaunch || id == kApplyUpdate;
+        const bool primary = id == kImportCommit || id == kPluginCommands || id == kCommandRun || id == kArchiveAdd || id == kSave || id == kLaunch || id == kApplyUpdate;
         COLORREF fill = nav ? kSidebar : kControl;
         COLORREF border = nav ? kSidebar : kBorder;
         COLORREF foreground = disabled ? RGB(112, 101, 119) : kText;
@@ -2944,15 +3070,17 @@ private:
         text(dc, L"BetterPhoenix", rect(57, 31, 132, 28), strong_, kText);
         text(dc, L"DESKTOP", rect(26, 68, 158, 18), small_, kMuted);
         const int left = 230, content = std::max(600, width_ - 262);
-        text(dc, report_ ? L"Theme details" : page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, 30, content - 215, 39), heading_, kText);
+        text(dc, importReview_ ? L"Review add-ons" : report_ ? L"Theme details" : page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, 30, content - 215, 39), heading_, kText);
         const std::array<const wchar_t*, 7> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", L"Edit overrides or import a copy. Use Themes to keep the original separate.", L"Enabled themes apply from top to bottom. Quick CSS comes last." };
-        if (report_) label(dc,report_->summary,left,76,content);
+        if (importReview_) label(dc,L"Choose files to copy. Click a row or press Space to change your selection.",left,76,content);
+        else if (report_) label(dc,report_->summary,left,76,content);
         else if (page_==2 && !catalog_.empty()) label(dc,
             std::to_wstring(catalog_.size()) + L" original plugins. Results from offline tests. New installs start disabled.",left,76,content);
         else if (page_==2 && archive_) label(dc, std::to_wstring(archive_->entries().size()) +
             (archive_->isFolder() ? L" plugins found. Choose one to install." :
              archiveFromCss_ ? L" stylesheets found. Choose a theme to preview." :
                 L" items found. Choose a theme to preview or a plugin to install."), left, 76, content);
+        else if (commandScreen_) label(dc,L"Local commands   ·   Run a plugin command here. Nothing is sent to Discord.",left,76,content);
         else label(dc, optionsId_.empty() ? descriptions[page_] : viewingLog_ ? L"Recent messages from this plugin. Reloading or disabling it clears the log." :
             optionsNeedSource_ ? L"Open in Phoenix uses the local Vencord source or downloads it once from GitHub." :
             L"Plugin settings", left, 76, content);
@@ -2977,6 +3105,8 @@ private:
             label(dc, std::to_wstring(static_cast<int>(std::lround(theme_.wallpaperOpacity * 100))) + L"%", left + content - 73, 508, 73, 22, true, kAccent);
             label(dc, L"Panel opacity", left, 546, content - 85, 24, true, kText);
             label(dc, std::to_wstring(static_cast<int>(std::lround(theme_.panelOpacity * 100))) + L"%", left + content - 73, 575, 73, 22, true, kAccent);
+        } else if (importReview_) {
+            paintImport(dc,left,content);
         } else if (page_ == 2 && archive_) {
             const bool empty = SendMessageW(control(kPluginList),LB_GETCOUNT,0,0)==0;
             const auto row=SendMessageW(control(kPluginList),LB_GETCURSEL,0,0);
@@ -2990,14 +3120,15 @@ private:
                 archiveFromCss_ ? L"Your saved theme stays unchanged until you save." :
                 L"You can review themes before saving. Plugins start disabled.",left,545,content,26);
         } else if (page_ == 2 && !optionsId_.empty()) {
-            if (!viewingLog_) paintOptions(dc, left, content);
+            if (commandScreen_) paintCommands(dc,left,content);
+            else if (!viewingLog_) paintOptions(dc, left, content);
         } else if (page_ == 2) {
             const bool empty = SendMessageW(control(kPluginList), LB_GETCOUNT, 0, 0) == 0;
             if (!musicOwner_.empty()) label(dc, L"Music source", left, 542, 102, 24, true, kText);
             else if (const auto* p=selectedPlugin(); p && p->running && plugins_.shortcut(p->id))
                 label(dc,L"Use F1–F24 or Ctrl+Shift+letter in this list.",left,542,content-164,24);
             else label(dc, empty ? L"No matches. Clear the search or add a plugin."
-                            : L"Drop a ZIP, plugin folder or .plugin.js file here.", left, 542, content - 164, 24);
+                            : L"Drop files, a ZIP or your BetterDiscord folder here.", left, 542, content - 164, 24);
             if (IsWindowVisible(control(kReviewPlugin)))
                 label(dc,L"This plugin wants to change an installed plugin.",left+172,578,content-172,24);
             else label(dc, L"Close to tray while plugins run. Native DLLs have full app access.", left, 570, content, 24);
@@ -3180,26 +3311,32 @@ private:
             break;
         }
         case WM_DROPFILES: {
-            const HDROP dropped = reinterpret_cast<HDROP>(wparam); wchar_t filename[32768]{};
-            if (busy_ || updateRestarting_) { DragFinish(dropped); return 0; }
-            if (report_) { closeReport(); layout(); }
-            const UINT count = DragQueryFileW(dropped, 0xFFFFFFFF, nullptr, 0);
-            if (count == 1 && DragQueryFileW(dropped, 0, filename, static_cast<UINT>(std::size(filename)))) {
-                const std::wstring droppedName = filename;
-                const auto file = bp::fs::path(filename);
-                const auto base = file.filename();
-                std::error_code ec;
-                const bool folder=bp::fs::is_directory(file,ec);
-                if ((page_==5 || page_==kThemes) && !_wcsicmp(file.extension().c_str(),L".zip")) loadCss(file);
-                else if (folder && (page_==5 || page_==kThemes || (page_!=2 && !repositoryFolder(file) && !bp::theme_source::pluginFolder(file)))) loadCss(file,page_!=5);
-                else if ((droppedName.size() >= 10 && !_wcsicmp(filename + droppedName.size() - 10, L".plugin.js")) ||
-                    folder || !_wcsicmp(file.extension().c_str(), L".zip") || base == L"index.ts" || base == L"index.tsx" ||
-                    base == L"index.js" || base == L"index.jsx" || base == L"manifest.json" || base == L"plugin.json" || base == L"package.json") installScript(file);
-                else if (_wcsicmp(bp::fs::path(filename).extension().c_str(), L".css") == 0) loadCss(filename,page_!=5);
-                else { page_ = 1; layout(); importImage(filename); }
+            const HDROP dropped=reinterpret_cast<HDROP>(wparam);
+            auto paths=busy_ || updateRestarting_ ? bp::addon_import::Paths{} : bp::addon_import::droppedFiles(dropped);
+            DragFinish(dropped);
+            if (busy_ || updateRestarting_) return 0;
+            if (paths.empty()) {
+                setMessage(L"Drop up to 128 local files at a time.",true);
+                return 0;
             }
-            else setMessage(L"Drop one plugin, image or CSS file at a time.", true);
-            DragFinish(dropped); return 0;
+            if (importReview_) closeImport();
+            if (report_) { closeReport(); layout(); }
+            if (paths.size()>1) { reviewAddons(std::move(paths)); return 0; }
+            const auto& file=paths.front();
+            const auto base=file.filename();
+            std::error_code ec;
+            const bool folder=bp::fs::is_directory(file,ec);
+            if (folder && !repositoryFolder(file) && !bp::theme_source::pluginFolder(file)) {
+                const bool collection=!_wcsicmp(base.c_str(),L"themes") || !_wcsicmp(base.c_str(),L"plugins") ||
+                                      !_wcsicmp(base.c_str(),L"BetterDiscord");
+                reviewAddons({file},!collection && page_!=2);
+            } else if ((page_==5 || page_==kThemes) && (folder || !_wcsicmp(file.extension().c_str(),L".zip"))) loadCss(file);
+            else if (bp::bd::script(file) || folder || !_wcsicmp(file.extension().c_str(),L".zip") ||
+                base==L"index.ts" || base==L"index.tsx" || base==L"index.js" || base==L"index.jsx" ||
+                base==L"manifest.json" || base==L"plugin.json" || base==L"package.json") installScript(file);
+            else if (!_wcsicmp(file.extension().c_str(),L".css")) loadCss(file,page_!=5);
+            else { page_=1; layout(); importImage(file); }
+            return 0;
         }
         case kRefreshResult:
             if (!dirty_ && !busy_ && pendingRevision_.empty() && !closing_)
@@ -3225,7 +3362,7 @@ private:
                 updateNativeStatus(); maybeCheckUpdates();
                 auto warning = plugins_.stopTimedOut();
                 applyThemeRequests();
-                if (page_==2) refreshPanelAction();
+                if (page_==2) { refreshPanelAction(); syncCommands(); }
                 if (!warning.empty()) { if (!optionsId_.empty() && !plugins_.hasSettings(optionsId_)) { closeOptions(); layout(); } if (page_ == 2) refreshPlugins(); setMessage(std::move(warning), true); }
                 else if (auto notice = plugins_.takeNotice(); !notice.empty() && !busy_ && !messageError_)
                     setMessage(std::move(notice));
@@ -3233,6 +3370,7 @@ private:
             else if (wparam == kQuitTimer) { KillTimer(hwnd_, kQuitTimer); PostMessageW(hwnd_, WM_CLOSE, 0, 0); }
             return 0;
         case WM_CLOSE:
+            if (installingAddons_) { setMessage(L"Finishing the import..."); return 0; }
             if (durableLayers_) {
                 closeAfterThemes_=true;
                 refreshEnabled();
@@ -3291,7 +3429,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR commandLine, i
         } else {
             Options options = parseOptions();
             if (options.help) {
-                std::fwprintf(stdout, L"BetterPhoenix native desktop manager\nUsage: betterphoenix.exe [--workspace <folder>] [--page appearance|background|plugins|client|updates|quick-css] [--install-plugin <absolute-path>] [--import-image <absolute-path>] [--import-css <absolute-path>] [--client-path <absolute-exe>] [--no-update-check] [--no-plugin-windows] [--quit-after-ms <100..3600000>]\nWithout --workspace, packaged apps use their adjacent data folder. --client-path selects a client without starting it. --no-plugin-windows disables plugin overlays for this run. --no-update-check skips automatic checks. Check now remains available.\n");
+                std::fwprintf(stdout, L"BetterPhoenix native desktop manager\nUsage: betterphoenix.exe [--workspace <folder>] [--page appearance|background|themes|plugins|client|updates|quick-css] [--install-plugin <absolute-path>] [--import-image <absolute-path>] [--import-css <absolute-path>] [--client-path <absolute-exe>] [--no-update-check] [--no-plugin-windows] [--quit-after-ms <100..3600000>]\nWithout --workspace, packaged apps use their adjacent data folder. --client-path selects a client without starting it. --no-plugin-windows disables plugin overlays for this run. --no-update-check skips automatic checks. Check now remains available.\n");
                 result = 0;
             } else {
                 if (options.workspace.empty()) options.workspace = findWorkspace();

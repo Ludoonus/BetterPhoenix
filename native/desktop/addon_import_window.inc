@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: Apache-2.0
+    bp::addon_import::Paths chooseAddons(const wchar_t* title,const wchar_t* filter,bool multiple) {
+        std::vector<wchar_t> files(65536);
+        OPENFILENAMEW picker{};
+        picker.lStructSize=sizeof(picker);
+        picker.hwndOwner=hwnd_;
+        picker.lpstrTitle=title;
+        picker.lpstrFilter=filter;
+        picker.lpstrFile=files.data();
+        picker.nMaxFile=static_cast<DWORD>(files.size());
+        picker.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER|
+                     (multiple ? OFN_ALLOWMULTISELECT : 0);
+        if (!GetOpenFileNameW(&picker)) {
+            const auto error=CommDlgExtendedError();
+            if (error) setMessage(error==FNERR_BUFFERTOOSMALL ? L"Select fewer files at once." : L"Could not open the file picker.",true);
+            return {};
+        }
+        return bp::addon_import::chosenFiles({files.data(),files.size()});
+    }
+    void chooseAddonFolder() {
+        using Microsoft::WRL::ComPtr;
+        ComPtr<IFileOpenDialog> picker;
+        if (FAILED(CoCreateInstance(__uuidof(FileOpenDialog),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&picker))) ||
+            FAILED(picker->SetOptions(FOS_PICKFOLDERS|FOS_PATHMUSTEXIST|FOS_FORCEFILESYSTEM|FOS_NOCHANGEDIR|FOS_DONTADDTORECENT))) {
+            setMessage(L"Drop your BetterDiscord folder here to review its add-ons.",true);
+            return;
+        }
+        picker->SetTitle(L"Choose a BetterDiscord, plugins or themes folder");
+        picker->SetOkButtonLabel(L"Review add-ons");
+        wchar_t profile[MAX_PATH]{};
+        const auto length=GetEnvironmentVariableW(L"APPDATA",profile,MAX_PATH);
+        if (length && length<MAX_PATH) {
+            ComPtr<IShellItem> folder;
+            const auto path=bp::fs::path(profile)/L"BetterDiscord";
+            if (SUCCEEDED(SHCreateItemFromParsingName(path.c_str(),nullptr,IID_PPV_ARGS(&folder))))
+                picker->SetDefaultFolder(folder.Get());
+        }
+        const auto result=picker->Show(hwnd_);
+        if (result==HRESULT_FROM_WIN32(ERROR_CANCELLED)) return;
+        ComPtr<IShellItem> item;
+        PWSTR path=nullptr;
+        if (FAILED(result) || FAILED(picker->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&path))) {
+            setMessage(L"Choose a local folder or drop it here.",true);
+            return;
+        }
+        const bp::fs::path selected(path);
+        CoTaskMemFree(path);
+        reviewAddons({selected});
+    }
+    void reviewAddons(bp::addon_import::Paths inputs,bool allowThemeFolder=false) {
+        if (busy_ || inputs.empty() || updateRestarting_) return;
+        readingAddons_=true;
+        const bool library=page_!=5;
+        startJob(ResultKind::ReadAddons,L"Checking local files...",
+            [workspace=workspace_,inputs=std::move(inputs),layers=theme_.layers,allowThemeFolder,library](Result& result) {
+                const auto files=bp::addon_import::collect(inputs,allowThemeFolder);
+                if (files.empty()) {
+                    // Preserve single-theme folder previews, including Quick CSS.
+                    result.folderTheme=bp::theme_source::read(inputs.front());
+                    result.toLibrary=library;
+                } else result.addons=std::make_shared<bp::addon_import::Review>(bp::addon_import::inspect(workspace,files,layers));
+            });
+    }
+    void layoutImport(int left,int content) {
+        if (!importControls_) return;
+        const bool visible=importReview_!=nullptr;
+        for (int id=kImportList;id<=kImportCommit;++id) show(id,visible);
+        if (!visible) return;
+        move(kImportList,left,123,content,height_-335);
+        move(kImportAll,left,height_-190,100,36);
+        move(kImportNone,left+110,height_-190,84,36);
+        move(kImportCancel,width_-284,height_-60,92,36);
+        move(kImportCommit,width_-182,height_-60,150,36);
+    }
+    void openImport(std::shared_ptr<bp::addon_import::Review> review) {
+        if (!importControls_) {
+            add(L"LISTBOX",L"Select add-ons to import",LBS_NOTIFY|LBS_HASSTRINGS|LBS_MULTIPLESEL|LBS_OWNERDRAWFIXED|
+                LBS_NOINTEGRALHEIGHT|WS_VSCROLL,kImportList,WS_EX_CLIENTEDGE);
+            button(L"Select all",kImportAll);
+            button(L"Clear",kImportNone);
+            button(L"Cancel",kImportCancel);
+            button(L"Import",kImportCommit);
+            for (int id=kImportList;id<=kImportCommit;++id)
+                SendMessageW(control(id),WM_SETFONT,reinterpret_cast<WPARAM>(body_),TRUE);
+            SendMessageW(control(kImportList),LB_SETITEMHEIGHT,0,scale(51));
+            importControls_=true;
+        }
+        closeOptions();
+        if (archive_) showArchive(nullptr);
+        closeReport();
+        importPage_=page_;
+        page_=2;
+        importReview_=std::move(review);
+        const auto list=control(kImportList);
+        SendMessageW(list,LB_RESETCONTENT,0,0);
+        for (const auto& item:*importReview_) {
+            auto label=item.name+L"   ·   "+item.type()+L"   ·   "+item.file.filename().wstring();
+            if (!item.ready()) label+=L"   ·   "+item.issue;
+            const auto index=SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+            if (index<0) {
+                closeImport();
+                throw std::runtime_error("Could not prepare the add-on list.");
+            }
+        }
+        SendMessageW(list,LB_SETCARETINDEX,0,FALSE);
+        selectImports(kImportAll);
+        layout();
+        SetFocus(list);
+    }
+    void closeImport() {
+        if (!importReview_) return;
+        importReview_.reset();
+        importSelection_={};
+        importError_.clear();
+        SendMessageW(control(kImportList),LB_RESETCONTENT,0,0);
+        page_=importPage_;
+        layout();
+        if (page_==2) refreshPlugins();
+        setMessage(L"");
+    }
+    void selectImports(int action) {
+        if (!importReview_ || busy_) return;
+        const auto list=control(kImportList);
+        importSelection_={};
+        importError_.clear();
+        const auto caret=SendMessageW(list,LB_GETCARETINDEX,0,0);
+        const auto top=SendMessageW(list,LB_GETTOPINDEX,0,0);
+        size_t ready=0;
+        for (size_t i=0;i<importReview_->size();++i) {
+            const auto& item=(*importReview_)[i];
+            if (item.ready()) ++ready;
+            const bool was=SendMessageW(list,LB_GETSEL,i,0)>0;
+            const bool selected=item.ready() && (action==kImportAll || (action==kImportList && was));
+            if (was!=selected) SendMessageW(list,LB_SETSEL,selected,i);
+            if (!selected) continue;
+            if (item.theme) importSelection_.themes.push_back(item.theme);
+            else {
+                importSelection_.scripts.push_back(item.script);
+                importSelection_.scriptRows.push_back(i);
+            }
+        }
+        if (SendMessageW(list,LB_GETCARETINDEX,0,0)!=caret) SendMessageW(list,LB_SETCARETINDEX,caret,FALSE);
+        if (SendMessageW(list,LB_GETTOPINDEX,0,0)!=top) SendMessageW(list,LB_SETTOPINDEX,top,0);
+        try { if (!importSelection_.themes.empty()) importSelection_.append(theme_.layers); }
+        catch (const std::exception& error) { importError_=bp::wide(error.what()); }
+        const auto count=importSelection_.size();
+        SetWindowTextW(control(kImportCommit),count ? (L"Import "+std::to_wstring(count)).c_str() : L"Import");
+        if (!importError_.empty()) setMessage(importError_,true);
+        else setMessage(ready ? L"Original files stay in place." : L"No new add-ons to import.");
+        refreshEnabled();
+        invalidate();
+    }
+    void commitImport() {
+        if (busy_ || !importReview_) return;
+        selectImports(kImportList);
+        if (!importSelection_.size() || !importError_.empty()) return;
+        installingAddons_=true;
+        startJob(ResultKind::InstallAddons,L"Importing selected add-ons...",
+            [workspace=workspace_,scripts=importSelection_.scripts](Result& result) {
+                bp::PluginHost installer(workspace);
+                result.installErrors=installer.installReviewed(scripts);
+            });
+    }
+    void finishImport(const std::vector<std::wstring>& errors) {
+        const auto themes=importSelection_.themes.size();
+        const auto selected=importSelection_.size();
+        size_t failed=0;
+        std::wstring firstError,firstPlugin;
+        for (size_t i=0;i<errors.size();++i) {
+            const auto& row=(*importReview_)[importSelection_.scriptRows[i]];
+            if (!errors[i].empty()) {
+                if (!failed++) firstError=row.file.filename().wstring()+L" — "+errors[i];
+            } else if (firstPlugin.empty()) firstPlugin=row.name;
+        }
+        const auto firstTheme=theme_.layers.size();
+        auto layers=importSelection_.append(theme_.layers);
+        importPage_=themes ? kThemes : 2;
+        closeImport();
+        if (themes) changeLayers(std::move(layers),firstTheme);
+        if (!firstPlugin.empty()) {
+            SetWindowTextW(control(kPluginSearch),L"");
+            refreshPlugins(firstPlugin,themes!=0);
+        }
+        SetFocus(control(themes ? kLayerList : kPluginList));
+        if (failed) setMessage(std::to_wstring(failed)+L" skipped. "+firstError,true);
+        else setMessage(std::to_wstring(selected)+L" imported. "+
+            (themes ? L"Save and apply to keep your themes." : L"Choose a plugin to enable it."));
+    }
+    void drawImport(const DRAWITEMSTRUCT& item,bool selected,bool focused) {
+        const auto bounds=item.rcItem;
+        fillRect(item.hDC,bounds,selected ? RGB(62,46,52) : kControl);
+        if (!importReview_ || item.itemID>=importReview_->size()) return;
+        const auto& row=(*importReview_)[item.itemID];
+        const bool ready=row.ready();
+        RECT box{bounds.left+scale(15),bounds.top+scale(16),bounds.left+scale(34),bounds.top+scale(35)};
+        if (ready) {
+            roundedRect(item.hDC,box,selected ? kAccent : kCard,selected ? kAccent : kMuted,scale(5));
+            if (selected) text(item.hDC,L"✓",box,strong_,kBackground,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
+        }
+        RECT name=bounds,kind=bounds,detail=bounds;
+        name.left+=scale(48);
+        name.right-=scale(188);
+        name.bottom=name.top+scale(29);
+        detail.left=name.left;
+        detail.right=name.right;
+        detail.top+=scale(24);
+        kind.right-=scale(16);
+        kind.left=name.right+scale(8);
+        text(item.hDC,row.name,name,strong_,ready?kText:kMuted);
+        text(item.hDC,row.file.filename().wstring(),detail,small_,kMuted);
+        text(item.hDC,ready ? row.type() : row.issue,kind,small_,ready ? row.theme ? kLavender : kAccent : kMuted,
+             DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+        if (focused) DrawFocusRect(item.hDC,&bounds);
+    }
+    void paintImport(HDC dc,int left,int content) {
+        const auto plugins=importSelection_.scripts.size(), themes=importSelection_.themes.size();
+        const auto summary=std::to_wstring(plugins)+(plugins==1 ? L" plugin" : L" plugins")+L"   ·   "+
+            std::to_wstring(themes)+(themes==1 ? L" theme" : L" themes");
+        text(dc,summary,rect(left+209,height_-190,content-209,36),strong_,kText,DT_SINGLELINE|DT_RIGHT|DT_VCENTER);
+        const auto index=static_cast<size_t>(SendMessageW(control(kImportList),LB_GETCARETINDEX,0,0));
+        if (index<importReview_->size()) {
+            const auto& row=(*importReview_)[index];
+            label(dc,row.details(),left,height_-140,content,23);
+        }
+        label(dc,L"New add-ons start disabled. Use Save and apply to keep themes.",left,height_-114,content,23);
+    }

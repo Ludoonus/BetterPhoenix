@@ -2,15 +2,17 @@
 #pragma once
 #include "bd_settings_tests.hpp"
 #include "source_import.hpp"
+#include "../../desktop/command_view.hpp"
 #include <chrono>
 #include <psapi.h>
 
 namespace bp::test {
 
 // Exercise the nested modal and dynamic slash commands of the complete
-// plugin. This in-memory transport never opens a real channel.
+// plugin through the same local command window used by the desktop.
 inline bool originalCommandViews(HWND client,const fs::path& root,const fs::path& path) {
     for (int cycle=0;cycle<2;++cycle) {
+        bool available=false;
         compat::JsCompatRuntime runtime(client,{},path);
         runtime.setPanelDpiResolver([](HWND){return 96u;});
         runtime.enableNativePanel();
@@ -22,20 +24,9 @@ inline bool originalCommandViews(HWND client,const fs::path& root,const fs::path
                 ]))JS").c_str());
             return false;
         };
+        runtime.setCommandWindow([&](bool on) {available=on;});
         if (!runtime.loadStorage(root,L"command-editor") || !runtime.start()) return fail("load");
-        if (runtime.debugRun(R"JS(
-            globalThis.testCommands=new Map();
-            globalThis.BetterPhoenixComposer={
-                register(command) {
-                    testCommands.set(command.name,command);
-                    return ()=>testCommands.delete(command.name);
-                },
-                sendBotMessage(id,{content}) { if (id==="local") globalThis.testResponse=content; },
-                getPendingReply() {},
-                getSendMessageOptionsForReply() { return {}; }
-            };
-            true
-        )JS")!="true" || !runtime.invokeLifecycle("start")) return fail("start");
+        if (!runtime.invokeLifecycle("start") || !available) return fail("start");
         RECT r{};
         if (runtime.editSettings("dialog").find("\"dialog\":true")==std::string::npos ||
             !centeredDialog(runtime,client,560,r)) return fail("settings");
@@ -52,33 +43,47 @@ inline bool originalCommandViews(HWND client,const fs::path& root,const fs::path
             return typeSetting(runtime,text,VK_TAB) && pumpPanel(runtime,50);
         };
         if (!cycle) {
-            if (runtime.debugRun("testCommands.size===1 && testCommands.has('tags')")!="true" ||
+            const auto startup=runtime.commandView({});
+            if (startup.find("/tags list")==std::string::npos || startup.find("/tags create")==std::string::npos ||
+                startup.find("/tags delete")==std::string::npos ||
                 !click(L"Create Tag") || !centeredDialog(runtime,client,560,r) ||
                 !saveDialog(runtime,r,root/L"tag-create.png")) return fail("create");
             constexpr auto response="Hello {{user}}! I am feeling {{mood = great}}.";
             if (!type("greet",L"localtest") || !type(response,L"Hello {{ephemeral}}")) return fail("arguments");
             if (!centeredDialog(runtime,client,560,r) || !saveDialog(runtime,r,root/L"tag-invalid.png") ||
                 runtime.debugRun("document.bpDialog.querySelector('.bp-dialog-notice')?.textContent?.includes('reserved')")!="true" ||
-                runtime.debugRun("testCommands.size")!="1")
+                runtime.commandView({}).find("/localtest")!=std::string::npos)
                 return fail("validation");
             if (!type(response,L"Hello {{person}}\r{{mood = great}}") ||
                 !centeredDialog(runtime,client,560,r) || !saveDialog(runtime,r,root/L"tag-filled.png") || !click(L"Create") ||
                 !centeredDialog(runtime,client,560,r) || !saveDialog(runtime,r,root/L"tag-list.png") ||
                 !runtime.flushStorage(true)) return fail("submit");
         }
-        runtime.debugRun(R"JS(
-            globalThis.testResponse="pending";
-            testCommands.get("localtest")?.execute([{name:"person",value:"world"},{name:"ephemeral",value:true}],
-                {channel:{id:"local"}}).catch(e=>{testResponse=String(e)});
-        )JS");
-        runtime.tick();
-        if (runtime.debugRun("testResponse")!="Hello world\ngreat" || runtime.debugRun("testCommands.size")!="2")
-            return fail("registered command");
-        if (cycle && (!click(L"Delete Tag") || runtime.debugRun("testCommands.size")!="1" ||
+        commands::Screen picker;
+        const auto entries=[&] {
+            picker.pending=commands::Request::list;
+            return picker.receive(runtime.commandView({})).empty();
+        };
+        const auto run=[&](const std::string& request) {
+            return picker.receive(runtime.commandView(request)).empty();
+        };
+        if (!entries() || picker.commands.size()!=4) return fail("registered command list");
+        const auto chosen=std::find_if(picker.commands.begin(),picker.commands.end(),
+            [](const auto& row){return row.name==L"/localtest";});
+        if (chosen==picker.commands.end() || !run(picker.choose(static_cast<size_t>(chosen-picker.commands.begin()))) ||
+            picker.fields.size()!=3 || picker.fields[0].name!=L"person" || !picker.fields[0].required ||
+            picker.fields[1].required || picker.fields[2].choices.size()!=2) return fail("dynamic arguments");
+        picker.fields[0].input=L"world";
+        if (!run(picker.run()) || picker.text!=L"Hello world\ngreat" || !picker.draft)
+            return fail("draft and default argument");
+        picker.fields[2].input=L"0";
+        if (!run(picker.run()) || picker.text!=L"Hello world\ngreat" || picker.draft)
+            return fail("private response");
+        if (cycle && (!click(L"Delete Tag") || !entries() || picker.commands.size()!=3 ||
             runtime.debugRun("Object.keys(Vencord.Plugins.plugins.CustomCommands.settings.store.tagsList).length")!="0" ||
             !runtime.flushStorage(true))) return fail("remove");
         dialogKey(runtime,VK_ESCAPE);
-        if (!runtime.invokeLifecycle("stop") || runtime.debugRun("!document.bpDialog && !testCommands.size")!="true")
+        if (!runtime.invokeLifecycle("stop") || available || runtime.debugRun("!document.bpDialog")!="true")
             return fail("cleanup");
         runtime.stop();
     }

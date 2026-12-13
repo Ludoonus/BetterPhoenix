@@ -9,6 +9,7 @@
 #include "compat/addon_catalog.hpp"
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -92,6 +93,11 @@ public:
     std::optional<compat::PluginRequest> takeRequest(const std::wstring& owner);
     bool pendingShortcut() const;
     bool shortcut(const std::wstring& id, WORD word=0);
+    void setCommandWindow(std::function<void(bool)> notify);
+    LONG commandRevision(const std::wstring& id) const;
+    bool hasCommands(const std::wstring& id) const { return commandRevision(id)!=0; }
+    bool requestCommands(const std::wstring& id,const std::string& request);
+    std::string commandView(const std::wstring& id,const std::string& request);
     bool hasSettings(const std::wstring& id);
     std::string editSettings(const std::wstring& id, const std::string& request);
     std::string pluginLog(const std::wstring& id) const;
@@ -107,6 +113,14 @@ public:
     void isolateScripts(const fs::path& executable);
     std::wstring status(const std::wstring& id) const;
     std::wstring installScript(const fs::path& source, bool undoRemoval = false);
+    // The review and install steps use the same immutable file bytes.
+    struct ScriptSnapshot {
+        fs::path filename;
+        std::shared_ptr<const std::string> bytes;
+    };
+    static PluginInfo inspectScript(const ScriptSnapshot& file);
+    // One error per file, empty on success. Never starts a plugin.
+    std::vector<std::wstring> installReviewed(const std::vector<ScriptSnapshot>& files);
     std::wstring installArchive(PluginArchive& archive, size_t index);
     fs::path archiveScript(const std::wstring& id);
     bool reload(const std::wstring& id);
@@ -123,7 +137,8 @@ public:
     bool setEnabled(const std::wstring& id, bool enabled, const std::vector<std::wstring>& approved = {});
 
 private:
-    std::wstring installInput(const fs::path& source, bool undoRemoval, PluginArchive* archive, size_t index);
+    std::wstring installInput(const fs::path& source, bool undoRemoval, PluginArchive* archive, size_t index,
+                              const ScriptSnapshot* snapshot=nullptr, std::vector<PluginInfo>* inventory=nullptr);
     struct Impl;
     Impl* impl_;
     std::function<HWND()> resolver_;

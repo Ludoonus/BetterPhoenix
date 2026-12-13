@@ -659,7 +659,7 @@ struct JsCompatRuntime::Impl {
         std::chrono::milliseconds interval;
     };
     void runTimers(std::wstring& error);
-    JSValue settle(JSValue returned, std::wstring& error);
+    JSValue settle(JSValue returned, std::wstring& error, bool wantResult=false);
     std::vector<Timer> timers;
     unsigned long long nextTimerId = 1;
     addon::Values storage, saved;
@@ -1206,7 +1206,26 @@ R"JS(
     return result;
 }
 
-static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTree) {
+static JSValue commandPresence(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
+    auto* self=JsCompatRuntime::fromContext(ctx);
+    if (self && argc==1 && JS_IsBool(argv[0])) self->notifyCommands(JS_ToBool(ctx,argv[0])==1);
+    return JS_UNDEFINED;
+}
+static JSValue loadCommandApi(JSContext* ctx,JSValueConst,int,JSValueConst*) {
+    static const char source[] =
+#include "commands.inc"
+    ;
+    panel::Value factory(ctx,JS_Eval(ctx,source,sizeof(source)-1,"<command-api>",JS_EVAL_TYPE_GLOBAL));
+    if (JS_IsException(factory.v)) return JS_EXCEPTION;
+    const auto* self=JsCompatRuntime::fromContext(ctx);
+    JSValue args[] = { JS_NewBool(ctx,self && self->hasCommandWindow()),
+        JS_NewCFunction(ctx,commandPresence,"presence",1) };
+    auto result=JS_Call(ctx,factory.v,JS_UNDEFINED,2,args);
+    for (auto arg:args) JS_FreeValue(ctx,arg);
+    return result;
+}
+
+static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTree,bool localCommands) {
     static const char tree[] =
 #include "addon_dom.inc"
     ;
@@ -1215,7 +1234,7 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     pluginTree = JS_DupValue(ctx, dom);
     static const char source[] = R"JS(
 ((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls, loadServerList, pluginCatalog, themeAction, requestPlugin,
-  loadWorkerApi, loadIntl) => {
+  loadWorkerApi, loadIntl, loadCommands, localCommands) => {
     const stringify = JSON.stringify, parse = JSON.parse;
     const scoped = (type, name, key) => type + stringify([String(name), String(key)]);
     const local = {
@@ -1471,6 +1490,13 @@ R"JS(
         }
         return Object.freeze(logger);
     }
+    let commandApi, sharedCommands;
+    const commandWindow = () => commandApi ??= loadCommands();
+    // Command output is opt-in and local to an invocation. Message-event
+    // plugins must still require a real, separately connected composer.
+    if (localCommands) Object.defineProperty(globalThis, "BetterPhoenixCommands", {
+        get: () => commandWindow().composer
+    });
     function Api(name) {
         if (!new.target || typeof name !== 'string' || !name) throw new TypeError('Use new BdApi(pluginName)');
         this.Data = {
@@ -1488,6 +1514,8 @@ R"JS(
         this.Patcher = patches.scope(name);
         this.ContextMenu = menu;
         this.DOM = dom.scope(name);
+        let commands;
+        Object.defineProperty(this, "Commands", {get: () => commands ??= commandWindow().scope(name)});
     }
     Object.assign(Api, {Plugins: plugins, Themes: themes, Logger: loggerScope(), Hooks: hookScope(), Patcher: patches.scope(), Data: data, DataStore: legacy, UI: ui, ContextMenu: menu,
         alert: ui.alert, showConfirmationModal: ui.showConfirmationModal,
@@ -1536,11 +1564,13 @@ R"JS(
             Webpack: {value: webpack}
         });
     }
+    Object.defineProperty(Api, "Commands", {get: () => sharedCommands ??= commandWindow().scope()});
     Api.DOM = dom.scope();
     globalThis.BdApi = window.BdApi = Api;
     const dispose = () => {
         try { renderer?.dispose(); }
         finally {
+            commandApi?.dispose();
             for (const cancel of moduleWaiters) cancel();
             workerApi?.disposeWorkers(); dataListeners.clear(); patches.clear(); flux.clear(); dom.dispose();
         }
@@ -1548,6 +1578,8 @@ R"JS(
     dispose.worker = (id, type, data) => workerApi?.receiveWorker(id, type, data);
     dispose.media = flux.media;
     dispose.shortcut = dom.shortcut;
+    dispose.commands = request => commandWindow().view(request);
+    dispose.cancelCommand = () => commandApi?.cancel();
     dispose.openSettings = function (name) {
         // Keep the actual plugin as the receiver. A frozen export, a private
         // field or a closure in the original callback must keep working.
@@ -1582,7 +1614,9 @@ R"JS(
         JS_NewCFunction(ctx, themeAction, "themeAction", 3),
         JS_NewCFunction(ctx, requestPlugin, "requestPlugin", 2),
         JS_NewCFunction(ctx, loadWorkerApi, "loadWorkerApi", 0),
-        JS_NewCFunction(ctx, loadIntl, "loadIntl", 0)
+        JS_NewCFunction(ctx, loadIntl, "loadIntl", 0),
+        JS_NewCFunction(ctx,loadCommandApi,"loadCommands",0),
+        JS_NewBool(ctx,localCommands)
     };
     JSValue result = JS_Call(ctx, factory, JS_UNDEFINED, static_cast<int>(std::size(args)), args);
     for (auto& arg : args) JS_FreeValue(ctx, arg);
@@ -1973,7 +2007,7 @@ bool JsCompatRuntime::start(Prepare prepare) {
     JS_SetPropertyStr(i->context,desktop,"open",
         JS_NewCFunctionMagic(i->context,desktopAction,"open",1,JS_CFUNC_generic_magic,1));
     JS_SetPropertyStr(i->context,i->global,"BetterPhoenixUI",desktop);
-    if (!installPluginApi(i->context, i->cleanup, i->tree)) {
+    if (!installPluginApi(i->context, i->cleanup, i->tree,hasCommandWindow())) {
         error_ = L"Unable to initialize the plugin API.";
         stop();
         return false;
@@ -2464,7 +2498,7 @@ void JsCompatRuntime::Impl::runTimers(std::wstring& error) {
 // Keep async startup inside the same activation transaction as a synchronous
 // plugin. The parent records Running and accepts settings only after success.
 // Pump just this realm's tasks. A nested Win32 loop could reenter the host.
-JSValue JsCompatRuntime::Impl::settle(JSValue returned, std::wstring& error) {
+JSValue JsCompatRuntime::Impl::settle(JSValue returned, std::wstring& error, bool wantResult) {
     if (!JS_IsPromise(returned)) return returned;
     panel::Value promise(context, returned);
     JS_PromiseMarkAsHandled(context, promise.v);
@@ -2472,7 +2506,7 @@ JSValue JsCompatRuntime::Impl::settle(JSValue returned, std::wstring& error) {
         const auto status = JS_PromiseState(context, promise.v);
         if (status == JS_PROMISE_REJECTED)
             return JS_Throw(context, JS_PromiseResult(context, promise.v));
-        if (status == JS_PROMISE_FULFILLED) return JS_UNDEFINED;
+        if (status == JS_PROMISE_FULFILLED) return wantResult ? JS_PromiseResult(context,promise.v) : JS_UNDEFINED;
         const auto now = GetTickCount64();
         if (interrupted || now >= deadline || jobs >= 4096)
             return JS_ThrowInternalError(context, "The plugin did not finish its lifecycle method in time.");
@@ -2867,6 +2901,36 @@ bool JsCompatRuntime::shortcut(WORD word) {
         if (!flushStorage()) return false;
     }
     return JS_ToBool(ctx,result.v)>0;
+}
+
+std::string JsCompatRuntime::commandView(const std::string& request) {
+    auto* i=impl_;
+    if (!i || !i->context || i->interrupted || !hasCommandWindow() || request.size()>=65536 ||
+        !JS_IsFunction(i->context,i->cleanup)) return {};
+    i->budget(350);
+    auto* ctx=i->context;
+    panel::Value handler(ctx,JS_GetPropertyStr(ctx,i->cleanup,"commands"));
+    if (!JS_IsFunction(ctx,handler.v)) return {};
+    panel::Value data(ctx,JS_NewStringLen(ctx,request.data(),request.size()));
+    if (JS_IsException(data.v)) { JS_FreeValue(ctx,JS_GetException(ctx)); return {}; }
+    std::wstring error;
+    panel::Value result(ctx,i->settle(JS_Call(ctx,handler.v,JS_UNDEFINED,1,&data.v),error,true));
+    i->panelDirty=true;
+    if (JS_IsException(result.v)) {
+        // A rejected or stalled command may have run. Never replay it, and
+        // retire its local result sink before accepting another invocation.
+        JS_FreeValue(ctx,JS_GetException(ctx));
+        if (!i->interrupted) {
+            panel::Value cancel(ctx,JS_GetPropertyStr(ctx,i->cleanup,"cancelCommand"));
+            panel::Value reply(ctx,JS_Call(ctx,cancel.v,JS_UNDEFINED,0,nullptr));
+            if (JS_IsException(reply.v)) JS_FreeValue(ctx,JS_GetException(ctx));
+        }
+        return R"({"error":"The command did not finish. Check the plugin before trying again."})";
+    }
+    std::string response;
+    if (!JS_IsString(result.v) || !readString(ctx,result.v,response) || response.size()>=65536)
+        return R"({"error":"This command returned too much data for the local window."})";
+    return response;
 }
 
 bool JsCompatRuntime::hasSettings() {

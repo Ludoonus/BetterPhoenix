@@ -159,6 +159,7 @@ struct PluginHost::Impl {
     compat::PluginCatalog catalog;
     compat::ThemeCatalog themes;
     compat::PluginRequests requests;
+    std::function<void(bool)> commandWindow;
     bool workerRegistry = false;
 
     void refreshCatalog() {
@@ -468,6 +469,26 @@ bool PluginHost::shortcut(const std::wstring& id, WORD word) {
     return p && p->jsRuntime && static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->shortcut(word);
 }
 
+void PluginHost::setCommandWindow(std::function<void(bool)> notify) {
+    impl_->commandWindow=std::move(notify);
+}
+
+LONG PluginHost::commandRevision(const std::wstring& id) const {
+    const auto it=impl_->workers.find(id);
+    return it==impl_->workers.end()?0:it->second->commandRevision();
+}
+
+bool PluginHost::requestCommands(const std::wstring& id,const std::string& request) {
+    const auto it=impl_->workers.find(id);
+    return it!=impl_->workers.end() && it->second->requestView(request,addon::Channel::Commands);
+}
+
+std::string PluginHost::commandView(const std::wstring& id,const std::string& request) {
+    const auto* p=impl_->byId(id);
+    if (!p || !p->jsRuntime) return {};
+    return static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->commandView(request);
+}
+
 bool PluginHost::hasSettings(const std::wstring& id) {
     const auto it = impl_->workers.find(id);
     if (it != impl_->workers.end()) return it->second->hasSettings();
@@ -503,12 +524,12 @@ std::string PluginHost::pluginLog(const std::wstring& id) const {
 
 bool PluginHost::requestLog(const std::wstring& id) {
     const auto it = impl_->workers.find(id);
-    return it != impl_->workers.end() && it->second->requestView({}, true);
+    return it != impl_->workers.end() && it->second->requestView({},addon::Channel::ReadLog);
 }
 
 bool PluginHost::requestSettings(const std::wstring& id, const std::string& request) {
     const auto it = impl_->workers.find(id);
-    return it != impl_->workers.end() && it->second->requestView(request, false);
+    return it != impl_->workers.end() && it->second->requestView(request,addon::Channel::Edit);
 }
 
 bool PluginHost::pollView(const std::wstring& id, std::string& response) {
@@ -536,6 +557,7 @@ bool PluginHost::start(const std::wstring& id) {
         runtime->setPluginCatalog(impl_->catalog);
         runtime->setThemeCatalog(impl_->themes);
         runtime->setPluginRequests(impl_->requests);
+        runtime->setCommandWindow(impl_->commandWindow);
         runtime->setPluginLookup([this](const std::string& key) { return impl_->enabledKeys.contains(key); });
         runtime->setClientWindowResolver([this] { return clientWindow(); });
         runtime->setMotionPreference(motionPreference_);
@@ -912,14 +934,38 @@ std::wstring PluginHost::installArchive(PluginArchive& archive, size_t index) {
     return installInput({},false,&archive,index);
 }
 
-std::wstring PluginHost::installInput(const fs::path& source, bool undoRemoval, PluginArchive* archive, size_t index) {
+PluginInfo PluginHost::inspectScript(const ScriptSnapshot& file) {
+    if (!file.bytes || file.filename!=file.filename.filename() || !bd::script(file.filename) ||
+        file.filename.native().find_first_of(L":\\/")!=std::wstring::npos ||
+        file.filename.native().find(L'\0')!=std::wstring::npos)
+        throw std::runtime_error("Choose a .plugin.js file with a plain filename.");
+    return scriptInfo(file.filename,file.bytes.get());
+}
+
+std::vector<std::wstring> PluginHost::installReviewed(const std::vector<ScriptSnapshot>& files) {
+    std::vector<std::wstring> errors(files.size());
+    if (files.empty()) return errors;
+    auto inventory=scan();
+    inventory.reserve(inventory.size()+files.size());
+    for (size_t i=0;i<files.size();++i) {
+        try { installInput(files[i].filename,false,nullptr,0,&files[i],&inventory); }
+        catch (const std::exception& error) { errors[i]=narrowToWide(error.what()); }
+    }
+    return errors;
+}
+
+std::wstring PluginHost::installInput(const fs::path& source, bool undoRemoval, PluginArchive* archive, size_t index,
+                                      const ScriptSnapshot* snapshot, std::vector<PluginInfo>* inventory) {
     const auto* item = archive ? &archive->entries().at(index) : nullptr;
     if (item && item->theme) throw std::runtime_error("Open themes in Quick CSS.");
     vencord::Output compiled;
     PluginInfo candidate;
     auto filename = source.filename();
-    const auto folder=item ? fs::path{} : package::selectedRoot(source);
-    if (item && item->betterDiscord) {
+    const auto folder=(item || snapshot) ? fs::path{} : package::selectedRoot(source);
+    if (snapshot) {
+        candidate=inspectScript(*snapshot);
+        if (!candidate.available) throw std::runtime_error("Expected a valid BetterDiscord plugin.");
+    } else if (item && item->betterDiscord) {
         // A fixed prefix also keeps DOS device names out of the destination.
         filename = "bd-" + item->key.substr(item->key.rfind('/')+1);
         compiled.script = archive->read(item->key,8u*1024*1024).value();
@@ -947,7 +993,9 @@ std::wstring PluginHost::installInput(const fs::path& source, bool undoRemoval, 
         candidate = scriptInfo(source);
         if (!candidate.available) throw std::runtime_error("Expected a script with a valid name, up to 8 MiB.");
     }
-    for (const auto& p : scan())
+    std::vector<PluginInfo> current;
+    if (!inventory) current=scan();
+    for (const auto& p : inventory ? *inventory : current)
         if (!_wcsicmp(p.id.c_str(), candidate.id.c_str())) throw std::runtime_error("This plugin is already installed.");
     const auto root = impl_->root();
     fs::create_directories(root);
@@ -979,9 +1027,11 @@ std::wstring PluginHost::installInput(const fs::path& source, bool undoRemoval, 
             throw std::runtime_error("Could not restore the folder. Your backup was kept.");
         RemoveDirectoryW(folder.parent_path().c_str()); // Only succeeds when empty.
     } else if (candidate.folderPackage) package::publish(impl_->workspace,installed,files);
+    else if (snapshot) vencord::publish(installed.entryFile,*snapshot->bytes);
     else if (!compiled.script.empty()) vencord::publish(installed.entryFile, compiled.script);
     else if (!fs::copy_file(source, installed.entryFile, fs::copy_options::none, ec))
         throw std::runtime_error("Could not copy the plugin. Check for an existing file with that name.");
+    if (inventory) inventory->push_back(installed);
     return installed.id;
 }
 

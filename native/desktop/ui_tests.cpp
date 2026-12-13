@@ -4,6 +4,9 @@
 #include "core.hpp"
 #include "theme_source.hpp"
 #include "theme_library.hpp"
+#include "addon_import.hpp"
+#include <shlobj.h>
+#pragma comment(lib,"shell32.lib")
 #include "quick_css.hpp"
 #include "client_refresh.hpp"
 #include "plugin_client.hpp"
@@ -625,6 +628,183 @@ void verifyOriginalTheme(const fs::path& exe) {
         "Theme preview changed user CSS, started a worker or changed the ZIP");
     close(app);
     std::puts("PASS original theme preserved in the library with independent Quick CSS after restart");
+}
+
+void verifyAddonImport(const fs::path& exe,const fs::path& parent,const fs::path& input) {
+    const auto root=parent/L"Add-on review",source=root/L"BetterDiscord";
+    const auto plugins=source/L"plugins",themes=source/L"themes";
+    require(fs::create_directories(plugins/L"data") && fs::create_directory(themes),"Fresh add-on profile");
+    Model model(root);
+    auto initial=preset(0);
+    initial.quickCss=":root{--accent:#73aacc;}";
+    model.save(initial);
+    const auto original=input/L"WelcomeBack.plugin.js",incoming=plugins/L"WelcomeBack.plugin.js";
+    const auto installed=root/L"plugins/WelcomeBack.plugin.js";
+    require(fs::copy_file(original,incoming) && fs::copy_file(original,plugins/L"WelcomeBack2.PLUGIN.JS"),"Copy original plugin");
+    std::ofstream(plugins/L"Broken.plugin.js")<<"bad metadata";
+    std::ofstream(plugins/L"Preferences.json")<<"{}";
+    std::ofstream(plugins/L"data/Hidden.plugin.js")<<"/** @name Invisible */";
+    std::ofstream(plugins/L"Optional.plugin.js")<<"/** @name Optional */";
+    const auto entry=themes/L"Winter.theme.css";
+    const std::string css="\xef\xbb\xbf/** @name Winter */\r\n@import 'base.css';\n"
+        "@import 'https://styles.example.org/base.css';\r\n:root{--accent:var(--ice);}";
+    std::ofstream(entry,std::ios::binary)<<css;
+    std::ofstream(themes/L"base.css")<<":root{--ice:#d3eeff;}";
+    {
+        // Real shell DROPFILES and Explorer buffers, including spaces and
+        // Unicode. Explicit CSS files retain order and can be plain CSS.
+        const auto extra=source/L"夜 Sky.css";
+        std::ofstream(extra)<<"body{}";
+        const std::wstring nul(1,L'\0');
+        const auto names=extra.wstring()+nul+incoming.wstring()+nul+nul;
+        const auto size=sizeof(DROPFILES)+names.size()*sizeof(wchar_t);
+        const auto buffer=GlobalAlloc(GHND,size);
+        auto* data=static_cast<DROPFILES*>(GlobalLock(buffer));
+        require(data!=nullptr,"Shell drop buffer");
+        data->pFiles=sizeof(DROPFILES);
+        data->fWide=TRUE;
+        memcpy(data+1,names.data(),names.size()*sizeof(wchar_t));
+        GlobalUnlock(buffer);
+        const auto drop=reinterpret_cast<HDROP>(buffer);
+        const auto paths=addon_import::droppedFiles(drop);
+        DragFinish(drop);
+        require(paths==addon_import::Paths{extra,incoming} && addon_import::collect(paths)==paths,"Mixed drop order");
+        const auto picks=plugins.wstring()+nul+L"WelcomeBack.plugin.js"+nul+L"Optional.plugin.js"+nul+nul;
+        require(addon_import::chosenFiles(picks)==addon_import::Paths{incoming,plugins/L"Optional.plugin.js"} &&
+            addon_import::chosenFiles(extra.wstring()+nul+nul)==addon_import::Paths{extra},"Explorer multi-file selection");
+        bool rejected=false;
+        try { addon_import::collect(addon_import::Paths(addon_import::maxRows+1,incoming)); }
+        catch (const std::exception&) { rejected=true; }
+        require(rejected,"Oversized review accepted");
+    }
+    OwnedApp app;
+    const auto review=[&] {
+        launch(app,exe,root,{},source);
+        wait(app,[&]{return IsWindowVisible(GetDlgItem(app.window,874)) && IsWindowEnabled(control(app,877));},
+             "Folder import did not open a review");
+        const auto list=control(app,874);
+        require(send(list,LB_GETCOUNT)==5 && !IsWindowVisible(control(app,810)) && workers(app,exe).empty(),
+                "Folder review included config, nested data, helper CSS or a running worker");
+        return list;
+    };
+    auto list=review();
+    require(send(list,LB_GETSELCOUNT)==3 && !fs::exists(installed) && model.load().layers.empty(),
+            "Review wrote a file, executed a plugin or selected duplicate input");
+    click(app,877);
+    require(!IsWindowVisible(list) && IsWindowVisible(control(app,873)) && !fs::exists(installed),"Cancel changed files");
+    close(app);
+    list=review();
+    click(app,876);
+    require(send(list,LB_GETSELCOUNT)==0 && !IsWindowEnabled(control(app,878)),"Empty import enabled");
+    click(app,875);
+    require(send(list,LB_GETSELCOUNT)==3 && send(list,LB_GETSEL,0)==0 &&
+        send(list,LB_GETSEL,3)==0 && send(list,LB_GETSEL,4)>0,"Select all included invalid or duplicate input");
+    send(list,LB_SETSEL,FALSE,1);
+    send(app.window,WM_COMMAND,MAKEWPARAM(874,LBN_SELCHANGE),reinterpret_cast<LPARAM>(list));
+    require(text(control(app,878))==L"Import 2","Incorrect selection count");
+    // Replacement after review must not switch the script or theme that the user approved.
+    std::ofstream(incoming)<<"/** @name Replaced */";
+    std::ofstream(entry)<<"body{}";
+    click(app,878);
+    wait(app,[&]{return IsWindowVisible(control(app,853)) && IsWindowEnabled(control(app,500)) &&
+        send(control(app,853),LB_GETCOUNT)==1;},"Mixed import did not reach Themes");
+    require(pluginBytes(installed)==pluginBytes(original) && !fs::exists(root/L"plugins/Optional.plugin.js") &&
+        text(control(app,854))==L"Enable" && model.load().layers.empty() && workers(app,exe).empty(),
+        "Review failed to retain source, skipped files or disabled state");
+    save(app,model,[&](const Theme& theme){
+        return theme.layers.size()==1 && !theme.layers.front().enabled && theme.layers.front().source->original==css &&
+            theme.layers.front().source->local().find("#d3eeff")!=std::string::npos &&
+            !theme.layers.front().source->snapshot && theme.quickCss==initial.quickCss;
+    });
+    click(app,102);
+    require(text(control(app,811))==L"Enable" && workers(app,exe).empty(),"Imported plugin started automatically");
+    close(app);
+    fs::copy_file(original,incoming,fs::copy_options::overwrite_existing);
+    std::ofstream(entry,std::ios::binary)<<css;
+    list=review();
+    require(send(list,LB_GETSELCOUNT)==1 && send(list,LB_GETSEL,1)>0,"Duplicate folder import offered installed items");
+    // A new, unrelated file appeared after the review. It must survive the install.
+    const auto other=root/L"plugins/Optional.plugin.js";
+    std::ofstream(other)<<"/** @name Other */";
+    click(app,878);
+    wait(app,[&]{return text(control(app,700)).find(L"skipped")!=std::wstring::npos;},"Conflict was not reported");
+    require(pluginBytes(other)=="/** @name Other */" && pluginBytes(incoming)==pluginBytes(original) && pluginBytes(entry)==css,
+            "Conflict overwrote an unrelated file or changed the originals");
+    close(app);
+    std::puts("PASS native bulk import review cancellation conflicts immutable originals disabled install and restart");
+}
+
+void verifyLocalCommands(const fs::path& exe,const fs::path& workspace) {
+    const auto root=workspace/L"Local command window";
+    require(fs::create_directories(root/L"plugins"),"Fresh command test profile");
+    const auto script=root/L"plugins/DeskCommands.plugin.js";
+    const std::string original=R"JS(/**
+ * @name DeskCommands
+ * @version 1.0.0
+ * @description Test local argument entry.
+ */
+const api=new BdApi("DeskCommands");
+let calls=0;
+module.exports={
+    start() {
+        api.Commands.register({id:"cancel",name:"first",description:"Leave this command without running it",
+            execute() {++calls;}});
+        api.Commands.register({id:"note",name:"note",description:"Put together a note",
+            options:[{name:"title",type:3,required:true},{name:"count",type:4,required:true},
+                     {name:"urgent",type:5},{name:"color",type:3,choices:[{name:"Blue",value:"blue"}]}],
+            async execute(args) {
+                await Promise.resolve();
+                return {content:(++calls)+"\n"+args.map(item=>item.value).join(" / ")};
+            }});
+    },
+    stop(){api.Commands.unregisterAll();}
+};
+)JS";
+    std::ofstream(script,std::ios::binary)<<original;
+    OwnedApp app;
+    launch(app,exe,root);
+    click(app,102);
+    const auto shown=[&](int id){return IsWindowVisible(control(app,id))!=FALSE;};
+    const auto put=[&](int id,const wchar_t* value) {send(control(app,id),WM_SETTEXT,0,reinterpret_cast<LPARAM>(value));};
+    const auto ready=[&]{return shown(872) && IsWindowEnabled(control(app,872));};
+    put(813,L"DeskCommands");
+    require(send(control(app,810),LB_GETCOUNT)==1 && !shown(863),"Unexpected commands before activation");
+    click(app,811);
+    wait(app,[&]{return shown(863);},"Enabled command plugin did not advertise commands");
+    click(app,863);
+    wait(app,ready,"Command list unavailable");
+    require(send(control(app,865),CB_GETCOUNT)==2 && !shown(810) && !shown(866) &&
+            (GetWindowLongPtrW(control(app,870),GWL_STYLE)&ES_READONLY),"Unexpected command form");
+    put(864,L"missing");
+    wait(app,[&]{return !ready() && send(control(app,865),CB_GETCOUNT)==0;},"Empty command filter");
+    put(864,L"NO");
+    put(864,L"note");
+    wait(app,[&]{return ready() && shown(866) && shown(867) && shown(832);},"Filtered command fields unavailable");
+    click(app,872);
+    require(text(control(app,700)).find(L"required")!=std::wstring::npos,"Missing required input reached the callback");
+    put(866,L"Morning 雪");
+    put(867,L"2");
+    click(app,832);
+    require(shown(868) && shown(869) && shown(831) && !shown(866) && send(control(app,868),CB_GETCOUNT)==3,
+            "Second page of command choices");
+    send(control(app,868),CB_SETCURSEL,2);
+    send(control(app,869),CB_SETCURSEL,1);
+    click(app,831);
+    require(text(control(app,866))==L"Morning 雪" && text(control(app,867))==L"2","Lost command input after paging");
+    click(app,872);
+    wait(app,[&]{return ready() && shown(871);},"Missing command result");
+    require(text(control(app,870))==L"1\r\nMorning 雪 / 2 / false / blue","Command type, routing or execution count");
+    click(app,830);
+    require(shown(810) && !shown(870) && !shown(871) && text(control(app,870)).empty(),"Draft remained in a hidden control");
+    click(app,863);
+    wait(app,ready,"Command window did not reopen");
+    require(text(control(app,864)).empty() && !shown(871),"Old command input survived reopening");
+    click(app,830);
+    click(app,811);
+    wait(app,[&]{return !shown(863);},"Disabled plugin retained command access");
+    close(app);
+    require(pluginBytes(script)==original,"Local command modified the original script");
+    std::puts("PASS native command search, cancellation, paging, typed arguments, single invocation, output and teardown");
 }
 
 void verifyPluginZip(const fs::path& executable, const fs::path& workspace, const fs::path& input) {
@@ -1381,6 +1561,100 @@ void verifyLiveSettings(const fs::path& exe) {
 
 // Drive only the disposable manager and its own worker. The portable
 // importer verified the input archive and retained the complete source.
+// Use only the disposable manager and windows owned by its one plugin worker.
+// The selected Phoenix window supplies a read-only layout anchor.
+void verifyLiveCommands(const fs::path& exe) {
+    const auto root=exe.parent_path(),data=root/L"data",archive=root/L"Vencord.zip";
+    require(root.filename().wstring().starts_with(L"portable-") && fs::canonical(root)==root &&
+        fs::is_regular_file(root/L"portable.flag") && repository::verified(pluginBytes(archive)),
+        "Use the verified repository in a disposable portable folder");
+    const auto source=data/L"plugins/vc-CustomCommands.vencord.js";
+    require(!fs::exists(source),"Use a fresh command profile");
+    OwnedApp app;
+    launch(app,exe,{},{},archive,PluginWindows::Automatic);
+    const auto choice=plugin_client::choose(Model(data).inspectClients(),plugin_client::visible(),{},{});
+    const HWND client=choice.target.current();
+    require(client && !choice.ambiguous,"Open one supported native Phoenix client");
+    wait(app,[&]{return IsWindowVisible(control(app,826));},"No plugin archive");
+    chooseFromZip(app,L"customCommands");
+    const auto original=pluginBytes(source);
+    wait(app,[&]{return text(control(app,701))==L"Plugins ready";},"No native client for original commands");
+    require(text(control(app,811))==L"Enable" && workers(app,exe).empty(),"Expected a disabled original plugin");
+    click(app,811);
+    const auto open=[&] {
+        wait(app,[&]{return IsWindowVisible(control(app,863));},"Command window unavailable");
+        click(app,863);
+        wait(app,[&]{return IsWindowVisible(control(app,872)) && IsWindowEnabled(control(app,872));},"No runnable commands");
+    };
+    const auto choose=[&](const wchar_t* name) {
+        send(control(app,864),WM_SETTEXT,0,reinterpret_cast<LPARAM>(name));
+        wait(app,[&]{return IsWindowEnabled(control(app,872)) && send(control(app,865),CB_GETCOUNT)==1 &&
+            text(control(app,865))==name;},"Original command unavailable");
+    };
+    open();
+    auto children=workers(app,exe);
+    require(children.size()==1,"Expected one enabled command plugin");
+    const auto pid=GetProcessId(children.front().get());
+    const auto layer=[&] {
+        LayerProbe sample{pid,client};
+        sample.dialogWidth=560;
+        require(choice.target.current()==client && EnumWindows(findLayer,reinterpret_cast<LPARAM>(&sample)),
+            "Command editor lost the selected client");
+        return sample.dialog;
+    };
+    choose(L"/tags create");
+    click(app,872);
+    HWND dialog{};
+    wait(app,[&]{dialog=layer(); return dialog && IsWindowEnabled(control(app,872));},
+        "The plugin did not open its original command editor");
+    const auto press=[&](const wchar_t* name) {
+        require(dialog && layer()==dialog,"The original dialog closed");
+        auto [reader,child]=findDialogControl(dialog,name);
+        require(reader->accDoDefaultAction(child)==S_OK,"No accessible command editor action");
+    };
+    const auto type=[&](const wchar_t* label,const wchar_t* value) {
+        press(label);
+        HWND field{};
+        wait(app,[&] {
+            for (HWND w=nullptr;(w=FindWindowExW(nullptr,w,L"Edit",nullptr));) {
+                DWORD owner{};
+                if (GetWindowThreadProcessId(w,&owner) && owner==pid && IsWindowVisible(w) &&
+                    GetPropW(w,L"BetterPhoenix.PopupOwner")==dialog) {field=w;return true;}
+            }
+            return false;
+        },"Missing plugin-owned text editor");
+        send(field,EM_SETSEL,0,-1);
+        for (;*value;++value) send(field,WM_CHAR,*value,1);
+        send(field,WM_KEYDOWN,VK_TAB,0);
+        wait(app,[&]{return !IsWindow(field);},"Plugin editor did not commit the field");
+    };
+    type(L"greet",L"welcome");
+    type(L"Hello {{user}}! I am feeling {{mood = great}}.",L"Welcome, {{name}}! Good to see you in {{place = the lounge}}.");
+    press(L"Create");
+    wait(app,[&]{return !layer();},"Original command creation did not close");
+    wait(app,[&]{return text(control(app,865))==L"/welcome" && IsWindowEnabled(control(app,872)) &&
+        send(control(app,865),CB_GETCOUNT)==4 && IsWindowVisible(control(app,866));},
+        "The new command did not appear without reopening the picker");
+    send(control(app,866),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"Jules"));
+    click(app,872);
+    wait(app,[&]{return text(control(app,870))==L"Welcome, Jules! Good to see you in the lounge." &&
+        IsWindowVisible(control(app,871));},"The original handler did not return a draft");
+    choose(L"/tags delete");
+    send(control(app,866),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"welcome"));
+    click(app,872);
+    wait(app,[&]{return IsWindowEnabled(control(app,872)) && IsWindowVisible(control(app,871));},
+        "The original plugin did not handle tag deletion");
+    send(control(app,864),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L""));
+    wait(app,[&]{return send(control(app,865),CB_GETCOUNT)==3 && IsWindowEnabled(control(app,872));},
+        "Removed tag still present");
+    click(app,830);
+    click(app,811);
+    wait(app,[&]{return workers(app,exe).empty();},"Command worker remained alive");
+    close(app);
+    require(pluginBytes(source)==original && repository::verified(pluginBytes(archive)),"Original source changed");
+    std::puts("PASS live original CustomCommands create modal, dynamic fields, local draft, delete and worker cleanup");
+}
+
 void verifyLiveVencordSettings(const fs::path& exe,bool legacy=false) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const auto root=exe.parent_path(), data=root/L"data";
@@ -1622,6 +1896,7 @@ int wmain(int argc, wchar_t** argv) {
         if (inputWorkspace==L"--live-theme-shortcut") { verifyCurrentLink(executable,true); return 0; }
         if (inputWorkspace==L"--live-navigation") { verifyCurrentLink(executable); return 0; }
         if (inputWorkspace==L"--live-plugins") { verifyLivePlugins(executable); return 0; }
+        if (inputWorkspace==L"--live-commands") { verifyLiveCommands(executable); return 0; }
         if (inputWorkspace==L"--live-cached-settings") { verifyLiveVencordSettings(executable,true); return 0; }
         if (inputWorkspace==L"--live-vencord-settings") { verifyLiveVencordSettings(executable); return 0; }
         if (inputWorkspace==L"--live-settings") { verifyLiveSettings(executable); return 0; }
@@ -1875,6 +2150,8 @@ int wmain(int argc, wchar_t** argv) {
         // over this test install's enclosing developer checkout.
         verifyThemeZip(executable, workspace, inputWorkspace);
         verifyThemeLibrary(executable, workspace, inputWorkspace);
+        verifyAddonImport(executable, workspace, inputWorkspace);
+        verifyLocalCommands(executable,workspace);
         verifyPluginZip(executable, workspace, inputWorkspace);
         const auto portableInstall = workspace / L"portable install";
         require(fs::create_directory(portableInstall), "The isolated portable install already exists");

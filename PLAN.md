@@ -134,7 +134,9 @@ The [Vencord catalogue](https://vencord.dev/plugins/) and [pinned research](docs
 
 `entry_signals` records literal patterns in the pinned entry file for patch declarations, webpack imports, Flux, settings, styles, document access, menus or commands. The scan found `patches:` in 130 of 168 top-level entries. Comments, dynamic code and transitive imports can affect this heuristic. Inspect the actual behavior before assigning a port. Empty means no signal detected by this scan.
 
-The [worker results](docs/research/VENCORD_RUNTIME.tsv) measure 168 compilations, 167 loaded entries, 19 successful start and stop cycles and 12 settings surfaces. The manager shows these outcomes in the tested catalog. Keep the feature checklist independent of module loading and lifecycle counts.
+The [worker results](docs/research/VENCORD_RUNTIME.tsv) measure 168 compilations, 167 loaded entries, 23 successful start and stop cycles, 13 settings surfaces and 10 command paths across four plugins. The manager shows these outcomes in the tested catalog. Keep the feature checklist independent of module loading and lifecycle counts.
+
+The [folder importer](docs/LOCAL_PLUGINS.md#bring-your-betterdiscord-folder) copies selections without enabling code or overwriting existing scripts. M7a now has [a shared local command provider](docs/VENCORD_COMPAT.md#local-commands). The original CustomCommands dialog and handlers work with a local draft. The next acceptance target is the real Phoenix composer. A manager-only picker and controlled input tests do not satisfy that gate.
 
 | Wave | First shared capability | Representative acceptance case |
 | --- | --- | --- |

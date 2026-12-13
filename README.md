@@ -32,6 +32,8 @@ BetterPhoenix is a portable Windows app for customizing Discord Phoenix. Set a w
 | Try a theme | Open **Quick CSS** and drop a [theme ZIP](docs/GETTING_STARTED.md#open-a-theme-zip), [folder](docs/GETTING_STARTED.md#import-a-theme-folder) or [Lagoon.theme.css](examples/Lagoon.theme.css) into the editor. For a [theme wallpaper](docs/GETTING_STARTED.md#use-a-theme-background), review **Load linked CSS** and **Use background…** before saving. |
 | Try Oneko | Open Phoenix normally. In **Plugins**, wait for **Plugins ready**, then select **Oneko → Enable**. You can close the editor to the [system tray](docs/GETTING_STARTED.md#start-a-plugin). |
 | Browse Vencord | Open **[Plugins → Browse Vencord](docs/LOCAL_PLUGINS.md#browse-vencord)**, search or filter by startup result, and choose **Install plugin**. New plugins start disabled. |
+| Import a collection | Choose **[Plugins → Import folder](docs/LOCAL_PLUGINS.md#bring-your-betterdiscord-folder)** or drop multiple scripts and themes together. Review the selection before copying. |
+| Run a local command | With Phoenix open, enable **CustomCommands** and try [creating a command](docs/LOCAL_PLUGINS.md#run-a-plugin-command-locally). You can copy its result into a draft. |
 | Use your own plugin | Drop a trusted [BetterDiscord script](docs/LOCAL_PLUGINS.md#try-a-single-file), [Vencord ZIP](docs/LOCAL_PLUGINS.md#install-from-a-zip) or [source folder](docs/LOCAL_PLUGINS.md#install-a-vencord-plugin) on **Plugins**. Review permissions before enabling. |
 | Update an existing copy | From v0.1.4 or earlier, [move to the new ZIP once](docs/UPDATES.md#upgrade-from-v014-or-earlier). For later updates, use **Updates → Check now** and **Restart to update**. |
 
@@ -47,10 +49,11 @@ The goal is to run original Vencord and BetterDiscord plugins with their own UI,
 - **[Quick CSS](docs/GETTING_STARTED.md#outline-the-current-page-link)** can outline the current navigation link, style supported plugin panels and apply [translucent panel colors](docs/GETTING_STARTED.md#panel-and-border-transparency). [Theme folders](docs/GETTING_STARTED.md#import-a-theme-folder) can mix local files and approved HTTPS imports. Most Discord layout selectors remain unsupported.
 - **[BetterDiscord plugins](docs/LOCAL_PLUGINS.md#betterdiscord-entry-points)** can export a class or factory that receives its original header metadata. Plugins that need Discord’s internal modules may still fail to start.
 - **Plugin notices** support buttons and dismissal through [BetterDiscord and Vencord APIs](docs/VENCORD_COMPAT.md#notices). Vencord’s own module handles its queue. [Toasts](docs/VENCORD_COMPAT.md#toast-messages) and [in-app notifications](docs/VENCORD_COMPAT.md#in-app-notifications) also work on supported surfaces.
+- **[Version 0.1.19](docs/releases/v0.1.19.md)** adds folder import and [local commands](docs/VENCORD_COMPAT.md#local-commands). The manager builds the form from each plugin’s arguments. The original plugin handles the result. There is no live chat integration.
 - **[Version 0.1.18](docs/releases/v0.1.18.md)** shows [which rule wins for each color](docs/GETTING_STARTED.md#find-the-rule-behind-a-color) and why a plugin failed its startup test. Use **Plugins → Settings → Open in Phoenix** for [original Vencord settings](docs/LOCAL_PLUGINS.md#vencord-settings-in-phoenix).
 - **SpotifyCrack** and plugins requiring unsupported Discord internals remain unavailable.
 
-The Windows importer compiles all **168 entries** in the pinned Vencord ZIP. In an isolated worker, **167 loaded** and **19 started and stopped**. Check [verified behavior](docs/IMPLEMENTATION_STATUS.md), the [per-plugin results](docs/research/VENCORD_RUNTIME.tsv) and the [compatibility plan](PLAN.md#what-counts-as-compatible) before relying on a plugin.
+The Windows importer compiles all **168 entries** in the pinned Vencord ZIP. In an isolated worker, **167 loaded** and **23 started and stopped**. Thirteen offered settings and four registered commands. Check [verified behavior](docs/IMPLEMENTATION_STATUS.md), the [per-plugin results](docs/research/VENCORD_RUNTIME.tsv) and the [compatibility plan](PLAN.md#what-counts-as-compatible) before relying on a plugin.
 
 ## Development
 

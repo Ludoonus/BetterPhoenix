@@ -13,7 +13,7 @@ Available in v0.1.16 and later. On earlier versions, use [Install from a ZIP](#i
 3. Choose **Install plugin** to import just that entry and its dependencies. The original plugin stays disabled until you review it and choose **Enable**. For the player, start playback and [choose a music source](#choose-a-music-source). For Oneko, disable any other copy first.
 4. **Back** returns to your library. **Ctrl+F** focuses search. **Enter** or **↓** moves to a list of matches. **Enter** on a selected row or a unique search installs it. **Esc** clears the search, then goes back.
 
-In v0.1.18, use the list beside search to narrow the results before installing. **Startup passed** means the original plugin started and stopped in an isolated worker. **Settings found** narrows that list to entries that offered a settings panel. **Blocked** shows entries that failed to load, start or stop. Select an entry for the first known reason.
+Use the list beside search to narrow the results before installing. **Startup passed** means the original plugin started and stopped in an isolated worker. **Settings found** narrows that list to entries that offered a settings panel. **Commands found** lists plugins with local commands in the tested build. **Blocked** shows entries that failed to load, start or stop. Select an entry for the first known reason.
 
 These results come from the [tested Vencord ZIP](research/VENCORD_RUNTIME.tsv). No plugin runs when you filter or search. An offline test has no live Discord events or media session, so a pass cannot promise in-client behavior and a failure may depend on the available providers. You can still install any entry. Separately imported files do not inherit a result from a matching name.
 
@@ -22,6 +22,33 @@ These results come from the [tested Vencord ZIP](research/VENCORD_RUNTIME.tsv). 
 The catalog uses a fixed release snapshot. Reopening it checks the saved archive in `data/.local/vencord-source.zip` and works offline when that copy is intact. If it cannot be verified, the next visit tries a fresh copy. If GitHub is unavailable, you can [open a local ZIP](#install-from-a-zip). The catalog does not check for newer code on startup or replace previously installed plugins.
 
 The [compatibility report](IMPLEMENTATION_STATUS.md) distinguishes compilation, activation and live behavior. An entry in search means the original source is available. Review the permission list and enable only code you trust.
+
+## Bring your BetterDiscord folder
+
+Use **Plugins → Import folder** in v0.1.19 or later. Choose your BetterDiscord folder, its `plugins` folder or its `themes` folder. You can also drag several files onto the app at once. The review shows the names and versions supplied by the files.
+
+1. Check the list. BetterPhoenix looks for `.plugin.js` and `.theme.css` directly in the chosen folder and its `plugins` and `themes` subfolders. To include plain `.css` files, select them directly. Open ZIPs and individual source packages separately.
+2. Click a row or press **Space** to change its check mark. **Ctrl+A** selects every available item. Existing plugin IDs, filename conflicts, duplicate files and invalid entries are marked and skipped.
+3. Choose **Import** or press **Ctrl+Enter** to copy your selection. **Esc** or **Cancel** leaves the library alone. Original files, plugin preferences and BetterDiscord’s own configuration stay where they are.
+4. Open **Plugins** to enable individual scripts you trust. In **Themes**, enable the styles you want, review any linked CSS, then choose **Save and apply** to keep the new themes. Quick CSS is preserved. Undo on the Themes page affects the theme batch only.
+
+![The native BetterPhoenix importer showing four selected add-ons and one duplicate](../assets/screenshots/review-addons.png)
+
+The review accepts up to 128 items and 32 MiB of source at a time. The [theme library limits](GETTING_STARTED.md#install-and-manage-themes) also apply. A plugin may need Discord internals that Phoenix does not provide. Successful import confirms that the files were copied. Test the feature before relying on it.
+
+## Run a plugin command locally
+
+Open Phoenix. Once **Plugins ready** appears, enable a plugin that registers commands and choose **Commands**. **Ctrl+F** focuses the search field. Select a command, fill in the arguments, then choose **Run locally** or press **Ctrl+Enter**. **Copy result** puts the text on your clipboard. The command window has no access to the active Discord draft and sends nothing to chat.
+
+To try Vencord’s [original CustomCommands](https://github.com/Vendicated/Vencord/tree/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/customCommands), install it from **Browse Vencord**. Select **Commands → /tags create** and choose **Run locally**. Its own editor opens over Phoenix. For a first command, enter `welcome` as the name and `Welcome, {{name}}! Good to see you in {{place = the lounge}}.` as the response. Choose **Create**, enter a name in the new command and leave the place empty. The plugin substitutes its default. Use `/tags delete` to remove the command.
+
+The first image is a native test render of the plugin’s editor with a multiline sample. The second shows the result of the welcome example in the extracted app.
+
+![The original Vencord CustomCommands editor detecting two template arguments](../assets/screenshots/custom-commands-editor.png)
+
+![The unmodified CustomCommands plugin returning a local draft with a default value](../assets/screenshots/local-commands.png)
+
+Some commands need a live Discord channel, attachments, autocomplete, an account or a network service. Finding a command in this list only confirms registration. See [the command API coverage](VENCORD_COMPAT.md#local-commands) for details.
 
 ## Install from a ZIP
 
