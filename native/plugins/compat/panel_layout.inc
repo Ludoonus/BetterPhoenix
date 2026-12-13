@@ -61,7 +61,7 @@ R"panel(((nativeColor,wrappedHeight) => {
 )panel"
 #include "selectors.inc"
 R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>hover?.includes(node));
-    function parse(css) {
+    function parse(css,limit=512) {
         const result = [], cache = new Map();
         function emit(selectors, body) {
             if (!selectors.length || !body.length) return;
@@ -70,7 +70,7 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
                 return [d.slice(0,i), d.slice(i+1)];
             }));
             for (const raw of selectors) {
-                if (result.length >= 512) throw Error("Too many panel selectors");
+                if (result.length >= limit) throw Error("Too many panel selectors");
                 if (!cache.has(raw)) cache.set(raw,matcher.compile(raw));
                 const rule=cache.get(raw);
                 if (rule) result.push({...rule,props});
@@ -106,7 +106,7 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
                 if (nested && (!child.startsWith("&") || child.indexOf("&",1)>=0)) continue;
                 for (const parent of nested ? selectors : [""]) {
                     const full=nested ? parent+child.slice(1) : child;
-                    if (++expanded>512 || full.length>2048) throw Error("Too many or oversized panel selectors");
+                    if (++expanded>limit || full.length>2048) throw Error("Too many or oversized panel selectors");
                     next.push(full);
                 }
             }
@@ -219,7 +219,7 @@ R"panel(    function tree(node, parent, depth, budget) {
             if (node.props?.[dim]!=null) style[dim]=String(node.props[dim]);
         }
         let priority;
-        for (const r of rules) if (r.test(node)) {
+        for (const r of rules(node)) if (r.test(node)) {
             Object.assign(style,r.props.normal);
             if (r.props.important) Object.assign(priority ??= Object.create(null),r.props.important);
         }
@@ -381,7 +381,7 @@ R"panel(    function draw(item,left,top,ops,ancestors) {
             !path.some(n => { const p=n.props||n; return p.inert || String(p["aria-hidden"])==="true"; });
         const hint=!popupRoot && (props.title!=null || props.onMouseEnter || props.onMouseLeave ||
             node.onmouseenter || node.onmouseleave || node.listeners?.mouseenter?.length || node.listeners?.mouseleave?.length);
-        const interactive = enabled && (action||context||focusable||hoverSelectors.some(test=>test(node)));
+        const interactive = enabled && (action||context||focusable||hoverSelectors(node).some(test=>test(node)));
         if (item.pointer!=="none" && (hint||interactive)) {
             if ((item.range||focusable) && !controlIds.has(node)) controlIds.set(node,nextControlId++);
             const id=focusable ? controlIds.get(node) : 0;
@@ -453,10 +453,11 @@ R"panel(    function draw(item,left,top,ops,ancestors) {
         const css=(detached?detached.baseCss:popup?menuCss:"")+document.head.childNodes.filter(n=>n.tagName==="STYLE").map(n=>n.textContent).join("\n");
         if(css.length>131072) throw Error("Stylesheet too large");
         if(css!==sheet || overrides!==userSheet) {
-            rules=parse(css).concat(overrides ? parse(overrides) : []).sort((a,b)=>a.score-b.score);
+            const sorted=parse(css).concat(overrides ? parse(overrides,1024) : []).sort((a,b)=>a.score-b.score);
+            rules=matcher.index(sorted);
             colors.clear();
             userSheet=overrides;
-            hoverSelectors=[...new Set(rules.flatMap(r=>r.hovers))];
+            hoverSelectors=matcher.index([...new Set(sorted.flatMap(r=>r.hovers))]);
             sheet=css;
         }
         styleRoot=detached || (popup?popupRoot:document.body);

@@ -228,4 +228,5 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
       !probe.stdout.includes('PASS original repository components TSX CSS nested hover mouse keyboard disabled isolation teardown'))
     throw Error('Incomplete component import checks.');
   console.log(probe.stdout.trim());
+  return probe.stdout;
 }

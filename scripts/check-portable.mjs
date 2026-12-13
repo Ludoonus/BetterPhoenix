@@ -16,6 +16,8 @@ function option(name, fallback) {
   if (!args[at + 1] || args[at + 1].startsWith('--')) throw new Error(name + ' requires a value.');
   return args[at + 1];
 }
+const notificationTheme = option('--notification-theme');
+if (notificationTheme && !args.includes('--vencord-zip')) throw Error('A notification theme check needs --vencord-zip.');
 const project = await realpath(root);
 const archive = await realpath(path.resolve(project, option('--archive', 'build/desktop/releases/BetterPhoenix-windows-x64.zip')));
 const relativeArchive = path.relative(project, archive);
@@ -97,7 +99,25 @@ try {
       throw Error('Expected the desktop UI probe from this build.');
     const audit = path.join(path.dirname(ui), 'bd-package-tests.exe');
     if (await realpath(audit) !== audit) throw Error('Expected the native package probe from this build.');
-    await checkComponents(temporary, tar, audit, execute, environment);
+    if (notificationTheme) {
+      const compiler = path.join(path.dirname(ui), 'theme-compiler.exe');
+      if (await realpath(compiler) !== compiler) throw Error('Expected the local theme compiler.');
+      const result = await execute(compiler, ['--panel', path.resolve(project, notificationTheme)],
+        { cwd: temporary, env: environment, windowsHide: true, timeout: 15000 });
+      await writeFile(path.join(temporary, 'notification-panel.css'), result.stdout.replaceAll('\r\n', '\n'), { flag: 'wx' });
+      console.log('Notification stylesheet | ' + result.stderr.trim());
+    }
+    const components = await checkComponents(temporary, tar, audit, execute, environment);
+    if (notificationTheme && !components.includes('PASS native notification premultiplied RGBA'))
+      throw Error('Missing notification theme pixel comparison.');
+    if (notificationTheme) {
+      const evidence = await mkdtemp(path.join(path.dirname(ui), 'notification-'));
+      for (const name of ['before.png', 'themed.png', 'restored.png']) {
+        const frame = await readFile(path.join(temporary, name));
+        await writeFile(path.join(evidence, name), frame, { flag: 'wx' });
+      }
+      console.log('Native notification frames saved to ' + evidence);
+    }
     const report = await execute(audit, ['--audit-vencord-zip'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 120000, maxBuffer: 256 * 1024 });
     const lines = report.stdout.trimEnd().split(/\r?\n/);

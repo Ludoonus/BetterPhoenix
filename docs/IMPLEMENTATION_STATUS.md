@@ -60,7 +60,17 @@ Versions 0.1.8 and later track the leading imports of each local file while comb
 
 With [Load linked CSS](GETTING_STARTED.md#load-linked-css), the Windows manager fetched two stylesheets for ClearVision, seven for Frosted Glass and one for midnight. Each saved snapshot reopened offline. The nested title bar and font imports pointed outside the approved sites or supported URL format and were skipped. The live dependencies can change independently of their pinned entry files.
 
-ClearVision and Frosted Glass exceeded the plugin selector budget, so only their root rules went to plugin panels. Midnight compiled 97 plugin selectors, including a root rule with the inherited theme variables. This counts eligible selectors, with no visual credit for a selector until it matches and renders on the intended surface.
+The v0.1.8 selector budget left ClearVision and Frosted Glass with root rules only. Source builds after v0.1.8 index required classes, IDs and tags. This keeps the full set of eligible selectors from all three linked snapshots. The [compiler](../native/desktop/quick_css.hpp) still skips unsupported styles. These counts describe the tested snapshots, not the percentage of each theme reproduced.
+
+| Theme | Compiled selectors | Compiled bytes | Skipped items | Mapped palette colors |
+| --- | ---: | ---: | ---: | ---: |
+| ClearVision | 718 | 49,677 | 627 | 3 of 8 |
+| Frosted Glass | 434 | 35,351 | 395 | 2 of 8 |
+| midnight | 100 | 17,991 | 508 | 7 of 8 |
+
+The [native notification check](../native/plugins/compat/notification_tests.hpp) loaded the original Vencord notification component with a local test event. Frosted Glass changed its background pixel at (10, 10) from `#242429ff` to the theme's `#0000004d`. Clearing the theme restored `#242429ff`. This verifies a single component on a test surface. Full Discord styling and visual parity across the three themes remain open.
+
+To repeat the pixel check, save the linked theme's offline CSS snapshot as `build/linked.css`. Follow [Verify the repository ZIP](VENCORD_COMPAT.md#verify-the-repository-zip) and add `--notification-theme build/linked.css` to the portable check. The test requires a background change and restoration. It prints the premultiplied RGBA values and writes three PNGs under the test build directory. It does not fetch additional styles or read Discord messages.
 
 ### CSS modes and palette coverage
 

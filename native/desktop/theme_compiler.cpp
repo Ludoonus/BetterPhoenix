@@ -6,10 +6,20 @@
 
 int wmain(int argc, wchar_t** argv) {
     try {
-        if (argc != 2) throw std::runtime_error("Expected a local CSS file.");
-        auto sheet=bp::theme_source::read(argv[1]);
+        const bool panel=argc==3 && std::wstring_view(argv[1])==L"--panel";
+        if (!panel && argc!=2) throw std::runtime_error("Expected [--panel] and a local CSS file.");
+        auto sheet=bp::theme_source::read(argv[panel ? 2 : 1]);
         const auto& file=sheet.entry;
         auto base = bp::preset(0);
+        if (panel) {
+            const auto result=bp::quick_css::compile(base,std::move(sheet.css));
+            if (result.panelLimited || !result.panelSelectors)
+                throw std::runtime_error("Expected a complete set of supported plugin selectors.");
+            std::cout << result.panelCss;
+            std::cerr << result.panelSelectors << " selectors, " << result.panelCss.size() << " bytes, "
+                      << result.skipped << " skipped\n";
+            return 0;
+        }
         base.name = file.stem().wstring();
         if (base.name.size() > 6 && !_wcsicmp(base.name.c_str()+base.name.size()-6,L".theme"))
             base.name.resize(base.name.size() - 6);

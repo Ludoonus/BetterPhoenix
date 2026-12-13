@@ -123,10 +123,10 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
         const auto rule=selectors+"{"+properties+"}\n";
         if (root) {
             if (++roots>128 || rootCss.size()+rule.size()>maxPanelCssBytes)
-                fail("Use up to 128 root rules and 32 KiB of compiled root styles.");
+                fail("Use up to 128 root rules and 64 KiB of compiled root styles.");
             rootCss+=rule;
         }
-        if (result.panelLimited || result.panelSelectors+count>128 || result.panelCss.size()+rule.size()>maxPanelCssBytes) {
+        if (result.panelLimited || result.panelSelectors+count>maxPanelSelectors || result.panelCss.size()+rule.size()>maxPanelCssBytes) {
             result.panelLimited=true;
             return;
         }
@@ -354,7 +354,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
                 if (normalized.empty()) { gap(value.line,key); continue; }
                 const bool important=value.important || (child && vars.contains(key) && vars.at(key).important);
                 inherited+=key+":"+normalized+(important ? "!important;" : ";");
-                if (inherited.size()>maxPanelCssBytes) fail("Computed plugin variables exceed 32 KiB.");
+                if (inherited.size()>maxPanelCssBytes) fail("Computed plugin variables exceed 64 KiB.");
                 forwarded.insert(key);
             }
         };
@@ -363,7 +363,7 @@ inline Result compile(const Theme& base, std::string source, Target target=Targe
         emitPanel(":root",inherited,1,true);
     }
     if (result.panelLimited) {
-        if (!roots) fail("Use up to 128 plugin selectors and 32 KiB of compiled plugin styles.");
+        if (!roots) fail("Use up to 1024 plugin selectors and 64 KiB of compiled plugin styles.");
         result.panelCss=std::move(rootCss);
         result.panelSelectors=roots;
         gap(1,"plugin selector limit");

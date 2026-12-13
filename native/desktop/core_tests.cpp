@@ -709,12 +709,23 @@ void testQuickCss(const fs::path& root) {
         rejects([&]{quick_css::compile(base,std::string(".card{")+bad+"}");},"Invalid panel effect");
     }
     std::string many;
-    for (int i=0;i<129;++i) many+="button{color:#123;}";
+    for (unsigned i=0;i<maxPanelSelectors;++i)
+        many+=".unrelated-"+std::to_string(i)+" button{color:#123;opacity:.9;}";
+    const auto full=quick_css::compile(base,many);
+    require(!full.panelLimited && full.panelSelectors==maxPanelSelectors &&
+            full.panelCss.size()>32768 && full.panelCss.find(".unrelated-1023 button")!=std::string::npos,
+            "Full plugin sheet must keep the last selector");
+    many+="button{color:#456;}";
     rejects([&]{quick_css::compile(base,many);},"Plugin selector budget");
     const auto limited=quick_css::compile(base,":root{--foreground:rgba(0,0,0,.05);--tone:#abc}"+many+":root{--accent:var(--tone)}");
     require(limited.panelLimited && limited.panelSelectors==2 && limited.panelCss.find("button")==std::string::npos &&
             limited.theme.colors[4]==RGB(170,187,204) && limited.theme.colors[6]==base.colors[6],
             "Large theme must preserve the root cascade without sending partial plugin selectors");
+    std::string heavy;
+    for (int i=0;i<200;++i) heavy+="."+std::string(350,'x')+"{color:red;opacity:1;}";
+    const auto overflow=quick_css::compile(base,heavy+":root{--accent:#123;}");
+    require(overflow.panelLimited && overflow.panelSelectors==1 && overflow.panelCss==":root{--accent:#112233;}\n",
+            "Excess bytes must drop all element rules and keep the complete root");
     model.save(base);
     const auto cssPath = dir / L".local/native/themes/betterphoenix.theme.css";
     const auto saved = read(cssPath);

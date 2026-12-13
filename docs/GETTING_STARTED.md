@@ -138,7 +138,7 @@ The manager contacts only the listed sites. Each one can see your request. It do
 
 Each linked block shows its source URL in a comment. Relative CSS paths resolve from that URL. Place imports before the first style rule. The import allows eight sites, 64 imports, 12 levels and 512 KiB total. Repeated imports reuse the downloaded bytes and keep their position in the cascade.
 
-If a large theme exceeds 128 plugin selectors or 32 KiB of compiled plugin rules, the editor warns you and sends only the root rules when they fit. Without a usable root section, the import fails. The palette and plugin summary show what BetterPhoenix understood. Discord layout and visual effects can still differ.
+Source builds after v0.1.8 support up to 1,024 plugin selectors and 64 KiB of compiled plugin styles. The v0.1.8 ZIP supports 128 selectors and 32 KiB. Both versions allow up to 128 root rules. If the plugin selector or size limit is exceeded, the editor warns you and sends only the root rules when they fit. Without a usable root section, the import fails. The palette and plugin summary show what BetterPhoenix understood. Discord layout and visual effects can still differ.
 
 ### Outline the current page link
 

@@ -171,6 +171,59 @@ test('native hover follows branches inside grouped selectors', () => {
   assert.equal(sibling.paint(0)[2].length,0,'a nested hover must not create a hit target on an unrelated element');
 });
 
+test('indexed styles and hover candidates agree with a full scan after live mutations', () => {
+  let hovered;
+  const engine = runInNewContext(source(matcher) + '\ncreateSelectorEngine')(()=>null,()=>null,n=>n===hovered);
+  const parent = {className:'container',tagName:'DIV',nodeType:1};
+  const item = {tagName:'BUTTON',className:'card card selected',id:'target',nodeType:1,parentNode:parent};
+  const selectors = [
+    ...Array.from({length:700},(_,i)=>'.irrelevant-'+i+':hover > .other-'+i+':hover'),
+    '.container:hover > button.card', 'button', '.card', ':where(.card,.absent)',
+    'button:not(.muted)', '[data-index="2"]', '.selected', '.card#target:hover',
+    '.card:hover', '.other:hover', ':is(.card:hover, #target)', '.muted:not(:hover)', '*'
+  ];
+  const rules=selectors.map(s=>engine.compile(s)).sort((a,b)=>a.score-b.score);
+  const hovers=rules.flatMap(r=>r.hovers);
+  const candidates=engine.index(rules), probes=engine.index(hovers);
+  function verify(node) {
+    assert.ok(candidates(node).length<20 && probes(node).length<10);
+    assert.deepEqual([...candidates(node)].filter(r=>r.test(node)),rules.filter(r=>r.test(node)));
+    assert.deepEqual([...probes(node)].filter(fn=>fn(node)),hovers.filter(fn=>fn(node)));
+  }
+  verify(parent);
+  verify(item);
+  hovered=parent;
+  verify(item);
+  hovered=item;
+  item['data-index']='2';
+  verify(item);
+  item.id='new-id';
+  item.className='other muted';
+  verify(item);
+  item.parentNode=null;
+  item.tagName='SPAN';
+  item.className='card';
+  verify(item);
+});
+
+test('large theme overrides keep specificity and order, and clearing restores the addon sheet', () => {
+  const node={tagName:'BUTTON',nodeType:1,className:'tile active'};
+  const body={tagName:'BODY',nodeType:1,childNodes:[node]};
+  node.parentNode=body;
+  const document={body,head:{childNodes:[{tagName:'STYLE',textContent:'.tile{height:22px}'}]}};
+  const ui=runInNewContext(source(layout),{document,window:{}})();
+  const fill=Array.from({length:1021},(_,i)=>'.unrelated-'+i+' .other:hover{height:3px}').join('');
+  const sheet=fill+'.active{height:37px}.tile{height:43px}button{height:10px}';
+  assert.ok(sheet.length>32768);
+  assert.equal(ui.paint(320,false,sheet)[0],43);
+  node.className='active';
+  assert.equal(ui.paint(320,false,sheet)[0],37);
+  node.className='tile active';
+  assert.equal(ui.paint(320,false,'')[0],22);
+  assert.throws(()=>ui.paint(320,false,sheet+'*{height:9px}'),/Too many/);
+  assert.equal(ui.paint(320,false,'')[0],22);
+});
+
 test('sibling selectors follow element order, hover and bounded backtracking', () => {
   let hover;
   const engine = runInNewContext(source(matcher) + '\ncreateSelectorEngine')(()=>null,()=>null,n=>n===hover);

@@ -17,15 +17,48 @@ function elementSibling(node, step, accept) {
 }
 function createSelectorEngine(root, focused, hovered) {
     const classCache = new WeakMap();
-    function hasClass(node, name) {
+    function classTokens(node) {
         const value = node.className;
-        if (!value || typeof value !== "string") return false;
+        if (!value || typeof value !== "string") return [];
         let cached = classCache.get(node);
         if (cached?.value !== value) {
-            cached = {value, tokens:value.split(/\s+/)};
+            cached = {value, tokens:[...new Set(value.split(/\s+/))]};
             classCache.set(node,cached);
         }
-        return cached.tokens.includes(name);
+        return cached.tokens;
+    }
+
+    // Each entry has at most one mandatory key. Anything without a safe
+    // key (including :is(), :not() and attributes) stays in the common set.
+    // Only cache the candidates. State, ancestry and attributes stay live.
+    function index(entries) {
+        if (entries.length<64) return () => entries;
+        const byKey=new Map(), common=[], cache=new WeakMap();
+        for (const entry of entries) {
+            if (!entry.key) { common.push(entry); continue; }
+            if (!byKey.has(entry.key)) byKey.set(entry.key,[]);
+            byKey.get(entry.key).push(entry);
+        }
+        if (!byKey.size) return () => entries;
+        const order=new Map(entries.map((entry,i)=>[entry,i]));
+        return node=>{
+            const {id,className,tagName}=node;
+            const prior=cache.get(node);
+            if (prior && prior.id===id && prior.className===className && prior.tagName===tagName)
+                return prior.items;
+            let items;
+            const add=key=>{
+                const group=byKey.get(key);
+                if (group) (items ??= common.slice()).push(...group);
+            };
+            if (id) add("#"+id);
+            if (tagName) add(tagName);
+            if (className) for (const token of classTokens(node)) add("."+token);
+            if (items) items.sort((a,b)=>order.get(a)-order.get(b));
+            else items=common;
+            cache.set(node,{id,className,tagName,items});
+            return items;
+        };
     }
 
     function attribute(node, key) {
@@ -100,7 +133,7 @@ function createSelectorEngine(root, focused, hovered) {
             let score=0, relation=" ";
             do {
                 const checks=[];
-                let wantsHover=false, nestedHover=false;
+                let wantsHover=false, nestedHover=false, key="";
                 const begin=pos;
                 while (pos<tokens.length && !/^[\s,>+~)]/.test(tokens[pos])) {
                     const token=tokens[pos++], name=token.slice(1);
@@ -123,12 +156,14 @@ function createSelectorEngine(root, focused, hovered) {
                         checks.push(node=>branches.some(branch=>branch.match(node)) !== (token===":not"));
                     } else if (token[0]==="#") {
                         if (!name) return null;
+                        key=token;
                         score+=1048576;
                         checks.push(node=>node.id===name);
                     } else if (token[0]===".") {
                         if (!name) return null;
                         score+=1024;
-                        checks.push(node=>hasClass(node,name));
+                        if (!key.startsWith("#")) key=token;
+                        checks.push(node=>classTokens(node).includes(name));
                     } else if (token[0]==="[") {
                         const check=attributeTest(token);
                         if (!check) return null;
@@ -151,6 +186,7 @@ function createSelectorEngine(root, focused, hovered) {
                         if (!/^[\w-]+$/.test(token)) return null;
                         score++;
                         const tag=token.toUpperCase();
+                        key=tag;
                         checks.push(node=>node.tagName===tag);
                     }
                 }
@@ -161,7 +197,7 @@ function createSelectorEngine(root, focused, hovered) {
                     for (const check of checks) if (!check(node)) return false;
                     return true;
                 };
-                parts.push({relation,test,subjectHover:wantsHover || nestedHover});
+                parts.push({relation,test,key,subjectHover:wantsHover || nestedHover});
                 space();
                 if (pos===tokens.length || tokens[pos]==="," || tokens[pos]===")") break;
                 relation=/^[>+~]$/.test(tokens[pos]) ? tokens[pos++] : " ";
@@ -190,7 +226,7 @@ function createSelectorEngine(root, focused, hovered) {
             // :hover in .tile:is(:hover,.active) must not capture every node.
             for (let i=0;i<parts.length-(depth ? 1 : 0);i++) {
                 if (!parts[i].subjectHover) continue;
-                hovers.push(node=>{
+                const hoverTest=node=>{
                     probe=node;
                     try {
                         remaining=512;
@@ -199,13 +235,15 @@ function createSelectorEngine(root, focused, hovered) {
                         probeState=false;
                         return on!==match(node,i) && remaining>=0;
                     } finally { probe=null; }
-                });
+                };
+                hoverTest.key=parts[i].key;
+                hovers.push(hoverTest);
             }
-            return {match,score,subjectHover:parts.at(-1).subjectHover};
+            return {match,score,key:parts.at(-1).key,subjectHover:parts.at(-1).subjectHover};
         }
         const rule=chain(0);
         if (!rule || pos!==tokens.length) return null;
-        return {score:rule.score,hovers,test(node) {
+        return {score:rule.score,key:rule.key,hovers,test(node) {
             remaining=512;
             // Never invert an exhausted or unsupported exclusion to a match.
             return rule.match(node) && remaining>=0;
@@ -217,6 +255,6 @@ function createSelectorEngine(root, focused, hovered) {
         if (rules.some(r=>!r)) return () => false;
         return node=>rules.some(rule=>rule.test(node));
     }
-    return {compile,list,query,attribute};
+    return {compile,list,query,attribute,index};
 }
 )selectors"

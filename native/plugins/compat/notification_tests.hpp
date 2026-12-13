@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "../panel_limits.hpp"
+#include <objbase.h>
+#include <gdiplus.h>
 
 namespace bp::test {
 inline bool originalNotifications(HWND client, const fs::path& root, const std::string& script) {
@@ -61,8 +64,42 @@ inline bool originalNotifications(HWND client, const fs::path& root, const std::
         }
         return true;
     };
-    if (!frame(false) || state()!="Relationship Notifier:Local test::true" ||
-        !clickPanel(runtime,client,35,30) || !frame(false) || state()!="Next:Queued:original:true") {
+    if (!frame(false) || state()!="Relationship Notifier:Local test::true") return false;
+    const auto sheet=root/L"notification-panel.css";
+    if (fs::exists(sheet)) {
+        if (fs::file_size(sheet)>bp::maxPanelCssBytes) return false;
+        std::ifstream input(sheet,std::ios::binary);
+        const std::string css((std::istreambuf_iterator<char>(input)),{});
+        if (css.empty()) return false;
+        auto sample=[&](const wchar_t* name) {
+            runtime.tick();
+            std::vector<uint8_t> pixels;
+            int width{},height{};
+            if (!runtime.paintCompositorSurface(pixels,width,height) || width<=10 || height<=10)
+                throw std::runtime_error("Missing native notification surface");
+            // The native compositor already supplies premultiplied BGRA.
+            // Retain only this local fixture surface, never a desktop capture.
+            const auto frameFile=root/name;
+            CLSID png{};
+            Gdiplus::Bitmap image(width,height,width*4,PixelFormat32bppPARGB,pixels.data());
+            if (fs::exists(frameFile) || FAILED(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}",&png)) ||
+                image.Save(frameFile.c_str(),&png,nullptr)!=Gdiplus::Ok)
+                throw std::runtime_error("Could not retain notification frame");
+            const auto* pixel=pixels.data()+4*(10*width+10);
+            return (unsigned(pixel[2])<<24)|(unsigned(pixel[1])<<16)|(unsigned(pixel[0])<<8)|pixel[3];
+        };
+        const auto before=sample(L"before.png");
+        runtime.setPanelCss(css);
+        const auto during=sample(L"themed.png");
+        runtime.setPanelCss("");
+        const auto after=sample(L"restored.png");
+        if (before==during || after!=before) {
+            std::printf("FAIL native notification RGBA %08x %08x %08x\n",before,during,after);
+            return false;
+        }
+        std::printf("PASS native notification premultiplied RGBA %08x %08x %08x\n",before,during,after);
+    }
+    if (!clickPanel(runtime,client,35,30) || !frame(false) || state()!="Next:Queued:original:true") {
         std::printf("FAIL original notification callback %s %ls\n",state().c_str(),runtime.lastError().c_str());
         return false;
     }

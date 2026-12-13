@@ -5,6 +5,7 @@
 // (BdApi) fail with an actionable error. A retained original TypeScript source
 // (Vencord oneko wrapper) must fail honestly, never silently.
 #include "../host.hpp"
+#include "../panel_limits.hpp"
 #include "js_compat.hpp"
 #include "source_import.hpp"
 #include "player_frame_test.hpp"
@@ -1414,6 +1415,14 @@ int main(int argc, char** argv) {
                 RECT rect{}; GetClientRect(remote,&rect);
                 std::printf("FAIL initial worker CSS size %ld\n",rect.bottom); return 1;
             }
+            std::string bulk;
+            for (unsigned n=1;n<bp::maxPanelSelectors;++n)
+                bulk+=".unrelated-"+std::to_string(n)+" .action:hover{height:92px;}\n";
+            bulk+="button{height:47px;}\n";
+            if (bulk.size()<=32768 || bulk.size()>bp::maxPanelCssBytes) return 1;
+            isolated.setPanelCss(bulk);
+            if (!waitFor([&]{return sizeIs(3*47+24);})) {std::puts("FAIL large worker CSS"); return 1;}
+            std::puts("PASS isolated large stylesheet final selector changed the native window");
             for (int n=0;n<30;++n) isolated.setPanelCss("button{height:"+std::to_string(20+n)+"px;}");
             if (!waitFor([&]{return sizeIs(3*49+24);})) {std::puts("FAIL worker CSS burst"); return 1;}
             isolated.setPanelCss("");
