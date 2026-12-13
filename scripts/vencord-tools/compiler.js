@@ -2,15 +2,16 @@
 // Compiler-only realm. No plugin code or module initializers run here.
 import { transform } from "sucrase";
 import { parse as parseSyntax } from "sucrase/dist/esm/parser/index.js";
+import { IdentifierRole } from "sucrase/dist/esm/parser/tokenizer/index.js";
 import { parse } from "es-module-lexer/js";
 
 const allowed = new Set(BP_IMPORTS);
-const maxModules = 96;
+const libraries = BP_LIBRARIES;
+const maxModules = 160;
 // Source roots are separate namespaces, even for relative imports. The
 // platform APIs and the error boundary stay under host control.
 const packages = new Set(["@vencord/discord-types/enums", "@api/DataStore", "@api/Notifications"]);
 const roots = ["@debug/", "@components/", "@utils/", "@shared/", ...Array.from(packages, id => id + "/")];
-const sourceApis = new Set(["@api/UserSettings", "@api/ServerList", "@api/ChatButtons", "@api/MessageEvents", "@api/Notices", "@api/Notifications/notificationLog"]);
 const rootFor = id => roots.find(root => id.startsWith(root)) || (id.startsWith("@api/") ? "@api/" : undefined);
 const hostOnly = new Set(["@components/ErrorBoundary", "@utils/discord", "@utils/Logger"]);
 function local(from, request, textOnly = false) {
@@ -108,10 +109,44 @@ function readsNameOnly(source, ref, tokens) {
 
 // Used by the offline catalog check. The compiler realm is separate from
 // the worker that runs the installed addon.
+// A type can share a name with a top-level runtime value. Sucrase sometimes
+// retains a named import after erasing the annotation, then redirects reads
+// of the local value to an import that never existed at runtime. Only elide
+// bindings proven to have a top-level value declaration. Keep side effects,
+// mixed imports and references shadowed only in a nested scope intact.
+function elideTypes(code, file) {
+    const tokens = parseSyntax(code, false, false, false).tokens;
+    const text = t => code.slice(t.start, t.end);
+    const locals = new Set(tokens.filter(t => t.identifierRole === IdentifierRole.TopLevelDeclaration).map(text));
+    const shadowed = tokens.filter(t => t.identifierRole === IdentifierRole.ImportDeclaration && locals.has(text(t)));
+    if (!shadowed.length) return code;
+    for (const ref of parse(code, file)[0].reverse()) {
+        if (ref.d !== -1 || !shadowed.some(t => t.start >= ref.ss && t.end < ref.s)) continue;
+        const group = tokens.filter(t => t.start >= ref.ss && t.end < ref.s);
+        if (group.length < 5 || text(group[0]) !== "import" || text(group[1]) !== "{" ||
+            text(group.at(-2)) !== "}" || text(group.at(-1)) !== "from") continue;
+        const kept = [];
+        for (let i = 2; i < group.length - 2;) {
+            const first = group[i++];
+            if (text(first) === ",") continue;
+            const renamed = text(group[i]) === "as";
+            if (renamed) ++i;
+            const binding = renamed ? group[i++] : first;
+            if (!locals.has(text(binding))) kept.push(code.slice(first.start, binding.end));
+        }
+        const statement = kept.length
+            ? "import {" + kept.join(",") + "} from " + code.slice(ref.s - 1, ref.se) : "";
+        code = code.slice(0, ref.ss) + statement + code.slice(ref.se);
+    }
+    return code;
+}
+
 function transpile(source, file) {
     const transforms = file.endsWith("x") ? ["typescript", "jsx"] : ["typescript"];
-    return transform(source, { transforms, disableESTransforms: true,
+    const code = transform(source, { transforms, disableESTransforms: true,
         production: true, jsxRuntime: "automatic", filePath: file }).code;
+    return /\.tsx?$/.test(file) && /\b(?:const|var|let)\s+[\w$]+\s*:/.test(source) && code.includes("import")
+        ? elideTypes(code, file) : code;
 }
 
 globalThis.pluginId = function(source, file) {
@@ -140,6 +175,14 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
     const modules = new Map();
     let metadata, media = false, control = false;
     function resolve(from, specifier) {
+        if (specifier === "~plugins") return specifier;
+        if (Object.hasOwn(libraries, specifier)) {
+            if (!modules.has(specifier)) {
+                if (modules.size >= maxModules) throw Error("Plugin has too many imports.");
+                modules.set(specifier, { deps: Object.create(null), code: libraries[specifier] });
+            }
+            return specifier;
+        }
         if (specifier === "~git-hash" || specifier === "~git-remote") {
             if (modules.has(specifier)) return specifier;
             if (modules.size >= maxModules) throw Error("Plugin has too many imports.");
@@ -170,10 +213,10 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
         const textOnly = specifier.startsWith("file://");
         const managed = !textOnly && specifier.endsWith(".css?managed");
         const request = textOnly ? "./" + specifier.slice(7) : managed ? specifier.slice(0, -8) : specifier;
-        if (request.startsWith("@api/") && !sourceApis.has(request) && !packages.has(request))
-            throw Error(from + " needs an unsupported import: " + request);
-        if (from.startsWith("@api/") && ["./ContextMenu", "./Settings", "./PluginManager"].includes(request))
-            return "@api/" + request.slice(2);
+        // An API index may re-export a host module using its relative path.
+        // Resolve root-level imports through the same alias table as addons.
+        if (/^@api\/[^/]+$/.test(from) && /^\.\/[A-Za-z]+$/.test(request))
+            return resolve(from, "@api/" + request.slice(2));
         if (self && request + "/" === self) return resolve("root", "./" + entry);
         // Imports back into the selected folder reuse the original local records.
         if (self && request.startsWith(self)) return resolve("root", "./" + specifier.slice(self.length));
@@ -261,7 +304,8 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
     const files = [...modules].map(([key, { code, deps }]) =>
         "[" + JSON.stringify(key) + ",[" + JSON.stringify(deps) +
         ",function(module,exports,require){\n" + code + "\n}]]");
-    const body = "globalThis.__bpSource = [" + JSON.stringify(main) + ",new Map([\n" + files.join(",\n") + "\n])];\n";
+    const label = /^[\w-][\w.-]{0,119}$/.test(folder) ? folder : "";
+    const body = "globalThis.__bpSource = [" + JSON.stringify(main) + ",new Map([\n" + files.join(",\n") + "\n])," + JSON.stringify(label) + "];\n";
     // Each request must match an immutable cached URL. Never execute a
     // network response or copy unrelated files from the source directory.
     const assets = BP_RESOURCES.filter(resource => [...sources.values()].some(s => s.includes(resource.url)));

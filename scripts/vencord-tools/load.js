@@ -2,9 +2,16 @@
 // Runs inside the enabled plugin's worker. Dependencies can only come from
 // the staged module graph or the same host adapters used by fixture builds.
 import { hostImports } from "betterphoenix:imports";
+import { moduleRegistry, registerSource } from "../../native/plugins/compat/vencord/plugin-registry";
 // Discard resource copies produced by older importers. The worker serves pinned URLs.
 delete globalThis.__bpResources;
-const [entry, files] = globalThis.__bpSource;
+const [entry, files, entryFolder] = globalThis.__bpSource;
+hostImports.set("~plugins", moduleRegistry);
+// Ordinary BetterDiscord workers retain their unsupported Vencord getter.
+// Install the actual namespace here without invoking that getter first.
+Object.defineProperty(globalThis, "Vencord", {
+    value: Object.freeze({ Plugins: hostImports.get("@api/PluginManager") }), configurable: true
+});
 delete globalThis.__bpSource;
 const cache = new Map();
 const scopes = new Map();
@@ -42,8 +49,10 @@ function load(key) {
     // Loading a sibling exposes its exports only. Startup, patches and
     // registrations are driven solely by the selected entry in mount.js.
     if ((key === entry || (folder && /^@plugins\/[^/]+\/index\.[jt]sx?$/.test(key))) &&
-        typeof module.exports?.default?.name === "string")
+        typeof module.exports?.default?.name === "string") {
         scopes.get(folder)?.bind(module.exports.default);
+        registerSource(module.exports.default, key === entry ? entryFolder : folder);
+    }
     // Installed modules store the original CSS. Key by module path so two
     // files with identical contents can be enabled independently.
     if (key.endsWith(".css?managed"))

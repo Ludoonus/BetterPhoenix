@@ -223,6 +223,8 @@ if (installed && BdApi.Plugins.isEnabled(installed.id)) {
 
 The record includes `id`, `name`, `version`, `author` and `description`, plus `filename` for single-file addons. Missing text fields are empty. A refresh picks up installed and removed files. Call `get` again after a refresh to see updated metadata. Addons that need another worker's live `instance`, settings or files remain unsupported.
 
+Vencord plugins can use the [plugin registry](VENCORD_COMPAT.md#plugin-registry) on main after v0.1.11. An installed peer is visible even when disabled. Looking it up does not execute it or share its settings.
+
 ## Check whether another plugin is enabled
 
 A BetterDiscord addon can call `BdApi.Plugins.isEnabled("Example")`. A Vencord addon can import `isPluginEnabled` from `@api/PluginManager` and call `isPluginEnabled("Example")`. Use the exact plugin ID. A single-file addon also accepts its installed filename, such as `Example.plugin.js`.

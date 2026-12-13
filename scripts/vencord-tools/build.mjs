@@ -23,6 +23,33 @@ const ids = await pluginIds();
 const resources = JSON.parse(await readFile(path.join(here,"assets.json"),"utf8"));
 
 const packages = new Set();
+function recordPackages(result) {
+    for (const [name, info] of Object.entries(Object.values(result.metafile.outputs)[0].inputs)) {
+        if (!info.bytesInOutput) continue;
+        const resolved = path.resolve(root,name);
+        if (!resolved.includes("node_modules")) continue;
+        const parts = resolved.split(path.sep+"node_modules"+path.sep).at(-1).split(path.sep);
+        packages.add(parts.slice(0,parts[0].startsWith("@")?2:1).join("/"));
+    }
+}
+
+// Never load the filesystem or a network module at plugin startup. Put these
+// small, pinned dependencies in the importer only. A compiled entry carries
+// just the packages it actually references, evaluated in its own worker.
+const libraries = {};
+for (const [name, exports] of Object.entries({
+    fflate: "{ deflateSync, inflateSync }",
+    gifenc: "*",
+    "p-limit": "{ default, limitFunction }"
+})) {
+    const result = await build({
+        stdin: { contents: "export " + exports + " from " + JSON.stringify(name), resolveDir: tools },
+        absWorkingDir: root, bundle: true, write: false, format: "cjs", minify: true,
+        platform: "browser", nodePaths: [modules], charset: "ascii", metafile: true, legalComments: "none"
+    });
+    recordPackages(result);
+    libraries[name] = result.outputFiles[0].text;
+}
 for (const [file, source, globalName] of [
     ["compiler", path.join(here, "compiler.js")],
     ["host", path.join(shim, "entry.cjs"), "startHost"],
@@ -34,6 +61,7 @@ for (const [file, source, globalName] of [
         absWorkingDir: root, platform: "neutral", mainFields: ["module","main"],
         charset: "ascii", jsx: "automatic", metafile: true, legalComments: "none",
         define: { global:"globalThis", "process.env.NODE_ENV": '"production"', ...(file === "url" ? {} : { BP_PLUGIN_IDS: JSON.stringify(ids) }),
+            ...(file === "compiler" ? { BP_LIBRARIES: JSON.stringify(libraries) } : {}),
             BP_IMPORTS: JSON.stringify(supported), BP_RESOURCES: JSON.stringify(resources.filter(asset => asset.sprite)) },
         nodePaths: [modules],
         plugins: [{name:"host-imports", setup(b) {
@@ -45,13 +73,7 @@ for (const [file, source, globalName] of [
     });
     const compiled = result.outputFiles[0].text;
     const output = globalName ? "(()=>{" + compiled + "return " + globalName + ";})()" : compiled;
-    for (const [name, info] of Object.entries(Object.values(result.metafile.outputs)[0].inputs)) {
-        if (!info.bytesInOutput) continue;
-        const resolved = path.resolve(root,name);
-        if (!resolved.includes("node_modules")) continue;
-        const parts = resolved.split(path.sep+"node_modules"+path.sep).at(-1).split(path.sep);
-        packages.add(parts.slice(0,parts[0].startsWith("@")?2:1).join("/"));
-    }
+    recordPackages(result);
     await writeFile(path.join(here, file + ".min.js"), output);
     console.log(file, output.length);
 }

@@ -182,11 +182,13 @@ try {
     // plugin module byte for byte after removing only those extra records
     // and normalizing resolved dependency IDs in their maps.
     const repositoryPlayer = await readFile(player, 'utf8');
-    // The final record can itself be a shared import. Verify and split
-    // the graph terminator before discarding any extra records.
-    const endGraph = '\n])];\n';
-    if (!repositoryPlayer.endsWith(endGraph) || !imported.endsWith(endGraph))
-      throw Error('Missing Vencord source graph terminator.');
+    // Each graph records its source directory for PluginMeta. Check both
+    // actual directories before comparing the emitted modules byte for byte.
+    const graphEnd = folder => '\n]),' + JSON.stringify(folder) + '];\n';
+    const endGraph = graphEnd('spotifyControls');
+    const standaloneEnd = graphEnd('upstream');
+    if (!repositoryPlayer.endsWith(endGraph) || !imported.endsWith(standaloneEnd))
+      throw Error('Unexpected Vencord source folder or graph terminator.');
     const graph = repositoryPlayer.slice(0, -endGraph.length).split(',\n["');
     const keys = graph.filter(record => record.startsWith('@')).map(record => record.split('"', 1)[0]).sort();
     const expected = [
@@ -203,7 +205,7 @@ try {
         .replace(/"(@(?:components|utils|shared)\/[\w/]+)":"\1\.tsx?"/g, '"$1":"$1"')
         .replace(/"(@plugins\/[\w.-]+)":"\1\/index\.tsx?"/g, '"$1":"$1"') +
         record.slice(end);
-    }).join(',\n["') + endGraph;
+    }).join(',\n["') + standaloneEnd;
     if (local !== imported) throw Error('ZIP import changed the original player modules.');
     imported = repositoryPlayer;
     console.log(result.stdout.trim());

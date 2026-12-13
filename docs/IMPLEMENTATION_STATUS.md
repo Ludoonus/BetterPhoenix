@@ -21,7 +21,7 @@ The [single-file worker](LOCAL_PLUGINS.md#betterdiscord-entry-points) resolves c
 
 ### User settings
 
-The [compiler report](research/VENCORD_IMPORT.tsv) records **150 of 168** original entries compiling on main. MusicRichPresence and DevCompanion now compile from the original repository ZIP. The desktop test installs MusicRichPresence disabled and checks its source metadata. Neither entry has a verified live integration. Version 0.1.11 compiled 148 entries. Loading the [original settings API](VENCORD_COMPAT.md#user-settings) adds AutoDNDWhilePlaying, BetterRoleContext, CustomRPC, IgnoreActivities, PermissionsViewer and UserMessagesPronouns. The Windows test exercises AutoDNDWhilePlaying with local events. Live account settings and game events are still unavailable.
+The [compiler report](research/VENCORD_IMPORT.tsv) records **167 of 168** original entries compiling on main. The [shared plugin registry](VENCORD_COMPAT.md#plugin-registry), original API imports, optional libraries and TypeScript type handling account for 17 more entries. The remaining entry, `shikiCodeblocks.desktop`, requires a worker module. The count measures compilation only. MusicRichPresence and DevCompanion now compile from the original repository ZIP. The desktop test installs MusicRichPresence disabled and checks its source metadata. Neither entry has a verified live integration. Version 0.1.11 compiled 148 entries. Loading the [original settings API](VENCORD_COMPAT.md#user-settings) adds AutoDNDWhilePlaying, BetterRoleContext, CustomRPC, IgnoreActivities, PermissionsViewer and UserMessagesPronouns. The Windows test exercises AutoDNDWhilePlaying with local events. Live account settings and game events are still unavailable.
 
 ### Imports from other plugins
 

@@ -543,13 +543,67 @@ int main(int argc, char** argv) {
                 hash("a".repeat(120), 17) !== 0x985bd76a26eec7dan ||
                 new XXH64(17).update("a".repeat(32)).update("a".repeat(32)).digest() !== 0x2b1dfdb51e75bae4n)
                 throw Error("Shared hash dependency failed");
-            import { isPluginEnabled } from "@api/PluginManager";
+            import { isPluginEnabled, plugins, isSettingHidden, isSettingDisabled, hasAnyVisibleSettings,
+                pluginRequiresRestart } from "@api/PluginManager";
+            import Plugins, { PluginMeta, ExcludedPlugins } from "~plugins";
+            import { Shadow } from "types-only-module";
+            import { Type as Mixed, value as runtimeValue } from "./library/message";
+            import { deflateSync, inflateSync } from "fflate";
+            import { GIFEncoder, applyPalette, nearestColorIndex, quantize } from "gifenc";
+            import limit from "p-limit";
+            const Shadow: Shadow = 7;
+            const Mixed: Mixed = { counter: 2 };
+            if (Shadow + Mixed.counter !== 9 || runtimeValue !== value ||
+                plugins !== Plugins || plugins !== globalThis.Vencord.Plugins.plugins)
+                throw Error("Type/value binding or runtime registry identity");
+            function testPackages() {
+                const input = Uint8Array.of(82, 85, 83, 84, 0, 1, 2, 3, 4);
+                if (inflateSync(deflateSync(input)).join() !== input.join()) throw Error("DEFLATE");
+                const rgba = Uint8Array.of(255, 0, 0, 255, 0, 255, 0, 255);
+                const palette = quantize(rgba, 2);
+                const pixels = applyPalette(rgba, palette);
+                const gif = GIFEncoder();
+                gif.writeFrame(pixels, 2, 1, {palette});
+                gif.finish();
+                const bytes = gif.bytes();
+                if (pixels.length !== 2 || pixels[0] === pixels[1] ||
+                    nearestColorIndex(palette, [255, 0, 0]) !== pixels[0] ||
+                    String.fromCharCode(...bytes.slice(0, 3)) !== "GIF" || bytes.at(-1) !== 59)
+                    throw Error("GIF output");
+                const queue = limit(1);
+                const seen = [];
+                Promise.all([1,2,3].map(n => queue(async () => {
+                    seen.push(n);
+                    await Promise.resolve();
+                    seen.push(-n);
+                }))).then(() => {
+                    globalThis.queueOrder = seen.join();
+                    if (queue.pendingCount || queue.activeCount) throw Error("Queue did not drain");
+                });
+            }
             if (!isPluginEnabled("SourceSample") || isPluginEnabled("Absent")) throw Error("Registry unavailable");
             if (!globalThis.document) throw Error("Importer ran the plugin");
             export default definePlugin({
                 name: "SourceSample",
                 PanelWrapper() { throw Error("No placement declared"); },
-                start() { checkStyles(); globalThis.localValue = value; },
+                start() {
+                    if (Plugins[this.name] !== this || Plugins[this.name].start !== this.start ||
+                        Object.keys(Plugins).filter(p => p === this.name).length !== 1 ||
+                        PluginMeta[this.name].folderName !== "source-sample" || !PluginMeta[this.name].userPlugin ||
+                        !Object.isFrozen(PluginMeta[this.name]) || !Object.isFrozen(ExcludedPlugins) ||
+                        "Absent" in Plugins || Plugins["__proto__"] || Reflect.deleteProperty(Plugins, this.name))
+                        throw Error("The original export or metadata is missing");
+                    const setting = { hide: true, def: { a: { hidden() { return this.hide; }, disabled: true } } };
+                    if (!isSettingHidden(setting, setting.def.a) || !isSettingDisabled(setting, setting.def.a) ||
+                        hasAnyVisibleSettings({settings: setting}) || pluginRequiresRestart(this) ||
+                        !pluginRequiresRestart({patches: [{}]}) || pluginRequiresRestart({requiresRestart:false, patches:[{}]}))
+                        throw Error("Plugin Manager predicates");
+                    setting.hide = false;
+                    if (!hasAnyVisibleSettings({settings: setting})) throw Error("Dynamic setting still hidden");
+                    testPackages();
+                    checkStyles();
+                    globalThis.localValue = value;
+                },
                 stop() { delete globalThis.localValue; }
             });
         )TS";
@@ -575,6 +629,11 @@ int main(int argc, char** argv) {
             return 1;
         }
         std::puts("PASS Vencord managed CSS independent identity class changes toggles dynamic tags and teardown");
+        for (unsigned frame=0;frame<10;++frame) script->tick();
+        if (script->debugRun("globalThis.queueOrder") != "1,-1,2,-2,3,-3") {
+            std::puts("FAIL task ordering in p-limit"); return 1;
+        }
+        std::puts("PASS Vencord registry identity predicates type shadows GIF DEFLATE and queued work");
         std::puts("PASS Vencord upstream xxHash64 Unicode and seeded incremental input");
         imported.archiveScript(id);
         for (const auto spec : {"../other", "./missing", "@api/Unknown", "node:fs", "https://invalid.example/module.js"}) {
@@ -987,6 +1046,7 @@ int main(int argc, char** argv) {
         std::ofstream(root / L"index.ts") << R"TS(
             import definePlugin from "@utils/types";
             import { isPluginEnabled } from "@api/PluginManager";
+            import Plugins, { PluginMeta } from "~plugins";
             import PeerId from "@plugins/openInApp";
             import AnotherId from "@plugins/showHiddenChannels";
             import { findByPropsLazy, findBulk, filters } from "@webpack";
@@ -1001,7 +1061,14 @@ int main(int argc, char** argv) {
             const ready = isPluginEnabled("IndependentPeer") && isPluginEnabled("Observer");
             export default definePlugin({
                 name: "IndependentPeer",
-                start() { if (!ready || isPluginEnabled("Absent")) throw Error("Missing peer"); },
+                start() {
+                    if (!ready || isPluginEnabled("Absent")) throw Error("Missing peer");
+                    if (Plugins[this.name] !== this || Plugins.Observer || Plugins[PeerId.name] ||
+                        !Object.isFrozen(Plugins.Dormant) || Plugins.Dormant?.name !== "Dormant" ||
+                        Plugins.Dormant.start || Plugins.Dormant.settings || !PluginMeta.Dormant.userPlugin ||
+                        isPluginEnabled("Dormant") || !Object.keys(Plugins).includes("Dormant"))
+                        throw Error("Registry executed a peer, exposed a BD file, or invented an installation");
+                },
                 stop() {}
             });
         )TS";
@@ -1011,6 +1078,12 @@ int main(int argc, char** argv) {
         registry.isolateScripts(bp::fs::path(argv[2]));
         const auto observer = registry.installScript(watcher);
         const auto peer = registry.installScript(root);
+        const auto dormant = workspace / L"dormant";
+        bp::fs::create_directory(dormant);
+        std::ofstream(dormant / L"index.ts") <<
+            "import definePlugin from '@utils/types'; throw Error('Disabled module was evaluated');"
+            "export default definePlugin({name:'Dormant', start() {throw Error('Disabled plugin started');}});";
+        const auto inactive = registry.installScript(dormant);
         registry.scan();
         const auto notice = [&](const wchar_t* expected) {
             for (int i = 0; i < 80; ++i) {
@@ -1053,6 +1126,7 @@ int main(int argc, char** argv) {
         ShowWindow(client, SW_SHOWNOACTIVATE);
         if (!notice(L"peer-off")) { std::puts("FAIL registry removal"); return 1; }
         registry.archiveScript(observer);
+        registry.archiveScript(inactive);
         ShowWindow(client, SW_HIDE);
         std::puts("PASS isolated BetterDiscord and Vencord registry startup rollback toggles restart removal");
     }

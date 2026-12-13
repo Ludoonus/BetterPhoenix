@@ -6,13 +6,13 @@ The [local plugin guide](LOCAL_PLUGINS.md) documents the current QuickJS subset.
 
 For normal use, follow [Install a Vencord plugin](LOCAL_PLUGINS.md#install-a-vencord-plugin). The desktop app embeds the import tools. It runs Sucrase and a module lexer in a short-lived compiler context and validates generated JavaScript without executing the plugin. Activation runs the installed copy in a QuickJS worker. No npm install, network fetch or web renderer is required at runtime.
 
-Supported entries have a literal `definePlugin` name. The importer reads the name and [dependency list](LOCAL_PLUGINS.md#linked-plugins) from the definition using the pinned Sucrase parser. Declared dependencies must be a literal array of IDs. Each ID starts with a letter or digit and may contain ASCII letters, digits, spaces, underscores, dots or hyphens, up to 80 characters. The importer follows static local TS, TSX, JS, JSX and CSS imports, supports `?managed` CSS and a [limited host module list](../scripts/vencord-aliases.mjs). Limits are 96 modules, 1 MiB per source file, 4 MiB total source and 8 MiB compiled. General network requests, dynamic imports, browser-only plugins and arbitrary Webpack patches are unsupported.
+Supported entries have a literal `definePlugin` name. The importer reads the name and [dependency list](LOCAL_PLUGINS.md#linked-plugins) from the definition using the pinned Sucrase parser. Declared dependencies must be a literal array of IDs. Each ID starts with a letter or digit and may contain ASCII letters, digits, spaces, underscores, dots or hyphens, up to 80 characters. The importer follows static local TS, TSX, JS, JSX and CSS imports, supports `?managed` CSS and a [limited host module list](../scripts/vencord-aliases.mjs). Limits are 160 modules, 1 MiB per source file, 4 MiB total source and 8 MiB compiled. General network requests, dynamic imports, browser-only plugins and arbitrary Webpack patches are unsupported.
 
 In version 0.1.6, the importer follows static references into the same repository ZIP. It reads `@components/`, `@utils/` and `@shared/` from the corresponding folders under `src/` and `@vencord/discord-types/enums` from `packages/discord-types/enums/`. The host supplies the error boundary, Discord operations and logging. A registered adapter can fill a missing import, including in a standalone folder. A standalone import never searches parent folders.
 
 Each root has its own path boundary. All roots share the module cache, size limits and deadline. An explicit `.js` reference can resolve to a TypeScript source file if JavaScript is absent. Import the ZIP again to pick up upstream changes. Imports of `@plugins/<selected-folder>` and its subpaths share module identity with relative imports. A `file://` import reads a relative text resource under the same path and size limits. The importer keeps the text separate from executable modules, even for a TSX example. On main, the importer reads `~git-hash` from the Git archive comment and `~git-remote` from the root `package.json` repository field. It supplies the seven-character revision and GitHub owner/repository declared by the archive. These values are metadata only. A fork may still declare its upstream repository. Repacking a ZIP can discard the revision, so keep the original download. No Git installation or local checkout is required.
 
-The [pinned catalog](research/VENCORD_IMPORT.tsv) records 150 successful compilations and 18 blocked entries on main. The v0.1.11 release compiled 148 and v0.1.10 compiled 135. Versions 0.1.8 and 0.1.9 compiled 133. Version 0.1.7 compiled 131 and 0.1.6 compiled 113. The compiler does not run their code.
+The [pinned catalog](research/VENCORD_IMPORT.tsv) records 167 successful compilations and one blocked entry on main. The v0.1.11 release compiled 148 and v0.1.10 compiled 135. Versions 0.1.8 and 0.1.9 compiled 133. Version 0.1.7 compiled 131 and 0.1.6 compiled 113. The compiler does not run their code.
 
 ### Imports from other plugins
 
@@ -26,7 +26,19 @@ SpotifyControls imports the original OpenInApp definition from the full reposito
 
 Choose the complete repository for code, settings and named exports. For example, ShowConnections calls `handleLink` on OpenInApp. It needs the original module even though SpotifyControls only checks its name. Repository imports never fall back to metadata if a sibling source file is missing. Native redirect helpers remain unavailable. QuickReply and MessageClickActions resolve their imported definitions but need client-wide keyboard and message connections. The manager leaves them disabled and explains what is missing.
 
+### Plugin registry
+
+On main after v0.1.11, a Vencord worker can look up plugins through `~plugins`, `@api/PluginManager` or `Vencord.Plugins.plugins`. The selected entry and its explicitly imported siblings expose their actual exports. Only the selected entry starts. A name-only import does not create an installed plugin.
+
+Other installed Vencord files expose read-only names and descriptions, including disabled files. Each runs in a separate worker when enabled. Looking one up never evaluates its code or grants access to its functions or settings. The manager publishes changes to installed files. BetterDiscord files use [their own discovery API](LOCAL_PLUGINS.md#find-installed-plugins).
+
+`PluginMeta` carries the source folder for the selected entry and its imports. Older saved graphs and isolated peers can lack a folder name. `ExcludedPlugins` lists platform exclusions from the pinned desktop catalogue. Neither list proves that a plugin runs in Phoenix. Settings visibility and restart checks call the definition’s predicates in its own worker.
+
+The resolver also follows original modules under `src/api` inside the selected repository. Loading a registry such as `MessageAccessories` provides its original code. It cannot supply a live message stream, a Discord message cache or a member list.
+
 ### Worker utilities
+
+The importer packages only the libraries a plugin imports. It includes the pinned `gifenc` encoder, `p-limit` task queue and the synchronous `deflateSync` and `inflateSync` exports of `fflate`. The Windows worker test encodes a two-pixel GIF, checks an exact compression round trip, and runs three asynchronous tasks in order. These tests cover local operations. Cloud sync and external workers remain unavailable.
 
 **Versions 0.1.9 and later** expose `URL` and `URLSearchParams` on both the worker global and `window`. The [pinned pure JavaScript implementation](../scripts/vencord-tools/url.cjs) loads on first access. Plugins can resolve relative paths, parse hostnames, and edit repeated query parameters without starting React or a browser. Parsing a URL grants no network or navigation access.
 
@@ -34,7 +46,7 @@ The [component check](../scripts/lib/vencord-component-probe.mjs) imports unmodi
 
 Both plugin formats have a UTF-8 `TextEncoder` with `encode` and `encodeInto`. The Vencord worker bundles the original `@intrnl/xxhash64` 0.1.2 package pinned by [Vencord's lockfile](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/pnpm-lock.yaml). The [portable check](../scripts/lib/vencord-component-probe.mjs) runs the repository's original `@utils/intlHash` against ASCII, Unicode and multi-block inputs. The one-shot `hash` function is the path used by that helper. Two successive 60-byte updates can throw in the upstream streaming API, also reproduced under Node.
 
-`noBlockedMessages` and `showTimeoutDuration` now compile. Their Discord patches still need native equivalents. `ircColors` now reaches the settings page through `@plugins/editUsers` and stops at `~plugins`, the full Vencord plugin registry.
+The 17 additional entries include `ircColors`, `userVoiceShow` and `petpet`. The original `shikiCodeblocks.desktop` still requires `@vap/core/ipc` and a web worker. Compiling a browser plugin does not give Phoenix a browser runtime.
 
 The worker loads ordinary shared stylesheets before plugin styles, so equal-specificity plugin rules win even when the entry point imports its CSS first. Managed stylesheets stay under plugin control.
 

@@ -14,7 +14,7 @@ betterRoleContext	compiled
 betterRoleDot	compiled
 betterSearch	compiled
 betterSessions	compiled
-betterSettings	blocked	Vencord import failed. Error: @components/settings/tabs/plugins/index.tsx needs an unsupported import: ~plugins
+betterSettings	compiled
 betterUploadButton	compiled
 betterYoutubeEmbeds.desktop	compiled
 biggerStreamPreview	compiled
@@ -25,11 +25,11 @@ clearURLs	compiled
 clientTheme	compiled
 colorSighted	compiled
 consoleJanitor	compiled
-consoleShortcuts	blocked	Vencord import failed. Error: @debug/loadLazyChunks.ts needs an unsupported import: p-limit
+consoleShortcuts	compiled
 copyEmojiMarkdown	compiled
 copyFileContents	compiled
 copyUserURLs	compiled
-crashHandler	blocked	Vencord import failed. Error: index.ts needs an unsupported import: @api/index
+crashHandler	compiled
 customCommands	compiled
 customIdle	compiled
 customRPC	compiled
@@ -39,11 +39,11 @@ devCompanion.dev	compiled
 directFileDownload.desktop	compiled
 disableCallIdle	compiled
 dontRoundMyTimestamps	compiled
-editUsers	blocked	Vencord import failed. Error: @components/settings/tabs/plugins/index.tsx needs an unsupported import: ~plugins
+editUsers	compiled
 experiments	compiled
 expressionManager	compiled
 f8break	compiled
-fakeNitro	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: gifenc
+fakeNitro	compiled
 fakeProfileThemes	compiled
 favEmojiFirst	compiled
 fixCodeblockGap	compiled
@@ -52,18 +52,18 @@ fixSpotifyEmbeds.desktop	compiled
 forceOwnerCrown	compiled
 friendInvites	compiled
 fullSearchContext	compiled
-gameActivityToggle	blocked	Vencord import failed. Error: @components/settings/tabs/plugins/index.tsx needs an unsupported import: ~plugins
+gameActivityToggle	compiled
 gifPaste	compiled
 gifProviderSwitcher	compiled
 greetStickerPicker	compiled
-hideAttachments	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/MessageUpdater
+hideAttachments	compiled
 iLoveSpam	compiled
 ignoreActivities	compiled
 imageFilename	compiled
 imageLink	compiled
 imageZoom	compiled
 implicitRelationships	compiled
-ircColors	blocked	Vencord import failed. Error: @components/settings/tabs/plugins/index.tsx needs an unsupported import: ~plugins
+ircColors	compiled
 jumpToTop	compiled
 keepCurrentChannel	compiled
 loadingQuotes	compiled
@@ -71,8 +71,8 @@ memberCount	compiled
 mentionAvatars	compiled
 messageClickActions	compiled
 messageLatency	compiled
-messageLinkEmbeds	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/MessageAccessories
-messageLogger	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/MessageUpdater
+messageLinkEmbeds	compiled
+messageLogger	compiled
 moreQuickReactions	compiled
 musicRichPresence	compiled
 mutedServersActivityBadge	compiled
@@ -101,11 +101,11 @@ overrideForumDefaults	compiled
 pauseInvitesForever	compiled
 permissionFreeWill	compiled
 permissionsViewer	compiled
-petpet	blocked	Vencord import failed. Error: index.ts needs an unsupported import: gifenc
+petpet	compiled
 pictureInPicture	compiled
 pinDms	compiled
 plainFolderIcon	compiled
-platformIndicators	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/Badges
+platformIndicators	compiled
 previewMessage	compiled
 quickMention	compiled
 quickReply	compiled
@@ -135,7 +135,7 @@ sortFriendRequests	compiled
 spotifyControls	compiled
 spotifyCrack	compiled
 spotifyShareCommands	compiled
-startupTimings	blocked	Vencord import failed. Error: @components/settings/tabs/plugins/index.tsx needs an unsupported import: ~plugins
+startupTimings	compiled
 stickerPaste	compiled
 streamerModeOnStream	compiled
 superReactionTweaks	compiled
@@ -148,13 +148,13 @@ unindent	compiled
 unlockedAvatarZoom	compiled
 unsuppressEmbeds	compiled
 userMessagesPronouns	compiled
-userVoiceShow	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/MemberListDecorators
+userVoiceShow	compiled
 usrbg	compiled
 validReply	compiled
 validUser	compiled
 vcDoubleClick	compiled
 vcNarrator	compiled
-vencordToolbox	blocked	Vencord import failed. Error: @components/settings/tabs/plugins/index.tsx needs an unsupported import: ~plugins
+vencordToolbox	compiled
 viewIcons	compiled
 viewRaw	compiled
 voiceDownload	compiled
@@ -162,8 +162,8 @@ voiceMessages	compiled
 volumeBooster	compiled
 webContextMenus.web	compiled
 webKeybinds.web	compiled
-webPWA.browser	blocked	Vencord import failed. Error: index.tsx needs an unsupported import: @api/Themes
-webScreenShare.browser	blocked	Vencord import failed. Error: @components/settings/tabs/plugins/index.tsx needs an unsupported import: ~plugins
+webPWA.browser	compiled
+webScreenShare.browser	compiled
 webScreenShareFixes.web	compiled
 whoReacted	compiled
 xsOverlay	compiled
