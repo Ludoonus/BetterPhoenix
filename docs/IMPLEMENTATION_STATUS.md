@@ -21,7 +21,7 @@ The [single-file worker](LOCAL_PLUGINS.md#betterdiscord-entry-points) resolves c
 
 ### User settings
 
-The [compiler report](research/VENCORD_IMPORT.tsv) records **148 of 168** original entries compiling on the current branch. Loading the [original settings API](VENCORD_COMPAT.md#user-settings) adds AutoDNDWhilePlaying, BetterRoleContext, CustomRPC, IgnoreActivities, PermissionsViewer and UserMessagesPronouns. The Windows test exercises AutoDNDWhilePlaying with local events. Live account settings and game events are still unavailable.
+The [compiler report](research/VENCORD_IMPORT.tsv) records **148 of 168** original entries compiling in v0.1.11. Loading the [original settings API](VENCORD_COMPAT.md#user-settings) adds AutoDNDWhilePlaying, BetterRoleContext, CustomRPC, IgnoreActivities, PermissionsViewer and UserMessagesPronouns. The Windows test exercises AutoDNDWhilePlaying with local events. Live account settings and game events are still unavailable.
 
 ### Imports from other plugins
 
@@ -57,7 +57,7 @@ After `npm run build:desktop`, run `node scripts/check-theme-sources.mjs --downl
 
 ### Theme ZIPs
 
-Source builds after v0.1.10 read [theme ZIPs](GETTING_STARTED.md#open-a-theme-zip) through the [native archive adapter](../native/desktop/theme_archive.hpp). The picker reads only the selected CSS graph. An approved local background is read on a worker after verifying the ZIP against its preview hash. The [desktop test](../native/desktop/ui_tests.cpp) covers a mixed collection, missing and circular imports, limits, a changed archive, declined and approved images, the saved native accent and offline restart.
+Versions 0.1.11 and later read [theme ZIPs](GETTING_STARTED.md#open-a-theme-zip) through the [native archive adapter](../native/desktop/theme_archive.hpp). The picker reads only the selected CSS graph. An approved local background is read on a worker after verifying the ZIP against its preview hash. The [desktop test](../native/desktop/ui_tests.cpp) covers a mixed collection, missing and circular imports, limits, a changed archive, declined and approved images, the saved native accent and offline restart.
 
 The native editor matched all three original entry stylesheets in individual ZIPs after Windows line ending normalization. Run `node scripts/check-theme-sources.mjs --zip-preview --download` after a desktop build to repeat the comparison. It covers source loading and preview. Layout parity and linked styles require separate checks.
 
@@ -120,7 +120,7 @@ The [component reader](../native/desktop/css_rules.hpp) keeps quoted delimiters,
 
 The [native player test](../native/plugins/compat/spotify_js_live_tests.cpp) now uses the same grouped selector for a plugin query and Quick CSS. It requires exactly one result, checks the original play icon against a reference frame and verifies that adjacent controls retain their pixels. The [BetterDiscord test](../native/plugins/compat/bd_package_tests.cpp) checks class changes, ancestor changes and updated React attributes after a native click. These tests establish matching inside plugin panels only.
 
-In the current checkout, a theme can define `--ink: var(--optional)` and use `color: var(--ink, #18db82)`. If the optional variable is missing, the plugin receives the fallback. The palette and panel resolvers also accept a fallback outside a cycle encountered during expansion. A fallback within the cycle cannot repair it. A defined value of the wrong type, such as a length used as a color, still fails color validation. The resolvers follow selected references only and do not analyze cycles through unused fallback branches.
+In v0.1.11, a theme can define `--ink: var(--optional)` and use `color: var(--ink, #18db82)`. If the optional variable is missing, the plugin receives the fallback. The palette and panel resolvers also accept a fallback outside a cycle encountered during expansion. A fallback within the cycle cannot repair it. A defined value of the wrong type, such as a length used as a color, still fails color validation. The resolvers follow selected references only and do not analyze cycles through unused fallback branches.
 
 The reader implements part of [CSS Syntax](https://www.w3.org/TR/css-syntax-3/). Arbitrary selector matching, full CSS nesting, relative color calculations and more complex media or container conditions remain open. The eight native palette roles require opaque colors. Translucent scoped surfaces keep the underlying palette color. Mode selection is local to BetterPhoenix.
 

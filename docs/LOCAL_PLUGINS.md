@@ -13,13 +13,13 @@ Windows plugin panels follow the [open Phoenix window](GETTING_STARTED.md#start-
 
 **For the closest match to Vencord, choose the full repository ZIP.** BetterPhoenix follows the selected plugin’s imports into the same archive’s `src/components` folder. For example, SpotifyControls can use Vencord’s own Flex, Icons, Paragraph, Span and Text files and styles. A standalone folder can use only its own files and the built-in adapters. If you see a missing component error, try the complete ZIP.
 
-**Source builds after v0.1.10** also follow [imports from other plugins](VENCORD_COMPAT.md#imports-from-other-plugins) inside the selected repository ZIP. Review the whole source you are importing. Referenced modules run inside the selected plugin’s worker when you enable it. Other plugins keep their own switches and saved settings.
+**Versions 0.1.11 and later** also follow [imports from other plugins](VENCORD_COMPAT.md#imports-from-other-plugins) inside the selected repository ZIP. Review the whole source you are importing. Referenced modules run inside the selected plugin’s worker when you enable it. Other plugins keep their own switches and saved settings.
 
-Source builds after v0.1.10 also list [themes in mixed ZIPs](GETTING_STARTED.md#open-a-theme-zip). Choosing a theme opens Quick CSS. It never starts a plugin.
+Versions 0.1.11 and later also list [themes in mixed ZIPs](GETTING_STARTED.md#open-a-theme-zip). Choosing a theme opens Quick CSS. It never starts a plugin.
 
 The picker lists source files. A listed plugin can still need modules, Discord features or patches that the native runtime lacks. If import fails, the picker stays open so you can choose another plugin. Reopen the ZIP to add more.
 
-The importer recognizes the Vencord repository layout, individual plugin folders with an index file, and standalone BetterDiscord `.plugin.js` files. For a multi-file BetterDiscord package with a manifest, [install the extracted folder](#try-a-folder). Use ordinary, unencrypted ZIPs up to 32 MiB with at most 16,384 entries and 512 candidates. Vencord source limits are 1 MiB per module and 4 MiB per import. Standalone BetterDiscord scripts can be up to 8 MiB. Keep script filenames to letters, digits, spaces, underscores, periods and hyphens.
+The importer recognizes the Vencord repository layout, individual plugin folders with an index file, and standalone BetterDiscord `.plugin.js` files. For a multi-file JavaScript package with a manifest, [install the extracted folder](#try-a-folder). Use ordinary, unencrypted ZIPs up to 32 MiB with at most 16,384 entries and 512 candidates. Vencord source limits are 1 MiB per module and 4 MiB per import. Standalone BetterDiscord scripts can be up to 8 MiB. Keep script filenames to letters, digits, spaces, underscores, periods and hyphens.
 
 ## Install a Vencord plugin
 
@@ -115,7 +115,7 @@ To try an unchanged BetterDiscord plugin, disable the other Oneko copies first. 
 
 ### BetterDiscord entry points
 
-Source builds after v0.1.10 support [BetterDiscord classes and factories](https://docs.betterdiscord.app/plugins/introduction/structure), including arrow functions and CommonJS default exports. The [worker](../native/plugins/compat/betterdiscord.inc) supplies the metadata object before startup. The [header reader](../native/plugins/bd_metadata.hpp) handles multiple lines and repeated fields. The object includes the plugin name, ID, author, version, description when supplied, installed filename, slug, byte size, file timestamps and custom tags. Each instance owns its callbacks. Existing object exports and functions with their own lifecycle methods also work.
+Versions 0.1.11 and later support [BetterDiscord classes and factories](https://docs.betterdiscord.app/plugins/introduction/structure), including arrow functions and CommonJS default exports. The [worker](../native/plugins/compat/betterdiscord.inc) supplies the metadata object before startup. The [header reader](../native/plugins/bd_metadata.hpp) handles multiple lines and repeated fields. The object includes the plugin name, ID, author, version, description when supplied, installed filename, slug, byte size, file timestamps and custom tags. Each instance owns its callbacks. Existing object exports and functions with their own lifecycle methods also work.
 
 The worker uses the installed filename for `__filename` and a virtual `plugins` directory for `__dirname`. It cannot load Node modules. Receiving a `runAt` tag does not provide Discord's startup phases. App-specific Webpack modules still require a compatible Phoenix connection.
 

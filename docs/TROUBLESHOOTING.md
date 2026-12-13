@@ -66,7 +66,13 @@ A failed replacement keeps the prior valid selection/resources. Re-select the sa
 
 In v0.1.10 or later, reopen the original theme and choose **Quick CSS → Load linked CSS** if it uses imports. Review the sites before approving. Then choose **Use background…** again. The prompt lists the blur amount if BetterPhoenix can apply it. Check [supported wallpaper effects](GETTING_STARTED.md#wallpaper-blur) if the amount is missing. Changing the CSS alone leaves your existing saved PNG unchanged.
 
+## A theme ZIP opens the wrong list
+
+In v0.1.11 or later, open **Quick CSS → Import CSS** and select the ZIP there to see only stylesheets. The picker prefers `.theme.css` entries. If an import is missing, check its spelling and capitalization inside the archive. If the ZIP changed after preview, reopen it before approving a background. See [theme ZIPs](GETTING_STARTED.md#open-a-theme-zip).
+
 ## A plugin imports but stays disabled
+
+A plugin can load its source and still need a connection the client lacks. **No Phoenix user settings connection** means the plugin cannot read or change real account preferences. A plugin that needs Discord’s internal reply actions also cannot run yet. [BetterDiscord entry points](LOCAL_PLUGINS.md#betterdiscord-entry-points) describes what the worker can load.
 
 Check the message under **Plugins**. If it says **No Phoenix server list connection**, BetterPhoenix can read the plugin but cannot connect it to the live server rail. Reinstalling the plugin or downloading a separate API file will not fix that limitation. See [server list support](VENCORD_COMPAT.md#server-list-extensions).
 

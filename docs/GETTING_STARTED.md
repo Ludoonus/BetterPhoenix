@@ -82,7 +82,7 @@ BetterPhoenix reads supported palette variables from `html`, `:root`, `body` and
 
 ### Open a theme ZIP
 
-**Source builds after v0.1.10** can open a ZIP directly. On v0.1.10, extract the theme and [open its folder](#import-a-theme-folder).
+**Version 0.1.11 and later** can open a ZIP directly. On v0.1.10, extract the theme and [open its folder](#import-a-theme-folder).
 
 1. Open **Quick CSS → Import CSS** and choose the ZIP, or drop it onto **Quick CSS**. A single theme opens in the editor. For a collection, search the filenames, select the theme and choose **Add selected**.
 2. Review the preview. **Load linked CSS** lets you review external sites separately. To use an included wallpaper, select **Use background** and check the ZIP and image paths before approving.
