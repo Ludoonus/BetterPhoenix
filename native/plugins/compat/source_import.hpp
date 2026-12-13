@@ -31,6 +31,20 @@ inline bool generated(const fs::path& file) {
     return file.filename().wstring().ends_with(L".vencord.js");
 }
 
+// git archive records the source revision in the ZIP end record's comment.
+// Treat it as display metadata only. Never consult a local checkout.
+inline std::string_view archiveRevision(std::string_view data) {
+    constexpr size_t header = 22;
+    for (const size_t length : {40u, 64u}) {
+        if (data.size() < header + length) continue;
+        const auto end = data.substr(data.size() - header - length);
+        if (!end.starts_with("PK\x05\x06") || end[20] != static_cast<char>(length) || end[21] != 0) continue;
+        const auto hex = end.substr(header);
+        if (hex.find_first_not_of("0123456789abcdef") == std::string_view::npos) return hex;
+    }
+    return {};
+}
+
 struct Source {
     fs::path root;
     PluginArchive* archive = nullptr;
@@ -49,6 +63,20 @@ struct Source {
         if (!raw) return JS_EXCEPTION;
         std::string name(raw, bytes);
         JS_FreeCString(ctx, raw);
+        // Only the compiler can request the archive's own root manifest.
+        // It emits the repository name alone, never the manifest or a local file.
+        if (name == "~git-remote") {
+            if (!source.archive || !source.repositoryRoot) return JS_UNDEFINED;
+            try {
+                auto manifest = source.archive->read(*source.repositoryRoot + "package.json",
+                    (std::min)(source.remaining, size_t(64 * 1024)));
+                if (!manifest) return JS_UNDEFINED;
+                source.remaining -= manifest->size();
+                return JS_NewStringLen(ctx, manifest->data(), manifest->size());
+            } catch (const std::runtime_error& error) {
+                return JS_ThrowTypeError(ctx, "%s", error.what());
+            }
+        }
         // Repository aliases never fall through to the plugin folder or disk.
         std::string prefix = source.prefix;
         if (name.starts_with("@")) {
@@ -56,7 +84,7 @@ struct Source {
             struct Root { std::string_view alias, folder; };
             constexpr Root roots[] = {
                 {"@api/", "src/api/"}, {"@plugins/", "src/plugins/"},
-                {"@components/", "src/components/"}, {"@utils/", "src/utils/"},
+                {"@debug/", "src/debug/"}, {"@components/", "src/components/"}, {"@utils/", "src/utils/"},
                 {"@shared/", "src/shared/"}, {"@vencord/discord-types/enums/", "packages/discord-types/enums/"}
             };
             for (auto [alias, folder] : roots) {
@@ -156,8 +184,11 @@ inline Output compileSource(Source& source, const std::string& filename, const s
     Value file(ctx, JS_NewString(ctx, filename.c_str()));
     Value selected(ctx, JS_NewStringLen(ctx, folder.data(), folder.size()));
     // Only a repository selected from an archive may resolve another plugin.
-    JSValueConst args[] = {file.v, selected.v, JS_NewBool(ctx, source.archive && source.repositoryRoot.has_value())};
-    Value output(ctx, JS_Call(ctx, fn.v, JS_UNDEFINED, 3, args));
+    const bool repository = source.archive && source.repositoryRoot.has_value();
+    const auto hash = repository ? archiveRevision(source.archive->bytes()) : std::string_view{};
+    Value revision(ctx, hash.empty() ? JS_UNDEFINED : JS_NewStringLen(ctx, hash.data(), hash.size()));
+    JSValueConst args[] = {file.v, selected.v, JS_NewBool(ctx, repository), revision.v};
+    Value output(ctx, JS_Call(ctx, fn.v, JS_UNDEFINED, 4, args));
     output.check();
     Output package;
     package.name = output.get("name").string();

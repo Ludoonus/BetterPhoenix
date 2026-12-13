@@ -462,6 +462,17 @@ void verifyVencordZip(const fs::path& exe) {
         "Removing the original Oneko affected another plugin");
     close(app);
     launch(app,exe,{},{},folder/L"Vencord.zip");
+    chooseFromZip(app,L"musicRichPresence");
+    const auto presence=pluginBytes(plugins/L"vc-MusicRichPresence.vencord.js");
+    require(presence.find("@shared/vencordUserAgent.ts")!=std::string::npos &&
+        presence.find("exports.default=\"d2ca11f\"")!=std::string::npos &&
+        presence.find("exports.default=\"Vendicated/Vencord\"")!=std::string::npos &&
+        workers(app,exe).empty() && text(control(app,811))==L"Enable",
+        "Expected archive build metadata and a disabled installation");
+    click(app,816);
+    close(app);
+    std::puts("PASS repository build metadata, original MusicRichPresence installation and removal");
+    launch(app,exe,{},{},folder/L"Vencord.zip");
     chooseFromZip(app,L"silentMessageToggle");
     const auto chat=pluginBytes(plugins/L"vc-SilentMessageToggle.vencord.js");
     require(chat.find("@api/ChatButtons.tsx")!=std::string::npos && chat.find("@api/ChatButton.css")!=std::string::npos &&

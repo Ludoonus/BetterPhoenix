@@ -64,6 +64,65 @@ test('self aliases reuse local modules and never load sibling source', () => {
     }
 });
 
+test('Vencord build revision comes only from the selected repository archive', () => {
+    const source = new Map([
+        ['index.ts', 'import hash from "~git-hash"; import { copy } from "./other"; export default definePlugin({name:"Revision", hash, copy});'],
+        ['other.ts', 'export { default as copy } from "~git-hash";']
+    ]);
+    const realm = { readSource(key) { return source.get(key); } };
+    runInNewContext(compiler, realm);
+    const compile = (hash, archive = true) => realm.compilePlugin('index.ts', 'example', archive, hash);
+    for (const hash of ['abcd1234'.repeat(5), '01234567'.repeat(8)]) {
+        const worker = {};
+        runInNewContext(compile(hash).body, worker);
+        const [, graph] = worker.__bpSource;
+        assert.equal(graph.size, 3);
+        const cache = new Map();
+        function load(key) {
+            if (cache.has(key)) return cache.get(key).exports;
+            const [deps, init] = graph.get(key);
+            const module = { exports: {} };
+            cache.set(key, module);
+            init(module, module.exports, name => load(deps[name]));
+            return module.exports;
+        }
+        worker.definePlugin = plugin => plugin;
+        const plugin = load('index.ts').default;
+        assert.equal(plugin.hash, hash.slice(0, 7));
+        assert.equal(plugin.copy, plugin.hash);
+        assert.throws(() => compile(hash, false), /Missing Git revision/);
+    }
+    for (const hash of [undefined, '', 'abcdef0', 'x'.repeat(40), 'a'.repeat(39) + '"'])
+        assert.throws(() => compile(hash), /Missing Git revision/);
+});
+
+test('repository remote is declared by the selected archive and exposed only as owner/name', () => {
+    let manifest;
+    let reads = 0;
+    const realm = { readSource(key) {
+        if (key === 'index.ts') return 'import remote from "~git-remote"; export default definePlugin({name:"Example", remote});';
+        assert.equal(key, '~git-remote');
+        ++reads;
+        return manifest;
+    } };
+    runInNewContext(compiler, realm);
+    const compile = () => realm.compilePlugin('index.ts', 'example', true);
+    assert.throws(() => realm.compilePlugin('index.ts', 'example'), /Missing GitHub repository/);
+    assert.equal(reads, 0);
+    for (const repository of [{ url: 'git+https://github.com/example/Mod.name.git' }, 'git@github.com:example/Mod.name']) {
+        manifest = JSON.stringify({ repository, extra: 'do not emit' });
+        const { body } = compile();
+        assert.ok(body.includes('exports.default="example/Mod.name"'));
+        assert.doesNotMatch(body, /do not emit|github\.com/);
+    }
+    manifest = '{';
+    assert.throws(compile, /Invalid package.json/);
+    for (const repository of [undefined, 'https://github.com/example/repo?x', 'file:///foo', 'https://invalid.example/owner/repo']) {
+        manifest = JSON.stringify({ repository });
+        assert.throws(compile, /Missing GitHub repository/);
+    }
+});
+
 test('repository imports stay within each plugin root and preserve cycles and managed CSS identity', () => {
     const seen = [];
     const source = new Map([

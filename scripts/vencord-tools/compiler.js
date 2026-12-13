@@ -9,7 +9,7 @@ const maxModules = 96;
 // Source roots are separate namespaces, even for relative imports. The
 // platform APIs and the error boundary stay under host control.
 const packages = new Set(["@vencord/discord-types/enums", "@api/DataStore", "@api/Notifications"]);
-const roots = ["@components/", "@utils/", "@shared/", ...Array.from(packages, id => id + "/")];
+const roots = ["@debug/", "@components/", "@utils/", "@shared/", ...Array.from(packages, id => id + "/")];
 const sourceApis = new Set(["@api/UserSettings", "@api/ServerList", "@api/ChatButtons", "@api/MessageEvents", "@api/Notices", "@api/Notifications/notificationLog"]);
 const rootFor = id => roots.find(root => id.startsWith(root)) || (id.startsWith("@api/") ? "@api/" : undefined);
 const hostOnly = new Set(["@components/ErrorBoundary", "@utils/discord", "@utils/Logger"]);
@@ -87,7 +87,7 @@ function definition(source, file, tokens) {
     return { name, dependencies: (dependencies || []).join(",") };
 }
 
-globalThis.compilePlugin = function(entry, folder = "", repository = false) {
+globalThis.compilePlugin = function(entry, folder = "", repository = false, revision) {
     // Keep each plugin a separate root even when following a relative
     // import from a helper. Each explicit alias stays in the same ZIP.
     function pluginRoot(id) {
@@ -102,6 +102,31 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false) {
     const modules = new Map();
     let metadata, media = false, control = false;
     function resolve(from, specifier) {
+        if (specifier === "~git-hash" || specifier === "~git-remote") {
+            if (modules.has(specifier)) return specifier;
+            if (modules.size >= maxModules) throw Error("Plugin has too many imports.");
+            let value;
+            if (specifier === "~git-hash") {
+                if (!repository || typeof revision !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(revision))
+                    throw Error("Missing Git revision. Choose the original repository ZIP downloaded from GitHub.");
+                value = revision.slice(0, 7);
+            } else {
+                const manifest = repository && readSource("~git-remote");
+                let repo;
+                if (manifest) {
+                    try { repo = JSON.parse(manifest)?.repository; }
+                    catch { throw Error("Invalid package.json in the repository ZIP."); }
+                }
+                const url = typeof repo === "string" ? repo : repo?.url;
+                const match = typeof url === "string" && /^(?:(?:git\+)?https:\/\/github\.com\/|git@github\.com:)([a-zA-Z0-9-]+\/[\w-][\w.-]*?)(?:\.git)?$/.exec(url);
+                if (!match) throw Error("Missing GitHub repository in the ZIP's package.json.");
+                value = match[1];
+            }
+            // A real default export also supports re-exports through other modules.
+            modules.set(specifier, { deps: Object.create(null),
+                code: "exports.__esModule=true;exports.default=" + JSON.stringify(value) });
+            return specifier;
+        }
         if (hostOnly.has(specifier)) return specifier;
         if (allowed.has(specifier) && specifier.startsWith("@api/")) return specifier;
         const textOnly = specifier.startsWith("file://");

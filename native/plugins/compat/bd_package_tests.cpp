@@ -48,6 +48,22 @@ void pumpFor(std::chrono::milliseconds duration) {
 } // namespace
 
 int main(int argc, char** argv) {
+    // Simulate the fixed trailer of a Git-generated ZIP without depending on Git.
+    for (const auto length : {40u, 64u}) {
+        const std::string id(length, 'b');
+        std::string trailer("PK\x05\x06");
+        trailer.resize(22);
+        trailer[20] = static_cast<char>(length);
+        trailer += id;
+        using bp::vencord::archiveRevision;
+        if (archiveRevision("zip data" + trailer) != id || !archiveRevision(trailer.substr(1)).empty() ||
+            !archiveRevision(trailer + "x").empty()) return 1;
+        trailer[20] = 0;
+        if (!archiveRevision(trailer).empty()) return 1;
+        trailer[20] = static_cast<char>(length);
+        trailer.back() = '"';
+        if (!archiveRevision(trailer).empty()) return 1;
+    }
     if (argc == 2 && std::strcmp(argv[1],"--audit-vencord-zip")==0) {
         // The portable check verifies the digest before using this directory.
         // Compile only. Do not publish, activate, or evaluate plugin code.
