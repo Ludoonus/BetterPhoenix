@@ -230,6 +230,27 @@ inline bool check() {
     };
     if (!test(UIA_MenuControlTypeId,EVENT_SYSTEM_MENUPOPUPSTART,EVENT_SYSTEM_MENUPOPUPEND) ||
         !test(UIA_ToolTipControlTypeId,EVENT_OBJECT_SHOW,EVENT_OBJECT_HIDE)) return false;
+    // Hover can leave a tooltip on screen while a device menu opens.
+    // Removing the tooltip must restore only its portion of the panel.
+    auto menu=node(client,UIA_MenuControlTypeId,170,380,190,140);
+    auto tip=node(client,UIA_ToolTipControlTypeId,130,470,90,40);
+    if (!menu || !tip) return false;
+    const auto verify=[&](unsigned count) {
+        NotifyWinEvent(count==2 ? EVENT_OBJECT_SHOW : EVENT_OBJECT_HIDE,client,OBJID_CLIENT,CHILDID_SELF);
+        return until([&] {
+            const auto a=anchor.popovers(), b=menus.popovers();
+            if (a.count!=count || b.count!=count || !clip.applyAtWindow(surface.layer,client,b)) return false;
+            const auto kind=GetWindowRgn(surface.layer,surface.region);
+            if (!count) return kind==ERROR;
+            return kind==(count==2 ? COMPLEXREGION : SIMPLEREGION) &&
+                !PtInRegion(surface.region,px(200),px(35)) &&
+                PtInRegion(surface.region,px(110),px(35)) &&
+                !!PtInRegion(surface.region,px(110),px(95))==(count==1);
+        });
+    };
+    if (!verify(2) || !DestroyWindow(tip->window) || !verify(1) ||
+        !DestroyWindow(menu->window) || !verify(0) || surface.mismatch || GetFocus()!=fg) return false;
+    std::puts("PASS concurrent native menu and tooltip, independent release");
     std::puts("PASS focusless native menu and tooltip, partial region and restoration");
     std::puts("PASS account focus provider list row, peer, unrelated button and restoration");
     return true;

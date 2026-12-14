@@ -28,9 +28,9 @@ inline void checkNativeMenu(HWND client,HWND layer) {
     struct Region {
         HRGN handle=CreateRectRgn(0,0,0,0);
         ~Region() { if (handle) DeleteObject(handle); }
-    } actual,expected,hole;
+    } actual,expected,hole,covered;
     RECT frame{};
-    if (!actual.handle || !expected.handle || !hole.handle || !GetWindowRect(layer,&frame) ||
+    if (!actual.handle || !expected.handle || !hole.handle || !covered.handle || !GetWindowRect(layer,&frame) ||
         GetWindowRgn(layer,actual.handle)!=ERROR)
         throw std::runtime_error("Close any menus covering the panel first");
     struct Receiver {
@@ -46,6 +46,7 @@ inline void checkNativeMenu(HWND client,HWND layer) {
     const auto start=Clock::now();
     const LONG width=frame.right-frame.left,height=frame.bottom-frame.top;
     bool cut=false;
+    Clock::time_point settling{};
     std::puts("READY open one native menu over the player, then close it");
     std::fflush(stdout);
     while (Clock::now()-start<std::chrono::seconds(25)) {
@@ -58,6 +59,8 @@ inline void checkNativeMenu(HWND client,HWND layer) {
         if (!IsWindowVisible(layer) || !GetWindowRect(layer,&now) || !EqualRect(&now,&frame))
             throw std::runtime_error("Keep the client and playback stable during the menu check");
         const auto type=GetWindowRgn(layer,actual.handle);
+        if (!cut && settling!=Clock::time_point{} && type==ERROR)
+            throw std::runtime_error("Menu cutout vanished before the tooltip cleared");
         if (!cut && type!=ERROR) {
             ComPtr<IUIAutomationElement> native;
             RECT bounds{},overlap{};
@@ -66,17 +69,30 @@ inline void checkNativeMenu(HWND client,HWND layer) {
                 throw std::runtime_error("The cutout did not correspond to a visible menu");
             POINT origin{};
             if (!ClientToScreen(client,&origin)) throw std::runtime_error("Lost menu test client");
+            const auto prior=menuArea;
             menuArea=bounds;
             OffsetRect(&menuArea,-origin.x,-origin.y);
+            if (settling!=Clock::time_point{} && !EqualRect(&prior,&menuArea))
+                throw std::runtime_error("Native menu moved while checking tooltip dismissal");
             POINT point{(overlap.left+overlap.right)/2,(overlap.top+overlap.bottom)/2};
             OffsetRect(&overlap,-frame.left,-frame.top);
             if (!SetRectRgn(expected.handle,0,0,width,height) ||
                 !SetRectRgn(hole.handle,overlap.left,overlap.top,overlap.right,overlap.bottom) ||
                 CombineRgn(expected.handle,expected.handle,hole.handle,RGN_DIFF)==ERROR ||
-                !EqualRgn(expected.handle,actual.handle))
-                throw std::runtime_error("Panel region does not match the native menu overlap");
+                CombineRgn(covered.handle,actual.handle,hole.handle,RGN_AND)!=NULLREGION)
+                throw std::runtime_error("Panel still draws over the native menu");
             if (SendMessageW(layer,WM_NCHITTEST,0,MAKELPARAM(point.x,point.y))!=HTTRANSPARENT)
                 throw std::runtime_error("Panel still accepts clicks inside the native menu");
+            // The button tooltip can linger beside the menu for its exit
+            // animation. Never allow a pixel over the menu itself. Require
+            // the exact menu-only region while the same menu is still open.
+            if (!EqualRgn(expected.handle,actual.handle)) {
+                if (settling==Clock::time_point{}) settling=Clock::now();
+                if (Clock::now()-settling>std::chrono::milliseconds(250))
+                    throw std::runtime_error("Extra native cutout persisted beside the menu");
+                MsgWaitForMultipleObjectsEx(0,nullptr,8,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+                continue;
+            }
             std::printf("PASS native menu region equals independently measured overlap %ldx%ld, hit transparent\n",
                         overlap.right-overlap.left,overlap.bottom-overlap.top);
             std::fflush(stdout);
