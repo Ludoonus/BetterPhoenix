@@ -398,7 +398,9 @@ Open **Client**. BetterPhoenix looks for complete Windows x64 Phoenix installati
 
 Quit Discord from the system tray, then choose **Client → Connect Phoenix**. This saves your theme and starts the selected client. **Advanced → Check files** checks the selected files without launching Discord. Older releases call these actions **Launch Phoenix** and **Validate files**.
 
-After an update, quit Discord and reconnect once to load the renderer from the updated folder. Keep the manager running from that same folder. Supported panels and sprites move with the Phoenix window automatically. If the renderer is unavailable, they can still run in separate windows and may trail during a drag. You do not need to reinstall any plugins.
+After an update, quit Discord from the system tray and reconnect once from the updated folder. Keep that copy of BetterPhoenix running. The connected renderer moves supported panels, sprites, notifications, dialogs and in-bounds menus and tooltips with Phoenix. A menu or label that crosses the edge opens in a separate window so the whole item stays visible.
+
+**If plugins trail during a drag**, check that you started Phoenix through **Connect Phoenix** in the same copy of BetterPhoenix that is running your plugins. Starting Discord normally uses separate windows for plugin visuals. Reconnecting keeps the plugins you already installed.
 
 To use Discord without a theme, quit Discord from the system tray and choose **Open Discord normally**. Enabled plugins can still appear while the manager is open. This starts the selected installed Phoenix client directly and leaves saved settings alone. For a custom location outside the detected installations, use your Discord shortcut.
 

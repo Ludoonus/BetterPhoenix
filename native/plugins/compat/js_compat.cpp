@@ -28,6 +28,7 @@
 #include "panel_files.hpp"
 #include "popup.hpp"
 #include "dialog_backdrop.hpp"
+#include "dialog_frame.hpp"
 #include <shellapi.h>
 #include <cmath>
 #include <icu.h>
@@ -214,6 +215,9 @@ struct JsCompatRuntime::Impl {
     panel::PanelStack panelStack;
     panel::LayerOcclusion occlusion;
     panel::display::ClientLayer display;
+    panel::DialogFrame dialogFrame;
+    bool dialogInput=false;
+    bool composed() const { return display.active() || dialogFrame.active(); }
     std::unique_ptr<panel::LayerPublisher> publisher;
     RECT slotBounds{};
     sprite::Frame lastSprite{};
@@ -435,6 +439,12 @@ struct JsCompatRuntime::Impl {
         auto& self = *reinterpret_cast<Impl*>(data);
         POINT point{static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp))};
         switch (msg) {
+        case WM_MOVE:
+            // The native EDIT and hotkey fields are owned popups. Move
+            // them with the input panel, even between plugin ticks.
+            if (self.overlay==w && self.editor.window() && IsWindowVisible(w))
+                self.editor.place(w,self.hitRegions);
+            break;
         case WM_GETOBJECT:
             if (static_cast<LONG>(lp)==OBJID_CLIENT && self.controls && !self.controls->items.empty())
                 return panel::AccessiblePanel::result(wp,self.controls);
@@ -660,9 +670,11 @@ struct JsCompatRuntime::Impl {
         return true;
     }
 
-    bool createLayer(int width, int height, const wchar_t* title, bool interactive = false) {
+    bool createLayer(int width,int height,const wchar_t* title,bool interactive=false,bool modalInput=false) {
         if (!allocateBitmap(width, height)) return false;
-        overlay = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | (interactive ? 0 : WS_EX_TRANSPARENT) | WS_EX_NOACTIVATE,
+        dialogInput=modalInput;
+        const DWORD style=dialogInput ? WS_EX_NOREDIRECTIONBITMAP : WS_EX_LAYERED;
+        overlay = CreateWindowExW(style | WS_EX_TOOLWINDOW | (interactive ? 0 : WS_EX_TRANSPARENT) | WS_EX_NOACTIVATE,
             L"Static", title, WS_POPUP, 0, 0, width, height, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         if (!overlay) { clearLayer(); return false; }
         if (interactive && !SetWindowSubclass(overlay, panelProc, 1, reinterpret_cast<DWORD_PTR>(this))) {
@@ -678,6 +690,7 @@ struct JsCompatRuntime::Impl {
     }
 
     void resetDisplay() {
+        dialogFrame.close();
         const auto previous=overlay;
         const bool was=display.active();
         display.reset(overlay);
@@ -737,6 +750,7 @@ struct JsCompatRuntime::Impl {
             DestroyWindow(overlay);
         }
         overlay = nullptr;
+        dialogInput=false;
         if (anchor && anchor->menusOnly() && !hasToasts()) anchor.reset();
         releaseBitmap();
     }
@@ -819,7 +833,8 @@ struct JsCompatRuntime::Impl {
         if (!prepareDisplay(client)) { hideLayer(); return false; }
         const bool moved = placement.moved(target);
         const bool upload = changed || uploadDue;
-        if (display.active()) {
+        const bool inputOnly=display.active() || dialogInput;
+        if (inputOnly) {
             RECT old{};
             if (!GetWindowRect(overlay,&old)) { hideLayer(); return false; }
             if ((old.right-old.left!=layerWidth || old.bottom-old.top!=layerHeight) &&
@@ -841,8 +856,13 @@ struct JsCompatRuntime::Impl {
         slotBounds={target.x-origin.x,target.y-origin.y,target.x-origin.x+layerWidth,target.y-origin.y+layerHeight};
         if (!accountSlot) trackMenus(client);
         if (!applyOcclusion(true)) return false;
-        if (!panel::placeLayer(overlay,client,target,moved && (display.active() || !upload),keyboard,false,front)) { hideLayer(); return false; }
+        if (!panel::placeLayer(overlay,client,target,moved && (inputOnly || !upload),keyboard,false,front)) { hideLayer(); return false; }
         placement.follow(overlay,client,target,origin,view,edge);
+        if (dialogInput && !dialogFrame.present(overlay,client,target,origin,view,slotBounds,layerDc,
+                pixels,upload,occlusion.cutouts())) {
+            hideLayer();
+            return false;
+        }
         if (publisher) publisher->present(pixels,slotBounds,occlusion.cutouts(),upload);
         display.present(pixels,slotBounds,occlusion.cutouts(),upload);
         panelStack.presented();
@@ -3233,7 +3253,7 @@ void JsCompatRuntime::tick() {
             const auto menuDpi=scaledParent ? dpi : panelDpi_ ? panelDpi_(client) :
                 clientPid==GetCurrentProcessId() ? 96u : GetDpiForWindow(client);
             if (i->popup.tick(i->context, i->global, i->overlay, client, i->snapshot.cover.get(),
-                              i->userCss, i->panelDirty, i->userAction, menuDpi, i->display.active(),scaledParent))
+                              i->userCss, i->panelDirty, i->userAction, menuDpi, i->composed(),scaledParent))
                 i->panelDirty = true;
             if (!i->popup.active() && i->keyboard && clientPid!=GetCurrentProcessId() && GetFocus()!=i->overlay)
                 i->endFocus();
@@ -3264,9 +3284,13 @@ void JsCompatRuntime::tick() {
                 return;
             }
             const bool interactive = dialogId || !i->hitRegions.empty();
-            if (!i->overlay || i->acceptsInput != interactive) {
+            // Decide when opening the dialog. Keep the input owner stable
+            // through nested modals, DPI changes, editor focus and fallback.
+            const bool modalInput=dialogId && (i->dialogInput ||
+                ((!i->overlay || dialogChanged) && !i->settingsOnly && !i->publisher && panel::display::available(client)));
+            if (!i->overlay || i->acceptsInput!=interactive || i->dialogInput!=modalInput) {
                 i->clearLayer();
-                if (!i->createLayer(w, h, L"BetterPhoenix.Panel", interactive)) {
+                if (!i->createLayer(w,h,L"BetterPhoenix.Panel",interactive,modalInput)) {
                     lastError_ = L"Could not create the plugin panel.";
                     i->panelDirty = true;
                     return;
@@ -3321,7 +3345,7 @@ void JsCompatRuntime::tick() {
             using Edge=panel::LayerMotion::Edge;
             const auto edge=dialogId ? Edge::center : needsAccount ? Edge::bottom : notice ? Edge::topCenter : Edge::origin;
             if (!i->presentLayer(client,target,changed,origin,{width,height},edge,dialogChanged && dialogId) ||
-                (dialogId && !i->backdrop.present(i->overlay,client,origin,width,height))) {
+                (dialogId && !i->backdrop.present(i->overlay,client,origin,width,height,i->dialogInput,i->dialogFrame.active()))) {
                 i->hideLayer();
                 i->uploadDue=true;
                 i->panelDirty = true;
@@ -3335,7 +3359,7 @@ void JsCompatRuntime::tick() {
             if (i->popup.active() && !i->popup.follow(target,origin)) i->popup.close(i->context,i->global);
             i->editor.place(i->overlay,i->hitRegions);
             if (i->popup.active() || i->editor.window() || i->pressed>=0) i->tooltip.close();
-            else i->tooltip.update(i->overlay,target,i->hint,client,origin,i->display.active() ? SIZE{width,height} : SIZE{});
+            else i->tooltip.update(i->overlay,target,i->hint,client,origin,i->composed() ? SIZE{width,height} : SIZE{});
             if (i->popup.active() || !i->hint.text.empty()) i->clipTransient();
         }
         return;

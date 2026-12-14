@@ -2,6 +2,8 @@
 #include "../plugins/compat/client_layer.hpp"
 #include "../plugins/compat/panel_tooltip.hpp"
 #include "../plugins/compat/menu_surface.hpp"
+#include "../plugins/compat/dialog_frame.hpp"
+#include "../plugins/compat/dialog_backdrop.hpp"
 #include "../plugins/compat/composition_service.hpp"
 #include <thread>
 #include <atomic>
@@ -59,7 +61,7 @@ struct Worker {
     Handle process;
     DWORD threadId{};
     FrameExchange input{mapping.value,ready.value,capacity,false};
-    bool start(HWND client=nullptr) {
+    bool start(HWND client=nullptr,bool modal=false) {
         if (!input || !advance.value) return false;
         wchar_t exe[4096]{},args[144]{};
         const auto n=GetModuleFileNameW(nullptr,exe,4096);
@@ -67,7 +69,7 @@ struct Worker {
         HANDLE handles[]{mapping.value,ready.value,advance.value};
         swprintf_s(args,L"worker --produce %llu %llu %llu",reinterpret_cast<UINT_PTR>(mapping.value),
             reinterpret_cast<UINT_PTR>(ready.value),reinterpret_cast<UINT_PTR>(advance.value));
-        if (client) swprintf_s(args,L"worker --layer %llu %llu %llu",reinterpret_cast<UINT_PTR>(client),
+        if (client) swprintf_s(args,L"worker %ls %llu %llu %llu",modal?L"--modal":L"--layer",reinterpret_cast<UINT_PTR>(client),
             reinterpret_cast<UINT_PTR>(ready.value),reinterpret_cast<UINT_PTR>(advance.value));
         STARTUPINFOEXW si{};
         si.StartupInfo.cb=sizeof(si);
@@ -417,6 +419,40 @@ int presentWorker(HWND client,HANDLE acknowledged,HANDLE close) {
     return signaled?0:38;
 }
 
+int modalWorker(HWND client,HANDLE acknowledged,HANDLE close) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    Window panel;
+    if (!panel.create(0,0,marker,WS_EX_NOREDIRECTIONBITMAP)) return 70;
+    Sampler buffer;
+    if (!buffer.open()) return 71;
+    std::fill(buffer.bits,buffer.bits+strip*height,menuColor);
+    DialogFrame frame;
+    DialogBackdrop backdrop([]{});
+    bool connected=false,first=true;
+    const auto start=GetTickCount64();
+    for (;;) {
+        MSG msg{};
+        while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+        RECT view{};
+        POINT origin{};
+        if (!GetClientRect(client,&view) || !ClientToScreen(client,&origin)) return 72;
+        const LONG x=(view.right-marker)/2,y=(view.bottom-height)/2;
+        POINT target{origin.x+x,origin.y+y};
+        if (!SetWindowPos(panel.hwnd,nullptr,target.x,target.y,0,0,SWP_NOACTIVATE|SWP_NOSIZE|SWP_NOZORDER) ||
+            !frame.present(panel.hwnd,client,target,origin,{view.right,view.bottom},{x,y,x+marker,y+height},
+                buffer.mem,buffer.bits,first,{}) ||
+            !backdrop.present(panel.hwnd,client,origin,view.right,view.bottom,true,frame.active())) return 73;
+        first=false;
+        if (connected!=frame.active()) {
+            connected=frame.active();
+            SetEvent(acknowledged);
+        }
+        if (GetTickCount64()-start>12000) return 74;
+        if (MsgWaitForMultipleObjectsEx(1,&close,12,QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0) break;
+    }
+    return connected ? 0 : 75;
+}
+
 int connection() {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     RECT work{};
@@ -461,20 +497,20 @@ int connection() {
     });
     Worker worker;
     if (!worker.start(client.hwnd)) return 43;
-    const auto transition=[&] {
+    const auto transition=[&](Worker& child) {
         const auto start=GetTickCount64();
         while (GetTickCount64()-start<6000) {
             MSG msg{};
             while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
             const auto ticket=scene.prepare();
             scene.committed(ticket,comp->Commit());
-            const HANDLE waits[]{worker.ready.value,worker.process.value};
+            const HANDLE waits[]{child.ready.value,child.process.value};
             const auto result=WaitForMultipleObjects(2,waits,FALSE,10);
             if (result!=WAIT_TIMEOUT) return result==WAIT_OBJECT_0;
         }
         return false;
     };
-    if (!transition()) return 44;
+    if (!transition(worker)) return 44;
     Sampler read;
     if (!read.open()) return 45;
     const auto sample=[&](int offset,bool active,bool connected=true) {
@@ -518,13 +554,13 @@ int connection() {
     if (composedLabel(client.hwnd,worker.threadId,display::menuKey)!=menu) return 64;
     if (!SetWindowPos(client.hwnd,nullptr,x,y,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER)) return 51;
     listener.suspend=true;
-    if (!transition() || !sample(0,true,false)) return 52;
+    if (!transition(worker) || !sample(0,true,false)) return 52;
     if (composedLabel(client.hwnd,worker.threadId,display::menuKey)) return 65;
     auto fallback=WindowFromPoint(hit);
     if (!GetWindowThreadProcessId(fallback,&pid) || pid!=GetProcessId(worker.process.value) ||
         !(GetWindowLongPtrW(fallback,GWL_EXSTYLE)&WS_EX_LAYERED)) return 53;
     listener.suspend=false;
-    if (!transition() || !sample(0,true) || !labelVisible(0)) return 54;
+    if (!transition(worker) || !sample(0,true) || !labelVisible(0)) return 54;
     overlay=WindowFromPoint(hit);
     if (!GetWindowThreadProcessId(overlay,&pid) || pid!=GetProcessId(worker.process.value) ||
         !(GetWindowLongPtrW(overlay,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP)) return 55;
@@ -533,6 +569,50 @@ int connection() {
         WindowFromPoint({x+12,y+9})!=menuHit) return 66;
     if (!restored || !worker.stop() || !sample(0,false) || IsWindow(restored) ||
         IsWindow(menu) || IsWindow(menuHit)) return 50;
+    std::vector<DWORD> fill(labelWidth*labelHeight,primary);
+    CHECK_CALL(baseLayer.submit(ctx.Get(),{{2,0,0,labelWidth,labelHeight},fill.data()}));
+    CHECK_CALL(comp->Commit());
+    Worker dialog;
+    if (!dialog.start(client.hwnd,true) || !transition(dialog)) return 76;
+    const auto visibleModal=[&](int offset,int width,int h,bool shown=true) {
+        const auto pixel=[&](int dx,int dy,DWORD expected) {
+            const auto got=GetPixel(read.dc,x+offset+dx,y+dy);
+            if (got==CLR_INVALID) return false;
+            return std::abs(int(GetRValue(got))-int((expected>>16)&255))<=4 &&
+                std::abs(int(GetGValue(got))-int((expected>>8)&255))<=4 &&
+                std::abs(int(GetBValue(got))-int(expected&255))<=4;
+        };
+        // The black backing pixel at 135/255 opacity leaves 120/255 of
+        // the background. Sample both corners to check the scale transform.
+        const auto shade=shown ? 0xff2b6a51u : primary;
+        for (int i=0;i<32;++i) {
+            if (FAILED(DwmFlush())) return false;
+            if (pixel(3,3,shade) && pixel(width-4,h-4,shade) &&
+                pixel(width/2,h/2,shown ? menuColor : primary)) return true;
+        }
+        return false;
+    };
+    const auto image=composedLabel(client.hwnd,dialog.threadId,display::dialogKey);
+    if (!image || !visibleModal(0,labelWidth,labelHeight)) return 77;
+    const auto shadeHit=WindowFromPoint({x+5,y+5});
+    const auto inputHit=WindowFromPoint({x+labelWidth/2,y+labelHeight/2});
+    if (GetPropW(shadeHit,L"BetterPhoenix.DialogClient")!=client.hwnd ||
+        GetWindowThreadProcessId(inputHit,nullptr)!=dialog.threadId || inputHit==image || shadeHit==inputHit) return 78;
+    if (!SetWindowPos(client.hwnd,nullptr,x+100,y,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER) ||
+        !visibleModal(100,labelWidth,labelHeight)) return 79;
+    if (!SetWindowPos(client.hwnd,nullptr,x,y,labelWidth-28,labelHeight-36,SWP_NOACTIVATE|SWP_NOZORDER) ||
+        !visibleModal(0,labelWidth-28,labelHeight-36)) return 80;
+    listener.suspend=true;
+    if (!transition(dialog) || !visibleModal(0,labelWidth-28,labelHeight-36) ||
+        composedLabel(client.hwnd,dialog.threadId,display::dialogKey) ||
+        WindowFromPoint({x+5,y+5})!=shadeHit) return 81;
+    listener.suspend=false;
+    if (!transition(dialog) || !visibleModal(0,labelWidth-28,labelHeight-36) ||
+        composedLabel(client.hwnd,dialog.threadId,display::dialogKey)!=image ||
+        WindowFromPoint({x+90,y+72})!=inputHit) return 82;
+    if (!dialog.stop() || IsWindow(image) || IsWindow(inputHit) || IsWindow(shadeHit) ||
+        !visibleModal(0,labelWidth-28,labelHeight-36,false)) return 83;
+    std::puts("PASS modal pixels, dimmer corners, movement, resize, fallback, input identity and cleanup");
     std::puts("PASS live surface resize keeps input, commits new pixels and preserves visual order");
     std::puts("PASS menu above notification and panel, gap hit testing, client motion, fallback and reconnect");
     std::puts("PASS visible native tooltip pixels move with client, reconnect and retire");
@@ -545,9 +625,10 @@ int connection() {
 int wmain(int argc,wchar_t** argv) {
     if (argc==1) return transport();
     if (argc==2 && !wcscmp(argv[1],L"--connection")) return connection();
-    if (argc==5 && !wcscmp(argv[1],L"--layer")) {
+    if (argc==5 && (!wcscmp(argv[1],L"--layer") || !wcscmp(argv[1],L"--modal"))) {
         const auto number=[](const wchar_t* s){return _wcstoui64(s,nullptr,10);};
-        return presentWorker(reinterpret_cast<HWND>(number(argv[2])),reinterpret_cast<HANDLE>(number(argv[3])),reinterpret_cast<HANDLE>(number(argv[4])));
+        const auto worker=!wcscmp(argv[1],L"--modal") ? modalWorker : presentWorker;
+        return worker(reinterpret_cast<HWND>(number(argv[2])),reinterpret_cast<HANDLE>(number(argv[3])),reinterpret_cast<HANDLE>(number(argv[4])));
     }
     if (argc==2 && !wcscmp(argv[1],L"--visible")) return visible();
     if (argc==5 && !wcscmp(argv[1],L"--produce")) {

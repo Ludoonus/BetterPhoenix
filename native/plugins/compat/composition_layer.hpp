@@ -15,6 +15,7 @@ class CompositionLayer {
     Ptr<IDCompositionVisual> root_,visual_;
     Ptr<IDCompositionSurface> surface_;
     UINT width_{},height_{};
+    SIZE fillSize_{};
     std::uint64_t sequence_{};
     HRESULT paint(ID3D11DeviceContext* context,IDCompositionSurface* surface,const VisualFrame& frame) {
         Ptr<IDXGISurface> update;
@@ -60,7 +61,29 @@ public:
         visual_.Reset();
         surface_.Reset();
         width_=height_=0;
+        fillSize_={};
         return S_OK;
+    }
+    bool visible() const { return visual_!=nullptr; }
+    // A dialog backdrop is one constant premultiplied pixel. Scale the
+    // visual on resize and never copy the native client or its contents.
+    HRESULT dim(ID3D11DeviceContext* context,HWND client,BYTE alpha) {
+        RECT bounds{};
+        if (!GetClientRect(client,&bounds)) return E_FAIL;
+        if (IsRectEmpty(&bounds)) return clear();
+        if (visual_ && fillSize_.cx==bounds.right && fillSize_.cy==bounds.bottom) return S_FALSE;
+        HRESULT hr{};
+        if (!visual_) {
+            const DWORD color=DWORD(alpha)<<24;
+            hr=submit(context,{{sequence_+1,0,0,1,1},&color},true);
+            if (FAILED(hr)) return hr;
+            hr=visual_->SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+            if (FAILED(hr)) return hr;
+        }
+        const D2D_MATRIX_3X2_F transform{float(bounds.right),0,0,float(bounds.bottom),0,0};
+        hr=visual_->SetTransform(transform);
+        if (SUCCEEDED(hr)) fillSize_={bounds.right,bounds.bottom};
+        return hr;
     }
     // Run on either the frame event or process exit. Exit takes priority over
     // pending frames, so a dead worker cannot repaint its last panel.
@@ -76,7 +99,7 @@ public:
         default: return E_INVALIDARG;
         }
     }
-    HRESULT submit(ID3D11DeviceContext* context,const VisualFrame& frame) {
+    HRESULT submit(ID3D11DeviceContext* context,const VisualFrame& frame,bool behind=false) {
         if (!context || !root_ || !device_ || !frame.valid(FrameExchange::maxBytes)) return E_INVALIDARG;
         const auto& f=frame.info;
         if (f.sequence<=sequence_) return S_FALSE;
@@ -100,7 +123,7 @@ public:
         if (FAILED(hr=child->SetOffsetX(float(f.x))) || FAILED(hr=child->SetOffsetY(float(f.y)))) return hr;
         // With no reference sibling, FALSE puts the new layer above every
         // existing child. The client's own content can itself be a child.
-        if (!visual_ && FAILED(hr=root_->AddVisual(child.Get(),FALSE,nullptr))) return hr;
+        if (!visual_ && FAILED(hr=root_->AddVisual(child.Get(),behind ? TRUE : FALSE,nullptr))) return hr;
         visual_=child;
         surface_=next;
         width_=f.width;

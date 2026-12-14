@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "layer_motion.hpp"
+#include "visual_endpoint.hpp"
 
 #include <windows.h>
 #include <commctrl.h>
@@ -11,11 +12,25 @@ namespace bp::compat::panel {
 // A uniform alpha window keeps the client dim without copying its pixels
 // or allocating a client-sized compositing surface in each plugin.
 class DialogBackdrop {
-    HWND window_{};
+    HWND window_{},tint_{};
     HWND panel_{};
-    LayerMotion placement_;
+    LayerMotion placement_,tintPlacement_;
     std::function<void()> dismiss_;
 
+    // SS_BLACKRECT follows the system shadow color, which can be gray.
+    // Use true black to match the premultiplied compositor backdrop.
+    static LRESULT CALLBACK paint(HWND window,UINT message,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
+        if (message==WM_ERASEBKGND) return 1;
+        if (message==WM_PAINT) {
+            PAINTSTRUCT ps{};
+            if (const auto dc=BeginPaint(window,&ps)) {
+                FillRect(dc,&ps.rcPaint,static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+                EndPaint(window,&ps);
+            }
+            return 0;
+        }
+        return DefSubclassProc(window,message,w,l);
+    }
     static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
         auto& self=*reinterpret_cast<DialogBackdrop*>(data);
         switch (message) {
@@ -46,6 +61,12 @@ public:
     DialogBackdrop& operator=(const DialogBackdrop&)=delete;
     ~DialogBackdrop() { close(); }
     void close() {
+        tintPlacement_.reset();
+        if (tint_) {
+            RemovePropW(tint_,L"BetterPhoenix.DialogClient");
+            DestroyWindow(tint_);
+            tint_=nullptr;
+        }
         placement_.reset();
         if (!window_) return;
         if (GetCapture()==window_) ReleaseCapture();
@@ -54,27 +75,48 @@ public:
         window_=nullptr;
         panel_=nullptr;
     }
-    bool present(HWND panel, HWND client, POINT origin, int width, int height) {
+    bool present(HWND panel,HWND client,POINT origin,int width,int height,bool separate=false,bool composed=false) {
+        constexpr DWORD base=WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE;
         if (!window_) {
-            window_=CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                L"Static", L"BetterPhoenix.Backdrop", WS_POPUP | SS_BLACKRECT | SS_NOTIFY,
+            window_=CreateWindowExW(base|(separate ? WS_EX_NOREDIRECTIONBITMAP : WS_EX_LAYERED),
+                L"Static",L"BetterPhoenix.Backdrop",WS_POPUP|SS_BLACKRECT|SS_NOTIFY,
                 0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
             if (!window_ || !SetWindowSubclass(window_,procedure,1,reinterpret_cast<DWORD_PTR>(this)) ||
-                !SetLayeredWindowAttributes(window_,0,135,LWA_ALPHA)) {
+                (!separate && (!SetWindowSubclass(window_,paint,2,0) ||
+                    !SetLayeredWindowAttributes(window_,0,display::dialogShade,LWA_ALPHA)))) {
                 close();
                 return false;
             }
         }
         panel_=panel;
-        if (GetPropW(window_,L"BetterPhoenix.DialogClient")!=client &&
-            !SetPropW(window_,L"BetterPhoenix.DialogClient",client)) return false;
-        RECT old{};
-        if (GetWindow(panel,GW_HWNDNEXT)==window_ && IsWindowVisible(window_) && GetWindowRect(window_,&old) &&
-            old.left==origin.x && old.top==origin.y && old.right-old.left==width && old.bottom-old.top==height)
+        const auto place=[&](HWND window,HWND above,LayerMotion& motion) {
+            if (GetPropW(window,L"BetterPhoenix.DialogClient")!=client &&
+                !SetPropW(window,L"BetterPhoenix.DialogClient",client)) return false;
+            RECT old{};
+            if (GetWindow(above,GW_HWNDNEXT)==window && IsWindowVisible(window) && GetWindowRect(window,&old) &&
+                old.left==origin.x && old.top==origin.y && old.right-old.left==width && old.bottom-old.top==height)
+                return true;
+            if (!SetWindowPos(window,above,origin.x,origin.y,width,height,
+                SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_SHOWWINDOW)) return false;
+            motion.follow(window,client,origin,origin,{width,height},LayerMotion::Edge::fill);
             return true;
-        if (!SetWindowPos(window_,panel,origin.x,origin.y,width,height,
-            SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_SHOWWINDOW)) return false;
-        placement_.follow(window_,client,origin,origin,{width,height},LayerMotion::Edge::fill);
+        };
+        if (!place(window_,panel,placement_)) return false;
+        // In the connected path the dismissal window never changes or loses
+        // capture. A passive shade is only needed until a frame is committed.
+        if (separate && !composed) {
+            if (!tint_) {
+                tint_=CreateWindowExW(base|WS_EX_LAYERED|WS_EX_TRANSPARENT,L"Static",L"",
+                    WS_POPUP|WS_DISABLED|SS_BLACKRECT,0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+                if (!tint_ || !SetWindowSubclass(tint_,paint,2,0) ||
+                    !SetLayeredWindowAttributes(tint_,0,display::dialogShade,LWA_ALPHA)) return false;
+            }
+            return place(tint_,window_,tintPlacement_);
+        }
+        if (tint_ && IsWindowVisible(tint_)) {
+            tintPlacement_.reset();
+            ShowWindow(tint_,SW_HIDE);
+        }
         return true;
     }
 };

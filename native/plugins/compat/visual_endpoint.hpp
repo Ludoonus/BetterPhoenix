@@ -11,7 +11,10 @@ inline constexpr wchar_t layerKey[]=L"BetterPhoenix.LayerClient";
 inline constexpr wchar_t toastKey[]=L"BetterPhoenix.ToastClient";
 inline constexpr wchar_t tooltipKey[]=L"BetterPhoenix.TooltipClient";
 inline constexpr wchar_t menuKey[]=L"BetterPhoenix.MenuVisualClient";
+inline constexpr wchar_t dialogKey[]=L"BetterPhoenix.DialogVisualClient";
+inline constexpr BYTE dialogShade=135;
 inline const wchar_t* passiveOwnerKey(HWND layer,HWND client) {
+    if (GetPropW(layer,dialogKey)==client) return dialogKey;
     if (GetPropW(layer,menuKey)==client) return menuKey;
     if (GetPropW(layer,tooltipKey)==client) return tooltipKey;
     if (GetPropW(layer,toastKey)==client) return toastKey;
@@ -36,6 +39,12 @@ struct Handle {
     void reset(HANDLE h=nullptr) { if (value) CloseHandle(value); value=h; }
     explicit operator bool() const { return value!=nullptr; }
 };
+inline bool available(HWND client) {
+    if (!client) return false;
+    Handle event;
+    event.reset(OpenEventW(EVENT_MODIFY_STATE,FALSE,(endpoint(client)+L".discover").c_str()));
+    return static_cast<bool>(event);
+}
 inline size_t capacity(unsigned tier) {
     constexpr size_t limits[]{64*1024,512*1024,2*1024*1024,4*1024*1024};
     return tier<4 ? limits[tier] : 0;

@@ -382,14 +382,45 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
         return fail("DOM listener");
     dialogKey(runtime,VK_ESCAPE);
     if (!check("!rootNode.isConnected && !rootNode.parentNode")) return fail("DOM detach");
+    FrameReceiver formFrames;
+    if (!formFrames.listen(client)) return fail("form listener");
     runtime.debugRun("mode='form'");
-    if (!open() || !activate("Allow & remember") || !check("events.at(-1)===true && events.at(-2)==='element'") ||
+    if (!open() || !formFrames.capture(client,dialogImage(runtime.keyboardPanel()),runtime.keyboardPanel()))
+        return fail("connected form frame");
+    const auto formInput=runtime.keyboardPanel();
+    if (!activate("Allow & remember") || !check("events.at(-1)===true && events.at(-2)==='element'") ||
         !activate("Cancel") || !check("events.at(-1)===true && !document.activeElement.checked") ||
         !check("document.querySelector('textarea').value==='First\\n<line>'") ||
-        !activate("Nick") || !typeSetting(runtime,L"Ada",VK_RETURN) || !check("events.at(-1)==='Ada'") ||
+        !activate("Nick")) return fail("native HTML settings activation");
+    const auto nickname=testEdit(runtime);
+    formFrames.reader->acknowledge(GetTickCount64());
+    runtime.tick();
+    DWORD cloak{};
+    if (!nickname || testEdit(runtime)!=nickname || runtime.keyboardPanel()!=formInput ||
+        FAILED(DwmGetWindowAttribute(dialogImage(formInput),DWMWA_CLOAKED,&cloak,sizeof(cloak))) ||
+        !(cloak&DWM_CLOAKED_APP)) return fail("editor changed during handoff");
+    // Dragging moves the input window before the next JS turn. The EDIT
+    // must keep its exact offset without running a single plugin callback.
+    RECT formBox{},fieldBox{};
+    if (!GetWindowRect(formInput,&formBox) || !GetWindowRect(nickname,&fieldBox)) return fail("field bounds");
+    const auto ticks=runtime.tickCount();
+    for (int delta:{25,-12,37,0}) {
+        RECT shifted=fieldBox,now{};
+        OffsetRect(&shifted,delta,-delta);
+        if (!SetWindowPos(formInput,nullptr,formBox.left+delta,formBox.top-delta,0,0,
+                SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOZORDER) ||
+            !GetWindowRect(nickname,&now) || !EqualRect(&now,&shifted) || runtime.tickCount()!=ticks)
+            return fail("field position without tick");
+    }
+    formFrames.reader->acknowledge(0);
+    runtime.tick();
+    if (testEdit(runtime)!=nickname || runtime.keyboardPanel()!=formInput || !formFrames.reader->closed() ||
+        !typeSetting(runtime,L"Ada",VK_RETURN) || !check("events.at(-1)==='Ada'") ||
         !activate("Notes") || !typeSetting(runtime,L"one\rtwo",VK_TAB) || !check("events.at(-1)==='one\\ntwo'") ||
         !activate("Confirm") || !check("events.at(-1)==='form'")) return fail("native HTML settings");
     dialogKey(runtime,VK_ESCAPE);
+    if (IsWindow(nickname) || dialogShade(client)) return fail("editor retirement");
+    std::puts("PASS connected settings preserve the same native text editor through handoff and fallback");
     for (const auto* mode:{"mode='dynamic'","mode='invalid'","mode='broken'"}) {
         runtime.debugRun(mode);
         if (runtime.editSettings({}).find("\"dialog\":true")!=std::string::npos ||

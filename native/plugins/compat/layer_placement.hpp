@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <windows.h>
+#include "visual_endpoint.hpp"
 
 namespace bp::compat::panel {
 inline bool belongsToClient(HWND window,HWND client) {
     return GetPropW(window,L"BetterPhoenix.LayerClient")==client ||
         GetPropW(window,L"BetterPhoenix.ToastClient")==client ||
+        GetPropW(window,display::dialogKey)==client ||
         GetPropW(window,L"BetterPhoenix.DialogClient")==client;
 }
 inline bool placeLayer(HWND overlay, HWND client, POINT target, bool moved, bool keyboard, bool passive=false, bool front=false) {

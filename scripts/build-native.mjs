@@ -509,6 +509,8 @@ async function build(config) {
             !bd.stdout.includes('PASS folder example original CSS pixels click notice persisted count cleanup') ||
             !bd.stdout.includes('PASS BetterDiscord utilities tree settings classes live aliases and debounce') ||
             !bd.stdout.includes('PASS BetterDiscord passive toast pixels, client coordinates, idle suppression and hide') ||
+            !bd.stdout.includes('PASS connected dialog exact pixels idle nested keys fallback capture and single dismissal') ||
+            !bd.stdout.includes('PASS connected settings preserve the same native text editor through handoff and fallback') ||
             !bd.stdout.includes('PASS BetterDiscord dialog React state nested alert key reuse 150% DPI scroll input dismiss shutdown') ||
             !bd.stdout.includes('PASS BetterDiscord native settings private receiver lazy drawer dependency scope object identity text and component cleanup') ||
             !bd.stdout.includes('PASS BetterDiscord notice pixels native action close timeout idempotence and shutdown') ||

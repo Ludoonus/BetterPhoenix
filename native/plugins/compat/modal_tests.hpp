@@ -1,9 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "frame_receiver_test.hpp"
+#include <cstring>
 #include <objbase.h>
+#include <dwmapi.h>
 #include <gdiplus.h>
 
 namespace bp::test {
+inline HWND dialogImage(HWND input) {
+    struct Match { HWND panel,bitmap; } search{input,nullptr};
+    EnumThreadWindows(GetCurrentThreadId(),[](HWND w,LPARAM lp)->BOOL {
+        auto& match=*reinterpret_cast<Match*>(lp);
+        if (GetWindow(w,GW_OWNER)!=match.panel || !GetPropW(w,compat::panel::display::dialogKey)) return TRUE;
+        match.bitmap=w;
+        return FALSE;
+    },reinterpret_cast<LPARAM>(&search));
+    return search.bitmap;
+}
 inline HWND dialogShade(HWND client) {
     struct Find { HWND owner, found; } state{client,nullptr};
     EnumThreadWindows(GetCurrentThreadId(),[](HWND w, LPARAM data)->BOOL {
@@ -154,6 +167,52 @@ inline bool betterDiscordDialogs(HWND client, const fs::path& workspace) {
     if (!clickPanel(runtime,client,550,r.bottom-32) || runtime.debugRun("events.slice(-2).join()")!="confirm,close" ||
         dialogShade(client) || runtime.overlayVisible()) return state("scroll action");
 
+    // Start a renderer only after verifying the standalone desktop path.
+    FrameReceiver frames;
+    if (!frames.listen(client)) return state("dialog listener");
+    runtime.debugRun("openTest('Connected')");
+    if (!centeredDialog(runtime,client,440,r)) return state("connected geometry");
+    const auto input=runtime.keyboardPanel(), dimmer=dialogShade(client);
+    const auto image=dialogImage(input);
+    const auto visibleFallback=[&] {
+        DWORD flags{};
+        return image && SUCCEEDED(DwmGetWindowAttribute(image,DWMWA_CLOAKED,&flags,sizeof(flags))) &&
+            !(flags&DWM_CLOAKED_APP) && IsWindowVisible(image);
+    };
+    if (!input || !dimmer || !visibleFallback() || GetPropW(image,compat::panel::display::layerKey) ||
+        !(GetWindowLongPtrW(input,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP) ||
+        !(GetWindowLongPtrW(dimmer,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP) ||
+        !frames.capture(client,image,input)) return state("dialog frame or input");
+    int wFrame{},hFrame{};
+    std::vector<uint8_t> actual;
+    if (!runtime.paintCompositorSurface(actual,wFrame,hFrame) ||
+        actual.size()!=frames.frame.bytes() || std::memcmp(actual.data(),frames.frame.pixels,actual.size()))
+        return state("dialog source pixels");
+    frames.reader->acknowledge(GetTickCount64());
+    runtime.tick();
+    compat::panel::VisualFrame idle{};
+    if (visibleFallback() || runtime.keyboardPanel()!=input || dialogShade(client)!=dimmer ||
+        frames.reader->receive(idle)!=compat::panel::FrameExchange::Result::empty) return state("dialog handoff");
+    runtime.debugRun("BdApi.alert('Nested','Keep the same input')");
+    if (!centeredDialog(runtime,client,440,r) || runtime.keyboardPanel()!=input || dialogImage(input)!=image ||
+        frames.reader->receive(idle)!=compat::panel::FrameExchange::Result::ready || !idle.pixels)
+        return state("connected nested alert");
+    dialogKey(runtime,VK_ESCAPE);
+    if (!centeredDialog(runtime,client,440,r) || runtime.keyboardPanel()!=input ||
+        runtime.debugRun("document.body.childNodes.length===1 && events.length===8")!="true")
+        return state("connected nested escape");
+    SendMessageW(dimmer,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(4,4));
+    frames.reader->acknowledge(0);
+    runtime.tick();
+    if (runtime.keyboardPanel()!=input || dialogShade(client)!=dimmer || !visibleFallback() ||
+        !frames.reader->closed() || GetCapture()!=dimmer) return state("dialog disconnect and capture");
+    SendMessageW(dimmer,WM_LBUTTONUP,0,MAKELPARAM(4,4));
+    runtime.tick();
+    if (runtime.overlayVisible() || IsWindow(image) || IsWindow(dimmer) || GetCapture()==dimmer ||
+        runtime.debugRun("events.length===10 && events.slice(-2).join()==='cancel,close'")!="true")
+        return state("connected backdrop dismissal");
+    std::puts("PASS connected dialog exact pixels idle nested keys fallback capture and single dismissal");
+
     runtime.debugRun("openTest('Stop without accepting'); BdApi.UI.alert('Nested','Stop both')");
     if (!centeredDialog(runtime,client,440,r)) return false;
     ShowWindow(client,SW_HIDE);
@@ -161,7 +220,7 @@ inline bool betterDiscordDialogs(HWND client, const fs::path& workspace) {
     if (runtime.overlayVisible() || dialogShade(client)) return state("hidden");
     ShowWindow(client,SW_SHOWNOACTIVATE);
     if (!centeredDialog(runtime,client,440,r) || !runtime.invokeLifecycle("stop") ||
-        runtime.debugRun("!document.bpDialog && !document.body.firstChild && !document.head.firstChild && events.length===8")!="true")
+        runtime.debugRun("!document.bpDialog && !document.body.firstChild && !document.head.firstChild && events.length===10")!="true")
         return state("shutdown");
     runtime.stop();
     if (dialogShade(client) || panelFor(client)) return false;

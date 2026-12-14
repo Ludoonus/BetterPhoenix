@@ -452,13 +452,23 @@ Physical dragging in Phoenix during a voice session and transitions between moni
 
 ### Connected plugin menus
 
-The [menu surface](../native/plugins/compat/menu_surface.hpp) keeps the same Windows input target for keyboard commands, pointer capture and dismissal. When its parent is connected, the whole menu fits inside the client and the renderer acknowledges its frame, the client draws the menu above notifications and panels. A menu that extends past the client edge uses its complete window bitmap. Native popup cutouts apply to both display paths and input. Dialogs still use independent windows.
+The [menu surface](../native/plugins/compat/menu_surface.hpp) keeps the same Windows input target for keyboard commands, pointer capture and dismissal. When its parent is connected, the whole menu fits inside the client and the renderer acknowledges its frame, the client draws the menu above notifications and panels. A menu that extends past the client edge uses its complete window bitmap. Native popup cutouts apply to both display paths and input.
 
 - The [original SpotifyControls test](../native/plugins/compat/spotify_js_live_tests.cpp) opened the song menu at 125%, 150%, 200% and 100% in that order. Its widths were 300, 360, 480 and 240 physical pixels. The original Copy Song Link callback returned the fixture track URL at all four scales, including after a forced renderer disconnect. The test used a private output queue.
 - A [BetterDiscord fixture](../native/plugins/compat/bd_package_tests.cpp) expanded a three-column menu and collapsed one column before running its selected callback. The [surface test](../native/plugins/compat/menu_surface_test.hpp) checked transparent gaps, overlapping native popups, idle frame suppression and recovery after crossing the client edge.
 - A 640 × 312 panel needs 780 KiB of pixels. When it outgrew the 512 KiB mapping, the same input window survived the change. The [two-process Windows test](../native/probe/composition_test.cpp) verified the new buffer by sampling a different color. In five consecutive runs, menu pixels appeared above a notification and panel, a gap exposed the panel to input, and the menu moved 100 pixels with the test client. The test also disconnected the renderer, restored it and checked for stale windows.
 
 These checks use test-owned Windows clients. They do not establish live mixed-monitor behavior, native channel-list reflow or ordering within a voice call.
+
+### Connected plugin dialogs
+
+Starting in v0.1.28, the [dialog frame](../native/plugins/compat/dialog_frame.hpp) keeps a stable native owner for keyboard focus and editable fields. When the client accepts a frame, the [renderer](../native/plugins/compat/composition_service.hpp) draws the dialog and a black background at 135/255 opacity. The background uses one stretched pixel. No screenshot or client-sized shared bitmap is needed. A separate bitmap and uniform shade remain available during a disconnect.
+
+- The [BetterDiscord dialog fixture](../native/plugins/compat/modal_tests.hpp) compared the connected frame with the worker's original pixels, verified idle suppression and dismissed a nested alert. A forced disconnect between mouse-down and mouse-up preserved capture and fired cancel and close once each.
+- The [settings fixture](../native/plugins/compat/bd_settings_tests.hpp) kept the same Windows text field through handoff and fallback. The previous runtime failed a four-move regression without a plugin tick. The corrected runtime kept the field at the same offset, then accepted the typed value.
+- Three consecutive [hardware checks](../native/probe/composition_test.cpp) sampled the dialog and opposite corners of the dimmed test client. The checks covered a 100-pixel move, a resize, renderer shutdown, reconnection and cleanup. Using a system shadow brush had produced a gray fallback. Painting black explicitly made the color match within four levels per RGB channel.
+
+The manager’s own settings windows use normal Windows drawing. An active text field is still a native control. The move test checks its position synchronously and makes no claim about physical display latency.
 
 ### Plugin movement in Phoenix 2.0.101321
 

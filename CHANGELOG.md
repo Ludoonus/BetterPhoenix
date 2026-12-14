@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.28 — 2026-12-14
 
 - Move plugin context menus with the connected client. Keep the full menu visible at the window edge and leave native popups clickable.
 - Preserve panel input when changing display scale requires a larger frame buffer.
+- Move dialogs and their backgrounds with Phoenix. Keep native text fields aligned between plugin updates. [Release notes](docs/releases/v0.1.28.md)
 
 ## 0.1.27 — 2026-12-14
 

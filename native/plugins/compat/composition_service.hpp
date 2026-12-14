@@ -16,9 +16,13 @@ class Service {
         const wchar_t* ownerKey{};
         Handle worker,mapping;
         std::unique_ptr<FrameExchange> input;
-        std::unique_ptr<CompositionLayer> visual;
+        Ptr<IDCompositionVisual> dialogs,modal;
+        std::unique_ptr<CompositionLayer> visual,shade;
         bool presented{};
-        ~Peer() { if (input) input->acknowledge(0); }
+        ~Peer() {
+            if (input) input->acknowledge(0);
+            if (modal && dialogs) dialogs->RemoveVisual(modal.Get());
+        }
     };
     static constexpr size_t maxPeers=16;
     Scene& scene_;
@@ -29,7 +33,7 @@ class Service {
     Ptr<ID3D11Device> gpu_;
     Ptr<ID3D11DeviceContext> context_;
     Ptr<IDCompositionDevice> device_;
-    Ptr<IDCompositionVisual> group_,feedback_,panels_;
+    Ptr<IDCompositionVisual> group_,feedback_,dialogs_,panels_;
     std::vector<std::unique_ptr<Peer>> peers_;
     bool failed_{};
     ULONGLONG idleSince_{};
@@ -41,7 +45,9 @@ class Service {
             nullptr,0,D3D11_SDK_VERSION,&gpu_,nullptr,&context_)) || FAILED(gpu_.As(&dxgi)) ||
             FAILED(DCompositionCreateDevice(dxgi.Get(),IID_PPV_ARGS(&device_))) ||
             FAILED(device_->CreateVisual(&group_)) || FAILED(device_->CreateVisual(&feedback_)) ||
-            FAILED(device_->CreateVisual(&panels_)) || FAILED(group_->AddVisual(panels_.Get(),FALSE,nullptr)) ||
+            FAILED(device_->CreateVisual(&dialogs_)) || FAILED(device_->CreateVisual(&panels_)) ||
+            FAILED(group_->AddVisual(panels_.Get(),FALSE,nullptr)) ||
+            FAILED(group_->AddVisual(dialogs_.Get(),FALSE,nullptr)) ||
             FAILED(group_->AddVisual(feedback_.Get(),FALSE,nullptr)) || !scene_.request(generation_,group_.Get())) return false;
         // Request one client paint to install the group. No more client
         // frames are needed for updates, retirement or desktop motion.
@@ -57,6 +63,7 @@ class Service {
             if (window_ && IsWindow(window_)) InvalidateRect(window_,nullptr,FALSE);
         }
         panels_.Reset();
+        dialogs_.Reset();
         feedback_.Reset();
         group_.Reset();
         device_.Reset();
@@ -141,6 +148,15 @@ class Service {
         // Never let a later notification obscure an interactive menu. Menu
         // visuals are siblings above the two persistent groups.
         auto* root=passive==menuKey ? group_.Get() : passive ? feedback_.Get() : panels_.Get();
+        if (passive==dialogKey) {
+            // Keep each dialog paired with its own dimmer. A newer dialog
+            // can cover an earlier one without hiding menus or toast stacks.
+            p->dialogs=dialogs_;
+            if (FAILED(device_->CreateVisual(&p->modal)) ||
+                FAILED(dialogs_->AddVisual(p->modal.Get(),FALSE,nullptr))) return;
+            root=p->modal.Get();
+            p->shade=std::make_unique<CompositionLayer>(device_.Get(),root);
+        }
         p->visual=std::make_unique<CompositionLayer>(device_.Get(),root);
         peers_.push_back(std::move(p));
     }
@@ -163,6 +179,11 @@ class Service {
                 const auto hr=p.visual->consume(context_.Get(),*p.input,p.worker.value);
                 if (FAILED(hr)) { it=peers_.erase(it); dirty=true; continue; }
                 if (hr==S_OK) { dirty=true; p.presented=true; }
+                if (p.shade) {
+                    const auto dim=p.visual->visible() ? p.shade->dim(context_.Get(),window_,dialogShade) : p.shade->clear();
+                    if (FAILED(dim)) { it=peers_.erase(it); dirty=true; continue; }
+                    if (dim==S_OK) dirty=true;
+                }
             }
             ++it;
         }

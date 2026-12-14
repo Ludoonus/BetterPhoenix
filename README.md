@@ -23,7 +23,7 @@ BetterPhoenix brings themes, Quick CSS and a growing set of original BetterDisco
 
 1. **[Download the Windows x64 ZIP](https://github.com/Ludoonus/BetterPhoenix/releases/latest/download/BetterPhoenix-windows-x64.zip)** and extract the entire archive to a writable folder.
 2. Open **betterphoenix.exe**. Keep the adjacent **data** folder with your app. It contains your settings, images and plugins.
-3. Open Phoenix. BetterPhoenix finds the native client automatically. For themes and smoother plugin movement, quit Discord from the tray once and choose **Client → Connect Phoenix**. Plugins can also run with Discord already open.
+3. If Discord is running, quit it from the system tray. Choose **Client → Connect Phoenix** in BetterPhoenix. It finds the native client automatically. Keep BetterPhoenix running in the tray for plugins. [See how window movement works](docs/VENCORD_COMPAT.md#placement-in-phoenix).
 
 > [!IMPORTANT]
 > This unsigned Windows 10/11 x64 preview requires the native Discord Phoenix desktop client. Mobile access alone is insufficient. [Verify the download](docs/GETTING_STARTED.md#verify-the-download) before running it.
