@@ -222,6 +222,50 @@ inline int motionClient() {
     return 1;
 }
 
+// Use a genuine per-pixel layer. A plain HWND or a constant-alpha window
+// cannot take the position-only UpdateLayeredWindow path.
+inline bool prepareMotionLayer(HWND window) {
+    auto dc=CreateCompatibleDC(nullptr);
+    if (!dc) return false;
+    BITMAPINFO info{};
+    info.bmiHeader={sizeof(BITMAPINFOHEADER),280,-140,1,32,BI_RGB,0,0,0,0,0};
+    void* pixels{};
+    auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,nullptr,0);
+    bool ok=false;
+    if (bitmap && pixels) {
+        auto old=SelectObject(dc,bitmap);
+        std::fill_n(static_cast<DWORD*>(pixels),280*140,0xff397698u);
+        BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+        POINT zero{};
+        SIZE size{280,140};
+        ok=UpdateLayeredWindow(window,nullptr,nullptr,&size,dc,&zero,0,&blend,ULW_ALPHA)!=FALSE;
+        SelectObject(dc,old);
+    }
+    if (bitmap) DeleteObject(bitmap);
+    DeleteDC(dc);
+    return ok;
+}
+
+// Do not pump the plugin UI thread at all between moves. Rectangle queries
+// only inspect the result. A timer or the original UI listener cannot help.
+inline bool busyMovement(HWND client,HWND panel,HWND sprite,POINT local) {
+    for (int n=0;n<24;++n) {
+        const int x=-23900+n*7,y=-22950-n*3,h=790+n;
+        if (!SetWindowPos(client,nullptr,x,y,760,h,SWP_NOZORDER|SWP_NOACTIVATE)) return false;
+        const auto until=GetTickCount64()+500;
+        for (;;) {
+            RECT a{},b{};
+            if (GetWindowRect(panel,&a) && a.left==x+10 && a.top==y+h-170 &&
+                a.right-a.left==280 && a.bottom-a.top==140 &&
+                (!sprite || (GetWindowRect(sprite,&b) && b.left==x+local.x && b.top==y+local.y))) break;
+            if (GetTickCount64()>until) return false;
+            Sleep(1);
+        }
+    }
+    std::printf("PASS busy plugin thread 24 moves without pumping messages, layers=%d\n",sprite ? 2 : 1);
+    return true;
+}
+
 inline bool externalMovement(compat::JsCompatRuntime* sprite=nullptr) {
     using Clock=std::chrono::steady_clock;
     wchar_t exe[4096]{};
@@ -257,11 +301,11 @@ inline bool externalMovement(compat::JsCompatRuntime* sprite=nullptr) {
     }
     if (!peer.valid()) return false;
     struct TestLayer {
-        HWND window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,L"Static",L"",WS_POPUP,
+        HWND window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_LAYERED,L"Static",L"",WS_POPUP,
             -23990,-22380,280,140,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
         ~TestLayer() { if (window) DestroyWindow(window); }
     } layer;
-    if (!layer.window) return false;
+    if (!layer.window || !prepareMotionLayer(layer.window)) return false;
     ShowWindow(layer.window,SW_SHOWNOACTIVATE);
     compat::panel::LayerMotion motion;
     if (!motion.follow(layer.window,peer.window,{-23990,-22380},{-24000,-23000},{760,790},
@@ -282,6 +326,7 @@ inline bool externalMovement(compat::JsCompatRuntime* sprite=nullptr) {
         if (!active.window || !ClientToScreen(active.window,&local) || !ScreenToClient(peer.window,&local)) return false;
     }
     const auto uploads=sprite ? sprite->framesRendered() : 0;
+    if (!busyMovement(peer.window,layer.window,active.window,local)) return false;
     std::array<double,200> samples{};
     for (int i=0;i<static_cast<int>(samples.size());++i) {
         const int x=-22380+(i*7)%621,y=-23710+(i*5)%788,h=790+i%61;
@@ -301,6 +346,20 @@ inline bool externalMovement(compat::JsCompatRuntime* sprite=nullptr) {
         samples[i]=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
     }
     motion.reset();
+    if (sprite) {
+        RECT before{},after{};
+        if (!GetWindowRect(layer.window,&before) ||
+            !SetWindowPos(peer.window,nullptr,-22320,-22700,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE)) return false;
+        const auto deadline=GetTickCount64()+500;
+        for (;;) {
+            RECT r{};
+            if (GetWindowRect(active.window,&r) && r.left==-22320+local.x && r.top==-22700+local.y) break;
+            if (GetTickCount64()>deadline) return false;
+            Sleep(1);
+        }
+        if (!GetWindowRect(layer.window,&after) || !EqualRect(&before,&after)) return false;
+        std::puts("PASS retired layer stayed still while surviving sprite followed");
+    }
     if (sprite && sprite->framesRendered()!=uploads) return false;
     if (sprite) std::puts("PASS original sprite and panel tracked 200 external moves without frame uploads");
     // The final client move happened before subscription. There will be no

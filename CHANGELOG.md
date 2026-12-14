@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.23 — 2026-12-13
+
+- Move per-pixel plugin windows during long UI tasks. Check independent movement, resizing and the removal of one panel while another keeps moving. [Release notes](docs/releases/v0.1.23.md)
+
 ## 0.1.22 — 2026-12-13
 
 - Match relative and positional selectors, preserve nested style order and share sibling lookups within a render. [Release notes](docs/releases/v0.1.22.md)

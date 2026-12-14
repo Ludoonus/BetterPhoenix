@@ -379,6 +379,9 @@ async function build(config) {
         if (createHash('sha256').update(await fs.readFile(bdOneko)).digest('hex') !== '15763a12a7b843aac424741223712f87190a8a93b030fef6ae3dd07d7932cc38')
           throw Error('The pinned BetterDiscord Oneko plugin changed.');
         const live = await run('test-oneko-js-live-adapter', liveTests, [path.join(stage, 'oneko-js-live-workspace'), path.join(project, 'tests', 'fixtures', 'bd-package', 'ts-fixture', 'index.ts'), bdOneko], [0], 60000);
+        if (!live.stdout.includes('PASS busy plugin thread 24 moves without pumping messages, layers=2') ||
+            !live.stdout.includes('PASS retired layer stayed still while surviving sprite followed'))
+          throw Error('The sprite and panel failed the independent movement check.');
         if (!live.stdout.includes('PASS oneko-original-wrapper offline-fetch sprite stop reload'))
           throw new Error('Original Vencord wrapper did not run from the local source.');
         if (!live.stdout.includes('PASS betterdiscord-oneko unmodified offline-fetch pixels lazy-react stop reload'))
@@ -446,6 +449,7 @@ async function build(config) {
         if (!spotifyLive.stdout.includes('PASS spotify-js-live original-tree css svg events retirement pixels native-input')) throw new Error('Spotify JS live adapter did not report PASS; inspect the retained log.');
         const motion = spotifyLive.stdout.split(/\r?\n/).filter(line => line.startsWith('PASS native movement original panel'));
         if (!spotifyLive.stdout.includes('PASS external client moves=200 misses=0') ||
+            !spotifyLive.stdout.includes('PASS busy plugin thread 24 moves without pumping messages, layers=1') ||
             motion.length !== 3 || motion.some(line => !line.includes('moves=64 frame_uploads=0')) ||
             motion.filter(line => line.includes('companion=1')).length !== 2 ||
             !spotifyLive.stdout.includes('PASS native focused row yields only the overlapping slot and preserves menu cutouts') ||

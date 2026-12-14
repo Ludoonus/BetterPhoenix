@@ -126,7 +126,10 @@ inline bool check() {
     RECT view{},account{};
     if (!GetClientRect(client,&view)) return false;
     compat::panel::AccountAnchor anchor(client,GetCurrentProcessId(),client,WM_APP+7);
-    if (!until([&]{return anchor.read(view,account,GetDpiForWindow(client));})) return false;
+    if (!until([&]{return anchor.read(view,account,GetDpiForWindow(client));})) {
+        std::fprintf(stderr,"Account focus fixture could not resolve its control group at %u DPI\n",dpi);
+        return false;
+    }
     const auto focus=[&](Row* row,bool covered) {
         low->focused=row==low;
         high->focused=row==high;
@@ -137,10 +140,18 @@ inline bool check() {
             MapWindowPoints(nullptr,client,reinterpret_cast<LPPOINT>(&expected),2);
         }
         NotifyWinEvent(EVENT_OBJECT_FOCUS,client,OBJID_CLIENT,CHILDID_SELF);
-        return until([&] {
+        const bool matched=until([&] {
             const auto popups=anchor.popovers();
             return EqualRect(&popups.focusedRow,&expected) && popups.local({px(8),px(400),px(320),px(580)}).full==covered;
         });
+        if (!matched) {
+            const auto observed=anchor.popovers().focusedRow;
+            std::fprintf(stderr,"Account focus fixture target=%s expected=(%ld,%ld,%ld,%ld) observed=(%ld,%ld,%ld,%ld) covered=%d\n",
+                row==low ? "lower" : row==high ? "upper" : row ? "unrelated" : "none",
+                expected.left,expected.top,expected.right,expected.bottom,
+                observed.left,observed.top,observed.right,observed.bottom,covered);
+        }
+        return matched;
     };
     if (!focus(low,true) || !focus(high,false) || !focus(unrelated,false) || !focus(low,true) || !focus(nullptr,false))
         return false;

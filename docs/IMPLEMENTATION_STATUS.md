@@ -398,6 +398,23 @@ On Phoenix 2.0.101321 at 96 DPI, the installed v0.1.20 worker and a v0.1.21 cand
 
 Separate windows can still appear a frame apart. These samples do not measure physical display latency or dragging between monitors.
 
+### Dragging while a plugin is busy
+
+The [independent movement observer](../native/plugins/compat/layer_follower.hpp) uses location events to move an existing per-pixel window. It shares one sleeping thread across layers for the same worker and client. The normal listener still handles resizing, unavailable observers and other window types. A [native regression](../native/plugins/compat/layer_motion_tests.hpp) withholds all message processing on the plugin thread for 24 moves and resizes. It checks a bottom-anchored panel and an original sprite, then retires the panel and checks that the sprite keeps following the client.
+
+A separate Windows experiment used a no-redirection window with an opaque topmost DirectComposition visual, matching the case where ordinary child windows disappear behind client content. Two markers moved at 800 pixels per second. After each composition flush the probe compared the visible horizontal positions of the two colors. All sampled pairs were recognizable. The busy runs inserted a 90 ms sleep before each message pump. The two pairs ran in opposite order.
+
+| UI thread | Movement code | Aligned frames | Median gap | p95 gap | Maximum gap |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Responsive | v0.1.22 | 379 / 407 | 0 px | 6 px | 7 px |
+| Responsive | v0.1.23 | 406 / 435 | 0 px | 6 px | 7 px |
+| Busy, first pair | v0.1.22 | 22 / 398 | 21 px | 72 px | 140 px |
+| Busy, first pair | v0.1.23 | 392 / 427 | 0 px | 6 px | 7 px |
+| Busy, second pair | v0.1.22 | 16 / 433 | 34 px | 68 px | 74 px |
+| Busy, second pair | v0.1.23 | 378 / 405 | 0 px | 6 px | 7 px |
+
+After warmup, each version held 193 process handles before and after 240 attach and detach cycles. A separate 9 × 9 marker on Phoenix 2.0.101321 stayed visible and click-through with unchanged foreground focus. The table measures controlled test windows. It does not measure the delay on a user’s display or establish frame-perfect synchronization. Phoenix still controls the channel list and voice area.
+
 **Native reflow remains open.** The measured account group and channel list expose geometry without a Windows transform action. The host can stack its own panels and yield to menus. It cannot shorten Phoenix’s list or reposition its voice controls through those properties. A panel can still cover channel rows or sit above the voice controls. See [how to reproduce](VENCORD_COMPAT.md#placement-in-phoenix).
 
 ### Original player with imported CSS
