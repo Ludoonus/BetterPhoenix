@@ -6,12 +6,15 @@
 #include "media_fixture.hpp"
 #include "../plugins/compat/account_anchor.hpp"
 #include "native_menu_test.hpp"
+#include "account_focus_test.hpp"
 #include <gdiplus.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
 #include <stdexcept>
+#include <fstream>
+#include "../plugins/panel_limits.hpp"
 #include <memory>
 #include <vector>
 
@@ -228,10 +231,43 @@ void checkStack(HWND client,const std::filesystem::path& bundle,const std::share
     std::puts("PASS Phoenix original components reserve distinct space, expand, collapse and reclaim the vacant slot");
 }
 
+enum class Target { fixture, panel, stack, menu, list };
+
+// Test the layer owned by this process. WindowFromPoint provides an
+// independent check of which window would receive the next real click.
+// No input is posted to Phoenix and the user's pointer is never moved.
+void checkListAccess(HWND client, HWND layer, RECT frame) {
+    POINT cursor{};
+    check(GetCursorPos(&cursor) && !PtInRect(&frame,cursor) && client==GetForegroundWindow(),
+          "Keep Phoenix in front with the pointer outside the player");
+    const POINT corner{frame.left+1,frame.top+1};
+    const POINT center{(frame.left+frame.right)/2,(frame.top+frame.bottom)/2};
+    const auto reaches=[&](POINT point, HWND receiver, LRESULT hit) {
+        return WindowFromPoint(point)==receiver &&
+            SendMessageW(layer,WM_NCHITTEST,0,MAKELPARAM(point.x,point.y))==hit;
+    };
+    check(reaches(corner,layer,HTCLIENT) && reaches(center,layer,HTCLIENT),
+          "Keep the player unobstructed with all menus closed");
+    SendMessageW(layer,WM_MOUSEWHEEL,MAKEWPARAM(0,30),MAKELPARAM(corner.x,corner.y));
+    check(reaches(corner,client,HTTRANSPARENT) && reaches(center,client,HTTRANSPARENT),
+          "Phoenix was not reachable through the released panel");
+    const auto deadline=GetTickCount64()+900;
+    while (GetTickCount64()<deadline && WindowFromPoint(center)==client) {
+        MSG message{};
+        while (PeekMessageW(&message,layer,WM_TIMER,WM_TIMER,PM_REMOVE)) DispatchMessageW(&message);
+        MsgWaitForMultipleObjectsEx(0,nullptr,8,QS_TIMER,0);
+    }
+    RECT restored{};
+    check(GetWindowRect(layer,&restored) && EqualRect(&frame,&restored) && client==GetForegroundWindow() &&
+          reaches(corner,layer,HTCLIENT) && reaches(center,layer,HTCLIENT),
+          "Player geometry, clicks or client focus did not recover");
+    std::puts("PASS Phoenix list access from player padding and center, same layer and focus restored");
+}
+
 // Use the desktop selector and an independent UI Automation reading of the
 // account row. Only the test-owned media source and layer are observed.
 void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_ptr<Player>& service,
-                       Media::Playback::MediaPlayer& fixture, const std::filesystem::path& capture, bool inspectMenu, bool inspectStack) {
+                       Media::Playback::MediaPlayer& fixture, const std::filesystem::path& capture, Target targetKind) {
     wchar_t local[4096]{};
     const auto n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, static_cast<DWORD>(std::size(local)));
     check(n && n < std::size(local), "Missing local application directory");
@@ -275,8 +311,9 @@ void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_pt
     )JS") == "true", "Missing original artwork, metadata or controls on Phoenix");
     if (!capture.empty()) saveFrame(capture / L"phoenix-player.png", pixels, width, height);
     std::printf("Phoenix account recognition via %s\n",anchor.usesIds() ? "control IDs" : "English fallback");
-    if (inspectMenu) bp::test::checkNativeMenu(window,layer);
-    if (inspectStack) {
+    if (targetKind==Target::list) checkListAccess(window,layer,rect);
+    if (targetKind==Target::menu) bp::test::checkNativeMenu(window,layer);
+    if (targetKind==Target::stack) {
         checkStack(window,bundle,service,runtime,row,width,height,center);
         fixture.Close();
         return;
@@ -316,7 +353,8 @@ void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_pt
 }
 
 void live(const std::filesystem::path& bundle, const std::vector<std::filesystem::path>& observerFiles,
-          const std::filesystem::path& capture = {}, bool phoenix = false, bool inspectMenu = false, bool inspectStack = false) {
+          const std::filesystem::path& capture = {}, Target targetKind = Target::fixture,
+          const std::filesystem::path& panelSheet = {}) {
     using namespace Media::Playback;
     using Playback = MediaPlaybackState;
     const auto id = bp::test::testPlayerId(GetCurrentProcessId());
@@ -324,11 +362,11 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     auto service = std::make_shared<Player>(nullptr);
     auto& provider = *service;
     provider.select(id);
-    if (phoenix) {
+    if (targetKind!=Target::fixture) {
         fixture.Play();
         until([&]{ const auto s = provider.state(); return s.source == id && s.playing && s.cover &&
             s.title == L"BetterPhoenix silent test"; }, "Waiting for the muted test session");
-        checkPhoenixPanel(bundle, service, fixture, capture, inspectMenu, inspectStack);
+        checkPhoenixPanel(bundle, service, fixture, capture, targetKind);
         return;
     }
     struct OwnedWindow {
@@ -402,7 +440,7 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
             nodes().some(n => n.props?.src === "betterphoenix:media/cover")
     )JS") == "true", "Original component metadata and pause");
     check(bp::test::checkPlayerFrame(runtime, true), "Native cover, text, track and SVG pixels");
-    const auto surface = [&](const wchar_t* name, int minimum=155, int maximum=155) {
+    const auto surface = [&](const wchar_t* name, int minimum=156, int maximum=156) {
         std::vector<uint8_t> pixels;
         int width{},height{};
         check(runtime.paintCompositorSurface(pixels,width,height) && width==320 && height>=minimum && height<=maximum, "Player size");
@@ -431,19 +469,19 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
             runtime.tick();
         };
         hoverControls(true);
-        surface(L"collapsed.png",123,123);
+        surface(L"collapsed.png",124,124);
         SendMessageW(player,WM_MOUSEMOVE,0,MAKELPARAM(270,64));
         runtime.tick();
         if (bp::test::motionEnabled()) {
             check(bp::test::pumpPanel(runtime,70),"Reveal timer");
-            surface(L"revealing.png",124,154);
+            surface(L"revealing.png",125,155);
         }
         check(bp::test::pumpPanel(runtime,250),"Reveal completion");
         surface(L"expanded.png");
         SendMessageW(player,WM_MOUSELEAVE,0,0);
         runtime.tick();
         check(bp::test::pumpPanel(runtime,250),"Collapse completion");
-        surface(L"collapsed-again.png",123,123);
+        surface(L"collapsed-again.png",124,124);
         hoverControls(false);
     }
     const auto menu = bp::test::openMenu(runtime, window, 27, 26);
@@ -473,6 +511,31 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     observe("observed.at(-1)?.[1] === 'BetterPhoenix silent test' && observed.at(-1)[2] === false && mediaStore.getTrack() === initialTrack && mediaChanges.length >= 2");
     check(!provider.request(playing, Action::pause), "Stale action");
     runtime.tick();
+    if (!panelSheet.empty()) {
+        const auto bytes=std::filesystem::file_size(panelSheet);
+        check(bytes && bytes<=bp::maxPanelCssBytes,"Style fixture is empty or too large");
+        std::string css(static_cast<size_t>(bytes),'\0');
+        std::ifstream file(panelSheet,std::ios::binary);
+        check(file && file.read(css.data(),static_cast<std::streamsize>(bytes)) && css.find('\0')==css.npos,
+              "Reading compiled panel styles");
+        const auto frame=[&](const std::string& sheet,const wchar_t* name) {
+            runtime.setPanelCss(sheet);
+            runtime.tick();
+            check(bp::test::pumpPanel(runtime,275),"Waiting for theme");
+            std::vector<uint8_t> pixels;
+            int w{},h{};
+            check(runtime.paintCompositorSurface(pixels,w,h) && w==320 && h>0,"No styled player");
+            if (name) saveFrame(capture/name,pixels,w,h);
+            return pixels;
+        };
+        const auto before=frame("",L"original.png");
+        check(frame("",nullptr)==before,"Unstyled baseline changed while paused");
+        const auto themed=frame(css,L"theme.png");
+        check(before!=themed,"No visible change from panel CSS");
+        check(frame("",L"cleared.png")==before,"Clearing panel CSS did not restore original pixels");
+        std::printf("PASS imported sheet changed original player and restored every pixel, height=%zu,%zu\n",
+            before.size()/1280,themed.size()/1280);
+    }
     // Change density while the component remains mounted. The window is
     // owned by this probe and the session is paused, so no monitor settings
     // or other players are touched.
@@ -484,7 +547,7 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
         int w{}, h{};
         RECT boundsAtScale{};
         check(bp::test::panelFor(window) == player && GetClientRect(player, &boundsAtScale) &&
-            runtime.paintCompositorSurface(pixels, w, h) && w == px(320) && h == static_cast<int>((155*dpi+95)/96) &&
+            runtime.paintCompositorSurface(pixels, w, h) && w == px(320) && h == static_cast<int>((156*dpi+95)/96) &&
             boundsAtScale.right == w && boundsAtScale.bottom == h, "Account panel DPI bounds");
         const auto* sample = &pixels[4 * (w * px(30) + px(45))];
         check(RGB(sample[2],sample[1],sample[0]) == RGB(242,87,31), "Account panel DPI artwork");
@@ -560,18 +623,26 @@ int wmain(int argc, wchar_t** argv) {
             std::puts("PASS second player kept playing");
             return 0;
         }
+        if (argc==1) {
+            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            check(bp::test::focus::check(),"Native account focus provider integration");
+        }
         offline();
         if ((argc == 3 || argc == 4) && std::wstring(argv[1]) == L"--phoenix-panel") {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            live(argv[2], {}, argc == 4 ? std::filesystem::canonical(argv[3]) : std::filesystem::path{}, true);
+            live(argv[2], {}, argc == 4 ? std::filesystem::canonical(argv[3]) : std::filesystem::path{}, Target::panel);
         }
-        else if (argc==3 && (std::wstring(argv[1])==L"--phoenix-menu" || std::wstring(argv[1])==L"--phoenix-stack")) {
+        else if (argc==3 && (std::wstring(argv[1])==L"--phoenix-menu" || std::wstring(argv[1])==L"--phoenix-stack" ||
+                            std::wstring(argv[1])==L"--phoenix-list")) {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            const bool stack=std::wstring(argv[1])==L"--phoenix-stack";
-            live(argv[2],{},{},true,!stack,stack);
+            const std::wstring command=argv[1];
+            live(argv[2],{},{},command==L"--phoenix-menu" ? Target::menu :
+                                command==L"--phoenix-stack" ? Target::stack : Target::list);
         }
         else if (argc == 3 && std::wstring(argv[1]) == L"--share-commands") shareCommands(argv[2]);
         else if (argc == 3 && std::wstring(argv[1]) == L"--live") live(argv[2], {});
+        else if (argc==6 && std::wstring(argv[1])==L"--live" && std::wstring(argv[3])==L"--capture-style")
+            live(argv[2],{},std::filesystem::canonical(argv[5]),Target::fixture,std::filesystem::canonical(argv[4]));
         else if (argc == 5 && std::wstring(argv[1]) == L"--live" && std::wstring(argv[3]) == L"--capture")
             live(argv[2], {}, std::filesystem::canonical(argv[4]));
         else if (argc == 5 && std::wstring(argv[1]) == L"--live") live(argv[2], {argv[3], argv[4]});

@@ -242,6 +242,65 @@ inline void rounded(Gdiplus::GraphicsPath& shape, Gdiplus::RectF r, float radius
     shape.CloseFigure();
 }
 
+// Draw one ring, including the inner edge of asymmetric rounded corners.
+// A transparent side still consumes space. Never erase its background.
+inline void fillBorder(Gdiplus::Graphics& g,const Gdiplus::RectF& r,const Value& op) {
+    using namespace Gdiplus;
+    const float radius=std::clamp(op.number(5),0.f,std::min(r.Width,r.Height)/2);
+    const float t=std::clamp(op.number(6),0.f,r.Height);
+    const float right=std::clamp(op.number(7),0.f,r.Width);
+    const float b=std::clamp(op.number(8),0.f,r.Height-t);
+    const float left=std::clamp(op.number(9),0.f,r.Width-right);
+    const RectF inner{r.X+left,r.Y+t,r.Width-left-right,r.Height-t-b};
+    const float widths[]{t,right,b,left};
+    const PointF outer[]{{r.X,r.Y},{r.GetRight(),r.Y},{r.GetRight(),r.GetBottom()},{r.X,r.GetBottom()}};
+    const PointF inset[]{{inner.X,inner.Y},{inner.GetRight(),inner.Y},
+                         {inner.GetRight(),inner.GetBottom()},{inner.X,inner.GetBottom()}};
+    GraphicsPath ring(FillModeAlternate);
+    rounded(ring,r,radius);
+    if (inner.Width>0 && inner.Height>0) {
+        ring.StartFigure();
+        if (radius<=0) ring.AddRectangle(inner);
+        else {
+            for (int i=0;i<4;++i) {
+                const auto p=inset[i];
+                const float rx=std::clamp(radius-widths[i==0 || i==3 ? 3 : 1],0.f,inner.Width/2);
+                const float ry=std::clamp(radius-widths[i<2 ? 0 : 2],0.f,inner.Height/2);
+                if (rx<=0 || ry<=0) ring.AddLine(p,p);
+                else ring.AddArc(p.X-(i==1 || i==2 ? 2*rx : 0),p.Y-(i>=2 ? 2*ry : 0),
+                                 2*rx,2*ry,180.f+i*90.f,90.f);
+            }
+            ring.CloseFigure();
+        }
+    }
+    uint32_t ink[4]{};
+    bool uniform=true;
+    int first=-1;
+    for (int i=0;i<4;++i) if (widths[i]>0) {
+        ink[i]=op.at(10+i).u32();
+        if (first<0) first=i;
+        else if (ink[i]!=ink[first]) uniform=false;
+    }
+    if (first<0) return;
+    const auto before=g.GetPixelOffsetMode();
+    g.SetPixelOffsetMode(PixelOffsetModeHalf);
+    if (uniform) {
+        SolidBrush fill{Color(ink[first])};
+        g.FillPath(&fill,&ring);
+    } else for (int i=0;i<4;++i) {
+        if (!(ink[i]>>24)) continue;
+        const int next=(i+1)%4;
+        const PointF corners[]{outer[i],outer[next],inset[next],inset[i]};
+        GraphicsPath side;
+        side.AddPolygon(corners,4);
+        const auto saved=g.Save();
+        SolidBrush fill{Color(ink[i])};
+        if (g.SetClip(&side,CombineModeIntersect)==Ok) g.FillPath(&fill,&ring);
+        g.Restore(saved);
+    }
+    g.SetPixelOffsetMode(before);
+}
+
 // GDI+ interpolates straight colors. Split alpha-varying segments using
 // premultiplied CSS samples and preserve both sides of a hard color stop.
 inline void fillGradient(Gdiplus::Graphics& g,const Gdiplus::RectF& rect,float radius,const bp::css::Gradient& gradient) {
@@ -288,6 +347,7 @@ inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cove
     using namespace Gdiplus;
     const RectF rect(op.number(1), op.number(2), op.number(3), op.number(4));
     if (!(rect.Width > 0 && rect.Height > 0)) return;
+    if (kind==7) { fillBorder(g,rect,op); return; }
     if (kind==6) {
         if (const auto fill=bp::css::gradient(op.at(7).text())) fillGradient(g,rect,op.number(6),*fill);
         return;
@@ -499,6 +559,7 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
     if (animating) *animating = frame.at(3).u32() != 0;
     const auto bounds = frame.at(2);
     const auto areas = bounds.get("length").u32();
+    const bool scrollable=frame.at(6).u32()!=0;
     if (areas > 2048) return false;
     regions.clear();
     for (uint32_t index = 0; index < areas; ++index) {
@@ -506,7 +567,16 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
         RECT rect{static_cast<LONG>(std::floor(region.number(0)*scale)), static_cast<LONG>(std::floor(region.number(1)*scale)),
                   static_cast<LONG>(std::ceil(region.number(2)*scale)), static_cast<LONG>(std::ceil(region.number(3)*scale))};
         const RECT viewport{0, 0, width, height};
-        if (IntersectRect(&rect, &rect, &viewport)) regions.push_back({rect,region.at(4).u32(),region.at(5).u32(),
+        // Keep dialog controls in document order for accessibility even
+        // outside the viewport. Empty bounds never receive a pointer hit.
+        const auto control=region.at(5).u32();
+        const auto original=rect;
+        if (!IntersectRect(&rect,&original,&viewport)) {
+            if (!scrollable || !control || IsRectEmpty(&original) ||
+                original.right<=0 || original.left>=width) continue;
+            SetRectEmpty(&rect);
+        }
+        regions.push_back({rect,region.at(4).u32(),control,
             controlText(region.at(6)),controlText(region.at(8)),region.at(7).text(),region.at(9).u32()!=0,region.at(10).u32()!=0,region.at(11).u32()});
     }
     if (!regions.empty()) {

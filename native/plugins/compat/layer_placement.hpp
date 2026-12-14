@@ -27,7 +27,7 @@ inline bool placeLayer(HWND overlay, HWND client, POINT target, bool moved, bool
     if (!reorder && !moved && IsWindowVisible(overlay)) return true;
     if (!before || (GetWindowLongPtrW(before, GWL_EXSTYLE) & WS_EX_TOPMOST)) before = HWND_TOP;
     const UINT flags = SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSIZE |
-        (reorder ? 0u : SWP_NOZORDER);
+        (moved ? 0u : SWP_NOMOVE) | (reorder ? 0u : SWP_NOZORDER);
     if (!SetWindowPos(overlay, before, target.x, target.y, 0, 0, flags)) return false;
     return true;
 }

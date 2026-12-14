@@ -79,9 +79,21 @@ inline bool originalComponents(HWND client) {
         if (blue()!=0xcc || !clickPanel(runtime,client,36,15) || label()!="Count 1") {
             std::printf("FAIL component hover/input blue=%d label=%s\n",blue(),label().c_str()); return false;
         }
-        if (clickPanel(runtime,client,36,55) || runtime.debugRun("globalThis.disabledClick")!="false") {
-            std::puts("FAIL disabled component accepted pointer input"); return false;
+        // The opaque account slot must block the native row underneath.
+        // A disabled button still cannot capture the mouse or run callbacks.
+        POINT disabled{36,55};
+        if (!ClientToScreen(panel,&disabled) ||
+            SendMessageW(panel,WM_NCHITTEST,0,MAKELPARAM(disabled.x,disabled.y))!=HTCLIENT) {
+            std::puts("FAIL disabled control leaked clicks to a covered row"); return false;
         }
+        SendMessageW(panel,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(36,55));
+        const bool captured=GetCapture()==panel;
+        SendMessageW(panel,WM_LBUTTONUP,0,MAKELPARAM(36,55));
+        runtime.tick();
+        if (captured || label()!="Count 1" || runtime.debugRun("globalThis.disabledClick")!="false") {
+            std::puts("FAIL disabled component captured the pointer or triggered a callback"); return false;
+        }
+        std::puts("PASS disabled control blocks clicks behind it without capture or callback");
         // The same unmodified vote rules must tint only the hovered row.
         // The account panel composites each tint over its opaque #1c1c1f backdrop.
         const auto tints=[&](int y) {

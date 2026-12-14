@@ -238,7 +238,8 @@ int main(int argc, char** argv) {
     }
     runtime->tick();
     const bool playerFrame=bp::test::checkPlayerFrame(*runtime, false);
-    if (!playerFrame || !bp::test::followClientMoves(*runtime,client,bp::test::panelFor(client)) ||
+    if (!playerFrame || !bp::test::accountListAccess(bp::test::panelFor(client)) ||
+        !bp::test::followClientMoves(*runtime,client,bp::test::panelFor(client)) ||
         !bp::test::clickPanel(*runtime, client, 160, 127)) {
         std::puts(playerFrame ? "FAIL original player pause hit test" : "FAIL original player frame");
         host.stopAll(); DestroyWindow(client); CoUninitialize();
@@ -361,7 +362,7 @@ int main(int argc, char** argv) {
             runtime->tick();
             int w{},h{};
             std::vector<uint8_t> pixels;
-            if (!runtime->paintCompositorSurface(pixels,w,h) || w!=320 || h!=155) pixels.clear();
+            if (!runtime->paintCompositorSurface(pixels,w,h) || w!=320 || h!=156) pixels.clear();
             return pixels;
         };
         const auto original=frame("");
@@ -375,7 +376,7 @@ int main(int argc, char** argv) {
             :root {--background-base-lower:#427362; --background-secondary-alt:#293a4b}
             [class^="panels_"] {background:transparent}
         )CSS").panelCss);
-        if (quick.size()!=320*155*4 || quick[0]!=0x62 || quick[1]!=0x73 || quick[2]!=0x42 ||
+        if (quick.size()!=320*156*4 || quick[0]!=0x62 || quick[1]!=0x73 || quick[2]!=0x42 ||
             quick[3]!=255 || quick==original || nested!=quick || clearPanel!=quick) {
             std::puts("FAIL account host selector or base-layer palette");
             constexpr size_t dimensionalOffset=4*(320*6+7);
@@ -428,7 +429,7 @@ int main(int argc, char** argv) {
     std::vector<uint8_t> tinted;
     int width = 0, height = 0, accents = 0;
     if (css == "true" && runtime->paintCompositorSurface(tinted, width, height) &&
-        width == 320 && height == 155 && tinted.size() == 320u*155*4) {
+        width == 320 && height == 156 && tinted.size() == 320u*156*4) {
         for (int y = 115; y < 139; ++y) for (int x = 148; x < 172; ++x) {
             const auto p = &tinted[4*(320*y+x)];
             if (p[2] > 200 && p[1] < 40 && p[0] > 190) ++accents;
@@ -448,7 +449,7 @@ int main(int argc, char** argv) {
         #vc-spotify-player .vc-spotify-button-icon{color:#ff00ee;})CSS");
     runtime->tick();
     const auto verifyOverride=[&] {
-        if (!runtime->paintCompositorSurface(tinted,width,height) || width!=320 || height!=155 ||
+        if (!runtime->paintCompositorSurface(tinted,width,height) || width!=320 || height!=156 ||
             tinted.size()!=baseline.size() || !originalPanel || originalPanel!=runtime->keyboardPanel()) return false;
         int green=0;
         for (int y=115;y<139;++y) for (int x=0;x<320;++x) {
@@ -498,7 +499,7 @@ int main(int argc, char** argv) {
     host.setPanelCss("");
     runtime->tick();
     if (!bp::test::pumpPanel(*runtime,1100) ||
-        !runtime->paintCompositorSurface(tinted,width,height) || width!=320 || height!=155 ||
+        !runtime->paintCompositorSurface(tinted,width,height) || width!=320 || height!=156 ||
         tinted.size()!=baseline.size()) {
         std::puts("FAIL missing native frame after clearing Quick CSS"); return 1;
     }
@@ -524,7 +525,7 @@ int main(int argc, char** argv) {
             std::printf("FAIL hover %s height=%ld frames=%llu\n", phase, heightOf(), runtime->framesRendered());
             return false;
         };
-        if (!layer || heightOf()!=123) return fail("collapsed");
+        if (!layer || heightOf()!=124) return fail("collapsed");
         POINT point{270,64};
         if (!ClientToScreen(layer,&point) ||
             SendMessageW(layer,WM_NCHITTEST,0,MAKELPARAM(point.x,point.y))!=HTCLIENT) return fail("hit-test");
@@ -532,7 +533,7 @@ int main(int argc, char** argv) {
         SendMessageW(layer,WM_MOUSEMOVE,0,MAKELPARAM(270,64));
         runtime->tick();
         const bool animate=bp::test::motionEnabled();
-        if (heightOf()!=(animate ? 123 : 155)) return fail("initial");
+        if (heightOf()!=(animate ? 124 : 156)) return fail("initial");
         // Observe the transition across frames. A single 75 ms sample can
         // miss a delayed first timer when Windows is under load.
         LONG middle = 0, previous = heightOf();
@@ -540,20 +541,20 @@ int main(int argc, char** argv) {
         while (GetTickCount64() - started < 275) {
             if (!bp::test::pumpPanel(*runtime,12)) return fail("timer");
             const auto height = heightOf();
-            if (height < previous || height > 155) return fail("nonmonotonic");
-            if (height > 123 && height < 155 && (!middle || abs(height-139) < abs(middle-139))) middle = height;
+            if (height < previous || height > 156) return fail("nonmonotonic");
+            if (height > 124 && height < 156 && (!middle || abs(height-140) < abs(middle-140))) middle = height;
             previous = height;
         }
         if (animate && !middle) return fail("no intermediate frame");
-        if (layer!=bp::test::panelFor(client) || heightOf()!=155 ||
+        if (layer!=bp::test::panelFor(client) || heightOf()!=156 ||
             !bp::test::checkPlayerFrame(*runtime,false)) return fail("expanded");
         const auto frames=runtime->framesRendered()-before;
         if (animate && frames<3) return fail("frame count");
         SendMessageW(layer,WM_MOUSELEAVE,0,0);
         runtime->tick();
-        if (!bp::test::pumpPanel(*runtime,275) || layer!=bp::test::panelFor(client) || heightOf()!=123) return fail("restored");
-        std::printf("PASS original CSS timed reveal reduced=%d heights=123,%ld,155,123 frames=%llu\n",
-                    animate ? 0 : 1, animate ? middle : 155L, frames);
+        if (!bp::test::pumpPanel(*runtime,275) || layer!=bp::test::panelFor(client) || heightOf()!=124) return fail("restored");
+        std::printf("PASS original CSS timed reveal reduced=%d heights=124,%ld,156,124 frames=%llu\n",
+                    animate ? 0 : 1, animate ? middle : 156L, frames);
         return true;
     };
     // Drive the same settings entry point as the desktop worker. No player
@@ -586,13 +587,37 @@ int main(int argc, char** argv) {
         const auto pixelCount = [&](int left, int right, int top, int bottom, int rgb) {
             std::vector<uint8_t> image;
             int w{},h{},count{};
-            if (!runtime->paintCompositorSurface(image,w,h) || w!=320 || h!=155) return -1;
+            if (!runtime->paintCompositorSurface(image,w,h) || w!=320 || h!=156) return -1;
             for (int y=top;y<bottom;++y) for (int x=left;x<right;++x) {
                 const auto* p = &image[4*(y*w+x)];
                 if ((p[2]*65536+p[1]*256+p[0])==rgb && p[3]==255) ++count;
             }
             return count;
         };
+        // A theme targets Discord's component roles, with a CSS module hash
+        // unrelated to this host. Use enough selectors to exercise the index.
+        std::string moduleSheet;
+        for (unsigned n=0;n<68;++n) moduleSheet+=".absent"+std::to_string(n)+"{color:red;}\n";
+        moduleSheet+=R"CSS(
+            @container area style(--custom: yes) {
+                #app-mount .slider_Hh86-r > .bar_Hh86-r {
+                    height:18px!important; top:1px!important; background:#12d89f!important;
+                }
+                #app-mount .grabber_xyZ7Lk {visibility:hidden;}
+            }
+            body {container-name:area; --custom:yes;}
+        )CSS";
+        const auto compiled=bp::quick_css::compile(bp::preset(0),moduleSheet);
+        host.setPanelCss(compiled.panelCss);
+        runtime->tick();
+        if (pixelCount(260,290,70,85,0x12d89f)<360 ||
+            runtime->debugRun("document.querySelector('.bar_Hh86-r') === null")!="true")
+            return "scoped CSS module match or unexpected DOM mutation";
+        host.setPanelCss(bp::quick_css::compile(bp::preset(0),moduleSheet+"body{--custom:no}").panelCss);
+        runtime->tick();
+        if (pixelCount(260,290,70,85,0x12d89f)!=0) return "disabled style query";
+        host.setPanelCss("");
+        runtime->tick();
         if (pixelCount(16,155,76,84,0x1db954)!=0) return "unexpected resting fill";
         SendMessageW(layer,WM_MOUSEMOVE,0,MAKELPARAM(86,80));
         runtime->tick();

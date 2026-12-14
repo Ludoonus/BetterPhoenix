@@ -18,12 +18,16 @@ class WindowEvent {
     void (*onChange_)(void*,LONG,LONG){};
     bool local_{};
     DWORD event_{};
+    static constexpr UINT layerChanged=WM_APP+0x137;
     static LRESULT CALLBACK localEvent(HWND window,UINT msg,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR context) {
         auto& state=*reinterpret_cast<WindowEvent*>(context);
-        if (msg==WM_NCDESTROY) {
+        if (msg==layerChanged && state.event_==EVENT_OBJECT_LOCATIONCHANGE) {
+            state.onChange_(state.owner_,OBJID_WINDOW,CHILDID_SELF);
+        } else if (msg==WM_NCDESTROY) {
             RemoveWindowSubclass(window,localEvent,id);
             state.local_=false;
             state.source_=nullptr;
+            if (state.event_==EVENT_OBJECT_HIDE) state.onChange_(state.owner_,OBJID_WINDOW,CHILDID_SELF);
         } else if (msg==WM_WINDOWPOSCHANGED && l) {
             const auto& pos=*reinterpret_cast<const WINDOWPOS*>(l);
             const bool resized=(pos.flags & (SWP_NOMOVE|SWP_NOSIZE))!=(SWP_NOMOVE|SWP_NOSIZE);
@@ -43,6 +47,14 @@ class WindowEvent {
         }
     }
 public:
+    // UpdateLayeredWindow can commit new bounds without WM_WINDOWPOSCHANGED.
+    // Notify direct same-thread observers and Windows accessibility clients
+    // only after our own layer has adopted its new geometry.
+    static void geometryChanged(HWND layer) {
+        if (!layer || GetWindowThreadProcessId(layer,nullptr)!=GetCurrentThreadId()) return;
+        SendMessageW(layer,layerChanged,0,0);
+        NotifyWinEvent(EVENT_OBJECT_LOCATIONCHANGE,layer,OBJID_WINDOW,CHILDID_SELF);
+    }
     WindowEvent()=default;
     WindowEvent(const WindowEvent&)=delete;
     WindowEvent& operator=(const WindowEvent&)=delete;

@@ -316,9 +316,10 @@ BOOL CALLBACK findLayer(HWND window, LPARAM value) {
     const auto flags=GetWindowLongPtrW(window,GWL_EXSTYLE);
     if (client!=probe.client || !GetClientRect(client,&area) ||
         !ClientToScreen(client,&origin) || !GetWindowRect(window,&bounds)) return TRUE;
-    if (!(flags&WS_EX_TRANSPARENT) &&
+    if (!(flags&WS_EX_TRANSPARENT) && GetPropW(window,L"BetterPhoenix.AccountOrder") &&
         bounds.right-bounds.left>=MulDiv(200,GetDpiForWindow(client),96) &&
-        bounds.bottom-bounds.top==static_cast<LONG>((155*GetDpiForWindow(client)+95)/96)) probe.player=window;
+        bounds.left>=origin.x && bounds.right<=origin.x+area.right &&
+        bounds.top>=origin.y && bounds.bottom<=origin.y+area.bottom) probe.player=window;
     if (!(flags&WS_EX_TRANSPARENT) && (flags&WS_EX_NOACTIVATE) &&
         bounds.right-bounds.left==std::min(2048L,area.right) && bounds.bottom-bounds.top==36 &&
         bounds.left==origin.x+(area.right-(bounds.right-bounds.left))/2 && bounds.top==origin.y+36)
@@ -1119,8 +1120,14 @@ void verifyManagedMusic(const fs::path& exe, DWORD secondPid) {
     require(send(picker(), CB_GETCURSEL) == 0, "Automatic Spotify must be the initial choice");
     const DWORD original = worker();
     select(find(first));
-    wait(app, [&]{ return connected(first) && layer(original) && actual.PlaybackState() == Playback::Playing; },
+    wait(app, [&]{ return connected(first) && actual.PlaybackState() == Playback::Playing; },
          "The original plugin did not connect to the selected test source", 8000);
+    wait(app, [&]{ return layer(original)!=nullptr; }, "The selected source has no visible account panel", 8000);
+    RECT measured{};
+    // The pinned unthemed component includes its one-pixel bottom border.
+    require(GetClientRect(layer(original),&measured) &&
+            measured.bottom==static_cast<LONG>((156*GetDpiForWindow(client)+95)/96),
+            "The pinned player height does not include its original CSS border");
     auto press = [&](int y) {
         const auto panel = layer(original);
         RECT bounds{};

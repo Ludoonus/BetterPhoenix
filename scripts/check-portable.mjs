@@ -25,7 +25,7 @@ const inspectRuntime = args.includes('--inspect-runtime') || soakRuntime;
 if (inspectRuntime && !args.includes('--vencord-zip')) throw Error('Use --inspect-runtime with the pinned --vencord-zip.');
 const capturePanel = args.includes('--capture-panel');
 if (capturePanel && !args.includes('--phoenix-panel')) throw Error('--capture-panel needs --phoenix-panel.');
-const placementChecks = ['--phoenix-stack', '--phoenix-menu'].filter(flag => args.includes(flag));
+const placementChecks = ['--phoenix-stack', '--phoenix-list', '--phoenix-menu'].filter(flag => args.includes(flag));
 if (placementChecks.length && !args.includes('--phoenix-panel')) throw Error('Use placement checks with --phoenix-panel.');
 const notificationTheme = option('--notification-theme');
 if (notificationTheme && !args.includes('--vencord-zip')) throw Error('A notification theme check needs --vencord-zip.');
@@ -491,12 +491,15 @@ try {
       console.log(panel.stdout.trim());
       for (const flag of placementChecks) {
         const menu = flag === '--phoenix-menu';
+        if (flag === '--phoenix-list') console.log('Keep Phoenix in front and the pointer outside the player.');
         if (menu) console.log('When the test player appears, open a Phoenix device menu overlapping it, then close the menu.');
         const extra = await execute(probe, [flag, player],
           { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
         const required = menu
           ? ['PASS native menu region equals independently measured overlap', 'PASS native menu closed, original panel region restored']
-          : ['PASS Phoenix original components reserve distinct space, expand, collapse and reclaim the vacant slot'];
+          : flag === '--phoenix-list'
+            ? ['PASS Phoenix list access from player padding and center, same layer and focus restored']
+            : ['PASS Phoenix original components reserve distinct space, expand, collapse and reclaim the vacant slot'];
         if (required.some(marker => !extra.stdout.includes(marker))) throw Error('Incomplete native placement check ' + flag);
         console.log(extra.stdout.trim());
       }

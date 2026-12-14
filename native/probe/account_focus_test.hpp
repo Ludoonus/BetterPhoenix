@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include "../plugins/compat/account_anchor.hpp"
+#include <atomic>
+#include <cstdio>
+
+namespace bp::test::focus {
+// A test-owned accessibility provider lets us expose a focused row without
+// taking the foreground, moving the mouse or sending input to an application.
+class Row final : public IRawElementProviderSimple {
+    std::atomic<ULONG> references_{1};
+    const CONTROLTYPEID role_;
+    explicit Row(CONTROLTYPEID type) : role_(type) {}
+    static constexpr auto className=L"BetterPhoenix.FocusFixture";
+    static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
+        auto* row=reinterpret_cast<Row*>(GetWindowLongPtrW(w,GWLP_USERDATA));
+        if (msg==WM_NCCREATE) {
+            row=static_cast<Row*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
+            row->AddRef();
+            row->window=w;
+            SetWindowLongPtrW(w,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(row));
+        } else if (msg==WM_GETOBJECT && static_cast<LONG>(lp)==UiaRootObjectId && row) {
+            return UiaReturnRawElementProvider(w,wp,lp,row);
+        } else if (msg==WM_NCDESTROY && row) {
+            SetWindowLongPtrW(w,GWLP_USERDATA,0);
+            UiaReturnRawElementProvider(w,0,0,nullptr);
+            row->Release();
+        }
+        return DefWindowProcW(w,msg,wp,lp);
+    }
+public:
+    HWND window{};
+    std::atomic<bool> focused{};
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const auto left=--references_;
+        if (!left) delete this;
+        return left;
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) override {
+        if (!out) return E_POINTER;
+        *out=nullptr;
+        if (id!=IID_IUnknown && id!=__uuidof(IRawElementProviderSimple)) return E_NOINTERFACE;
+        *out=static_cast<IRawElementProviderSimple*>(this);
+        AddRef();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE get_ProviderOptions(ProviderOptions* out) override {
+        *out=ProviderOptions_ServerSideProvider;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetPatternProvider(PATTERNID,IUnknown** out) override {
+        *out=nullptr;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetPropertyValue(PROPERTYID id,VARIANT* value) override {
+        VariantInit(value);
+        if (id==UIA_ControlTypePropertyId) {
+            value->vt=VT_I4;
+            value->lVal=role_;
+        } else if (id==UIA_HasKeyboardFocusPropertyId || id==UIA_IsKeyboardFocusablePropertyId) {
+            value->vt=VT_BOOL;
+            value->boolVal=(id==UIA_IsKeyboardFocusablePropertyId || focused.load()) ? VARIANT_TRUE : VARIANT_FALSE;
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE get_HostRawElementProvider(IRawElementProviderSimple** out) override {
+        return UiaHostProviderFromHwnd(window,out);
+    }
+    static bool registerClass() {
+        WNDCLASSW cls{};
+        cls.hInstance=GetModuleHandleW(nullptr);
+        cls.lpszClassName=className;
+        cls.lpfnWndProc=proc;
+        return RegisterClassW(&cls)!=0 || GetLastError()==ERROR_CLASS_ALREADY_EXISTS;
+    }
+    static Row* make(HWND parent,CONTROLTYPEID role,int x,int y,int w,int h) {
+        auto* row=new Row(role);
+        const auto created=CreateWindowExW(0,className,L"",WS_VISIBLE|WS_CHILD,x,y,w,h,parent,
+                                            nullptr,GetModuleHandleW(nullptr),row);
+        row->Release(); // The fixture window owns the remaining reference.
+        return created ? row : nullptr;
+    }
+};
+
+inline bool check() {
+    if (FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED))) return false;
+    struct Fixture {
+        HWND client=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,L"Static",L"",WS_POPUP,
+                                    -30000,-30000,800,650,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        ~Fixture() { if (client) DestroyWindow(client); CoUninitialize(); }
+    } fixture;
+    const HWND client=fixture.client;
+    if (!client || !Row::registerClass()) return false;
+    const UINT dpi=GetDpiForWindow(client);
+    const auto px=[&](int v) { return MulDiv(v,dpi,96); };
+    if (!dpi || !SetWindowPos(client,nullptr,0,0,px(800),px(650),SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE))
+        return false;
+    const auto button=[&](HWND owner,LPCWSTR name,DWORD flags,int x,int y,int w,int h) {
+        return CreateWindowExW(0,L"Button",name,WS_VISIBLE|WS_CHILD|flags,px(x),px(y),px(w),px(h),owner,nullptr,GetModuleHandleW(nullptr),nullptr);
+    };
+    auto group=button(client,L"Account",BS_GROUPBOX,8,580,312,60);
+    if (!group || !button(group,L"Mute",0,2,16,60,36) || !button(group,L"Deafen",0,65,16,70,36) ||
+        !button(group,L"User Settings",0,145,16,155,36)) return false;
+    const auto node=[&](HWND parent,CONTROLTYPEID role,int x,int y,int w,int h) {
+        return Row::make(parent,role,px(x),px(y),px(w),px(h));
+    };
+    auto list=node(client,UIA_ListControlTypeId,60,40,260,530);
+    if (!list) return false;
+    auto low=node(list->window,UIA_ListItemControlTypeId,0,400,260,16);
+    auto high=node(list->window,UIA_HyperlinkControlTypeId,0,32,260,16);
+    auto unrelated=node(client,UIA_ButtonControlTypeId,20,410,32,32);
+    if (!low || !high || !unrelated) return false;
+    ShowWindow(client,SW_SHOWNOACTIVATE);
+    UpdateWindow(client);
+    const auto until=[](auto predicate) {
+        const auto deadline=GetTickCount64()+2000;
+        do {
+            MSG msg{};
+            while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+            if (predicate()) return true;
+            MsgWaitForMultipleObjectsEx(0,nullptr,8,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        } while (GetTickCount64()<deadline);
+        return false;
+    };
+    RECT view{},account{};
+    if (!GetClientRect(client,&view)) return false;
+    compat::panel::AccountAnchor anchor(client,GetCurrentProcessId(),client,WM_APP+7);
+    if (!until([&]{return anchor.read(view,account,GetDpiForWindow(client));})) return false;
+    const auto focus=[&](Row* row,bool covered) {
+        low->focused=row==low;
+        high->focused=row==high;
+        unrelated->focused=row==unrelated;
+        RECT expected{};
+        if (row && row!=unrelated) {
+            if (!GetWindowRect(row->window,&expected)) return false;
+            MapWindowPoints(nullptr,client,reinterpret_cast<LPPOINT>(&expected),2);
+        }
+        NotifyWinEvent(EVENT_OBJECT_FOCUS,client,OBJID_CLIENT,CHILDID_SELF);
+        return until([&] {
+            const auto popups=anchor.popovers();
+            return EqualRect(&popups.focusedRow,&expected) && popups.local({px(8),px(400),px(320),px(580)}).full==covered;
+        });
+    };
+    if (!focus(low,true) || !focus(high,false) || !focus(unrelated,false) || !focus(low,true) || !focus(nullptr,false))
+        return false;
+    std::puts("PASS account focus provider list row, peer, unrelated button and restoration");
+    return true;
+}
+} // namespace bp::test::focus

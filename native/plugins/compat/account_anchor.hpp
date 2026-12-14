@@ -134,8 +134,26 @@ class AccountAnchor {
         return {};
     }
 
+    // Inspect only descendants of the selected Phoenix client. Include the
+    // focused element in the same geometry query as menus. No channel names,
+    // document text, global keyboard state or additional event hooks.
+    static void includeFocus(IUIAutomation* api,Condition& popups,IUIAutomationTreeWalker** lists) {
+        const auto list=control(api,UIA_ListControlTypeId);
+        const auto tree=control(api,UIA_TreeControlTypeId);
+        VARIANT yes{};
+        yes.vt=VT_BOOL;
+        yes.boolVal=VARIANT_TRUE;
+        Condition containers,focused,combined;
+        if (list && tree && SUCCEEDED(api->CreateOrCondition(list.Get(),tree.Get(),&containers)) &&
+            SUCCEEDED(api->CreatePropertyCondition(UIA_HasKeyboardFocusPropertyId,yes,&focused)) &&
+            SUCCEEDED(api->CreateOrCondition(popups.Get(),focused.Get(),&combined)) &&
+            SUCCEEDED(api->CreateTreeWalker(containers.Get(),lists)) && *lists)
+            popups=combined;
+    }
+
     static bool popoverBounds(IUIAutomation* api,IUIAutomationElement* root,IUIAutomationCondition* types,
-                              IUIAutomationCacheRequest* cache,POINT origin,RECT view,Popovers& result) {
+                              IUIAutomationCacheRequest* cache,IUIAutomationTreeWalker* lists,
+                              POINT origin,RECT view,RECT account,Popovers& result) {
         if (!api || !root || !types || !cache) return false;
         Collection elements;
         int count{};
@@ -150,7 +168,28 @@ class AccountAnchor {
                 FAILED(item->get_CachedBoundingRectangle(&r))) return false;
             if (IsRectEmpty(&r) || (SUCCEEDED(item->get_CachedIsOffscreen(&offscreen)) && offscreen)) continue;
             OffsetRect(&r,-origin.x,-origin.y);
-            if (IntersectRect(&intersection,&r,&view)) result.add(intersection);
+            if (!IntersectRect(&intersection,&r,&view)) continue;
+            CONTROLTYPEID role{};
+            if (lists && FAILED(item->get_CachedControlType(&role))) return false;
+            if (!lists || role==UIA_MenuControlTypeId || role==UIA_ToolTipControlTypeId ||
+                role==UIA_WindowControlTypeId) {
+                result.add(intersection);
+                continue;
+            }
+            if (role!=UIA_ListItemControlTypeId && role!=UIA_TreeItemControlTypeId &&
+                role!=UIA_HyperlinkControlTypeId && role!=UIA_ButtonControlTypeId &&
+                role!=UIA_DataItemControlTypeId) continue;
+            if (intersection.left>=account.right || intersection.right<=account.left ||
+                intersection.top>=account.top) continue;
+            Element parent;
+            RECT list{};
+            CONTROLTYPEID container{};
+            if (FAILED(lists->GetParentElementBuildCache(item.Get(),cache,&parent)) || !parent ||
+                FAILED(parent->get_CachedControlType(&container)) ||
+                (container!=UIA_ListControlTypeId && container!=UIA_TreeControlTypeId) ||
+                FAILED(parent->get_CachedBoundingRectangle(&list))) continue;
+            OffsetRect(&list,-origin.x,-origin.y);
+            result.focus(intersection,list,account);
         }
         return true;
     }
@@ -165,6 +204,7 @@ class AccountAnchor {
         if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&api)))) return;
         Element cached,root;
         Condition popups;
+        Microsoft::WRL::ComPtr<IUIAutomationTreeWalker> lists;
         Microsoft::WRL::ComPtr<IUIAutomationCacheRequest> geometry;
         if (notify_) {
             const auto menu=control(api.Get(),UIA_MenuControlTypeId);
@@ -175,6 +215,8 @@ class AccountAnchor {
                 SUCCEEDED(api->CreateCacheRequest(&geometry)) && geometry) {
                 geometry->AddProperty(UIA_BoundingRectanglePropertyId);
                 geometry->AddProperty(UIA_IsOffscreenPropertyId);
+                if (SUCCEEDED(geometry->AddProperty(UIA_ControlTypePropertyId)))
+                    includeFocus(api.Get(),popups,&lists);
             }
         }
         unsigned polls{};
@@ -206,7 +248,7 @@ class AccountAnchor {
                 POINT origin{},after{};
                 if (!root) api->ElementFromHandle(client_,&root);
                 measured=ClientToScreen(client_,&origin) &&
-                    popoverBounds(api.Get(),root.Get(),popups.Get(),geometry.Get(),origin,view,latest) &&
+                    popoverBounds(api.Get(),root.Get(),popups.Get(),geometry.Get(),lists.Get(),origin,view,area,latest) &&
                     ClientToScreen(client_,&after) && after.x==origin.x && after.y==origin.y;
                 if (!measured) root.Reset();
                 nextCheck=GetTickCount64()+(measured && latest.empty() ? 1800 : 300);

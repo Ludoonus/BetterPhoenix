@@ -159,6 +159,8 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     // can enable an earlier @container. Keep body declarations in source order.
     struct BodyRule { size_t group; std::string key; Declaration declaration; };
     std::vector<BodyRule> body;
+    struct Conditional { size_t group,offset; unsigned count; std::string css; };
+    std::vector<Conditional> pending;
     std::vector<syntax::Query> queries(1);
     auto assign=[](Variables& into,const std::string& name,Declaration value) {
         auto [it,created]=into.try_emplace(name,std::move(value));
@@ -171,7 +173,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         if (properties.empty()) return;
         const auto rule=selectors+"{"+properties+"}\n";
         if (root) {
-            if (++roots>128 || rootCss.size()+rule.size()>maxPanelCssBytes)
+            if (++roots>128 || rootCss.size()+rule.size()>maxPanelRootBytes)
                 fail("Use up to 128 root rules and 64 KiB of compiled root styles.");
             rootCss+=rule;
         }
@@ -189,7 +191,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         std::string selectors,properties;
         unsigned count=0, linkRank=0;
         std::vector<surface::Match> subjects;
-        bool panelEligible=!group && target!=Target::paletteOnly;
+        bool panelEligible=target!=Target::paletteOnly;
         syntax::selectors(raw,[&](std::string_view part) {
             if (part.empty()) fail("Missing selector.");
             if (!group) match.root=std::max(match.root,syntax::rootMatch(part,mode));
@@ -201,7 +203,10 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 }
             }
             if (!panelEligible) return;
-            if (!panel::selector(part)) { panelEligible=false; return; }
+            if (!panel::selector(part) || (group && (part=="body" || part=="html" || part==":root"))) {
+                panelEligible=false;
+                return;
+            }
             linkRank=std::max(linkRank,navigation::specificity(part));
             if (!selectors.empty()) selectors+=',';
             selectors+=part=="html" ? ":root" : part;
@@ -275,7 +280,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                     }
                 }
                 const bool global=match.root && (custom || image || layout || filter || key=="container-name");
-                const bool onBody=match.body && (custom || image || layout || filter);
+                const bool onBody=match.body && (custom || image || layout || filter || key=="container-name");
                 const bool shorthand=image && key=="background";
                 const auto store=[&](const std::string& name) {
                     if (global) assign(vars,name,{value,start,important,false,match.root,!root,shorthand,origin()});
@@ -293,13 +298,17 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 if (!normalized.empty()) {
                     properties+=key+":"+normalized+(important ? "!important;" : ";");
                     if (root) forwarded.insert(key);
-                } else if (panelEligible && linkRank && key=="outline") {
+                } else if (!group && panelEligible && linkRank && key=="outline") {
                     assign(navigationRules,key,{value,start,important,false,linkRank,false,false,origin()});
                 } else if (!global && !onBody && (subjects.empty() || (!custom && !surfaceColor))) gap(start,key);
             }
             if (item.end=='}') break;
         }
-        emitPanel(selectors,properties,count,root);
+        if (!group) emitPanel(selectors,properties,count,root);
+        else if (!properties.empty()) {
+            if (pending.size()>=16384) fail("Too many conditional panel rules.");
+            pending.push_back({group,result.panelCss.size(),count,selectors+"{"+properties+"}\n"});
+        }
     };
     const auto rules=[&](auto&& self,syntax::Reader& reader,unsigned depth,size_t group)->void {
         const auto opening=start;
@@ -391,19 +400,50 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     if (trace) trace->active=0;
     std::vector<bool> enabled(queries.size());
     enabled[0]=true;
-    const auto container=vars.find("container-name");
-    for (size_t i=1;i<queries.size();++i) {
-        const auto& q=queries[i];
-        if (container==vars.end() || container->second.value!=q.container) continue;
+    const auto evaluate=[&](const Variables& scope,const Variables* parent) {
+        const auto container=scope.find("container-name");
+        if (container==scope.end()) return;
         container->second.consumed=true;
-        const auto it=vars.find(q.property);
-        if (it==vars.end()) continue;
-        it->second.consumed=true;
-        try { enabled[i]=trim(resolve(it->second.value,vars))==q.expected; }
-        catch (const std::runtime_error&) { gap(it->second.line,q.property,it->second.origin); }
-    }
+        for (size_t i=1;i<queries.size();++i) {
+            const auto& q=queries[i];
+            if (container->second.value!=q.container) continue;
+            // A body query shadows a container with the same name on html.
+            // An inherited value is still computed in its original scope.
+            enabled[i]=false;
+            const auto& owner=parent && !scope.contains(q.property) ? *parent : scope;
+            const auto it=owner.find(q.property);
+            if (it==owner.end()) continue;
+            it->second.consumed=true;
+            try { enabled[i]=trim(resolve(it->second.value,owner,&owner==parent ? nullptr : parent))==q.expected; }
+            catch (const std::runtime_error&) { gap(it->second.line,q.property,it->second.origin); }
+        }
+    };
+    evaluate(vars,nullptr);
     for (auto& item:body)
         if (enabled[item.group]) assign(bodyVars,item.key,std::move(item.declaration));
+    evaluate(bodyVars,&vars);
+    // Only descendants can be styled by the container. Splice selected
+    // blocks into their original positions, including across theme files.
+    if (!pending.empty() && !result.panelLimited) {
+        std::string merged;
+        size_t from=0,bytes=result.panelCss.size();
+        for (const auto& block:pending) {
+            if (!enabled[block.group]) continue;
+            bytes+=block.css.size();
+            if (bytes>maxPanelCssBytes || result.panelSelectors+block.count>maxPanelSelectors) {
+                result.panelLimited=true;
+                break;
+            }
+            result.panelSelectors+=block.count;
+            merged.append(result.panelCss,from,block.offset-from);
+            merged+=block.css;
+            from=block.offset;
+        }
+        if (!result.panelLimited && !merged.empty()) {
+            merged.append(result.panelCss,from);
+            result.panelCss=std::move(merged);
+        }
+    }
     if (const auto it=navigationRules.find("outline"); it!=navigationRules.end()) {
         const auto& rule=it->second;
         start=rule.line;
@@ -530,7 +570,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 if (normalized.empty()) { gap(value.line,key,value.origin); continue; }
                 const bool important=value.important || (child && vars.contains(key) && vars.at(key).important);
                 inherited+=key+":"+normalized+(important ? "!important;" : ";");
-                if (inherited.size()>maxPanelCssBytes) {
+                if (inherited.size()>maxPanelRootBytes) {
                     start=value.line;
                     fail("Computed plugin variables exceed 64 KiB.",value.origin);
                 }
@@ -672,7 +712,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         }
     }
     if (result.panelLimited) {
-        if (!roots) fail("Use up to 1024 plugin selectors and 64 KiB of compiled plugin styles.");
+        if (!roots) fail("Use up to 1024 plugin selectors and 96 KiB of compiled plugin styles.");
         result.panelCss=std::move(rootCss);
         result.panelSelectors=roots;
         gap(1,"plugin selector limit");

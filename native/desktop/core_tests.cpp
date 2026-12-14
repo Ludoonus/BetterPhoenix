@@ -1077,6 +1077,71 @@ void testQuickCss(const fs::path& root) {
                      "transition-timing-function:invalid", "transition-property:opacity,whatever"}) {
         rejects([&]{quick_css::compile(base,std::string(".card{")+bad+"}");},"Invalid panel effect");
     }
+    const auto groups=quick_css::compile(base,R"CSS(
+        .label { color:#111; }
+        @container app style(--x: yes) {
+            body { --select: var(--enabled); }
+            .label { color:#222; }
+            :root { --brand-500:#baa; }
+        }
+        @container area style(--select: on) {
+            .label { color:#333; position:absolute; z-index:2; top:6px; left:1rem; line-height:22px; }
+            #app-mount .bar_KeY9_a { visibility:hidden; pointer-events:none; }
+            body { --brand-500:#bad; }
+        }
+        .label { color:#444; }
+        @container app style(--select: on) { .root-leak { color:red } }
+        @container other style(--select: on) { .wrong { color:red } }
+        @container area style(--select: off) { .inactive { color:red } }
+        :root { container-name:app; --enabled:on; --x:yes; }
+        body { container-name:area; }
+    )CSS");
+    const auto& ordered=groups.panelCss;
+    require(ordered.find("#111111")<ordered.find("#222222") &&
+            ordered.find("#222222")<ordered.find("#333333") &&
+            ordered.find("#333333")<ordered.find("#444444") &&
+            ordered.find("#444444")!=ordered.npos &&
+            ordered.find("#app-mount .bar_KeY9_a{visibility:hidden;pointer-events:none;}")!=ordered.npos &&
+            ordered.find("position:absolute;z-index:2;top:6px;left:1rem;line-height:22px;")!=ordered.npos &&
+            ordered.find("root-leak")==ordered.npos && ordered.find("wrong")==ordered.npos &&
+            ordered.find("inactive")==ordered.npos && groups.theme.colors==base.colors,
+            "Container rules must retain order and style descendants only");
+    const auto shadow=quick_css::compile(base,R"CSS(
+        :root { container-name:p; --mode:on; }
+        body { container-name:p; --mode:off; }
+        @container p style(--mode: on) { .on { color:red; } }
+        @container p style(--mode: off) { .off { color:blue; } }
+    )CSS");
+    require(shadow.panelCss==".off{color:#0000ff;}\n","Nearest named container wins");
+    const auto inheritedSwitch=quick_css::compile(base,R"CSS(
+        :root{--gate:var(--mode);--mode:on;}
+        body{container-name:p; --mode:off;}
+        @container p style(--gate: on) { .chosen { top:4px; } }
+    )CSS");
+    require(inheritedSwitch.panelCss.find(".chosen{top:4px;}")!=std::string::npos,
+            "A body variable must not change an inherited query token");
+    for (auto bad: {"position:fixed","left:25fr","top:expression(foo)","pointer-events:all","visibility:auto",
+                   "line-height:-3px","z-index:65535","z-index:0.5","z-index:4em"})
+        rejects([&]{quick_css::compile(base,std::string(".item{")+bad+"}");},"Invalid positioning");
+    const auto borders=quick_css::compile(base,R"CSS(
+        :root{--edge:2px solid var(--ink, rgb(40 50 60 / 75%))}
+        .item{border:var(--edge);border-color:currentColor transparent #abc rgba(1, 2, 3, .5);
+            border-right:thick solid; border-left-color:#123!important;
+            border-style:solid hidden none; border-bottom-width:0}
+        .item:hover{border:none}
+    )CSS");
+    require(!borders.panelLimited && !borders.skipped && borders.panelSelectors==3 &&
+            borders.panelCss.find("--edge:2px solid var(--ink")!=std::string::npos &&
+            borders.panelCss.find("border-left-color:#123!important")!=std::string::npos &&
+            borders.panelCss.find("border-color:currentColor transparent #abc rgba(")!=std::string::npos,
+            "Border shorthand, functional colors, per-side cascade and hover rule");
+    for (auto bad : {"border:2px 1px solid","border:none solid","border:solid red blue","border:solid -1px",
+                     "border-right:solid 12%","border-width:solid","border-left-width:1px 3px",
+                     "border-style:dotted","border-color:red green blue red blue","border-color:url(foo)",
+                     "border-top-color:#000 solid","border-top:var(--broken, 1px broken)",
+                     "border-color:var(color)","border-typo:solid","border-radius:solid","border-image:solid"}) {
+        rejects([&]{quick_css::compile(base,std::string(".item{")+bad+"}");},"Invalid panel border");
+    }
     std::string many;
     for (unsigned i=0;i<maxPanelSelectors;++i)
         many+=".unrelated-"+std::to_string(i)+" button{color:#123;opacity:.9;}";
@@ -1091,7 +1156,7 @@ void testQuickCss(const fs::path& root) {
             limited.theme.colors[4]==RGB(170,187,204) && limited.theme.colors[6]==base.colors[6],
             "Large theme must preserve the root cascade without sending partial plugin selectors");
     std::string heavy;
-    for (int i=0;i<200;++i) heavy+="."+std::string(350,'x')+"{color:red;opacity:1;}";
+    for (int i=0;i<270;++i) heavy+="."+std::string(350,'x')+"{color:red;opacity:1;}";
     const auto overflow=quick_css::compile(base,heavy+":root{--accent:#123;}");
     require(overflow.panelLimited && overflow.panelSelectors==1 && overflow.panelCss==":root{--accent:#112233;}\n",
             "Excess bytes must drop all element rules and keep the complete root");

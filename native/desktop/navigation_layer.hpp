@@ -96,7 +96,7 @@ class Layer {
         placement_.reset();
         if (window_ && IsWindowVisible(window_)) ShowWindow(window_,SW_HIDE);
     }
-    bool draw(const RECT& area,Outline style,UINT dpi) {
+    bool draw(const RECT& area,POINT from,Outline style,UINT dpi) {
         const int w=area.right-area.left,h=area.bottom-area.top;
         const int stroke=MulDiv(static_cast<int>(style.width),static_cast<int>(dpi),96);
         if (stroke<1 || w<=2*stroke || h<=2*stroke || w>4096 || h>512) return false;
@@ -106,8 +106,8 @@ class Layer {
                 nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
             if (!window_) return false;
         }
-        const bool moved=!EqualRect(&previous_,&area);
-        if (moved || applied_!=style || dpi_!=dpi) {
+        if (previous_.right-previous_.left!=w || previous_.bottom-previous_.top!=h ||
+            applied_!=style || dpi_!=dpi) {
             // Premultiplied opaque border and a completely clear interior.
             // The original text and native input bounds stay untouched.
             BITMAPINFO info{};
@@ -128,10 +128,10 @@ class Layer {
                     *pixels++=(x<stroke || y<stroke || x>=w-stroke || y>=h-stroke) ? ink : 0;
                 const auto old=SelectObject(dc,bitmap);
                 if (old && old!=HGDI_ERROR) {
-                    POINT origin{},target{area.left,area.top};
+                    POINT origin{};
                     SIZE size{w,h};
                     BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
-                    ok=UpdateLayeredWindow(window_,nullptr,&target,&size,dc,&origin,0,&blend,ULW_ALPHA)!=FALSE;
+                    ok=UpdateLayeredWindow(window_,nullptr,nullptr,&size,dc,&origin,0,&blend,ULW_ALPHA)!=FALSE;
                     SelectObject(dc,old);
                 }
             }
@@ -142,9 +142,9 @@ class Layer {
             applied_=style;
             dpi_=dpi;
         }
-        POINT from{},to{area.left,area.top};
-        if (!ClientToScreen(client_,&from) ||
-            !compat::panel::placeLayer(window_,client_,to,moved || placement_.moved(to),false,true)) return false;
+        POINT to{area.left,area.top};
+        if (!compat::panel::LayerMotion::rebase(client_,from,to) ||
+            !compat::panel::placeLayer(window_,client_,to,placement_.moved(to),false,true)) return false;
         placement_.follow(window_,client_,to,from);
         return true;
     }
@@ -179,7 +179,7 @@ public:
         const bool rediscover=changed_ || !EqualRect(&view,&viewport_);
         changed_=false;
         viewport_=view;
-        if (!tracker_->sample(view,rediscover,bounds) || !draw(bounds,style,GetDpiForWindow(client))) hide();
+        if (!tracker_->sample(view,rediscover,bounds) || !draw(bounds,{view.left,view.top},style,GetDpiForWindow(client))) hide();
     }
 };
 } // namespace bp::navigation

@@ -11,26 +11,38 @@ struct Popovers {
     std::array<RECT,16> areas{};
     unsigned count{};
     bool full{};
+    RECT focusedRow{};
+    // A focused native row belongs to a measured list or tree. Only the
+    // part visible above the account controls can obscure a plugin slot.
+    void focus(RECT row,RECT list,RECT account) {
+        RECT visible{}, column{account.left,list.top,account.right,account.top};
+        if (IntersectRect(&visible,&row,&list) &&
+            visible.bottom-visible.top<list.bottom-list.top)
+            IntersectRect(&focusedRow,&visible,&column);
+    }
     void add(RECT area) {
         if (IsRectEmpty(&area)) return;
         for (unsigned i=0;i<count;++i) if (EqualRect(&areas[i],&area)) return;
         if (count==areas.size()) { full=true; return; }
         areas[count++]=area;
     }
-    bool empty() const { return !count && !full; }
+    bool empty() const { return !count && !full && IsRectEmpty(&focusedRow); }
     bool contains(POINT point) const {
         for (unsigned i=0;i<count;++i) if (PtInRect(&areas[i],point)) return true;
         return full;
     }
     bool operator==(const Popovers& other) const {
-        if (count!=other.count || full!=other.full) return false;
+        if (count!=other.count || full!=other.full || !EqualRect(&focusedRow,&other.focusedRow)) return false;
         for (unsigned i=0;i<count;++i)
             if (!EqualRect(&areas[i],&other.areas[i])) return false;
         return true;
     }
     Popovers local(RECT panel) const {
         Popovers cuts;
-        cuts.full=full;
+        // Release the complete overlapping panel while navigating by
+        // keyboard. Do not punch a strip through its interactive controls.
+        RECT active{};
+        cuts.full=full || IntersectRect(&active,&panel,&focusedRow);
         for (unsigned i=0;i<count;++i) {
             RECT overlap{};
             if (!IntersectRect(&overlap,&areas[i],&panel)) continue;

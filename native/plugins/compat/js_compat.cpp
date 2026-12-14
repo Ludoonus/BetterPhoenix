@@ -19,6 +19,7 @@
 #include <wincodec.h>
 #include <dwmapi.h>
 #include <commctrl.h>
+#include "runtime_heap.hpp"
 #include "panel_paint.hpp"
 #include "toast_layer.hpp"
 #include "panel_access.hpp"
@@ -61,6 +62,7 @@ RuntimeRegistry& registry() {
 constexpr UINT_PTR kTickTimer = 101;
 constexpr UINT_PTR kInputTimer = 102;
 constexpr UINT_PTR kMotionTimer = 103;
+constexpr UINT_PTR kListTimer = 104;
 constexpr UINT kInputFrame = WM_APP + 1;
 constexpr UINT kNativeLayout = WM_APP + 0x126;
 
@@ -140,6 +142,7 @@ struct JsCompatRuntime::Impl {
     HWND clientWindow = nullptr;
     std::filesystem::path spriteFile;
     std::filesystem::path sourceFile;
+    RuntimeHeap heap;
     JSRuntime* runtime = nullptr;
     std::shared_ptr<music::Player> media;
     music::State snapshot;
@@ -200,7 +203,7 @@ struct JsCompatRuntime::Impl {
     HGDIOBJ previousBitmap = nullptr;
     uint32_t* pixels = nullptr;
     panel::LayerMotion placement;
-    panel::AccountStack accountStack;
+    panel::PanelStack panelStack;
     panel::LayerOcclusion occlusion;
     RECT slotBounds{};
     sprite::Frame lastSprite{};
@@ -355,6 +358,37 @@ struct JsCompatRuntime::Impl {
         }
     }
 
+    // A native list can extend underneath an account slot. Yield the
+    // covered area for browsing without hiding the window or retiring its
+    // height in the stack. Subsequent input reaches Phoenix directly.
+    bool pausedForList{};
+    bool accountSlot{};
+    void finishListAccess() {
+        if (!pausedForList) return;
+        pausedForList=false;
+        if (overlay) KillTimer(overlay,kListTimer);
+    }
+    void checkListAccess() {
+        if (!pausedForList) return;
+        POINT cursor{};
+        RECT area{};
+        if (overlay && IsWindowVisible(overlay) && GetCursorPos(&cursor) &&
+            GetWindowRect(overlay,&area) && PtInRect(&area,cursor)) return;
+        finishListAccess();
+        applyOcclusion();
+    }
+    void revealList(POINT cursor) {
+        if (!accountSlot || !overlay || pausedForList || keyboard || popup.active() ||
+            pressed>=0 || activeRange || draggingItem || GetCapture()==overlay) return;
+        RECT area{};
+        if (!GetWindowRect(overlay,&area) || !PtInRect(&area,cursor) ||
+            !ScreenToClient(overlay,&cursor) || occlusion.contains(cursor)) return;
+        if (!SetTimer(overlay,kListTimer,60,nullptr)) return;
+        pausedForList=true;
+        resetPointer();
+        applyOcclusion();
+    }
+
     int hit(POINT p) const {
         if (occlusion.contains(p)) return -1;
         for (int n = static_cast<int>(hitRegions.size()) - 1; n >= 0; --n)
@@ -399,7 +433,11 @@ struct JsCompatRuntime::Impl {
             if (self.controls && IsWindowVisible(w) && wp && (!lp || GetFocus()==w))
                 self.queueKey(lp ? "key:focus" : "key:Enter",static_cast<uint32_t>(wp));
             return 0;
+        case WM_TIMER:
+            if (wp==kListTimer) { self.checkListAccess(); return 0; }
+            break;
         case WM_SETFOCUS:
+            if (self.pausedForList) { self.finishListAccess(); self.applyOcclusion(); }
             self.keyboard = true;
             self.queueKey("key:focus");
             return 0;
@@ -445,7 +483,11 @@ struct JsCompatRuntime::Impl {
             return 0;
         case WM_NCHITTEST:
             if (self.dialogId) return HTCLIENT;
-            ScreenToClient(w, &point);
+            if (!ScreenToClient(w,&point) || self.occlusion.contains(point)) return HTTRANSPARENT;
+            // Even the padding of the opaque slot covers native controls.
+            // Do not activate a channel the user cannot see.
+            if (self.accountSlot && point.x>=0 && point.x<self.layerWidth &&
+                point.y>=0 && point.y<self.layerHeight) return HTCLIENT;
             return self.hit(point) >= 0 ? HTCLIENT : HTTRANSPARENT;
         case WM_SETCURSOR: {
             POINT cursor{};
@@ -459,6 +501,8 @@ struct JsCompatRuntime::Impl {
         case WM_MOUSEACTIVATE:
             return self.dialogId ? MA_ACTIVATE : MA_NOACTIVATE;
         case WM_MOUSEWHEEL:
+            if (!self.dialogId && !GET_KEYSTATE_WPARAM(wp) && GET_WHEEL_DELTA_WPARAM(wp)!=0)
+                self.revealList(point);
             if (self.dialogId && !self.popup.active()) {
                 self.wheelDelta+=GET_WHEEL_DELTA_WPARAM(wp);
                 while (std::abs(self.wheelDelta)>=WHEEL_DELTA) {
@@ -624,7 +668,9 @@ struct JsCompatRuntime::Impl {
     }
 
     void clearLayer() {
-        accountStack.reset();
+        finishListAccess();
+        accountSlot=false;
+        panelStack.reset();
         placement.reset();
         occlusion.destroyed();
         slotBounds={};
@@ -660,7 +706,9 @@ struct JsCompatRuntime::Impl {
     }
 
     void hideLayer() {
-        accountStack.reset();
+        finishListAccess();
+        accountSlot=false;
+        panelStack.reset();
         placement.reset();
         files.cancel();
         editor.close();
@@ -674,20 +722,23 @@ struct JsCompatRuntime::Impl {
 
     bool applyOcclusion() {
         if (!overlay) return true;
-        const auto areas=anchor ? anchor->popovers() : panel::Popovers{};
+        auto areas=anchor ? anchor->popovers() : panel::Popovers{};
+        if (pausedForList) areas.full=true;
         if (!occlusion.apply(overlay,slotBounds,areas)) { hideLayer(); return false; }
         if (pointer.x>=0 && pointer.y>=0 && occlusion.contains(pointer)) resetPointer();
         return true;
     }
 
-    bool presentLayer(HWND client, POINT target, bool changed, POINT origin, SIZE view,
+    bool presentLayer(HWND client, POINT& target, bool changed, POINT& origin, SIZE view,
                       panel::LayerMotion::Edge edge, bool front = false) {
+        if (!panel::LayerMotion::rebase(client,origin,target)) { hideLayer(); return false; }
         const bool moved = placement.moved(target);
-        if (changed || uploadDue) {
+        const bool upload = changed || uploadDue;
+        if (upload) {
             POINT source{};
             SIZE size{layerWidth, layerHeight};
             BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-            if (!UpdateLayeredWindow(overlay, nullptr, &target, &size, layerDc, &source, 0, &blend, ULW_ALPHA)) {
+            if (!UpdateLayeredWindow(overlay, nullptr, moved ? &target : nullptr, &size, layerDc, &source, 0, &blend, ULW_ALPHA)) {
                 hideLayer();
                 return false;
             }
@@ -696,8 +747,9 @@ struct JsCompatRuntime::Impl {
         }
         slotBounds={target.x-origin.x,target.y-origin.y,target.x-origin.x+layerWidth,target.y-origin.y+layerHeight};
         if (!applyOcclusion()) return false;
-        if (!panel::placeLayer(overlay,client,target,moved,keyboard,false,front)) { hideLayer(); return false; }
+        if (!panel::placeLayer(overlay,client,target,moved && !upload,keyboard,false,front)) { hideLayer(); return false; }
         placement.follow(overlay,client,target,origin,view,edge);
+        panelStack.presented();
         return true;
     }
 
@@ -1919,9 +1971,9 @@ std::wstring JsCompatRuntime::takeNotice() {
 LRESULT CALLBACK tickWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     if (message==kNativeLayout) {
         auto* self=reinterpret_cast<JsCompatRuntime*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
-        if (self && self->impl()->anchor) {
+        if (self && self->impl()) {
             auto* state=self->impl();
-            state->applyOcclusion();
+            if (state->anchor) state->applyOcclusion();
             if (wparam) state->requestInputFrame();
         }
         return 0;
@@ -2139,7 +2191,7 @@ bool JsCompatRuntime::start(Prepare prepare) {
         error_ = L"Original sprite sheet could not be decoded";
         return false;
     }
-    i->runtime = JS_NewRuntime();
+    i->runtime = i->heap.create();
     if (!i->runtime) { error_ = L"Could not allocate the JavaScript runtime"; return false; }
     i->interrupted = false;
     JS_SetMemoryLimit(i->runtime, 64u * 1024 * 1024);
@@ -2150,7 +2202,12 @@ bool JsCompatRuntime::start(Prepare prepare) {
     }, i);
     i->budget(1000);
     i->context = JS_NewContext(i->runtime);
-    if (!i->runtime || !i->context) { error_ = L"Could not create the JavaScript runtime"; return false; }
+    if (!i->context) {
+        error_ = L"Could not create the JavaScript runtime";
+        i->heap.reset();
+        i->runtime=nullptr;
+        return false;
+    }
     i->global = JS_GetGlobalObject(i->context);
     JS_SetRuntimeOpaque(i->runtime, this);
     registry().byContext[i->context] = this;
@@ -3032,7 +3089,6 @@ void JsCompatRuntime::tick() {
             if (dialogChanged) {
                 i->setMotionTimer(false);
                 i->clearLayer();
-                i->lastSurfaceBuf.clear();
             }
             return;
         }
@@ -3047,7 +3103,7 @@ void JsCompatRuntime::tick() {
                 i->panelDirty = true;
                 return;
             }
-        } else { i->anchor.reset(); i->accountStack.reset(); }
+        } else i->anchor.reset();
         if (i->popup.active()) {
             i->budget(50);
             if (i->popup.tick(i->context, i->global, i->overlay, client, i->snapshot.cover.get(),
@@ -3078,7 +3134,6 @@ void JsCompatRuntime::tick() {
                 next.size() != static_cast<size_t>(w) * h * 4) {
                 i->setMotionTimer(false);
                 i->clearLayer();
-                i->lastSurfaceBuf.clear();
                 return;
             }
             const bool interactive = dialogId || !i->hitRegions.empty();
@@ -3103,36 +3158,45 @@ void JsCompatRuntime::tick() {
             }
             i->setMotionTimer(i->animating);
             if (i->controls) i->controls->update(i->hitRegions);
-            if (changed || next != i->lastSurfaceBuf) {
+            // The selected DIB is already the last submitted BGRA frame. Compare
+            // it in place instead of retaining a second full bitmap per worker.
+            if (changed || std::memcmp(i->pixels,next.data(),next.size())!=0) {
                 // The layered window expects premultiplied BGRA.
                 std::memcpy(i->pixels, next.data(), next.size());
-                i->lastSurfaceBuf.swap(next);
                 changed = true;
             }
         }
         if (i->overlay) {
-            if (needsAccount && !i->accountStack.reserve(i->overlay,client,i->tickHwnd,kNativeLayout,i->layerHeight,account)) {
+            i->accountSlot=accountPanel;
+            if (!accountPanel) i->finishListAccess();
+            using Slot=panel::PanelStack::Slot;
+            const bool documentFlow=!dialogId && !notice && !accountPanel && i->cssPosition.x<0;
+            const bool reserve=needsAccount || notice || documentFlow;
+            const auto slot=notice ? Slot::notice : documentFlow ? Slot::document : Slot::account;
+            RECT originBox=needsAccount ? account : RECT{0,std::min(notice ? 36 : i->surfaceY,height-i->layerHeight),width,height};
+            if (!reserve) i->panelStack.reset();
+            else if (!i->panelStack.reserve(i->overlay,client,i->tickHwnd,kNativeLayout,i->layerHeight,originBox,slot)) {
                 // Keep the bitmap ready without rerasterizing on every idle
                 // tick while a sibling occupies the remaining space.
                 i->uploadDue|=changed;
                 i->hideLayer();
                 return;
             }
-            const POINT target = dialogId ?
+            POINT target = dialogId ?
                 POINT{origin.x + (width - i->layerWidth)/2, origin.y + (height - i->layerHeight)/2} :
                 needsAccount ?
-                POINT{origin.x + account.left, origin.y + account.top - i->layerHeight} :
-                notice ? POINT{origin.x + (width - i->layerWidth)/2, origin.y + std::min(36,height-i->layerHeight)} :
+                POINT{origin.x + originBox.left, origin.y + originBox.top - i->layerHeight} :
+                notice ? POINT{origin.x + (width - i->layerWidth)/2, origin.y + originBox.top} :
                 i->cssPosition.x>=0 ? POINT{origin.x + std::min<int>(i->cssPosition.x,width-i->layerWidth),
                                             origin.y + std::min<int>(i->cssPosition.y,height-i->layerHeight)} :
                 POINT{origin.x + std::min(i->surfaceX, width - i->layerWidth),
-                      origin.y + std::min(i->surfaceY, height - i->layerHeight)};
+                      origin.y + originBox.top};
             using Edge=panel::LayerMotion::Edge;
             const auto edge=dialogId ? Edge::center : needsAccount ? Edge::bottom : notice ? Edge::topCenter : Edge::origin;
             if (!i->presentLayer(client,target,changed,origin,{width,height},edge,dialogChanged && dialogId) ||
                 (dialogId && !i->backdrop.present(i->overlay,client,origin,width,height))) {
                 i->hideLayer();
-                i->lastSurfaceBuf.clear();
+                i->uploadDue=true;
                 i->panelDirty = true;
                 return;
             }
@@ -3430,8 +3494,8 @@ void JsCompatRuntime::stop() {
         i->workers.reset();
         JS_FreeContext(i->context);
     }
-    if (i->runtime) JS_FreeRuntime(i->runtime);
     if (i->context) registry().byContext.erase(i->context);
+    i->heap.reset();
     i->context = nullptr;
     i->runtime = nullptr;
     i->started = false;

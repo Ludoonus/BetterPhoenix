@@ -395,7 +395,8 @@ async function build(config) {
         const musicTests = path.join(stage, 'music-tests.exe');
         await run('compile-music-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'music-tests.obj'), path.join(project, 'native', 'probe', 'music_tests.cpp'), musicObject, jsCompatObject, quickJsObject, ...desktopObjects.slice(0, 2), '/Fe' + musicTests, ...desktopLibs]);
         const music = await run('test-music-selection', musicTests, [], [0], 15000);
-        if (!music.stdout.includes('PASS explicit repeat and shuffle targets independent of current state') ||
+        if (!music.stdout.includes('PASS account focus provider list row, peer, unrelated button and restoration') ||
+            !music.stdout.includes('PASS explicit repeat and shuffle targets independent of current state') ||
             !music.stdout.includes('PASS music-selection')) throw new Error('Missing media selection test result.');
         receipt.checks.push({ name: 'music-selection', passed: true, metrics: music.stdout.trim() });
         await safeFile(output, path.join(output, 'music-tests.exe'));
@@ -447,6 +448,9 @@ async function build(config) {
         if (!spotifyLive.stdout.includes('PASS external client moves=200 misses=0') ||
             motion.length !== 3 || motion.some(line => !line.includes('moves=64 frame_uploads=0')) ||
             motion.filter(line => line.includes('companion=1')).length !== 2 ||
+            !spotifyLive.stdout.includes('PASS native focused row yields only the overlapping slot and preserves menu cutouts') ||
+            !spotifyLive.stdout.includes('PASS independent panel stacks, resize, chained movement and hide notification') ||
+            !spotifyLive.stdout.includes('PASS account padding blocks hidden clicks, wheel reveals list, same window and restored hits') ||
             !spotifyLive.stdout.includes('PASS native layer stack resize retirement and 100 menu cutouts without GDI growth') ||
             !spotifyLive.stdout.includes('PASS original account surface fallback, scoped class, transparent host and variable pixels'))
           throw new Error('Incomplete native placement and theme checks. Inspect the original component test log.');
@@ -485,6 +489,10 @@ async function build(config) {
             !bd.stdout.includes('PASS BetterDiscord key cancellation focus CSS range accessibility replacement cleanup') ||
             !bd.stdout.includes('PASS native store identity isolation immutable track stop read-only imports command rejection rollback') ||
             !bd.stdout.includes('PASS reactive hooks single update equality key switch cleanup timer native click expiry worker reload') ||
+            !bd.stdout.includes('PASS worker heaps zeroed allocation, resize failure, independent release and reuse') ||
+            !bd.stdout.includes('PASS BetterDiscord three independent documents resize, removal and restoration without sibling uploads') ||
+            !bd.stdout.includes('PASS BetterDiscord fractional viewport insets and return to flow') ||
+            !bd.stdout.includes('PASS BetterDiscord borders shorthand cascade nested variables sides radius hit box reflow and removal') ||
             !bd.stdout.includes('PASS palette aliases native pixels live alpha plugin precedence and reset') ||
             !bd.stdout.includes('PASS shared speech voice list, bounded queue, events, cancellation and release') ||
             !bd.stdout.includes('PASS local appearance palette and gradient initial mode coalesced changes store and media listeners') ||

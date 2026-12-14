@@ -5,6 +5,8 @@
 // (BdApi) fail with an actionable error. A retained original TypeScript source
 // (Vencord oneko wrapper) must fail honestly, never silently.
 #include "../host.hpp"
+#include "panel_flow_tests.hpp"
+#include "runtime_heap_tests.hpp"
 #include "../package_files.hpp"
 #include "../panel_limits.hpp"
 #include "js_compat.hpp"
@@ -223,6 +225,7 @@ int main(int argc, char** argv) try {
         return ok ? 0 : 1;
     }
 
+    if (!bp::test::heapLifetimes()) { std::puts("FAIL worker heap lifetimes"); return 1; }
     if (argc>=3) std::puts("Checking disabled editor process and profile");
     if (argc>=3 && !bp::test::settingsOnlyWorker(client,workspace,bp::fs::absolute(argv[2]))) return 1;
     if (argc>=3 && !bp::test::themeWorker(client,workspace,bp::fs::path(argv[2]))) {
@@ -1417,6 +1420,7 @@ int main(int argc, char** argv) try {
             std::puts("FAIL React patch restoration"); return 1;
         }
         std::puts("PASS BetterDiscord React Patcher button text pixels state restoration");
+        if (!bp::test::documentFlow(client,source,probe)) { std::puts("FAIL document flow"); return 1; }
         // Exercise injected CSS without going through the desktop normalizer.
         const auto colorPixel = [&](const char* expression, unsigned expected) {
             probe.debugRun(expression);
@@ -1495,6 +1499,64 @@ int main(int argc, char** argv) try {
                 0xff4488cc,0xff4488cc,0xff4488cc) ||
             !colorPixel(R"JS(BdApi.DOM.removeStyle("paint"))JS",0xffaabbcc)) return 1;
         std::puts("PASS BetterDiscord linear gradients CSS variables direction alpha hard stops shorthand reset and removal pixels");
+        {
+            // A decorated auto-sized container must move an existing button,
+            // shrink its hit box and push its following sibling down. The
+            // button's own explicit height remains border-box.
+            const auto edges=[&](const char* css,int height,std::initializer_list<std::array<unsigned,3>> samples) {
+                probe.debugRun(css);
+                probe.tick();
+                std::vector<uint8_t> image;
+                int w{},h{};
+                if (!probe.paintCompositorSurface(image,w,h) || w!=320 || h!=height) {
+                    std::printf("FAIL border layout %d x %d, expected 320 x %d\n",w,h,height);
+                    return false;
+                }
+                for (auto [x,y,expected]:samples) {
+                    if (x>=static_cast<unsigned>(w) || y>=static_cast<unsigned>(h)) return false;
+                    unsigned pixel{};
+                    std::memcpy(&pixel,image.data()+4*(w*y+x),4);
+                    if (pixel!=expected) {
+                        std::printf("FAIL border at %u,%u: %08x expected %08x\n",x,y,pixel,expected);
+                        return false;
+                    }
+                }
+                return true;
+            };
+            if (!edges(R"JS(BdApi.DOM.addStyle("edges",
+                ":root{--a:4px solid rgb(9 25 40);--pair:rgb(255 0 0) #0f0 blue transparent}"+
+                "#counter-root{--edge:var(--a);border:var(--edge);border-color:var(--pair);"+
+                    "border-left:6px solid currentColor!important;color:#5818ed;border-left-color:#eee}"+
+                ".counter{border-bottom:2px solid rgb(222 88 10)}"))JS",68,
+                {{200,0,0xffff0000},{200,3,0xffff0000},{200,4,0xffaabbcc},
+                 {315,10,0xffaabbcc},{316,10,0xff00ff00},{319,10,0xff00ff00},
+                 {5,15,0xff5818ed},{6,15,0xffaabbcc},{295,39,0xffaabbcc},
+                 {295,40,0xffde580a},{295,41,0xffde580a},{295,42,0xff0000ff},
+                 {295,45,0xff0000ff},{295,46,0xff334455}})) return 1;
+            const auto hit=[&](int x,int y) {
+                auto panel=bp::test::panelFor(client);
+                POINT pt{x,y};
+                return panel && ClientToScreen(panel,&pt) &&
+                    SendMessageW(panel,WM_NCHITTEST,0,MAKELPARAM(pt.x,pt.y))==HTCLIENT;
+            };
+            if (hit(5,15) || !hit(6,15) || hit(200,3) || !hit(200,4) || !hit(200,41) || hit(200,42)) {
+                std::puts("FAIL border geometry and hit box disagree");
+                return 1;
+            }
+            if (!edges(R"JS(BdApi.DOM.addStyle("edges",
+                "#counter-root{border:var(--missing,3px solid #eaff10);border-style:none solid hidden;"+
+                    "border-right-color:transparent;background:#211a33}"))JS",60,
+                {{0,15,0xffeaff10},{3,2,0xffaabbcc},{316,15,0xffaabbcc},{317,15,0xff211a33},
+                 {295,38,0xff334455}}) ||
+                !edges(R"JS(BdApi.DOM.addStyle("edges",
+                    ".counter{border:solid .25rem rgba(255,0,0,.5);border-radius:12px}"))JS",60,
+                    {{0,0,0x01000000},{315,16,0xffaabbcc},{295,4,0xffaabbcc},{295,3,0xffd55d66}}) ||
+                !edges(R"JS(BdApi.DOM.addStyle("edges",
+                    "#counter-root{border:5px solid red;border:none}"))JS",60,{{2,2,0xffaabbcc}}) ||
+                !edges(R"JS(BdApi.DOM.removeStyle("edges"))JS",60,{{2,2,0xffaabbcc},{295,39,0xff334455}}) ||
+                !hit(2,2)) return 1;
+            std::puts("PASS BetterDiscord borders shorthand cascade nested variables sides radius hit box reflow and removal");
+        }
         // An independent BetterDiscord root uses the same native SVG renderer.
         if (probe.debugRun(R"JS(
             const hostIcon = document.createElement("div");
@@ -1765,9 +1827,9 @@ int main(int argc, char** argv) try {
             }
             std::string bulk;
             for (unsigned n=1;n<bp::maxPanelSelectors;++n)
-                bulk+=".unrelated-"+std::to_string(n)+" .action:hover{height:92px;}\n";
+                bulk+=".unrelated-"+std::to_string(n)+" .action:hover{border:1px solid transparent;height:92px;}\n";
             bulk+="button{height:47px;}\n";
-            if (bulk.size()<=32768 || bulk.size()>bp::maxPanelCssBytes) return 1;
+            if (bulk.size()<=65536 || bulk.size()>bp::maxPanelCssBytes) return 1;
             const auto published=GetTickCount64();
             isolated.setPanelCss(bulk);
             if (!waitFor([&]{return sizeIs(3*47+24);})) {

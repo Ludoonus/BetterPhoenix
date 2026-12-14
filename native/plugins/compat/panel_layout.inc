@@ -85,7 +85,9 @@ R"panel(((nativeColor,wrappedHeight) => {
         ".bp-menu-separator{height:1px;background:#ffffff22;margin:4px 6px;}"
     ].join("\n");
     const sides = ["top", "right", "bottom", "left"];
-    function declarations(entries) {
+)panel"
+#include "panel_border.inc"
+R"panel(    function declarations(entries) {
         const normal=Object.create(null), important=Object.create(null);
         for (let [name, value] of entries) {
             if (value == null || value === "") continue;
@@ -94,6 +96,7 @@ R"panel(((nativeColor,wrappedHeight) => {
             value = String(value).trim();
             const result=/!important$/i.test(value) ? important : normal;
             value=value.replace(/\s*!important$/i,"");
+            if (name.startsWith("border") && setBorder(result,name,value)) continue;
             // A shorthand resets both layers, even when a custom property
             // determines whether the declaration is an image or a solid.
             if (name==="background") {
@@ -114,12 +117,12 @@ R"panel(((nativeColor,wrappedHeight) => {
                 result[side+(axis==="inline"?"-right":"-bottom")]=b;
             } else result[name] = value;
         }
-        return {normal, important:Object.keys(important).length ? important : null};
+        return {normal, important:Reflect.ownKeys(important).length ? important : null};
     }
 )panel"
 #include "selectors.inc"
 #include "panel_grid.inc"
-R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>hover?.includes(node));
+R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>hover?.includes(node),true);
     function parse(css,limit=512) {
         const result = [], cache = new Map();
         function emit(selectors, body) {
@@ -316,6 +319,7 @@ R"panel(    function tree(node, parent, depth, budget) {
         const base = parent?.fs ?? 16;
         const item = {node,style,vars,tag:node.tagName,props:node.props||node,children:[],order:-budget.nodes,
             pointer:style["pointer-events"] ?? parent?.pointer,
+            hidden:style.visibility==="hidden" || (style.visibility!=="visible" && parent?.hidden),
             inert:parent?.inert || !!(node.props||node).inert,
             fs:Math.max(1,Math.min(128,pixels(style["font-size"],base,base,base))),
             fg:color(style.color) ?? parent?.fg ?? color(defaults["--text-default"]),
@@ -326,6 +330,7 @@ R"panel(    function tree(node, parent, depth, budget) {
             mono:style["font-family"]==="monospace"||parent?.mono,
             underline:style["text-decoration"]==="underline"||parent?.underline};
         applyMotion(item);
+        item.border=borders(item);
         // A label such as {count} followed by a literal is a single text
         // run. Keep the DOM intact for queries and React reconciliation.
         if (node.childNodes?.length && node.childNodes.every(c=>c.nodeType===3)) {
@@ -376,7 +381,7 @@ R"panel(    function tree(node, parent, depth, budget) {
                 }
             }
             if (width<=0) return -1;
-            width+=horizontal("padding");
+            width+=horizontal("padding")+(item.border?.x??0);
         }
         return Math.min(available,width+horizontal("margin"));
     }
@@ -384,7 +389,7 @@ R"panel(    function tree(node, parent, depth, budget) {
         const {node,tag,style:s,fs,children,props}=item;
         const px=(v,basis=width,fallback=0)=>pixels(v,fs,basis,fallback);
         const [mt,mr,mb,ml]=sides.map(k=>px(s["margin-"+k]));
-        const [pt,pr,pb,pl]=sides.map(k=>px(s["padding-"+k]));
+        const [pt,pr,pb,pl]=sides.map((k,i)=>px(s["padding-"+k])+(item.border?.sizes[i]??0));
         const flex=s.display==="flex" || s.display==="inline-flex";
         const grid=s.display==="grid" || s.display==="inline-grid";
         const row=flex ? s["flex-direction"]!=="column" :
@@ -407,13 +412,14 @@ R"panel(    function tree(node, parent, depth, budget) {
         let w=px(s.width,width,img&&h ? h : width-ml-mr);
         if (img && !h) h=w;
         w=Math.max(0,px(s["min-width"]),Math.min(w,px(s["max-width"],width,Infinity)));
+        if (item.border) w=Math.max(w,pl+pr);
         // Intrinsic sizing for a flex row of labels and fixed-width icons.
         if (row && s.width==="fit-content" && children.length && wrappedHeight) {
             let natural=pl+pr+gap*(children.length-1);
             for (const c of children) {
                 const fixedWidth=pixels(c.style.width,c.fs,w,-1);
                 if (fixedWidth>=0) natural+=fixedWidth;
-                else if (c.run) natural+=wrap(c,c.run,w,true) ?? w;
+                else if (c.run) natural+=(wrap(c,c.run,w,true) ?? w)+(c.border?.x??0);
                 else { natural=w; break; }
             }
             w=Math.min(w,natural);
@@ -436,7 +442,7 @@ R"panel(    function tree(node, parent, depth, budget) {
                 const child=c.children[0],style=child.style;
                 if (style.position!=="absolute" && style.width && !style.width.includes("%")) {
                     const fixed=pixels(style.width,child.fs,inside,-1);
-                    if (fixed>=0) return fixed+["left","right"].reduce((n,side)=>n+
+                    if (fixed>=0) return fixed+(c.border?.x??0)+["left","right"].reduce((n,side)=>n+
                         pixels(cs["padding-"+side],c.fs,inside)+pixels(style["margin-"+side],child.fs,inside),0);
                 }
             }
@@ -457,12 +463,13 @@ R"panel(    function tree(node, parent, depth, budget) {
             case "space-evenly": offset=space/(count+1); stepGap+=offset; break;
             }
         }
-        let used=text ? Math.ceil(fs*1.3) : range ? 24 : 0;
+        const lineHeight=text && /(?:px|rem|em|%)$/.test(s["line-height"]) ? px(s["line-height"],fs) : 0;
+        let used=text ? lineHeight||Math.ceil(fs*1.3) : range ? 24 : 0;
         if (text && !h && (s["line-height"] || item.inlineRun) && !s["text-overflow"] && s["white-space"]!=="nowrap" && wrappedHeight) {
             const measured=wrap(item,text,inside);
             if (measured) {
                 item.wrap=true;
-                used=measured;
+                used=Math.max(lineHeight,measured);
             }
         }
         // A flex container's direct text is an anonymous flex item. Its
@@ -498,6 +505,7 @@ R"panel(    function tree(node, parent, depth, budget) {
         }
         if (!h && px(s.height,height,-1)!==0) h=used+pt+pb;
         h=Math.max(0,px(s["min-height"],height),Math.min(h,px(s["max-height"],height,Infinity)));
+        if (item.border) h=Math.max(h,pt+pb);
         if(gridHeight==null && !row && flow.length && flow.at(-1).style["margin-top"]==="auto")
             flow.at(-1).y+=Math.max(0,h-pt-pb-used);
         if(row && s["align-items"]==="center") for(const c of flow)
@@ -506,12 +514,13 @@ R"panel(    function tree(node, parent, depth, budget) {
             const cs=c.style;
             const inset=(name,span)=>cs[name]==null || cs[name]==="auto" ? null : pixels(cs[name],c.fs,span);
             const left=inset("left",inside),right=inset("right",inside);
-            const top=inset("top",h),bottom=inset("bottom",h);
+            const boxHeight=Math.max(0,h-(item.border?.y??0));
+            const top=inset("top",boxHeight),bottom=inset("bottom",boxHeight);
             const fillWidth=left!=null && right!=null && (!cs.width || cs.width==="auto");
-            const stretch=top!=null && bottom!=null ? Math.max(0,h-top-bottom) : undefined;
-            layout(c,fillWidth ? Math.max(0,inside-left-right) : inside,h,stretch);
+            const stretch=top!=null && bottom!=null ? Math.max(0,boxHeight-top-bottom) : undefined;
+            layout(c,fillWidth ? Math.max(0,inside-left-right) : inside,boxHeight,stretch);
             c.x+=pl+(left ?? (right==null ? 0 : inside-c.outerW-right));
-            c.y+=pt+(top ?? (bottom==null ? 0 : h-c.outerH-bottom));
+            c.y+=pt+(top ?? (bottom==null ? 0 : boxHeight-c.outerH-bottom));
             if (left==null && right!=null && !cs.width) c.align=2;
             if (cs.transform?.includes("translate(-50%")) {
                 c.x-=c.w/2;
@@ -521,8 +530,12 @@ R"panel(    function tree(node, parent, depth, budget) {
         }
         if (text && (pl||pt||pr||pb)) item.content=[pl,pt,inside,Math.max(0,h-pt-pb)];
         const shift=s.transform?.match(/^translate([XY])\(([-+.\d]+(?:px|%|em|rem)?)\)$/);
-        const dx=shift?.[1]==="X" ? px(shift[2],w) : 0;
-        const dy=shift?.[1]==="Y" ? px(shift[2],h) : 0;
+        let dx=shift?.[1]==="X" ? px(shift[2],w) : 0;
+        let dy=shift?.[1]==="Y" ? px(shift[2],h) : 0;
+        if (s.position==="relative") {
+            dx+=s.left!=null && s.left!=="auto" ? px(s.left,width) : -px(s.right,width);
+            dy+=s.top!=null && s.top!=="auto" ? px(s.top,height) : -px(s.bottom,height);
+        }
         Object.assign(item,{x:ml+dx,y:mt+dy,w,h,outerW:w+ml+mr,outerH:h+mt+mb,range,text});
     }
     // Restrict masks to local monochrome paths in the same SVG. No external
@@ -582,24 +595,38 @@ R"panel(    // Map nested SVG viewports once. The same bounds drive paths and
         }
     }
 )panel"
-R"panel(    function draw(item,left,top,ops,ancestors,legend,dragId=0,dropParent=false) {
+R"panel(    function orderedChildren({children,style}) {
+        // Layout is in source order. Paint and hit testing use stacking order.
+        if (children.length<2 || !children.some(c=>c.style["z-index"]!=null)) return children;
+        const stackable=["flex","grid","inline-flex","inline-grid"].includes(style.display);
+        function level(c) {
+            if (!stackable && (!c.style.position || c.style.position==="static")) return 0;
+            const n=Number(c.style["z-index"]);
+            return Number.isSafeInteger(n) ? n : 0;
+        }
+        return children.slice().sort((a,b)=>level(a)-level(b));
+    }
+    function draw(item,left,top,ops,ancestors,legend,dragId=0,dropParent=false) {
         const {node,tag,style:s,props,fs,fg,children,text,w,h}=item;
         if (!(w>0&&h>0)) return;
         const group=item.opacity<1 ? ops.length : -1;
         const x=left+item.x,y=top+item.y;
         const rect=[x,y,w,h], path=[node,...ancestors];
         if (recordBox && node.nodeType===1) recordBox(node,surface,x,y,w,h);
+        if (item.hidden) {
+            // Invisible boxes still participate in measurement. A child can
+            // explicitly restore visibility and receive pointer events.
+            for (const child of orderedChildren(item)) draw(child,x,y,ops,path,legend,dragId,dropParent);
+            return;
+        }
         const background=color(s["background-color"]);
         const radius=pixels(s["border-radius"],fs,w);
         if (background) ops.push([0,...rect,background,radius]);
         const image=s["background-image"];
         if (image?.length<=512 && /^linear-gradient\(/i.test(image))
             ops.push([6,...rect,0,radius,image]);
-        if (s["border-bottom"]) {
-            const [thickness,,ink]=s["border-bottom"].split(/\s+/);
-            const size=pixels(thickness,fs,w);
-            ops.push([0,x,y+h-size,w,size,color(ink),0]);
-        }
+        if (item.border && item.border.inks.some(Boolean))
+            ops.push([7,...rect,radius,...item.border.sizes,...item.border.inks]);
         const field=item.field!==undefined || item.file;
         const action=!!(props.onClick||node.onclick||node.listeners?.click?.length||item.range||field||
             (tag==="INPUT" && props.type==="checkbox" && !props.readOnly));
@@ -673,19 +700,7 @@ R"panel(    function draw(item,left,top,ops,ancestors,legend,dragId=0,dropParent
             }
             if (tag==="LABEL" && !item.inert && item.pointer!=="none" && !action)
                 legend={text:controlName(item),start:hits.length,box:{x,y,w,h,node,path,column,role:"",value:"",label:""}};
-            // Sort only when a sibling requests explicit stacking. Use the
-            // same order for pixels and pointer targets, never for layout.
-            let paintOrder=children;
-            if (children.length>1 && children.some(c=>c.style["z-index"]!=null)) {
-                const stackable=["flex","grid","inline-flex","inline-grid"].includes(s.display);
-                const level=c=>{
-                    if (!stackable && (!c.style.position || c.style.position==="static")) return 0;
-                    const n=Number(c.style["z-index"]);
-                    return Number.isSafeInteger(n) ? n : 0;
-                };
-                paintOrder=children.slice().sort((a,b)=>level(a)-level(b));
-            }
-            for(const c of paintOrder) draw(c,x,y,ops,path,legend,dragId,!!dropArea);
+            for(const c of orderedChildren(item)) draw(c,x,y,ops,path,legend,dragId,!!dropArea);
         }
         // Opacity alone does not remove an element from pointer hit testing.
         if(item.opacity===0) ops.length=group;
@@ -796,9 +811,13 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
                 const w=window.innerWidth, h=window.innerHeight;
                 root=child;
                 layout(root,w,h);
-                const x=s.left ? pixels(s.left,root.fs,w) : w-root.outerW-pixels(s.right,root.fs,w);
-                const y=s.top ? pixels(s.top,root.fs,h) : h-root.outerH-pixels(s.bottom,root.fs,h);
-                placement=[Math.ceil(root.outerW),Math.round(x),Math.round(y)];
+                // Match the bitmap extent below. Rounding an origin against
+                // the fractional box first can put the right or bottom edge
+                // one pixel beyond its inset when text wraps.
+                const boxWidth=Math.ceil(root.outerW), boxHeight=Math.ceil(root.outerH);
+                const x=s.left ? pixels(s.left,root.fs,w) : w-boxWidth-pixels(s.right,root.fs,w);
+                const y=s.top ? pixels(s.top,root.fs,h) : h-boxHeight-pixels(s.bottom,root.fs,h);
+                placement=[boxWidth,Math.round(x),Math.round(y)];
                 break;
             }
             if (s.position || s["background-color"] || s["background-image"] || child.run || child.props.onClick) break;
@@ -886,7 +905,7 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         }
         if (ops.some(op=>op[0]===4)) boundGroups(ops);
         return [Math.ceil(surfaceHeight),ops,hits.map(r=>[r.x,r.y,r.x+r.w,r.y+r.h,r.range,
-            r.id,r.label,r.role,r.value,focused===r.node?1:0,r.hand?1:0,r.dragId||0]),moving?1:0,tooltip(),placement];
+            r.id,r.label,r.role,r.value,focused===r.node?1:0,r.hand?1:0,r.dragId||0]),moving?1:0,tooltip(),placement,dialog && scroll.limit>0 ? 1 : 0];
     }
 )panel"
 #include "panel_drag.inc"

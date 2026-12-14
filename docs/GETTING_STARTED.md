@@ -249,7 +249,7 @@ The manager contacts only the listed sites. Each one can see your request. It do
 
 Each linked block shows its source URL in a comment. Relative CSS paths resolve from that URL. Place imports before the first style rule. The import allows eight sites, 64 imports, 12 levels and 512 KiB total. Repeated imports reuse the downloaded bytes and keep their position in the cascade.
 
-Versions 0.1.9 and later support up to 1,024 plugin selectors and 64 KiB of compiled plugin styles. The v0.1.8 ZIP supports 128 selectors and 32 KiB. Both versions allow up to 128 root rules. If the plugin selector or size limit is exceeded, the editor warns you and sends only the root rules when they fit. Without a usable root section, the import fails. The palette and plugin summary show what BetterPhoenix understood. Discord layout and visual effects can still differ.
+In v0.1.21 a sheet can send up to 1,024 selectors and 96 KiB of compiled styles to plugin panels. Versions 0.1.9 through 0.1.20 allow 64 KiB and v0.1.8 allows 128 selectors and 32 KiB. The root section still has its own limit of 128 rules and 64 KiB. If the panel rules exceed the limit, the editor warns you and keeps the root rules when they fit. Without usable root rules the import fails. Review the palette and plugin summary before saving.
 
 ### Outline the current page link
 
@@ -264,6 +264,27 @@ a[aria-current="page"] {
 The green outline follows the visible link Phoenix marks as the current page in a navigation list. **Save and apply** keeps the rule for the next manager launch. To remove it, delete the rule and save again. No plugin or renderer connection is required.
 
 The manager supports `[aria-current="page"]` with or without the `a` prefix, a width of 1 to 6 whole pixels, `solid` and an opaque color. You can use `var()` for the color or `outline: none` to reset it. The outline sits inside the link and leaves clicks to Phoenix. If the page exposes no unique visible link, nothing is drawn. This rule does not identify every selected channel, style its text or change its layout.
+
+### Give plugin panels a shared palette
+
+Try this in **Quick CSS** in v0.1.21. Open a player while music is playing. The original component decides which colors to use. This example gives the player a dark background, lavender text and purple controls.
+
+~~~css
+:root {
+    --background-secondary-alt: #100e17;
+    --border-subtle: #392e51;
+    --text-strong: #d4c0ff;
+    --text-default: #c2a6ff;
+    --interactive-icon-default: #ae8bff;
+    --interactive-icon-active: #876cff;
+}
+~~~
+
+| Default colors | With this palette |
+| --- | --- |
+| ![Original player with default colors](images/player-default.png) | ![Original player with a lavender palette](images/player-palette.png) |
+
+Both images show the same unmodified SpotifyControls import with a paused local test track. The orange square is the test track's cover. The example can also affect other panels that use these variables. To undo it, remove the block and select **Save and apply**.
 
 ### Style a plugin panel
 
@@ -306,8 +327,10 @@ Enable a plugin from **Plugins**. For themes, open **Themes**, choose which ones
 ### Start a plugin
 
 1. Start Discord Phoenix normally and leave its window visible. You can also open BetterPhoenix first.
-2. Open **Plugins**. When you see **Plugins ready**, select **Oneko** and choose **Enable**. You can skip **Connect Phoenix** for plugins.
-3. Bring Phoenix to the foreground and move the pointer inside the window. The cat follows without intercepting clicks. On v0.1.11 and earlier, minimize BetterPhoenix to keep plugins running.
+2. Open **Plugins**. When you see **Plugins ready**, [browse Vencord](LOCAL_PLUGINS.md#browse-vencord) or [import your own files](LOCAL_PLUGINS.md#bring-your-betterdiscord-folder). Plugins work without **Connect Phoenix**.
+3. Select a plugin you trust, review its permissions and choose **Enable**. Use **Settings** if available. You can close the editor to the system tray while the plugin runs.
+
+For a quick visual check, enable the bundled Oneko and move the pointer inside Phoenix. The cat should follow without blocking clicks.
 
 **Try a command**
 

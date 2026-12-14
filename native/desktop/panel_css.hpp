@@ -259,8 +259,75 @@ inline bool imageValue(const std::string& text,unsigned depth) {
     }).has_value();
 }
 
+// Split at top-level whitespace. A color function or a var() fallback
+// may itself contain spaces and commas. No CSS tokens are evaluated here.
+inline bool borderValue(std::string_view key,std::string_view input,unsigned depth) {
+    if (input.empty() || input.size()>512 || depth>12) return false;
+    std::string_view property=key;
+    bool side=false;
+    for (const auto edge:{"border-top","border-right","border-bottom","border-left"}) {
+        const auto prefix=std::string_view(edge);
+        if (!property.starts_with(prefix)) continue;
+        property.remove_prefix(prefix.size());
+        side=true;
+        break;
+    }
+    if (!side) {
+        if (!property.starts_with("border")) return false;
+        property.remove_prefix(6);
+    }
+    const bool group=property.empty();
+    if (!group && property!="-width" && property!="-style" && property!="-color") return false;
+    unsigned count=0,seen=0;
+    while (!input.empty()) {
+        if (++count>(group ? 3u : side ? 1u : 4u)) return false;
+        const auto before=input;
+        auto token=bp::css::originToken(input);
+        if (token.empty()) {
+            token=before;
+            input={};
+        }
+        if (token.starts_with("var(") && token.ends_with(')')) {
+            const auto body=token.substr(4,token.size()-5);
+            const auto comma=body.find(',');
+            if (!variable(bp::css::trimToken(body.substr(0,comma)))) return false;
+            if (comma!=body.npos && !borderValue(key,bp::css::trimToken(body.substr(comma+1)),depth+1))
+                return false;
+            continue;
+        }
+        unsigned kind{};
+        const auto word=phoenix_theme::LowerAscii(std::string(token));
+        if (word=="none" || word=="hidden" || word=="solid") kind=1;
+        else if (word=="thin" || word=="medium" || word=="thick" ||
+            (!word.starts_with('-') && !word.ends_with('%') && length(word))) kind=2;
+        else if (word=="currentcolor" || !color(std::string(token),depth+1).empty()) kind=4;
+        else return false;
+        if (group) {
+            if (seen & kind) return false;
+            seen|=kind;
+        } else if ((property=="-style" && kind!=1) || (property=="-width" && kind!=2) ||
+                   (property=="-color" && kind!=4)) return false;
+    }
+    return count!=0;
+}
+
+
 inline std::string value(const std::string& key,const std::string& text,unsigned depth) {
     if (text.empty() || text.size()>512 || depth>12) return {};
+    if (key.starts_with("border") && key!="border-radius") return borderValue(key,text,depth) ? text : "";
+    if (key=="top" || key=="right" || key=="bottom" || key=="left")
+        return (text=="auto" || length(text)) ? text : "";
+    if (key=="position") return text=="relative" || text=="absolute" || text=="static" ? text : "";
+    if (key=="visibility") return text=="hidden" || text=="visible" ? text : "";
+    if (key=="pointer-events") return text=="none" || text=="auto" ? text : "";
+    if (key=="z-index") {
+        if (text=="auto") return text;
+        int n{};
+        const auto end=text.data()+text.size();
+        const auto result=std::from_chars(text.data(),end,n);
+        return result.ec==std::errc{} && result.ptr==end && n>=-32768 && n<=32767 ? text : "";
+    }
+    if (key=="line-height") return !text.starts_with('-') && length(text) ? text : "";
     if (key=="opacity") return ratio(text,1) ? text : "";
     if (key=="text-decoration") return text=="none" || text=="underline" ? text : "";
     if (key=="filter") {
@@ -296,6 +363,7 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     if (custom || ink) {
         const auto normalized=color(text,depth);
         if (!normalized.empty() || ink) return normalized;
+        if (borderValue("border",text,depth)) return text;
     }
     if (key=="font-weight")
         return text.size()==3 && text[0]>='1' && text[0]<='9' && text.substr(1)=="00" ? text : "";

@@ -186,7 +186,25 @@ inline bool originalThemeShortcut(HWND client) {
                 std::printf("Settings result %s\n",response.c_str());
                 return fail("open");
             }
-            if (!focusSetting(runtime,"Breeze · Hotkey")) return fail("shortcut focus");
+            // A short viewport must preserve the control's accessible name,
+            // but grant neither pointer coverage nor a visible edit box.
+            RECT view{};
+            const auto resize=[&](LONG h) {
+                if (!SetWindowPos(client,nullptr,0,0,view.right-view.left,h,
+                                  SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE)) return false;
+                runtime.tick();
+                return centeredDialog(runtime,client,560,r);
+            };
+            SettingControl shortcut{};
+            if (!GetWindowRect(client,&view) || !resize(340) ||
+                !findSetting(runtime,L"Breeze · Hotkey",shortcut) ||
+                !(shortcut.state&STATE_SYSTEM_OFFSCREEN) || !IsRectEmpty(&shortcut.box) ||
+                testEdit(runtime,HOTKEY_CLASSW)) return fail("offscreen shortcut");
+            if (!focusSetting(runtime,"Breeze · Hotkey") ||
+                !findSetting(runtime,L"Breeze · Hotkey",shortcut) ||
+                (shortcut.state&STATE_SYSTEM_OFFSCREEN) || IsRectEmpty(&shortcut.box) ||
+                !resize(view.bottom-view.top)) return fail("shortcut focus");
+            std::puts("PASS scrollable settings retain accessible controls and reveal focused fields");
             dialogKey(runtime,VK_RETURN);
             const auto field=testEdit(runtime,HOTKEY_CLASSW);
             if (!field) return fail("shortcut control");

@@ -35,6 +35,8 @@ struct Controls {
         focus = selected;
         if (changed) NotifyWinEvent(EVENT_OBJECT_REORDER,window,OBJID_CLIENT,CHILDID_SELF);
         else for (size_t i=0;i<items.size();++i) {
+            if (IsRectEmpty(&next[i])!=IsRectEmpty(&items[i]))
+                NotifyWinEvent(EVENT_OBJECT_STATECHANGE,window,OBJID_CLIENT,static_cast<long>(i+1));
             if (next[i].label!=items[i].label)
                 NotifyWinEvent(EVENT_OBJECT_NAMECHANGE,window,OBJID_CLIENT,static_cast<long>(i+1));
             if (next[i].value!=items[i].value) {
@@ -159,6 +161,7 @@ public:
         long flags=STATE_SYSTEM_FOCUSABLE | (focused?STATE_SYSTEM_FOCUSED:0);
         if (child.lVal) {
             const auto& item=s->items[child.lVal-1];
+            if (IsRectEmpty(&item)) flags|=STATE_SYSTEM_OFFSCREEN;
             if (item.role=="switch" || item.role=="checkbox" || item.role=="radio") {
                 if (item.value==L"true") flags|=STATE_SYSTEM_CHECKED;
                 if (item.value==L"mixed") flags|=STATE_SYSTEM_MIXED;

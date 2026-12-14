@@ -121,7 +121,9 @@ BetterPhoenix remembers your choice separately for each installed plugin. If pla
 
 Drag the Phoenix window and open the arrow beside the microphone or headphones. The device menu should appear in front of the player. Close the menu and try the artwork. Clicking it expands the cover. Clicking again restores the small view.
 
-BetterPhoenix stacks its own account panels. During a call, the player can still sit above the voice controls and cover the bottom of the channel list. [Placement in Phoenix](VENCORD_COMPAT.md#placement-in-phoenix) describes the verified behavior.
+**To reach a channel under the player**, scroll over the player without holding a modifier key. It steps aside until the pointer leaves its area. Clicks on the player’s empty padding stay inside the player. Phoenix device menus take priority over it.
+
+BetterPhoenix makes room for its own account panels. In a call the player can still sit above the voice controls. See [placement in Phoenix](VENCORD_COMPAT.md#placement-in-phoenix) and [a shared panel palette](GETTING_STARTED.md#give-plugin-panels-a-shared-palette).
 
 ### Change plugin settings
 

@@ -7,6 +7,8 @@
 // Exit code 0 + PASS on stdout is the gate; metrics are printed, never faked.
 #include "../host.hpp"
 #include "js_compat.hpp"
+#include "layer_motion_tests.hpp"
+#include <string_view>
 #include <objbase.h>
 #include <psapi.h>
 #include <cstdio>
@@ -56,6 +58,7 @@ LRESULT CALLBACK dummyProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc==2 && std::string_view(argv[1])=="--motion-client") return bp::test::motionClient();
     if (argc < 2) { std::printf("usage: oneko-js-live-tests <workspace>\n"); return 2; }
     // The sprite decoder uses WIC, which requires COM on this thread.
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) { std::printf("FAIL: CoInitializeEx\n"); return 1; }
@@ -155,6 +158,10 @@ int main(int argc, char** argv) {
             runtime!=nullptr, runtime ? runtime->tickCount() : 0ull, runtime ? runtime->framesRendered() : 0ull,
             runtime && runtime->overlayVisible()); return 1;
     }
+    const bool tracked=bp::test::externalMovement(runtime);
+    runtime->setClientWindowResolver([client] { return client; });
+    if (!tracked) { std::puts("FAIL: sprite during external client movement"); return 1; }
+    runtime->tick();
     const auto frameDir = workspace / L".local/native";
     if (bp::fs::exists(frameDir / L"plugin-surface-oneko-js.json") ||
         bp::fs::exists(frameDir / L"plugin-surface-oneko-js.bgra")) {

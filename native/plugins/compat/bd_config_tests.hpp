@@ -60,10 +60,14 @@ inline bool settingsOnlyWorker(HWND client,const fs::path& base,const fs::path& 
             worker.requestView("",Channel::ReadLog) || worker.requestView("",Channel::Commands))
             return fail("unexpected capability");
         std::string reply;
-        if (!worker.requestView("",Channel::Edit) || !wait([&]{return worker.pollView(reply);}) ||
-            reply.find("\"dialog\":true")==std::string::npos ||
-            !wait([&]{return worker.keyboardPanel() && worker.dialog()==Channel::Open;}))
-            return fail("open");
+        if (!worker.requestView("",Channel::Edit)) return fail("request");
+        if (!wait([&]{return worker.pollView(reply);})) return fail("reply timeout");
+        if (reply.find("\"dialog\":true")==std::string::npos) return fail("settings did not return a dialog");
+        if (!wait([&]{return worker.keyboardPanel() && worker.dialog()==Channel::Open;})) {
+            std::printf("FAIL inactive window pass=%d status=%d visible=%d\n",
+                pass,static_cast<int>(worker.dialog()),worker.keyboardPanel()!=nullptr);
+            return fail("window timeout");
+        }
         // Also exercise abandoning an editor by shutting down its owner.
         if (!pass && (!PostMessageW(worker.keyboardPanel(),WM_CLOSE,0,0) ||
             !wait([&]{return worker.dialog()==Channel::Closed && !worker.keyboardPanel();})))

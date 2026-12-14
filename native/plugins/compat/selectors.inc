@@ -15,7 +15,14 @@ function elementSibling(node, step, accept) {
     }
     return null;
 }
-function createSelectorEngine(root, focused, hovered) {
+function createSelectorEngine(root, focused, hovered, hostStyles=false) {
+    // The class suffix is a build hash. A host component exposes a stable
+    // bp- role. Preserve exact class matching for every plugin-owned node.
+    function roleKey(key) {
+        if (!hostStyles || key[0]!==".") return key;
+        const role=/^\.([A-Za-z][A-Za-z0-9]*)_[A-Za-z0-9_-]{6}$/.exec(key);
+        return role ? ".bp-"+role[1] : key;
+    }
     const classCache = new WeakMap();
     function classTokens(node) {
         const value = node.className;
@@ -36,8 +43,9 @@ function createSelectorEngine(root, focused, hovered) {
         const byKey=new Map(), common=[], cache=new WeakMap();
         for (const entry of entries) {
             if (!entry.key) { common.push(entry); continue; }
-            if (!byKey.has(entry.key)) byKey.set(entry.key,[]);
-            byKey.get(entry.key).push(entry);
+            const key=roleKey(entry.key);
+            if (!byKey.has(key)) byKey.set(key,[]);
+            byKey.get(key).push(entry);
         }
         if (!byKey.size) return () => entries;
         const order=new Map(entries.map((entry,i)=>[entry,i]));
@@ -52,8 +60,14 @@ function createSelectorEngine(root, focused, hovered) {
                 if (group) (items ??= common.slice()).push(...group);
             };
             if (id) add("#"+id);
+            if (hostStyles && node===root() && id!=="app-mount") add("#app-mount");
             if (tagName) add(tagName);
-            if (className) for (const token of classTokens(node)) add("."+token);
+            if (className) {
+                const tokens=classTokens(node);
+                if (hostStyles && className.includes("_")) {
+                    for (const key of new Set(tokens.map(t=>roleKey("."+t)))) add(key);
+                } else for (const token of tokens) add("."+token);
+            }
             if (items) items.sort((a,b)=>order.get(a)-order.get(b));
             else items=common;
             cache.set(node,{id,className,tagName,items});
@@ -158,12 +172,16 @@ function createSelectorEngine(root, focused, hovered) {
                         if (!name) return null;
                         key=token;
                         score+=1048576;
-                        checks.push(node=>node.id===name);
+                        checks.push(node=>node.id===name || (hostStyles && name==="app-mount" && node===root()));
                     } else if (token[0]===".") {
                         if (!name) return null;
                         score+=1024;
                         if (!key.startsWith("#")) key=token;
-                        checks.push(node=>classTokens(node).includes(name));
+                        const alias=roleKey(token).slice(1);
+                        checks.push(node=>{
+                            const tokens=classTokens(node);
+                            return tokens.includes(name) || (alias!==name && tokens.includes(alias));
+                        });
                     } else if (token[0]==="[") {
                         const check=attributeTest(token);
                         if (!check) return null;

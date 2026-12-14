@@ -74,7 +74,7 @@ messageLatency	pass	failed	-	-	-	controls	Could not start the plugin. Error: No 
 messageLinkEmbeds	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoenix user settings connection. Account settings are unavailable.
 messageLogger	pass	failed	-	-	-	controls	Could not start the plugin. Error: Enable MessageUpdaterAPI first or import this plugin again to resolve dependencies.
 moreQuickReactions	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-musicRichPresence	pass	pass	pass	available	0	no-controls	-
+musicRichPresence	pass	pass	pass	available	0	controls	-
 mutedServersActivityBadge	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 mutualGroupDMs	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 newGuildSettings	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches

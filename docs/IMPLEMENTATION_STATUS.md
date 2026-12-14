@@ -19,7 +19,7 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 
 In v0.1.20, [Configure](LOCAL_PLUGINS.md#configure-a-disabled-plugin) opens an installed plugin’s own editor over the desktop manager. The [process test](../native/plugins/compat/bd_config_tests.hpp) records the entire lifecycle across two workers. Only evaluation and settings ran. Neither commands nor shortcuts were exposed. Windows desktop tests check that declining starts no worker, a TextReplace rule survives a fresh process, and the BetterDiscord demo switch changes without running its startup changelog. They compare the imported files before and after.
 
-The [inactive editor check](VENCORD_COMPAT.md#configure-without-activating) opened **94 editors with controls** and three partial editors from the pinned Vencord archive. Of the 94, **82 failed the independent startup check**. A successful editor check proves that controls are present. It cannot establish that the plugin changes anything in Discord.
+The [inactive editor check](VENCORD_COMPAT.md#configure-without-activating) opened **95 editors with controls** and three partial editors from the pinned Vencord archive. Of the 95, **82 failed the independent startup check**. The change from 94 to 95 includes MusicRichPresence. Windows can now discover controls further down the form before scrolling. A successful editor check proves that controls are present. It cannot establish that the plugin changes anything in Discord.
 
 - TextReplace received native drag events. Its own code handled cancellation, reordering and storage. The tests compare the order after reopening and run the rule against local text. Live messages are outside this check.
 - ConsoleJanitor persisted a nested checkbox after label activation. SendTimestamps rendered six examples through the shared parser.
@@ -27,9 +27,9 @@ The [inactive editor check](VENCORD_COMPAT.md#configure-without-activating) open
 
 On 13 December 2026 the extracted Windows x64 v0.1.21 candidate passed the original player, Oneko, settings, local command and theme shortcut checks on Phoenix 2.0.101321 at 96 DPI. The [color and voice settings checks](LOCAL_PLUGINS.md#try-the-original-color-and-voice-editors) used the original Vencord components. The picker discarded a draft and saved a new color across restart. The voice list used installed Windows voices without playing audio. Neither check establishes live Discord account access.
 
-Across 100 fresh worker lifetimes in the test process, startup took 29.18 ms median and 34.85 ms p95. Opening settings took 16.58 ms median and 22.22 ms p95. The initial and final counts matched at 155 handles, seven USER objects and three GDI objects. Private bytes went from 6.84 to 14.25 MiB with a 15.13 MiB peak. This short run cannot establish long-term memory stability.
+The extracted v0.1.21 candidate passed 102 portable checks on Phoenix 2.0.101321 at 96 DPI. In 100 fresh worker lifetimes, startup took 31.77 ms median and 38.83 ms p95. Opening settings took 21.23 ms median and 25.08 ms p95. The initial and final counts matched at 155 handles, seven USER objects and three GDI objects. Private memory after cleanup went from 6.15 to 6.21 MiB with a peak of 6.21 MiB. This measures the test process, excluding Discord.
 
-In a separate 20 s sample, the disconnected manager peaked at 2.59 MiB private memory and an 18.28 MiB working set. It used 15.63 ms CPU time and wrote no bytes. This excludes the client and workers. Upgrade rehearsals from v0.1.20 and v0.1.4 both restarted with all eight hashes verified. The recent upgrade preserved 17 profile items, including plugin data.
+In a separate 20 s sample, the disconnected manager peaked at 2.66 MiB private memory and an 18.34 MiB working set. Windows recorded no CPU time or bytes written in that interval. This excludes the client and workers. Upgrade rehearsals from v0.1.20 and v0.1.4 both restarted with all eight hashes verified. The recent upgrade preserved 17 profile items, including plugin data.
 
 ![Original SendTimestamps examples in the Windows settings worker](../assets/screenshots/time-examples.png)
 
@@ -350,34 +350,61 @@ The [folder package tests](../native/plugins/compat/bd_package_tests.cpp) cover 
 
 ### Native account panel checks
 
-On Phoenix 2.0.101321 at 96 DPI the native control IDs resolved the 317 × 58 account group. An extracted BetterPhoenix manager imported all six original SpotifyControls files from the pinned Vencord archive. The test used a muted Windows media session. Opening **Input Options** returned 157 × 155 pixels of the overlapping player to Phoenix. **Output Options** returned 100 × 155 pixels. The worker region matched an independent UI Automation reading, rejected hits in the cutout and returned to full size after each menu closed. Local screen captures confirmed the menus were visible over the player.
+Phoenix 2.0.101321 exposed the account controls through Windows accessibility IDs. Tests on a 96 DPI display used all six original SpotifyControls files from the pinned Vencord archive and a muted Windows player. The following rectangles were measured with the same client size. The left column shows the height of the whole native group, including voice controls when present.
+
+| Native account group | Native list height | Player | Area returned to Input Options | Area returned to Output Options |
+| --- | ---: | --- | --- | --- |
+| 317 × 58 px | 902 px | 317 × 156 px | 157 × 156 px | 100 × 156 px |
+| 317 × 159 px | 801 px | 317 × 156 px | 157 × 156 px | 100 × 72 px |
+
+For both configurations the menu region matched an independent UI Automation reading. The native menu was visible, the worker rejected hits in the cutout and the original panel returned on close. The list check sent a partial wheel delta to the worker and checked the actual Windows target at the corner and center, then confirmed that the same layer and focus returned. No client input was replayed.
+
+A [separate window fixture](../native/probe/account_focus_test.hpp) exercised keyboard focus without touching a Discord account. A list item released the overlapping slot. A link above it, an unrelated button and loss of focus all restored it. The client reported focus for an audio button. Keyboard navigation between actual channel rows still needs a live check.
 
 Two original component instances in separate JS runtimes stacked without overlap. Expanding and collapsing the lower one moved the upper one. Stopping the lower instance reclaimed its space. The independent Windows fixture checked three surfaces, a short viewport, a missing middle panel, overlapping cutouts and 100 repeated menu cycles. The warmed GDI object count did not grow.
 
 | Movement test | Repetitions | Median | p95 | Maximum |
 | --- | ---: | ---: | ---: | ---: |
-| Original panel | 64 | 0.396 ms | 0.809 ms | 0.853 ms |
-| Panel and tooltip | 64 | 0.640 ms | 1.083 ms | 1.301 ms |
-| Panel and plugin menu | 64 | 0.640 ms | 1.079 ms | 1.595 ms |
-| Separate test process, including resizes | 200 | 1.044 ms | 1.296 ms | 1.603 ms |
+| Original panel | 64 | 0.622 ms | 1.140 ms | 1.223 ms |
+| Panel and tooltip | 64 | 1.299 ms | 1.641 ms | 1.825 ms |
+| Panel and plugin menu | 64 | 1.419 ms | 1.879 ms | 1.929 ms |
+| Separate test process, including resizes | 200 | 1.242 ms | 1.733 ms | 6.431 ms |
+| Original sprite and a bottom panel, separate test process | 200 | 2.147 ms | 2.715 ms | 3.201 ms |
 
-The optimized panel test times the test window move through the first matching Windows rectangles. It withholds timer dispatch and verifies zero additional frame uploads. The separate process ran an isolated geometry probe. Neither measured the physical display, dropped frames or a live mixed-DPI drag.
+The [movement test](../native/plugins/compat/layer_motion_tests.hpp) measures time until the Windows rectangles agree. It withholds plugin timers and checks for zero additional frame uploads. It also moves the client before a late frame arrives, with no subsequent event to correct the position.
+
+For a separate desktop composition check, two small test windows in different processes moved at 800 pixels per second. A probe compared the two colored markers after each composition flush. The control sampled the client every 100 ms, matching the old idle plugin timer. This comparison isolates the positioning strategy and excludes plugin work.
+
+| Positioning | Exact alignment | Median gap | p95 gap | Largest gap |
+| --- | ---: | ---: | ---: | ---: |
+| 100 ms control | 18 / 535 | 31 px | 79 px | 91 px |
+| Window events | 514 / 535 | 0 px | 0 px | 7 px |
+
+On Phoenix 2.0.101321 at 96 DPI, the installed v0.1.20 worker and a v0.1.21 candidate ran side by side against the same client. A local probe moved the window horizontally in 96 steps of 12 pixels, reversing every 12 steps, then verified the original window rectangle. It compared each sprite’s horizontal displacement with the client’s displacement at least 7 ms after each move. The candidate matched all 96 steps. The installed build matched zero, with a median step error of 12 px. This measures change in position between samples, not absolute distance from the intended location.
+
+Separate windows can still appear a frame apart. These samples do not measure physical display latency or dragging between monitors.
 
 **Native reflow remains open.** The measured account group and channel list expose geometry without a Windows transform action. The host can stack its own panels and yield to menus. It cannot shorten Phoenix’s list or reposition its voice controls through those properties. A panel can still cover channel rows or sit above the voice controls. See [how to reproduce](VENCORD_COMPAT.md#placement-in-phoenix).
+
+### Original player with imported CSS
+
+The [native theme compiler](../native/desktop/theme_compiler.cpp) applied local snapshots of ClearVision, Frosted Glass, midnight and system24 to the same original component in a 320 px window. The worker paused a silent local player and captured the baseline, styled result and reset. Each sheet changed pixels. Reset restored the original image byte for byte in all four trials. The system24 sample changed the height from 156 to 145 px. The other three retained the original height. The [shared Quick CSS example](GETTING_STARTED.md#give-plugin-panels-a-shared-palette) passed the same check.
+
+The compiler forwarded 863 selectors to the ClearVision trial, 471 to Frosted Glass, 280 to midnight and 335 to system24. These counts include selectors that may never match this component. The checks measure the plugin surface only. They cannot establish full-theme compatibility or a visual match against Vencord.
 
 - The [shared playback adapter](VENCORD_COMPAT.md#plugin-input-and-playback) now waits for a player response before completing a command. The source-import gate checks delayed approval, refusal and unsupported commands. The portable playback test checks the original component’s four callbacks against an owned Windows test player. Live Spotify shuffle, volume and repeat remain unverified.
 
 - A fresh SpotifyControls import and the bundled copy both showed the track, artist and album [titles](LOCAL_PLUGINS.md#tooltips) from the upstream component in an isolated native window. Synthetic pointer input checked the delay, exact text, painted pixels and dismissal. An independent BetterDiscord fixture exercised static and bound calls, placement below a button, disabled hover, manual show and hide, detachment and worker shutdown. This does not verify mixed-DPI screens or reference-client appearance.
 
-- In a separate native test window, the original SpotifyControls stylesheet expanded a 320 px wide panel from 123 to 155 px, then collapsed it to 123 px. The test checked an intermediate frame with Windows animations on, plus album artwork brightness and restoration using a muted test session. An independent BetterDiscord fixture checked opacity on overlapping children, reversals and timer shutdown. See [how to repeat the capture](VENCORD_COMPAT.md#panel-motion-and-visual-effects). Live Spotify behavior and a pixel comparison against Vencord remain unverified.
+- In a separate native test window, the original SpotifyControls stylesheet expanded a 320 px wide panel from 124 to 156 px, then collapsed it to 124 px. The test checked an intermediate frame with Windows animations on, plus album artwork brightness and restoration using a muted test session. An independent BetterDiscord fixture checked opacity on overlapping children, reversals and timer shutdown. See [how to repeat the capture](VENCORD_COMPAT.md#panel-motion-and-visual-effects). Live Spotify behavior and a pixel comparison against Vencord remain unverified.
 
 - [OnekoPlugin for BetterDiscord](../tests/fixtures/oneko-betterdiscord/) and the Vencord Oneko wrapper run unchanged in an isolated native window. Each test checks the offline asset, sprite transparency, shutdown and reactivation three times. The BetterDiscord wrapper runs without initializing React.
 - The [BetterDiscord React and DOM tests](VENCORD_COMPAT.md#betterdiscord-rendering) use an independent fixture. The Vencord settings test declares its own account-panel wrapper and verifies it can update via a subscription. An undeclared method named `PanelWrapper` is ignored.
 
 - On Phoenix 2.0.101321 at 96 DPI, a portable session showed Oneko at two positions near the window controls and Friends. Both frames belonged to the same JS worker. The installed engine and GIF matched the repo files byte for byte. That live run used the built-in engine. The wrapper test uses an isolated window.
-- [SpotifyControls checks](VENCORD_COMPAT.md#reproduce-the-development-fixtures) use the original six upstream files. The native test checks text, cover art, five SVG icons, the timeline, timestamps and Windows mouse input. A second test changed the Pause icon color via CSS. The plugin’s own settings changed the previous-track action and applied its hover stylesheet. With the 320-pixel test width, the native window measured 123 pixels tall at rest and 155 on hover.
+- [SpotifyControls checks](VENCORD_COMPAT.md#reproduce-the-development-fixtures) use the original six upstream files. The native test checks text, cover art, five SVG icons, the timeline, timestamps and Windows mouse input. A second test changed the Pause icon color via CSS. The plugin’s own settings changed the previous-track action and applied its hover stylesheet. With the 320-pixel test width, the native window measured 124 pixels tall at rest and 156 on hover.
 - In a separate live run against Phoenix 2.0.101321 at 96 DPI, Windows reported the account group at (6, 967) with size 317 × 58. The panel occupied (6, 812) through (323, 967). The original controls paused an owned silent player, sought to 0:30 of 2:00 and resumed. The layer disappeared after the session ended. This was a development probe with test artwork. Actual Spotify playback, pixel parity against the reference, integration into the sidebar layout, other locales and other scales remain open.
-- [Account-panel scaling](VENCORD_COMPAT.md#placement-in-phoenix) was tested with the original SpotifyControls source import and a muted Windows player. The same isolated window rendered at 400 × 194, 480 × 233, 640 × 310 and 320 × 155 pixels. Cover clicks expanded and restored the artwork at every scale. At 150% the paused player confirmed a seek to 30 seconds and a drag to 90 seconds. The live 96 DPI test checked the cover toggle and the account row. Physical multi-monitor scaling remains open.
+- [Account-panel scaling](VENCORD_COMPAT.md#placement-in-phoenix) was tested with the original SpotifyControls source import and a muted Windows player. The same isolated window rendered at 400 × 195, 480 × 234, 640 × 312 and 320 × 156 pixels. Cover clicks expanded and restored the artwork at every scale. At 150% the paused player confirmed a seek to 30 seconds and a drag to 90 seconds. The live 96 DPI test checked the cover toggle and the account row. Physical multi-monitor scaling remains open.
 - [Keyboard input](VENCORD_COMPAT.md#plugin-input-and-playback) was tested with synthetic Windows messages. The original player exposed its SVG button labels and timeline through Windows accessibility. An independent BetterDiscord script canceled Enter and handled Space in a separate worker. A background probe could not obtain foreground focus over Phoenix. A user-initiated focus transfer and screen reader testing remain open.
 - Quick CSS changed the background and original SVG colors in an existing SpotifyControls import over Phoenix 2.0.101321. The original Pause callback stopped playback on a muted test session. Clearing the rules restored the background on the same window. A separate worker test applied 30 edits to a BetterDiscord plugin, checked the final height and restored the starting layout. No actual Spotify account was used.
 - [Timeline input](VENCORD_COMPAT.md#sliders-and-input-timing) uses the plugin’s own seek callbacks and stylesheet. A development probe loaded an earlier unchanged import over Phoenix 2.0.101321 at 96 DPI. Dragging to the middle of the 317-pixel panel moved the paused, silent Windows player to 60,205 ms of 120,000 ms. The captured handle appeared on hover and the fill changed from light gray to green. This test used synthetic mouse messages. Spotify service playback and a reference-client comparison remain open.

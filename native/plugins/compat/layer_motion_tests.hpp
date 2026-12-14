@@ -9,6 +9,39 @@
 #include <cstdio>
 
 namespace bp::test {
+// Check only our test windows. Do not synthesize or forward any client
+// input. The physical pointer never needs to enter this offscreen fixture.
+inline bool accountListAccess(HWND panel) {
+    RECT area{};
+    POINT cursor{};
+    if (!panel || !GetWindowRect(panel,&area) || (GetCursorPos(&cursor) && PtInRect(&area,cursor))) return false;
+    const auto padding=MAKELPARAM(area.left+1,area.top+1);
+    const auto control=MAKELPARAM(area.left+160,area.top+127);
+    auto hit=[&](LPARAM point){ return SendMessageW(panel,WM_NCHITTEST,0,point); };
+    if (hit(padding)!=HTCLIENT || hit(control)!=HTCLIENT) return false;
+    SendMessageW(panel,WM_MOUSEWHEEL,MAKEWPARAM(MK_CONTROL,-WHEEL_DELTA),padding);
+    SendMessageW(panel,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),MAKELPARAM(area.right+1,area.bottom+1));
+    if (hit(padding)!=HTCLIENT) return false;
+    SendMessageW(panel,WM_MOUSEWHEEL,MAKEWPARAM(0,30),padding);
+    auto empty=CreateRectRgn(0,0,0,0);
+    if (!empty) return false;
+    const auto kind=GetWindowRgn(panel,empty);
+    DeleteObject(empty);
+    if (kind!=NULLREGION || hit(padding)!=HTTRANSPARENT || hit(control)!=HTTRANSPARENT ||
+        !IsWindowVisible(panel)) return false;
+    const auto until=GetTickCount64()+600;
+    while (GetTickCount64()<until && hit(control)!=HTCLIENT) {
+        MSG msg{};
+        while (PeekMessageW(&msg,panel,WM_TIMER,WM_TIMER,PM_REMOVE)) DispatchMessageW(&msg);
+        MsgWaitForMultipleObjectsEx(0,nullptr,8,QS_TIMER,0);
+    }
+    RECT restored{};
+    if (hit(padding)!=HTCLIENT || hit(control)!=HTCLIENT || !GetWindowRect(panel,&restored) ||
+        !EqualRect(&area,&restored)) return false;
+    std::puts("PASS account padding blocks hidden clicks, wheel reveals list, same window and restored hits");
+    return true;
+}
+
 // Deliberately do not dispatch WM_TIMER, run JS or request a plugin update.
 // A panel that only follows the next tick cannot pass this check.
 inline bool followClientMoves(compat::JsCompatRuntime& runtime,HWND client,HWND layer,HWND companion=nullptr) {
@@ -58,7 +91,7 @@ inline bool windowReservations(HWND client) {
     struct Surface {
         HWND w=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,L"Static",L"",
             WS_POPUP,-30000,-30000,320,80,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
-        AccountStack claim;
+        PanelStack claim;
         ~Surface() { claim.reset(); if (w) DestroyWindow(w); }
     };
     auto place=[&](Surface& item,int top,int height=80) {
@@ -81,6 +114,36 @@ inline bool windowReservations(HWND client) {
     first.claim.reset();
     if (!place(third,400)) return false;
 
+    // A size change at the beginning must also reach a third panel when
+    // the second panel merely moved. Notification order is independent
+    // from z-order, and a separate notice stack consumes its own space.
+    constexpr UINT changed=WM_APP+0x5f0;
+    using Slot=PanelStack::Slot;
+    const auto flow=[&](Surface& item,LONG top,LONG h=36,Slot type=Slot::document) {
+        RECT area{20,20,340,350};
+        if (!item.w || !SetLayeredWindowAttributes(item.w,0,255,LWA_ALPHA) ||
+            !item.claim.reserve(item.w,client,item.w,changed,h,area,type) || area.top!=top) return false;
+        return SetWindowPos(item.w,nullptr,0,0,320,h,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOZORDER) &&
+            placeLayer(item.w,client,{origin.x+area.left,origin.y+area.top},true,false);
+    };
+    const auto notified=[](Surface& item) {
+        MSG msg{};
+        bool found=false;
+        while (PeekMessageW(&msg,item.w,changed,changed,PM_REMOVE)) found=true;
+        return found;
+    };
+    Surface firstDoc,nextDoc,finalDoc,notice,nextNotice;
+    if (!flow(firstDoc,20) || !flow(nextDoc,56) || !flow(finalDoc,92) ||
+        !flow(notice,20,36,Slot::notice) || !flow(nextNotice,56,36,Slot::notice) ||
+        !flow(firstDoc,20,64) || !notified(nextDoc) ||
+        !flow(nextDoc,84) || !notified(finalDoc) || !flow(finalDoc,120) ||
+        notified(nextNotice) || !place(third,400)) return false;
+    ShowWindow(nextDoc.w,SW_HIDE);
+    if (!notified(finalDoc) || !flow(finalDoc,84)) return false;
+    firstDoc.claim.reset();
+    if (!flow(finalDoc,20)) return false;
+    std::puts("PASS independent panel stacks, resize, chained movement and hide notification");
+
     LayerOcclusion clip;
     const RECT slot{8,400,328,480};
     Popovers menus;
@@ -94,6 +157,23 @@ inline bool windowReservations(HWND client) {
     if (!actual) return false;
     bool ok=GetWindowRgn(third.w,actual)==COMPLEXREGION && !PtInRegion(actual,0,0) &&
         PtInRegion(actual,32,20) && PtInRegion(actual,100,65) && !PtInRegion(actual,319,79);
+    // A focus change should affect only the slot that actually covers
+    // the visible row. Moving to a peer must restore the original cutouts.
+    const RECT list{65,60,330,524},account{8,480,328,538};
+    auto focused=menus;
+    focused.focus({80,425,268,450},list,account);
+    ok=ok && !(menus==focused) && focused.local(slot).full &&
+        !focused.local({8,320,328,400}).full &&
+        clip.apply(third.w,slot,focused) && GetWindowRgn(third.w,actual)==NULLREGION &&
+        clip.contains({128,32}) && clip.apply(third.w,slot,menus) &&
+        GetWindowRgn(third.w,actual)==COMPLEXREGION && !clip.contains({128,32});
+    Popovers unrelated;
+    unrelated.focus({80,12,268,60},list,account);
+    unrelated.focus({80,490,268,510},list,account);
+    unrelated.focus({420,420,711,465},{360,60,760,524},account);
+    unrelated.focus(list,list,account);
+    if (!ok || !unrelated.empty()) { DeleteObject(actual); return false; }
+    std::puts("PASS native focused row yields only the overlapping slot and preserves menu cutouts");
     // Compare identical clipped windows. GDI initializes a local region
     // cache on first use, so take both counts after a complete cycle.
     ok=ok && clip.apply(third.w,slot,{}) && clip.apply(third.w,slot,menus) &&
@@ -142,7 +222,7 @@ inline int motionClient() {
     return 1;
 }
 
-inline bool externalMovement() {
+inline bool externalMovement(compat::JsCompatRuntime* sprite=nullptr) {
     using Clock=std::chrono::steady_clock;
     wchar_t exe[4096]{};
     const auto size=GetModuleFileNameW(nullptr,exe,4096);
@@ -186,6 +266,22 @@ inline bool externalMovement() {
     compat::panel::LayerMotion motion;
     if (!motion.follow(layer.window,peer.window,{-23990,-22380},{-24000,-23000},{760,790},
                        compat::panel::LayerMotion::Edge::bottom)) return false;
+    // Optionally exercise an actual loaded sprite alongside the bottom panel.
+    // Only the client from this fixture is moved, never a real client.
+    struct SpriteWindow { HWND client{},window{}; } active{peer.window};
+    POINT local{};
+    if (sprite) {
+        sprite->setClientWindowResolver([w=peer.window] { return w; });
+        sprite->tick();
+        EnumThreadWindows(GetCurrentThreadId(),[](HWND w,LPARAM context)->BOOL {
+            auto& s=*reinterpret_cast<SpriteWindow*>(context);
+            if (!IsWindowVisible(w) || GetPropW(w,L"BetterPhoenix.LayerClient")!=s.client) return TRUE;
+            s.window=w;
+            return FALSE;
+        },reinterpret_cast<LPARAM>(&active));
+        if (!active.window || !ClientToScreen(active.window,&local) || !ScreenToClient(peer.window,&local)) return false;
+    }
+    const auto uploads=sprite ? sprite->framesRendered() : 0;
     std::array<double,200> samples{};
     for (int i=0;i<static_cast<int>(samples.size());++i) {
         const int x=-22380+(i*7)%621,y=-23710+(i*5)%788,h=790+i%61;
@@ -196,13 +292,32 @@ inline bool externalMovement() {
             MSG msg{};
             PeekMessageW(&msg,nullptr,WM_APP,WM_APP,PM_NOREMOVE);
             POINT pos{};
-            if (ClientToScreen(layer.window,&pos) && pos.x==x+10 && pos.y==y+h-170) break;
+            POINT point{};
+            const bool aligned=!sprite || (ClientToScreen(active.window,&point) && point.x==x+local.x && point.y==y+local.y);
+            if (aligned && ClientToScreen(layer.window,&pos) && pos.x==x+10 && pos.y==y+h-170) break;
             if (Clock::now()-start>std::chrono::milliseconds(500)) return false;
             MsgWaitForMultipleObjectsEx(0,nullptr,1,QS_SENDMESSAGE|QS_POSTMESSAGE,MWMO_INPUTAVAILABLE);
         }
         samples[i]=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
     }
     motion.reset();
+    if (sprite && sprite->framesRendered()!=uploads) return false;
+    if (sprite) std::puts("PASS original sprite and panel tracked 200 external moves without frame uploads");
+    // The final client move happened before subscription. There will be no
+    // further move or timer notification to correct a late frame.
+    POINT at{},src{-24000,-23000},dst{-23990,-22380};
+    RECT view{};
+    if (!ClientToScreen(peer.window,&at) || !GetClientRect(peer.window,&view) ||
+        !compat::panel::LayerMotion::rebase(peer.window,src,dst) ||
+        src.x!=at.x || src.y!=at.y || dst.x!=at.x+10 || dst.y!=at.y+620 ||
+        !SetWindowPos(layer.window,nullptr,-23990,-22380,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE) ||
+        !motion.follow(layer.window,peer.window,{-23990,-22380},{-24000,-23000},{760,790},
+                       compat::panel::LayerMotion::Edge::bottom)) return false;
+    POINT actual{};
+    if (!ClientToScreen(layer.window,&actual) || actual.x!=at.x+10 || actual.y!=at.y+view.bottom-170)
+        return false;
+    motion.reset();
+    std::puts("PASS late frame uses current origin and final move before subscription is retained");
     DWORD code{};
     if (!peer.valid() || !PostMessageW(peer.window,WM_CLOSE,0,0) ||
         WaitForSingleObject(peer.info.hProcess,3000)!=WAIT_OBJECT_0 ||

@@ -32,7 +32,7 @@ inline bool motionEnabled() {
 inline bool checkPlayerFrame(compat::JsCompatRuntime& runtime, bool withCover) {
     std::vector<uint8_t> image;
     int w = 0, h = 0;
-    if (!runtime.paintCompositorSurface(image, w, h) || w != 320 || h != 155 ||
+    if (!runtime.paintCompositorSurface(image, w, h) || w != 320 || h != 156 ||
         image.size() != static_cast<size_t>(w*h*4)) {
         std::printf("Player frame %dx%d, %zu bytes, %.160ls\n",w,h,image.size(),runtime.lastError().c_str());
         return false;

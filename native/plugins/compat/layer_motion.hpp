@@ -49,6 +49,16 @@ public:
         events_.reset();
         layer_=client_=nullptr;
     }
+    // Layout and painting may outlive a move. Preserve the client-local
+    // placement, but never publish a frame at its old desktop origin.
+    static bool rebase(HWND client,POINT& origin,POINT& target) {
+        POINT current{};
+        if (!client || !ClientToScreen(client,&current)) return false;
+        target.x+=current.x-origin.x;
+        target.y+=current.y-origin.y;
+        origin=current;
+        return true;
+    }
     bool moved(POINT to) const { return !events_ || to.x!=screen_.x || to.y!=screen_.y; }
     bool follow(HWND layer,HWND client,POINT target,POINT origin,SIZE view={},Edge edge=Edge::origin) {
         if (layer_!=layer || client_!=client || !events_) {
@@ -66,6 +76,8 @@ public:
         offset_={target.x-origin.x,target.y-origin.y};
         view_=view;
         edge_=edge;
+        // Close the gap between sampling, upload and the first event subscription.
+        sync();
         return true;
     }
 };

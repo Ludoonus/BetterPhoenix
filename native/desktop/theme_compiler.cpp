@@ -27,15 +27,24 @@ static void benchmark(const std::string& source) {
               << " selectors=" << expected.panelSelectors << " bytes=" << expected.panelCss.size() << '\n';
 }
 
+static void printPanel(const bp::quick_css::Result& result) {
+    if (result.panelLimited || !result.panelSelectors)
+        throw std::runtime_error("Expected a complete set of supported plugin selectors.");
+    std::cout << result.panelCss;
+    std::cerr << result.panelSelectors << " selectors, " << result.panelCss.size() << " bytes, "
+              << result.skipped << " skipped\n";
+}
+
 int wmain(int argc, wchar_t** argv) {
     try {
         const bool panel=argc==3 && std::wstring_view(argv[1])==L"--panel";
         const bool wallpaper=argc>=3 && std::wstring_view(argv[1])==L"--wallpaper";
         const bool overImage=argc>=3 && std::wstring_view(argv[1])==L"--linked-wallpaper-palette";
         const bool measure=argc>=3 && std::wstring_view(argv[1])==L"--benchmark-linked";
-        const bool linkedPalette=measure || overImage || (argc>=3 && std::wstring_view(argv[1])==L"--linked-palette");
+        const bool linkedPanel=argc>=3 && std::wstring_view(argv[1])==L"--linked-panel";
+        const bool linkedPalette=measure || overImage || linkedPanel || (argc>=3 && std::wstring_view(argv[1])==L"--linked-palette");
         if (!panel && !wallpaper && !linkedPalette && argc!=2)
-            throw std::runtime_error("Expected [--panel | --wallpaper | --linked-palette | --linked-wallpaper-palette | --benchmark-linked] FILE [URL SNAPSHOT ...].");
+            throw std::runtime_error("Expected [--panel | --linked-panel | --wallpaper | --linked-palette | --linked-wallpaper-palette | --benchmark-linked] FILE [URL SNAPSHOT ...].");
         auto sheet=bp::theme_source::read(argv[panel || wallpaper || linkedPalette ? 2 : 1]);
         if (wallpaper || linkedPalette) {
             // Offline verification. Only caller-supplied snapshots can satisfy
@@ -70,6 +79,7 @@ int wmain(int argc, wchar_t** argv) {
             // compiler only needs to know whether there is an image layer.
             if (overImage) base.wallpaperAsset=L"palette-test.png";
             const auto result=bp::quick_css::compile(base,std::move(sheet.css));
+            if (linkedPanel) { printPanel(result); return 0; }
             if (linkedPalette) {
                 std::cout << result.mapped;
                 for (size_t i=0;i<result.theme.colors.size();++i)
@@ -85,15 +95,7 @@ int wmain(int argc, wchar_t** argv) {
         }
         const auto& file=sheet.entry;
         auto base = bp::preset(0);
-        if (panel) {
-            const auto result=bp::quick_css::compile(base,std::move(sheet.css));
-            if (result.panelLimited || !result.panelSelectors)
-                throw std::runtime_error("Expected a complete set of supported plugin selectors.");
-            std::cout << result.panelCss;
-            std::cerr << result.panelSelectors << " selectors, " << result.panelCss.size() << " bytes, "
-                      << result.skipped << " skipped\n";
-            return 0;
-        }
+        if (panel) { printPanel(bp::quick_css::compile(base,std::move(sheet.css))); return 0; }
         base.name = file.stem().wstring();
         if (base.name.size() > 6 && !_wcsicmp(base.name.c_str()+base.name.size()-6,L".theme"))
             base.name.resize(base.name.size() - 6);

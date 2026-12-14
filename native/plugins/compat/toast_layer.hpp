@@ -100,8 +100,8 @@ public:
         }
         const int inset=std::min(40,h-height_);
         POINT target{origin.x+(w-width_)/2,origin.y+(top ? inset : h-inset-height_)};
-        if ((refresh && !upload(target,pixels,drawn,top)) ||
-            !placeLayer(window_,client,target,placement_.moved(target),false,true)) {
+        if (!LayerMotion::rebase(client,origin,target) || (refresh && !upload(target,pixels,drawn,top)) ||
+            !placeLayer(window_,client,target,!refresh && placement_.moved(target),false,true)) {
             destroy();
             return false;
         }
