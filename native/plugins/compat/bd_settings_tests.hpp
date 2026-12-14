@@ -83,9 +83,9 @@ inline bool typeSetting(compat::JsCompatRuntime& runtime,const wchar_t* text,WPA
 
 // Optional interactive Windows check. Only operate on the native picker
 // owned by this process and this specific offscreen test dialog.
-inline bool exerciseFilePicker(compat::JsCompatRuntime& runtime,const fs::path& folder) {
+inline bool chooseTestFile(compat::JsCompatRuntime& runtime, std::wstring_view prompt,const fs::path& path) {
     const auto owner=runtime.keyboardPanel();
-    if (!owner || !fs::is_regular_file(folder/L"settings.png")) return false;
+    if (!owner || runtime.fileDialogOpen()) return false;
     const auto until=[&](auto predicate) {
         const auto limit=GetTickCount64()+6000;
         do {
@@ -100,42 +100,49 @@ inline bool exerciseFilePicker(compat::JsCompatRuntime& runtime,const fs::path& 
         } while (GetTickCount64()<limit);
         return false;
     };
+    dialogKey(runtime,VK_RETURN);
+    HWND dialog=nullptr,edit=nullptr;
+    if (!until([&] {
+        dialog=GetWindow(owner,GW_ENABLEDPOPUP);
+        if (!dialog || dialog==owner || GetWindow(dialog,GW_OWNER)!=owner || !IsWindowVisible(dialog)) return false;
+        DWORD pid{};
+        GetWindowThreadProcessId(dialog,&pid);
+        if (pid!=GetCurrentProcessId()) return false;
+        wchar_t title[120]{};
+        GetWindowTextW(dialog,title,120);
+        if (!std::wstring_view(title).starts_with(prompt)) return false;
+        EnumChildWindows(dialog,[](HWND child,LPARAM param)->BOOL {
+            wchar_t name[40]{},parent[40]{};
+            GetClassNameW(child,name,40);
+            GetClassNameW(GetParent(child),parent,40);
+            if (!_wcsicmp(name,L"Edit") && !_wcsicmp(parent,L"ComboBox") && IsWindowVisible(child)) {
+                *reinterpret_cast<HWND*>(param)=child;
+                return FALSE;
+            }
+            return TRUE;
+        },reinterpret_cast<LPARAM>(&edit));
+        return !!edit;
+    })) { std::puts("FAIL test-owned picker was not ready"); return false; }
+    if (!path.empty()) {
+        if (!path.is_absolute() || !SetWindowTextW(edit,path.c_str())) return false;
+        PostMessageW(dialog,WM_COMMAND,IDOK,0);
+    } else PostMessageW(dialog,WM_CLOSE,0,0);
+    if (!until([&] { return !IsWindow(dialog) && !runtime.fileDialogOpen(); })) {
+        std::puts("FAIL test-owned picker did not complete");
+        return false;
+    }
+    return true;
+}
+
+inline bool exerciseFilePicker(compat::JsCompatRuntime& runtime,const fs::path& folder) {
+    if (!fs::is_regular_file(folder/L"settings.png")) return false;
     for (int select=0;select<=1;++select) {
         if (!focusSetting(runtime,"Basic Filepicker")) return false;
         const auto count=runtime.pluginLog().size();
-        dialogKey(runtime,VK_RETURN);
-        HWND dialog=nullptr,edit=nullptr;
-        if (!until([&] {
-            dialog=GetWindow(owner,GW_ENABLEDPOPUP);
-            if (!dialog || dialog==owner || GetWindow(dialog,GW_OWNER)!=owner || !IsWindowVisible(dialog)) return false;
-            DWORD pid{};
-            GetWindowThreadProcessId(dialog,&pid);
-            if (pid!=GetCurrentProcessId()) return false;
-            wchar_t title[120]{};
-            GetWindowTextW(dialog,title,120);
-            if (!std::wstring_view(title).starts_with(L"BetterPhoenix — Share selected file paths")) return false;
-            EnumChildWindows(dialog,[](HWND child,LPARAM param)->BOOL {
-                wchar_t name[40]{},parent[40]{};
-                GetClassNameW(child,name,40);
-                GetClassNameW(GetParent(child),parent,40);
-                if (!_wcsicmp(name,L"Edit") && !_wcsicmp(parent,L"ComboBox") && IsWindowVisible(child)) {
-                    *reinterpret_cast<HWND*>(param)=child;
-                    return FALSE;
-                }
-                return TRUE;
-            },reinterpret_cast<LPARAM>(&edit));
-            return !!edit;
-        })) { std::puts("FAIL test-owned picker was not ready"); return false; }
+        if (!chooseTestFile(runtime,L"BetterPhoenix — Share selected file paths",
+            select ? folder/L"settings.png" : fs::path{})) return false;
         if (select) {
-            const auto path=folder/L"settings.png";
-            if (!SetWindowTextW(edit,path.c_str())) return false;
-            PostMessageW(dialog,WM_COMMAND,IDOK,0);
-        } else PostMessageW(dialog,WM_CLOSE,0,0);
-        if (!until([&] { return !IsWindow(dialog) && (!select || runtime.pluginLog().size()>count); })) {
-            std::puts("FAIL test-owned picker did not complete");
-            return false;
-        }
-        if (select) {
+            if (runtime.pluginLog().size()<=count) return false;
             const auto& log=runtime.pluginLog().back();
             if (log.find("settings.png")==log.npos || log.find("basic file")==log.npos) return false;
         } else if (runtime.pluginLog().size()!=count) return false;

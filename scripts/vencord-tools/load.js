@@ -14,7 +14,10 @@ hostImports.set("~plugins", moduleRegistry);
 // Ordinary BetterDiscord workers retain their unsupported Vencord getter.
 // Install the actual namespace here without invoking that getter first.
 Object.defineProperty(globalThis, "Vencord", {
-    value: Object.freeze({ Plugins: hostImports.get("@api/PluginManager") }), configurable: true
+    value: Object.freeze({
+        Plugins: hostImports.get("@api/PluginManager"),
+        get Webpack() { return hostImports.get("@webpack"); }
+    }), configurable: true
 });
 delete globalThis.__bpSource;
 const cache = new Map();
@@ -109,6 +112,8 @@ function extend(key, additions) {
     }
     hostImports.set(key, facade);
 }
+// Resolve the same common exports for direct, global and lazy consumers.
+extend("@webpack", [["Common", () => hostImports.get("@webpack/common")]]);
 if (regexps?.length) extend("@webpack", regexps.map(([key, source, flags]) => {
     const value = new RegExp(source, flags);
     return [key, () => value];

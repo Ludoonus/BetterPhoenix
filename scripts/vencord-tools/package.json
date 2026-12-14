@@ -9,6 +9,7 @@
     "esbuild": "0.25.11",
     "fflate": "0.8.3",
     "gifenc": "https://codeload.github.com/mattdesl/gifenc/tar.gz/64842fca317b112a8590f8fef2bf3825da8f6fe3",
+    "highlight.js": "11.11.1",
     "p-limit": "7.3.3",
     "react": "19.2.0",
     "react-reconciler": "0.33.0",

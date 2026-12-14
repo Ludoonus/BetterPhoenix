@@ -5,6 +5,7 @@ R"DOM((function(document, window) {
 #include "dom_events.inc"
 R"DOM(    const create = document.createElement.bind(document);
     const nodes = new WeakSet();
+    let fileClick;
     const classes = new WeakMap();
     const rendererVersion=Symbol.for("betterphoenix.renderer.version");
     const scalarText=Symbol("legacy scalar text");
@@ -95,6 +96,8 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
 )DOM"
 #include "dom_geometry.inc"
 #include "field_selection.inc"
+#include "inline_markup.inc"
+#include "dom_watch.inc"
 R"DOM(    const element = {
         get selectionStart() { const range = activeRange(); return range?.node === this ? range.start : null; },
         get selectionEnd() { const range = activeRange(); return range?.node === this ? range.end : null; },
@@ -144,12 +147,18 @@ R"DOM(    const element = {
             if (legacy) child[scalarText]=true;
             this.replaceChildren(child);
         },
+        get innerHTML() { return markup.serialize(this); },
+        set innerHTML(value) {
+            if (this.nodeType === 3) return;
+            const next = markup.parse(value ?? "");
+            this.replaceChildren(next);
+        },
         get nodeValue() { return this.nodeType===3 ? this.data : null; },
         set nodeValue(value) { if (this.nodeType===3) this.textContent=value; },
         get firstChild() { return this.childNodes[0] ?? null; },
         get lastChild() { return this.childNodes.at(-1) ?? null; },
         get children() { return this.childNodes.filter(x => x.nodeType === 1); },
-        get parentElement() { return this.parentNode; },
+        get parentElement() { return this.parentNode?.nodeType===1 ? this.parentNode : null; },
         get previousElementSibling() { return elementSibling(this,-1); },
         get nextElementSibling() { return elementSibling(this,1); },
         get previousSibling() {
@@ -174,11 +183,18 @@ R"DOM(    const element = {
             if (this.nodeType===3 || !nodes.has(child) || child.contains(this)) throw TypeError("Invalid child");
             if (before !== null && before.parentNode !== this) throw Error("Reference is not a child");
             if (child === before) return child;
+            if (child.nodeType === 11) {
+                if (this.childNodes.length + child.childNodes.length > 2048) throw RangeError("Too many children");
+                // Take a snapshot because moving a child drains the fragment.
+                for (const node of child.childNodes.slice()) this.insertBefore(node, before);
+                return child;
+            }
             if (this.childNodes.length >= 2048 && child.parentNode !== this) throw RangeError("Too many children");
             if (child.parentNode) child.parentNode.removeChild(child);
             const index = before === null ? this.childNodes.length : this.childNodes.indexOf(before);
             this.childNodes.splice(index, 0, child);
             child.parentNode = this;
+            notifyChange(additions,this,child);
             return child;
         },
         appendChild(child) { return this.insertBefore(child); },
@@ -189,6 +205,7 @@ R"DOM(    const element = {
             if (index < 0) throw Error("Node is not a child");
             this.childNodes.splice(index, 1);
             child.parentNode = null;
+            notifyChange(removals,this,child);
             return child;
         },
         replaceChildren(...items) {
@@ -209,9 +226,14 @@ R"DOM(    const element = {
         },
         querySelector(selector) { return search(this, selector, true); },
         querySelectorAll(selector) { return search(this, selector, false); },
+        click() {
+            if (this.disabled || this.props?.disabled) return;
+            const e = new Event("click", {bubbles:true, cancelable:true});
+            if (this.dispatchEvent(e)) fileClick?.(this);
+        },
         dispatchEvent,
         addEventListener(type, fn, options) {
-            if (!["click","contextmenu","input","change","focus","blur","select","keydown","mouseenter","mouseleave",
+            if (!["click","contextmenu","input","change","cancel","focus","blur","select","keydown","mouseenter","mouseleave",
                   "dragstart","dragenter","dragleave","dragover","drop","dragend"].includes(type) || typeof fn !== "function") return;
             addListener(this, type, fn, options);
         },
@@ -227,6 +249,9 @@ R"DOM(    const element = {
     adopt(document.body);
     document.documentElement=document.body;
     document.createElement = tag => adopt(create(tag));
+    document.createDocumentFragment = () => adopt({
+        ownerDocument:document, nodeType:11, nodeName:"#document-fragment", childNodes:[], parentNode:null
+    });
     document.createTextNode = text => {
         const node = document.createElement("span");
         node.nodeType = 3;
@@ -282,11 +307,13 @@ R"DOM(    const element = {
         node.addEventListener("mouseleave", tip.hide);
         return tip;
     }
-    const styles = new Map();
+)DOM"
+R"DOM(    const styles = new Map();
     function scope(name) {
         return {
             get screenWidth() { return window.innerWidth; },
             get screenHeight() { return window.innerHeight; },
+            parseHTML: markup.parseHTML, onAdded, onRemoved, animate,
             createElement(tag, options = {}, ...children) {
                 const node = document.createElement(tag);
                 Object.assign(node, options);
@@ -313,6 +340,7 @@ R"DOM(    const element = {
     }
     return {
         scope, createTooltip, shortcut,
+        installFileClick(callback) { fileClick=callback; },
         unload() {
             if (window.listeners?.beforeunload?.length || window.onbeforeunload)
                 window.dispatchEvent(new Event("beforeunload"));
@@ -365,6 +393,12 @@ R"DOM(    const element = {
             const args = [width, height, bw, bh, dx, dy, +rx + 2 * ry, alpha, left, top];
             return args.every(n => Number.isFinite(n) && Math.abs(n) <= 1048576) ? args : null;
         },
-        dispose() { activeTip?.hide(); for (const tag of styles.values()) tag.remove(); styles.clear(); }
+        dispose() {
+            additions.clear();
+            removals.clear();
+            activeTip?.hide();
+            for (const tag of styles.values()) tag.remove();
+            styles.clear();
+        }
     };
 })(document,window))DOM"

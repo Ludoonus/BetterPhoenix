@@ -5,6 +5,8 @@
 #include <winsqlite/winsqlite3.h>
 #include <filesystem>
 #include <map>
+#include <set>
+#include <string_view>
 #include <vector>
 #include <stdexcept>
 #include <string>
@@ -21,6 +23,17 @@ inline constexpr size_t maxKey = 512, maxValue = 65536;
 class Store {
     static constexpr int ordinaryWaitMs=150;
     sqlite3* db_ = nullptr;
+    // A database index and its binary records form one value. A stale
+    // editor may replace that value, but it cannot splice two revisions.
+    static std::string_view database(std::string_view key) {
+        if (key.starts_with('B')) {
+            const auto sep=key.find(':');
+            if (sep==key.npos) return {};
+            key.remove_prefix(sep+1);
+        }
+        return key.starts_with('I') ? key : std::string_view{};
+    }
+
     static void check(int rc) {
         if (rc != SQLITE_OK) throw std::runtime_error("Plugin data is unavailable");
     }
@@ -129,13 +142,26 @@ public:
             Statement put(db_, "INSERT OR REPLACE INTO plugin_values_v1(owner,k,v) VALUES(?1,?2,?3)");
             put.owner(id);
             erase.owner(id);
-            for (const auto& [k, v] : before) {
-                if (after.contains(k)) continue;
-                erase.bind(2, k); erase.run();
-                current.erase(k);
+            std::set<std::string_view> changed;
+            const auto mark=[&](const Values& from,const Values& to) {
+                for (const auto& [k,v]:from) {
+                    const auto group=database(k);
+                    if (!group.empty() && (!to.contains(k) || v!=to.at(k))) changed.insert(group);
+                }
+            };
+            mark(before,after);
+            mark(after,before);
+            for (auto it=current.begin();it!=current.end();) {
+                const auto& k=it->first;
+                if (after.contains(k) || (!before.contains(k) && !changed.contains(database(k)))) {
+                    ++it;
+                    continue;
+                }
+                erase.bind(2,k); erase.run();
+                it=current.erase(it);
             }
             for (const auto& [k, v] : after) {
-                if (before.contains(k) && before.at(k) == v) continue;
+                if (!changed.contains(database(k)) && before.contains(k) && before.at(k) == v) continue;
                 if (k.size() > maxKey || v.size() > maxValue) throw std::runtime_error("Plugin key or value too large");
                 put.bind(2, k); put.bind(3, v); put.run();
                 current[k] = v;

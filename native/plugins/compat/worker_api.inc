@@ -30,6 +30,39 @@ R"JS(
         async text() { return new TextDecoder().decode(blobData.get(this)); }
         slice(start, end, type) { return new Blob([blobData.get(this).subarray(start, end)], { type }); }
     }
+    class File extends Blob {
+        #name;
+        #lastModified;
+        constructor(parts, name, options = {}) {
+            super(parts,options);
+            this.#name = String(name).replaceAll("/",":");
+            this.#lastModified = Math.trunc(Number(options.lastModified ?? Date.now()));
+        }
+        get name() { return this.#name; }
+        get lastModified() { return this.#lastModified; }
+        get webkitRelativePath() { return ""; }
+        get [Symbol.toStringTag]() { return "File"; }
+    }
+    class FileList {
+        constructor(files) {
+            for (const [i,file] of files.entries()) Object.defineProperty(this,i,{value:file,enumerable:true});
+            Object.defineProperty(this,"length",{value:files.length});
+            Object.freeze(this);
+        }
+        item(index) { return this[index >>> 0] ?? null; }
+        *[Symbol.iterator]() { for (let i=0;i<this.length;i++) yield this[i]; }
+        get [Symbol.toStringTag]() { return "FileList"; }
+    }
+    function fileList(rows) {
+        const types = new Map([
+            ["json","application/json"], ["txt","text/plain"], ["css","text/css"], ["csv","text/csv"],
+            ["png","image/png"], ["jpg","image/jpeg"], ["jpeg","image/jpeg"], ["gif","image/gif"],
+            ["bmp","image/bmp"], ["webp","image/webp"], ["avif","image/avif"], ["svg","image/svg+xml"]
+        ]);
+        return new FileList(rows.map(([name,lastModified,data]) => new File([data],name,{
+            type:types.get(name.slice(name.lastIndexOf(".")+1).toLowerCase()) ?? "", lastModified
+        })));
+    }
     function createObjectURL(blob) {
         if (!blobData.has(blob)) throw TypeError("Expected a Blob from this plugin");
         if (objectURLs.size >= 128) throw RangeError("Too many active object URLs");

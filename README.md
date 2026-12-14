@@ -53,12 +53,13 @@ BetterPhoenix runs original plugin code in separate QuickJS workers. New install
 | Compiled | 168 / 168 |
 | Loaded | 167 / 168 |
 | Started and stopped in isolation | 23 / 168 |
-| Settings editors with controls, tested separately | 95 / 168 |
+| Settings editors with controls, tested separately | 97 / 168 |
 
 Startup and settings checks don’t establish that a plugin works inside Discord. [See each plugin’s result](docs/research/VENCORD_RUNTIME.tsv), [verified behavior](docs/IMPLEMENTATION_STATUS.md) and [compatibility goals](PLAN.md#what-counts-as-compatible).
 
 - [SpotifyControls](docs/LOCAL_PLUGINS.md#choose-a-music-source) uses the original component. Pause, seek and resume passed with a local Windows player. Real Spotify playback remains unverified. The panel can still cover channels or appear above voice controls [during a call](docs/VENCORD_COMPAT.md#placement-in-phoenix).
-- [Original settings](docs/LOCAL_PLUGINS.md#try-the-original-color-and-voice-editors) include ClientTheme’s color picker and VcNarrator’s voice list. [Local commands](docs/LOCAL_PLUGINS.md#run-a-plugin-command-locally) let you copy a result into a draft.
+- [Original settings](docs/LOCAL_PLUGINS.md#try-the-original-color-and-voice-editors) include ClientTheme’s color picker and VcNarrator’s voice list. [File prompts](docs/LOCAL_PLUGINS.md#share-files-with-a-plugin) tell you which plugin requested a file and what it will receive.
+- [Local commands](docs/LOCAL_PLUGINS.md#run-a-plugin-command-locally) let you copy a result into a draft.
 - [Notices](docs/VENCORD_COMPAT.md#notices), [toasts](docs/VENCORD_COMPAT.md#toast-messages) and [in-app notifications](docs/VENCORD_COMPAT.md#in-app-notifications) support a subset of both plugin APIs.
 - Most Discord layout selectors and plugins that depend on unavailable Discord internals, including SpotifyCrack, remain unsupported.
 

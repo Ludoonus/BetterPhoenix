@@ -123,7 +123,7 @@ test('settings input and picker results belong to one connected control in the c
     const paint = () => panel.paint(320,false,'',0,false,undefined,180);
     function add() {
       const node = { tagName:type==='textarea' ? 'TEXTAREA' : 'INPUT', parentNode:dialog, childNodes:[], isConnected:true,
-        props:{type, value:'original', maxLength:20, accept:'.png', 'aria-label':'Example',
+        props:{type, bpPaths:type==='file', value:'original', maxLength:20, accept:'.png', 'aria-label':'Example',
           onChange:e => changes.push([e.target,e.paths ?? e.target.value])},
         style:{height:'32px',width:'200px'} };
       dialog.childNodes = [node];
@@ -147,6 +147,11 @@ test('settings input and picker results belong to one connected control in the c
     assert.notEqual(id,previous);
     assert.equal(panel.event('stale',0,'selection',previous), false);
     assert.equal(commit(previous),false);
+    if (type === 'file') {
+      current.props.bpPaths = false;
+      assert.equal(commit(id),false);
+      current.props.bpPaths = true;
+    }
     current.props.disabled = true;
     assert.equal(commit(id),false);
     current.props.disabled = false;
@@ -802,4 +807,85 @@ test('React text runs use parent alignment and full-width inline siblings wrap w
   const action = create('button{display:inline-flex;justify-content:center;text-align:start}',
     { tagName: 'BUTTON', textContent: 'Continue' });
   assert.equal(action.paint(0)[1][0][10], 1);
+});
+
+test('table sections share an intrinsic gutter and formatted text uses bounded measurements', () => {
+  const node = (tagName, childNodes, style = {}) => ({ tagName, childNodes, style });
+  const text = textContent => ({ tagName: 'SPAN', textContent, nodeType: 3 });
+  const cell = children => node('TD', children, { width: '100%', paddingLeft: '8px' });
+  const line = (number, parts) => node('TR', [
+    node('TD', [text(number)], { paddingLeft: '4px', paddingRight: '4px' }),
+    cell([node('SPAN', parts.map(value => node('SPAN', value ? [text(value)] : [])))])
+  ], { height: '22px' });
+  const rows = [line('1', ['a', '', '()']), line('11', ['b'])];
+  const code = node('CODE', [node('TABLE', [node('THEAD', [rows[0]]), node('TBODY', [rows[1]])])]);
+  const document = { body: node('BODY', [code]), head: node('HEAD', []) };
+  let calls = 0;
+  const measure = (text, width, size, mono, bold, intrinsic, dialog, advance) => {
+    assert.ok(mono && intrinsic && advance);
+    calls++;
+    return text.length * 8;
+  };
+  const panel = runInNewContext(source(layout), { document }, { timeout: 1000 })(undefined, measure);
+  const labels = () => Array.from(panel.paint(320, false, '', 0, false)[1],
+    op => [op[1], op[2], op[3], op[6]]);
+  assert.deepEqual(labels(), [[4,0,16,'1'],[32,0,8,'a'],[40,0,16,'()'],[4,22,16,'11'],[32,22,8,'b']]);
+  const first = calls;
+  assert.equal(first, 1);
+  rows[1].childNodes[0].childNodes[0].textContent = '123';
+  assert.equal(labels()[1][0], 40);
+  assert.equal(calls, first);
+});
+
+test('content picks bind to the live input, stay separate from path picks and clear on reset', async () => {
+  const dialog = { contains(node) { return this === node.parentNode; } };
+  const document = { bpDialog: dialog };
+  const calls = [], events = [];
+  const node = {
+    tagName: 'INPUT', isConnected: true, parentNode: dialog,
+    props: { type: 'file', multiple: true, accept: '.png', onChange(event) { events.push(event.target.value); } },
+    dispatchEvent(event) { events.push(event.type); }
+  };
+  let click;
+  runInNewContext(source(await file(base + 'file_inputs.inc')), {
+    document, Event,
+    dom: { installFileClick(handler) { click = handler; } },
+    requestFiles(...args) { calls.push(args); },
+    localWorkers: () => ({ fileList: rows => rows })
+  }, { timeout: 1000 });
+  const png = [{name:'local.png'}];
+  const choose = () => {
+    click(node);
+    const [finish, multiple, accept] = calls.shift();
+    assert.equal(multiple, true);
+    assert.equal(accept, '.png');
+    return finish;
+  };
+  const stale = choose();
+  document.bpDialog = {};
+  stale(png);
+  document.bpDialog = dialog;
+  const changed = choose();
+  node.props.bpPaths = true;
+  changed(png);
+  click(node);
+  assert.equal(calls.length, 0);
+  node.props.bpPaths = false;
+  const disabled = choose();
+  node.props.disabled = true;
+  disabled(png);
+  node.props.disabled = false;
+  assert.deepEqual(events, []);
+  assert.equal(node.files, undefined);
+  choose()([]);
+  choose()(png);
+  assert.deepEqual(events, ['cancel','input','change','C:\\fakepath\\local.png']);
+  assert.equal(node.files.length, 1);
+  assert.throws(() => {node.value = 'not-a-file';}, /only be cleared/);
+  node.value = '';
+  assert.equal(node.files.length, 0);
+  assert.equal(node.value, '');
+  node.props.onInput = () => { node.props.bpPaths = true; };
+  choose()(png);
+  assert.equal(events.at(-1), 'input');
 });

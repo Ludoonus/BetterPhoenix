@@ -9,8 +9,15 @@ R"MODULES(
             if (records.get(id)?.exports !== exports) records.set(id, { id, exports, loaded: true });
             return records.get(id);
         }
+        let highlighter;
+        const codeTools=()=>highlighter??=loadSyntax();
+        const syntax=Object.freeze({
+            resolveLang: id => codeTools().resolveLang(id),
+            getGrammar: async id => codeTools().getGrammar(id)
+        });
         function* modules() {
             yield record("dispatcher", flux.dispatcher);
+            yield record("syntax", syntax);
             for (const [name, store] of Object.entries(stores.entries))
                 yield record("store:" + name, store);
             const extra = globalThis.VencordHost?.modules;

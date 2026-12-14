@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.30 — 2026-12-14
+
+- See which installed plugin is requesting a file and choose whether to share paths or contents. Save JSON from supported settings through a Windows dialog.
+- Reopen files and images stored by plugins within the existing storage limit. Keep the previous data when an oversized write fails.
+- Give visible plugin animations a faster timer while work is pending. Pause when hidden and return to idle afterwards.
+- Parse supported plugin markup and insert groups of controls through BetterDiscord’s DOM API.
+- Display the original EditUsers image backup controls and ShikiCodeblocks code preview with shared native settings APIs. [Release notes](docs/releases/v0.1.30.md)
+
 ## 0.1.29 — 2026-12-14
 
 - Check whether visible plugin surfaces are attached to Phoenix. Keep the active page outline aligned with the connected client.

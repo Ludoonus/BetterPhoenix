@@ -71,9 +71,13 @@ class WorkerModules extends Map {
         return this;
     }
 }
+const syntax = globalThis.BdApi?.Webpack?.getByKeys?.("resolveLang", "getGrammar");
 globalThis.VencordHost = {
     loadReact: () => loadReact(false),
-    components: new Map([["notices", noticeComponents], ["modals", modalComponents]]),
+    components: new Map([
+        ["notices", noticeComponents], ["modals", modalComponents],
+        ...(syntax ? [["syntax", syntax]] : [])
+    ]),
     modules: new WorkerModules([
         ["device", { getActiveSocketAndDevice: () => ({ socket: {} }) }],
         ["player", { vcSpotifyMarker: true, get: unavailable("Player requests"), post: mediaRequest, put: mediaRequest }]

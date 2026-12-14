@@ -40,6 +40,7 @@
 #include "layer_publisher.hpp"
 #include "client_layer.hpp"
 #include "web_workers.hpp"
+#include "web_images.hpp"
 #include "sprite_frame.hpp"
 
 
@@ -208,6 +209,9 @@ struct JsCompatRuntime::Impl {
         inputPending = PostMessageW(tickHwnd,kInputFrame,0,0) != 0;
     }
     std::chrono::steady_clock::time_point startedAt;
+    double frameClock() const {
+        return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-startedAt).count();
+    }
     HDC layerDc = nullptr;
     HBITMAP layerBitmap = nullptr;
     HGDIOBJ previousBitmap = nullptr;
@@ -264,6 +268,8 @@ struct JsCompatRuntime::Impl {
     bool draggingItem=false;
     std::vector<Press> clicks;
     panel::FilePicker files;
+    JSValue fileCallback = JS_UNDEFINED;
+    uint32_t fileGesture{};
     panel::InlineEdit editor{[this]() { requestInputFrame(); }};
     panel::Popup popup{[this](bool dragging) { requestInputFrame(dragging); }};
     bool rightPressed = false;
@@ -296,14 +302,52 @@ struct JsCompatRuntime::Impl {
         for (const auto& area:hitRegions) {
             if (!id || area.control!=id) continue;
             if (area.role=="file") {
-                if (userAction) files.open(overlay,id,handled.at(2).u32()!=0,handled.at(3).text());
+                if (userAction && files.open(overlay,id,handled.at(2).u32()!=0,handled.at(3).text()))
+                    fileGesture=0;
             } else editor.open(overlay,hitRegions,handled,panelScale);
             return;
         }
     }
+    void cancelFiles() {
+        files.cancel();
+        fileGesture=0;
+        if (context) JS_FreeValue(context,fileCallback);
+        fileCallback=JS_UNDEFINED;
+    }
+    void finishContent(const panel::FilePicker::Result& result) {
+        panel::Value callback(context,fileCallback);
+        fileCallback=JS_UNDEFINED;
+        if (!dialogId || result.control!=dialogId || !JS_IsFunction(context,callback.v)) return;
+        panel::Value data(context,JS_NewArray(context));
+        bool success=!result.failed && !JS_IsException(data.v);
+        uint32_t index{};
+        if (success) for (const auto& selected:result.selected) {
+            panel::Value entry(context,JS_NewArray(context));
+            const auto name=wideToNarrow(selected.name);
+            auto put=[&](uint32_t i,JSValue value) {
+                return !JS_IsException(value) && JS_SetPropertyUint32(context,entry.v,i,value)>=0;
+            };
+            if (JS_IsException(entry.v) || !put(0,JS_NewStringLen(context,name.data(),name.size())) ||
+                !put(1,JS_NewInt64(context,selected.modified)) ||
+                !put(2,JS_NewArrayBufferCopy(context,selected.bytes.data(),selected.bytes.size())) ||
+                JS_SetPropertyUint32(context,data.v,index++,JS_DupValue(context,entry.v))<0) {
+                success=false;
+                break;
+            }
+        }
+        if (JS_HasException(context)) JS_FreeValue(context,JS_GetException(context));
+        JSValue args[]{success ? data.v : JS_NULL};
+        panel::Value handled(context,JS_Call(context,callback.v,JS_UNDEFINED,1,args));
+        if (JS_IsException(handled.v)) JS_FreeValue(context,JS_GetException(context));
+        panelDirty=true;
+    }
     void processFiles() {
         if (!files.active()) return;
         const auto result=files.take();
+        if (result.control && result.kind!=panel::FilePicker::Kind::paths) {
+            finishContent(result);
+            return;
+        }
         if (!result.control || !dialogId || !JS_IsObject(panelLayout) ||
             (!result.failed && result.paths.empty())) return;
         panel::Value fn(context,JS_GetPropertyStr(context,panelLayout,"event"));
@@ -374,6 +418,7 @@ struct JsCompatRuntime::Impl {
             panel::Value type(context,JS_NewString(context,key.type));
             JSValue args[]{JS_NewInt32(context,0),JS_NewInt32(context,0),type.v,JS_NewUint32(context,key.control)};
             userAction = !key.control && (!strcmp(key.type,"key:Enter") || !strcmp(key.type,"key: "));
+            if (userAction) fileGesture=dialogId;
             panel::Value handled(context,JS_Call(context,fn.v,panelLayout,4,args));
             // Accessibility can focus and edit a field. File selection still
             // requires a direct click or keypress checked in beginField().
@@ -645,6 +690,7 @@ struct JsCompatRuntime::Impl {
                 continue;
             }
             userAction = !press.context && !press.drag;
+            if (userAction) fileGesture=dialogId;
             invoke(press.point, press.context ? "context" : press.drag ? "drag" : "click",press.range);
             userAction = false;
             if (press.context) popup.request(overlay,press.point);
@@ -753,7 +799,7 @@ struct JsCompatRuntime::Impl {
         placement.reset();
         occlusion.destroyed();
         slotBounds={};
-        files.cancel();
+        cancelFiles();
         editor.close();
         backdrop.close();
         setMotionTimer(false);
@@ -794,7 +840,7 @@ struct JsCompatRuntime::Impl {
         if (anchor && anchor->menusOnly() && !hasToasts()) anchor.reset();
         panelStack.reset();
         placement.reset();
-        files.cancel();
+        cancelFiles();
         editor.close();
         backdrop.close();
         tooltip.close();
@@ -951,6 +997,31 @@ struct JsCompatRuntime::Impl {
     std::wstring owner, notice;
     bool dirty = false, accepted = false;
     ULONGLONG nextFlush = 0;
+    // Keep normal record limits. Blob chunks and their index change in one
+    // operation so a failed transaction cannot leave a half-written image.
+    bool storeDatabase(const std::string& key,const std::string& index,const std::string& data) {
+        if (!key.starts_with("I") || key.size()>addon::maxKey || index.size()>addon::maxValue ||
+            data.size()>addon::maxBytes) return false;
+        if (data.empty() && !storage.contains("B0:"+key)) return store(key,index);
+        auto next=storage;
+        next[key]=index;
+        constexpr size_t chunks=(addon::maxBytes+addon::maxValue-1)/addon::maxValue;
+        for (size_t i=0;i<chunks;++i) {
+            const auto id="B"+std::to_string(i)+":"+key;
+            const auto start=i*addon::maxValue;
+            if (start>=data.size()) next.erase(id);
+            else {
+                if (id.size()>addon::maxKey) return false;
+                next[id]=data.substr(start,addon::maxValue);
+            }
+        }
+        if (next.size()>addon::maxEntries) return false;
+        size_t total{};
+        for (const auto& [k,v]:next) total+=k.size()+v.size();
+        if (total>addon::maxBytes) return false;
+        if (storage!=next) { storage.swap(next); dirty=true; }
+        return true;
+    }
     bool store(const std::string& key, const std::string& value) {
         if (key.size() > addon::maxKey || value.size() > addon::maxValue) return false;
         const auto found = storage.find(key);
@@ -1117,6 +1188,12 @@ bool JsCompatRuntime::overlayVisible() const {
 
 const std::deque<std::string>& JsCompatRuntime::pluginLog() const { return impl_->log; }
 
+static JSValue bpPerformanceNow(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    auto* owner=JsCompatRuntime::fromContext(ctx);
+    if (!owner) return JS_ThrowInternalError(ctx,"performance.now: unknown runtime context");
+    return JS_NewFloat64(ctx,owner->impl()->frameClock());
+}
+
 static JSValue bpRequestAnimationFrame(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* self = JsCompatRuntime::fromContext(ctx);
     if (!self) return JS_ThrowInternalError(ctx, "requestAnimationFrame: unknown runtime context");
@@ -1125,6 +1202,7 @@ static JSValue bpRequestAnimationFrame(JSContext* ctx, JSValueConst, int argc, J
     if (state.frames.size() >= 4096) return JS_ThrowRangeError(ctx, "Too many pending animation callbacks");
     const auto id = ++state.nextFrame;
     state.frames.push_back({id, JS_DupValue(ctx, argv[0])});
+    if (state.frames.size()==1 && state.overlay && IsWindowVisible(state.overlay)) state.setMotionTimer(true);
     return JS_NewUint32(ctx, id);
 }
 
@@ -1138,6 +1216,7 @@ static JSValue bpCancelAnimationFrame(JSContext* ctx, JSValueConst, int argc, JS
     if (found != frames.end()) {
         JS_FreeValue(ctx, found->callback);
         frames.erase(found);
+        if (frames.empty() && !self->impl()->animating) self->impl()->setMotionTimer(false);
     }
     return JS_UNDEFINED;
 }
@@ -1336,7 +1415,13 @@ static JSValue storageWrite(JSContext* ctx, JSValueConst, int argc, JSValueConst
         if (state->storage.erase(key)) state->dirty = true;
     } else {
         if (!readString(ctx, argv[1], value)) return JS_EXCEPTION;
-        if (!state->store(key, value)) return JS_ThrowRangeError(ctx, "Plugin storage limit reached");
+        if (argc==3) {
+            std::string bytes;
+            if (!readString(ctx,argv[2],bytes)) return JS_EXCEPTION;
+            try {
+                if (!state->storeDatabase(key,value,bytes)) return JS_ThrowRangeError(ctx,"Plugin storage limit reached");
+            } catch (...) { return JS_ThrowOutOfMemory(ctx); }
+        } else if (!state->store(key, value)) return JS_ThrowRangeError(ctx, "Plugin storage limit reached");
     }
     return JS_UNDEFINED;
 }
@@ -1438,6 +1523,7 @@ static JSValue desktopAction(JSContext* ctx, JSValueConst, int argc, JSValueCons
     if (!self || !self->impl()->userAction || argc != 1 || !JS_IsString(argv[0])) return JS_FALSE;
     auto* state = self->impl();
     state->userAction = false;
+    state->fileGesture = 0;
     HWND window = state->overlay;
     DWORD clientPid{};
     GetWindowThreadProcessId(reinterpret_cast<HWND>(GetPropW(window,L"BetterPhoenix.LayerClient")), &clientPid);
@@ -1493,6 +1579,11 @@ static JSValue loadServerListActions(JSContext* ctx, JSValueConst, int, JSValueC
 
 #include "intl_win32.hpp"
 
+static JSValue loadSyntaxApi(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    const auto source=vencord::syntaxCode();
+    return JS_Eval(ctx,source.c_str(),source.size(),"<local-syntax>",JS_EVAL_TYPE_GLOBAL);
+}
+
 static JSValue loadUrlApi(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     const auto source = vencord::urlCode();
     return JS_Eval(ctx, source.c_str(), source.size(), "<worker-url>", JS_EVAL_TYPE_GLOBAL);
@@ -1542,18 +1633,60 @@ static JSValue stopWorker(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     return JS_UNDEFINED;
 }
 
+// Direct input can request one chooser. An export may finish preparing
+// a Blob during the same input turn before showing its native save dialog.
+static JSValue requestFiles(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* self=JsCompatRuntime::fromContext(ctx);
+    if (!self || argc!=3 || !JS_IsFunction(ctx,argv[0])) return JS_FALSE;
+    auto* state=self->impl();
+    if (!state->dialogId || state->fileGesture!=state->dialogId || state->files.active() ||
+        !IsWindowVisible(state->overlay)) return JS_FALSE;
+    bool accepted=false;
+    try {
+        if (JS_IsBool(argv[1]) && JS_IsString(argv[2]) && state->userAction) {
+            std::string accept;
+            if (!readString(ctx,argv[2],accept)) return JS_EXCEPTION;
+            if (accept.size()>512) return JS_FALSE;
+            accepted=state->files.open(state->overlay,state->dialogId,JS_ToBool(ctx,argv[1])!=0,accept,true);
+        } else if (JS_IsString(argv[1])) {
+            std::string name;
+            if (!readString(ctx,argv[1],name)) return JS_EXCEPTION;
+            size_t size{};
+            auto* data=JS_GetArrayBuffer(ctx,&size,argv[2]);
+            if (!data) return JS_HasException(ctx) ? JS_EXCEPTION : JS_FALSE;
+            if (name.size()>256 || !size || size>panel::local_file::maxBytes) return JS_FALSE;
+            // Copy the bytes before running any further JS. Parse a
+            // zero-terminated copy to accept only JSON documents.
+            std::vector<uint8_t> bytes(data,data+size);
+            bytes.push_back(0);
+            panel::Value parsed(ctx,JS_ParseJSON(ctx,reinterpret_cast<const char*>(bytes.data()),size,"<JSON download>"));
+            if (JS_IsException(parsed.v)) return JS_EXCEPTION;
+            bytes.pop_back();
+            accepted=state->files.download(state->overlay,state->dialogId,narrowToWide(name),std::move(bytes));
+        }
+    } catch (...) { return JS_ThrowInternalError(ctx,"The Windows file dialog could not open."); }
+    if (!accepted) return JS_FALSE;
+    state->fileGesture=0;
+    state->userAction=false;
+    state->fileCallback=JS_DupValue(ctx,argv[0]);
+    return JS_TRUE;
+}
+
 // Resolve the optional APIs only when an add-on asks for them. Plugins
 // without worker or byte APIs need no second realm, JS classes or URL table.
 static JSValue loadWorkerApi(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     static const char source[] =
 R"JS(
-((startWorker, postWorker, stopWorker, detach, decodeBytes) => {
+((startWorker, postWorker, stopWorker, detach, decodeBytes, decodeImage) => {
 )JS"
 #include "web_text.inc"
 #include "worker_events.inc"
 #include "worker_api.inc"
+#include "local_reader.inc"
 R"JS(
-    return { TextEncoder, TextDecoder, Blob, Worker, AbortController, AbortSignal, createObjectURL, revokeObjectURL,
+    return { TextEncoder, TextDecoder, Blob, File, FileList, fileList, FileReader, Image, inlineBlob, Worker, AbortController, AbortSignal, createObjectURL, revokeObjectURL,
+        contents: blob => blobData.get(blob).slice().buffer,
+        encoded: blob => blobData.get(blob)?.toBase64(),
         lookup: url => objectURLs.get(url), receiveWorker, disposeWorkers };
 })
 )JS";
@@ -1564,7 +1697,8 @@ R"JS(
         JS_NewCFunction(ctx, postWorker, "postWorker", 2),
         JS_NewCFunction(ctx, stopWorker, "stopWorker", 1),
         JS_NewCFunction(ctx, web::detach, "detach", 1),
-        JS_NewCFunction(ctx, web::decodeBytes, "decodeBytes", 4)
+        JS_NewCFunction(ctx, web::decodeBytes, "decodeBytes", 4),
+        JS_NewCFunction(ctx, web::decodeLocalImage, "decodeImage", 1)
     };
     JSValue result = JS_Call(ctx, factory.v, JS_UNDEFINED, int(std::size(args)), args);
     for (auto arg : args) JS_FreeValue(ctx, arg);
@@ -1663,7 +1797,7 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     pluginTree = JS_DupValue(ctx, dom);
     static const char source[] = R"JS(
 ((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls, loadServerList, pluginCatalog, themeAction, requestPlugin,
-  loadWorkerApi, loadIntl, loadCommands, localCommands, loadSpeech) => {
+  loadWorkerApi, loadIntl, loadCommands, localCommands, loadSpeech, requestFiles, loadSyntax) => {
     const stringify = JSON.stringify, parse = JSON.parse;
     const scoped = (type, name, key) => type + stringify([String(name), String(key)]);
     const local = {
@@ -1680,7 +1814,7 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     // During feature detection the library must see the original empty realm.
     let urlApi, loadingUrls = false, workerApi, intl, speechApi;
     const localWorkers = () => workerApi ??= loadWorkerApi();
-    for (const name of ["URL", "URLSearchParams", "Intl", "TextEncoder", "TextDecoder", "Blob", "Worker", "AbortController", "AbortSignal",
+    for (const name of ["URL", "URLSearchParams", "Intl", "TextEncoder", "TextDecoder", "Blob", "File", "FileList", "FileReader", "Image", "Worker", "AbortController", "AbortSignal",
         "speechSynthesis", "SpeechSynthesis", "SpeechSynthesisVoice", "SpeechSynthesisUtterance"]) {
         for (const scope of new Set([globalThis, window])) {
             Object.defineProperty(scope, name, {
@@ -1812,6 +1946,7 @@ R"JS(
     };
 )JS"
 #include "toasts.inc"
+#include "file_inputs.inc"
 R"JS(
     const ui = {
         createTooltip: dom.createTooltip,
@@ -1978,7 +2113,7 @@ R"JS(
 R"JS(
     window.fetch = globalThis.fetch = async input => {
         const url = String(input);
-        const blob = workerApi?.lookup(url);
+        const blob = url.startsWith("data:") ? localWorkers().inlineBlob(url) : workerApi?.lookup(url);
         const body = blob ? undefined : resource(url);
         if (!blob && body === undefined) throw TypeError("This resource is unavailable offline.");
         const read = async () => blob ? blob.text() : body;
@@ -2055,7 +2190,9 @@ R"JS(
         JS_NewCFunction(ctx, loadIntl, "loadIntl", 0),
         JS_NewCFunction(ctx,loadCommandApi,"loadCommands",0),
         JS_NewBool(ctx,localCommands),
-        JS_NewCFunction(ctx,loadSpeechApi,"loadSpeech",0)
+        JS_NewCFunction(ctx,loadSpeechApi,"loadSpeech",0),
+        JS_NewCFunction(ctx,requestFiles,"requestFiles",3),
+        JS_NewCFunction(ctx,loadSyntaxApi,"loadSyntax",0)
     };
     JSValue result = JS_Call(ctx, factory, JS_UNDEFINED, static_cast<int>(std::size(args)), args);
     for (auto& arg : args) JS_FreeValue(ctx, arg);
@@ -2079,6 +2216,7 @@ bool JsCompatRuntime::loadStorage(const std::filesystem::path& workspace, const 
     if (i->started) return false;
     try {
         i->owner = L"js:" + id;
+        i->files.setRequester(id);
         i->workspace = workspace;
         i->storage = addon::Store(workspace).load(i->owner);
         i->saved = i->storage;
@@ -2383,6 +2521,10 @@ bool JsCompatRuntime::start(Prepare prepare) {
     registry().byContext[i->context] = this;
 
     JSValue win = JS_NewObject(i->context);
+    JSValue clock = JS_NewObject(i->context);
+    JS_SetPropertyStr(i->context,clock,"now",JS_NewCFunction(i->context,bpPerformanceNow,"now",0));
+    JS_SetPropertyStr(i->context,win,"performance",JS_DupValue(i->context,clock));
+    JS_SetPropertyStr(i->context,i->global,"performance",clock);
     JSValue doc = JS_NewObject(i->context);
     JSValue body = bpCreateRealElement(i->context, doc, "BODY");
     JS_SetPropertyStr(i->context, win, "requestAnimationFrame",
@@ -3144,6 +3286,12 @@ void JsCompatRuntime::tick() {
     i->processEdit();
     i->processKeys();
     i->processPointer();
+    // Permit a JSON export built from promises in this action only. No
+    // timer, background worker or subsequent input turn inherits consent.
+    if (i->fileGesture) {
+        drainJobs();
+        i->fileGesture=0;
+    }
     deliverMedia();
     drainJobs();
     i->ticks += 1;
@@ -3204,8 +3352,7 @@ void JsCompatRuntime::tick() {
     // before a callback's turn must still take effect.
     std::vector<uint32_t> frameIds;
     for (const auto& frame : i->frames) frameIds.push_back(frame.id);
-    const auto elapsed = std::chrono::steady_clock::now() - i->startedAt;
-    const auto frameTime = std::chrono::duration<double, std::milli>(elapsed).count();
+    const auto frameTime = i->frameClock();
     for (const auto id : frameIds) {
         const auto at = std::find_if(i->frames.begin(), i->frames.end(), [id](const auto& f) { return id == f.id; });
         if (at == i->frames.end()) continue;
@@ -3226,6 +3373,7 @@ void JsCompatRuntime::tick() {
         JS_FreeValue(i->context, argv[0]);
     }
 
+    if (!i->animating && i->frames.empty()) i->setMotionTimer(false);
     i->runTimers(lastError_);
     i->hadEventTurn = true;
     if (nativePanel_) {
@@ -3262,7 +3410,7 @@ void JsCompatRuntime::tick() {
         if (i->settingsOnly && !i->requestedDialog) return;
         const bool dialogChanged=dialogId!=i->dialogId;
         if (dialogChanged) {
-            i->files.cancel();
+            i->cancelFiles();
             i->editor.close();
             if (i->popup.active()) i->popup.close(i->context,i->global);
             if (!dialogId) {
@@ -3361,7 +3509,8 @@ void JsCompatRuntime::tick() {
                 }
                 changed = true;
             }
-            i->setMotionTimer(i->animating);
+            // Share the fast tick while either CSS or a script needs frames.
+            i->setMotionTimer(i->animating || !i->frames.empty());
             if (i->controls) i->controls->update(i->hitRegions);
             // The selected DIB is already the last submitted BGRA frame. Compare
             // it in place instead of retaining a second full bitmap per worker.
@@ -3515,6 +3664,7 @@ void JsCompatRuntime::enableSettingsOnly() {
     enableNativePanel();
 }
 bool JsCompatRuntime::settingsOnly() const { return impl_->settingsOnly; }
+bool JsCompatRuntime::fileDialogOpen() const { return impl_->files.active(); }
 bool JsCompatRuntime::settingsDialogOpen() const { return impl_->dialogId!=0; }
 
 bool JsCompatRuntime::hasSettings() {

@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include "../../../vendor/quickjs-ng/quickjs.h"
+#include <windows.h>
+#include <wincodec.h>
+#include <wrl/client.h>
+#include <algorithm>
+#include <cstdint>
+#include <vector>
+
+namespace bp::compat::web {
+// Validate actual pixels on the first frame. Do not retain a decoder,
+// accept a path or allocate a bitmap the size of an untrusted image.
+inline bool localPixels(BYTE* data,DWORD size,UINT& width,UINT& height) {
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    ComPtr<IWICFormatConverter> format;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory))) ||
+        FAILED(factory->CreateStream(&stream)) || FAILED(stream->InitializeFromMemory(data,size)) ||
+        FAILED(factory->CreateDecoderFromStream(stream.Get(),nullptr,WICDecodeMetadataCacheOnDemand,&decoder)) ||
+        FAILED(decoder->GetFrame(0,&frame)) || FAILED(frame->GetSize(&width,&height)) ||
+        !width || !height || width>4096 || height>4096 || width*height>4u*1024*1024 ||
+        FAILED(factory->CreateFormatConverter(&format)) ||
+        FAILED(format->Initialize(frame.Get(),GUID_WICPixelFormat32bppBGRA,WICBitmapDitherTypeNone,
+            nullptr,0,WICBitmapPaletteTypeMedianCut))) return false;
+    constexpr UINT batch=16;
+    const UINT stride=4*width;
+    std::vector<BYTE> rows(batch*stride);
+    for (UINT y=0; y<height; y+=batch) {
+        const auto count=(std::min)(batch,height-y);
+        WICRect area{0,static_cast<INT>(y),static_cast<INT>(width),static_cast<INT>(count)};
+        if (FAILED(format->CopyPixels(&area,stride,stride*count,rows.data()))) return false;
+    }
+    return true;
+}
+
+inline JSValue decodeLocalImage(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
+    if (argc!=1 || !JS_IsArrayBuffer(argv[0])) return JS_ThrowTypeError(ctx,"Expected local image bytes");
+    size_t length{};
+    auto* data=JS_GetArrayBuffer(ctx,&length,argv[0]);
+    if (!data && JS_HasException(ctx)) return JS_EXCEPTION;
+    if (!data || !length || length>4u*1024*1024) return JS_ThrowRangeError(ctx,"Invalid image size");
+    const auto init=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED|COINIT_DISABLE_OLE1DDE);
+    if (FAILED(init) && init!=RPC_E_CHANGED_MODE) return JS_ThrowInternalError(ctx,"Windows imaging unavailable");
+    UINT width{}, height{};
+    bool ok=false;
+    try { ok=localPixels(data,static_cast<DWORD>(length),width,height); }
+    catch (...) { ok=false; }
+    if (SUCCEEDED(init)) CoUninitialize();
+    if (!ok) return JS_ThrowTypeError(ctx,"This image could not be decoded within the pixel limit");
+    auto out=JS_NewArray(ctx);
+    if (JS_IsException(out)) return JS_EXCEPTION;
+    if (JS_SetPropertyUint32(ctx,out,0,JS_NewUint32(ctx,width))<0 ||
+        JS_SetPropertyUint32(ctx,out,1,JS_NewUint32(ctx,height))<0) {
+        JS_FreeValue(ctx,out);
+        return JS_EXCEPTION;
+    }
+    return out;
+}
+} // namespace bp::compat::web

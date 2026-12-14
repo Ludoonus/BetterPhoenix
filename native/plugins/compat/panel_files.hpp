@@ -5,15 +5,19 @@
 #include <mutex>
 #include <thread>
 #include "panel_paint.hpp"
+#include "panel_local_file.hpp"
 
 namespace bp::compat::panel {
 
 // IFileDialog::Show runs a modal message loop. Keep it on its own STA so a
 // user can spend time choosing a file without stalling the worker heartbeat.
-// The picker owns no JS handles and never opens the selected files.
+// The STA owns no JS handles. Path-only prompts never read file contents.
 class FilePicker {
 public:
+    enum class Kind { paths, content, json };
     struct Result {
+        Kind kind{Kind::paths};
+        std::vector<local_file::Selection> selected;
         uint32_t control{};
         bool failed{};
         std::vector<std::wstring> paths;
@@ -49,14 +53,16 @@ private:
     struct Session {
         std::mutex guard;
         HWND dispatcher{};
+        std::wstring requester;
         bool cancelled{}, done{};
         Result result;
     };
     std::shared_ptr<Session> active_;
+    std::wstring requester_=L"this plugin";
     static constexpr UINT dismiss=WM_APP+52;
     static LRESULT CALLBACK dispatch(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR ctx) {
         if (msg==dismiss) {
-            reinterpret_cast<IFileOpenDialog*>(ctx)->Close(HRESULT_FROM_WIN32(ERROR_CANCELLED));
+            reinterpret_cast<IFileDialog*>(ctx)->Close(HRESULT_FROM_WIN32(ERROR_CANCELLED));
             return 0;
         }
         return DefSubclassProc(w,msg,wp,lp);
@@ -79,6 +85,31 @@ private:
         }
         return true;
     }
+    static HRESULT showDialog(Session& state, HWND owner, IFileDialog* picker) {
+        // Close() is always called on the dialog's own apartment. Subclass
+        // a message-only window so cancellation also works inside Show().
+        const auto gate=CreateWindowExW(0,L"STATIC",nullptr,0,0,0,0,0,HWND_MESSAGE,nullptr,GetModuleHandleW(nullptr),nullptr);
+        if (!gate) return E_FAIL;
+        const bool ready=SetWindowSubclass(gate,dispatch,1,reinterpret_cast<DWORD_PTR>(picker))!=FALSE;
+        bool show=false;
+        {
+            std::lock_guard lock(state.guard);
+            if (ready && !state.cancelled) {
+                state.dispatcher=gate;
+                show=true;
+            }
+        }
+        const auto status=show && IsWindowVisible(owner) ? picker->Show(owner) : E_ABORT;
+        bool stopped{};
+        {
+            std::lock_guard lock(state.guard);
+            state.dispatcher=nullptr;
+            stopped=state.cancelled;
+        }
+        RemoveWindowSubclass(gate,dispatch,1);
+        DestroyWindow(gate);
+        return stopped || !IsWindowVisible(owner) ? E_ABORT : status;
+    }
     static bool choose(Session& state,HWND owner,bool multiple,const std::wstring& patterns,Result& out) {
         Microsoft::WRL::ComPtr<IFileOpenDialog> picker;
         if (FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&picker))))
@@ -89,52 +120,57 @@ private:
                 FOS_FILEMUSTEXIST|FOS_NOCHANGEDIR|(multiple ? FOS_ALLOWMULTISELECT : 0)))) return false;
         const COMDLG_FILTERSPEC types[]={{L"Suggested files",patterns.c_str()},{L"All files",L"*.*"}};
         if (!patterns.empty()) picker->SetFileTypes(2,types);
-        if (FAILED(picker->SetTitle(L"BetterPhoenix — Share selected file paths with this plugin")) ||
-            FAILED(picker->SetOkButtonLabel(L"Share paths"))) return false;
-
-        // Close() is always called on the dialog's own apartment. Subclass
-        // a message-only window so cancellation also works inside Show().
-        const auto gate=CreateWindowExW(0,L"STATIC",nullptr,0,0,0,0,0,HWND_MESSAGE,nullptr,GetModuleHandleW(nullptr),nullptr);
-        if (!gate) return false;
-        const bool ready=SetWindowSubclass(gate,dispatch,1,reinterpret_cast<DWORD_PTR>(picker.Get()))!=FALSE;
-        bool show=false;
-        {
-            std::lock_guard lock(state.guard);
-            if (ready && !state.cancelled) {
-                state.dispatcher=gate;
-                show=true;
+        const bool content=out.kind==Kind::content;
+        const auto title=content ? L"BetterPhoenix — Share file contents with "+state.requester+L" (4 MiB total)" :
+            L"BetterPhoenix — Share selected file paths with "+state.requester;
+        if (FAILED(picker->SetTitle(title.c_str())) ||
+            FAILED(picker->SetOkButtonLabel(content ? L"Share contents" : L"Share paths"))) return false;
+        const auto status=showDialog(state,owner,picker.Get());
+        if (status==HRESULT_FROM_WIN32(ERROR_CANCELLED)) return true;
+        if (status!=S_OK || !read(picker.Get(),out,multiple)) return false;
+        if (content) {
+            size_t remaining=local_file::maxBytes;
+            for (const auto& path:out.paths) {
+                if (!local_file::read(path,remaining,out.selected.emplace_back())) return false;
             }
+            out.paths.clear();
         }
-        const auto status=show && IsWindowVisible(owner) ? picker->Show(owner) : E_ABORT;
-        {
-            std::lock_guard lock(state.guard);
-            state.dispatcher=nullptr;
-        }
-        RemoveWindowSubclass(gate,dispatch,1);
-        DestroyWindow(gate);
-        return status==HRESULT_FROM_WIN32(ERROR_CANCELLED) || (status==S_OK && read(picker.Get(),out,multiple));
+        return true;
     }
-public:
-    ~FilePicker() { cancel(); }
-    bool active() const { return !!active_; }
-    void cancel() {
-        auto state=std::move(active_);
-        if (!state) return;
-        std::lock_guard lock(state->guard);
-        state->cancelled=true;
-        if (state->dispatcher) PostMessageW(state->dispatcher,dismiss,0,0);
+    static bool save(Session& state,HWND owner,const std::wstring& name,const std::vector<uint8_t>& bytes) {
+        Microsoft::WRL::ComPtr<IFileSaveDialog> picker;
+        if (FAILED(CoCreateInstance(CLSID_FileSaveDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&picker)))) return false;
+        FILEOPENDIALOGOPTIONS flags{};
+        const COMDLG_FILTERSPEC type{L"JSON document",L"*.json"};
+        if (FAILED(picker->GetOptions(&flags)) ||
+            FAILED(picker->SetOptions(flags|FOS_DONTADDTORECENT|FOS_FORCEFILESYSTEM|FOS_PATHMUSTEXIST|
+                FOS_NOCHANGEDIR|FOS_STRICTFILETYPES|FOS_OVERWRITEPROMPT)) ||
+            FAILED(picker->SetFileTypes(1,&type)) || FAILED(picker->SetDefaultExtension(L"json")) ||
+            FAILED(picker->SetFileName(local_file::suggestion(name).c_str())) ||
+            FAILED(picker->SetTitle((L"BetterPhoenix — Save JSON from "+state.requester).c_str()))) return false;
+        const auto status=showDialog(state,owner,picker.Get());
+        if (status==HRESULT_FROM_WIN32(ERROR_CANCELLED)) return true;
+        Microsoft::WRL::ComPtr<IShellItem> target;
+        PWSTR path=nullptr;
+        if (status!=S_OK || FAILED(picker->GetResult(&target)) ||
+            FAILED(target->GetDisplayName(SIGDN_FILESYSPATH,&path)) || !path) return false;
+        std::unique_ptr<wchar_t,decltype(&CoTaskMemFree)> owned(path,CoTaskMemFree);
+        return local_file::write(path,bytes);
     }
-    void open(HWND owner,uint32_t control,bool multiple,std::string_view accept) {
-        if (active_ || !control || !IsWindowVisible(owner)) return;
+    template<class Action>
+    bool launch(HWND owner,uint32_t control,Kind kind,Action action) {
+        if (active_ || !control || !IsWindowVisible(owner)) return false;
         auto state=std::make_shared<Session>();
+        state->requester=requester_;
         active_=state;
         try {
-            std::thread([state,owner,control,multiple,patterns=filter(accept)] {
+            std::thread([state,owner,control,kind,action=std::move(action)] {
                 Result out;
                 out.control=control;
+                out.kind=kind;
                 out.failed=true;
                 if (SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED|COINIT_DISABLE_OLE1DDE))) {
-                    try { out.failed=!choose(*state,owner,multiple,patterns,out); }
+                    try { out.failed=!action(*state,owner,out); }
                     catch (...) { out.failed=true; }
                     CoUninitialize();
                 }
@@ -143,10 +179,39 @@ public:
                 state->done=true;
             }).detach();
         } catch (...) {
-            state->result.control=control;
-            state->result.failed=true;
-            state->done=true;
+            active_.reset();
+            return false;
         }
+        return true;
+    }
+public:
+    ~FilePicker() { cancel(); }
+    // Show the host's local installation ID, never plugin-supplied display text.
+    void setRequester(std::wstring_view id) {
+        constexpr auto allowed=L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-";
+        if (id.empty() || id.size()>96 || id.find_first_not_of(allowed)!=id.npos)
+            requester_=L"this plugin";
+        else requester_=id;
+    }
+    bool active() const { return !!active_; }
+    void cancel() {
+        auto state=std::move(active_);
+        if (!state) return;
+        std::lock_guard lock(state->guard);
+        state->cancelled=true;
+        if (state->dispatcher) PostMessageW(state->dispatcher,dismiss,0,0);
+    }
+    bool open(HWND owner,uint32_t control,bool multiple,std::string_view accept,bool content=false) {
+        return launch(owner,control,content ? Kind::content : Kind::paths,
+            [multiple,patterns=filter(accept)](Session& state, HWND w, Result& out) {
+                return choose(state,w,multiple,patterns,out);
+            });
+    }
+    bool download(HWND owner,uint32_t control,std::wstring name,std::vector<uint8_t> bytes) {
+        return launch(owner,control,Kind::json,
+            [name=std::move(name),bytes=std::move(bytes)](Session& state,HWND w,Result&) {
+                return save(state,w,name,bytes);
+            });
     }
     Result take() {
         auto state=active_;

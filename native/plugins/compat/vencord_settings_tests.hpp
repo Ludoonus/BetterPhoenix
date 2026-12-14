@@ -434,9 +434,151 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
     return true;
 }
 
+// Probe the original settings action only. No account or live user menu.
+// Exercise the plugin's own offline preview. Saving a mostly empty settings
+// dialog is not sufficient. Confirm both the text and two kinds of painted ink.
+inline bool originalCodePreview(HWND client,const fs::path& root,const fs::path& source) {
+    compat::JsCompatRuntime runtime(client,{},source);
+    const auto fail=[&](const char* step) {
+        std::printf("FAIL original code preview %s %ls %ls\n",step,runtime.error().c_str(),runtime.lastError().c_str());
+        return false;
+    };
+    runtime.setPanelDpiResolver([](HWND){return 96u;});
+    runtime.enableSettingsOnly();
+    RECT r{};
+    if (!runtime.loadStorage(root,L"code-preview") || !runtime.start() ||
+        runtime.editSettings("dialog").find("\"dialog\":true")==std::string::npos ||
+        !pumpPanel(runtime,120) || !centeredDialog(runtime,client,560,r)) return fail("open");
+    if (runtime.debugRun(R"JS((() => {
+        const form=document.bpDialog;
+        const lines=Array.from(form.querySelectorAll("tr"),row=>row.querySelectorAll("td"));
+        return lines.length===13 && lines.every((row,i)=>row.length===2 && row[0].textContent===String(i+1)) &&
+            lines[0][1].textContent==='import React from "react";' &&
+            lines[2][1].textContent.endsWith("async () =>") &&
+            lines[10][1].textContent.includes("<button onClick={handleClick}>Click Me</button>") &&
+            !Array.from(form.querySelectorAll("button")).some(b=>b.textContent==="Click Me") &&
+            form.querySelectorAll(".hljs-keyword").length>2;
+    })())JS")!="true") return fail("content");
+    std::vector<uint8_t> pixels;
+    int w{},h{};
+    if (!saveDialog(runtime,r,root/L"code-preview.png") ||
+        !runtime.paintCompositorSurface(pixels,w,h) || w!=560 || h<260) return fail("frame");
+    int keywords{},names{};
+    for (int y=90;y<260;y++) for (int x=56;x<w-24;x++) {
+        const auto i=static_cast<size_t>(y*w+x)*4;
+        const int b=pixels.at(i),g=pixels.at(i+1),red=pixels.at(i+2);
+        if (red>g+24 && b>g+24 && g>60) ++keywords;
+        if (g>red+48 && b>red+36 && g>120) ++names;
+    }
+    if (keywords<24 || names<12) return fail("token colors");
+    // At the fixed 560 px, 96 DPI fixture a clipped "import" has only the
+    // dots of an ellipsis here. Count vertical coverage, not a bitmap hash.
+    int trailingInk{},secondDigits{};
+    for (int y=108;y<std::min(h,445);y++) {
+        bool mark=false;
+        if (y<129) for (int x=100;x<115;x++) {
+            const auto i=static_cast<size_t>(y*w+x)*4;
+            const int b=pixels.at(i),g=pixels.at(i+1),red=pixels.at(i+2);
+            if (red>g+24 && b>g+24 && g>60) mark=true;
+        }
+        trailingInk+=mark;
+        if (y>=290) for (int x=43;x<53;x++) {
+            const auto i=static_cast<size_t>(y*w+x)*4;
+            if (pixels.at(i)>95 && pixels.at(i+1)>95 && pixels.at(i+2)>95) { ++secondDigits; break; }
+        }
+    }
+    if (trailingInk<5 || secondDigits<12) return fail("clipped inline text");
+    dialogKey(runtime,VK_ESCAPE);
+    if (runtime.overlayVisible() || dialogShade(client)) return fail("cleanup");
+    std::puts("PASS original code preview escaped text numbered rows native syntax colors and dismissal");
+    return true;
+}
+
+inline bool originalBackup(HWND client,const fs::path& root,const fs::path& source,bool picker) {
+    const auto fail=[](const char* step) {
+        std::printf("FAIL original file input %s\n",step);
+        return false;
+    };
+    const auto input=root/L"example backup.json";
+    const auto sample=R"JSON({"10000000000000000":{"avatar":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","banner":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}})JSON";
+    for (int pass=0;pass<(picker ? 2 : 1);++pass) {
+        compat::JsCompatRuntime runtime(client,{},source);
+        runtime.setPanelDpiResolver([](HWND){return 96u;});
+        runtime.enableSettingsOnly();
+        RECT r{};
+        if (!runtime.loadStorage(root,L"image-controls") || !runtime.start() ||
+            runtime.editSettings("dialog").find("\"dialog\":true")==std::string::npos ||
+            !centeredDialog(runtime,client,560,r) ||
+            runtime.debugRun(R"JS((() => {
+                const form=document.bpDialog;
+                const labels=Array.from(form.querySelectorAll("button"),node=>node.textContent.trim());
+                const field=form.querySelector("input");
+                return !form.querySelector(".vc-plugins-setting-error") && field?.props?.hidden &&
+                    labels.includes("Import Images") && labels.includes("Export Images");
+            })())JS")!="true" || (!pass && !saveDialog(runtime,r,root/L"image-controls.png")))
+            return fail("render");
+        if (picker) {
+            const auto choose=[&](bool saving,const fs::path& path) {
+                const auto label=saving ? "Export Images" : "Import Images";
+                for (int n=0;n<16;++n) {
+                    if (runtime.debugRun("String(document.activeElement?.textContent).trim()")==label)
+                        return chooseTestFile(runtime,saving ? L"BetterPhoenix — Save JSON from image-controls" :
+                            L"BetterPhoenix — Share file contents with image-controls",path);
+                    dialogKey(runtime,VK_TAB);
+                }
+                return false;
+            };
+            if (!pass) {
+                if (runtime.debugRun(R"JS((() => {
+                    const field=document.bpDialog.querySelector("input");
+                    field.click();
+                    const a=document.createElement("a");
+                    a.download="unsolicited.json";
+                    a.href=URL.createObjectURL(new Blob(["{}"],{type:"application/json"}));
+                    document.body.appendChild(a);
+                    a.click();
+                    URL.revokeObjectURL(a.href);
+                    a.remove();
+                    globalThis.bpPickerCounts=[0,0];
+                    field.addEventListener("cancel",()=>bpPickerCounts[0]++);
+                    field.addEventListener("change",event=>{
+                        const list=event.currentTarget.files;
+                        if (list instanceof FileList && list.length===1 && list.item(0)===list[0] &&
+                            list[0] instanceof File && list[0].name==="example backup.json" &&
+                            list[0].type==="application/json" && !("path" in list[0])) bpPickerCounts[1]++;
+                    });
+                    return true;
+                })())JS")!="true" || runtime.fileDialogOpen()) return fail("unexpected prompt");
+                std::ofstream(input,std::ios::binary)<<sample;
+                if (!choose(false,{}) || !choose(false,input) ||
+                    runtime.debugRun("bpPickerCounts.join(',')==='1,1' && !document.bpDialog.querySelector('input').files.length")!="true" ||
+                    runtime.takeNotice().find(L"Imported images for 1 user")==std::wstring::npos ||
+                    !runtime.flushStorage(true) || !choose(true,{})) return fail("import and cancellation");
+            } else {
+                const auto broken=root/L"invalid.json";
+                std::ofstream(broken)<<R"JSON({"10000000000000000":{"avatar":"data:image/png;base64,SGVsbG8="}})JSON";
+                if (!choose(false,broken) || runtime.takeNotice().find(L"could not be decoded")==std::wstring::npos)
+                    return fail("invalid image");
+                const auto oversized=root/L"oversized.json";
+                std::ofstream(oversized,std::ios::binary).seekp(4*1024*1024).put(' ');
+                if (!choose(false,oversized) || runtime.takeNotice().find(L"4 MiB")==std::wstring::npos)
+                    return fail("input size");
+            }
+            const auto saved=root/(pass ? L"reloaded.json" : L"saved.json");
+            if (fs::exists(saved) || !choose(true,saved) || package::readFile(saved,4096)!=sample)
+                return fail("backup bytes");
+        }
+        dialogKey(runtime,VK_ESCAPE);
+        if (runtime.overlayVisible() || runtime.fileDialogOpen() || dialogShade(client)) return fail("cleanup");
+    }
+    if (picker) std::puts("PASS original file buttons consent cancel image validation size rollback save and reload");
+    std::puts("PASS original EditUsers settings render and dismissal without an active user menu");
+    return true;
+}
+
 // The caller verifies the original repository digest before launching this
 // probe. Keep storage and screenshots in a fresh test-owned directory.
-inline bool originalSettingViews(HWND client,bool stress=false,unsigned seconds=0) {
+inline bool originalSettingViews(HWND client,bool stress=false,unsigned seconds=0,bool picker=false) {
     const auto root=fs::current_path()/(stress ? L"settings-stress" : L"vencord-views");
     if (!fs::create_directory(root)) return false;
     const auto fail=[](const char* label) {
@@ -471,6 +613,8 @@ inline bool originalSettingViews(HWND client,bool stress=false,unsigned seconds=
         const auto player=compile("spotifyControls");
         ShowWindow(client,SW_SHOWNOACTIVATE);
         if (stress) return stressSettingViews(client,player,seconds);
+        if (!originalBackup(client,root,compile("editUsers"),picker) ||
+            !originalCodePreview(client,root,compile("shikiCodeblocks.desktop"))) return false;
         for (int cycle=0; cycle<2; ++cycle) {
             compat::JsCompatRuntime runtime(client,{},player);
             runtime.setPanelDpiResolver([](HWND){return 96u;});

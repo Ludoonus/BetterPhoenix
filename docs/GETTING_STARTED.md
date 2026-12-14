@@ -362,6 +362,8 @@ In v0.1.20 or later, choose **Plugins → Browse Vencord → Edit while off**. T
 
 The original settings open over BetterPhoenix. Expand an empty rule, type a shortcut and its replacement and check the preview. Close with **Esc** and choose **Configure** again to see your saved change. Phoenix can stay closed. TextReplace still needs a live composer to change messages in Discord. See [settings and limitations](LOCAL_PLUGINS.md#configure-a-disabled-plugin).
 
+If a Windows file dialog opens, check the plugin name first. **Share paths** sends file locations. **Share contents** sends a copy of the selected files. Choose **Cancel** if you are unsure. See [file prompts and backups](LOCAL_PLUGINS.md#share-files-with-a-plugin).
+
 **Open a Vencord settings panel**
 
 In v0.1.17 or later, open Phoenix and wait for **Plugins ready**. Select an enabled plugin and choose **Settings → Open in Phoenix**. Try **Hover Controls** in SpotifyControls. If you installed an earlier version, you can keep the existing plugin. BetterPhoenix may download the Vencord controls on first use. See [editing controls and offline setup](LOCAL_PLUGINS.md#vencord-settings-in-phoenix).

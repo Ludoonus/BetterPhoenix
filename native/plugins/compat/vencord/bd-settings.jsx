@@ -384,7 +384,7 @@ function Setting({ item, value, disabled, change, bare }) {
         const paths = Array.isArray(value) ? value : value ? [value] : [];
         below = <div className="bd-setting-options">
             <div className="bd-setting-row">
-                <input className="bd-setting-control" type="file" aria-label={name}
+                <input className="bd-setting-control" type="file" bpPaths aria-label={name}
                     accept={item.accept} multiple={!!item.multiple} disabled={disabled}
                     placeholder={item.multiple ? "Choose files…" : "Choose a file…"}
                     onChange={event => {

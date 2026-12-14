@@ -2,6 +2,7 @@
 // Rehearse with local candidate responses or verify a published release
 // through the previous manager's automatic startup check.
 import assert from 'node:assert/strict';
+import { waitForUpgrade } from './lib/upgrade-progress.mjs';
 import { bundledPlugins } from './lib/bundled-plugins.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, statfs, writeFile } from 'node:fs/promises';
@@ -29,7 +30,7 @@ const live = values['published-dist'] !== undefined;
 const zipMode = live || values.zip;
 // Exercise each update format with an intact published manager and helper.
 const [previous, archiveSize, archiveDigest] = zipMode
-  ? ['0.1.28', 2524183, 'a59f0b76b965fb34a2239007f393b50dd6ec70bb0e364d0bd4188e78031f02cf']
+  ? ['0.1.29', 2536369, '65545c927d4d819aeba26fbabcfa377b46fb013709a0fa645f2f3e92ee26926b']
   : ['0.1.4', 1616444, 'c495122805831d66c550bebc23528d1ca710916459779812f7b3f8bf760e8c2c'];
 if (live && !values['published-dist'].trim()) throw Error('Pass the extracted official ZIP folder.');
 const candidate = await verifyDistribution(values['published-dist'] ?? path.join(build, 'dist'));
@@ -261,27 +262,6 @@ async function verifyStagedCandidate() {
   return pending;
 }
 
-const observedPhases = [];
-async function completion(parentPid) {
-  const file = path.join(updates, 'apply-last.json');
-  for (let i = 0; i < 450; i++) {
-    const receipt = await json(file).catch(error => {
-      if (error.code !== 'ENOENT') throw error;
-    });
-    if (receipt) {
-      assert.equal(receipt.parentPid, parentPid);
-      assert.equal(receipt.installRoot, app);
-      if (observedPhases.at(-1) !== receipt.phase) observedPhases.push(receipt.phase);
-      if (receipt.phase === 'complete') return receipt;
-      if (!['verifying', 'preparing', 'applying', 'starting', 'installed'].includes(receipt.phase))
-        throw Error(receipt.phase + ' ' + receipt.message);
-    }
-    await delay(100);
-  }
-  const progress = observedPhases.length ? observedPhases.join(' → ') : 'no receipt written';
-  throw Error('The published updater did not complete within 45 seconds (' + progress + ').');
-}
-
 let success = false;
 try {
   const extras = await extractPublished();
@@ -300,7 +280,7 @@ try {
   const settings = path.join(updates, 'settings.json');
   preserved.set(settings, await digest(settings));
   const parent = await drivePublished('restart', ['--page', 'updates']);
-  const receipt = await completion(parent);
+  const { receipt, observedPhases, transitions } = await waitForUpgrade(updates, parent, app);
   const pid = receipt.guiPid;
   assert.ok(Number.isSafeInteger(pid) && pid > 0 && pid !== parent);
   try {
@@ -329,7 +309,7 @@ try {
   for (const { relative, sha256 } of builtins.files)
     assert.equal(await digest(path.join(local, 'bundled', relative)), sha256, relative);
   const evidence = {
-    from: previous, archiveDigest, to: candidate.version, observedPhases, transport: live ? 'automatic startup via GitHub Releases' : zipMode ? 'local ZIP responses' : 'local candidate responses',
+    from: previous, archiveDigest, to: candidate.version, observedPhases, transitions, transport: live ? 'automatic startup via GitHub Releases' : zipMode ? 'local ZIP responses' : 'local candidate responses',
     appliedBy: 'published updater', startupProof: receipt.startupProof, inspectedVisibleWindow: true,
     installed: candidate.manifest.files.map(({ path, sha256 }) => ({ path, sha256 })),
     preserved: [...preserved.keys()].map(file => path.relative(app, file).replaceAll('\\', '/')),

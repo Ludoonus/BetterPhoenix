@@ -56,6 +56,7 @@ for (const [file, source, globalName] of [
     ["compiler", path.join(here, "compiler.js")],
     ["host", path.join(shim, "entry.cjs"), "startHost"],
     ["url", path.join(here, "url.cjs"), "urlApi"],
+    ["syntax", path.join(here, "syntax.cjs"), "syntaxApi"],
 ]) {
     const result = await build({
         ...(globalName ? { globalName } : {}),

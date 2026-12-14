@@ -28,7 +28,10 @@ function update(node, props) {
     node.id = attributes.id || "";
     // React owns child elements and calls resetTextContent on transitions.
     // Writing an empty string for a component would remove its mounted nodes.
-    if (typeof children === "string" || typeof children === "number") {
+    if (attributes.dangerouslySetInnerHTML?.__html != null) {
+        if (children != null) throw TypeError("Choose either markup or children");
+        node.innerHTML = attributes.dangerouslySetInnerHTML.__html;
+    } else if (typeof children === "string" || typeof children === "number") {
         const only = node.childNodes.length === 1 && node.firstChild;
         if (only?.nodeType === 3 && children !== "") only.nodeValue = String(children);
         else node.textContent = children;
@@ -48,7 +51,8 @@ const renderer = Reconciler({
     createTextInstance(text) {
         return document.createTextNode(text);
     },
-    shouldSetTextContent: (_, props) => ["string", "number"].includes(typeof props.children),
+    shouldSetTextContent: (_, props) => props.dangerouslySetInnerHTML?.__html != null ||
+        ["string", "number"].includes(typeof props.children),
     commitUpdate: (node, type, oldProps, props) => update(node, props),
     commitTextUpdate(node, oldText, text) { node.textContent = text; },
     resetTextContent(node) { node.textContent = ""; },

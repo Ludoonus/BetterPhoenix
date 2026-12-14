@@ -23,6 +23,8 @@ if (browseVencord && !args.includes('--vencord-zip')) throw Error('Use --browse-
 const soakRuntime = args.includes('--soak-runtime');
 const inspectRuntime = args.includes('--inspect-runtime') || soakRuntime;
 if (inspectRuntime && !args.includes('--vencord-zip')) throw Error('Use --inspect-runtime with the pinned --vencord-zip.');
+const verifyFileDialogs = args.includes('--vencord-files');
+if (verifyFileDialogs && !args.includes('--vencord-zip')) throw Error('Use --vencord-files with --vencord-zip.');
 const capturePanel = args.includes('--capture-panel');
 if (capturePanel && !args.includes('--phoenix-panel')) throw Error('--capture-panel needs --phoenix-panel.');
 const placementChecks = ['--phoenix-stack', '--phoenix-list', '--phoenix-menu'].filter(flag => args.includes(flag));
@@ -224,9 +226,12 @@ try {
       prefix + 'src/', prefix + 'packages/discord-types/enums/', prefix + 'package.json'],
     { cwd: temporary, env: environment, windowsHide: true, timeout: 15000 });
     await verifyPluginIds(checkout, entries);
-    const views = await execute(audit, ['--test-vencord-settings'],
-      { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+    const views = await execute(audit, [verifyFileDialogs ? '--test-vencord-files' : '--test-vencord-settings'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: verifyFileDialogs ? 90000 : 30000, maxBuffer: 65536 });
     for (const marker of [
+      ...(verifyFileDialogs ? ['PASS original file buttons consent cancel image validation size rollback save and reload'] : []),
+      'PASS original EditUsers settings render and dismissal without an active user menu',
+      'PASS original code preview escaped text numbered rows native syntax colors and dismissal',
       'PASS original Vencord setting components lazy UI checkbox label keyboard persistent reload cleanup',
       'PASS original Vencord text selection and slider editors native keyboard live values cleanup',
       'PASS shared search filters pages and delivers original typed option values',
@@ -246,7 +251,7 @@ try {
     if (capturePanel) {
       const evidence = await mkdtemp(path.join(base, 'vencord-settings-'));
       for (const frame of ['player-settings', 'player-settings-enabled', 'search-settings', 'volume-settings',
-        'filter-settings', 'filter-restored', 'time-examples',
+        'filter-settings', 'filter-restored', 'time-examples', 'image-controls', 'code-preview',
         'color-settings', 'color-picker', 'color-restored', 'voice-settings',
         'rule-settings', 'rule-inactive', 'rule-expanded', 'rule-preview', 'rule-dragging', 'rule-reordered',
         'tag-create', 'tag-invalid', 'tag-filled', 'tag-list']) {

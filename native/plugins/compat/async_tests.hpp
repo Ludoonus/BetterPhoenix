@@ -94,12 +94,107 @@ inline bool webWorkers(HWND client, const fs::path& workspace) {
         catch (e) { if (e.name === name) return; throw e; }
         throw Error("Expected " + name);
     };
+    const scoped = new BdApi("Markup").DOM;
+    const button = BdApi.DOM.parseHTML('<button id="go" class="action test" data-value="7" aria-label="Go" onclick="throw Error()">A &amp; B</button>');
+    assert(button.tagName==="BUTTON" && button.id==="go" && button.classList.contains("test") &&
+        button.dataset.value==="7" && button.getAttribute("aria-label")==="Go" &&
+        !button.onclick && !button.isConnected && button.textContent==="A & B", "Detached parsed element");
+    const parts = scoped.parseHTML("<b>1</b><b>2</b>");
+    assert(parts.length===2 && parts.item(0).textContent==="1" && parts.item(2)===null, "Multiple markup nodes");
+    const group = scoped.parseHTML('<span>A</span><strong title="&quot;">B</strong>',true);
+    assert(group.nodeType===11 && !group.firstChild.parentElement && group.querySelector("strong").title==='"', "Fragment");
+    const holder = document.createElement("div");
+    holder.append(...parts,button);
+    let clicks = 0;
+    button.addEventListener("click", () => clicks++);
+    assert(holder.insertBefore(group,button)===group && !group.firstChild &&
+        holder.textContent==="12ABA & B" && holder.lastChild===button && button.parentElement===holder, "Ordered fragment insertion");
+    button.click();
+    assert(clicks===1 && holder.innerHTML.includes('title="&quot;"') &&
+        holder.innerHTML.includes("A &amp; B") && !holder.innerHTML.includes("onclick"), "Safe serialization");
+    holder.innerHTML = '<p>hello &lt;again&gt;</p>';
+    rejected(()=>{ holder.innerHTML = "<div>".repeat(13); }, "RangeError");
+    rejected(()=>{ holder.innerHTML = "<b></b>".repeat(257); }, "RangeError");
+    rejected(()=>{ holder.innerHTML = "x".repeat(131073); }, "RangeError");
+    assert(holder.innerHTML==="<p>hello &lt;again&gt;</p>" && !button.parentNode, "Atomic markup replacement");
+    const inert = scoped.parseHTML('<div title="test" style="color:red"><img src="unavailable"><script>void 0</script></div>');
+    assert(!inert.querySelector("img") && !inert.querySelector("script") && !inert.style.color, "Unknown markup stays text");
+    const changes = [];
+    const nest = document.createElement("section");
+    scoped.onAdded(".attach", n=>changes.push(n.textContent));
+    const cancel = BdApi.DOM.onAdded(".attach", ()=>changes.push("canceled"));
+    nest.innerHTML = '<span class="attach">one</span>';
+    await Promise.resolve();
+    assert(!changes.length,"Detached changes do not fire");
+    document.body.append(nest);
+    cancel();
+    await Promise.resolve();
+    const watched = nest.firstChild;
+    scoped.onAdded(".attach", el=>changes.push(el===watched ? "existing" : "wrong"));
+    const cancelRemoval=scoped.onRemoved(watched,()=>changes.push("canceled remove"));
+    scoped.onRemoved(watched,()=>changes.push("removed"));
+    nest.remove();
+    cancelRemoval();
+    document.body.append(nest);
+    nest.remove();
+    await Promise.resolve();
+    assert(changes.join()==="one,existing,removed","Scoped observer order, cancellation and parent removal");
+    const highlighter = BdApi.Webpack.getByKeys("resolveLang", "getGrammar");
+    assert(highlighter.resolveLang("tsx") === "typescript" &&
+        highlighter.resolveLang("unknown") === null && await highlighter.getGrammar("unknown") === null, "Local languages");
+    const grammar = await highlighter.getGrammar("js");
+    rejected(() => grammar.highlightToHtml("a".repeat(16385)), "RangeError");
+    const markup = grammar.highlightToHtml("/* a\nb */\nconst s = '<X>';").html;
+    assert(markup.includes('a</span>\n<span class="hljs-comment">b'), "Multi-line colors");
+    const target = document.createElement("div");
+    const mount = BdApi.ReactDOM.createRoot(target);
+    const content = html => mount.render(BdApi.React.createElement("div", {dangerouslySetInnerHTML:{__html:html}}));
+    content(markup);
+    assert(target.textContent === "/* a\nb */\nconst s = '<X>';" &&
+        target.querySelectorAll(".hljs-comment").length === 2 && !target.querySelector("x"), "Escaped inline markup");
+    content('<strong>A &amp; &#35;&#x1f642;</strong><img src="example"><script>void 0</script>');
+    assert(target.querySelector("strong")?.textContent === "A & #\u{1f642}" &&
+        !target.querySelector("img") && !target.querySelector("script") && !target.querySelector(".hljs-comment"), "Only inert markup");
+    mount.render(BdApi.React.createElement("div", null, BdApi.React.createElement("span", null, "new text")));
+    assert(target.textContent === "new text" && !target.querySelector("strong"), "Reset inline markup");
+    mount.unmount();
     const input = Uint8Array.of(9, 65, 66, 67, 9);
     const binary = new Blob([input.subarray(1, 4), "-\u{1F60A}"], {type:"TEXT/PLAIN"});
     input.fill(0);
     const url = URL.createObjectURL(binary);
     const reply = await fetch(url);
     assert(binary.type === "text/plain" && binary.size === 8 && await reply.text() === "ABC-\u{1F60A}", "Blob bytes");
+    const file = new File([binary],"example.txt",{type:"text/plain",lastModified:12345});
+    const reader = new FileReader(), history = [];
+    for (const event of ["loadstart","load","abort","loadend"])
+        reader.addEventListener(event, e=>history.push(e.type));
+    reader.readAsText(file);
+    assert(reader.readyState===FileReader.LOADING,"Reader turn");
+    rejected(()=>reader.readAsText(file),"Error");
+    reader.abort();
+    await Promise.resolve();
+    assert(reader.readyState===reader.DONE && !reader.result && history.join()==="abort,loadend","Reader abort");
+    reader.readAsDataURL(file);
+    await Promise.resolve();
+    assert(history.join()==="abort,loadend,loadstart,load,loadend" && reader.result.startsWith("data:text/plain;base64,"),
+        "Reader events");
+    const decoded=await (await fetch(reader.result)).blob();
+    assert(await decoded.text()===await file.text() && decoded.type==="text/plain","Local URL bytes");
+    reader.readAsArrayBuffer(file);
+    await Promise.resolve();
+    new Uint8Array(reader.result).fill(42);
+    assert(await file.text()===await binary.text(),"Reader result isolation");
+    reader.readAsText(file);
+    await Promise.resolve();
+    assert(reader.result===await file.text(),"Reader text");
+    const image=new Image();
+    image.src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    await image.decode();
+    assert(image.complete && image.naturalWidth===1 && image.naturalHeight===1,"Local image size");
+    image.src="data:image/png;base64,SGVsbG8=";
+    assert(await image.decode().then(()=>false,()=>true),"Invalid image must fail");
+    image.src="https://example.invalid/icon.png";
+    assert(await image.decode().then(()=>false,()=>true),"No remote image load");
     const buf = new Uint8Array(await reply.arrayBuffer());
     const d = new TextDecoder();
     assert(d.decode(buf.subarray(1, 6), {stream:true}) === "BC-" && d.decode(buf.subarray(6)) === "\u{1F60A}", "Decoder stream");
@@ -172,6 +267,9 @@ inline bool webWorkers(HWND client, const fs::path& workspace) {
         }
         if (app.debugRun("globalThis.value") != "finished" || !app.invokeLifecycle("stop")) return false;
     }
+    std::puts("PASS one-shot DOM insertion immediate existing parent removal and cancellation");
+    std::puts("PASS shared markup fragments order click serialization and atomic limits");
+    std::puts("PASS lazy grammars balanced syntax spans inert markup and React child transitions");
     std::puts("PASS Blob URLs, isolated worker messages, binary transfers, bounds, errors and cancellation");
 
     // Exercise the actual imported library against an independent responder.

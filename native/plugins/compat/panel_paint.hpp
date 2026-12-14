@@ -111,7 +111,7 @@ void accountTextTime(JSContext* ctx,std::chrono::steady_clock::duration elapsed)
 inline JSValue wrappedHeight(JSContext* ctx, JSValueConst, int argc, JSValueConst* args) {
     using namespace Gdiplus;
     double width{}, size{};
-    if ((argc<5 || argc>7) || !JS_IsString(args[0]) || JS_ToFloat64(ctx,&width,args[1]) ||
+    if ((argc<5 || argc>8) || !JS_IsString(args[0]) || JS_ToFloat64(ctx,&width,args[1]) ||
         JS_ToFloat64(ctx,&size,args[2]) || !(width>=1 && width<=2048 && size>=1 && size<=128))
         return JS_UNDEFINED;
     size_t bytes{};
@@ -123,7 +123,8 @@ inline JSValue wrappedHeight(JSContext* ctx, JSValueConst, int argc, JSValueCons
     if (!count) return JS_UNDEFINED;
     const bool mono=JS_ToBool(ctx,args[3])>0, bold=JS_ToBool(ctx,args[4])>0;
     const bool intrinsic=argc>=6 && JS_ToBool(ctx,args[5])>0;
-    const bool scrollable=argc==7 && JS_ToBool(ctx,args[6])>0;
+    const bool scrollable=argc>=7 && JS_ToBool(ctx,args[6])>0;
+    const bool advance=argc==8 && mono && JS_ToBool(ctx,args[7])>0;
     const auto start=std::chrono::steady_clock::now();
     Bitmap bitmap(1,1,PixelFormat32bppPARGB);
     Graphics graphics(&bitmap);
@@ -138,7 +139,7 @@ inline JSValue wrappedHeight(JSContext* ctx, JSValueConst, int argc, JSValueCons
     const auto status=graphics.MeasureString(text,count,font,box,&format,&measured,nullptr,&lines);
     accountTextTime(ctx,std::chrono::steady_clock::now()-start);
     if (status!=Ok) return JS_UNDEFINED;
-    if (intrinsic) return JS_NewFloat64(ctx,std::ceil(measured.Width+2));
+    if (intrinsic) return JS_NewFloat64(ctx,std::ceil(measured.Width)+(advance ? 0 : 2));
     if (lines<2) return JS_UNDEFINED;
     return JS_NewFloat64(ctx,std::ceil(measured.Height+1));
 }

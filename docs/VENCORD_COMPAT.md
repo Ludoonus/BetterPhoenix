@@ -71,6 +71,40 @@ The host awaits `start()` and `stop()` within the existing 250 ms lifecycle budg
 
 The [native tests](../native/plugins/compat/async_tests.hpp) check an independent BetterDiscord consumer, the real `WorkerClient` from `@vap/core/ipc` with a test responder, and cleanup over 100 reloads. The [original Shiki entry](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/shikiCodeblocks.desktop/api/shiki.ts) requests a remote worker script. The opt-in pinned ZIP test verifies the failed request leaves the plugin disabled. Highlighting still needs those resources, WebAssembly and a native code-block connection.
 
+### BetterDiscord markup
+
+[`BdApi.DOM.parseHTML`](https://docs.betterdiscord.app/api/DOM#parsehtml) works on both the global API and a named instance. One top-level node returns that node. Multiple nodes return an array with `item(index)`. Passing `true` returns a document fragment. Appending a fragment transfers its children in order. You can attach click listeners before insertion.
+
+~~~js
+const group = BdApi.DOM.parseHTML('<strong>Status</strong><button id="refresh">Refresh</button>', true);
+const button = group.querySelector("#refresh");
+button.addEventListener("click", () => { button.textContent = "Updated"; });
+const panel = document.createElement("div");
+panel.appendChild(group);
+~~~
+
+The [worker parser](../native/plugins/compat/inline_markup.inc) supports common text and container tags, tables, lists, labels, buttons, classes, IDs, titles, roles, disabled state, data attributes and ARIA attributes. The same parser handles `innerHTML` writes and formatted React text. Unsupported tags remain text. HTML event attributes, URLs and inline styles are ignored. Attach listeners in JavaScript and use plugin stylesheets. Serialization is limited to the supported subset. Browser error recovery and live NodeList methods are outside this implementation.
+
+From v0.1.30, [`onAdded` and `onRemoved`](https://docs.betterdiscord.app/api/DOM) observe the plugin’s own document body. An existing match is delivered immediately. Later changes, including the removal of a matching element’s parent, are delivered once. A cancellation function lets you stop waiting. No Windows accessibility or desktop polling is involved.
+
+[`DOM.animate`](https://docs.betterdiscord.app/api/DOM#animate) uses the worker’s native frame queue. You can supply an [easing function](https://docs.betterdiscord.app/api/AnimateOptions) or cancel a running animation. `performance.now()` and frame timestamps use the same monotonic clock. A visible panel with outstanding frame requests shares the CSS motion timer. The worker releases it when animation work ends or the window hides. This timer affects changes inside a panel. [Window attachment](#placement-in-phoenix) determines how the panel follows the client.
+
+### Local files and code previews
+
+The Windows [file picker](../native/plugins/compat/panel_files.hpp) distinguishes path-only settings from content requests. The original BetterDiscord demo uses **Share paths**. In a visible plugin dialog, a user action can open one content prompt through an HTML file input. A separate Save As dialog accepts a validated JSON blob with a suggested name. The user chooses the destination. The [local file adapter](../native/plugins/compat/panel_local_file.hpp) checks the selected file for reparse points and rejects network drive paths and alternate data streams. No open-by-path API is exposed.
+
+- **Local input** supports up to 32 files and 4 MiB combined. The plugin sees a snapshot through `FileList`, `File`, `Blob` and `FileReader`. The [event bridge](../native/plugins/compat/file_inputs.inc) drops stale selections if the dialog or input changed. The [reader](../native/plugins/compat/local_reader.inc) handles local blob URLs and base64 data URLs. An [image check](../native/plugins/compat/web_images.hpp) decodes the first frame locally with Windows Imaging Component, up to 4,096 pixels per side and 4,194,304 pixels total.
+- **Local output** accepts a nonempty JSON document up to 4 MiB. The native dialog asks before replacing a file. The writer stages the bytes beside the chosen file and commits them together. Plugins that expect an arbitrary browser download directory, external images or unrestricted file writes still need other APIs.
+- **Formatted code** uses a [lazy syntax module](../scripts/vencord-tools/syntax.cjs) with 14 bundled grammars. The [inline renderer](../native/plugins/compat/inline_markup.inc) uses the same inert plugin markup as BetterDiscord. No document engine, external stylesheet or script is loaded. An individual highlight call accepts up to 16,384 UTF-16 code units. A fragment can contain up to 256 text and formatting nodes at 12 levels of nesting. Tables share column widths across rows and sections. Merged cells still need layout support.
+
+The normal archive check opens the original EditUsers buttons and checks literal text, numbered rows, visible color and unclipped glyphs in the ShikiCodeblocks editor. To exercise Windows dialogs as well, keep the interactive desktop free and run this against an isolated build and the [pinned ZIP](research/VENCORD_RUNTIME.tsv).
+
+~~~powershell
+node scripts/check-portable.mjs --vencord-zip C:\path\to\Vencord.zip --vencord-files
+~~~
+
+The opt-in test uses generated files. It checks cancellation, incorrect image data, a file above the input limit, export, reload and a byte comparison. Neither editor test runs the plugin’s startup hook. The native user menu and live message highlighter remain unsupported.
+
 ### Configure without activating
 
 [Configure](LOCAL_PLUGINS.md#configure-a-disabled-plugin) starts a temporary worker only after the user approves the installed file. The process reads the existing plugin profile and evaluates the module. Its settings factory and event handlers can run code and write settings. BetterPhoenix skips the plugin’s startup and shutdown hooks, leaves the enable switch unchanged and never publishes the worker’s command registry, shortcuts or media controls. Only an explicit settings request can open a panel. Closing the dialog, leaving the editor or quitting the manager releases the worker. Native DLLs and multi-file SDK projects are outside this mode.
@@ -173,7 +207,7 @@ The archive test includes the original StartupTimings page with known event inte
 
 Versions 0.1.7 and later expose a small [IndexedDB implementation](../native/plugins/compat/indexeddb.inc) in each QuickJS worker. Vencord ZIP imports follow `@api/DataStore` into the repository’s own `src/api/DataStore/index.ts`. This module needs the repository ZIP. BetterDiscord scripts can use `window.indexedDB` directly. Each plugin has its own database namespace in its existing SQLite-backed settings, separate from `localStorage` and `BdApi.Data`.
 
-The supported path is version 1, explicit string or finite number keys and a single object store per transaction. It includes `get`, `put`, `delete`, `clear` and unfiltered `count`, `getAllKeys` and `getAll`. A write transaction serializes the whole database once. The encoded limit is 64 KiB per database within the 1 MiB plugin budget. A failed write leaves the previous database intact. Values support plain data, arrays, dates, big integers, maps and sets. Cycles, binary data, indexes, cursors and schema migrations are unsupported. Loading a storage dependency does not provide channel, navigation or message APIs.
+The supported path is version 1, explicit string or finite number keys and a single object store per transaction. It includes `get`, `put`, `delete`, `clear` and unfiltered `count`, `getAllKeys` and `getAll`. A write transaction serializes the whole database once. The structured index is limited to 64 KiB per database. From v0.1.30, File and Blob contents use additional 64 KiB records. The index and all encoded records count toward the 1 MiB plugin budget. They commit together, so a failed write leaves the previous database intact. Values also support plain data, arrays, dates, big integers, maps and sets. Cycles, raw binary buffers, indexes, cursors and schema migrations are unsupported. Loading a storage dependency does not provide channel, navigation or message APIs.
 
 ### Notices
 
@@ -224,9 +258,9 @@ Version 0.1.13 recognizes `getSettingsPanel()` on an enabled BetterDiscord singl
 | [`BdApi.UI.buildSettingsPanel` and `buildSettingItem`](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/ui.ts) | React elements, switch dependencies, drawer callbacks, hidden and disabled items. The item callback runs before the panel callback with the original value. The panel receives the category ID or `null`, setting ID and value. Object-valued options preserve identity. |
 | [`BdApi.Components`](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/components.ts) | `SettingItem`, `SettingGroup`, `SwitchInput`, `Checkbox`, `SliderInput`, `TextInput`, `SearchInput`, `NumberInput`, `DropdownInput`, `RadioInput`, `KeybindInput`, `ColorInput` and basic `Button`, `Text`, `Flex` and `ErrorBoundary` components. Standalone inputs distinguish controlled values from defaults. |
 | `BdApi.UI.showChangelogModal` | Title, version, blurb, sections, list items, React content and dismissal. Video and remote media are outside this path. |
-| Native input | Text and numbers commit on confirmation or when moving to another control. Edits are single-line and limited to 4,096 UTF-16 units. The shortcut editor accepts one Windows shortcut with a main key and modifiers. Color editing accepts hex and RGB. File controls return selected paths, up to 32 files and 32,768 characters in total. The file chooser runs separately from the plugin event loop. |
+| Native input | Text and numbers commit on confirmation or when moving to another control. Edits are single-line and limited to 4,096 UTF-16 units. The shortcut editor accepts one Windows shortcut with a main key and modifiers. Color editing accepts hex and RGB. BetterDiscord path settings return selected paths, up to 32 files and 32,768 characters in total. The file chooser runs separately from the plugin event loop. |
 
-The [settings renderer](../native/plugins/compat/vencord/bd-settings.jsx) shares the normal React host and dialog stack. Only an activated field needs a Windows edit control. The file picker never reads the selected files. Disabled descendants do not accept pointer or keyboard input. The native accessibility provider exposes the switch state and the open or closed state of a drawer. The renderer limits opacity blending to the visible part of each group. That keeps long scrolled panels within the existing 16 MiB copy budget.
+The [settings renderer](../native/plugins/compat/vencord/bd-settings.jsx) shares the normal React host and dialog stack. Only an activated field needs a Windows edit control. The BetterDiscord path picker returns only locations. [File inputs](#local-files-and-code-previews) use a separate consent dialog for contents. Disabled descendants do not accept pointer or keyboard input. The native accessibility provider exposes the switch state and the open or closed state of a drawer. The renderer limits opacity blending to the visible part of each group. That keeps long scrolled panels within the existing 16 MiB copy budget.
 
 Version 0.1.14 also supports a [bounded HTML form reader](../native/plugins/compat/vencord/bd-html.js). Form elements become nodes in the private plugin document. Native controls support text, numbers, checkboxes, hotkeys, hidden values, buttons and ranges. Embedded styles use the same CSS subset as other plugin panels. Literal `onclick`, `onkeydown`, `oninput` and `onchange` handlers must come from the loaded plugin source. Dynamic handlers, scripts, remote resources and unsupported elements are rejected. The parser limits forms to 256 Ki UTF-16 code units, 4,096 parsing steps and 32 levels including the root. Rendering retains the existing panel limits.
 

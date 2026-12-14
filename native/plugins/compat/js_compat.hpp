@@ -69,6 +69,7 @@ public:
     void enableSpeechOutput();
     std::uint64_t speechBytesProduced() const;
     bool settingsDialogOpen() const;
+    bool fileDialogOpen() const;
     std::string editSettings(const std::string& request, const vencord::SettingViews* views = nullptr);
     std::wstring takeNotice();
     const std::wstring& lastError() const { return lastError_; }

@@ -5,6 +5,8 @@
 // (BdApi) fail with an actionable error. A retained original TypeScript source
 // (Vencord oneko wrapper) must fail honestly, never silently.
 #include "../host.hpp"
+#include "../plugin_store.hpp"
+#include "panel_local_file.hpp"
 #include "panel_flow_tests.hpp"
 #include "runtime_heap_tests.hpp"
 #include "turn_budget.hpp"
@@ -89,6 +91,13 @@ int main(int argc, char** argv) try {
     static_assert(Source::budget(256*1024,100)==1800);
     static_assert(Source::budget(384*1024,64)==2824);
     static_assert(Source::budget(Source::sourceLimit,160)==3600);
+    using bp::compat::panel::local_file::suggestion;
+    if (suggestion(L"test-2026.json")!=L"test-2026.json" ||
+        suggestion(L"C:\\other.json")!=L"export.json" || suggestion(L"..\\remote.json")!=L"export.json" ||
+        suggestion(L"Nul.json")!=L"export.json" || suggestion(L"coM3.json")!=L"export.json" ||
+        suggestion(L"run.cmd")!=L"export.json" || suggestion(L".json")!=L"export.json") {
+        std::puts("FAIL local JSON name isolation"); return 1;
+    }
     using bp::compat::TurnBudget;
     static_assert(!TurnBudget::exhausted(0,100,100));
     static_assert(!TurnBudget::exhausted(99,100,500099));
@@ -232,7 +241,8 @@ int main(int argc, char** argv) try {
     }
 
     const bool stressSettings=seconds || (argc==2 && std::strcmp(argv[1],"--stress-vencord-settings")==0);
-    const bool settingViews=stressSettings || (argc==2 && std::strcmp(argv[1],"--test-vencord-settings")==0);
+    const bool fileDialogs=argc==2 && std::strcmp(argv[1],"--test-vencord-files")==0;
+    const bool settingViews=fileDialogs || stressSettings || (argc==2 && std::strcmp(argv[1],"--test-vencord-settings")==0);
     const bool components=argc==2 && std::strcmp(argv[1],"--test-components")==0;
     const bool timingPage=argc==2 && std::strcmp(argv[1],"--test-timing-page")==0;
     const bool editorComponent=argc==2 && std::strcmp(argv[1],"--test-editor-component")==0;
@@ -240,7 +250,7 @@ int main(int argc, char** argv) try {
     const bool serverList=argc==2 && std::strcmp(argv[1],"--test-server-list")==0;
     const bool userSettings=argc==2 && std::strcmp(argv[1],"--test-user-settings")==0;
     if (settingViews || components || composer || editorComponent || timingPage || serverList || userSettings || (argc == 2 && std::strcmp(argv[1],"--test-search-menu")==0)) {
-        const bool ok=settingViews ? bp::test::originalSettingViews(client,stressSettings,seconds) :
+        const bool ok=settingViews ? bp::test::originalSettingViews(client,stressSettings,seconds,fileDialogs) :
             userSettings ? bp::test::originalUserSettings(client) :
             serverList ? bp::test::originalServerList(client) :
             timingPage ? bp::test::originalTimingPage(client) :
@@ -1192,6 +1202,13 @@ int main(int argc, char** argv) try {
             import AnotherId from "@plugins/showHiddenChannels";
             import { findByPropsLazy, findBulk, filters } from "@webpack";
             import { React, FluxDispatcher } from "@webpack/common";
+            import * as Webpack from "@webpack";
+            import * as Common from "@webpack/common";
+            const globalApi = globalThis.Vencord.Webpack;
+            if (globalApi !== Webpack || globalApi.Common !== Common ||
+                globalApi.Common.React !== React || globalApi.Common.FluxDispatcher !== FluxDispatcher ||
+                globalApi.filters !== filters || typeof globalApi.Common.React.PureComponent !== "function")
+                throw Error("Vencord namespaces created a second module graph");
             const ui = findByPropsLazy("createElement", "useState");
             const [dispatcher, library] = findBulk(filters.byProps("subscribe", "dispatch"), filters.byProps("useMemo"));
             if (dispatcher !== FluxDispatcher || library !== React || ui.createElement !== React.createElement || ui.worker)
@@ -1809,6 +1826,50 @@ int main(int argc, char** argv) try {
         if (!bp::test::pumpPanel(probe,320) || probe.framesRendered()!=idle || probe.tickCount()-ticks>5) {
             std::puts("FAIL CSS animation did not return to idle"); return 1;
         }
+        // Exercise the application's timer queue, not a tight loop of manual
+        // ticks. A 100 ms idle timer cannot complete eight frames in 400 ms.
+        if (probe.debugRun(R"JS((()=>{
+            const motion = new BdApi("FrameCheck").DOM;
+            const bar = document.body.querySelector("#motion span");
+            globalThis.points=[];
+            globalThis.startedMs=performance.now();
+            globalThis.canceled=0;
+            const stop=motion.animate(()=>++canceled,250);
+            stop(); stop();
+            const stopInside=motion.animate(()=>{ ++canceled; stopInside(); },250);
+            motion.animate(p=>{
+                points.push([performance.now()-startedMs,p]);
+                bar.style.width=(20+Math.round(150*p))+"px";
+            },400,{timing:f=>f*f});
+            return true;
+        })())JS")!="true") return 1;
+        const auto before=probe.framesRendered();
+        if (!bp::test::pumpPanel(probe,575)) return 1;
+        const auto active=probe.framesRendered()-before;
+        const auto result=probe.debugRun(R"JS((()=>{
+            if (canceled!==1 || points.length<8 || points.at(-1)[1]!==1 ||
+                !points.every(([t,v],i)=>t>=0 && v>=0 && v<=1 && (!i || points[i-1][1]<=v)) ||
+                !points.some(([t,p])=>t>80 && t<300 && Math.abs((t/400)**2-p)<0.1)) return "bad";
+            return "ok";
+        })())JS");
+        std::printf("script_motion samples=%s renders=%llu\n",probe.debugRun("points.length").c_str(),active);
+        if (result!="ok" || active<6) { std::puts("FAIL script frame pacing or cancellation"); return 1; }
+        const auto done=probe.tickCount();
+        if (!bp::test::pumpPanel(probe,310) || probe.tickCount()-done>5) {
+            std::puts("FAIL script frame timer stayed active"); return 1;
+        }
+        if (probe.debugRun("globalThis.hiddenFrames=0; BdApi.DOM.animate(()=>++hiddenFrames,160); true")!="true")
+            return 1;
+        ShowWindow(client,SW_HIDE);
+        probe.tick();
+        const auto hiddenTicks=probe.tickCount();
+        if (!bp::test::pumpPanel(probe,310) || probe.tickCount()-hiddenTicks>5 ||
+            probe.debugRun("hiddenFrames")!="0") { std::puts("FAIL hidden script frames"); return 1; }
+        ShowWindow(client,SW_SHOWNOACTIVATE);
+        probe.tick();
+        if (!bp::test::pumpPanel(probe,100) || probe.debugRun("hiddenFrames")!="1")
+            { std::puts("FAIL script frame resume"); return 1; }
+        std::puts("PASS BetterDiscord scripted frames timing cancellation visible progress hidden pause and idle return");
         probe.stop();
         ShowWindow(client,SW_HIDE);
         std::puts("PASS BetterDiscord CSS grouped opacity reversal preferences idle timer cleanup");
@@ -2174,6 +2235,22 @@ int main(int argc, char** argv) try {
         if (!restored.setEnabled(L"WelcomeBack", false)) return 1;
     }
     {
+        bp::addon::Store disk(workspace);
+        using Values=bp::addon::Values;
+        const auto id=L"image-edits";
+        const Values base{{"Iphotos","hdr"},{"B0:Iphotos","red"},{"B1:Iphotos","blue"}};
+        auto other=base;
+        other["B0:Iphotos"]="green";
+        other["B2:Iphotos"]="orange";
+        other["Lpref"]="untouched";
+        auto final=base;
+        final["B1:Iphotos"]="purple";
+        if (!disk.save(id,{},base) || !disk.save(id,base,other) || !disk.save(id,base,final)) return 1;
+        final["Lpref"]="untouched";
+        if (disk.load(id)!=final) { std::puts("FAIL mixed binary database revisions"); return 1; }
+        std::puts("PASS concurrent binary database edits cannot mix revisions or remove unrelated keys");
+    }
+    {
         const auto script = workspace / L"plugins/bd-lifecycle/index.js";
         using Runtime = bp::compat::JsCompatRuntime;
         Runtime a(client, {}, script), b(client, {}, script);
@@ -2233,11 +2310,50 @@ int main(int argc, char** argv) try {
         if (restored.debugRun("quota && entry==='original'")!="true") {
             std::puts("FAIL persisted database transaction rollback"); return 1;
         }
+        restored.debugRun(R"JS(testDb.then(db => {
+            globalThis.binaryQuota = false;
+            const tx = db.transaction("items","readwrite");
+            const store = tx.objectStore("items");
+            store.clear();
+            store.put(new Blob([new Uint8Array(800000)]),"too-large");
+            tx.onabort = () => { globalThis.binaryQuota = tx.error instanceof RangeError; readDb(); };
+        }))JS");
+        restored.tick();
+        if (restored.debugRun("binaryQuota && entry==='original'")!="true") {
+            std::puts("FAIL binary database quota rollback"); return 1;
+        }
+        restored.debugRun(R"JS(testDb.then(db => {
+            const bytes=new Uint8Array(67000);
+            bytes[0]=9;
+            bytes[66999]=43;
+            const file=new File([bytes],"sample.txt",{type:"text/plain",lastModified:1500});
+            bytes.fill(0);
+            const tx=db.transaction("items","readwrite");
+            tx.objectStore("items").put({file,tag:["blob","user data"]},"original-file");
+            tx.oncomplete=()=>{ globalThis.stored=true; };
+        }))JS");
+        restored.tick();
+        if (restored.debugRun("stored")!="true") { std::puts("FAIL binary database commit"); return 1; }
         if (!restored.flushStorage(true)) return 1;
         restored.stop();
         Runtime failed(client, {}, script);
         if (!failed.loadStorage(workspace, L"one") || !failed.start()) return 1;
         if (failed.debugRun("localStorage.length===0 && BdApi.Data.load('x','y')===undefined && BdApi.DataStore.get('x','y')==='legacy'") != "true") return 1;
+        if (failed.debugRun(database)!="true") return 1;
+        failed.debugRun(R"JS(testDb.then(db => {
+            const tx=db.transaction("items","readonly");
+            const request=tx.objectStore("items").get("original-file");
+            request.onsuccess=async () => {
+                const {file,tag}=request.result;
+                const bytes=await file.bytes();
+                globalThis.matched=file instanceof File && file instanceof Blob && file.name==="sample.txt" &&
+                    file.type==="text/plain" && file.lastModified===1500 && file.size===67000 &&
+                    bytes[0]===9 && bytes[66999]===43 && tag[1]==="user data";
+            };
+        }))JS");
+        failed.tick();
+        if (failed.debugRun("matched")!="true") { std::puts("FAIL binary database restored file"); return 1; }
+        std::puts("PASS structured file clone, multi-record reload and binary quota rollback");
         failed.debugRun("localStorage.setItem('bad','value')");
         failed.stop(); // no accepted lifecycle
         Runtime clean(client, {}, script);

@@ -33,7 +33,9 @@ A Windows QuickJS probe measured one indexed matching pass over 64 five-element 
 
 In v0.1.20, [Configure](LOCAL_PLUGINS.md#configure-a-disabled-plugin) opens an installed plugin’s own editor over the desktop manager. The [process test](../native/plugins/compat/bd_config_tests.hpp) records the entire lifecycle across two workers. Only evaluation and settings ran. Neither commands nor shortcuts were exposed. Windows desktop tests check that declining starts no worker, a TextReplace rule survives a fresh process, and the BetterDiscord demo switch changes without running its startup changelog. They compare the imported files before and after.
 
-The [inactive editor check](VENCORD_COMPAT.md#configure-without-activating) opened **95 editors with controls** and three partial editors from the pinned Vencord archive. Of the 95, **82 failed the independent startup check**. The change from 94 to 95 includes MusicRichPresence. Windows can now discover controls further down the form before scrolling. A successful editor check proves that controls are present. It cannot establish that the plugin changes anything in Discord.
+The [inactive editor check](VENCORD_COMPAT.md#configure-without-activating) opened **97 editors with controls** and two partial editors from the pinned Vencord archive. Of the 97, **84 failed the independent startup check**. CustomRPC and FakeProfileThemes still have incomplete settings.
+
+In v0.1.30, the original EditUsers editor imports and exports a generated avatar and banner backup. The test confirms the same JSON after a fresh worker opens, including after failed replacements. The original ShikiCodeblocks preview shows 13 numbered rows. A native regression check caught truncated glyphs even when all the original text nodes were present. Both [settings checks](VENCORD_COMPAT.md#local-files-and-code-previews) run without a live Discord connection. The user context menu and message highlighter remain unavailable.
 
 - TextReplace received native drag events. Its own code handled cancellation, reordering and storage. The tests compare the order after reopening and run the rule against local text. Live messages are outside this check.
 - ConsoleJanitor persisted a nested checkbox after label activation. SendTimestamps rendered six examples through the shared parser.
@@ -46,6 +48,10 @@ The extracted v0.1.21 candidate passed 102 portable checks on Phoenix 2.0.101321
 In a separate 20 s sample, the disconnected manager peaked at 2.66 MiB private memory and an 18.34 MiB working set. Windows recorded no CPU time or bytes written in that interval. This excludes the client and workers. Upgrade rehearsals from v0.1.20 and v0.1.4 both restarted with all eight hashes verified. The recent upgrade preserved 17 profile items, including plugin data.
 
 ![Original SendTimestamps examples in the Windows settings worker](../assets/screenshots/time-examples.png)
+
+### Plugin animation timing
+
+In a Windows native panel test, a 400 ms BetterDiscord animation received four callbacks and painted four frames when it used only the 100 ms idle timer. With the shared 16 ms timer, two runs each delivered 19 callbacks and 18 changed frames. Both runs checked a custom timing curve, cancellation before and during playback, no animation callbacks while hidden, and a return to the slower idle cadence. The test counts worker updates. Display refresh timing requires a separate measurement. See [scripted animations and observer limits](VENCORD_COMPAT.md#betterdiscord-markup).
 
 ### Local commands and folder import
 

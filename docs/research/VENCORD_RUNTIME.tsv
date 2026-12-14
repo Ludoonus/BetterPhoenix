@@ -39,7 +39,7 @@ devCompanion.dev	pass	failed	-	-	-	controls	Could not start the plugin. Referenc
 directFileDownload.desktop	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 disableCallIdle	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 dontRoundMyTimestamps	pass	failed	-	-	-	none	Could not start the plugin. TypeError: cannot read property 'relativeTimeRounding' of undefined
-editUsers	pass	failed	-	-	-	error	Could not start the plugin. Error: Phoenix menu unavailable: user-context. This plugin needs a Discord menu connection.
+editUsers	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: user-context. This plugin needs a Discord menu connection.
 experiments	pass	failed	-	-	-	error	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 expressionManager	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 f8break	pass	pass	pass	none	0	none	-
@@ -122,7 +122,7 @@ secretRingTone	pass	failed	-	-	-	controls	Could not start the plugin. Error: No 
 sendTimestamps	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoenix composer connection. Chat buttons and message events are unavailable.
 serverInfo	pass	failed	-	-	-	none	Could not start the plugin. Error: Enable DynamicImageModalAPI first or import this plugin again to resolve dependencies.
 serverListIndicators	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoenix server list connection. Server list extensions are unavailable.
-shikiCodeblocks.desktop	pass	failed	-	-	-	partial	Could not start the plugin. TypeError: This resource is unavailable offline.
+shikiCodeblocks.desktop	pass	failed	-	-	-	controls	Could not start the plugin. TypeError: This resource is unavailable offline.
 showAllMessageButtons	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 showConnections	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 showHiddenChannels	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches

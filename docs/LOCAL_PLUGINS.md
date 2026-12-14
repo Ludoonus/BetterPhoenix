@@ -48,6 +48,26 @@ A plugin you enable can speak through Windows. Only enable code you trust. The l
 
 ![Native color editor with hex input, RGB sliders and preset swatches](../assets/screenshots/color-picker.png)
 
+### Share files with a plugin
+
+In v0.1.30 or later, a plugin setting can open a Windows file picker. Read the title before you continue. It names the installed plugin and tells you what it will receive.
+
+| Button | What the plugin gets |
+| --- | --- |
+| **Share paths** | The file paths selected for a BetterDiscord path setting. The chooser does not read their contents. |
+| **Share contents** | A copy of the files you choose, including their names and last modified dates. The plugin receives no directory path. Only share files you trust it to read and save. |
+| **Cancel** | No new selection. |
+
+To try the original **EditUsers** backup controls, install it from **Plugins → Browse Vencord → Edit while off** and choose **Configure**. **Export Images** asks where to save a JSON backup. **Import Images** accepts an existing backup in that plugin’s format. Keep a copy before importing. Opening these settings does not enable the Discord user menu or change other people’s profiles.
+
+Choose local files totaling up to 4 MiB. The plugin’s saved data has a separate 1 MiB limit, including encoding. Large backups can fit the picker but exceed storage. [Details and test commands](VENCORD_COMPAT.md#local-files-and-code-previews) cover both limits.
+
+![Two original buttons to import and export an EditUsers image backup](../assets/screenshots/image-controls.png)
+
+### Preview highlighted code
+
+Install **ShikiCodeblocks** from the same list and choose **Configure**. The original page includes a TypeScript sample with numbered lines. The offline preview uses local syntax colors. Live message highlighting and downloadable themes remain unavailable. [See the native code preview](../assets/screenshots/code-preview.png).
+
 ## Bring your BetterDiscord folder
 
 Use **Plugins → Import folder** in v0.1.19 or later. Choose your BetterDiscord folder, its `plugins` folder or its `themes` folder. You can also drag several files onto the app at once. The review shows the names and versions supplied by the files.

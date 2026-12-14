@@ -306,10 +306,23 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
     const textHeights=new Map();
     let measures=0;
     function wrap(item,text,width,intrinsic=false) {
-        const key=[!!dialog,intrinsic,width,item.fs,item.weight,item.mono,text].join("|");
+        // Request the advance without the per-run ink margin. All ASCII
+        // tokens of the same font share one measurement rounded up by GDI+.
+        if (item.mono && /^[\x20-\x7e]+$/.test(text)) {
+            const sample=measureRun(item,"M".repeat(16),2048,true,true);
+            if (sample>0) {
+                const natural=sample*text.length/16;
+                if (intrinsic) return natural;
+                if (natural<=width) return;
+            }
+        }
+        return measureRun(item,text,width,intrinsic);
+    }
+    function measureRun(item,text,width,intrinsic,advance=false) {
+        const key=[!!dialog,intrinsic,advance,width,item.fs,item.weight,item.mono,text].join("|");
         if (textHeights.has(key)) return textHeights.get(key);
         if (++measures>32) return;
-        const height=wrappedHeight(text,width,item.fs,item.mono,item.weight>=600,intrinsic,!!dialog);
+        const height=wrappedHeight(text,width,item.fs,item.mono,item.weight>=600,intrinsic,!!dialog,advance);
         if (textHeights.size>=64) textHeights.delete(textHeights.keys().next().value);
         textHeights.set(key,height);
         return height;
@@ -333,7 +346,9 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
 #include "panel_motion.inc"
 R"panel(    function tree(node, parent, depth, budget) {
         if (depth>48 || --budget.nodes<0) throw Error("Panel tree limit");
-        if (node.hidden) return;
+        // React owns its internal visibility flag independently of HTML props.
+        if (node.hidden || node.props?.hidden ||
+            (node.tagName==="INPUT" && (node.props?.type??node.type)==="hidden")) return;
         const style = Object.create(parent?.vars ?? defaults);
         if (node.tagName==="SVG") for (const dim of ["width","height"]) {
             if (node.props?.[dim]!=null) style[dim]=String(node.props[dim]);
@@ -365,7 +380,8 @@ R"panel(    function tree(node, parent, depth, budget) {
                 style["text-align"]==="left" ? 0 : parent?.align ?? 0,
             weight:Number(style["font-weight"]) || (style["font-weight"]==="normal" ? 400 :
                 style["font-weight"]==="bold" || node.tagName==="B" || node.tagName==="STRONG" ? 700 : parent?.weight||400),
-            mono:style["font-family"]==="monospace"||parent?.mono,
+            mono:style["font-family"] ? style["font-family"]==="monospace" :
+                node.tagName==="CODE" || node.tagName==="PRE" || parent?.mono,
             underline:style["text-decoration"]==="underline"||parent?.underline};
         applyMotion(item);
         item.border=borders(item);
@@ -418,12 +434,54 @@ R"panel(    function tree(node, parent, depth, budget) {
                     width+=childWidth;
                 }
             }
-            if (width<=0) return -1;
+            // A marker or an empty highlighted parameter list contributes
+            // no advance. An unknown width would force a whole new line.
+            if (!item.run && !item.children.length && inlineTags.has(item.tag) &&
+                (!s.display || s.display==="inline")) width=0;
+            if (width<0) return -1;
             width+=horizontal("padding")+(item.border?.x??0);
         }
         return Math.min(available,width+horizontal("margin"));
     }
-    function layout(item, width, height, stretch) {
+)panel"
+R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns reserve their
+    // width across all sections. Percentage columns share the remaining space.
+    // Leave merged cells and explicit flex/grid layouts to the normal flow.
+    function tableColumns(table, inside) {
+        if (!wrappedHeight || !inside) return;
+        const rows=[];
+        for (const child of table.children) {
+            if (child.tag==="TR") rows.push(child);
+            else if (["THEAD","TBODY","TFOOT"].includes(child.tag))
+                for (const row of child.children) if (row.tag==="TR") rows.push(row);
+        }
+        const count=rows[0]?.children.length;
+        if (!count || count>32) return;
+        const widths=Array(count).fill(0), percent=Array(count).fill(0);
+        for (const r of rows) {
+            if (r.children.length!==count || (r.style.display && r.style.display!=="table-row")) return;
+            for (let i=0;i<count;i++) {
+                const c=r.children[i], cs=c.style;
+                if ((c.tag!=="TD" && c.tag!=="TH") || cs.position==="absolute" ||
+                    Number(c.props.colSpan??1)!==1 || Number(c.props.rowSpan??1)!==1) return;
+                if (cs.width?.endsWith("%")) {
+                    percent[i]=Math.max(percent[i],pixels(cs.width,c.fs,inside,0));
+                    continue;
+                }
+                const natural=inlineWidth(c,inside,0,true);
+                if (natural<0) percent[i]=Math.max(percent[i],inside/count);
+                else widths[i]=Math.max(widths[i],natural);
+            }
+        }
+        const fixed=widths.reduce((a,b)=>a+b,0), fluid=percent.reduce((a,b)=>a+b,0);
+        const remaining=Math.max(0,inside-fixed);
+        for (let i=0;i<count;i++) {
+            if (fixed>inside) widths[i]*=inside/fixed;
+            else widths[i]+=remaining*(fluid ? percent[i]/fluid : 1/count);
+        }
+        for (const r of rows) r.columns=widths;
+    }
+    function layout(item, width, height, stretch, cellWidth) {
         const {node,tag,style:s,fs,children,props}=item;
         const px=(v,basis=width,fallback=0)=>pixels(v,fs,basis,fallback);
         const [mt,mr,mb,ml]=sides.map(k=>px(s["margin-"+k]));
@@ -431,7 +489,7 @@ R"panel(    function tree(node, parent, depth, budget) {
         const flex=s.display==="flex" || s.display==="inline-flex";
         const grid=s.display==="grid" || s.display==="inline-grid";
         const row=flex ? s["flex-direction"]!=="column" :
-            !grid && children.length>0 && children.every(inlineChild);
+            !grid && (!!item.columns || (children.length>0 && children.every(inlineChild)));
         const gap=px(s[row?"column-gap":"row-gap"]??s.gap??props.gap?.toString());
         let text=item.run;
         if (s["text-transform"]==="uppercase") text=text.toUpperCase();
@@ -447,7 +505,7 @@ R"panel(    function tree(node, parent, depth, budget) {
             text=String(props.placeholder||"Choose a file…").slice(0,120);
         }
         let h=px(s.height,height,stretch??0);
-        let w=px(s.width,width,img&&h ? h : width-ml-mr);
+        let w=cellWidth ?? px(s.width,width,img&&h ? h : width-ml-mr);
         if (img && !h) h=w;
         w=Math.max(0,px(s["min-width"]),Math.min(w,px(s["max-width"],width,Infinity)));
         if (item.border) w=Math.max(w,pl+pr);
@@ -464,7 +522,8 @@ R"panel(    function tree(node, parent, depth, budget) {
         }
         const inside=Math.max(0,w-pl-pr);
         const flow=children.filter(c=>c.style.position!=="absolute");
-        const fixed=flow.map(c=>{
+        if (tag==="TABLE" && !grid && !flex) tableColumns(item,inside);
+        const fixed=item.columns ?? flow.map(c=>{
             const cs=c.style;
             const size=pixels(cs.width,c.fs,inside,-1);
             if (size>=0) return size+pixels(cs["margin-left"],c.fs,inside)+pixels(cs["margin-right"],c.fs,inside);
@@ -516,7 +575,7 @@ R"panel(    function tree(node, parent, depth, budget) {
             if (s["justify-content"]==="center") item.align=1;
             else if (["end","flex-end"].includes(s["justify-content"])) item.align=2;
         }
-        const wrapInline=row && !flex && s["white-space"]!=="nowrap";
+        const wrapInline=row && !flex && !item.columns && s["white-space"]!=="nowrap";
         let lineTop=0;
         const gridHeight=grid ? gridLayout(item,flow,inside,h,pl,pt) : undefined;
         if (gridHeight!=null) used=gridHeight;
@@ -526,7 +585,7 @@ R"panel(    function tree(node, parent, depth, budget) {
             // not the already resolved width from the sizing pass.
             const basis=c.style.width?.endsWith("%") ? inside : fixed[i];
             if (wrapInline && (fixed[i]>=inside || fixed[i]<0)) c.inlineRun=true;
-            layout(c,row ? (fixed[i]<0 ? (wrapInline?inside:space/auto) : basis) : inside,h);
+            layout(c,row ? (fixed[i]<0 ? (wrapInline?inside:space/auto) : basis) : inside,h,undefined,item.columns?.[i]);
             if (wrapInline && offset>0 && offset+c.outerW>inside) {
                 lineTop=used;
                 offset=0;
@@ -541,6 +600,7 @@ R"panel(    function tree(node, parent, depth, budget) {
                 used=offset-gap;
             }
         }
+        if (item.columns) h=Math.max(h,used+pt+pb);
         if (!h && px(s.height,height,-1)!==0) h=used+pt+pb;
         h=Math.max(0,px(s["min-height"],height),Math.min(h,px(s["max-height"],height,Infinity)));
         if (item.border) h=Math.max(h,pt+pb);
@@ -1027,7 +1087,11 @@ R"panel(    function send(node,prop,value) {
         if (!dialog || !hit.id || props.disabled || props.readOnly || !node.isConnected) return false;
         focus(node);
         if (hit.y<0 || hit.y+hit.h>scroll.page) { revealFocus=true; return true; }
-        if (hit.role==="file") return [hit.id,0,props.multiple?1:0,String(props.accept??"").slice(0,512)];
+        if (hit.role==="file") {
+            if (props.bpPaths) return [hit.id,0,props.multiple?1:0,String(props.accept??"").slice(0,512)];
+            node.click();
+            return true;
+        }
         const selection=canSelect(hit) ? (document.bpEditorPreview?.field===node ? 2 : 1) : 0;
         return [hit.id,Math.min(4096,Math.max(1,Number(props.maxLength)||4096)),node.tagName==="TEXTAREA"?1:0,selection];
     }
@@ -1035,7 +1099,7 @@ R"panel(    function send(node,prop,value) {
         const hit=hits.find(h=>h.id===id && h.role==="file");
         if (!hit || !dialog || !hit.node.isConnected || !dialog.contains(hit.node)) return false;
         const {node}=hit, p=node.props||node;
-        if (p.disabled || p.type!=="file") return false;
+        if (p.disabled || p.type!=="file" || !p.bpPaths) return false;
         return send(node,"onChange",{type:"change",target:node,currentTarget:node,paths,failed});
     }
     function finishEdit(id,value,shortcut) {

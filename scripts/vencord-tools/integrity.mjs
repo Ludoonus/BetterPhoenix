@@ -23,7 +23,7 @@ export async function assetBytes(item) {
 export async function toolHashes() {
     const files = ["scripts/vencord-aliases.mjs",
         ...["build.mjs", "catalog.mjs", "embed.mjs", "integrity.mjs", "compiler.js", "load.js", "package.json", "package-lock.json", "LICENSE-vap-core.txt", "NOTICE.txt",
-            "assets.json", "compiler.min.js", "host.min.js", "url.cjs", "url.min.js"].map(name => tools + name),
+            "assets.json", "compiler.min.js", "host.min.js", "url.cjs", "url.min.js", "syntax.cjs", "syntax.min.js"].map(name => tools + name),
         ...(await readdir(path.join(root, host))).filter(name => /\.(?:cjs|jsx?)$/.test(name)).map(name => host + name)];
     const assets = JSON.parse(await readFile(path.join(root,tools,"assets.json"),"utf8"));
     for (const item of assets) await assetBytes(item);

@@ -9,7 +9,7 @@ export async function embedVencordTools(output) {
   if (expected.replaceAll("\r\n", "\n") !== await toolHashes())
     throw Error("Rebuild the embedded importer after changing host modules. See docs/VENCORD_COMPAT.md.");
   let header = "#pragma once\n#include <string>\n#include <string_view>\nnamespace bp::vencord {\n";
-  for (const kind of ["compiler", "host", "url"]) {
+  for (const kind of ["compiler", "host", "url", "syntax"]) {
     const source = (await readFile(new URL(kind + ".min.js", import.meta.url), "utf8")).replaceAll("\r\n", "\n");
     if (source.includes(')bpjs"') || /[^\x01-\x7f]/.test(source)) throw Error("Unexpected bundle encoding");
     header += "inline std::string " + kind + "Code() {\nstd::string s;\ns.reserve(" + source.length + ");\n";

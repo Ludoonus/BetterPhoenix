@@ -41,7 +41,7 @@ test('studio uploads a local background and exports a portable native bundle', a
   const page = await (await fetch(origin)).text();
   const token = page.match(/name="betterphoenix-token" content="([a-f0-9]+)"/)[1];
   const headers = { 'X-BetterPhoenix-Token': token, 'Content-Type': 'application/json' };
-  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
   const upload = await fetch(`${origin}/api/wallpaper`, { method: 'POST', headers: { 'X-BetterPhoenix-Token': token }, body: png });
   assert.equal(upload.status, 201); const asset = await upload.json();
   const image = await fetch(`${origin}/wallpaper/${asset.path.split('/').pop()}`);

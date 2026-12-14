@@ -28,6 +28,10 @@ R"JS(
             if (value instanceof Set) return ["set", Array.from(value, child)];
             if (value instanceof Map) return ["map", Array.from(value, ([k,v]) => [child(k), child(v)])];
             if (Array.isArray(value)) return ["array", Array.from(value, child)];
+            const binary = workerApi?.encoded(value);
+            if (binary !== undefined) return value instanceof workerApi.File
+                ? ["file",new Binary(binary),value.type,value.name,value.lastModified]
+                : ["blob",new Binary(binary),value.type];
             if (typeof value === "object" && [null, Object.prototype].includes(Object.getPrototypeOf(value)))
                 return ["object", Object.keys(value).map(k => [k, child(value[k])])];
             throw new TypeError("Unsupported database value");
@@ -40,11 +44,47 @@ R"JS(
                 case "bigint": return BigInt(data);
                 case "date": return new Date(data);
                 case "set": return new Set(data.map(unpack));
+                case "blob": return new (localWorkers().Blob)([Uint8Array.fromBase64(data.text)],{type:value[2]});
+                case "file": return new (localWorkers().File)([Uint8Array.fromBase64(data.text)],value[3],
+                    {type:value[2],lastModified:value[4]});
                 case "map": return new Map(data.map(([k,v]) => [unpack(k), unpack(v)]));
                 case "array": return data.map(unpack);
                 case "object": return Object.fromEntries(data.map(([k,v]) => [k, unpack(v)]));
                 default: throw new Error("Unknown database record");
             }
+        }
+        // User objects are always tagged arrays in pack(). Only the codec
+        // below can emit an untagged reference into the binary side data.
+        class Binary {
+            constructor(text) { this.text=text; }
+        }
+        function save(id, stores) {
+            let bytes="";
+            const index=stringify([...stores], (key,value) => {
+                if (!(value instanceof Binary)) return value;
+                const start=bytes.length;
+                if (start+value.text.length>1024*1024) throw RangeError("Plugin storage limit reached");
+                bytes+=value.text;
+                return {start,end:bytes.length};
+            });
+            put(id,index,bytes);
+        }
+        function load(id, index) {
+            if (index === undefined) return new Map();
+            let bytes="";
+            return new Map(parse(index,(key,value) => {
+                if (!value || typeof value!=="object" || Array.isArray(value)) return value;
+                const {start,end}=value;
+                if (!Number.isInteger(start) || !Number.isInteger(end) ||
+                    start<0 || end<start || end>1024*1024) throw Error("Invalid binary reference");
+                while (bytes.length<end) {
+                    const part=get("B"+Math.floor(bytes.length/65536)+":"+id);
+                    if (!part || part.length<Math.min(65536,end-bytes.length))
+                        throw Error("Missing binary data");
+                    bytes+=part;
+                }
+                return new Binary(bytes.slice(start,end));
+            }));
         }
         function transaction(db, id, name, mode) {
             if (mode !== "readonly" && mode !== "readwrite") throw new TypeError("Invalid transaction mode");
@@ -93,7 +133,7 @@ R"JS(
             // synchronously by a read's success callback.
             later(() => {
                 try {
-                    const stores = new Map(parse(get(id)));
+                    const stores = load(id,get(id));
                     const rows = new Map(stores.get(name));
                     for (const {req,run} of pending) {
                         if (!active) break;
@@ -102,7 +142,7 @@ R"JS(
                     if (!active) throw new Error("Transaction aborted");
                     if (mode === "readwrite") {
                         stores.set(name, [...rows]);
-                        put(id, stringify([...stores]));
+                        save(id,stores);
                     }
                 } catch (error) {
                     active = false;
@@ -124,7 +164,7 @@ R"JS(
                     try {
                         if (version !== 1) throw new Error("Only database version 1 is supported");
                         const saved = get(id);
-                        const stores = new Map(saved === undefined ? [] : parse(saved));
+                        const stores = load(id,saved);
                         let upgrading = saved === undefined, closed = false;
                         const db = {
                             name, version,
@@ -142,7 +182,7 @@ R"JS(
                         if (upgrading) {
                             emit(req, "upgradeneeded", db);
                             upgrading = false;
-                            put(id, stringify([...stores]));
+                            save(id,stores);
                         }
                         emit(req, "success", db);
                     } catch (error) { fail(req, error); }

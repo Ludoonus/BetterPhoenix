@@ -541,6 +541,12 @@ async function build(config) {
             !bd.stdout.includes('PASS consecutive shortcut delivery and final theme state') ||
             !bd.stdout.includes('PASS BdApi.Themes metadata, aliases, state, coalescing, worker refresh and stale requests') ||
             !bd.stdout.includes('PASS asynchronous BD and Vencord startup, rollback, retry and stop') ||
+            !bd.stdout.includes('PASS BetterDiscord scripted frames timing cancellation visible progress hidden pause and idle return') ||
+            !bd.stdout.includes('PASS one-shot DOM insertion immediate existing parent removal and cancellation') ||
+            !bd.stdout.includes('PASS shared markup fragments order click serialization and atomic limits') ||
+            !bd.stdout.includes('PASS lazy grammars balanced syntax spans inert markup and React child transitions') ||
+            !bd.stdout.includes('PASS concurrent binary database edits cannot mix revisions or remove unrelated keys') ||
+            !bd.stdout.includes('PASS structured file clone, multi-record reload and binary quota rollback') ||
             !bd.stdout.includes('PASS Blob URLs, isolated worker messages, binary transfers, bounds, errors and cancellation') ||
             !bd.stdout.includes('PASS sprite CSS crop, size, position, repeat, alpha, resize, move and removal') ||
             !bd.stdout.includes('PASS 100 worker reloads and busy child cancellation') ||
