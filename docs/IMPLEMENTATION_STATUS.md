@@ -380,6 +380,14 @@ The [folder package tests](../native/plugins/compat/bd_package_tests.cpp) cover 
 
 ## Original plugin evidence
 
+### Panel connection status
+
+The **Plugins** tab reports **Attached to Phoenix**, **Separate windows** or **Some windows separate** for visible panels, sprites, dialogs and toast stacks. Without a visible surface, **Plugins ready** means that a client is available. The [worker](../native/plugins/worker.hpp) reports only a window identity and a mode on its existing timer. It never sends frame contents for this status. The [manager](../native/desktop/main.cpp) ignores reports for another window.
+
+The [packaged worker test](../native/probe/packaged_visuals.inc) uses a private offscreen client and the actual portable executable. It holds back the first commit, checks that the separate window remains visible, then verifies the confirmed frame and cloaked fallback across 64 moves, hiding, restoration, disconnect and reconnect. Display latency requires a separate measurement.
+
+With a separate test profile on Phoenix 2.0.101321, a visible sprite and a BetterDiscord notice both reported **Separate windows**. The indicator cleared after disabling the sprite and after the notice, confirmation and toast disappeared. The original player used a muted session. On the 317 × 156 pixel panel, Input Options took 157 × 156 pixels and Output Options took 100 × 156. Both holes matched independent menu measurements, rejected plugin clicks and disappeared when the menus closed. There was no voice call during these checks.
+
 ### Native account panel checks
 
 Phoenix 2.0.101321 exposed the account controls through Windows accessibility IDs. Tests on a 96 DPI display used all six original SpotifyControls files from the pinned Vencord archive and a muted Windows player. The following rectangles were measured with the same client size. The left column shows the height of the whole native group, including voice controls when present.

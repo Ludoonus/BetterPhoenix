@@ -82,7 +82,8 @@ try {
       throw Error('Expected an unlinked desktop UI probe in the project build directory.');
     const live = await execute(probe, [path.join(temporary, 'betterphoenix.exe'), '--live-plugins'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
-    if (!live.stdout.includes('PASS live tray reopen keyboard session and sprite continuity') ||
+    if (!live.stdout.includes('PASS live separate visual status, restart, disable, dismissal and idle recovery') ||
+        !live.stdout.includes('PASS live tray reopen keyboard session and sprite continuity') ||
         !live.stdout.includes('PASS live Phoenix BetterDiscord toast after dismissal, placement, click-through and expiry') ||
         !live.stdout.includes('PASS live Phoenix BetterDiscord centered React dialog backdrop confirmation and teardown') ||
         !live.stdout.includes('PASS live Phoenix BetterDiscord notice width placement native action dismissal cleanup') ||
@@ -97,6 +98,16 @@ try {
   for (const { relative, content } of builtins.files) {
     const installed = await readFile(path.join(data, '.local', 'bundled', relative));
     if (!installed.equals(content)) throw new Error('Packaged plugin differs from source: ' + relative);
+  }
+  if (args.includes('--check-visuals') || args.includes('--live-plugins')) {
+    const probe = path.resolve(project, option('--test-dir', 'build/desktop'), 'composition-test.exe');
+    if (await realpath(probe) !== probe || !probe.startsWith(path.join(project, 'build') + path.sep))
+      throw Error('Expected the native composition test in the project build directory.');
+    const result = await execute(probe, ['--packaged-visuals'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 60000, maxBuffer: 65536 });
+    if (!result.stdout.includes('PASS packaged worker confirms client frames, 64 moves, hidden, restored, disconnected and reattached'))
+      throw Error('Missing packaged connection and fallback evidence.');
+    console.log(result.stdout.trim());
   }
   // Each editor check gets the same verified binary and a new portable
   // profile. Earlier settings or a running plugin must not help it pass.

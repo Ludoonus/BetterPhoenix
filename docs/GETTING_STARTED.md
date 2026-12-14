@@ -345,7 +345,7 @@ Enable a plugin from **Plugins**. For themes, open **Themes**, choose which ones
 ### Start a plugin
 
 1. Start Discord Phoenix normally and leave its window visible. You can also open BetterPhoenix first.
-2. Open **Plugins**. When you see **Plugins ready**, [browse Vencord](LOCAL_PLUGINS.md#browse-vencord) or [import your own files](LOCAL_PLUGINS.md#bring-your-betterdiscord-folder). Plugins work without **Connect Phoenix**. For smoother movement, [connect the native renderer](#2-connect).
+2. Open **Plugins**. When you see **Plugins ready** or an existing panel status, [browse Vencord](LOCAL_PLUGINS.md#browse-vencord) or [import your own files](LOCAL_PLUGINS.md#bring-your-betterdiscord-folder). Plugins work without **Connect Phoenix**. For smoother movement, [connect the native renderer](#2-connect).
 3. Select a plugin you trust, review its permissions and choose **Enable**. Use **Settings** if available. You can close the editor to the system tray while the plugin runs.
 
 For a quick visual check, enable the bundled Oneko and move the pointer inside Phoenix. The cat should follow without blocking clicks.
@@ -400,6 +400,8 @@ Quit Discord from the system tray, then choose **Client → Connect Phoenix**. T
 
 After an update, quit Discord from the system tray and reconnect once from the updated folder. Keep that copy of BetterPhoenix running. The connected renderer moves supported panels, sprites, notifications, dialogs, current page outlines and in-bounds menus and tooltips with Phoenix. A menu or label that crosses the edge opens in a separate window so the whole item stays visible.
 
+While **Plugins** is open, the top right shows how visible plugin panels, sprites, dialogs and toast stacks are drawn. The indicator updates on the usual status check. Tooltips, popups and the current page outline do not change this indicator.
+
 **If plugins trail during a drag**, check that you started Phoenix through **Connect Phoenix** in the same copy of BetterPhoenix that is running your plugins. Starting Discord normally uses separate windows for plugin visuals. Reconnecting keeps the plugins you already installed.
 
 To use Discord without a theme, quit Discord from the system tray and choose **Open Discord normally**. Enabled plugins can still appear while the manager is open. This starts the selected installed Phoenix client directly and leaves saved settings alone. For a custom location outside the detected installations, use your Discord shortcut.
@@ -410,7 +412,10 @@ The normal Discord shortcut stays unchanged. The renderer can keep watching save
 
 | State | Meaning |
 | --- | --- |
-| Plugins ready | The manager found a visible window for overlays. Each plugin may have other requirements, such as active music. |
+| Plugins ready | Phoenix is available. A plugin may need a track, an open page or another condition before it shows anything. |
+| Attached to Phoenix | The connected renderer has acknowledged the visible plugin surfaces. They move with Phoenix. |
+| Separate windows | The visible plugin surfaces use separate windows. Quit Discord from its tray icon and choose **Client → Connect Phoenix** in this copy of BetterPhoenix. |
+| Some windows separate | Only some visible surfaces have attached. If this persists, close any open plugin dialog and reconnect from this folder. |
 | Waiting for Phoenix | Restore the selected native client or check the version under Client. |
 | Choose a client | Several clients are open. Select one under Client → Advanced. |
 | Theme off | No theme renderer is reporting in this profile. Plugins can still run. |

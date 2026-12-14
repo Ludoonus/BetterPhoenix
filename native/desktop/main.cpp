@@ -646,6 +646,7 @@ private:
     bool navigating_{};
     ULONGLONG nextInventoryCheck_ = 0;
     std::wstring connectionText_;
+    bp::VisualState pluginVisuals_=bp::VisualState::none;
     bp::NativeStatus native_;
     std::string pendingRevision_;
     std::wstring nativeFeedback_;
@@ -1212,12 +1213,19 @@ private:
         } else pluginClient_={};
         syncNavigation();
         if (before!=pluginClient_.target.handle || ambiguous!=pluginClient_.ambiguous) invalidate();
+        const auto window=pluginClient_.target.handle;
+        const auto visuals=page_==2 && window && IsWindowVisible(window) && !IsIconic(window)
+            ? plugins_.visuals(window) : bp::VisualState::none;
+        if (visuals!=pluginVisuals_) { pluginVisuals_=visuals; invalidate(); }
         std::wstring state=L"Theme off";
         if (page_==2) {
             if (options_.noPluginWindows) state=L"Overlays off";
             else if (!scanned_) state=L"Looking for Phoenix";
             else if (pluginClient_.ambiguous) state=L"Choose a client";
-            else state=pluginClient_.target.handle ? L"Plugins ready" : L"Waiting for Phoenix";
+            else if (visuals==bp::VisualState::attached) state=L"Attached to Phoenix";
+            else if (visuals==bp::VisualState::separate) state=L"Separate windows";
+            else if (visuals==bp::VisualState::mixed) state=L"Some windows separate";
+            else state=window ? L"Plugins ready" : L"Waiting for Phoenix";
         } else if (native_.online) {
             state=native_.phase==L"error" ? L"Theme unavailable" : L"Connected";
         } else if (page_==3 && pluginClient_.target.handle) state=L"Plugins ready";
@@ -1229,6 +1237,9 @@ private:
     const wchar_t* pluginDescription() const {
         if (options_.noPluginWindows) return L"Plugin windows are off for this session.";
         if (pluginClient_.ambiguous) return L"Several clients are open. Pick one in Client → Advanced.";
+        if (pluginVisuals_==bp::VisualState::separate || pluginVisuals_==bp::VisualState::mixed)
+            return L"To sync movement, quit Discord from the tray and choose Client → Connect Phoenix.";
+        if (pluginVisuals_==bp::VisualState::attached) return L"Visible plugin panels move with the Phoenix window.";
         if (pluginClient_.target.handle) return L"Enable a plugin to use it in the open Phoenix window.";
         if (!manualClient_.empty()) return L"Open the selected Phoenix version or choose Client → Find again.";
         return L"Open Discord Phoenix to see plugin panels. You can enable plugins now.";
@@ -3293,7 +3304,7 @@ private:
             label(dc, selectedClient_.empty() ? L"Install Phoenix for Windows or choose its location under Advanced." :
                   native_.online ? L"Connected. Quit Discord from the tray before starting it again." :
                   pluginClient_.ambiguous ? L"Choose the open version you want under Advanced." :
-                  pluginClient_.target.handle ? L"Plugins are ready. Quit Discord first to connect your theme." :
+                  pluginClient_.target.handle ? L"Quit Discord from the tray, then connect to sync plugin movement and apply your theme." :
                   L"Open Phoenix for plugins or connect to apply a theme.", left + 20, 182, content - 40, 36);
             if (advancedClient_) {
                 label(dc, L"Phoenix installations", left, 316, content - 150, 24, true, kText);

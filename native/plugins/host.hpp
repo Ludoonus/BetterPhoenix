@@ -8,6 +8,7 @@
 #include "../plugins/plugin_api.hpp"
 #include "compat/addon_catalog.hpp"
 #include "panel_appearance.hpp"
+#include "visual_state.hpp"
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -93,6 +94,7 @@ public:
     bool hasRunning() const;
     std::wstring stopTimedOut();
     std::wstring takeNotice();
+    VisualState visuals(HWND client) const;
     HWND keyboardPanel(const std::wstring& id);
     MusicSources musicSources(const std::wstring& id);
     bool selectMusicSource(const std::wstring& id, const std::wstring& source);

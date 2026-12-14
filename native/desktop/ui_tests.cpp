@@ -1078,7 +1078,8 @@ void verifyManagedMusic(const fs::path& exe, DWORD secondPid) {
     OwnedApp app;
     const auto open = [&] {
         launch(app, exe, {}, {}, {}, PluginWindows::Automatic);
-        wait(app, [&]{ return text(control(app,701)) == L"Plugins ready"; }, "Open a supported Phoenix window");
+        wait(app, [&]{ const auto state=text(control(app,701));
+            return state==L"Plugins ready" || state==L"Separate windows"; }, "Open a supported Phoenix window");
         send(control(app,813), WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"SpotifyControls"));
         require(send(control(app,810), LB_GETCOUNT) == 1, "Missing original plugin");
     };
@@ -1124,6 +1125,8 @@ void verifyManagedMusic(const fs::path& exe, DWORD secondPid) {
     wait(app, [&]{ return connected(first) && actual.PlaybackState() == Playback::Playing; },
          "The original plugin did not connect to the selected test source", 8000);
     wait(app, [&]{ return layer(original)!=nullptr; }, "The selected source has no visible account panel", 8000);
+    wait(app,[&]{return text(control(app,701))==L"Separate windows";},
+        "A visible standalone player was not reported as a separate window");
     RECT measured{};
     // The pinned unthemed component includes its one-pixel bottom border.
     require(GetClientRect(layer(original),&measured) &&
@@ -1829,8 +1832,11 @@ void verifyLivePlugins(const fs::path& exe) {
     const HWND client=choice.target.current();
     require(client && !choice.ambiguous,"Open exactly one installed native Phoenix client and leave it visible");
     const auto ready=[&]{
-        wait(app,[&]{return text(control(app,701))==L"Plugins ready" &&
-            plugin_client::samePath(text(control(app,603)),choice.target.executable);},
+        wait(app,[&]{
+            const auto state=text(control(app,701));
+            return (state==L"Plugins ready" || state==L"Separate windows") &&
+                plugin_client::samePath(text(control(app,603)),choice.target.executable);
+        },
             "The portable manager did not automatically select the open client");
         require(!model.nativeStatus().online && !fs::exists(data/L".local/native/status.json"),
             "Overlay-only use must not report a theme session");
@@ -1856,7 +1862,12 @@ void verifyLivePlugins(const fs::path& exe) {
     require(send(control(app,810),LB_GETCOUNT)==1 && text(control(app,811))==L"Enable",
         "The fresh package should list just the disabled bundled plugin");
     click(app,811);
+    const auto standalone=[&]{
+        wait(app,[&]{return text(control(app,701))==L"Separate windows";},
+            "Standalone visuals must be distinguished from a connected frame");
+    };
     const HWND first=checkSprite();
+    standalone();
     reopenProfile(app, exe, data, true);
     require(checkSprite()==first,"Reopening changed the live plugin surface");
     std::puts("PASS live tray reopen keyboard session and sprite continuity");
@@ -1888,8 +1899,10 @@ void verifyLivePlugins(const fs::path& exe) {
     launch(app,exe,{},{},{},PluginWindows::Automatic);
     ready();
     const auto resumed=checkSprite();
+    standalone();
     click(app,811);
-    wait(app,[&]{return !IsWindow(resumed) && workers(app,exe).empty();},"Disable left an overlay or worker running");
+    wait(app,[&]{return !IsWindow(resumed) && workers(app,exe).empty() && text(control(app,701))==L"Plugins ready";},
+        "Disable left an overlay, worker or stale visual status");
     close(app, SC_CLOSE);
     // Send input only to the isolated plugin worker, never to Discord.
     const auto source=folder/L"NoticeCheck.plugin.js";
@@ -1925,6 +1938,7 @@ void verifyLivePlugins(const fs::path& exe) {
         bar=sample.notice;
         return bar && sample.count==1 && choice.target.current()==client;
     },"Missing notice at the top of Phoenix");
+    standalone();
     RECT area{};
     require(GetClientRect(bar,&area)!=FALSE,"Lost the notice layer");
     POINT pos{area.right-84,18};
@@ -1953,11 +1967,14 @@ void verifyLivePlugins(const fs::path& exe) {
         return feedback && choice.target.current()==client;
     },"Missing click-through feedback on Phoenix");
     wait(app,[&]{return !IsWindow(feedback) && !layer(pid).toast;},"Toast survived expiry");
+    wait(app,[&]{return text(control(app,701))==L"Plugins ready";},
+        "An invisible plugin still claimed a visible panel after its last toast expired");
     require(WaitForSingleObject(children.front().get(),0)==WAIT_TIMEOUT,"Dismissal stopped the worker");
     click(app,811);
     wait(app,[&]{return workers(app,exe).empty();},"Notice worker survived disable");
     click(app,816);
     close(app);
+    std::puts("PASS live separate visual status, restart, disable, dismissal and idle recovery");
     std::puts("PASS live Phoenix BetterDiscord toast after dismissal, placement, click-through and expiry");
     std::puts("PASS live Phoenix BetterDiscord centered React dialog backdrop confirmation and teardown");
     std::puts("PASS live Phoenix BetterDiscord notice width placement native action dismissal cleanup");

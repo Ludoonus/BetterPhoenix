@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "layer_motion.hpp"
+#include "../visual_state.hpp"
 #include "client_layer.hpp"
 #include "panel_occlusion.hpp"
 #include "panel_paint.hpp"
@@ -94,6 +95,9 @@ public:
         display_.present(frame_.data(),bounds_,occlusion_.cutouts(),frameChanged_);
         frameChanged_=false;
         return true;
+    }
+    VisualState visuals(HWND client) const {
+        return visibleLayer(window_,client,display::toastKey,display_.active());
     }
     bool active() const { return !JS_IsUndefined(root_); }
     bool update(JSContext* ctx, HWND client, POINT origin, int w, int h, JSValue css, bool top) {

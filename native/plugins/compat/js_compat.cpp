@@ -1087,6 +1087,15 @@ void JsCompatRuntime::setPanelCss(const std::string& css) {
     i->requestInputFrame();
 }
 
+VisualState JsCompatRuntime::visuals(HWND client) const {
+    const auto* i=impl_;
+    if (!i || !client) return VisualState::none;
+    auto result=visibleLayer(i->overlay,client,panel::display::layerKey,
+        i->dialogInput ? i->dialogFrame.active() : i->display.active());
+    for (const auto& stack:i->toasts) result=combineVisuals(result,stack.visuals(client));
+    return result;
+}
+
 HWND JsCompatRuntime::keyboardPanel() const {
     auto* i=impl_;
     return i && i->controls && !i->controls->items.empty() && IsWindowVisible(i->overlay) ? i->overlay : nullptr;

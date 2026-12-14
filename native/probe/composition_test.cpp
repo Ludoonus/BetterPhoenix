@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../plugins/compat/client_layer.hpp"
+#include "../plugins/worker.hpp"
 #include "../desktop/navigation_bounds.hpp"
 #include "../desktop/navigation_surface.hpp"
 #include "../plugins/compat/panel_tooltip.hpp"
@@ -682,10 +683,12 @@ int connection() {
     std::puts("PASS worker handoff, transparent input window, client-only motion, fallback, reconnection and retirement");
     return 0;
 }
+#include "packaged_visuals.inc"
 } // namespace
 
 int wmain(int argc,wchar_t** argv) {
     if (argc==1) return transport();
+    if (argc==2 && !wcscmp(argv[1],L"--packaged-visuals")) return packagedVisuals();
     if (argc==2 && !wcscmp(argv[1],L"--connection")) return connection();
     if (argc==5 && (!wcscmp(argv[1],L"--layer") || !wcscmp(argv[1],L"--modal"))) {
         const auto number=[](const wchar_t* s){return _wcstoui64(s,nullptr,10);};

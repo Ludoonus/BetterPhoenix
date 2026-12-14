@@ -15,7 +15,7 @@ namespace bp::addon {
 // identity before launch and updates the client window only on status changes.
 // This is fault containment, not a sandbox for arbitrary native code.
 struct Channel {
-    static constexpr DWORD version=16;
+    static constexpr DWORD version=17;
     DWORD protocol, settingsOnly;
     enum Dialog : LONG { Waiting, Open, Closed };
     volatile LONG dialog;
@@ -178,6 +178,7 @@ struct Channel {
     }
     volatile LONG ready, stopping, hasNotice, panel;
     volatile LONG64 client, lastTick;
+    VisualReport visuals;
     void bind(HWND window) {
         DWORD pid = 0;
         if (window) GetWindowThreadProcessId(window, &pid);
@@ -306,6 +307,8 @@ public:
         }
         return true;
     }
+
+    VisualState visuals(HWND client) const { return mapping_.data->visuals.read(client); }
 
     HWND keyboardPanel() const {
         auto& c=*mapping_.data;
@@ -455,6 +458,7 @@ inline int runWorker(HANDLE handle) {
         InterlockedExchange64(&c.lastTick, GetTickCount64());
         InterlockedExchange(&c.ready, 1);
         MSG message{};
+        ULONGLONG nextVisualCheck{};
         while (!InterlockedCompareExchange(&c.stopping, 0, 0) && GetMessageW(&message, nullptr, 0, 0) > 0) {
             c.receiveRegistry(host);
             TranslateMessage(&message);
@@ -467,7 +471,15 @@ inline int runWorker(HANDLE handle) {
                 c.shortcutKeys.complete();
             }
             if (message.message != WM_TIMER) continue;
-            InterlockedExchange64(&c.lastTick, GetTickCount64());
+            const auto now=GetTickCount64();
+            InterlockedExchange64(&c.lastTick,now);
+            // Use the existing heartbeat. Never wake a hidden or idle worker
+            // to report a frame or query JavaScript from the manager.
+            if (!configuring && now>=nextVisualCheck) {
+                nextVisualCheck=now+500;
+                const auto client=c.resolve();
+                c.visuals.publish(client,host.visuals(client));
+            }
             if (!host.stopTimedOut().empty()) return 3;
             c.receiveCss(host);
             if (media) c.updateSources(host,id);

@@ -396,6 +396,18 @@ std::vector<PluginInfo> PluginHost::scan() {
     return {impl_->plugins.begin(), impl_->plugins.end()};
 }
 
+VisualState PluginHost::visuals(HWND client) const {
+    if (!client) return VisualState::none;
+    auto result=VisualState::none;
+    for (const auto& [id,worker]:impl_->workers)
+        result=combineVisuals(result,worker->visuals(client));
+    for (const auto& plugin:impl_->plugins) {
+        const auto* js=static_cast<const compat::JsCompatRuntime*>(plugin.jsRuntime);
+        if (js) result=combineVisuals(result,js->visuals(client));
+    }
+    return result;
+}
+
 HWND PluginHost::keyboardPanel(const std::wstring& id) {
     const auto it = impl_->workers.find(id);
     if (it != impl_->workers.end()) return it->second->keyboardPanel();

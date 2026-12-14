@@ -16,6 +16,7 @@
 #define BETTERPHOENIX_JS_COMPAT_HPP
 #include "addon_catalog.hpp"
 #include "../panel_appearance.hpp"
+#include "../visual_state.hpp"
 #include <filesystem>
 #include <memory>
 #include <functional>
@@ -50,6 +51,7 @@ public:
     bool loadStorage(const std::filesystem::path& workspace, const std::wstring& id);
     // A failed module or start callback must not commit partially initialized settings.
     bool flushStorage(bool accept = false);
+    VisualState visuals(HWND client) const;
     HWND keyboardPanel() const;
     void setPanelCss(const std::string& css);
     void setPanelAppearance(const PanelAppearance& appearance);
