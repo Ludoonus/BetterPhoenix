@@ -393,6 +393,7 @@ void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_pt
         SendMessageW(layer,WM_MOUSELEAVE,0,0);
         runtime.tick();
         check(aligned() && green()==0 && handle()<100,"The original seek handle was visible before hover");
+        const auto resting=pixels;
         saveFrame(capture/L"phoenix-paused.png",pixels,width,height);
         SendMessageW(layer,WM_MOUSEMOVE,0,MAKELPARAM(width/2,y));
         until([&] {
@@ -401,8 +402,30 @@ void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_pt
         },"The original hover rule did not show the active track and thumb");
         saveFrame(capture/L"phoenix-hover.png",pixels,width,height);
         SendMessageW(layer,WM_MOUSELEAVE,0,0);
-        until([&] { runtime.tick(); return aligned() && green()==0 && handle()<100; },
-            "The original seek handle did not disappear on pointer exit");
+        // A partially faded thumb already has no fully opaque center
+        // pixels. Wait for the original CSS transition to finish.
+        until([&] { runtime.tick(); return aligned() && pixels==resting; },
+            "Pointer exit did not restore the original resting frame");
+        saveFrame(capture/L"phoenix-restored.png",pixels,width,height);
+        const auto scheme=[&](const std::string& css,const wchar_t* name) {
+            runtime.setPanelCss(css);
+            runtime.tick();
+            check(bp::test::pumpPanel(runtime,225) && aligned(),"The palette moved or hid the component");
+            saveFrame(capture/name,pixels,width,height);
+            return pixels;
+        };
+        const auto legacy=scheme(R"CSS(:root {
+            --text-normal:#c198ff;--header-primary:#c198ff;--interactive-normal:#a068ff;
+            --interactive-active:#7862fd;--background-secondary:#060609;--background-primary:#060609;
+        })CSS",L"phoenix-legacy.png");
+        const auto current=scheme(R"CSS(:root {
+            --text-default:#c198ff;--text-strong:#c198ff;--interactive-icon-default:#a068ff;
+            --interactive-icon-active:#7862fd;--background-base-lower:#060609;--background-base-low:#060609;
+        })CSS",L"phoenix-current.png");
+        const auto cleared=scheme("",L"phoenix-cleared.png");
+        check(resting!=legacy && legacy==current && cleared==resting,
+            "Legacy and current colors should match and reset to the original pixels");
+        std::puts("PASS Phoenix original player legacy and current colors match and clear to resting pixels");
         std::puts("PASS Phoenix original midpoint, hover track, thumb, pointer exit and unchanged account bounds");
     }
     fixture.Close();

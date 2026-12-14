@@ -23,10 +23,12 @@ BetterPhoenix brings themes, Quick CSS and a growing set of original BetterDisco
 
 1. **[Download the Windows x64 ZIP](https://github.com/Ludoonus/BetterPhoenix/releases/latest/download/BetterPhoenix-windows-x64.zip)** and extract the entire archive to a writable folder.
 2. Open **betterphoenix.exe**. Keep the adjacent **data** folder with your app. It contains your settings, images and plugins.
-3. If Discord is running, quit it from the system tray. Choose **Client → Connect Phoenix** in BetterPhoenix. It finds the native client automatically. Keep BetterPhoenix running in the tray for plugins. [See how window movement works](docs/VENCORD_COMPAT.md#placement-in-phoenix).
+3. If Discord is running, quit it from the system tray. Choose **Client → Connect Phoenix** in BetterPhoenix. It finds the native client automatically. Keep BetterPhoenix running in the tray for plugins.
 
 > [!IMPORTANT]
 > This unsigned Windows 10/11 x64 preview requires the native Discord Phoenix desktop client. Mobile access alone is insufficient. [Verify the download](docs/GETTING_STARTED.md#verify-the-download) before running it.
+
+With a visible plugin panel, open **Plugins** and look for **Attached to Phoenix**. If panels trail behind the window, [check the connection](docs/GETTING_STARTED.md#2-connect).
 
 Already installed? Choose **Updates → Check now**, then **Restart to update**. Quit Discord from the tray and reconnect once to load the [new renderer](docs/VENCORD_COMPAT.md#placement-in-phoenix). For v0.1.4 or earlier, [move to the new ZIP once](docs/UPDATES.md#upgrade-from-v014-or-earlier).
 
@@ -36,7 +38,7 @@ Already installed? Choose **Updates → Check now**, then **Restart to update**.
 | --- | --- |
 | [Wallpaper](docs/GETTING_STARTED.md#make-it-yours) | Drop or paste an image into **Background**. Pick **Fill** or **Fit**, position it and select **Save and apply**. |
 | [Themes](docs/GETTING_STARTED.md#install-and-manage-themes) | Add a CSS file, folder, ZIP or HTTPS link. Reorder layers or disable them independently. Try [Lagoon](examples/Lagoon.theme.css). |
-| [Quick CSS](docs/GETTING_STARTED.md#give-plugin-panels-a-shared-palette) | Give panels a shared palette, adjust [transparency](docs/GETTING_STARTED.md#panel-and-border-transparency) or [use a gradient](docs/GETTING_STARTED.md#use-a-css-gradient) as your wallpaper. |
+| [Quick CSS](docs/GETTING_STARTED.md#give-plugin-panels-a-shared-palette) | Reuse [older theme colors](docs/VENCORD_COMPAT.md#theme-variable-names), adjust [transparency](docs/GETTING_STARTED.md#panel-and-border-transparency) or [use a gradient](docs/GETTING_STARTED.md#use-a-css-gradient) as your wallpaper. |
 | [BetterDiscord](docs/LOCAL_PLUGINS.md#bring-your-betterdiscord-folder) | Drop trusted scripts onto **Plugins** or use **Import folder**. Review the files and permissions before enabling anything. |
 | [Vencord](docs/LOCAL_PLUGINS.md#browse-vencord) | Choose **Plugins → Browse Vencord** and filter by startup result. You can also import a [repository ZIP](docs/LOCAL_PLUGINS.md#install-from-a-zip) or [source folder](docs/LOCAL_PLUGINS.md#install-a-vencord-plugin). |
 

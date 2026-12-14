@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.29 — 2026-12-14
+
+- Check whether visible plugin surfaces are attached to Phoenix. Keep the active page outline aligned with the connected client.
+- Use 11 legacy and current CSS color pairs on plugin panels and override the round slider thumb in a theme.
+- Select text in supported plugin fields and inspect native startup timings on the original settings page. [Release notes](docs/releases/v0.1.29.md)
+
 ## 0.1.28 — 2026-12-14
 
 - Move plugin context menus with the connected client. Keep the full menu visible at the window edge and leave native popups clickable.

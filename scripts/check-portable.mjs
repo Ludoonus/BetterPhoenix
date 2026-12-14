@@ -529,17 +529,25 @@ try {
       if (!panel.stdout.includes('PASS Phoenix account row aligned original player and retirement'))
         throw Error('Missing live Phoenix placement and retirement result.');
       if (frames) {
-        if (!panel.stdout.includes('PASS Phoenix original midpoint, hover track, thumb, pointer exit and unchanged account bounds'))
+        if (!panel.stdout.includes('PASS Phoenix original player legacy and current colors match and clear to resting pixels') ||
+            !panel.stdout.includes('PASS Phoenix original midpoint, hover track, thumb, pointer exit and unchanged account bounds'))
           throw Error('Missing native player hover or pointer exit evidence.');
         const signature = Buffer.from('89504e470d0a1a0a', 'hex');
-        const [paused, hover] = await Promise.all(['phoenix-paused.png', 'phoenix-hover.png'].map(async name => {
+        const images = ['paused', 'hover', 'restored', 'legacy', 'current', 'cleared'];
+        const frameset = await Promise.all(images.map(async state => {
+          const name = 'phoenix-' + state + '.png';
           const png = await readFile(path.join(frames, name));
           if (png.length < 33 || !png.subarray(0, 8).equals(signature) ||
               !png.readUInt32BE(16) || !png.readUInt32BE(20)) throw Error('Invalid test panel image ' + name);
           return png;
         }));
-        if (!paused.subarray(16, 24).equals(hover.subarray(16, 24)) || paused.equals(hover))
-          throw Error('Hover must change the player image without moving its edges.');
+        const [paused, hover, restored, legacy, current, cleared] = frameset;
+        if (frameset.some(image => !paused.subarray(16, 24).equals(image.subarray(16, 24))))
+          throw Error('The test panel changed size during hover or styling.');
+        if (paused.equals(hover) || !paused.equals(restored))
+          throw Error('Pointer exit must fully restore the paused image after hover.');
+        if (paused.equals(legacy) || !legacy.equals(current) || !paused.equals(cleared))
+          throw Error('Legacy and current colors must match and reset to the same image.');
         console.log('Test panel images in ' + frames);
       }
       console.log(panel.stdout.trim());

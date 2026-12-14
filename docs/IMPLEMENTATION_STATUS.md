@@ -380,6 +380,12 @@ The [folder package tests](../native/plugins/compat/bd_package_tests.cpp) cover 
 
 ## Original plugin evidence
 
+### Player colors and pointer exit
+
+On December 14, two runs of the [live capture test](VENCORD_COMPAT.md#placement-in-phoenix) used the pinned SpotifyControls import with a silent two-minute track on Phoenix 2.0.101321 at 96 DPI. All six panel captures remained 317 × 156 pixels at the same account row. The hovered thumb faded to the exact pre-hover image. Six legacy colors matched the current names byte for byte. Clearing them restored the original panel. The probe captured its own surface only.
+
+An earlier comparison counted fully opaque pixels. It could accept a partially faded thumb, so the test now waits for the entire frame to match. The [packaged restart test](PERFORMANCE.md#plugin-lifecycles) separately checks real process exits. The settings measurements below use separate JavaScript runtimes in a single test process.
+
 ### Panel connection status
 
 The **Plugins** tab reports **Attached to Phoenix**, **Separate windows** or **Some windows separate** for visible panels, sprites, dialogs and toast stacks. Without a visible surface, **Plugins ready** means that a client is available. The [worker](../native/plugins/worker.hpp) reports only a window identity and a mode on its existing timer. It never sends frame contents for this status. The [manager](../native/desktop/main.cpp) ignores reports for another window.
