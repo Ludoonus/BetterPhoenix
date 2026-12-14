@@ -300,6 +300,18 @@ node scripts/check-theme-sources.mjs --wallpapers --linked-palettes --benchmark 
 
 The profile tests also save, replace, reopen and export from a long portable folder. Temporary file names generated during a save can push an otherwise usable folder beyond the legacy Windows path limit.
 
+### Original player and theme check
+
+Two different tests used to share Windows playback events. During a native playback run, the offline component could receive a session change and drop its simulated track. An overlapping run produced empty frames. The [local host](../native/plugins/host.cpp) now offers a disconnected media transport. Both [offline fixtures](../native/plugins/compat/spotify_js_live_tests.cpp) require it before sending events. With independent test players starting and stopping, 24 consecutive rounds of the original component's palette, selector and reset checks passed.
+
+The [native playback test](../native/probe/music_tests.cpp) uses a muted Windows player owned by the probe. It seeks by clicking and dragging the original control at 150% scale, returns to 100% and checks 01:30 of 02:00. The [pinned stylesheet check](../scripts/check-theme-sources.mjs) samples the card, the track at two positions and the thumb. It requires a visible difference and exact restoration of the resting and hovered pixels for each theme. Font rasterization can vary across Windows installations, so whole-frame comparison happens within the run.
+
+[View the three captures](GETTING_STARTED.md#original-themes-on-a-plugin). The screenshots use the original source import. The command below uses the repository fixture. Both rendered the same hovered midnight frame in the local check. Replace `--download` with a folder of the pinned files to repeat the test offline.
+
+```sh
+node scripts/check-theme-sources.mjs --linked-palettes --plugin-preview --download
+```
+
 ### CSS modes and palette coverage
 
 The [component reader](../native/desktop/css_rules.hpp) keeps quoted delimiters, comments, balanced function arguments and selector lists separate. The [native compiler](../native/desktop/quick_css.hpp) projects a document element and its body. It applies importance, specificity and source order per custom property before resolving aliases for the eight native roles. The body inherits root values in their original scope.
@@ -341,6 +353,12 @@ The [Windows composition test](../native/probe/composition_test.cpp) moves its o
 The extracted manager on Phoenix 2.0.101321 at 96 DPI applied a 2 px outline through the Quick CSS editor. The [Windows test](../native/desktop/ui_tests.cpp) verified the link’s bounds, its changed edge pixel, an unchanged interior pixel and an unchanged pixel on a neighboring link. The pointer still targeted Phoenix. Clearing the editor restored the original edge. The saved rule reappeared after manager startup, and an isolated launch suppressed it. This was a navigation link check, with no channel switch or message interaction.
 
 For a live check, leave a native Phoenix window visible with a current page link and a peer in the same list. Add `--live-navigation` to the [portable test](../scripts/check-portable.mjs) with the matching `--test-dir`. The test uses a new profile and samples individual screen pixels. A hidden or covered target fails the check. Channel switches, scrolling with recycled controls, multiple monitor scales, same-colored peers and reflow remain open.
+
+## Connecting an open client
+
+The [Client page](GETTING_STARTED.md#2-connect) can wait for a single user-requested restart. [QuitWait](../native/desktop/client_wait.hpp) observes the selected executable's path, process ID and creation time. The manager checks the process handle on its existing one-second status timer. It never sends a quit command. A hidden window is still running. A two-minute timeout, a changed selection or an abnormal exit discards the request. Before saving and reopening, the manager repeats discovery and checks for another open copy of the same channel.
+
+The [desktop tests](../native/desktop/ui_tests.cpp) exercise a clean exit of an owned manager, expiration, a stale identity, cancellation and a replacement process. The live check on Phoenix 2.0.101321 used a fresh manager-only folder without a launcher. Canceling, navigating away and closing the manager all left the original client open. Reopening a real Discord session with this action still needs a live check.
 
 ## Plugin windows without a theme connection
 

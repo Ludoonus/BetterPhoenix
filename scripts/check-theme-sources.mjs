@@ -13,6 +13,7 @@ import { compileFile, compilerOptions } from './lib/theme-compiler.mjs';
 const sources = [
   {
     name: 'ClearVision',
+    hover: '0e0e0f 1db954 1db954 f2f3f5',
     url: 'https://raw.githubusercontent.com/ClearVision/ClearVision-v7/81822515a91db4b821e2573f635e80fec3e763a0/ClearVision-v7-BetterDiscord.theme.css',
     hash: '6d9970c318c8aa457cf082d2737c174459bf49e2921f7d35cadad4476e531204',
     expectedPalette: '6 #151216 #1d1820 #161217 #131014 #2780e6 #443449 #d8d8db #aeaeb4',
@@ -27,6 +28,7 @@ const sources = [
   },
   {
     name: 'Frosted Glass',
+    hover: '000000 454eb5 5b41b6 ffffff',
     url: 'https://raw.githubusercontent.com/DiscordStyles/FrostedGlass/c87ce3498268bdb3757f20858365c1f4f505cec3/dist/FrostedGlass.theme.css',
     hash: 'a5abb873fb6148902df48ef6db4693a3be6003d08c0194dc22952ac0b311d3f4',
     wallpaper: 'https://i.imgur.com/kYW2H5C.jpg\ncover 0.5 0.5 5',
@@ -53,6 +55,7 @@ const sources = [
   },
   {
     name: 'midnight',
+    hover: '16181d 46aec5 46aec5 8592ad',
     url: 'https://raw.githubusercontent.com/refact0r/midnight-discord/fe87a21144207852cdfe382af32bdf05eda1cfb8/themes/midnight.theme.css',
     hash: '70981accbba0a5c737b75c0ea277944c5d383b19eb98c62ce372bf5b49892756',
     expectedPalette: '8 #16181d #16181d #1c1f26 #1c1f26 #46aec5 #53607933 #8592ad #363d49',
@@ -78,6 +81,33 @@ async function download(url, limit = 65536) {
   return Buffer.concat(chunks);
 }
 
+// Check the frozen component with real Windows media events from the
+// probe's own muted player. The pinned CSS is data, never executable code.
+async function checkPlayer(build, folder, name, css, expected) {
+  const frames = await mkdtemp(path.join(folder, 'player-'));
+  const sheet = path.join(frames, 'panel.css');
+  await writeFile(sheet, css, { flag: 'wx' });
+  const player = path.join(import.meta.dirname, '../plugins/spotify-controls-js/bundle/spotify-controls-js-bundle.js');
+  const result = spawnSync(path.join(build, 'music-tests.exe'),
+    ['--live', player, '--capture-style', sheet, frames],
+    { cwd: frames, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, name + '\n' + result.stderr + result.stdout);
+  assert.match(result.stdout, /PASS original theme hover and reset at 01:30 of 02:00/);
+  assert.match(result.stdout, /PASS music-live original-component owned-silent-session/);
+  const samples = result.stdout.match(/Hover samples background=([a-f0-9]{6}) track=([a-f0-9]{6}),([a-f0-9]{6}) thumb=([a-f0-9]{6})/);
+  assert.ok(samples, name + ' missing hover samples');
+  const colors = samples.slice(1).join(' ');
+  assert.equal(colors, expected, name + ' changed the background, track or thumb');
+  for (const state of ['', '-hover']) {
+    const [base, themed, reset] = await Promise.all(['original', 'theme', 'cleared'].map(part =>
+      readFile(path.join(frames, part + state + '.png'))));
+    assert.ok(base.length > 0 && themed.length > 0 && !base.equals(themed) && base.equals(reset),
+      name + ' missing original, theme or reset pixels ' + state);
+  }
+  console.log(name + ' | native player at 01:30 | ' + colors + ' | hover and reset verified');
+}
+
 const args = process.argv.slice(2);
 const compiler = compilerOptions(args);
 const wallpapers = args[0] === '--wallpapers';
@@ -93,12 +123,17 @@ const preview = args[0] === '--zip-preview';
 if (preview) args.shift();
 const liveUrls = preview && args[0] === '--live-urls';
 if (liveUrls) args.shift();
+const player = args[0] === '--plugin-preview';
+if (player) {
+  if (!linked) throw Error('--plugin-preview requires --linked-palettes.');
+  args.shift();
+}
 if (args.length !== 1 || (args[0].startsWith('-') && args[0] !== '--download'))
-  throw Error('Usage: node scripts/check-theme-sources.mjs [--build-dir DIR] [--wallpapers] [--linked-palettes [--benchmark]] [--zip-preview [--live-urls]] (--download | SOURCE_DIR)');
+  throw Error('Usage: node scripts/check-theme-sources.mjs [--build-dir DIR] [--wallpapers] [--linked-palettes [--benchmark]] [--zip-preview [--live-urls]] [--plugin-preview] (--download | SOURCE_DIR)');
 const build = await realpath(path.dirname(compiler));
 const folder = await mkdtemp(path.join(build, 'pinned-themes-'));
 try {
-  for (const { name, url, hash, accent, text, muted, wallpaper, sheets, expectedPalette, overWallpaper } of sources) {
+  for (const { name, hover, url, hash, accent, text, muted, wallpaper, sheets, expectedPalette, overWallpaper } of sources) {
     const file = path.basename(new URL(url).pathname);
     const bytes = args[0] === '--download' ? await download(url) : await readFile(path.join(args[0], file));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), hash, name + ' source mismatch');
@@ -152,6 +187,7 @@ try {
         console.log(name + ' | wallpaper URL, framing and blur verified from pinned CSS | no image downloaded');
       }
       if (linked) {
+        if (player) await checkPlayer(build, folder, name, inspect('--linked-panel'), hover);
         const palette = inspect('--linked-palette');
         assert.equal(palette, expectedPalette, name + ' linked palette or alpha changed');
         if (measure) console.log(name + ' | compiler | ' + inspect('--benchmark-linked'));

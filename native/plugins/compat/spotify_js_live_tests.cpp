@@ -165,7 +165,7 @@ int main(int argc, char** argv) {
         std::puts("FAIL native stack or menu clipping");
         DestroyWindow(client); CoUninitialize(); return 1;
     }
-    bp::PluginHost host(workspace, client);
+    bp::PluginHost host(workspace, client, bp::PluginHost::MediaMode::manual);
     host.setClientWindowResolver([client] { return client; });
     if (argc == 4) {
         const auto source = bp::fs::path(argv[3]);
@@ -212,6 +212,10 @@ int main(int argc, char** argv) {
     for (const auto& p : host.scan()) if (p.id == pluginId)
         runtime = static_cast<bp::compat::JsCompatRuntime*>(p.jsRuntime);
     if (!runtime || !runtime->hasLifecycle()) return 1;
+    if (runtime->mediaPlayer()) {
+        std::puts("FAIL offline source test subscribed to Windows media"); return 1;
+    }
+    std::puts("PASS offline source fixture has no Windows media provider");
     if (argc == 4) {
         // Drive the shared host with held responses. Never forward a command
         // to a real playback session during the offline source-import gate.
@@ -505,13 +509,32 @@ int main(int argc, char** argv) {
         const auto light=frame(bp::quick_css::compile(variant,source).panelCss);
         const auto alternate=frame(":root{--interactive-icon-default:#de6140;}");
         const auto cleared=frame("");
-        if (original.empty() || original!=cleared || dark!=reference || light!=alternate ||
+        auto compare=[](const char* name,const auto& actual,const auto& expected) {
+            if (actual==expected) return true;
+            int x1=320,x2=-1,y1=156,y2=-1,count=0;
+            if (actual.size()==expected.size()) {
+                for (int i=0;i<int(actual.size()/4);++i) {
+                    if (!std::memcmp(actual.data()+4*i,expected.data()+4*i,4)) continue;
+                    x1=std::min(x1,i%320); x2=std::max(x2,i%320);
+                    y1=std::min(y1,i/320); y2=std::max(y2,i/320);
+                    ++count;
+                }
+            }
+            std::printf("Frame mismatch %s bytes=%zu,%zu pixels=%d rect=%d,%d %d,%d\n",
+                name,actual.size(),expected.size(),count,x1,y1,x2,y2);
+            return false;
+        };
+        const bool restored=compare("cleared",cleared,original);
+        const bool modeDark=compare("dark",dark,reference);
+        const bool modeLight=compare("light",light,alternate);
+        if (original.empty() || !restored || !modeDark || !modeLight ||
             reference.size()!=original.size() || alternate.size()!=original.size() || light==dark) return false;
         int changed=0;
         for (int y=115;y<139;++y) for (int x=148;x<172;++x) {
             const size_t offset=4*(320*y+x);
             if (std::memcmp(&dark[offset],&original[offset],4)!=0 && dark[offset+1]>190) ++changed;
         }
+        if (changed<25) std::printf("Expected green icon pixels, saw %d\n",changed);
         return changed>=25;
     };
     if (!inheritedIcons()) { std::puts("FAIL theme variable inheritance in original controls"); return 1; }

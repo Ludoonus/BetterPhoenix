@@ -807,17 +807,19 @@ NativeStatus Model::nativeStatus() const {
         });
     } catch (const std::exception&) { result.message = L"Renderer status could not be read. The saved files are not an apply receipt."; return result; }
 }
-void Model::openNormally(const fs::path& executable) const {
-    // This recovery route must also work when the renderer is missing.
-    const auto clients = inspectClients();
+void requireStoppedClient(const std::vector<ClientInfo>& clients, const fs::path& executable) {
     const auto match = std::find_if(clients.begin(), clients.end(), [&](const ClientInfo& client) {
-        return client.executable == executable;
+        return client.x64 && client.kind == L"native-candidate" && client.executable == executable;
     });
     if (match == clients.end())
         throw std::runtime_error("Choose an installed Phoenix version. Use Find again after a Discord update.");
     if (std::any_of(clients.begin(), clients.end(), [&](const ClientInfo& client) {
             return client.channel == match->channel && client.running;
-        })) throw std::runtime_error("Quit Discord from the system tray first, then choose Open Discord normally.");
+        })) throw std::runtime_error("This Discord version is already open. Quit it from the system tray first.");
+}
+void Model::openNormally(const fs::path& executable) const {
+    // This recovery route must also work when the renderer is missing.
+    requireStoppedClient(inspectClients(), executable);
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};

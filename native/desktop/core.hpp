@@ -71,6 +71,8 @@ struct ClientInfo {
 std::vector<ClientInfo> discoverPhoenix(const fs::path& local, const fs::path& saved,
                                         const std::set<std::wstring>& running);
 
+void requireStoppedClient(const std::vector<ClientInfo>& clients, const fs::path& executable);
+
 struct NativeStatus {
     bool online = false;
     bool presented = false;

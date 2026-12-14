@@ -85,6 +85,7 @@ try {
     const live = await execute(probe, [path.join(temporary, 'betterphoenix.exe'), '--live-plugins'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
     if (!live.stdout.includes('PASS live separate visual status, restart, disable, dismissal and idle recovery') ||
+        !live.stdout.includes('PASS live client wait button cancellation navigation and close without restarting Discord') ||
         !live.stdout.includes('PASS live tray reopen keyboard session and sprite continuity') ||
         !live.stdout.includes('PASS live Phoenix BetterDiscord toast after dismissal, placement, click-through and expiry') ||
         !live.stdout.includes('PASS live Phoenix BetterDiscord centered React dialog backdrop confirmation and teardown') ||

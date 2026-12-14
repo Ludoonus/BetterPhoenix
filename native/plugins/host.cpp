@@ -149,6 +149,7 @@ std::wstring switchOwner(const PluginInfo& p, const fs::path& workspace) {
 
 struct PluginHost::Impl {
     fs::path workspace;
+    const MediaMode mediaMode;
     std::list<PluginInfo> plugins;
     fs::path workerApp;
     std::string panelCss;
@@ -206,7 +207,7 @@ struct PluginHost::Impl {
         }
     }
 
-    explicit Impl(fs::path ws) : workspace(std::move(ws)) {}
+    Impl(fs::path ws, MediaMode mode) : workspace(std::move(ws)), mediaMode(mode) {}
     fs::path root() const { return workspace / L"plugins"; }
     PluginInfo* byId(const std::wstring& id) {
         for (auto& p : plugins) if (p.id == id) return &p;
@@ -214,8 +215,8 @@ struct PluginHost::Impl {
     }
 };
 
-PluginHost::PluginHost(fs::path workspace, HWND)
-    : impl_(new Impl(std::move(workspace))) {}
+PluginHost::PluginHost(fs::path workspace, HWND, MediaMode mode)
+    : impl_(new Impl(std::move(workspace), mode)) {}
 
 void PluginHost::setPanelCss(const std::string& css, const PanelAppearance& appearance) {
     if (css.size()>maxPanelCssBytes || css.find('\0')!=std::string::npos)
@@ -617,9 +618,12 @@ bool PluginHost::loadModule(const std::wstring& id, bool settingsOnly) {
         }
         if (!settingsOnly && (p->capabilities & BPH_CAP_MEDIA_READ)) {
             try {
-                const auto saved = addon::Store(impl_->workspace).load(switchOwner(*p, impl_->workspace));
-                const auto source = saved.contains("player") ? narrowToWide(saved.at("player")) : std::wstring{};
-                auto media = std::make_shared<music::Player>(nullptr, source);
+                std::shared_ptr<music::Player> media;
+                if (impl_->mediaMode == MediaMode::system) {
+                    const auto saved = addon::Store(impl_->workspace).load(switchOwner(*p, impl_->workspace));
+                    const auto source = saved.contains("player") ? narrowToWide(saved.at("player")) : std::wstring{};
+                    media = std::make_shared<music::Player>(nullptr, source);
+                }
                 runtime->connectMedia(std::move(media), (p->capabilities & BPH_CAP_MEDIA_CONTROL) != 0);
             } catch (...) {
                 delete runtime;

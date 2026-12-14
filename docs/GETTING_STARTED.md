@@ -304,6 +304,18 @@ Try this in **Quick CSS** in v0.1.21. Open a player while music is playing. The 
 
 Both images show the same unmodified SpotifyControls import with a paused local test track. The orange square is the test track's cover. The example can also affect other panels that use these variables. To undo it, remove the block and select **Save and apply**.
 
+### Original themes on a plugin
+
+These captures use the same SpotifyControls import and a silent local track paused at 1:30. Each theme was loaded from its original entry file and linked sheets. The player and theme files stayed unchanged. The orange square is the fixture's album art.
+
+| Theme | Native player with the pointer over the timeline |
+| --- | --- |
+| ClearVision | ![ClearVision with a dark card and a green progress bar](images/player-clearvision.png) |
+| Frosted Glass | ![Frosted Glass with a blue to violet progress bar](images/player-frosted.png) |
+| midnight | ![midnight with a teal progress bar and muted blue controls](images/player-midnight.png) |
+
+[Repeat the comparison](IMPLEMENTATION_STATUS.md#original-player-and-theme-check). These are isolated Windows captures. The rest of Discord, real Spotify playback and voice-panel placement are outside this test.
+
 ### Style a plugin panel
 
 With [SpotifyControls](LOCAL_PLUGINS.md#install-a-vencord-plugin) running and the player visible, paste this into **Quick CSS**. The player should turn teal, with mint controls and a gold Pause icon.
@@ -400,13 +412,22 @@ Open **Client**. BetterPhoenix looks for complete Windows x64 Phoenix installati
 
 ### 2. Connect
 
-Quit Discord from the system tray, then choose **Client → Connect Phoenix**. This saves your theme and starts the selected client. **Advanced → Check files** checks the selected files without launching Discord. Older releases call these actions **Launch Phoenix** and **Validate files**.
+Use the action shown under **Client** in the copy of BetterPhoenix that runs your plugins.
 
-After an update, quit Discord from the system tray and reconnect once from the updated folder. Keep that copy of BetterPhoenix running. The connected renderer moves supported panels, sprites, notifications, dialogs, current page outlines and in-bounds menus and tooltips with Phoenix. A menu or label that crosses the edge opens in a separate window so the whole item stays visible.
+| Discord status | What to do |
+| --- | --- |
+| Closed | Choose **Connect Phoenix**. |
+| Open and visible | Choose **Connect after quit**. Right-click Discord in the system tray and choose **Quit Discord**. |
+| Already connected, including after an update | Choose **Reconnect on quit**, then quit Discord from the tray. |
+| Minimized or hidden | Restore the Discord window first so BetterPhoenix can identify it. |
+
+Keep the **Client** page open until Discord quits. BetterPhoenix waits up to two minutes, saves your current theme and opens Phoenix once. Choose **Cancel**, switch pages or close BetterPhoenix to stop waiting. If the installation changed, choose **Find again**. **Advanced → Check files** validates the selected files without launching Discord.
+
+After updating, reconnect once from the updated folder and leave BetterPhoenix running. The connected renderer moves supported panels, sprites, notifications, dialogs, current page outlines and in-bounds menus and tooltips with Phoenix. A menu or label that crosses the edge opens in a separate window so the whole item stays visible.
 
 While **Plugins** is open, the top right shows how visible plugin panels, sprites, dialogs and toast stacks are drawn. The indicator updates on the usual status check. Tooltips, popups and the current page outline do not change this indicator.
 
-**If plugins trail during a drag**, check that you started Phoenix through **Connect Phoenix** in the same copy of BetterPhoenix that is running your plugins. Starting Discord normally uses separate windows for plugin visuals. Reconnecting keeps the plugins you already installed.
+**If plugins trail during a drag**, use the steps above, then look for **Attached to Phoenix** on the Plugins page while a panel is visible. Starting Discord normally uses separate windows for plugin visuals. Reconnecting keeps the plugins you already installed.
 
 To use Discord without a theme, quit Discord from the system tray and choose **Open Discord normally**. Enabled plugins can still appear while the manager is open. This starts the selected installed Phoenix client directly and leaves saved settings alone. For a custom location outside the detected installations, use your Discord shortcut.
 
@@ -418,7 +439,8 @@ The normal Discord shortcut stays unchanged. The renderer can keep watching save
 | --- | --- |
 | Plugins ready | Phoenix is available. A plugin may need a track, an open page or another condition before it shows anything. |
 | Attached to Phoenix | The connected renderer has acknowledged the visible plugin surfaces. They move with Phoenix. |
-| Separate windows | The visible plugin surfaces use separate windows. Quit Discord from its tray icon and choose **Client → Connect Phoenix** in this copy of BetterPhoenix. |
+| Waiting for quit | Quit Discord from its tray icon to finish connecting, or choose **Cancel**. |
+| Separate windows | The panels are following Discord in separate windows. [Reconnect from this folder](#2-connect) to move them with Phoenix. |
 | Some windows separate | Only some visible surfaces have attached. If this persists, close any open plugin dialog and reconnect from this folder. |
 | Waiting for Phoenix | Restore the selected native client or check the version under Client. |
 | Choose a client | Several clients are open. Select one under Client → Advanced. |

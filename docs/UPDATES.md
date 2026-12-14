@@ -20,6 +20,8 @@ A newer stable release is downloaded into the workspace's `.local/updates/` dire
 
 The helper waits for the manager to exit, replaces the eight program and notice files, checks their hashes and starts the new manager. If a replacement fails, the helper rolls back completed replacements and reports an error. If the renderer is in use, close themed Discord and retry. BetterPhoenix never force-closes Discord.
 
+After updating, [reconnect from the updated app](GETTING_STARTED.md#2-connect) to load the new renderer. If Discord is still open, choose **Client → Reconnect on quit** or **Connect after quit**, then quit Discord from the tray. If Discord is closed, choose **Connect Phoenix**.
+
 Theme documents, images, source files and Discord's installation are outside the replacement list. The workspace and installed app must be on the same physical volume so staging and rollback stay on the chosen project drive.
 
 ## Release contract

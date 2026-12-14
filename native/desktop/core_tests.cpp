@@ -1520,6 +1520,14 @@ void testPluginClient() {
     require(!pc::choose({invalid},{one},{},{}).target.handle,"Electron must never receive a panel");
     invalid=a; invalid.x64=false;
     require(!pc::choose({invalid},{one},{},{}).target.handle,"Reject a non-x64 installation");
+    requireStoppedClient({a,b},first);
+    rejects([&]{requireStoppedClient({invalid},first);},"Invalid client after quit");
+    rejects([&]{requireStoppedClient({b},first);},"The selected release disappeared after quit");
+    auto other=b;
+    other.running=true;
+    requireStoppedClient({a,other},first);
+    other.channel=a.channel;
+    rejects([&]{requireStoppedClient({a,other},first);},"A new build of this channel opened during the wait");
     const auto updated=pc::choose({a},{two},{},{});
     require(updated.unknownBuild && !updated.target.handle,"Unknown releases require a new inventory before binding");
     require(pc::choose({a,b},{two},{},{}).target.handle==two.handle,"Attach after inventory refresh");

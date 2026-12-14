@@ -34,6 +34,30 @@ void until(F condition, const char* reason) {
     }
 }
 
+// Only report facts about the player created by this process. A media
+// selection failure must never put personal player IDs or track data in CI.
+void awaitMutedSession(const Player& provider, const std::wstring& id, bool controls) {
+    const auto deadline = GetTickCount64() + 7000;
+    for (;;) {
+        const auto s = provider.state();
+        const bool own = s.selected == id && s.source == id;
+        const bool title = own && s.title == L"BetterPhoenix silent test";
+        const bool artist = own && s.artist == L"Local fixture";
+        if (own && s.playing && s.cover && title &&
+            (!controls || (!s.pending && s.supports(Action::pause) && artist))) return;
+        if (GetTickCount64() >= deadline) {
+            std::fprintf(stderr, "Muted session timeout: listed=%d matched=%d playing=%d "
+                "cover=%d title=%d artist=%d pause=%d pending=%d revision=%llu\n",
+                std::find(s.sources.begin(), s.sources.end(), id) != s.sources.end(),
+                own, own && s.playing, own && !!s.cover, title, artist,
+                own && s.supports(Action::pause), own && s.pending,
+                static_cast<unsigned long long>(s.revision));
+            throw std::runtime_error("Waiting for the muted test session");
+        }
+        Sleep(40);
+    }
+}
+
 // Exercise the original command handlers against an in-memory channel. No
 // network transport or Discord window is opened by this test.
 void shareCommands(const std::filesystem::path& entry) {
@@ -478,8 +502,7 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     provider.select(id);
     if (targetKind!=Target::fixture) {
         fixture.Play();
-        until([&]{ const auto s = provider.state(); return s.source == id && s.playing && s.cover &&
-            s.title == L"BetterPhoenix silent test"; }, "Waiting for the muted test session");
+        awaitMutedSession(provider, id, false);
         checkPhoenixPanel(bundle, service, fixture, capture, targetKind);
         return;
     }
@@ -516,8 +539,7 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     };
     fixture.Play();
     auto actual = fixture.PlaybackSession();
-    until([&]{ const auto s = provider.state(); return s.source == id && !s.pending && s.playing &&
-        s.supports(Action::pause) && s.title == L"BetterPhoenix silent test" && s.artist == L"Local fixture"; }, "Missing test session or metadata");
+    awaitMutedSession(provider, id, true);
     observe("observed.at(-1)?.[1] === 'BetterPhoenix silent test' && observed.at(-1)[2] === true && !BetterPhoenixMedia.request('pause',0)");
     observe(R"JS((() => {
         const track = mediaStore.getTrack();
@@ -625,31 +647,6 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     observe("observed.at(-1)?.[1] === 'BetterPhoenix silent test' && observed.at(-1)[2] === false && mediaStore.getTrack() === initialTrack && mediaChanges.length >= 2");
     check(!provider.request(playing, Action::pause), "Stale action");
     runtime.tick();
-    if (!panelSheet.empty()) {
-        const auto bytes=std::filesystem::file_size(panelSheet);
-        check(bytes && bytes<=bp::maxPanelCssBytes,"Style fixture is empty or too large");
-        std::string css(static_cast<size_t>(bytes),'\0');
-        std::ifstream file(panelSheet,std::ios::binary);
-        check(file && file.read(css.data(),static_cast<std::streamsize>(bytes)) && css.find('\0')==css.npos,
-              "Reading compiled panel styles");
-        const auto frame=[&](const std::string& sheet,const wchar_t* name) {
-            runtime.setPanelCss(sheet);
-            runtime.tick();
-            check(bp::test::pumpPanel(runtime,275),"Waiting for theme");
-            std::vector<uint8_t> pixels;
-            int w{},h{};
-            check(runtime.paintCompositorSurface(pixels,w,h) && w==320 && h>0,"No styled player");
-            if (name) saveFrame(capture/name,pixels,w,h);
-            return pixels;
-        };
-        const auto before=frame("",L"original.png");
-        check(frame("",nullptr)==before,"Unstyled baseline changed while paused");
-        const auto themed=frame(css,L"theme.png");
-        check(before!=themed,"No visible change from panel CSS");
-        check(frame("",L"cleared.png")==before,"Clearing panel CSS did not restore original pixels");
-        std::printf("PASS imported sheet changed original player and restored every pixel, height=%zu,%zu\n",
-            before.size()/1280,themed.size()/1280);
-    }
     // Change density while the component remains mounted. The window is
     // owned by this probe and the session is paused, so no monitor settings
     // or other players are touched.
@@ -699,6 +696,53 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     std::puts("PASS captured seek drag readback 30000 to 90000");
     panelDpi = 96;
     runtime.tick();
+    if (!panelSheet.empty()) {
+        const auto bytes=std::filesystem::file_size(panelSheet);
+        check(bytes && bytes<=bp::maxPanelCssBytes,"Style fixture is empty or too large");
+        std::string css(static_cast<size_t>(bytes),'\0');
+        std::ifstream file(panelSheet,std::ios::binary);
+        check(file && file.read(css.data(),static_cast<std::streamsize>(bytes)) && css.find('\0')==css.npos,
+              "Reading compiled panel styles");
+        const auto frame=[&](const std::string& sheet, bool hover, const wchar_t* name) {
+            runtime.setPanelCss(sheet);
+            runtime.tick();
+            check(bp::test::panelFor(window)==player,"Theme changed the original player window");
+            SendMessageW(player,hover ? WM_MOUSEMOVE : WM_MOUSELEAVE,0,MAKELPARAM(120,80));
+            runtime.tick();
+            check(bp::test::pumpPanel(runtime,275),"Waiting for theme and hover");
+            std::vector<uint8_t> pixels;
+            int w{},h{};
+            check(runtime.paintCompositorSurface(pixels,w,h) && w==320 && h>0,"No styled player");
+            check(runtime.debugRun(R"JS(
+                nodes().some(n=>n.props?.["aria-label"]==="Progress" && n.textContent==="01:30") &&
+                nodes().some(n=>n.props?.["aria-label"]==="Total Duration" && n.textContent==="02:00")
+            )JS")=="true","The original paused track must stay at 01:30 of 02:00");
+            if (name) saveFrame(capture/name,pixels,w,h);
+            return pixels;
+        };
+        const auto before=frame("",false,L"original.png");
+        check(frame("",false,nullptr)==before,"Unstyled baseline changed while paused");
+        const auto hover=frame("",true,L"original-hover.png");
+        const auto themed=frame(css,false,L"theme.png");
+        const auto active=frame(css,true,L"theme-hover.png");
+        check(before!=themed && active!=hover,"No visible change from panel CSS");
+        check(before!=hover && active!=themed,"Original hover state not visible");
+        check(frame("",true,L"cleared-hover.png")==hover &&
+              frame("",false,L"cleared.png")==before,"Clearing panel CSS did not restore original pixels");
+        std::printf("PASS imported sheet changed original player and restored every pixel, height=%zu,%zu\n",
+            before.size()/1280,themed.size()/1280);
+        // Sample solid interior pixels in client coordinates. Do not use a
+        // full system-font raster as a golden image across Windows machines.
+        if (active.size()==320u*156u*4) {
+            const auto rgb=[&](int x,int y) {
+                const auto* pixel=active.data()+4*(y*320+x);
+                return (unsigned(pixel[2])<<16) | (unsigned(pixel[1])<<8) | unsigned(pixel[0]);
+            };
+            std::printf("Hover samples background=%06x track=%06x,%06x thumb=%06x\n",
+                rgb(0,5),rgb(44,79),rgb(164,79),rgb(234,80));
+        }
+        std::puts("PASS original theme hover and reset at 01:30 of 02:00");
+    }
     hoverSamples(runtime,window);
     runtime.tick();
     check(bp::test::clickPanel(runtime, window, 160, 127), "Original play button");

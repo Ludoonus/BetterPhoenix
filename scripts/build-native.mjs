@@ -433,6 +433,8 @@ async function build(config) {
               !result.stdout.includes(entry ? 'PASS unsupported-webpack-patches' : 'PASS spotify-js-live original-tree css svg events retirement pixels native-input'))
             throw new Error(id + ' local source gate failed.');
           if (!entry) {
+            if (!result.stdout.includes('PASS offline source fixture has no Windows media provider'))
+              throw Error('The offline component test did not isolate Windows media.');
             if (!result.stdout.includes('PASS original panel follows external account growth and collapse with live hits'))
               throw Error('Missing external account layout test.');
             if (!result.stdout.includes('PASS panel composition channel exact CSS pixels and detach'))
@@ -476,7 +478,8 @@ async function build(config) {
         const spotifyLive = await run('test-spotify-js-live-adapter', spotifyLiveTests, [path.join(stage, 'spotify-js-live-workspace')], [0], 60000);
         if (!spotifyLive.stdout.includes('PASS spotify-js-live original-tree css svg events retirement pixels native-input')) throw new Error('Spotify JS live adapter did not report PASS; inspect the retained log.');
         const motion = spotifyLive.stdout.split(/\r?\n/).filter(line => line.startsWith('PASS native movement original panel'));
-        if (!spotifyLive.stdout.includes('PASS external client moves=200 misses=0') ||
+        if (!spotifyLive.stdout.includes('PASS offline source fixture has no Windows media provider') ||
+            !spotifyLive.stdout.includes('PASS external client moves=200 misses=0') ||
             !spotifyLive.stdout.includes('PASS busy plugin thread 24 moves without pumping messages, layers=1') ||
             motion.length !== 3 || motion.some(line => !line.includes('moves=64 frame_uploads=0')) ||
             motion.filter(line => line.includes('companion=1')).length !== 2 ||
@@ -682,6 +685,7 @@ async function build(config) {
             !uiResult.stdout.includes('PASS theme wallpaper blur approval and saved PNG hash') ||
             !uiResult.stdout.includes('PASS desktop relative theme image consent source preservation offline restart and clear') ||
             !uiResult.stdout.includes('PASS desktop theme folder preview save restart missing import recovery and clear') ||
+            !uiResult.stdout.includes('PASS connect after quit uses only the selected process and consumes one clean exit') ||
             !uiResult.stdout.includes('PASS desktop close and reopen retains one worker') ||
             !uiResult.stdout.includes('Native desktop UI: PASS'))
           throw new Error('Desktop UI or theme folder tests failed. Inspect the retained log.');

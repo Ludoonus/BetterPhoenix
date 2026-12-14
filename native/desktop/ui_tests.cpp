@@ -9,7 +9,7 @@
 #pragma comment(lib,"shell32.lib")
 #include "quick_css.hpp"
 #include "client_refresh.hpp"
-#include "plugin_client.hpp"
+#include "client_wait.hpp"
 #include "plugin_repository.hpp"
 #include "updates.hpp"
 #include "../probe/media_fixture.hpp"
@@ -249,6 +249,49 @@ void close(OwnedApp& app, UINT command = 0) {
     require(WaitForSingleObject(app.process, 4000) == WAIT_OBJECT_0, "The owned desktop app did not close cleanly");
     DWORD exit = 1; GetExitCodeProcess(app.process, &exit); require(exit == 0, "The owned desktop app returned an error");
     CloseHandle(app.process); app.process = nullptr; app.window = nullptr; app.pid = 0;
+}
+// Test the wait independently from installation discovery. The only process
+// that exits is this test's own desktop manager. No Discord action is sent.
+void verifyQuitWaitAndClose(OwnedApp& app, const fs::path& exe) {
+    using Wait = plugin_client::QuitWait;
+    using Result = Wait::Result;
+    FILETIME start{}, exit{}, kernel{}, user{};
+    require(GetProcessTimes(app.process, &start, &exit, &kernel, &user) != FALSE,
+            "Read the owned process identity");
+    plugin_client::Choice choice{};
+    choice.target = {app.window, app.pid,
+        (std::uint64_t(start.dwHighDateTime) << 32) | start.dwLowDateTime, exe, 1};
+    Wait pending;
+    const auto begin = GetTickCount64();
+    auto stale = choice;
+    ++stale.target.created;
+    require(!pending.begin(stale, exe, begin), "A reused process ID must not be watched");
+    stale = choice;
+    stale.ambiguous = true;
+    require(!pending.begin(stale, exe, begin), "An ambiguous client must not be watched");
+    stale = choice;
+    stale.target.executable += L".changed";
+    require(!pending.begin(stale, stale.target.executable, begin), "Check the actual executable on the wait handle");
+    require(pending.begin(choice, exe, begin) && !pending.begin(choice, exe, begin), "Arm only once");
+    require(pending.poll({}, exe, begin) == Result::waiting, "Hiding a window is not an exit");
+    pending.cancel();
+    require(pending.poll({}, exe, begin) == Result::idle, "Cancel discards the request");
+    require(pending.begin(choice, exe, begin) &&
+            pending.poll({}, exe, begin + Wait::durationMs) == Result::expired &&
+            !pending.pending(), "Late exit must not trigger a launch");
+    stale = choice;
+    ++stale.target.pid;
+    require(pending.begin(choice, exe, begin) && pending.poll(stale, exe, begin) == Result::changed,
+            "A replacement client cancels the wait");
+    require(pending.begin(choice, exe, begin) && pending.poll({}, {}, begin) == Result::changed,
+            "Changing selection cancels the wait");
+    require(pending.begin(choice, exe, begin) && pending.poll(choice, exe, begin) == Result::waiting,
+            "Waiting must leave the process alive");
+    close(app);
+    require(pending.poll({}, exe, GetTickCount64()) == Result::ready &&
+            pending.poll({}, exe, GetTickCount64()) == Result::idle,
+            "A verified clean exit must be consumed exactly once");
+    std::puts("PASS connect after quit uses only the selected process and consumes one clean exit");
 }
 void click(const OwnedApp& app, int id) {
     const auto window = control(app, id);
@@ -1819,6 +1862,45 @@ void verifyLiveVencordSettings(const fs::path& exe,bool legacy=false) {
         <<utf8(choice.target.executable.parent_path().filename().wstring())<<" dpi="<<GetDpiForWindow(client)<<"\n";
 }
 
+void verifyConnectCancel(const fs::path& exe, const plugin_client::Window& client) {
+    // A fresh manager-only folder cannot start a renderer. Never press
+    // Connect on a real installation or ask the user's client to close.
+    const auto folder=exe.parent_path()/L"connection-check";
+    require(fs::create_directory(folder),"Expected an unused connection test folder");
+    const auto manager=folder/exe.filename();
+    fs::copy_file(exe,manager);
+    std::ofstream(folder/L"portable.flag")<<"BetterPhoenix portable\n";
+    OwnedApp app;
+    launch(app,manager,{},{},{},PluginWindows::Automatic);
+    const auto start=[&] {
+        click(app,103);
+        wait(app,[&]{return text(control(app,605))==L"Connect after quit" &&
+            plugin_client::samePath(text(control(app,603)),client.executable);},
+            "An open client did not offer a one-time connection");
+        require(client.current() && !fs::exists(folder/L"betterphoenix-native.exe") &&
+            !fs::exists(folder/L"phoenix-themes.dll"),"Expected a visible client and manager-only test folder");
+        click(app,605);
+        require(text(control(app,605))==L"Cancel" && !IsWindowEnabled(control(app,607)) &&
+            !IsWindowEnabled(control(app,600)) && !IsWindowEnabled(control(app,606)),
+            "Waiting must expose cancel and lock conflicting client actions");
+    };
+    start();
+    wait(app,[&]{return text(control(app,701))==L"Waiting for quit";},"Wait status not visible");
+    click(app,605);
+    require(text(control(app,605))==L"Connect after quit" && IsWindowEnabled(control(app,607)) &&
+        IsWindowEnabled(control(app,600)) && IsWindowEnabled(control(app,606)),
+        "Cancel must restore the original actions");
+    start();
+    click(app,100);
+    click(app,103);
+    require(text(control(app,605))==L"Connect after quit","Leaving Client must cancel the wait");
+    start();
+    close(app);
+    require(client.current() && !fs::exists(folder/L"data/.local/native/status.json"),
+        "Cancel or close affected the open client");
+    std::puts("PASS live client wait button cancellation navigation and close without restarting Discord");
+}
+
 void verifyLivePlugins(const fs::path& exe) {
     const auto folder=exe.parent_path(), data=folder/L"data";
     require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
@@ -1875,6 +1957,8 @@ void verifyLivePlugins(const fs::path& exe) {
     click(app,600);
     wait(app,[&]{return IsWindowEnabled(control(app,600))!=FALSE;},"Rescan did not finish");
     ready();
+    require(text(control(app,605))==L"Connect after quit" && IsWindowEnabled(control(app,605)),
+        "An open client needs the explicit connect after quit action");
     require(checkSprite()==first,"Rescan replaced or duplicated the running sprite");
     click(app,100);
     require(text(control(app,701))==L"Theme off","An overlay incorrectly reported theme activation");
@@ -1974,6 +2058,7 @@ void verifyLivePlugins(const fs::path& exe) {
     wait(app,[&]{return workers(app,exe).empty();},"Notice worker survived disable");
     click(app,816);
     close(app);
+    verifyConnectCancel(exe,choice.target);
     std::puts("PASS live separate visual status, restart, disable, dismissal and idle recovery");
     std::puts("PASS live Phoenix BetterDiscord toast after dismissal, placement, click-through and expiry");
     std::puts("PASS live Phoenix BetterDiscord centered React dialog backdrop confirmation and teardown");
@@ -2311,7 +2396,7 @@ int wmain(int argc, wchar_t** argv) {
         noFalseReceipt(app);
         PROCESS_MEMORY_COUNTERS memory{}; memory.cb = sizeof(memory);
         require(GetProcessMemoryInfo(app.process, &memory, sizeof(memory)) != FALSE, "Owned process memory metrics are unavailable");
-        close(app);
+        verifyQuitWaitAndClose(app, executable);
 
         // A release archive has no checkout metadata. Its marker must also win
         // over this test install's enclosing developer checkout.

@@ -3,7 +3,7 @@
 #include "desktop_session.hpp"
 #include "core.hpp"
 #include "client_refresh.hpp"
-#include "plugin_client.hpp"
+#include "client_wait.hpp"
 #include "quick_css.hpp"
 #include "theme_report.hpp"
 #include "theme_source.hpp"
@@ -641,6 +641,7 @@ private:
     std::vector<bp::ClientInfo> clients_;
     bp::fs::path selectedClient_, manualClient_;
     bp::plugin_client::Choice pluginClient_;
+    bp::plugin_client::QuitWait quitWait_;
     bp::navigation::Layer navigation_;
     bp::navigation::Outline outline_{};
     bool navigating_{};
@@ -1077,6 +1078,12 @@ private:
             if (id == kRemoveImage && theme_.wallpaperAsset.empty()) enabled = false;
             if (id == kUndoImage && !undoAsset_) enabled = false;
             if ((id == kDryRun || id == kLaunch || id == kNormal) && selectedClient_.empty()) enabled = false;
+            if (id==kLaunch) {
+                SetWindowTextW(child,quitWait_.pending() ? L"Cancel" :
+                    !canWaitForClient() ? L"Connect Phoenix" : native_.online ? L"Reconnect on quit" : L"Connect after quit");
+                if (!quitWait_.pending() && pluginClient_.ambiguous) enabled=false;
+            }
+            if (quitWait_.pending() && id>=kScan && id<=kNormal && id!=kLaunch) enabled=false;
             if (id == kAutomaticUpdates || id == kCheckUpdates) enabled = !updateBusy_ && updatesLoaded_;
             if (id == kApplyUpdate) enabled = !updateBusy_ && !busy_ && updatesLoaded_ && pendingUpdate_.has_value() && !dirty_;
             if (id == kUpdateStatus) enabled = true;
@@ -1193,7 +1200,7 @@ private:
             ((page_==2 || page_==3) && IsWindowVisible(hwnd_));
         if (scanned_ && needed && !options_.noPluginWindows) {
             pluginClient_=bp::plugin_client::choose(clients_,bp::plugin_client::visible(),manualClient_,native_);
-            if (allowRescan && pluginClient_.unknownBuild && !busy_ && !updateRestarting_ &&
+            if (allowRescan && !quitWait_.pending() && pluginClient_.unknownBuild && !busy_ && !updateRestarting_ &&
                 GetTickCount64()>=nextInventoryCheck_) {
                 // Discord updates change the executable path. Revalidate the
                 // installation off the UI thread before workers receive it.
@@ -1212,7 +1219,10 @@ private:
             }
         } else pluginClient_={};
         syncNavigation();
-        if (before!=pluginClient_.target.handle || ambiguous!=pluginClient_.ambiguous) invalidate();
+        if (before!=pluginClient_.target.handle || ambiguous!=pluginClient_.ambiguous) {
+            if (page_==3) refreshEnabled();
+            invalidate();
+        }
         const auto window=pluginClient_.target.handle;
         const auto visuals=page_==2 && window && IsWindowVisible(window) && !IsIconic(window)
             ? plugins_.visuals(window) : bp::VisualState::none;
@@ -1226,7 +1236,8 @@ private:
             else if (visuals==bp::VisualState::separate) state=L"Separate windows";
             else if (visuals==bp::VisualState::mixed) state=L"Some windows separate";
             else state=window ? L"Plugins ready" : L"Waiting for Phoenix";
-        } else if (native_.online) {
+        } else if (page_==3 && quitWait_.pending()) state=L"Waiting for quit";
+        else if (native_.online) {
             state=native_.phase==L"error" ? L"Theme unavailable" : L"Connected";
         } else if (page_==3 && pluginClient_.target.handle) state=L"Plugins ready";
         if (connectionText_!=state) {
@@ -1238,7 +1249,7 @@ private:
         if (options_.noPluginWindows) return L"Plugin windows are off for this session.";
         if (pluginClient_.ambiguous) return L"Several clients are open. Pick one in Client → Advanced.";
         if (pluginVisuals_==bp::VisualState::separate || pluginVisuals_==bp::VisualState::mixed)
-            return L"To sync movement, quit Discord from the tray and choose Client → Connect Phoenix.";
+            return L"Open Client to reconnect and keep plugins in sync with the window.";
         if (pluginVisuals_==bp::VisualState::attached) return L"Visible plugin panels move with the Phoenix window.";
         if (pluginClient_.target.handle) return L"Enable a plugin to use it in the open Phoenix window.";
         if (!manualClient_.empty()) return L"Open the selected Phoenix version or choose Client → Find again.";
@@ -1254,7 +1265,7 @@ private:
         const bool failed = native_.phase == L"error" || native_.phase == L"failed" || native_.phase == L"rejected";
         const std::wstring feedback = nativeFeedbackKey();
         if (feedback != oldFeedback || oldMessage != native_.message) {
-            if (page_ == 3) invalidate();
+            if (page_ == 3) { refreshEnabled(); invalidate(); }
         }
         if (!pendingRevision_.empty() && !busy_ && feedback != nativeFeedback_) {
             nativeFeedback_ = feedback;
@@ -2769,12 +2780,59 @@ private:
         const auto snapshot = theme_;
         startJob(ResultKind::Export, L"Preparing the native theme bundle...", [this, snapshot](Result& result) { result.output = model_.exportTheme(snapshot); });
     }
-    void launch(bool dryRun) {
+    bool canWaitForClient() const {
+        return !pluginClient_.ambiguous && pluginClient_.target.handle &&
+            bp::plugin_client::samePath(selectedClient_,pluginClient_.target.executable);
+    }
+    void cancelConnect() {
+        if (!quitWait_.pending()) return;
+        quitWait_.cancel();
+        refreshEnabled();
+        updatePluginWindow();
+        setMessage(L"Connection canceled.");
+    }
+    void connect() {
+        if (page_!=3 || busy_ || closing_ || updateRestarting_) return;
+        if (quitWait_.pending()) { cancelConnect(); return; }
+        // Recheck the selection before acting on a potentially stale button.
+        const auto selected=selectedClient_;
+        const auto target=pluginClient_.target;
+        updateNativeStatus();
+        if (busy_ || !bp::plugin_client::samePath(selected,selectedClient_) || pluginClient_.ambiguous ||
+            target.pid!=pluginClient_.target.pid || target.created!=pluginClient_.target.created) {
+            setMessage(L"Check the selected Phoenix version and try again.",true);
+            return;
+        }
+        if (!canWaitForClient()) { launch(false); return; }
+        if (!quitWait_.begin(pluginClient_,selectedClient_,GetTickCount64())) {
+            setMessage(L"Could not follow this window. Quit Discord from the tray, then choose Connect Phoenix.",true);
+            return;
+        }
+        refreshEnabled();
+        updatePluginWindow();
+        setMessage(L"Waiting up to two minutes. Leaving Client or closing BetterPhoenix cancels.");
+    }
+    void checkConnect() {
+        using Result=bp::plugin_client::QuitWait::Result;
+        if (!quitWait_.pending()) return;
+        if (page_!=3 || !IsWindowVisible(hwnd_) || closing_ || updateRestarting_ ||
+            busy_ || (pluginClient_.unknownBuild && !pluginClient_.target.handle)) { cancelConnect(); return; }
+        const auto result=quitWait_.poll(pluginClient_,selectedClient_,GetTickCount64());
+        if (result==Result::waiting) return;
+        refreshEnabled();
+        if (result==Result::ready) { launch(false,true); return; }
+        updatePluginWindow();
+        setMessage(result==Result::expired ? L"Still open. Choose Connect after quit to try again." :
+            result==Result::changed ? L"Phoenix changed. Check the selected version and try again." :
+            L"Discord did not exit normally. Choose Connect Phoenix when ready.",true);
+    }
+    void launch(bool dryRun, bool afterQuit=false) {
         if (!readCssEditor()) return;
         if (selectedClient_.empty()) { setMessage(L"Choose a native Phoenix executable first.", true); return; }
         const auto executable = selectedClient_;
         const auto snapshot = theme_;
-        startJob(ResultKind::Launch, dryRun ? L"Validating the selected files..." : L"Starting the selected Phoenix client...", [this, executable, snapshot, dryRun](Result& result) {
+        startJob(ResultKind::Launch, dryRun ? L"Validating the selected files..." : L"Starting the selected Phoenix client...", [this, executable, snapshot, dryRun, afterQuit](Result& result) {
+            if (afterQuit) bp::requireStoppedClient(model_.inspectClients(),executable);
             if (!dryRun) { result.revision = model_.save(snapshot); result.savedTheme = snapshot; }
             model_.launchClient(executable, dryRun);
             result.message = dryRun ? L"File validation passed. No Discord process was started or modified." : L"Waiting for Phoenix to connect...";
@@ -2793,6 +2851,7 @@ private:
     void command(int id, int notification) {
         if (id >= kNavFirst && id < kNavFirst + static_cast<int>(kPageNames.size())) {
             if (installingAddons_) return;
+            if (id!=kNavFirst+3) cancelConnect();
             readingAddons_=false;
             closeImport();
             if (browsing_ && id!=kNavFirst+2) cancelLinks_.store(true);
@@ -2951,7 +3010,7 @@ private:
         case kScan: manualClient_.clear(); scanClients(); break;
         case kBrowseClient: browseClient(); break;
         case kDryRun: launch(true); break;
-        case kLaunch: launch(false); break;
+        case kLaunch: connect(); break;
         case kNormal:
             startJob(ResultKind::Launch, L"Opening Discord...", [this, executable = selectedClient_](Result& result) {
                 model_.openNormally(executable);
@@ -3302,9 +3361,11 @@ private:
             }
             label(dc, title, left + 20, 143, content - 40, 28, true, kText);
             label(dc, selectedClient_.empty() ? L"Install Phoenix for Windows or choose its location under Advanced." :
+                  quitWait_.pending() ? L"Quit Discord from the tray. It will reopen with your theme." :
+                  native_.online && canWaitForClient() ? L"Reconnect on quit loads the latest renderer when Discord reopens." :
                   native_.online ? L"Connected. Quit Discord from the tray before starting it again." :
                   pluginClient_.ambiguous ? L"Choose the open version you want under Advanced." :
-                  pluginClient_.target.handle ? L"Quit Discord from the tray, then connect to sync plugin movement and apply your theme." :
+                  canWaitForClient() ? L"Reopen Discord with your theme and keep plugins in sync as you move it." :
                   L"Open Phoenix for plugins or connect to apply a theme.", left + 20, 182, content - 40, 36);
             if (advancedClient_) {
                 label(dc, L"Phoenix installations", left, 316, content - 150, 24, true, kText);
@@ -3374,6 +3435,7 @@ private:
             tray_.event(hwnd_, wparam, lparam);
             return 0;
         case WM_SYSCOMMAND:
+            if ((wparam & 0xfff0) == SC_CLOSE) cancelConnect();
             if ((wparam & 0xfff0) == bp::desktop::quitCommand) {
                 PostMessageW(hwnd_, WM_CLOSE, 0, 0);
                 return 0;
@@ -3474,6 +3536,7 @@ private:
             break;
         }
         case WM_DROPFILES: {
+            cancelConnect();
             const HDROP dropped=reinterpret_cast<HDROP>(wparam);
             auto paths=busy_ || updateRestarting_ ? bp::addon_import::Paths{} : bp::addon_import::droppedFiles(dropped);
             DragFinish(dropped);
@@ -3525,7 +3588,7 @@ private:
                 return 0;
             }
             if (wparam == kStatusTimer) {
-                updateNativeStatus(); maybeCheckUpdates();
+                updateNativeStatus(); checkConnect(); maybeCheckUpdates();
                 if (configuration_ && !configuration_->healthy(hwnd_))
                     endConfiguration(L"The settings editor stopped responding. The plugin is still off.");
                 auto warning = plugins_.stopTimedOut();
@@ -3538,6 +3601,7 @@ private:
             else if (wparam == kQuitTimer) { KillTimer(hwnd_, kQuitTimer); PostMessageW(hwnd_, WM_CLOSE, 0, 0); }
             return 0;
         case WM_CLOSE:
+            cancelConnect();
             if (installingAddons_) { setMessage(L"Finishing the import..."); return 0; }
             if (durableLayers_) {
                 closeAfterThemes_=true;

@@ -71,7 +71,11 @@ struct PluginPlan {
 
 class PluginHost {
 public:
-    explicit PluginHost(fs::path workspace, HWND clientWindowResolverContext = nullptr);
+    // Manual transport exposes the in-process API without starting a Windows
+    // listener. The caller supplies events and callbacks in that runtime.
+    enum class MediaMode { system, manual };
+    explicit PluginHost(fs::path workspace, HWND clientWindowResolverContext = nullptr,
+                        MediaMode mediaMode = MediaMode::system);
     ~PluginHost();
     PluginHost(const PluginHost&) = delete;
     PluginHost& operator=(const PluginHost&) = delete;
