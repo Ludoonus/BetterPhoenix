@@ -1439,6 +1439,8 @@ void verifyCurrentLink(const fs::path& exe,bool shortcuts=false) {
     RECT actual{},fresh{};
     require(target.current()==client && reader.refresh(target.pid,view,fresh) && EqualRect(&fresh,&link) &&
             GetWindowRect(window,&actual) && EqualRect(&link,&actual) && (ex&passive)==passive &&
+            GetPropW(window,L"BetterPhoenix.NavigationClient")==client &&
+            !GetPropW(window,L"BetterPhoenix.LayerClient") && !GetPropW(window,L"BetterPhoenix.ToastClient") &&
             WindowFromPoint(edge)==client && pixel(inside)==interior && pixel(other)==neighbor,
             "Outline moved, captured input or altered a peer or the interior");
     edit(L"");

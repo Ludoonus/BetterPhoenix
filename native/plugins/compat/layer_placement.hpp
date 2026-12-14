@@ -7,6 +7,7 @@ namespace bp::compat::panel {
 inline bool belongsToClient(HWND window,HWND client) {
     return GetPropW(window,L"BetterPhoenix.LayerClient")==client ||
         GetPropW(window,L"BetterPhoenix.ToastClient")==client ||
+        GetPropW(window,display::navigationKey)==client ||
         GetPropW(window,display::dialogKey)==client ||
         GetPropW(window,L"BetterPhoenix.DialogClient")==client;
 }
@@ -14,7 +15,8 @@ inline bool placeLayer(HWND overlay, HWND client, POINT target, bool moved, bool
     // Keep sibling layers together without reordering them on every tick.
     // Input routing looks up LayerClient. A passive window may share the
     // z-order group but must never be mistaken for a keyboard or mouse target.
-    const auto key=passive ? L"BetterPhoenix.ToastClient" : L"BetterPhoenix.LayerClient";
+    const auto key=!passive ? display::layerKey :
+        GetPropW(overlay,display::navigationKey)==client ? display::navigationKey : display::toastKey;
     if (GetPropW(overlay,key)!=client && !SetPropW(overlay,key,client)) return false;
     HWND before = GetWindow(client, GW_HWNDPREV);
     HWND sibling = before;

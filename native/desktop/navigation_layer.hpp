@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "../plugins/compat/layer_motion.hpp"
+#include "../plugins/compat/account_anchor.hpp"
+#include "navigation_bounds.hpp"
 #include "navigation_target.hpp"
-#include "navigation_css.hpp"
-#include "../plugins/compat/layer_placement.hpp"
+#include "navigation_surface.hpp"
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -18,8 +18,7 @@ class Tracker {
     std::mutex lock_;
     std::condition_variable wake_;
     bool stopping_{}, pending_{}, discover_{true};
-    ULONGLONG timestamp_{};
-    RECT view_{},bounds_{};
+    LinkBounds link_;
     std::thread worker_;
 
     void observe() {
@@ -48,11 +47,17 @@ class Tracker {
                 cached=visible=reader.find(client_,pid_,view,bounds);
                 retry=now+750;
             }
-            const bool fresh=visible && viewport(client_,pid_,after) && EqualRect(&view,&after);
+            const bool current=open && viewport(client_,pid_,after);
             guard.lock();
-            bounds_=bounds;
-            view_=view;
-            timestamp_=fresh ? now : 0;
+            if (current && sameExtent(view,after) && !EqualRect(&view,&after)) {
+                // Discard a query that straddled a move. The prior local
+                // rectangle remains valid until a stationary refresh.
+                discover_|=search || lost;
+                continue;
+            }
+            if (!cached) discover_=true; // Retry on the existing, rate-limited discovery path.
+            if (visible && current && EqualRect(&view,&after)) link_.observe(view,bounds,now);
+            else link_.clear();
         }
     }
 
@@ -67,100 +72,45 @@ public:
         wake_.notify_one();
         worker_.join();
     }
-    bool sample(const RECT& view,bool rediscover,RECT& bounds) {
+    bool sample(const RECT& view,bool rediscover,bool moving,RECT& bounds) {
         std::lock_guard guard(lock_);
+        const bool ready=link_.sample(view,moving && !rediscover,GetTickCount64(),bounds);
+        if (moving && !rediscover && ready) return true;
         discover_|=rediscover;
         pending_=true;
         wake_.notify_one();
-        if (!timestamp_ || GetTickCount64()-timestamp_>500 || !EqualRect(&view,&view_)) return false;
-        bounds=bounds_;
-        return true;
+        return ready;
     }
 };
 
 class Layer {
     std::unique_ptr<Tracker> tracker_;
-    compat::panel::LayerMotion placement_;
-    HWND client_{},window_{};
+    using MenuObserver=compat::panel::AccountAnchor;
+    std::unique_ptr<MenuObserver> menus_;
+    OutlineSurface surface_;
+    HWND client_{};
     DWORD pid_{};
     HWINEVENTHOOK events_{};
-    Outline applied_{};
-    RECT previous_{},viewport_{};
+    RECT viewport_{};
     unsigned dpi_{};
     static inline thread_local bool changed_{};
     static void CALLBACK invalidated(HWINEVENTHOOK,DWORD,HWND,LONG,LONG,DWORD,DWORD) {
         // Out-of-context events run on the registering manager thread.
         changed_=true;
     }
-    void hide() {
-        placement_.reset();
-        if (window_ && IsWindowVisible(window_)) ShowWindow(window_,SW_HIDE);
-    }
-    bool draw(const RECT& area,POINT from,Outline style,UINT dpi) {
-        const int w=area.right-area.left,h=area.bottom-area.top;
-        const int stroke=MulDiv(static_cast<int>(style.width),static_cast<int>(dpi),96);
-        if (stroke<1 || w<=2*stroke || h<=2*stroke || w>4096 || h>512) return false;
-        if (!window_) {
-            window_=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TRANSPARENT,
-                L"STATIC",L"BetterPhoenix.CurrentLink",WS_POPUP|WS_DISABLED,0,0,0,0,
-                nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
-            if (!window_) return false;
-        }
-        if (previous_.right-previous_.left!=w || previous_.bottom-previous_.top!=h ||
-            applied_!=style || dpi_!=dpi) {
-            // Premultiplied opaque border and a completely clear interior.
-            // The original text and native input bounds stay untouched.
-            BITMAPINFO info{};
-            info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
-            info.bmiHeader.biWidth=w;
-            info.bmiHeader.biHeight=-h;
-            info.bmiHeader.biPlanes=1;
-            info.bmiHeader.biBitCount=32;
-            HDC dc=CreateCompatibleDC(nullptr);
-            if (!dc) return false;
-            void* bits{};
-            auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
-            bool ok=false;
-            if (bitmap && bits) {
-                const DWORD ink=0xff000000u | (GetRValue(style.color)<<16) | (GetGValue(style.color)<<8) | GetBValue(style.color);
-                auto pixels=static_cast<DWORD*>(bits);
-                for (int y=0;y<h;y++) for (int x=0;x<w;x++)
-                    *pixels++=(x<stroke || y<stroke || x>=w-stroke || y>=h-stroke) ? ink : 0;
-                const auto old=SelectObject(dc,bitmap);
-                if (old && old!=HGDI_ERROR) {
-                    POINT origin{};
-                    SIZE size{w,h};
-                    BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
-                    ok=UpdateLayeredWindow(window_,nullptr,nullptr,&size,dc,&origin,0,&blend,ULW_ALPHA)!=FALSE;
-                    SelectObject(dc,old);
-                }
-            }
-            if (bitmap) DeleteObject(bitmap);
-            DeleteDC(dc);
-            if (!ok) return false;
-            previous_=area;
-            applied_=style;
-            dpi_=dpi;
-        }
-        POINT to{area.left,area.top};
-        if (!compat::panel::LayerMotion::rebase(client_,from,to) ||
-            !compat::panel::placeLayer(window_,client_,to,placement_.moved(to),false,true)) return false;
-        placement_.follow(window_,client_,to,from);
-        return true;
-    }
-
 public:
     ~Layer() { reset(); }
     void reset() {
-        placement_.reset();
+        surface_.reset();
         if (events_) UnhookWinEvent(events_);
         events_=nullptr;
-        if (window_) DestroyWindow(window_);
-        window_=client_=nullptr;
-        previous_={};
+        client_=nullptr;
+        viewport_={};
+        dpi_=0;
+        menus_.reset();
         tracker_.reset();
     }
-    void update(HWND client,Outline style) {
+    void update(HWND client,Outline style,HWND notify,UINT updateMessage) {
         DWORD pid{};
         RECT view{};
         if (!style.width || !client || !GetWindowThreadProcessId(client,&pid) || !viewport(client,pid,view)) {
@@ -174,12 +124,19 @@ public:
             events_=SetWinEventHook(EVENT_OBJECT_FOCUS,EVENT_OBJECT_SELECTIONWITHIN,nullptr,invalidated,
                                     pid_,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
             tracker_=std::make_unique<Tracker>(client,pid);
+            // Wake only on menu and visibility changes. The outline has no
+            // need for an account lookup or another periodic timer.
+            menus_=std::make_unique<MenuObserver>(client,pid,notify,updateMessage,MenuObserver::Scope::menus);
         }
         RECT bounds{};
-        const bool rediscover=changed_ || !EqualRect(&view,&viewport_);
+        const auto dpi=GetDpiForWindow(client);
+        const bool rediscover=changed_ || !sameExtent(view,viewport_) || dpi_!=dpi;
+        const bool moving=!EqualRect(&view,&viewport_);
+        dpi_=dpi;
         changed_=false;
         viewport_=view;
-        if (!tracker_->sample(view,rediscover,bounds) || !draw(bounds,{view.left,view.top},style,GetDpiForWindow(client))) hide();
+        if (!tracker_->sample(view,rediscover,moving,bounds) ||
+            !surface_.draw(client,bounds,{view.left,view.top},style,dpi,menus_->popovers())) surface_.hide();
     }
 };
 } // namespace bp::navigation

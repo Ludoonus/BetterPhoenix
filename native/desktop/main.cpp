@@ -50,6 +50,7 @@ namespace {
 constexpr auto kWindowClass = bp::desktop::windowClass;
 constexpr UINT kWorkerResult = WM_APP + 1;
 constexpr UINT kRefreshResult = WM_APP + 3;
+constexpr UINT kNavigationChanged = WM_APP + 6;
 constexpr UINT kUpdateResult = WM_APP + 2;
 constexpr UINT_PTR kStatusTimer = 1;
 constexpr UINT_PTR kQuitTimer = 2;
@@ -1173,7 +1174,7 @@ private:
             navigating_=enabled;
         }
         if (enabled) {
-            try { navigation_.update(pluginClient_.target.handle,outline_); }
+            try { navigation_.update(pluginClient_.target.handle,outline_,hwnd_,kNavigationChanged); }
             catch (const std::exception&) {
                 navigation_.reset();
                 KillTimer(hwnd_,kNavigationTimer);
@@ -3489,6 +3490,9 @@ private:
             else { page_=1; layout(); importImage(file); }
             return 0;
         }
+        case kNavigationChanged:
+            if (navigating_ && !closing_) syncNavigation();
+            return 0;
         case kRefreshResult:
             if (!dirty_ && !busy_ && pendingRevision_.empty() && !closing_)
                 setMessage(wparam ? L"Theme loaded. Phoenix was refreshed." : L"Theme loaded. Resize Phoenix once if the colors haven’t changed.");

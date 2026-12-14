@@ -33,7 +33,7 @@ class Service {
     Ptr<ID3D11Device> gpu_;
     Ptr<ID3D11DeviceContext> context_;
     Ptr<IDCompositionDevice> device_;
-    Ptr<IDCompositionVisual> group_,feedback_,dialogs_,panels_;
+    Ptr<IDCompositionVisual> group_,feedback_,dialogs_,panels_,decoration_;
     std::vector<std::unique_ptr<Peer>> peers_;
     bool failed_{};
     ULONGLONG idleSince_{};
@@ -46,6 +46,7 @@ class Service {
             FAILED(DCompositionCreateDevice(dxgi.Get(),IID_PPV_ARGS(&device_))) ||
             FAILED(device_->CreateVisual(&group_)) || FAILED(device_->CreateVisual(&feedback_)) ||
             FAILED(device_->CreateVisual(&dialogs_)) || FAILED(device_->CreateVisual(&panels_)) ||
+            FAILED(device_->CreateVisual(&decoration_)) || FAILED(group_->AddVisual(decoration_.Get(),FALSE,nullptr)) ||
             FAILED(group_->AddVisual(panels_.Get(),FALSE,nullptr)) ||
             FAILED(group_->AddVisual(dialogs_.Get(),FALSE,nullptr)) ||
             FAILED(group_->AddVisual(feedback_.Get(),FALSE,nullptr)) || !scene_.request(generation_,group_.Get())) return false;
@@ -62,6 +63,7 @@ class Service {
             scene_.retire(generation_,group_.Get());
             if (window_ && IsWindow(window_)) InvalidateRect(window_,nullptr,FALSE);
         }
+        decoration_.Reset();
         panels_.Reset();
         dialogs_.Reset();
         feedback_.Reset();
@@ -145,9 +147,10 @@ class Service {
         p->layer=layer;
         if (!bindFrames(*p,tag,pid)) return;
         if (!initialize()) { failed_=true; return; }
-        // Never let a later notification obscure an interactive menu. Menu
-        // visuals are siblings above the two persistent groups.
-        auto* root=passive==menuKey ? group_.Get() : passive ? feedback_.Get() : panels_.Get();
+        // Client decoration stays beneath controls even if it registers last.
+        // Menus stay above feedback and every persistent group.
+        auto* root=passive==menuKey ? group_.Get() : passive==navigationKey ? decoration_.Get() :
+            passive ? feedback_.Get() : panels_.Get();
         if (passive==dialogKey) {
             // Keep each dialog paired with its own dimmer. A newer dialog
             // can cover an earlier one without hiding menus or toast stacks.

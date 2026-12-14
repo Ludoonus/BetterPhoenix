@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../plugins/compat/client_layer.hpp"
+#include "../desktop/navigation_bounds.hpp"
+#include "../desktop/navigation_surface.hpp"
 #include "../plugins/compat/panel_tooltip.hpp"
 #include "../plugins/compat/menu_surface.hpp"
 #include "../plugins/compat/dialog_frame.hpp"
@@ -157,7 +159,28 @@ bool clipping() {
     return true;
 }
 
+bool translatedLink() {
+    bp::navigation::LinkBounds link;
+    RECT first{200,120,920,600},after{-1250,264,-530,744},box{};
+    if (link.sample(first,false,10,box)) return false;
+    link.observe(first,{214,150,369,182},20);
+    RECT expected{-1236,294,-1081,326};
+    for (int i=1;i<=32;++i) {
+        OffsetRect(&after,27,-3);
+        OffsetRect(&expected,27,-3);
+        if (!link.sample(after,true,20+125*i,box) || !EqualRect(&box,&expected)) return false;
+    }
+    if (!link.sample(after,false,4145,box) || link.sample(after,false,4521,box)) return false;
+    link.observe(first,{214,150,369,182},5100);
+    ++after.right;
+    if (link.sample(after,true,5110,box)) return false;
+    link.clear();
+    return !link.sample(first,true,5112,box);
+}
+
 int transport() {
+    if (!translatedLink()) return 84;
+    std::puts("PASS client-local outline survives continuous drag and rejects resize, expiry and removal");
     if (!clipping()) return 9;
     std::puts("PASS shared popup holes, unchanged frame, full occlusion and recovery");
     Worker worker;
@@ -172,9 +195,11 @@ int transport() {
 struct Window {
     HWND hwnd{};
     ~Window(){ if (hwnd) DestroyWindow(hwnd); }
-    bool create(int x,int y,int w,DWORD style) {
-        hwnd=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|WS_EX_TOPMOST|style,L"Static",L"",
-            WS_POPUP,x,y,w,height,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    // The host needs normal z-order and SS_NOTIFY for real hit testing.
+    // A plain STATIC would pass clicks to an unrelated desktop window.
+    bool create(int x,int y,int w,DWORD style,bool input=false) {
+        hwnd=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|(input?0:WS_EX_TOPMOST)|style,L"Static",L"",
+            WS_POPUP|(input?SS_NOTIFY:0),x,y,w,height,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
         if (!hwnd) return false;
         ShowWindow(hwnd,SW_SHOWNOACTIVATE);
         return true;
@@ -315,7 +340,8 @@ HWND composedLabel(HWND client,DWORD threadId,LPCWSTR key=display::tooltipKey) {
     return found.window;
 }
 constexpr int labelWidth=208, labelHeight=180;
-constexpr DWORD menuColor=0xffffbe38, resizedColor=0xffd156b6;
+constexpr UINT outlineMenu=WM_APP+21;
+constexpr DWORD menuColor=0xffffbe38, resizedColor=0xffd156b6, borderColor=0xff36b2ee;
 
 int presentWorker(HWND client,HANDLE acknowledged,HANDLE close) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -362,6 +388,8 @@ int presentWorker(HWND client,HANDLE acknowledged,HANDLE close) {
         !menu.place(menuInput.hwnd,client,origin,{origin.x,origin.y+7},marker,4,menuPixels,true) ||
         !menu.clip(menuInput.hwnd,client,{},menuPixels)) return 60;
     display::ClientLayer output,notice;
+    bp::navigation::OutlineSurface outline;
+    Popovers covers;
     Tooltip label;
     const Hint hint{{60,16,148,20},L"Sync","bottom","info"};
     bool signaled=false,resized=false;
@@ -372,7 +400,12 @@ int presentWorker(HWND client,HANDLE acknowledged,HANDLE close) {
     const auto start=GetTickCount64();
     for (;;) {
         MSG msg{};
-        while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+        while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
+            if (msg.message==outlineMenu) {
+                covers={};
+                if (msg.wParam) covers.add({0,1,6,2});
+            } else DispatchMessageW(&msg);
+        }
         if (!menu.clip(menuInput.hwnd,client,{},menuPixels)) return 61;
         notice.prepare(toast.hwnd,client,sizeof(feedback),true,false);
         notice.present(feedback.data(),{0,9,marker,12},{},false);
@@ -396,11 +429,16 @@ int presentWorker(HWND client,HANDLE acknowledged,HANDLE close) {
             if (GetPropW(original,display::linkKey)==previous) return 68;
             resized=true;
         } else output.present(resized ? larger.data() : bits,{0,9,marker,15},{},false);
+        // Register the outline last. Its bottom edge overlaps the panel,
+        // and the two vertical edges must leave the middle fully clear.
+        const RECT link{origin.x,origin.y+1,origin.x+marker,origin.y+15};
+        if (!outline.draw(client,link,origin,{1,RGB(0x36,0xb2,0xee)},96,covers)) return 85;
         if (output.active() && notice.active() && !signaled) {
             ShowWindow(layer.hwnd,SW_SHOWNOACTIVATE);
             label.update(layer.hwnd,origin,hint,client,origin,{labelWidth,labelHeight});
             if (!label.yieldToNative({})) return 58;
-            if (composedLabel(client,GetCurrentThreadId()) &&
+            if (composedLabel(client,GetCurrentThreadId(),display::navigationKey) &&
+                composedLabel(client,GetCurrentThreadId()) &&
                 composedLabel(client,GetCurrentThreadId(),display::menuKey)) {
                 signaled=true;
                 SetEvent(acknowledged);
@@ -409,6 +447,7 @@ int presentWorker(HWND client,HANDLE acknowledged,HANDLE close) {
         if (GetTickCount64()-start>12000) return 37;
         if (MsgWaitForMultipleObjectsEx(1,&close,12,QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0) break;
     }
+    outline.reset();
     menu.reset();
     label.close();
     notice.reset(toast.hwnd);
@@ -459,7 +498,7 @@ int connection() {
     if (!SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0)) return 40;
     const int x=work.right-labelWidth-116,y=work.bottom-labelHeight-12;
     Window background,client;
-    if (!background.create(x,y,strip,0) || !client.create(x,y,labelWidth,WS_EX_NOREDIRECTIONBITMAP) ||
+    if (!background.create(x,y,strip,0,true) || !client.create(x,y,labelWidth,WS_EX_NOREDIRECTIONBITMAP,true) ||
         !SetWindowPos(client.hwnd,nullptr,0,0,labelWidth,labelHeight,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE)) return 41;
     ComPtr<ID3D11Device> dev;
     ComPtr<ID3D11DeviceContext> ctx;
@@ -513,20 +552,30 @@ int connection() {
     if (!transition(worker)) return 44;
     Sampler read;
     if (!read.open()) return 45;
-    const auto sample=[&](int offset,bool active,bool connected=true) {
+    const auto sample=[&](int offset,bool active,bool connected=true,bool clipped=false) {
         for (int i=0;i<24;++i) {
             if (!read.sample(x,y)) return false;
-            const auto top=read.locate(3,primary,marker);
+            const int edge=active ? 1 : 0;
+            const int cut=clipped ? 6 : 0;
+            const auto line=read.locate(1,active ? borderColor : primary,marker-cut);
+            if (clipped && read.locate(1,primary,cut)!=offset) continue;
+            const auto top=read.locate(3,primary,marker-2*edge);
+            const auto overlap=read.locate(14,active ? resizedColor : primary,marker);
             const auto bottom=read.locate(12,active ? connected ? resizedColor : secondary : primary,marker);
             const auto middle=read.locate(10,active ? changed : primary,marker);
             const auto menuTop=read.locate(7,active ? menuColor : primary,marker);
             const auto menuBottom=read.locate(9,active ? menuColor : primary,marker);
-            const auto gap=read.locate(8,primary,marker);
-            if (top==offset && bottom==offset && middle==offset && gap==offset &&
+            const auto gap=read.locate(8,primary,marker-2*edge);
+            if (line==offset+cut && top==offset+edge && bottom==offset && middle==offset && gap==offset+edge &&
+                (!connected || overlap==offset) &&
                 menuTop==offset && (!connected || menuBottom==offset)) return true;
         }
         return false;
     };
+    const auto outline=composedLabel(client.hwnd,worker.threadId,display::navigationKey);
+    RECT fixed{};
+    if (!outline || !GetWindowRect(outline,&fixed) || GetPropW(outline,display::layerKey) ||
+        GetPropW(outline,display::toastKey) || WindowFromPoint({x+12,y+1})!=client.hwnd) return 86;
     const auto menu=composedLabel(client.hwnd,worker.threadId,display::menuKey);
     if (!menu) return 62;
     const auto tip=composedLabel(client.hwnd,worker.threadId);
@@ -542,6 +591,10 @@ int connection() {
         return false;
     };
     if (!sample(0,true) || !labelVisible(0)) return 46;
+    const auto popup=[&](int offset,bool connected,bool open) {
+        return PostThreadMessageW(worker.threadId,outlineMenu,open,0) && sample(offset,true,connected,open);
+    };
+    if (!popup(0,true,true)) return 90;
     const POINT hit{x+12,y+10};
     auto overlay=WindowFromPoint(hit);
     DWORD pid{};
@@ -550,12 +603,18 @@ int connection() {
     if (menuHit==overlay || GetWindowThreadProcessId(menuHit,nullptr)!=worker.threadId ||
         !(GetWindowLongPtrW(menuHit,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP)) return 63;
     if (!SetWindowPos(client.hwnd,nullptr,x+100,y,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER)) return 48;
-    if (!sample(100,true) || !labelVisible(100) || composedLabel(client.hwnd,worker.threadId)!=tip) return 49;
+    if (!sample(100,true,true,true) || !popup(100,true,false) || !labelVisible(100) || composedLabel(client.hwnd,worker.threadId)!=tip) return 49;
     if (composedLabel(client.hwnd,worker.threadId,display::menuKey)!=menu) return 64;
+    RECT still{};
+    if (composedLabel(client.hwnd,worker.threadId,display::navigationKey)!=outline ||
+        !GetWindowRect(outline,&still) || !EqualRect(&fixed,&still) ||
+        WindowFromPoint({x+112,y+1})!=client.hwnd) return 87;
     if (!SetWindowPos(client.hwnd,nullptr,x,y,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER)) return 51;
     listener.suspend=true;
     if (!transition(worker) || !sample(0,true,false)) return 52;
     if (composedLabel(client.hwnd,worker.threadId,display::menuKey)) return 65;
+    if (composedLabel(client.hwnd,worker.threadId,display::navigationKey)) return 88;
+    if (!popup(0,false,true) || !popup(0,false,false)) return 91;
     auto fallback=WindowFromPoint(hit);
     if (!GetWindowThreadProcessId(fallback,&pid) || pid!=GetProcessId(worker.process.value) ||
         !(GetWindowLongPtrW(fallback,GWL_EXSTYLE)&WS_EX_LAYERED)) return 53;
@@ -567,7 +626,8 @@ int connection() {
     const auto restored=composedLabel(client.hwnd,worker.threadId);
     if (composedLabel(client.hwnd,worker.threadId,display::menuKey)!=menu ||
         WindowFromPoint({x+12,y+9})!=menuHit) return 66;
-    if (!restored || !worker.stop() || !sample(0,false) || IsWindow(restored) ||
+    if (composedLabel(client.hwnd,worker.threadId,display::navigationKey)!=outline) return 89;
+    if (!restored || !worker.stop() || IsWindow(outline) || !sample(0,false) || IsWindow(restored) ||
         IsWindow(menu) || IsWindow(menuHit)) return 50;
     std::vector<DWORD> fill(labelWidth*labelHeight,primary);
     CHECK_CALL(baseLayer.submit(ctx.Get(),{{2,0,0,labelWidth,labelHeight},fill.data()}));
@@ -612,6 +672,8 @@ int connection() {
         WindowFromPoint({x+90,y+72})!=inputHit) return 82;
     if (!dialog.stop() || IsWindow(image) || IsWindow(inputHit) || IsWindow(shadeHit) ||
         !visibleModal(0,labelWidth-28,labelHeight-36,false)) return 83;
+    std::puts("PASS popup clips the current link during movement, restores it and also clips the fallback");
+    std::puts("PASS current link tracks client with stationary fallback, below panels, click-through, reconnect and removal");
     std::puts("PASS modal pixels, dimmer corners, movement, resize, fallback, input identity and cleanup");
     std::puts("PASS live surface resize keeps input, commits new pixels and preserves visual order");
     std::puts("PASS menu above notification and panel, gap hit testing, client motion, fallback and reconnect");
