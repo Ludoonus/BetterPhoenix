@@ -84,6 +84,11 @@ int main(int argc, char** argv) try {
         } else if (argc!=2) return 2;
     }
     if (argc>=3 || seconds) std::setvbuf(stdout,nullptr,_IONBF,0);
+    using bp::vencord::Source;
+    static_assert(Source::budget(4*1024*1024,1)==1800);
+    static_assert(Source::budget(256*1024,100)==1800);
+    static_assert(Source::budget(384*1024,64)==2824);
+    static_assert(Source::budget(Source::sourceLimit,160)==3600);
     using bp::compat::TurnBudget;
     static_assert(!TurnBudget::exhausted(0,100,100));
     static_assert(!TurnBudget::exhausted(99,100,500099));
@@ -166,6 +171,11 @@ int main(int argc, char** argv) try {
         if (!folder.isFolder() || folder.entries().size()!=2 ||
             bp::vencord::compile(folder,folder.entries().front()).script.find("@plugins/sibling/index.ts")==std::string::npos)
             return 1;
+        std::ofstream(sibling) << "export default { name:'RevisedSibling' };";
+        if (folder.translationBytes() ||
+            bp::vencord::compile(folder,folder.entries().front()).script.find("RevisedSibling")==std::string::npos) {
+            std::puts("FAIL repository folder reused an older translation"); return 1;
+        }
         const auto outside = root / L"outside.ts";
         std::ofstream(outside) << "export default 12;";
         bp::fs::remove(sibling);

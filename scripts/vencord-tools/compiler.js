@@ -270,7 +270,11 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
                 const text = JSON.stringify(source);
                 item.code = managed ? "module.exports=" + text : "globalThis.VencordHost.enableStyle(" + text + ")";
             } else {
-                const esm = transpile(source, file);
+                // Reuse syntax conversion only. The module graph, declarations,
+                // media detection and per-plugin scopes are rebuilt below.
+                const shared = repository && file.startsWith("@") && typeof sharedTranslation === "function";
+                const cached = shared ? sharedTranslation(file) : undefined;
+                const esm = cached?.[0] ?? transpile(source, file);
                 // Preserve cycles by registering the record before descending.
                 const imports = parse(esm, file)[0];
                 let tokens;
@@ -292,7 +296,8 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
                     }
                     item.deps[ref.n] = resolve(file, ref.n);
                 }
-                item.code = transform(esm, { transforms: ["imports"], disableESTransforms: true, filePath: file }).code;
+                item.code = cached?.[1] ?? transform(esm, { transforms: ["imports"], disableESTransforms: true, filePath: file }).code;
+                if (shared && !cached) sharedTranslation(file, esm, item.code);
                 if (file === entry || /\b(?:SPOTIFY_PLAYER_STATE|vcSpotifyMarker|SpotifyStore)\b/.test(esm)) {
                     tokens ??= parseSyntax(esm, false, false, false).tokens;
                     if (file === entry) metadata = definition(esm, file, tokens);

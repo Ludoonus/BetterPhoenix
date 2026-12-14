@@ -23,7 +23,17 @@ inline bool originalComponents(HWND client) {
         }
         std::string script, notices, alerts, feedback, dialogs;
         for (const auto& e:archive.entries()) {
-            if (e.label=="probe") script=vencord::compile(archive,e).script;
+            if (e.label=="probe") {
+                script=vencord::compile(archive,e).script;
+                const auto used=archive.translationBytes();
+                PluginArchive fresh(root/L"components.zip");
+                if (!used || used>2*1024*1024 || fresh.translationBytes() ||
+                    vencord::compile(archive,e).script!=script || archive.translationBytes()!=used ||
+                    vencord::compile(fresh,e).script!=script) {
+                    std::puts("FAIL archive translation isolation"); return false;
+                }
+                std::puts("PASS identical cold, repeated and reopened repository imports");
+            }
             else if (e.label=="feedback") feedback=vencord::compile(archive,e).script;
             else if (e.label=="alerts") alerts=vencord::compile(archive,e).script;
             else if (e.label=="dialogs") dialogs=vencord::compile(archive,e).script;

@@ -39,6 +39,14 @@ npm run perf:compare -- idle-000001 idle-000002 idle-000003 idle-000004 idle-000
 
 The comparison checks the raw CSV hashes, process sets, fixture label, probe hash, OS, architecture, durations, order and timing. It recomputes the metrics and prints each modified-minus-stock difference and the range and median of the five differences. The output does not automatically certify any [performance gate](../PLAN.md#performance-gates-for-every-milestone). Review outliers and missing data before drawing conclusions.
 
+## Repository imports
+
+Each Vencord ZIP keeps up to 2 MiB of translated source for shared modules while the archive is open. Closing it releases those strings. Folders are always read again so edits take effect immediately. Every import still reads and checks the source, resolves its dependencies and computes its permissions separately. Workers never share JavaScript state.
+
+On December 14, 2026, a Windows x64 compile-only run of all 168 pinned entries took 53.49 seconds before reuse and 19.24 seconds with reuse. All 168 generated scripts had identical SHA-256 hashes across the two runs. This single comparison measures batch compilation. It does not measure plugin startup or display latency.
+
+Small imports retain the 1.8-second compiler limit. Graphs that load at least 32 files and more than 256 KiB can take up to 3.6 seconds, depending on the amount read. The limit on code running inside a plugin is unchanged.
+
 ## Plugin lifecycles
 
 Build and package the Windows app from one checkout. Use the matching probes and a desktop with hardware D3D11. These checks create their own test windows and portable profiles. They do not need a Discord account.

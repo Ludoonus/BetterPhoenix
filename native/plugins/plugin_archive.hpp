@@ -17,6 +17,7 @@
 #include "../../vendor/miniz/miniz.h"
 
 namespace bp {
+namespace vencord { struct Source; }
 // ZIP inputs own their bytes. Explicitly selected repository folders resolve
 // modules under that folder only. Neither mode falls back to the other.
 class PluginArchive {
@@ -28,6 +29,13 @@ class PluginArchive {
     std::string bytes_;
     Reader reader_;
     std::map<std::string, mz_uint> files_;
+    // One immutable ZIP can supply many entries. Reuse only pure compiler
+    // output for shared modules. Never keep a JS value or a plugin instance.
+    struct Translation { std::string esm, common; };
+    static constexpr size_t translationLimit = 2 * 1024 * 1024;
+    size_t translationBytes_{};
+    std::map<std::string, Translation> translations_;
+    friend struct vencord::Source;
 
     static bool safe(const std::string& key) {
         if (key.empty() || key.size() > 768 || key.find_first_of("\\:") != key.npos) return false;
@@ -204,6 +212,7 @@ public:
     const std::vector<Entry>& entries() const { return entries_; }
     const std::filesystem::path& path() const { return path_; }
     const std::string& bytes() const { return bytes_; }
+    size_t translationBytes() const { return translationBytes_; }
 
     std::optional<std::string> read(const std::string& key, size_t limit) {
         if (!safe(key)) throw std::runtime_error("Invalid module path in ZIP.");

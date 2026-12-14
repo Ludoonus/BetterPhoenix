@@ -51,9 +51,67 @@ struct Source {
     PluginArchive* archive = nullptr;
     std::string prefix;
     std::optional<std::string> repositoryRoot;
-    size_t remaining = 4u * 1024 * 1024;
-    unsigned requests{};
-    ULONGLONG deadline = GetTickCount64() + 1800;
+    static constexpr size_t sourceLimit = 4u * 1024 * 1024;
+    size_t remaining = sourceLimit;
+    unsigned requests{}, loaded{};
+    ULONGLONG began = GetTickCount64();
+
+    // Large dependency trees can contain over a hundred actual modules.
+    // Do not charge a small import for the larger ceiling. Missing aliases
+    // and one unusually large source cannot extend the time on their own.
+    static constexpr ULONGLONG budget(size_t bytes, unsigned files) {
+        if (files < 32 || bytes <= 256 * 1024) return 1800;
+        return 1800 + (std::min)(size_t(1800), (bytes - 256 * 1024) / 128);
+    }
+    bool expired() const {
+        return GetTickCount64()-began >= budget(sourceLimit-remaining,loaded);
+    }
+
+    // This function exists only in the disposable compiler realm. The
+    // importer still reads every original, applies its size and path limits,
+    // resolves each dependency and checks capabilities on every import.
+    static JSValue translation(JSContext* ctx, JSValueConst, int argc, JSValueConst* args) {
+        auto& input = *static_cast<Source*>(JS_GetContextOpaque(ctx));
+        auto* zip = input.archive;
+        if (!zip || zip->isFolder() || !input.repositoryRoot ||
+            (argc != 1 && argc != 3) || !JS_IsString(args[0])) return JS_UNDEFINED;
+        try {
+            const auto string = [ctx](JSValueConst value) {
+                size_t size{};
+                const auto* text = JS_ToCStringLen(ctx,&size,value);
+                if (!text) throw std::bad_alloc();
+                const auto release = [ctx](const char* p){ JS_FreeCString(ctx,p); };
+                const std::unique_ptr<const char,decltype(release)> owned(text,release);
+                return std::string(text,size);
+            };
+            const auto file = string(args[0]);
+            if (!file.starts_with("@") || file.size()>768) return JS_UNDEFINED;
+            const auto key = *input.repositoryRoot + '\0' + file;
+            auto& saved = zip->translations_;
+            if (argc == 3) {
+                if (saved.size() >= 256 || zip->translationBytes_ >= PluginArchive::translationLimit ||
+                    !JS_IsString(args[1]) || !JS_IsString(args[2])) return JS_UNDEFINED;
+                PluginArchive::Translation value{string(args[1]),string(args[2])};
+                const auto bytes = key.size()+value.esm.size()+value.common.size();
+                if (bytes <= PluginArchive::translationLimit - zip->translationBytes_ &&
+                    saved.emplace(key,std::move(value)).second) zip->translationBytes_ += bytes;
+                return JS_UNDEFINED;
+            }
+            const auto hit = saved.find(key);
+            if (hit == saved.end()) return JS_UNDEFINED;
+            const auto& value = hit->second;
+            auto pair = JS_NewArray(ctx);
+            if (JS_IsException(pair)) return JS_EXCEPTION;
+            const auto set = [&](uint32_t i, const std::string& data) {
+                auto text = JS_NewStringLen(ctx,data.data(),data.size());
+                return !JS_IsException(text) && JS_SetPropertyUint32(ctx,pair,i,text)>=0;
+            };
+            if (set(0,value.esm) && set(1,value.common)) return pair;
+            JS_FreeValue(ctx,pair);
+            return JS_EXCEPTION;
+        } catch (...) { return JS_ThrowOutOfMemory(ctx); }
+    }
+
 
     static JSValue read(JSContext* ctx, JSValueConst, int argc, JSValueConst* args) {
         auto& source = *static_cast<Source*>(JS_GetContextOpaque(ctx));
@@ -109,6 +167,7 @@ struct Source {
                 auto text = source.archive->read(prefix + name, (std::min)(source.remaining, size_t(1024*1024)));
                 if (!text) return JS_UNDEFINED;
                 source.remaining -= text->size();
+                ++source.loaded;
                 return JS_NewStringLen(ctx, text->data(), text->size());
             }
             for (const auto& part : relative) {
@@ -130,6 +189,7 @@ struct Source {
             if (!std::ifstream(path, std::ios::binary).read(text.data(), static_cast<std::streamsize>(length)))
                 return JS_ThrowTypeError(ctx, "Could not read module %s", name.c_str());
             source.remaining -= text.size();
+            ++source.loaded;
             return JS_NewStringLen(ctx, text.data(), text.size());
         } catch (const std::runtime_error& error) {
             if (source.archive) return JS_ThrowTypeError(ctx, "%s", error.what());
@@ -170,13 +230,14 @@ inline Output compileSource(Source& source, const std::string& filename, const s
     JS_SetMemoryLimit(runtime.get(), 96u * 1024 * 1024);
     JS_SetMaxStackSize(runtime.get(), 512u * 1024);
     JS_SetInterruptHandler(runtime.get(), [](JSContext*, void* data) -> int {
-        return GetTickCount64() >= static_cast<Source*>(data)->deadline;
+        return static_cast<Source*>(data)->expired();
     }, &source);
     std::unique_ptr<JSContext, decltype(&JS_FreeContext)> realm(JS_NewContext(runtime.get()), JS_FreeContext);
     auto* ctx = realm.get();
     if (!ctx) throw std::runtime_error("Could not create the local compiler context.");
     JS_SetContextOpaque(ctx, &source);
     Value global(ctx, JS_GetGlobalObject(ctx));
+    JS_SetPropertyStr(ctx, global.v, "sharedTranslation", JS_NewCFunction(ctx, Source::translation, "sharedTranslation", 3));
     JS_SetPropertyStr(ctx, global.v, "readSource", JS_NewCFunction(ctx, Source::read, "readSource", 1));
     const auto compiler = compilerCode();
     Value ready(ctx, JS_Eval(ctx, compiler.c_str(), compiler.size(), "<importer>", JS_EVAL_TYPE_GLOBAL));
