@@ -26,6 +26,7 @@
 #include "speech_tests.hpp"
 #include "toast_tests.hpp"
 #include "tooltip_tests.hpp"
+#include "menu_surface_test.hpp"
 #include "bd_utils_tests.hpp"
 #include "bd_export_tests.hpp"
 #include "async_tests.hpp"
@@ -1968,6 +1969,11 @@ int main(int argc, char** argv) try {
     // An independent BetterDiscord plugin declares menu items using its
     // public API, with no React, Vencord bootstrap, or player present.
     {
+        bp::test::FrameReceiver parentFrames,menuFrames;
+        if (!parentFrames.listen(client) || !menuFrames.listen(client) || !bp::test::menuSurfaceTest(client)) {
+            std::puts("FAIL menu region, blank area, fallback or reconnect"); return 1;
+        }
+        std::puts("PASS menu region gaps native cutouts fallback reconnect and idle suppression");
         const auto source = workspace / L"MenuProbe.plugin.js";
         std::ofstream(source) << R"JS(/** @name MenuProbe */
         module.exports = {
@@ -2012,8 +2018,14 @@ int main(int argc, char** argv) try {
         if (IsWindow(popup) || probe.debugRun("result==='read' && closed===true")!="true") {
             std::puts("FAIL independent context menu callback"); return 1;
         }
+        const auto fallback=bp::test::panelFor(client);
+        if (!parentFrames.capture(client,fallback)) { std::puts("FAIL independent menu parent frame"); return 1; }
+        parentFrames.reader->acknowledge(GetTickCount64());
+        probe.tick();
         const auto nested = bp::test::openMenu(probe,client,22,14);
-        if (!nested) return 1;
+        if (!nested || !menuFrames.capture(client,bp::test::menuImage(nested))) {
+            std::puts("FAIL independent menu connection"); return 1;
+        }
         const auto popupWidth=[&] {
             RECT r{};
             return GetClientRect(nested,&r) ? r.right : 0L;
@@ -2023,13 +2035,17 @@ int main(int argc, char** argv) try {
         SendMessageW(nested,WM_KEYDOWN,VK_RIGHT,0);
         probe.tick();
         if (popupWidth()!=720) { std::printf("FAIL nested menu width %ld\n",popupWidth()); return 1; }
+        bp::compat::panel::VisualFrame expanded{};
+        if (menuFrames.reader->receive(expanded)!=bp::compat::panel::FrameExchange::Result::ready ||
+            expanded.info.width!=720 || !expanded.pixels) { std::puts("FAIL submenu client width"); return 1; }
         SendMessageW(nested,WM_KEYDOWN,VK_LEFT,0);
         probe.tick();
-        if (popupWidth()!=480) return 1;
+        if (popupWidth()!=480 || menuFrames.reader->receive(expanded)!=bp::compat::panel::FrameExchange::Result::ready ||
+            expanded.info.width!=480 || !expanded.pixels) return 1;
         SendMessageW(nested,WM_KEYDOWN,VK_RETURN,0);
         SendMessageW(nested,WM_KEYDOWN,VK_RETURN,0);
         probe.tick();
-        if (IsWindow(nested) || probe.debugRun("result")!="moved") return 1;
+        if (IsWindow(nested) || !menuFrames.reader->closed() || probe.debugRun("result")!="moved") return 1;
         std::puts("PASS BetterDiscord submenu two levels disabled skip left right enter close");
         const auto second = bp::test::openMenu(probe,client,22,14);
         if (!second) return 1;

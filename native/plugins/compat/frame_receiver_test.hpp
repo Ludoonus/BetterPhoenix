@@ -17,7 +17,7 @@ struct FrameReceiver {
         changed.reset(CreateEventW(nullptr,FALSE,FALSE,(base+L".frame").c_str()));
         return discover && changed;
     }
-    bool capture(HWND client,HWND layer) {
+    bool capture(HWND client,HWND layer,HWND input=nullptr) {
         using namespace compat::panel;
         if (!layer) return false;
         const auto tag=reinterpret_cast<UINT_PTR>(GetPropW(layer,display::linkKey));
@@ -31,7 +31,7 @@ struct FrameReceiver {
         RECT box{};
         POINT origin{};
         if (reader->receive(frame)!=FrameExchange::Result::ready || !frame.pixels ||
-            !GetWindowRect(layer,&box) || !ClientToScreen(client,&origin) ||
+            !GetWindowRect(input ? input : layer,&box) || !ClientToScreen(client,&origin) ||
             frame.info.x!=box.left-origin.x || frame.info.y!=box.top-origin.y ||
             frame.info.width!=unsigned(box.right-box.left) || frame.info.height!=unsigned(box.bottom-box.top)) return false;
         const auto pixels=static_cast<const BYTE*>(frame.pixels);

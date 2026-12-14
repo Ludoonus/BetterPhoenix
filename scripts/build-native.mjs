@@ -451,7 +451,8 @@ async function build(config) {
               throw Error('The original controls did not transition and restore their height.');
             if (!result.stdout.includes('PASS original slider CSS hover thumb override captured-drag seek'))
               throw Error('Original slider styles or native drag callbacks did not run.');
-            if (!result.stdout.includes('PASS original context menus mouse keyboard icons labels copy link volume escape'))
+            if (!result.stdout.includes('PASS original menu connected pixels, copy callbacks and cleanup at 120 144 192 96 DPI') ||
+                !result.stdout.includes('PASS original context menus mouse keyboard icons labels copy link volume escape'))
               throw Error('Original menu callbacks did not run.');
             for (const file of ['song-menu.png', 'album-menu.png']) {
               await safeFile(logs, path.join(logs, file));
@@ -550,6 +551,7 @@ async function build(config) {
             !bd.stdout.includes('PASS BetterDiscord React Patcher button text pixels state restoration') ||
             !bd.stdout.includes('PASS BetterDiscord computed RGB HSL OKLab OKLCH channels alpha cycle and removal pixels') ||
             !bd.stdout.includes('PASS betterdiscord-react native-click state CSS portal rerender effect-cleanup') ||
+            !bd.stdout.includes('PASS menu region gaps native cutouts fallback reconnect and idle suppression') ||
             !bd.stdout.includes('PASS independent BetterDiscord menu group disabled toggle callbacks hide stop') ||
             !bd.stdout.includes('PASS BetterDiscord original source scope metadata classes factories default exports static lifecycle rollback') ||
             !bd.stdout.includes('PASS bd-package-discovery')) throw new Error('Incomplete package checks.');

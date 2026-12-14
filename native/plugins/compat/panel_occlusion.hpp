@@ -73,17 +73,21 @@ public:
         OffsetRect(&slot,-origin.x,-origin.y);
         return apply(layer,slot,popups);
     }
-    bool apply(HWND layer,RECT slot,const Popovers& popups) {
+    bool apply(HWND layer,RECT slot,const Popovers& popups,HRGN shape=nullptr,bool shapeChanged=false) {
         const auto next=popups.local(slot);
         const LONG w=slot.right-slot.left,h=slot.bottom-slot.top;
-        if (next.empty() && current_.empty()) return true;
-        if (next==current_ && size_.cx==w && size_.cy==h) return true;
+        if (!shapeChanged && next.empty() && current_.empty()) return true;
+        if (!shapeChanged && next==current_ && size_.cx==w && size_.cy==h) return true;
         if (!layer || GetWindowThreadProcessId(layer,nullptr)!=GetCurrentThreadId()) return false;
         HRGN visible{};
-        if (!next.empty()) {
+        if (shape || !next.empty()) {
             if (w<=0 || h<=0 || w>2048 || h>2048) return false;
             visible=CreateRectRgn(0,0,next.full?0:w,h);
             if (!visible) return false;
+            if (shape && CombineRgn(visible,visible,shape,RGN_AND)==ERROR) {
+                DeleteObject(visible);
+                return false;
+            }
             for (unsigned i=0;i<next.count;++i) {
                 const auto cut=CreateRectRgnIndirect(&next.areas[i]);
                 const bool ok=cut && CombineRgn(visible,visible,cut,RGN_DIFF)!=ERROR;

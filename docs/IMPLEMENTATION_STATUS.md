@@ -448,7 +448,17 @@ The [toast stack](../native/plugins/compat/toast_layer.hpp) sends visible rows i
 - Starting in v0.1.27, the [tooltip renderer](../native/plugins/compat/panel_tooltip.hpp) shares one rounded bitmap between the worker window and the compositor. The hover fixture checked the background, text, transparent corners, idle frame suppression and cleanup. A [menu test](../native/plugins/compat/tooltip_tests.hpp) checked that both paths cut out the same region and restored it after dismissal. Narrowing the viewport switched to the whole fallback label. Widening it resumed composition.
 - Three consecutive two-process runs sampled the label background before and after a 100-pixel move and again after reconnection. The test checked that Windows had cloaked the separate tooltip window and that the same label survived the move. These samples establish placement at the tested positions. They do not measure every frame of a physical drag.
 
-Physical dragging in Phoenix during a voice session and transitions between monitors still need live verification. Plugin menus, dialogs, and labels extending outside the client continue to use independent windows.
+Physical dragging in Phoenix during a voice session and transitions between monitors still need live verification.
+
+### Connected plugin menus
+
+The [menu surface](../native/plugins/compat/menu_surface.hpp) keeps the same Windows input target for keyboard commands, pointer capture and dismissal. When its parent is connected, the whole menu fits inside the client and the renderer acknowledges its frame, the client draws the menu above notifications and panels. A menu that extends past the client edge uses its complete window bitmap. Native popup cutouts apply to both display paths and input. Dialogs still use independent windows.
+
+- The [original SpotifyControls test](../native/plugins/compat/spotify_js_live_tests.cpp) opened the song menu at 125%, 150%, 200% and 100% in that order. Its widths were 300, 360, 480 and 240 physical pixels. The original Copy Song Link callback returned the fixture track URL at all four scales, including after a forced renderer disconnect. The test used a private output queue.
+- A [BetterDiscord fixture](../native/plugins/compat/bd_package_tests.cpp) expanded a three-column menu and collapsed one column before running its selected callback. The [surface test](../native/plugins/compat/menu_surface_test.hpp) checked transparent gaps, overlapping native popups, idle frame suppression and recovery after crossing the client edge.
+- A 640 × 312 panel needs 780 KiB of pixels. When it outgrew the 512 KiB mapping, the same input window survived the change. The [two-process Windows test](../native/probe/composition_test.cpp) verified the new buffer by sampling a different color. In five consecutive runs, menu pixels appeared above a notification and panel, a gap exposed the panel to input, and the menu moved 100 pixels with the test client. The test also disconnected the renderer, restored it and checked for stale windows.
+
+These checks use test-owned Windows clients. They do not establish live mixed-monitor behavior, native channel-list reflow or ordering within a voice call.
 
 ### Plugin movement in Phoenix 2.0.101321
 

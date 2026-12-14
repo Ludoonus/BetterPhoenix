@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../plugins/compat/client_layer.hpp"
 #include "../plugins/compat/panel_tooltip.hpp"
+#include "../plugins/compat/menu_surface.hpp"
 #include "../plugins/compat/composition_service.hpp"
 #include <thread>
 #include <atomic>
@@ -297,11 +298,11 @@ int visible() {
 }
 // Sample only our test label. A cloaked HWND proves that the fallback
 // window cannot supply the observed pixels.
-HWND composedLabel(HWND client,DWORD threadId) {
-    struct Match { HWND client,window; } found{client,nullptr};
+HWND composedLabel(HWND client,DWORD threadId,LPCWSTR key=display::tooltipKey) {
+    struct Match { HWND client,window; LPCWSTR key; } found{client,nullptr,key};
     EnumThreadWindows(threadId,[](HWND window,LPARAM lp)->BOOL {
         auto& match=*reinterpret_cast<Match*>(lp);
-        if (GetPropW(window,display::tooltipKey)!=match.client) return TRUE;
+        if (GetPropW(window,match.key)!=match.client) return TRUE;
         DWORD cloak{};
         if (SUCCEEDED(DwmGetWindowAttribute(window,DWMWA_CLOAKED,&cloak,sizeof(cloak))) && (cloak&DWM_CLOAKED_APP)) {
             match.window=window;
@@ -312,6 +313,7 @@ HWND composedLabel(HWND client,DWORD threadId) {
     return found.window;
 }
 constexpr int labelWidth=208, labelHeight=180;
+constexpr DWORD menuColor=0xffffbe38, resizedColor=0xffd156b6;
 
 int presentWorker(HWND client,HANDLE acknowledged,HANDLE close) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -344,30 +346,60 @@ int presentWorker(HWND client,HANDLE acknowledged,HANDLE close) {
     SIZE toastSize{marker,3};
     if (!UpdateLayeredWindow(toast.hwnd,nullptr,&dst,&toastSize,dc,&zero,0,&blend,ULW_ALPHA) || !GdiFlush()) return 57;
     std::fill(bits,bits+marker*6,secondary);
+    // Open a menu before the notification is connected. Two opaque rows
+    // straddle a transparent gap. Row 9 competes with the notification and
+    // panel. The empty row 10 must still reach the underlying panel.
+    Window menuInput;
+    MenuSurface menu;
+    std::vector<uint8_t> menuPixels(marker*4*4);
+    std::array<DWORD,marker> band{};
+    band.fill(menuColor);
+    for (int row:{0,2}) std::memcpy(menuPixels.data()+row*marker*4,band.data(),sizeof(band));
+    if (!menuInput.create(origin.x,origin.y+7,marker,WS_EX_NOREDIRECTIONBITMAP) ||
+        !menu.begin(menuInput.hwnd,client) ||
+        !menu.place(menuInput.hwnd,client,origin,{origin.x,origin.y+7},marker,4,menuPixels,true) ||
+        !menu.clip(menuInput.hwnd,client,{},menuPixels)) return 60;
     display::ClientLayer output,notice;
     Tooltip label;
     const Hint hint{{60,16,148,20},L"Sync","bottom","info"};
-    bool signaled=false;
+    bool signaled=false,resized=false;
+    std::array<DWORD,marker*6> larger{};
+    larger.fill(resizedColor);
+    HWND original=layer.hwnd;
+    size_t reserved=capacity;
     const auto start=GetTickCount64();
     for (;;) {
         MSG msg{};
         while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+        if (!menu.clip(menuInput.hwnd,client,{},menuPixels)) return 61;
         notice.prepare(toast.hwnd,client,sizeof(feedback),true,false);
         notice.present(feedback.data(),{0,9,marker,12},{},false);
         if (GetPropW(toast.hwnd,display::layerKey)) return 56;
-        if (output.prepare(layer.hwnd,client,capacity,true)) {
+        if (output.prepare(layer.hwnd,client,reserved,true)) {
             label.close();
             if (!signaled || output.active() || !(GetWindowLongPtrW(layer.hwnd,GWL_EXSTYLE)&WS_EX_LAYERED)) return 36;
             ShowWindow(layer.hwnd,SW_SHOWNOACTIVATE);
             signaled=false;
             SetEvent(acknowledged);
         }
-        output.present(bits,{0,9,marker,15},{},false);
+        if (output.active() && !resized) {
+            // A DPI increase crossed a mapping tier. Publish a different
+            // color with sequence one to prove the old surface was replaced.
+            const auto input=layer.hwnd;
+            const auto previous=GetPropW(original,display::linkKey);
+            reserved=display::capacity(0)+1;
+            if (output.prepare(layer.hwnd,client,reserved,true) || !output.active() ||
+                layer.hwnd!=input || GetPropW(original,display::linkKey)!=previous) return 67;
+            output.present(larger.data(),{0,9,marker,15},{},true);
+            if (GetPropW(original,display::linkKey)==previous) return 68;
+            resized=true;
+        } else output.present(resized ? larger.data() : bits,{0,9,marker,15},{},false);
         if (output.active() && notice.active() && !signaled) {
             ShowWindow(layer.hwnd,SW_SHOWNOACTIVATE);
             label.update(layer.hwnd,origin,hint,client,origin,{labelWidth,labelHeight});
             if (!label.yieldToNative({})) return 58;
-            if (composedLabel(client,GetCurrentThreadId())) {
+            if (composedLabel(client,GetCurrentThreadId()) &&
+                composedLabel(client,GetCurrentThreadId(),display::menuKey)) {
                 signaled=true;
                 SetEvent(acknowledged);
             }
@@ -375,6 +407,7 @@ int presentWorker(HWND client,HANDLE acknowledged,HANDLE close) {
         if (GetTickCount64()-start>12000) return 37;
         if (MsgWaitForMultipleObjectsEx(1,&close,12,QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0) break;
     }
+    menu.reset();
     label.close();
     notice.reset(toast.hwnd);
     output.reset(layer.hwnd);
@@ -444,16 +477,22 @@ int connection() {
     if (!transition()) return 44;
     Sampler read;
     if (!read.open()) return 45;
-    const auto sample=[&](int offset,bool active) {
+    const auto sample=[&](int offset,bool active,bool connected=true) {
         for (int i=0;i<24;++i) {
             if (!read.sample(x,y)) return false;
             const auto top=read.locate(3,primary,marker);
-            const auto bottom=read.locate(12,active?secondary:primary,marker);
+            const auto bottom=read.locate(12,active ? connected ? resizedColor : secondary : primary,marker);
             const auto middle=read.locate(10,active ? changed : primary,marker);
-            if (top==offset && bottom==offset && middle==offset) return true;
+            const auto menuTop=read.locate(7,active ? menuColor : primary,marker);
+            const auto menuBottom=read.locate(9,active ? menuColor : primary,marker);
+            const auto gap=read.locate(8,primary,marker);
+            if (top==offset && bottom==offset && middle==offset && gap==offset &&
+                menuTop==offset && (!connected || menuBottom==offset)) return true;
         }
         return false;
     };
+    const auto menu=composedLabel(client.hwnd,worker.threadId,display::menuKey);
+    if (!menu) return 62;
     const auto tip=composedLabel(client.hwnd,worker.threadId);
     RECT labelBox{};
     if (!tip || !GetWindowRect(tip,&labelBox)) return 59;
@@ -471,11 +510,16 @@ int connection() {
     auto overlay=WindowFromPoint(hit);
     DWORD pid{};
     if (!GetWindowThreadProcessId(overlay,&pid) || pid!=GetProcessId(worker.process.value)) return 47;
+    const auto menuHit=WindowFromPoint({x+12,y+9});
+    if (menuHit==overlay || GetWindowThreadProcessId(menuHit,nullptr)!=worker.threadId ||
+        !(GetWindowLongPtrW(menuHit,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP)) return 63;
     if (!SetWindowPos(client.hwnd,nullptr,x+100,y,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER)) return 48;
     if (!sample(100,true) || !labelVisible(100) || composedLabel(client.hwnd,worker.threadId)!=tip) return 49;
+    if (composedLabel(client.hwnd,worker.threadId,display::menuKey)!=menu) return 64;
     if (!SetWindowPos(client.hwnd,nullptr,x,y,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER)) return 51;
     listener.suspend=true;
-    if (!transition() || !sample(0,true)) return 52;
+    if (!transition() || !sample(0,true,false)) return 52;
+    if (composedLabel(client.hwnd,worker.threadId,display::menuKey)) return 65;
     auto fallback=WindowFromPoint(hit);
     if (!GetWindowThreadProcessId(fallback,&pid) || pid!=GetProcessId(worker.process.value) ||
         !(GetWindowLongPtrW(fallback,GWL_EXSTYLE)&WS_EX_LAYERED)) return 53;
@@ -485,7 +529,12 @@ int connection() {
     if (!GetWindowThreadProcessId(overlay,&pid) || pid!=GetProcessId(worker.process.value) ||
         !(GetWindowLongPtrW(overlay,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP)) return 55;
     const auto restored=composedLabel(client.hwnd,worker.threadId);
-    if (!restored || !worker.stop() || !sample(0,false) || IsWindow(restored)) return 50;
+    if (composedLabel(client.hwnd,worker.threadId,display::menuKey)!=menu ||
+        WindowFromPoint({x+12,y+9})!=menuHit) return 66;
+    if (!restored || !worker.stop() || !sample(0,false) || IsWindow(restored) ||
+        IsWindow(menu) || IsWindow(menuHit)) return 50;
+    std::puts("PASS live surface resize keeps input, commits new pixels and preserves visual order");
+    std::puts("PASS menu above notification and panel, gap hit testing, client motion, fallback and reconnect");
     std::puts("PASS visible native tooltip pixels move with client, reconnect and retire");
     std::puts("PASS passive visual above interactive panel, click-through, synchronized motion and retirement");
     std::puts("PASS worker handoff, transparent input window, client-only motion, fallback, reconnection and retirement");

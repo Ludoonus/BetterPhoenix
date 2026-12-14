@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "layer_motion.hpp"
-#include "panel_occlusion.hpp"
+#include "menu_surface.hpp"
 #include "panel_paint.hpp"
 #include <commctrl.h>
 #include <functional>
 
 namespace bp::compat::panel {
 
-// One transient top-level window per active menu. Events wait for the worker
+// One focus owner per active menu. Events wait for the worker
 // tick so a plugin callback cannot run recursively inside a window procedure.
 class Popup {
     static constexpr int columnWidth = 240;
@@ -16,9 +15,10 @@ class Popup {
     std::function<void(bool)> requestFrame_;
     HWND window_ = nullptr;
     JSValue layout_ = JS_UNDEFINED;
-    POINT anchor_{},localAnchor_{};
-    LayerMotion placement_;
-    LayerOcclusion occlusion_;
+    POINT localAnchor_{},offset_{};
+    MenuSurface surface_;
+    HWND client_{};
+    int dpi_=96;
     std::vector<Input> input_;
     std::vector<HitArea> areas_;
     uint32_t activeRange_ = 0;
@@ -28,7 +28,12 @@ class Popup {
     bool dismiss_ = false, requested_ = false, local_ = false;
     HWND foreground_ = nullptr, returnFocus_ = nullptr;
 
+    bool accepts(POINT pt) const {
+        return pt.x<width_ && pt.y<height_ && surface_.accepts(pt) && !frame_.empty() &&
+            frame_[(size_t(pt.y)*width_+pt.x)*4+3]!=0;
+    }
     int hit(POINT pt) const {
+        if (!accepts(pt)) return -1;
         for (int i = static_cast<int>(areas_.size())-1; i >= 0; --i)
             if (PtInRect(&areas_[i], pt)) return i;
         return -1;
@@ -42,6 +47,8 @@ class Popup {
         auto& self = *reinterpret_cast<Popup*>(data);
         POINT pt{static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp))};
         switch (msg) {
+        case WM_NCHITTEST:
+            return ScreenToClient(window,&pt) && self.accepts(pt) ? HTCLIENT : HTTRANSPARENT;
         case WM_PRINTCLIENT: {
             if (self.frame_.empty()) return 0;
             BITMAPINFO info{};
@@ -55,6 +62,7 @@ class Popup {
             return 0;
         }
         case WM_MOUSEMOVE: {
+            if (self.surface_.covered(pt)) return 0;
             if ((wp & MK_LBUTTON) && self.activeRange_) {
                 if (!self.input_.empty() && !strcmp(self.input_.back().type, "drag")) self.input_.pop_back();
                 self.queue(pt,"drag",self.activeRange_);
@@ -73,7 +81,8 @@ class Popup {
             if (self.pressed_ >= 0) SetCapture(window);
             return 0;
         case WM_LBUTTONUP:
-            if (self.pressed_ >= 0 && (self.activeRange_ || self.pressed_ == self.hit(pt)))
+            if (self.pressed_ >= 0 && !self.surface_.covered(pt) &&
+                (self.activeRange_ || self.pressed_ == self.hit(pt)))
                 self.queue(pt,"click",self.activeRange_);
             self.activeRange_ = 0;
             if (GetCapture()==window) ReleaseCapture();
@@ -105,81 +114,73 @@ class Popup {
         return DefSubclassProc(window,msg,wp,lp);
     }
 
-    bool present(HWND parent, const std::vector<uint8_t>& pixels, int w, int h, POINT offset) {
-        POINT target = anchor_;
+    LONG columnPixels() const { return MulDiv(columnWidth,dpi_,96); }
+    bool place(HWND client,POINT origin,POINT anchor,bool repaint) {
+        POINT target=anchor;
         if (!local_) {
-            MONITORINFO monitor{};
-            monitor.cbSize = sizeof(monitor);
-            if (!GetMonitorInfoW(MonitorFromPoint(target, MONITOR_DEFAULTTONEAREST), &monitor)) return false;
-            const auto& r = monitor.rcWork;
-            if (w > r.right-r.left || h > r.bottom-r.top) return false;
-            if (target.x+columnWidth > r.right) target.x -= columnWidth;
-            target.x -= (std::max)(0L,offset.x);
-            target.y -= (std::max)(0L,offset.y);
-            target.x = std::clamp(target.x,r.left,r.right-w);
-            target.y = std::clamp(target.y,r.top,r.bottom-h);
+            MONITORINFO monitor{sizeof(monitor)};
+            if (!GetMonitorInfoW(MonitorFromPoint(target,MONITOR_DEFAULTTONEAREST),&monitor)) return false;
+            const auto& r=monitor.rcWork;
+            if (width_>r.right-r.left || height_>r.bottom-r.top) return false;
+            if (target.x+columnPixels()>r.right) target.x-=columnPixels();
+            target.x-=(std::max)(0L,offset_.x);
+            target.y-=(std::max)(0L,offset_.y);
+            target.x=std::clamp(target.x,r.left,r.right-width_);
+            target.y=std::clamp(target.y,r.top,r.bottom-height_);
         }
-        const bool opening = !window_;
+        return surface_.place(window_,client,origin,target,width_,height_,frame_,repaint);
+    }
+
+    bool present(HWND parent,HWND client,bool connected) {
+        POINT origin{},anchor=localAnchor_;
+        if (!ClientToScreen(client,&origin) || !ClientToScreen(parent,&anchor)) return false;
+        const bool opening=!window_;
         if (opening) {
-            window_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, L"Static", L"Plugin menu",
-                WS_POPUP, target.x,target.y,w,h, nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
-            if (!window_ || !SetWindowSubclass(window_, proc, 1, reinterpret_cast<DWORD_PTR>(this))) return false;
-            SetPropW(window_, L"BetterPhoenix.PopupOwner", parent);
+            const auto style=connected ? WS_EX_NOREDIRECTIONBITMAP : WS_EX_LAYERED;
+            window_=CreateWindowExW(style|WS_EX_TOOLWINDOW,L"Static",L"Plugin menu",WS_POPUP,
+                anchor.x,anchor.y,width_,height_,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+            if (!window_ || !SetWindowSubclass(window_,proc,1,reinterpret_cast<DWORD_PTR>(this)) ||
+                !SetPropW(window_,L"BetterPhoenix.PopupOwner",parent) || !surface_.begin(window_,client)) return false;
+            client_=client;
         }
-        BITMAPINFO info{};
-        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-        info.bmiHeader.biWidth = w;
-        info.bmiHeader.biHeight = -h;
-        info.bmiHeader.biPlanes = 1;
-        info.bmiHeader.biBitCount = 32;
-        HDC dc = CreateCompatibleDC(nullptr);
-        if (!dc) return false;
-        void* bits{};
-        HBITMAP bitmap = CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
-        bool ok = false;
-        if (bitmap && bits) {
-            const auto previous = SelectObject(dc,bitmap);
-            if (previous && previous!=HGDI_ERROR) {
-                memcpy(bits,pixels.data(),pixels.size());
-                SIZE size{w,h};
-                POINT source{};
-                BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
-                ok = UpdateLayeredWindow(window_,nullptr,&target,&size,dc,&source,0,&blend,ULW_ALPHA) != FALSE;
-                SelectObject(dc, previous);
-            }
-        }
-        if (bitmap) DeleteObject(bitmap);
-        DeleteDC(dc);
-        if (ok && opening) {
-            // Keep offscreen test hosts passive. Only a user-initiated menu
-            // above the foreground client can take keyboard focus.
-            ShowWindow(window_, local_ ? SW_SHOWNOACTIVATE : SW_SHOW);
+        if (!place(client,origin,anchor,true)) return false;
+        if (opening) {
+            // Only a user-initiated menu above the foreground client takes focus.
+            ShowWindow(window_,local_ ? SW_SHOWNOACTIVATE : SW_SHOW);
             if (!local_) {
                 SetForegroundWindow(window_);
                 SetFocus(window_);
-                foreground_ = GetForegroundWindow();
+                foreground_=GetForegroundWindow();
             }
         }
-        return ok;
+        return true;
     }
 public:
     explicit Popup(std::function<void(bool)> request) : requestFrame_(std::move(request)) {}
-    bool yieldToNative(HWND client,const Popovers& menus) {
-        if (occlusion_.applyAtWindow(window_,client,menus)) return true;
+    bool follow(POINT parent,POINT origin) {
+        if (!window_) return true;
+        return place(client_,origin,{parent.x+localAnchor_.x,parent.y+localAnchor_.y},false);
+    }
+    bool yieldToNative(const Popovers& menus) {
+        if (!window_ || surface_.clip(window_,client_,menus,frame_)) return true;
         dismiss_=true;
         return false;
     }
     bool active() const { return window_ || requested_; }
+    void replaceParent(HWND previous,HWND next) {
+        if (returnFocus_==previous) returnFocus_=next;
+        if (window_ && GetPropW(window_,L"BetterPhoenix.PopupOwner")==previous &&
+            !SetPropW(window_,L"BetterPhoenix.PopupOwner",next)) dismiss_=true;
+    }
     void request(HWND parent, POINT pt) {
+        if (!parent) return;
         localAnchor_=pt;
-        if (!parent || !ClientToScreen(parent,&pt)) return;
         returnFocus_ = GetFocus()==parent ? parent : nullptr;
-        anchor_ = pt;
         requested_ = true;
     }
     void close(JSContext* ctx, JSValue global) {
-        placement_.reset();
-        occlusion_.destroyed();
+        surface_.reset();
+        client_=nullptr;
         if (!active() && JS_IsUndefined(layout_)) return;
         if (window_) {
             const bool restore=returnFocus_ && !local_ && GetForegroundWindow()==window_ && IsWindowVisible(returnFocus_);
@@ -196,6 +197,7 @@ public:
         areas_.clear();
         std::vector<uint8_t>().swap(frame_);
         width_ = height_ = 0;
+        dpi_=96;
         dismiss_ = requested_ = false;
         pressed_ = -1;
         activeRange_ = 0;
@@ -213,42 +215,49 @@ public:
     }
 
     bool tick(JSContext* ctx, JSValue global, HWND parent, HWND client, const music::Cover* cover,
-              JSValue userCss, bool dirty, bool& userAction) {
+              JSValue userCss, bool dirty, bool& userAction, UINT dpi,bool connected,bool scaleAnchor) {
         if (!active()) return false;
         DWORD pid{};
         GetWindowThreadProcessId(client,&pid);
         local_ = pid == GetCurrentProcessId();
-        if (!parent || !IsWindowVisible(parent) || dismiss_ ||
+        if (!parent || !IsWindowVisible(parent) || dismiss_ || (client_ && client_!=client) ||
             (!local_ && window_ && GetForegroundWindow()!=foreground_)) {
             close(ctx,global);
             return true;
         }
-        if (!requested_ && input_.empty() && !dirty) return false;
-        anchor_=localAnchor_;
-        if (!ClientToScreen(parent,&anchor_)) { close(ctx,global); return true; }
+        const int nextDpi=static_cast<int>(std::clamp(dpi,96u,480u));
+        const bool rescaled=nextDpi!=dpi_;
+        if (!requested_ && input_.empty() && !dirty && !rescaled) return false;
+        if (rescaled && !requested_ && scaleAnchor) {
+            localAnchor_={MulDiv(localAnchor_.x,nextDpi,dpi_),MulDiv(localAnchor_.y,nextDpi,dpi_)};
+        }
+        const auto eventScale=dpi_/96.0;
+        dpi_=nextDpi;
+        POINT anchor=localAnchor_;
+        if (!ClientToScreen(parent,&anchor)) { close(ctx,global); return true; }
         if (JS_IsUndefined(layout_))
             layout_ = createLayout(ctx,"<popup-layout>");
         if (!JS_IsObject(layout_)) { close(ctx,global); return true; }
-        if (requested_ && !local_) {
+        if ((requested_ || rescaled) && !local_) {
             MONITORINFO monitor{};
             monitor.cbSize=sizeof(monitor);
-            if (!GetMonitorInfoW(MonitorFromPoint(anchor_,MONITOR_DEFAULTTONEAREST),&monitor)) {
+            if (!GetMonitorInfoW(MonitorFromPoint(anchor,MONITOR_DEFAULTTONEAREST),&monitor)) {
                 close(ctx,global); return true;
             }
             const auto& r=monitor.rcWork;
-            const LONG x=anchor_.x+columnWidth>r.right ? anchor_.x-columnWidth : anchor_.x;
+            const LONG x=anchor.x+columnPixels()>r.right ? anchor.x-columnPixels() : anchor.x;
             Value viewport(ctx,JS_GetPropertyStr(ctx,layout_,"menuViewport"));
-            JS_SetPropertyStr(ctx,viewport.v,"left",JS_NewBool(ctx,x-r.left>r.right-x-columnWidth));
-            JS_SetPropertyStr(ctx,viewport.v,"below",JS_NewInt32(ctx,(std::max)(0L,r.bottom-anchor_.y)));
+            JS_SetPropertyStr(ctx,viewport.v,"left",JS_NewBool(ctx,x-r.left>r.right-x-columnPixels()));
+            JS_SetPropertyStr(ctx,viewport.v,"below",JS_NewInt32(ctx,MulDiv((std::max)(0L,r.bottom-anchor.y),96,dpi_)));
         }
         Value doc(ctx,JS_GetPropertyStr(ctx,global,"document"));
         Value fn(ctx,JS_GetPropertyStr(ctx,layout_,"event"));
         auto events = std::move(input_);
         input_.clear();
-        bool changed = requested_;
+        bool changed = requested_ || rescaled;
         for (auto event : events) {
             Value name(ctx, JS_NewString(ctx,event.type));
-            JSValue args[]{JS_NewInt32(ctx,event.point.x),JS_NewInt32(ctx,event.point.y),name.v,JS_NewUint32(ctx,event.range)};
+            JSValue args[]{JS_NewFloat64(ctx,event.point.x/eventScale),JS_NewFloat64(ctx,event.point.y/eventScale),name.v,JS_NewUint32(ctx,event.range)};
             userAction = !strcmp(event.type,"click") || !strcmp(event.type,"enter");
             Value result(ctx, JS_Call(ctx,fn.v,layout_,4,args));
             userAction = false;
@@ -261,22 +270,17 @@ public:
             std::vector<uint8_t> pixels;
             int w{},h{};
             POINT surface{};
-            if (!paint(ctx,layout_,columnWidth,cover,pixels,w,h,areas_,userCss,true,nullptr,nullptr,&surface)) {
+            if (!paint(ctx,layout_,columnPixels(),cover,pixels,w,h,areas_,userCss,true,nullptr,nullptr,&surface,JS_UNDEFINED,dpi_/96.f)) {
                 close(ctx,global);
                 return true;
             }
-            if (!requested_ && pixels == frame_) return changed;
+            if (!requested_ && w==width_ && h==height_ && surface.x==offset_.x && surface.y==offset_.y && pixels==frame_)
+                return changed;
+            offset_=surface;
             frame_.swap(pixels);
             width_ = w;
             height_ = h;
-            if (!present(parent,frame_,w,h,surface)) {
-                close(ctx,global);
-                return true;
-            }
-            POINT origin{},position{};
-            if (ClientToScreen(client,&origin) && ClientToScreen(window_,&position)) {
-                placement_.follow(window_,client,position,origin);
-            } else {
+            if (!present(parent,client,connected)) {
                 close(ctx,global);
                 return true;
             }

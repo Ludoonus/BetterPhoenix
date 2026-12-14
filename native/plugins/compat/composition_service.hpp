@@ -29,7 +29,7 @@ class Service {
     Ptr<ID3D11Device> gpu_;
     Ptr<ID3D11DeviceContext> context_;
     Ptr<IDCompositionDevice> device_;
-    Ptr<IDCompositionVisual> group_,panels_;
+    Ptr<IDCompositionVisual> group_,feedback_,panels_;
     std::vector<std::unique_ptr<Peer>> peers_;
     bool failed_{};
     ULONGLONG idleSince_{};
@@ -40,8 +40,9 @@ class Service {
         if (FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
             nullptr,0,D3D11_SDK_VERSION,&gpu_,nullptr,&context_)) || FAILED(gpu_.As(&dxgi)) ||
             FAILED(DCompositionCreateDevice(dxgi.Get(),IID_PPV_ARGS(&device_))) ||
-            FAILED(device_->CreateVisual(&group_)) || FAILED(device_->CreateVisual(&panels_)) ||
-            FAILED(group_->AddVisual(panels_.Get(),FALSE,nullptr)) || !scene_.request(generation_,group_.Get())) return false;
+            FAILED(device_->CreateVisual(&group_)) || FAILED(device_->CreateVisual(&feedback_)) ||
+            FAILED(device_->CreateVisual(&panels_)) || FAILED(group_->AddVisual(panels_.Get(),FALSE,nullptr)) ||
+            FAILED(group_->AddVisual(feedback_.Get(),FALSE,nullptr)) || !scene_.request(generation_,group_.Get())) return false;
         // Request one client paint to install the group. No more client
         // frames are needed for updates, retirement or desktop motion.
         InvalidateRect(window_,nullptr,FALSE);
@@ -56,6 +57,7 @@ class Service {
             if (window_ && IsWindow(window_)) InvalidateRect(window_,nullptr,FALSE);
         }
         panels_.Reset();
+        feedback_.Reset();
         group_.Reset();
         device_.Reset();
         context_.Reset();
@@ -88,12 +90,42 @@ class Service {
         }
         return !failed_;
     }
+    bool bindFrames(Peer& peer,HANDLE tag,DWORD pid) {
+        const auto id=reinterpret_cast<UINT_PTR>(tag);
+        const auto name=address(window_,peer.layer,pid,id);
+        peer.mapping.reset(OpenFileMappingW(FILE_MAP_WRITE|FILE_MAP_READ,FALSE,name.c_str()));
+        if (!peer.mapping) return false;
+        auto input=std::make_unique<FrameExchange>(peer.mapping.value,changed_.value,capacity(unsigned(id&3)),false);
+        if (!*input || input->closed()) return false;
+        if (peer.input) peer.input->acknowledge(0);
+        if (peer.visual) peer.visual->restartSequence();
+        peer.input=std::move(input);
+        peer.tag=tag;
+        peer.presented=false;
+        return true;
+    }
+    bool current(Peer& peer) {
+        HANDLE tag=GetPropW(peer.layer,linkKey);
+        if (!tag || GetPropW(peer.layer,peer.ownerKey)!=window_ ||
+            WaitForSingleObject(peer.worker.value,0)!=WAIT_TIMEOUT) return false;
+        if (tag==peer.tag) {
+            if (!peer.input->closed()) return true;
+            tag=GetPropW(peer.layer,linkKey);
+            if (!tag || tag==peer.tag) return false;
+        }
+        // Rebind only the very same worker and owner. A size change must
+        // neither remove the visual for a commit nor create a second peer.
+        DWORD pid{};
+        return GetWindowThreadProcessId(peer.layer,&pid) && pid==GetProcessId(peer.worker.value) &&
+            bindFrames(peer,tag,pid);
+    }
     void enroll(HWND layer) {
         if (peers_.size()>=maxPeers) return;
         const HANDLE tag=GetPropW(layer,linkKey);
         DWORD pid{};
         if (!tag || !GetWindowThreadProcessId(layer,&pid) || pid==GetCurrentProcessId()) return;
-        for (const auto& p:peers_) if (p->layer==layer && p->tag==tag) return;
+        for (const auto& p:peers_) if (p->layer==layer && GetPropW(layer,p->ownerKey)==window_ &&
+            GetProcessId(p->worker.value)==pid) return; // update() handles a replacement tag.
         const auto passive=passiveOwnerKey(layer,window_);
         if (!passive && GetPropW(layer,layerKey)!=window_) return;
         auto p=std::make_unique<Peer>();
@@ -103,17 +135,13 @@ class Service {
         DWORD size=4096;
         if (!p->worker || !QueryFullProcessImageNameW(p->worker.value,0,exe,&size) ||
             _wcsicmp(exe,workerPath_.c_str()) || WaitForSingleObject(p->worker.value,0)!=WAIT_TIMEOUT) return;
-        const auto id=reinterpret_cast<UINT_PTR>(tag);
-        const auto name=address(window_,layer,pid,id);
-        p->mapping.reset(OpenFileMappingW(FILE_MAP_WRITE|FILE_MAP_READ,FALSE,name.c_str()));
-        if (!p->mapping) return;
-        p->input=std::make_unique<FrameExchange>(p->mapping.value,changed_.value,capacity(unsigned(id&3)),false);
-        if (!*p->input || p->input->closed()) return;
-        if (!initialize()) { failed_=true; return; }
-        // Labels and notifications stay above panels even if a panel is recreated.
-        p->visual=std::make_unique<CompositionLayer>(device_.Get(),passive ? group_.Get() : panels_.Get());
         p->layer=layer;
-        p->tag=tag;
+        if (!bindFrames(*p,tag,pid)) return;
+        if (!initialize()) { failed_=true; return; }
+        // Never let a later notification obscure an interactive menu. Menu
+        // visuals are siblings above the two persistent groups.
+        auto* root=passive==menuKey ? group_.Get() : passive ? feedback_.Get() : panels_.Get();
+        p->visual=std::make_unique<CompositionLayer>(device_.Get(),root);
         peers_.push_back(std::move(p));
     }
     static BOOL CALLBACK findLayer(HWND w,LPARAM data) {
@@ -126,8 +154,7 @@ class Service {
         const bool attached=scene_.ready(generation_);
         for (auto it=peers_.begin();it!=peers_.end();) {
             auto& p=**it;
-            if (p.input->closed() || WaitForSingleObject(p.worker.value,0)!=WAIT_TIMEOUT ||
-                GetPropW(p.layer,linkKey)!=p.tag || GetPropW(p.layer,p.ownerKey)!=window_) {
+            if (!current(p)) {
                 it=peers_.erase(it);
                 dirty=true;
                 continue;

@@ -10,7 +10,9 @@ inline constexpr wchar_t linkKey[]=L"BetterPhoenix.Frame.v1";
 inline constexpr wchar_t layerKey[]=L"BetterPhoenix.LayerClient";
 inline constexpr wchar_t toastKey[]=L"BetterPhoenix.ToastClient";
 inline constexpr wchar_t tooltipKey[]=L"BetterPhoenix.TooltipClient";
+inline constexpr wchar_t menuKey[]=L"BetterPhoenix.MenuVisualClient";
 inline const wchar_t* passiveOwnerKey(HWND layer,HWND client) {
+    if (GetPropW(layer,menuKey)==client) return menuKey;
     if (GetPropW(layer,tooltipKey)==client) return tooltipKey;
     if (GetPropW(layer,toastKey)==client) return toastKey;
     return nullptr;

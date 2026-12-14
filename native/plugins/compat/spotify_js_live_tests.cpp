@@ -9,6 +9,7 @@
 #include "js_compat.hpp"
 #include "frame_exchange_test.hpp"
 #include "player_frame_test.hpp"
+#include "menu_surface_test.hpp"
 #include "layer_motion_tests.hpp"
 #include <objbase.h>
 #include <oleacc.h>
@@ -800,6 +801,56 @@ int main(int argc, char** argv) {
         SendMessageW(popup,WM_KEYDOWN,VK_ESCAPE,0);
         runtime->tick();
         if (IsWindow(popup) || runtime->debugRun("typeof document.popup") != "undefined") return "cancel";
+        // Use the same source and menu callbacks after the panel switches
+        // from its fallback window to the connected input window.
+        bp::test::FrameReceiver panelFrames,menuFrames;
+        if (!panelFrames.listen(client) || !menuFrames.listen(client)) return "menu receiver";
+        const auto legacy=bp::test::panelFor(client);
+        const auto until=GetTickCount64()+3000;
+        do {
+            runtime->tick();
+            if (GetPropW(legacy,bp::compat::panel::display::linkKey)) break;
+            Sleep(32);
+        } while (GetTickCount64()<until);
+        if (!panelFrames.capture(client,legacy)) return "menu client connection";
+        panelFrames.reader->acknowledge(GetTickCount64());
+        runtime->tick();
+        const auto panel=bp::test::panelFor(client);
+        if (!panel || panel==legacy) return "menu parent redirect";
+        bool resized=false;
+        for (const UINT dpi:{120u,144u,192u,96u}) {
+            panelFrames.reader->acknowledge(GetTickCount64());
+            runtime->setPanelDpiResolver([dpi](HWND) { return dpi; });
+            runtime->tick();
+            if (bp::test::panelFor(client)!=panel) return "resize changed input window";
+            if (panelFrames.reader->closed()) {
+                if (resized || !panelFrames.capture(client,legacy,panel)) return "resize channel";
+                panelFrames.reader->acknowledge(GetTickCount64());
+                resized=true;
+            }
+            const auto px=[dpi](int value){return MulDiv(value,dpi,96);};
+            const auto opened=bp::test::openMenu(*runtime,client,px(104),px(21));
+            RECT box{};
+            if (!opened || !(GetWindowLongPtrW(opened,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP) ||
+                !GetClientRect(opened,&box) || box.right!=px(240)) return "scaled menu bounds";
+            const auto image=bp::test::menuImage(opened);
+            if (!menuFrames.capture(client,image) || menuFrames.frame.info.width!=unsigned(px(240)))
+                return "scaled menu client pixels";
+            if (dpi==96) {
+                panelFrames.reader->acknowledge(0);
+                menuFrames.reader->acknowledge(GetTickCount64());
+                runtime->tick();
+                if (bp::test::panelFor(client)!=legacy || bp::test::popupFor(legacy)!=opened ||
+                    !panelFrames.reader->closed()) return "menu parent fallback";
+            }
+            bp::test::chooseMenuItem(*runtime,opened,px(100),px(57));
+            if (IsWindow(opened) || IsWindow(image) || !menuFrames.reader->closed() ||
+                runtime->debugRun("fixture.output.pop()")!="https://open.spotify.com/track/test-track")
+                return "scaled menu click or retirement";
+        }
+        runtime->setPanelDpiResolver({});
+        if (!resized) return "missing resize";
+        std::puts("PASS original menu connected pixels, copy callbacks and cleanup at 120 144 192 96 DPI");
         return nullptr;
     };
     if (const auto* failure = menus()) {

@@ -683,6 +683,7 @@ struct JsCompatRuntime::Impl {
         display.reset(overlay);
         if (was) uploadDue=true;
         if (previous!=overlay) {
+            popup.replaceParent(previous,overlay);
             placement.reset();
             occlusion.destroyed();
             SetWindowRgn(overlay,nullptr,FALSE);
@@ -696,6 +697,7 @@ struct JsCompatRuntime::Impl {
         uploadDue|=display.prepare(overlay,client,size_t(layerWidth)*layerHeight*4,
             !dialogId && !settingsOnly && !publisher,acceptsInput,idle);
         if (overlay==previous) return true;
+        popup.replaceParent(previous,overlay);
         placement.reset();
         occlusion.destroyed();
         if (display.active() && !SetWindowSubclass(overlay,panelProc,1,reinterpret_cast<DWORD_PTR>(this))) {
@@ -788,12 +790,11 @@ struct JsCompatRuntime::Impl {
     }
 
     void clipTransient() {
-        const auto client=anchor ? anchor->client() : nullptr;
         const auto areas=anchor ? anchor->popovers() : panel::Popovers{};
         for (auto& stack:toasts)
             if (!stack.yieldToNative(areas)) stack.hide();
         if (!tooltip.yieldToNative(areas)) tooltip.close();
-        if (!popup.yieldToNative(client,areas)) requestInputFrame();
+        if (!popup.yieldToNative(areas)) requestInputFrame();
     }
 
     bool applyOcclusion(bool presenting=false) {
@@ -3228,8 +3229,12 @@ void JsCompatRuntime::tick() {
         if (i->hasToasts()) i->clipTransient();
         if (i->popup.active()) {
             i->budget(50);
+            const bool scaledParent=accountPanel || dialogId;
+            const auto menuDpi=scaledParent ? dpi : panelDpi_ ? panelDpi_(client) :
+                clientPid==GetCurrentProcessId() ? 96u : GetDpiForWindow(client);
             if (i->popup.tick(i->context, i->global, i->overlay, client, i->snapshot.cover.get(),
-                              i->userCss, i->panelDirty, i->userAction)) i->panelDirty = true;
+                              i->userCss, i->panelDirty, i->userAction, menuDpi, i->display.active(),scaledParent))
+                i->panelDirty = true;
             if (!i->popup.active() && i->keyboard && clientPid!=GetCurrentProcessId() && GetFocus()!=i->overlay)
                 i->endFocus();
         }
@@ -3327,6 +3332,7 @@ void JsCompatRuntime::tick() {
                 if (i->keyboard) i->queueKey("key:focus");
                 else if (GetForegroundWindow()==client) SetForegroundWindow(i->overlay);
             }
+            if (i->popup.active() && !i->popup.follow(target,origin)) i->popup.close(i->context,i->global);
             i->editor.place(i->overlay,i->hitRegions);
             if (i->popup.active() || i->editor.window() || i->pressed>=0) i->tooltip.close();
             else i->tooltip.update(i->overlay,target,i->hint,client,origin,i->display.active() ? SIZE{width,height} : SIZE{});

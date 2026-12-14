@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Move plugin context menus with the connected client. Keep the full menu visible at the window edge and leave native popups clickable.
+- Preserve panel input when changing display scale requires a larger frame buffer.
+
 ## 0.1.27 — 2026-12-14
 
 - Move in-bounds plugin tooltips with the connected Phoenix window. Keep labels readable at the edges and clear them on dismissal. [Release notes](docs/releases/v0.1.27.md)

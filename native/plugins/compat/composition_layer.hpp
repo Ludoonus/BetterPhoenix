@@ -50,6 +50,9 @@ public:
     CompositionLayer(const CompositionLayer&)=delete;
     CompositionLayer& operator=(const CompositionLayer&)=delete;
     ~CompositionLayer() { clear(); }
+    // A larger exchange starts numbering frames at one. Keep the current
+    // visual and its position in the stack until the first replacement.
+    void restartSequence() { sequence_=0; }
     HRESULT clear() {
         if (!visual_) return S_FALSE;
         const auto hr=root_->RemoveVisual(visual_.Get());

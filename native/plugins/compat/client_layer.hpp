@@ -8,13 +8,22 @@ namespace bp::compat::panel::display {
 // A visual has one worker-owned HWND for hit testing and accessibility. Keep
 // the legacy pixels until the owning client acknowledges a committed frame.
 class ClientLayer {
-    Handle mapping_,changed_,discover_;
-    std::shared_ptr<FrameExchange> exchange_;
-    std::unique_ptr<LayerPublisher> publisher_;
+    // Only a resize can require a second mapping. Publish its first frame
+    // before advertising the new tag so the client can keep the current
+    // visual, input window, keyboard focus and pointer capture.
+    struct Channel {
+        Handle mapping;
+        std::shared_ptr<FrameExchange> exchange;
+        std::unique_ptr<LayerPublisher> publisher;
+        size_t limit{};
+        HANDLE tag{};
+        ~Channel() { if (exchange) exchange->disconnect(); }
+    };
+    Handle changed_,discover_;
+    std::unique_ptr<Channel> channel_,pending_;
     HWND layer_{},client_{};
     ULONGLONG opened_{},retry_{};
-    size_t limit_{};
-    bool active_{};
+    bool active_{},resizing_{},failed_{};
     HWND input_{};
     bool redirect(HWND& layer,bool interactive) {
         if (!interactive) {
@@ -35,33 +44,39 @@ class ClientLayer {
         active_=true;
         return true;
     }
-    bool open(HWND layer,HWND client,size_t bytes,ULONGLONG now) {
+    std::unique_ptr<Channel> create(HWND layer,HWND client,size_t bytes) {
         unsigned tier=0;
         while (tier<4 && capacity(tier)<bytes) ++tier;
-        if (tier==4) return false;
+        if (tier==4) return {};
+        auto next=std::make_unique<Channel>();
+        LARGE_INTEGER time{};
+        QueryPerformanceCounter(&time);
+        const UINT_PTR nonce=(UINT_PTR(time.QuadPart)<<2)|tier;
+        next->tag=reinterpret_cast<HANDLE>(nonce);
+        next->limit=capacity(tier);
+        const auto name=address(client,layer,GetCurrentProcessId(),nonce);
+        next->mapping.reset(CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,
+            DWORD(FrameExchange::mappingBytes(next->limit)),name.c_str()));
+        if (!next->mapping || GetLastError()==ERROR_ALREADY_EXISTS) return {};
+        next->exchange=std::make_shared<FrameExchange>(next->mapping.value,changed_.value,next->limit,true);
+        if (!*next->exchange) return {};
+        next->publisher=std::make_unique<LayerPublisher>(next->exchange);
+        return next;
+    }
+    bool open(HWND layer,HWND client,size_t bytes,ULONGLONG now) {
         const auto base=endpoint(client);
         discover_.reset(OpenEventW(EVENT_MODIFY_STATE,FALSE,(base+L".discover").c_str()));
         if (!discover_) return false;
         changed_.reset(OpenEventW(EVENT_MODIFY_STATE,FALSE,(base+L".frame").c_str()));
         if (!changed_) return false;
-        LARGE_INTEGER time{};
-        QueryPerformanceCounter(&time);
-        const UINT_PTR nonce=(UINT_PTR(time.QuadPart)<<2)|tier;
-        limit_=capacity(tier);
-        const auto name=address(client,layer,GetCurrentProcessId(),nonce);
-        mapping_.reset(CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,
-            DWORD(FrameExchange::mappingBytes(limit_)),name.c_str()));
-        if (!mapping_ || GetLastError()==ERROR_ALREADY_EXISTS) return false;
-        exchange_=std::make_shared<FrameExchange>(mapping_.value,changed_.value,limit_,true);
-        if (!*exchange_) return false;
-        publisher_=std::make_unique<LayerPublisher>(exchange_);
+        channel_=create(layer,client,bytes);
+        if (!channel_) return false;
         layer_=layer;
         client_=client;
         opened_=now;
         // Giving a passive visual layerKey would register it for keyboard and pointer input.
         return (passiveOwnerKey(layer,client) || SetPropW(layer,layerKey,client)) &&
-            SetPropW(layer,linkKey,reinterpret_cast<HANDLE>(nonce)) &&
-            SetEvent(discover_.value);
+            SetPropW(layer,linkKey,channel_->tag) && SetEvent(discover_.value);
     }
 public:
     ~ClientLayer(){ close(); }
@@ -77,12 +92,10 @@ public:
             }
             input_=nullptr;
         }
-        active_=false;
+        active_=resizing_=failed_=false;
         layer_=client_=nullptr;
-        publisher_.reset();
-        if (exchange_) exchange_->disconnect();
-        exchange_.reset();
-        mapping_.reset();
+        pending_.reset();
+        channel_.reset();
         changed_.reset();
         discover_.reset();
     }
@@ -90,10 +103,18 @@ public:
     bool prepare(HWND& layer,HWND client,size_t bytes,bool eligible,bool interactive=true,bool transition=true) {
         const auto now=GetTickCount64();
         const bool was=active_;
-        if (layer_ && ((input_?input_:layer_)!=layer || client_!=client || !eligible || bytes>limit_ ||
-                (!exchange_->live(now) && (active_ || now-opened_>3000)))) {
-            reset(layer);
-            retry_=now+1000;
+        if (layer_) {
+            const bool live=channel_->exchange->live(now);
+            if (live) resizing_=false;
+            const bool expired=!live && (active_ ? !resizing_ || now-opened_>250 : now-opened_>3000);
+            if ((input_?input_:layer_)!=layer || client_!=client || !eligible || failed_ || expired) {
+                reset(layer);
+                retry_=now+1000;
+            } else if (bytes>channel_->limit && (!pending_ || bytes>pending_->limit)) {
+                try { pending_=create(layer_,client,bytes); }
+                catch (...) { pending_.reset(); }
+                if (!pending_) { reset(layer); retry_=now+1000; }
+            }
         }
         if (!layer_ && eligible && now>=retry_) {
             retry_=now+2000;
@@ -103,13 +124,22 @@ public:
             }
             catch (...) { close(); }
         }
-        if (layer_ && !active_ && transition && exchange_->live(now)) {
+        if (layer_ && !active_ && transition && !pending_ && channel_->exchange->live(now)) {
             if (!redirect(layer,interactive)) { reset(layer); return true; }
         }
         return was && !active_;
     }
     void present(const void* pixels,RECT bounds,const Popovers& cuts,bool dirty) {
-        if (publisher_) publisher_->present(pixels,bounds,cuts,dirty);
+        if (pending_ && pixels && !cuts.full && !IsRectEmpty(&bounds)) {
+            pending_->publisher->present(pixels,bounds,cuts,true);
+            if (!SetPropW(layer_,linkKey,pending_->tag) || !SetEvent(discover_.value)) {
+                failed_=true;
+                return;
+            }
+            opened_=GetTickCount64();
+            resizing_=active_;
+            channel_=std::move(pending_);
+        } else if (channel_) channel_->publisher->present(pixels,bounds,cuts,dirty);
     }
 };
 } // namespace bp::compat::panel::display
