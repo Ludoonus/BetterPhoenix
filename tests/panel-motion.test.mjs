@@ -20,18 +20,96 @@ const upstream = 'plugins/spotify-controls-js/upstream/';
 const player = await file(upstream + 'spotifyStyles.css');
 const controls = await file(upstream + 'hoverOnly.css');
 
-function create(css, props = {}, children = [], parseColor = () => assert.fail("unexpected native color")) {
+function create(css, props = {}, children = [], parseColor = () => assert.fail("unexpected native color"), measure) {
   const target = { tagName: 'DIV', ...props, childNodes: children };
   for (const child of children) child.parentNode = target;
   const body = { tagName: 'BODY', childNodes: [target] };
   target.parentNode = body;
   const document = { body, head: { childNodes: [{ tagName: 'STYLE', textContent: css }] } };
-  const renderer = runInNewContext(source(layout), { document, window: { innerWidth: 1200, innerHeight: 800 } }, { timeout: 1000 })(parseColor);
+  const renderer = runInNewContext(source(layout), { document, window: { innerWidth: 1200, innerHeight: 800 } }, { timeout: 1000 })(parseColor,measure);
   return {
     paint(time, reduced = false) { return renderer.paint(320, false, '', time, reduced); },
+    click(x,y) { return renderer.event(x,y,'click'); },
     hover(on, y = 15) { renderer.event(on ? 15 : -1, on ? y : -1, 'hover'); }
   };
 }
+
+test('flex children inherit wrapping in cascade order and grow the enclosing button', () => {
+  const paint = css => {
+    const label={tagName:'TIME', textContent:'A long label in a small panel', childNodes:[]};
+    return create('button{display:flex;width:120px;padding:4px;'+css+'}',{tagName:'BUTTON'},[label],
+      ()=>null,(text,width,size,mono,bold,intrinsic)=>intrinsic ? 200 : 46).paint(0);
+  };
+  const wrapped=paint('white-space:nowrap;text-wrap:wrap');
+  assert.equal(wrapped[0],54);
+  assert.equal(wrapped[1].find(op=>op[0]===1)[12],1);
+  for (const other of ['text-wrap:wrap;white-space:nowrap','white-space:nowrap!important;text-wrap:wrap',
+                       'text-wrap-mode:nowrap']) {
+    const compact=paint(other);
+    assert.ok(compact[0]<54);
+    assert.equal(compact[1].find(op=>op[0]===1)[12],0);
+  }
+});
+
+test('nested SVG groups inherit fill and fill rules without constructing a second viewport', () => {
+  const shape = (tagName, props = {}, ...childNodes) => {
+    const node = {tagName, props, childNodes};
+    for (const child of childNodes) child.parentNode = node;
+    return node;
+  };
+  const first=shape('G', {fill:'none', fillRule:'evenodd'},
+    shape('PATH', {fill:'currentColor', d:'M2 2H18V18H2Z'}),
+    shape('RECT', {width:20, height:20}),
+    shape('G', {fill:'#3399ee', opacity:0.5},
+      shape('PATH', {d:'M0 0H3V3Z'})));
+  const second=shape('G', {fill:'#338822', opacity:0.5},
+    shape('CIRCLE', {cx:7,cy:8,r:4}), shape('RECT', {x:2,y:2,width:4,height:4}));
+  const host = create('', {tagName:'SVG', props:{viewBox:'0 0 20 20',width:40,height:40},
+    style:{color:'#aabbcc'}}, [first,second], () => null);
+  const ops = host.paint(0)[1];
+  assert.deepEqual(Array.from(ops, r=>r[0]), [2,2,4,2,2,5]);
+  assert.deepEqual(Array.from(ops[0].slice(1,6)),[0,0,40,40,0xffaabbcc]);
+  assert.equal(ops[0][12],1);
+  assert.equal(ops[1][5],0x803399ee);
+  assert.equal(ops[1][12],1);
+  assert.equal(ops[2][1],128);
+  // Geometry is in viewBox units. Project it through the same viewport
+  // as paths and assert the original on-screen bounds as well.
+  const projected = op => {
+    assert.deepEqual(Array.from(op.slice(1,5)), [0,0,40,40]);
+    assert.deepEqual(Array.from(op.slice(7,11)), [0,0,20,20]);
+    const [,x,y,w,h] = op[6];
+    const scale = Math.min(op[3]/op[9], op[4]/op[10]);
+    return [op[1]+(x-op[7])*scale, op[2]+(y-op[8])*scale, w*scale, h*scale, op[5]];
+  };
+  assert.deepEqual(Array.from(ops[3][6]), [1,3,4,8,8]);
+  assert.deepEqual(Array.from(ops[4][6]), [3,2,2,4,4,0]);
+  assert.deepEqual(projected(ops[3]), [6,8,16,16,0xff338822]);
+  assert.deepEqual(projected(ops[4]), [4,4,8,8,0xff338822]);
+});
+
+test('SVG stroke inherits the declaring variable, current color and one composite opacity', () => {
+  const children = [
+    {tagName:'PATH', props:{d:'M4 4H16V16H4Z', opacity:0.5},
+      style:{'--weight':'10',color:'#334455',strokeLinejoin:'bevel'}},
+    {tagName:'LINE', props:{x1:2,y1:8,x2:18,y2:8,strokeLinecap:'square'}},
+    {tagName:'POLYLINE', props:{points:'0,0 5,5 6,1',fill:'none'}},
+    {tagName:'LINE', props:{strokeWidth:129}},
+    {tagName:'POLYGON', props:{points:'1,2 M3 4 5',stroke:'none'}}
+  ];
+  const host = create('', {tagName:'SVG',props:{viewBox:'0 0 20 20',width:40,height:40,fill:'#223344',
+    stroke:'currentColor',strokeWidth:'var(--weight)',strokeLinecap:'round'},
+    style:{'--weight':'2',color:'#884422'}}, children, () => null);
+  const ops = host.paint(0)[1];
+  assert.deepEqual(Array.from(ops, op=>op[0]), [4,2,5,2,2]);
+  assert.equal(ops[0][1],128);
+  assert.equal(ops[1][5],0xff223344);
+  assert.deepEqual(Array.from(ops[1].slice(13)),[2,0xff334455,1,2]);
+  assert.deepEqual(Array.from(ops[3][6]),[2,2,8,18,8]);
+  assert.deepEqual(Array.from(ops[3].slice(13)),[2,0xff884422,2,0]);
+  assert.equal(ops[4][6],'M0,0 5,5 6,1');
+  assert.equal(ops[4][5],0);
+});
 
 test('fixed flex items follow main-axis alignment and text respects its content box', () => {
   const positions = mode => {
@@ -62,6 +140,22 @@ test('nested translucent groups cover child overflow and untouched siblings stay
   assert.deepEqual(Array.from(ops[1]), [4,128,80,2,114,34,4]);
   assert.equal(ops[ops[1][6]][0], 5);
   assert.equal(ops[ops[0][6]][0], 5);
+});
+
+test('auto grid cells stretch on the block axis and the new area accepts clicks', () => {
+  const clicks=[];
+  const child=i=>({tagName:'BUTTON',props:{onClick:()=>clicks.push(i)}, textContent:String(i), childNodes:[]});
+  const css='.grid{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;width:320px}'+
+    '.grid button{min-height:32px}.grid button:nth-child(2){height:58px}'+
+    '.grid button:nth-child(3){align-self:center}.grid button:nth-child(4){max-height:40px}';
+  const host=create(css,{className:'grid'},[0,1,2,3].map(child));
+  const [height,ops]=host.paint(0);
+  assert.equal(height,58);
+  assert.deepEqual(Array.from(ops,op=>[op[2],op[4]]),[[0,58],[0,58],[13,32],[0,40]]);
+  host.click(41,49);
+  host.click(205,55);
+  host.click(284,45);
+  assert.deepEqual(clicks,[0]);
 });
 
 test('responsive grid keeps fractional widths, logical gaps and stable fallback order', () => {
@@ -113,6 +207,52 @@ test('native selection requests distinguish ordinary fields, bound drafts and no
   }
 });
 
+test('native date and time requests preserve local fields and reject impossible or stale edits', () => {
+  const edit = (type, attrs={}) => {
+    const events=[];
+    const dialog={tagName:'DIV', contains(node){return this.childNodes.includes(node);}};
+    const node={tagName:'INPUT', parentNode:dialog, isConnected:true, childNodes:[],
+      props:{type,...attrs, onInput:e=>events.push([e.type,e.currentTarget.value]),
+        onChange:e=>events.push([e.type,e.target.valueAsNumber,e.target.valueAsDate?.toISOString()??null])},
+      style:{width:'230px',height:'36px'}};
+    dialog.childNodes=[node];
+    const document={bpDialog:dialog,body:{tagName:'BODY',childNodes:[]},head:{childNodes:[]}};
+    const panel=runInNewContext(source(layout),{document,window:{innerWidth:800,innerHeight:600}},
+      {timeout:1000})(()=>null);
+    panel.paint(320,false,'',0,false,undefined,180);
+    const request=panel.event(5,5,'click');
+    return {request,node,events,apply:value=>panel.event(value,0,'edit',request[0])};
+  };
+  const when=edit('datetime-local',{required:true,min:'2028-02-28T10:30',max:'2028-03-01T09:00',step:300});
+  assert.deepEqual(Array.from(when.request.slice(5)),[3,0,1]);
+  for (const bad of ['','2027-02-29T11:00','2028-02-30T11:00','2028-02-29T24:00','2028-02-29T11:60',
+                     '2028-02-29T13:55Z','2028-02-28T10:25','2028-03-01T09:05','2028-02-28T10:32']) {
+    assert.equal(when.apply(bad),false,bad);
+  }
+  assert.deepEqual(when.events,[]);
+  assert.equal(when.apply('2028-02-29T17:35'),true);
+  assert.deepEqual(when.events,[['input','2028-02-29T17:35'],['change',Date.UTC(2028,1,29,17,35),null]]);
+  const day=edit('date',{defaultValue:'2024-02-28'});
+  assert.deepEqual(Array.from(day.request.slice(5)),[1,0,0]);
+  assert.equal(day.apply('2024-02-30'),false);
+  assert.equal(day.apply('2024-02-29'),true);
+  assert.deepEqual(day.events.at(-1),['change',Date.UTC(2024,1,29),'2024-02-29T00:00:00.000Z']);
+  const time=edit('time',{min:'22:00',max:'03:00',step:1});
+  assert.deepEqual(Array.from(time.request.slice(5)),[2,1,0]);
+  assert.equal(time.apply('12:00'),false);
+  assert.equal(time.apply('02:31:06'),true);
+  assert.deepEqual(time.events.at(-1),['change',9066000,'1970-01-01T02:31:06.000Z']);
+  time.node.isConnected=false;
+  assert.equal(time.apply('02:40'),false);
+  const clear=edit('date',{defaultValue:'2023-10-29'});
+  assert.equal(clear.apply(''),true);
+  assert.deepEqual(clear.events.at(-1),['change',NaN,null]);
+  const text=edit('datetime-local');
+  text.node.props.type='text';
+  assert.equal(text.apply('2026-10-10T13:30'),false);
+  assert.deepEqual(text.events,[]);
+});
+
 test('settings input and picker results belong to one connected control in the current dialog', () => {
   for (const type of ['text', 'textarea', 'file']) {
     const changes = [];
@@ -125,7 +265,9 @@ test('settings input and picker results belong to one connected control in the c
       const node = { tagName:type==='textarea' ? 'TEXTAREA' : 'INPUT', parentNode:dialog, childNodes:[], isConnected:true,
         props:{type, bpPaths:type==='file', value:'original', maxLength:20, accept:'.png', 'aria-label':'Example',
           onChange:e => changes.push([e.target,e.paths ?? e.target.value])},
-        style:{height:'32px',width:'200px'} };
+        style:{height:'32px', width:'200px', ...(type==='textarea' && {
+          fontFamily:'monospace', fontWeight:'bold', fontStyle:'italic', fontSize:'18px', textDecoration:'underline'
+        })} };
       dialog.childNodes = [node];
       return node;
     }
@@ -133,7 +275,13 @@ test('settings input and picker results belong to one connected control in the c
       paint();
       const result = panel.event(5,5,'click');
       assert.ok(Array.isArray(result) && result[0] > 0,type);
-      assert.deepEqual(Array.from(result.slice(1)),type === 'file' ? [0,0,'.png'] : [20,type==='textarea' ? 1 : 0,1]);
+      if (type === 'file') {
+        assert.deepEqual(Array.from(result.slice(1)), [0,0,'.png']);
+      } else {
+        assert.equal(result.length,5);
+        assert.deepEqual(Array.from(result.slice(1,4)), [20,type==='textarea' ? 1 : 0,1]);
+        assert.deepEqual(Array.from(result[4]), type==='textarea' ? [18,'monospace',700,1,1] : [16,'',400,0,0]);
+      }
       return result[0];
     };
     const value = type === 'file' ? ['selected.png'] : type === 'textarea' ? 'line 1\nline 2' : 'updated';
@@ -338,6 +486,45 @@ test('indexed styles and hover candidates agree with a full scan after live muta
   item.tagName='SPAN';
   item.className='card';
   verify(item);
+});
+
+test('inspection counts current user selectors and ignores closed, hidden and private content', () => {
+    const button={tagName:'BUTTON',nodeType:1,className:'tile'};
+    const hidden={tagName:'BUTTON',nodeType:1,hidden:true};
+    const body={tagName:'BODY',nodeType:1,childNodes:[button,hidden]};
+    button.parentNode=hidden.parentNode=body;
+    const document={body,head:{childNodes:[{tagName:'STYLE',textContent:'.tile{height:16px}'}]}};
+    const ui=runInNewContext(source(layout),{document,window:{}})();
+    const css='.tile,button{height:24px}.unused{height:10px}button:hover{height:25px}';
+    const count=()=>Array.from(new Uint16Array(ui.inspect(css)));
+    assert.equal(ui.inspect(css),null);
+    assert.equal(ui.paint(320,false,css)[0],24);
+    Object.defineProperty(button,'textContent',{get(){ throw Error('report read private text'); }});
+    assert.deepEqual(count(),[1,1,0,0]);
+    ui.event(12,12,'hover');
+    assert.deepEqual(count(),[1,1,0,1]);
+    button.className='unused';
+    assert.deepEqual(count(),[0,1,1,1]);
+    assert.equal(ui.inspect(css+' '),null);
+    document.bpDialog={tagName:'DIV',nodeType:1,childNodes:[]};
+    assert.equal(ui.inspect(css),null);
+    delete document.bpDialog;
+    assert.deepEqual(count(),[0,1,1,1]);
+    ui.prepare('button{height:32px}');
+    assert.equal(ui.inspect(css),null);
+});
+
+test('large inspection refuses partial counts and leaves the same renderer usable', () => {
+    const body={tagName:'BODY',nodeType:1};
+    body.childNodes=Array.from({length:65},()=>({tagName:'DIV',nodeType:1,parentNode:body}));
+    const document={body,head:{childNodes:[]}};
+    const ui=runInNewContext(source(layout),{document,window:{}})();
+    const dense='*{height:1px}'.repeat(1024);
+    ui.paint(320,false,dense);
+    assert.equal(ui.inspect(dense),null);
+    const small='div{height:1px}';
+    ui.paint(320,false,small);
+    assert.deepEqual(Array.from(new Uint16Array(ui.inspect(small))),[65]);
 });
 
 test('large theme overrides keep specificity and order, and clearing restores the addon sheet', () => {

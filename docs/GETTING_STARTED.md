@@ -74,9 +74,27 @@ In v0.1.18 or later, choose **Details** on **Themes** or **Quick CSS**. The list
 - **Go to line** selects the declaration in Quick CSS. This also works on an incomplete rule.
 - For a theme file, use **Show theme** to select its library row. A line marked **combined CSS** belongs to the expanded stylesheet, including approved imports. It can differ from the original file.
 - **Appearance** means the color still comes from your palette. **Midpoint** marks a gradient sampled for a solid Phoenix accent. Matching plugin panels can still draw the full supported gradient.
-- **Back** closes the list. Opening details does not save or download anything. At most 48 skipped rules are listed. A plugin selector count means the compiler accepted the selectors. It cannot tell you whether a running plugin contains a match.
+- **Back** closes the list. Opening details does not save or download anything. At most 48 skipped rules are listed.
 
 ![The native theme details list shows the source of each color and explains the sampled accent](../assets/screenshots/theme-details.png)
+
+### Check plugin selectors
+
+Keep the plugin panel visible in Phoenix. In BetterPhoenix, open **Quick CSS** or **Themes**, choose **Details**, then scroll to **Plugin styles**. The list checks the current stylesheet against open plugin panels. You can try an unsaved change before choosing **Save and apply**.
+
+![Quick CSS details showing one matching SpotifyControls player, one unmatched selector and the original source line](images/plugin-selectors.png)
+
+| Result | What to do |
+| --- | --- |
+| **1 match** or more | Select the rule to see its property and source. If the panel still looks unchanged, check for a more specific selector or an inline style. |
+| **No match** | The selector was accepted. Check whether the right panel is open and whether the selector depends on a state such as focus. |
+| **No open panel** | Open the plugin in Phoenix. A media player may need to be playing first. |
+| **Unavailable** | The worker could be busy or still applying a change. Give the preview a moment, then reopen **Details**. |
+| **Skipped** | Check the explanation and the suggested change in **Source and effect**. |
+
+Use **Go to line** for Quick CSS or **Show theme** for an imported file. **Back** closes the report. Reopen **Details** for a new reading after a panel changes. The report lists up to 48 selector entries, with matches first. It counts elements in plugin panels. Native Discord channel rows, menu popups and other windows are outside this check.
+
+**Native theme off** means the Phoenix theme renderer is disconnected. Plugin panels can still preview CSS independently.
 
 ## Quick CSS and plugins in the new preview
 
@@ -316,6 +334,45 @@ These captures use the same SpotifyControls import and a silent local track paus
 
 [Repeat the comparison](IMPLEMENTATION_STATUS.md#original-player-and-theme-check). These are isolated Windows captures. The rest of Discord, real Spotify playback and voice-panel placement are outside this test.
 
+### Change plugin fonts
+
+In **Quick CSS**, try this with an open plugin panel. Choose **Save and apply**. Open a plugin setting with an empty text box to see the hint change. The text you type keeps the field's own style.
+
+~~~css
+:root {
+  --font-primary: "Trebuchet MS", Arial, sans-serif;
+  --font-code: Consolas, monospace;
+}
+
+input::placeholder, textarea::placeholder {
+  color: #b7c9e8;
+  font-style: italic;
+}
+~~~
+
+BetterPhoenix uses the first available local font in the list. Put family names with spaces in quotes. Keep a generic family at the end for people who have different fonts installed. A plugin's explicit font can override the inherited choice. The rules apply to plugin panels and dialogs. They leave Discord's own message font alone.
+
+To undo the change, remove the rules and apply again. Theme font URLs and `@font-face` downloads stay off.
+
+### Style plugin icons
+
+Open a plugin's settings and apply a theme. This capture shows the original SpotifyControls settings component from the Vencord archive, with midnight applied. BetterPhoenix rendered the view in a local Windows test window. The theme supplies the switch colors.
+
+![Original SpotifyControls settings with midnight styling the switches](images/settings-midnight.png)
+
+To try your own color, paste this into **Quick CSS**. It targets the marks inside Vencord switches. Toggle a switch to see the change in both states.
+
+~~~css
+.vc-switch-container .vc-switch-slider > svg > path {
+    fill: #f08bb4 !important;
+}
+.vc-switch-container.vc-switch-checked .vc-switch-slider > svg > path {
+    fill: #73d7a8 !important;
+}
+~~~
+
+Remove the rules to restore the previous colors. Other plugins can use different selectors. See [icon and label support](VENCORD_COMPAT.md#icon-and-label-styles) for the supported properties.
+
 ### Style a plugin panel
 
 With [SpotifyControls](LOCAL_PLUGINS.md#install-a-vencord-plugin) running and the player visible, paste this into **Quick CSS**. The player should turn teal, with mint controls and a gold Pause icon.
@@ -444,7 +501,7 @@ The normal Discord shortcut stays unchanged. The renderer can keep watching save
 | Some windows separate | Only some visible surfaces have attached. If this persists, close any open plugin dialog and reconnect from this folder. |
 | Waiting for Phoenix | Restore the selected native client or check the version under Client. |
 | Choose a client | Several clients are open. Select one under Client → Advanced. |
-| Theme off | No theme renderer is reporting in this profile. Plugins can still run. |
+| Theme off or Native theme off | No theme renderer is reporting in this profile. Plugins can still run. |
 | Overlays off | Plugin windows are disabled for this run. |
 | Connected | Phoenix is reporting status. Check the footer after saving. |
 | Theme loaded | The renderer read the saved revision. Check the visible result in Discord. |

@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Evaluated once per styled document. Only the runtime holds this closure.
-R"panel(((nativeColor,wrappedHeight) => {
+R"panel(((nativeColor,wrappedHeight,nativeFamily) => {
     let defaults = {
         "--background-base-low": "#242429", "--background-base-lower": "#1c1c1f", "--brand-500": "#5865f2",
         "--text-strong": "#f2f3f5", "--text-default": "#dbdee1",
-        "--text-subtle": "#b5bac1", "--primary-400": "#80848e", "--radius-xs": "4px",
+        "--text-subtle": "#b5bac1", "--primary-400": "#80848e",
+        // Local defaults for theme variables normally supplied by the host.
+        "--radius-none": "0px", "--radius-xxs": "2px", "--radius-xs": "4px", "--radius-sm": "8px",
+        "--radius-md": "12px", "--radius-lg": "16px", "--radius-xl": "24px", "--radius-round": "4096px",
         "--card-background-default": "#303036", "--card-secondary-bg": "#ffffff0d",
         "--interactive-icon-default": "#b5bac1", "--interactive-icon-hover": "#fff",
         "--status-danger": "#f23f43", "--interactive-icon-active": "#f2f3f5", "--background-mod-strong": "#ffffff26",
-        "--border-subtle": "#ffffff14", "--radius-sm": "4px", "--font-code": "monospace"
+        "--input-background-default": "#1a1a1e", "--border-subtle": "#ffffff14", "--font-code": "monospace"
     };
     // Native dark defaults. Plugin and user CSS variables override these.
     for (const [name, base, over, text] of [
@@ -125,6 +128,13 @@ R"panel(    function declarations(entries) {
             const result=/!important$/i.test(value) ? important : normal;
             value=value.replace(/\s*!important$/i,"");
             if (name.startsWith("border") && setBorder(result,name,value)) continue;
+            // white-space and text-wrap set the same wrapping longhand.
+            // Resolve their order before inheritance, including !important.
+            if (name==="white-space" || name==="text-wrap") {
+                const mode=value==="nowrap" || value==="pre" ? "nowrap" :
+                    /^(?:normal|wrap|pre-wrap|pre-line|break-spaces)$/.test(value) ? "wrap" : undefined;
+                if (mode) result["text-wrap-mode"]=mode;
+            }
             // A shorthand resets both layers, even when a custom property
             // determines whether the declaration is an image or a solid.
             if (name==="background") {
@@ -151,6 +161,16 @@ R"panel(    function declarations(entries) {
 #include "selectors.inc"
 #include "panel_grid.inc"
 R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>hover?.includes(node),true);
+    // Pseudo-elements participate in the stylesheet cascade only. Match the
+    // originating field with the normal selector engine, without creating a
+    // queryable node or changing the field's own style and hit rectangle.
+    function styleRule(raw) {
+        const suffix=/::(?:placeholder|-moz-placeholder|-webkit-input-placeholder)$/.exec(raw);
+        if (!suffix) return matcher.compile(raw);
+        const subject=raw.slice(0,suffix.index);
+        const field=matcher.compile(!subject || /[\s>+~]$/.test(subject) ? subject+"*" : subject);
+        return field && {...field,score:field.score+1,placeholder:true};
+    }
     function parse(css,limit=512) {
         const result = [], cache = new Map();
         function emit(selectors, body) {
@@ -161,7 +181,7 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
             }));
             for (const raw of selectors) {
                 if (result.length >= limit) throw Error("Too many panel selectors");
-                if (!cache.has(raw)) cache.set(raw,matcher.compile(raw));
+                if (!cache.has(raw)) cache.set(raw,styleRule(raw));
                 const rule=cache.get(raw);
                 if (rule) result.push({...rule,props});
             }
@@ -199,7 +219,7 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
                 }
                 const full=!nested ? child : child.startsWith("&") ? scope+child.slice(1) : scope+" "+child;
                 if (++expanded>limit || full.length>2048) throw Error("Too many or oversized panel selectors");
-                if (nested && !cache.has(full)) cache.set(full,matcher.compile(full));
+                if (nested && !cache.has(full)) cache.set(full,styleRule(full));
                 if (nested && !cache.get(full)) { next.length=0; break; }
                 next.push(full);
             }
@@ -303,6 +323,24 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
         setHover(undefined);
         return true;
     }
+    const families=new Map();
+    let lookups=0;
+    function faceOf(value) {
+        if (!value || value.length>512) return "";
+        if (value==="monospace" || value==="ui-monospace") return "monospace";
+        if (families.has(value)) return families.get(value);
+        if (++lookups>12 || !nativeFamily) return "";
+        const name=nativeFamily(value)||"";
+        if (families.size>=64) families.delete(families.keys().next().value);
+        families.set(value,name);
+        return name;
+    }
+    function typeface(style,vars,tag,parent) {
+        const declared=style["font-family"];
+        if (declared && declared!=="inherit" && declared!=="unset") return faceOf(declared);
+        if (!declared && (tag==="CODE" || tag==="PRE")) return faceOf(vars["--font-code"]||"monospace");
+        return parent?.face ?? faceOf(vars["--font-primary"]);
+    }
     const textHeights=new Map();
     let measures=0;
     function wrap(item,text,width,intrinsic=false) {
@@ -319,10 +357,10 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
         return measureRun(item,text,width,intrinsic);
     }
     function measureRun(item,text,width,intrinsic,advance=false) {
-        const key=[!!dialog,intrinsic,advance,width,item.fs,item.weight,item.mono,text].join("|");
+        const key=[!!dialog,intrinsic,advance,width,item.fs,item.weight,item.face,item.italic,text].join("|");
         if (textHeights.has(key)) return textHeights.get(key);
         if (++measures>32) return;
-        const height=wrappedHeight(text,width,item.fs,item.mono,item.weight>=600,intrinsic,!!dialog,advance);
+        const height=wrappedHeight(text,width,item.fs,item.mono,item.weight>=600,intrinsic,!!dialog,advance,item.face,item.italic);
         if (textHeights.size>=64) textHeights.delete(textHeights.keys().next().value);
         textHeights.set(key,height);
         return height;
@@ -344,7 +382,8 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
     }
 )panel"
 #include "panel_motion.inc"
-R"panel(    const hostText=new Set(["color","font-family","font-size","font-weight","line-height","text-align"]);
+#include "panel_date.inc"
+R"panel(    const hostText=new Set(["color","font-family","font-size","font-weight","font-style","line-height","text-align","text-transform"]);
     // Only rules that match through the virtual host class are restricted
     // to inherited styling. Preserve the plugin's own layout and inline CSS.
     // Host backgrounds are already painted once by the native base below.
@@ -353,18 +392,59 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         for (const key of Object.keys(source))
             if (key.startsWith("--") || hostText.has(key)) target[key]=source[key];
     }
+    function textStyle(to,style,vars,tag,parent) {
+        const base=parent?.fs ?? 16;
+        const face=typeface(style,vars,tag,parent);
+        to.fs=Math.max(1,Math.min(128,pixels(style["font-size"],base,base,base)));
+        to.fg=color(style.color) ?? parent?.fg ?? color(defaults["--text-default"]);
+        to.weight=Number(style["font-weight"]) || (style["font-weight"]==="normal" ? 400 :
+            style["font-weight"]==="bold" || tag==="B" || tag==="STRONG" ? 700 : parent?.weight||400);
+        to.face=face;
+        to.mono=face==="monospace";
+        to.italic=style["font-style"]!=="normal" && (style["font-style"]==="italic" ||
+            style["font-style"]==="oblique" || tag==="EM" || tag==="I" || !!parent?.italic);
+        to.underline=style["text-decoration"]==="underline"||parent?.underline;
+    }
+    function hintText(parent,normal,priority) {
+        const style=Object.assign(Object.create(parent.vars),normal,priority);
+        for (const k of Object.keys(style)) if (!k.startsWith("--")) style[k]=resolve(style,style[k]);
+        const hint={};
+        textStyle(hint,style,parent.vars,"",parent);
+        if (style.opacity) {
+            const n=Number.parseFloat(style.opacity)/(style.opacity.endsWith("%")?100:1);
+            if (Number.isFinite(n))
+                hint.fg=(hint.fg&0xffffff)+Math.round((hint.fg>>>24)*Math.min(1,Math.max(0,n)))*16777216;
+        }
+        return hint;
+    }
+    // React owns its internal visibility flag independently of HTML props.
+    function hiddenNode(node) {
+        return node.hidden || node.props?.hidden ||
+            (node.tagName==="INPUT" && (node.props?.type??node.type)==="hidden");
+    }
+    function hasHint(node) {
+        const field=node.props||node;
+        return dialog && (node.tagName==="INPUT" || node.tagName==="TEXTAREA") &&
+            field.placeholder && !String(field.value??node.value??field.defaultValue??"");
+    }
     function tree(node, parent, depth, budget) {
         if (depth>48 || --budget.nodes<0) throw Error("Panel tree limit");
-        // React owns its internal visibility flag independently of HTML props.
-        if (node.hidden || node.props?.hidden ||
-            (node.tagName==="INPUT" && (node.props?.type??node.type)==="hidden")) return;
+        if (hiddenNode(node)) return;
         const style = Object.create(parent?.vars ?? defaults);
         if (node.tagName==="SVG") for (const dim of ["width","height"]) {
             if (node.props?.[dim]!=null) style[dim]=String(node.props[dim]);
         }
-        let priority;
+        if (node.props?.opacity!=null && ["SVG","PATH","G","RECT","CIRCLE"].includes(node.tagName))
+            style.opacity=String(node.props.opacity);
+        const showHint=hasHint(node);
+        let priority,hint,hintPriority;
         const slot=node.slot==="accountPanel" && node.parentNode===styleRoot;
-        for (const r of rules(node)) if (r.test(node)) {
+        for (const r of rules(node)) if ((!r.placeholder || showHint) && r.test(node)) {
+            if (r.placeholder) {
+                Object.assign(hint ??= Object.create(null),r.props.normal);
+                if (r.props.important) Object.assign(hintPriority ??= Object.create(null),r.props.important);
+                continue;
+            }
             const host=slot && !matcher.withoutSlot(r,node);
             assignRule(style,r.props.normal,host);
             if (r.props.important) assignRule(priority ??= Object.create(null),r.props.important,host);
@@ -380,20 +460,17 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
                 if (peer && !Object.hasOwn(style,peer)) vars[peer]=value;
             } else style[k] = resolve(style,style[k]);
         }
-        const base = parent?.fs ?? 16;
         const item = {node,style,vars,tag:node.tagName,props:node.props||node,children:[],order:-budget.nodes,
             pointer:style["pointer-events"] ?? parent?.pointer,
+            wrapMode:style["text-wrap-mode"] ?? parent?.wrapMode,
             hidden:style.visibility==="hidden" || (style.visibility!=="visible" && parent?.hidden),
             inert:parent?.inert || !!(node.props||node).inert,
-            fs:Math.max(1,Math.min(128,pixels(style["font-size"],base,base,base))),
-            fg:color(style.color) ?? parent?.fg ?? color(defaults["--text-default"]),
             align:style["text-align"]==="center" ? 1 : style["text-align"]==="right" ? 2 :
-                style["text-align"]==="left" ? 0 : parent?.align ?? 0,
-            weight:Number(style["font-weight"]) || (style["font-weight"]==="normal" ? 400 :
-                style["font-weight"]==="bold" || node.tagName==="B" || node.tagName==="STRONG" ? 700 : parent?.weight||400),
-            mono:style["font-family"] ? style["font-family"]==="monospace" :
-                node.tagName==="CODE" || node.tagName==="PRE" || parent?.mono,
-            underline:style["text-decoration"]==="underline"||parent?.underline};
+                style["text-align"]==="left" ? 0 : parent?.align ?? 0};
+        textStyle(item,style,vars,item.tag,parent);
+        item.transform=style["text-transform"] ?? parent?.transform;
+        inheritVector(item,parent?.vector);
+        if (hint) item.hint=hintText(item,hint,hintPriority);
         applyMotion(item);
         item.border=borders(item);
         // A label such as {count} followed by a literal is a single text
@@ -503,10 +580,22 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
             !grid && (!!item.columns || (children.length>0 && children.every(inlineChild)));
         const gap=px(s[row?"column-gap":"row-gap"]??s.gap??props.gap?.toString());
         let text=item.run;
-        if (s["text-transform"]==="uppercase") text=text.toUpperCase();
+        if (item.transform==="uppercase") text=text.toUpperCase();
+        else if (item.transform==="lowercase") text=text.toLowerCase();
         const img=tag==="IMG"||tag==="SVG";
         const range=tag==="INPUT"&&props.type==="range";
-        if (dialog && (tag==="TEXTAREA" || (tag==="INPUT" && ["text","number","hotkey"].includes(props.type??"text")))) {
+        const dateKind=dialog && tag==="INPUT" && dateKinds.get(props.type);
+        if (dateKind) {
+            const value=String(props.value??node.value??props.defaultValue??"");
+            const valid=Number.isFinite(fieldNumber(dateKind,value));
+            const hasSeconds=dateKind!==1 && (props.step==="any" || (Number(props.step)>0 && Number(props.step)%60!==0) ||
+                (valid && value.length>(dateKind===2?5:16)));
+            item.dateKind=dateKind;
+            item.seconds=hasSeconds;
+            const clock=hasSeconds ? "hh:mm:ss" : "hh:mm";
+            text=valid ? value.replace("T"," ") : dateKind===1?"yyyy-mm-dd":dateKind===2?clock:"yyyy-mm-dd "+clock;
+            if (!props.readOnly && (!value || valid)) item.field=value;
+        } else if (dialog && (tag==="TEXTAREA" || (tag==="INPUT" && ["text","number","hotkey"].includes(props.type??"text")))) {
             const value=String(props.value??item.node.value??props.defaultValue??"");
             text=(value||props.placeholder||"").slice(0,2048);
             if (!props.readOnly && props.maxLength!==0 && value.length<=4096) item.field=value;
@@ -572,9 +661,10 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
             }
         }
         const lineHeight=text && /(?:px|rem|em|%)$/.test(s["line-height"]) ? px(s["line-height"],fs) : 0;
-        let used=text ? lineHeight||Math.ceil(fs*1.3) : range ? 24 : 0;
-        if (text && !h && (s["line-height"] || item.inlineRun) && !s["text-overflow"] && s["white-space"]!=="nowrap" && wrappedHeight) {
-            const measured=wrap(item,text,inside);
+        let used=text ? lineHeight||Math.ceil((item.hint?.fs??fs)*1.3) : range ? 24 : 0;
+        if (text && !h && (s["line-height"] || item.inlineRun || item.wrapMode==="wrap") &&
+            !s["text-overflow"] && item.wrapMode!=="nowrap" && wrappedHeight) {
+            const measured=wrap(item.hint||item,text,inside);
             if (measured) {
                 item.wrap=true;
                 used=Math.max(lineHeight,measured);
@@ -586,7 +676,7 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
             if (s["justify-content"]==="center") item.align=1;
             else if (["end","flex-end"].includes(s["justify-content"])) item.align=2;
         }
-        const wrapInline=row && !flex && !item.columns && s["white-space"]!=="nowrap";
+        const wrapInline=row && !flex && !item.columns && item.wrapMode!=="nowrap";
         let lineTop=0;
         const gridHeight=grid ? gridLayout(item,flow,inside,h,pl,pt) : undefined;
         if (gridHeight!=null) used=gridHeight;
@@ -659,63 +749,8 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         }
         Object.assign(item,{x:ml+dx,y:mt+dy,w,h,outerW:w+ml+mr,outerH:h+mt+mb,range,text});
     }
-    // Restrict masks to local monochrome paths in the same SVG. No external
-    // references, nested masks or bitmap allocation for an icon.
-    function maskPaths(value,children) {
-        if (!value) return;
-        const match=/^url\(#([\w-]+)\)$/.exec(value);
-        if (!match) return;
-        const mask=children.find(child=>child.tag==="MASK" && child.props.id===match[1]);
-        if (!mask || !mask.children.length || mask.children.length>12) return;
-        const layers=[];
-        for (const {tag,props,vars} of mask.children) {
-            if (tag!=="PATH" || !props.d || props.d.length>2048 || props.mask) return;
-            const stroke=props.stroke && props.stroke!=="none";
-            const ink=color(resolve(vars,stroke?props.stroke:props.fill));
-            const width=stroke?Number(props.strokeWidth??1):0;
-            if ((ink!==0xffffffff && ink!==0xff000000) || !Number.isFinite(width) || width<0 || width>128) return;
-            layers.push([props.d,ink===0xffffffff?1:0,width]);
-        }
-        return layers;
-    }
 )panel"
-R"panel(    // Map nested SVG viewports once. The same bounds drive paths and
-    // rounded geometry, including transparent inputs drawn over icons.
-    function svg(item, bounds, ops, depth=0) {
-        if (depth>8) return;
-        const {props,style,children}=item;
-        const vb=String(props.viewBox||"0 0 24 24").trim().split(/[\s,]+/).map(Number);
-        if (vb.length!==4 || !vb.every(Number.isFinite) || vb[2]<1 || vb[3]<1) return;
-        const zoom=Math.min(bounds[2]/vb[2],bounds[3]/vb[3]);
-        if (!Number.isFinite(zoom) || zoom<=0) return;
-        const w=vb[2]*zoom,h=vb[3]*zoom;
-        const align=String(props.preserveAspectRatio||"");
-        const x=bounds[0]+(bounds[2]-w)*(align.includes("xMin")?0:align.includes("xMax")?1:.5);
-        const y=bounds[1]+(bounds[3]-h)*(align.includes("YMin")?0:align.includes("YMax")?1:.5);
-        for (const c of children) {
-            const p=c.props,cs=c.style;
-            const fill=resolve(c.vars,cs.fill??p.fill??style.fill??props.fill);
-            const ink=color(fill)??c.fg;
-            if (c.tag==="PATH" && typeof p.d==="string") {
-                if (fill!=="none") ops.push([2,x,y,w,h,ink,p.d,...vb,maskPaths(p.mask,children),
-                    (cs["fill-rule"]??p.fillRule??style["fill-rule"]??props.fillRule)==="evenodd"?1:0]);
-                continue;
-            }
-            const size=(name,i=2,def=0)=>pixels(String(cs[name]??p[name]??""),c.fs,vb[i],def)*zoom;
-            const ox=x-vb[0]*zoom,oy=y-vb[1]*zoom;
-            if (c.tag==="CIRCLE" && fill!=="none") {
-                const r=size("r");
-                if (r>0) ops.push([0,ox+size("cx")-r,oy+size("cy",3)-r,2*r,2*r,ink,r]);
-            } else if (c.tag==="RECT" || c.tag==="SVG") {
-                const sub=c.tag==="SVG";
-                const box=[ox+size("x"),oy+size("y",3),size("width",2,sub?vb[2]:0),size("height",3,sub?vb[3]:0)];
-                if (box[2]<=0 || box[3]<=0) continue;
-                if (sub) svg(c,box,ops,depth+1);
-                else if (fill!=="none") ops.push([0,...box,ink,Math.min(size("rx")||size("ry",3),box[2]/2,box[3]/2)]);
-            }
-        }
-    }
-)panel"
+#include "panel_svg.inc"
 R"panel(    function orderedChildren({children,style}) {
         // Layout is in source order. Paint and hit testing use stacking order.
         if (children.length<2 || !children.some(c=>c.style["z-index"]!=null)) return children;
@@ -727,8 +762,21 @@ R"panel(    function orderedChildren({children,style}) {
         }
         return children.slice().sort((a,b)=>level(a)-level(b));
     }
+    function blend(ops,group,opacity) {
+        if(opacity===0) ops.length=group;
+        else if(ops.length>group) {
+            const first=ops[group];
+            // A stroked path has two paint passes. Apply opacity to the combined result.
+            if(ops.length===group+1 && first[0]<=2 && !(first[0]===2 && first[13])) {
+                first[5]=(first[5]&0xffffff)+Math.round((first[5]>>>24)*opacity)*16777216;
+            } else {
+                ops.splice(group,0,[4,Math.round(opacity*255)]);
+                ops.push([5]);
+            }
+        }
+    }
     function draw(item,left,top,ops,ancestors,legend,dragId=0,dropParent=false) {
-        const {node,tag,style:s,props,fs,fg,children,text,w,h}=item;
+        const {node,tag,style:s,props,fs,children,text,w,h}=item;
         if (!(w>0&&h>0)) return;
         const group=item.opacity<1 ? ops.length : -1;
         const x=left+item.x,y=top+item.y;
@@ -783,10 +831,14 @@ R"panel(    function orderedChildren({children,style}) {
             const value=field ? item.field??"" : item.range ? String(props["aria-valuetext"]??props.value??props.min??0).slice(0,128)
                 : check ? String(inputCheck ? !!(props.checked??node.checked??props.defaultChecked) : props["aria-checked"]??false).slice(0,8)
                 : expanded ? String(props["aria-expanded"]).slice(0,5) : "";
-            const label=id ? controlName(item)||legend?.text||"" : "";
+            const label=id ? (item.dateKind ?
+                String(props["aria-label"]||props.title||legend?.text||dateLabels[item.dateKind]).slice(0,256) :
+                controlName(item)||legend?.text||"") : "";
             const hit={x,y,w,h,node,path,column,order:item.order,branch:item.branch,submenu:item.submenu,action:enabled&&action,context:enabled&&context,tab,id,role,value,
                 dragId,
                 hand:enabled && (action || dragSource || s.cursor==="pointer"),label,inputCheck,range:enabled&&item.range?controlIds.get(node):0};
+            if (item.dateKind) { hit.dateKind=item.dateKind; hit.seconds=item.seconds; }
+            if (role==="textbox") hit.font=[fs,item.face,item.weight,item.italic?1:0,item.underline?1:0];
             if (inputCheck && hit.action && legend && !legend.target) {
                 legend.target=hit;
                 // An enclosing label shares the checkbox's pointer action
@@ -816,24 +868,17 @@ R"panel(    function orderedChildren({children,style}) {
             if (text) {
                 const box=item.content;
                 const bounds=box ? [x+box[0],y+box[1],box[2],box[3]] : rect;
+                const glyph=item.hint||item;
                 if (bounds[2]>0 && bounds[3]>0)
-                    ops.push([1,...bounds,fg,text,fs,item.weight,item.mono?1:0,item.align||0,item.underline?1:0,item.wrap?1:0]);
+                    ops.push([1,...bounds,glyph.fg,text,glyph.fs,glyph.weight,glyph.mono?1:0,item.align||0,
+                        glyph.underline?1:0,item.wrap?1:0,glyph.face,glyph.italic?1:0]);
             }
             if (tag==="LABEL" && !item.inert && item.pointer!=="none" && !action)
                 legend={text:controlName(item),start:hits.length,box:{x,y,w,h,node,path,column,role:"",value:"",label:""}};
             for(const c of orderedChildren(item)) draw(c,x,y,ops,path,legend,dragId,!!dropArea);
         }
         // Opacity alone does not remove an element from pointer hit testing.
-        if(item.opacity===0) ops.length=group;
-        else if(group>=0 && ops.length>group) {
-            const first=ops[group];
-            if(ops.length===group+1 && first[0]<=2) {
-                first[5]=(first[5]&0xffffff)+Math.round((first[5]>>>24)*item.opacity)*16777216;
-            } else {
-                ops.splice(group,0,[4,Math.round(item.opacity*255)]);
-                ops.push([5]);
-            }
-        }
+        if (group>=0) blend(ops,group,item.opacity);
         if(ops.length>4096) throw Error("Panel paint limit");
     }
     // Measure each opacity group's painted area after scrolling. A child can
@@ -882,6 +927,7 @@ R"panel(    function orderedChildren({children,style}) {
 R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduced = false, detached, maxHeight = 2048) {
         refreshPalette();
         measures=0;
+        lookups=0;
         frameTime=now;
         moving=false;
         reduceMotion=reduced || popup || !!detached;
@@ -1103,8 +1149,9 @@ R"panel(    function send(node,prop,value) {
             node.click();
             return true;
         }
+        if (hit.dateKind) return [hit.id,19,0,0,hit.font,hit.dateKind,hit.seconds?1:0,props.required?1:0];
         const selection=canSelect(hit) ? (document.bpEditorPreview?.field===node ? 2 : 1) : 0;
-        return [hit.id,Math.min(4096,Math.max(1,Number(props.maxLength)||4096)),node.tagName==="TEXTAREA"?1:0,selection];
+        return [hit.id,Math.min(4096,Math.max(1,Number(props.maxLength)||4096)),node.tagName==="TEXTAREA"?1:0,selection,hit.font];
     }
     function finishFiles(id,paths,failed) {
         const hit=hits.find(h=>h.id===id && h.role==="file");
@@ -1123,8 +1170,14 @@ R"panel(    function send(node,prop,value) {
             event.target=event.currentTarget=node;
             if (node.onkeydown?.(event)===false || event.defaultPrevented || !node.isConnected) return true;
         }
+        if (hit.dateKind && (hit.dateKind!==dateKinds.get(p.type) || !validDateInput(hit.dateKind,value,p)))
+            return false;
         // A valid unchanged edit still consumes Tab, without firing change callbacks.
         if (value===hit.value) return true;
+        if (hit.dateKind) {
+            node.valueAsNumber=fieldNumber(hit.dateKind,value);
+            node.valueAsDate=hit.dateKind===3 || !value ? null : new Date(node.valueAsNumber);
+        }
         node.value=value;
         if (p.type==="number") node.valueAsNumber=value.trim() ? Number(value) : NaN;
         send(node,"onInput",{type:"input",target:node,currentTarget:node});
@@ -1301,5 +1354,32 @@ R"panel(    function send(node,prop,value) {
             {type:context?"contextmenu":"click",target:node,currentTarget:node,button:context?2:0,
              clientX:x,clientY:y,preventDefault(){this.defaultPrevented=true;},stopPropagation(){}});
     }
-    return {paint,event,menuViewport,prepare,get preparedCss(){return preparedCss;}};
+)panel"
+R"panel(    // Reuse the compiled user rules on demand. Count selector matches in
+    // the mounted document, not declarations that win the final cascade.
+    // Never copy element text, draft values or plugin data out of the worker.
+    function inspect(css) {
+        if (!styleRoot || !css || userSheet!==css || preparedCss!==css ||
+            styleRoot!==(document.bpDialog || document.body) || !preparedRules.length) return null;
+        const counts=new Uint16Array(preparedRules.length);
+        const ids=new Map(preparedRules.map((rule,n)=>[rule,n]));
+        const candidates=matcher.index(preparedRules);
+        matcher.beginPass();
+        // This extra pass is optional. Refuse a partial total rather than
+        // spending a worker turn on a large, entirely unindexed product.
+        let remaining=2048, checks=65536;
+        function visit(node,depth) {
+            if (depth>48 || --remaining<0) return false;
+            if (node.nodeType===3 || hiddenNode(node)) return true;
+            const hint=hasHint(node), rules=candidates(node);
+            if ((checks-=rules.length)<0) return false;
+            for (const rule of rules) {
+                if ((!rule.placeholder || hint) && rule.test(node)) ++counts[ids.get(rule)];
+            }
+            for (const child of node.childNodes||[]) if (!visit(child,depth+1)) return false;
+            return true;
+        }
+        return visit(styleRoot,0) ? counts.buffer : null;
+    }
+    return {paint,event,menuViewport,prepare,inspect,get preparedCss(){return preparedCss;}};
 }))panel"

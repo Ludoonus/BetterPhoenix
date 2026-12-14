@@ -16,6 +16,7 @@
 #define BETTERPHOENIX_JS_COMPAT_HPP
 #include "addon_catalog.hpp"
 #include "../panel_appearance.hpp"
+#include "../panel_inspection.hpp"
 #include "../visual_state.hpp"
 #include <filesystem>
 #include <memory>
@@ -53,6 +54,7 @@ public:
     bool flushStorage(bool accept = false);
     VisualState visuals(HWND client) const;
     HWND keyboardPanel() const;
+    panel_inspection::Snapshot inspectStyles();
     void setPanelCss(const std::string& css);
     void setPanelAppearance(const PanelAppearance& appearance);
     bool shortcut(WORD word=0);

@@ -8,6 +8,8 @@
 #include "../plugin_store.hpp"
 #include "panel_local_file.hpp"
 #include "panel_flow_tests.hpp"
+#include "panel_font_tests.hpp"
+#include "panel_svg_tests.hpp"
 #include "runtime_heap_tests.hpp"
 #include "turn_budget.hpp"
 #include "../package_files.hpp"
@@ -242,7 +244,8 @@ int main(int argc, char** argv) try {
 
     const bool stressSettings=seconds || (argc==2 && std::strcmp(argv[1],"--stress-vencord-settings")==0);
     const bool fileDialogs=argc==2 && std::strcmp(argv[1],"--test-vencord-files")==0;
-    const bool settingViews=fileDialogs || stressSettings || (argc==2 && std::strcmp(argv[1],"--test-vencord-settings")==0);
+    const bool themedSettings=argc==2 && std::strcmp(argv[1],"--test-themed-settings")==0;
+    const bool settingViews=themedSettings || fileDialogs || stressSettings || (argc==2 && std::strcmp(argv[1],"--test-vencord-settings")==0);
     const bool components=argc==2 && std::strcmp(argv[1],"--test-components")==0;
     const bool timingPage=argc==2 && std::strcmp(argv[1],"--test-timing-page")==0;
     const bool editorComponent=argc==2 && std::strcmp(argv[1],"--test-editor-component")==0;
@@ -250,7 +253,7 @@ int main(int argc, char** argv) try {
     const bool serverList=argc==2 && std::strcmp(argv[1],"--test-server-list")==0;
     const bool userSettings=argc==2 && std::strcmp(argv[1],"--test-user-settings")==0;
     if (settingViews || components || composer || editorComponent || timingPage || serverList || userSettings || (argc == 2 && std::strcmp(argv[1],"--test-search-menu")==0)) {
-        const bool ok=settingViews ? bp::test::originalSettingViews(client,stressSettings,seconds,fileDialogs) :
+        const bool ok=settingViews ? bp::test::originalSettingViews(client,stressSettings,seconds,fileDialogs,themedSettings) :
             userSettings ? bp::test::originalUserSettings(client) :
             serverList ? bp::test::originalServerList(client) :
             timingPage ? bp::test::originalTimingPage(client) :
@@ -298,7 +301,7 @@ int main(int argc, char** argv) try {
     if (!bp::test::betterDiscordDialogs(client,workspace)) {
         std::puts("FAIL BetterDiscord modal UI"); return 1;
     }
-    if (!bp::test::betterDiscordSettings(client,workspace)) return 1;
+    if (!bp::test::calendarFields(client) || !bp::test::betterDiscordSettings(client,workspace)) return 1;
     if (!bp::test::localCommandApi(client,workspace)) return 1;
     if (!bp::test::reactUtilities(client,workspace)) return 1;
     if (!bp::test::panelDrag(client,workspace)) return 1;
@@ -1639,7 +1642,9 @@ int main(int argc, char** argv) try {
                 !hit(2,2)) return 1;
             std::puts("PASS BetterDiscord borders shorthand cascade nested variables sides radius hit box reflow and removal");
         }
-        // An independent BetterDiscord root uses the same native SVG renderer.
+        if (!bp::test::panelFonts(client,probe)) { std::puts("FAIL native font test"); return 1; }
+        if (!bp::test::panelVectorPaint(client,probe)) return 1;
+    // An independent BetterDiscord root uses the same native SVG renderer.
         if (probe.debugRun(R"JS(
             const hostIcon = document.createElement("div");
             document.body.insertBefore(hostIcon,document.body.firstChild);
@@ -1992,8 +1997,25 @@ int main(int argc, char** argv) try {
                 return 1;
             }
             std::puts("PASS isolated large stylesheet final selector changed the native window");
+            auto countMatches=[&](unsigned size,std::string_view css) {
+                auto query=isolated.requestStyles(size,bp::panel_inspection::revision(css));
+                if (query.waiting.size()!=1 || !waitFor([&]{return isolated.pollStyles(query);}) ||
+                    query.panels!=1 || query.unavailable || query.matches.size()!=size ||
+                    query.matches.back()!=3 || !std::all_of(query.matches.begin(),query.matches.end()-1,
+                        [](auto n){return n==0;})) {
+                    std::printf("FAIL CSS report size=%u seen=%u unavailable=%u last=%u\n",
+                        size,query.panels,query.unavailable,query.matches.empty()?0:query.matches.back());
+                    return false;
+                }
+                return true;
+            };
+            if (!countMatches(bp::maxPanelSelectors,bulk) || !sizeIs(3*47+24)) return 1;
+            auto stale=isolated.requestStyles(1,bp::panel_inspection::revision("button{height:40px;}"));
+            if (!stale.waiting.empty() || !stale.unavailable || stale.panels) return 1;
+            std::puts("PASS isolated CSS inspector 1023 unmatched selectors three buttons and stale revision");
             for (int n=0;n<30;++n) isolated.setPanelCss("button{height:"+std::to_string(20+n)+"px;}");
             if (!waitFor([&]{return sizeIs(3*49+24);})) {std::puts("FAIL worker CSS burst"); return 1;}
+            if (!countMatches(1,"button{height:49px;}")) return 1;
             isolated.setPanelCss("");
             if (!waitFor([&]{return sizeIs(3*32+24);})) {std::puts("FAIL worker CSS clear"); return 1;}
             std::puts("PASS isolated Quick CSS startup coalesced preview removal same window");

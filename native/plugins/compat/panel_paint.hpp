@@ -10,6 +10,7 @@
 #include <gdiplus.h>
 #include "js_compat.hpp"
 #include "../../css_gradient.hpp"
+#include "../../css_font.hpp"
 #include "panel_tooltip.hpp"
 #include "svg_arc.hpp"
 #include "../music.hpp"
@@ -86,32 +87,91 @@ inline JSValue parseColor(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
 // GDI+ looks up the family when constructing a font. Reuse the same
 // objects for measurement and drawing. Rotating storage bounds arbitrary
 // user-defined font sizes and keeps GDI+ objects on the rendering thread.
-inline Gdiplus::Font* panelFont(bool mono,bool bold,float size,int style) {
+inline Gdiplus::Font* panelFont(bool mono,bool bold,float size,int style,const std::string& face) {
+    using namespace Gdiplus;
     struct Entry {
         unsigned family{};
         float size{};
         int style{};
-        std::unique_ptr<Gdiplus::Font> font;
+        std::string face;
+        std::unique_ptr<Font> font;
     };
     static thread_local std::array<Entry,16> entries;
     static thread_local size_t next=0;
+    if (mono && bold) style|=FontStyleBold;
     const unsigned family=mono ? 2 : bold ? 1 : 0;
-    for (auto& e:entries) if (e.family==family && e.size==size && e.style==style && e.font)
+    for (auto& e:entries) if (e.family==family && e.size==size && e.style==style && e.face==face && e.font)
         return e.font.get();
     constexpr const wchar_t* names[]={L"Segoe UI",L"Segoe UI Semibold",L"Consolas"};
     auto& e=entries[next++%entries.size()];
-    e={family,size,style,std::make_unique<Gdiplus::Font>(names[family],size,style,Gdiplus::UnitPixel)};
+    e={family,size,style,face,{}};
+    wchar_t named[LF_FACESIZE]{};
+    if (!mono && !face.empty() && MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,face.c_str(),-1,named,LF_FACESIZE)) {
+        const int weight=bold ? FontStyleBold : FontStyleRegular;
+        e.font=std::make_unique<Font>(named,size,style | weight,UnitPixel);
+        if (e.font->GetLastStatus()!=Ok) e.font.reset();
+    }
+    if (!e.font) e.font=std::make_unique<Font>(names[family],size,style,UnitPixel);
     return e.font.get();
 }
 
 void accountTextTime(JSContext* ctx,std::chrono::steady_clock::duration elapsed);
+
+// Resolve a CSS list once per layout cache entry. No font enumeration,
+// @font-face, file access or callback is exposed to the plugin document.
+inline JSValue fontFamily(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc!=1 || !JS_IsString(argv[0])) return JS_UNDEFINED;
+    size_t size{};
+    const char* text=JS_ToCStringLen(ctx,&size,argv[0]);
+    if (!text) return JS_EXCEPTION;
+    bp::css::fonts::Families list;
+    std::string selected;
+    if (list.read(std::string_view(text,size))) {
+        const auto start=std::chrono::steady_clock::now();
+        for (size_t i=0;i<list.count;++i) {
+            const auto& family=list.names[i];
+            if (family.text.empty()) continue;
+            std::string name;
+            bool space=false;
+            for (char c:family.text) {
+                if (!family.quoted && (c==' ' || c=='\r' || c=='\n' || c=='\t' || c=='\f')) {
+                    space=true;
+                    continue;
+                }
+                if (space) name+=' ';
+                name+=c;
+                space=false;
+            }
+            if (!family.quoted) {
+                if (!_stricmp(name.c_str(),"system-ui") || !_stricmp(name.c_str(),"sans-serif") ||
+                    !_stricmp(name.c_str(),"ui-sans-serif")) break;
+                if (!_stricmp(name.c_str(),"monospace") || !_stricmp(name.c_str(),"ui-monospace")) {
+                    selected="monospace";
+                    break;
+                }
+                if (!_stricmp(name.c_str(),"serif") || !_stricmp(name.c_str(),"ui-serif")) name="Times New Roman";
+            }
+            wchar_t face[LF_FACESIZE]{};
+            if (!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,name.c_str(),-1,face,LF_FACESIZE)) continue;
+            Gdiplus::FontFamily installed(face);
+            if (installed.GetLastStatus()!=Gdiplus::Ok ||
+                !installed.IsStyleAvailable(Gdiplus::FontStyleRegular)) continue;
+            if (!_wcsicmp(face,L"Consolas")) selected="monospace";
+            else if (_wcsicmp(face,L"Segoe UI")) selected=std::move(name);
+            break;
+        }
+        accountTextTime(ctx,std::chrono::steady_clock::now()-start);
+    }
+    JS_FreeCString(ctx,text);
+    return JS_NewStringLen(ctx,selected.data(),selected.size());
+}
 
 // Measurements use the same font and text rendering mode as the panel.
 // No screen DC or client-sized allocation is needed for word wrapping.
 inline JSValue wrappedHeight(JSContext* ctx, JSValueConst, int argc, JSValueConst* args) {
     using namespace Gdiplus;
     double width{}, size{};
-    if ((argc<5 || argc>8) || !JS_IsString(args[0]) || JS_ToFloat64(ctx,&width,args[1]) ||
+    if ((argc<5 || argc>10) || !JS_IsString(args[0]) || JS_ToFloat64(ctx,&width,args[1]) ||
         JS_ToFloat64(ctx,&size,args[2]) || !(width>=1 && width<=2048 && size>=1 && size<=128))
         return JS_UNDEFINED;
     size_t bytes{};
@@ -124,13 +184,15 @@ inline JSValue wrappedHeight(JSContext* ctx, JSValueConst, int argc, JSValueCons
     const bool mono=JS_ToBool(ctx,args[3])>0, bold=JS_ToBool(ctx,args[4])>0;
     const bool intrinsic=argc>=6 && JS_ToBool(ctx,args[5])>0;
     const bool scrollable=argc>=7 && JS_ToBool(ctx,args[6])>0;
-    const bool advance=argc==8 && mono && JS_ToBool(ctx,args[7])>0;
+    const bool advance=argc>=8 && mono && JS_ToBool(ctx,args[7])>0;
+    const auto face=argc>=9 ? Value(ctx,JS_DupValue(ctx,args[8])).text() : std::string{};
+    const bool italic=argc>=10 && JS_ToBool(ctx,args[9])>0;
     const auto start=std::chrono::steady_clock::now();
     Bitmap bitmap(1,1,PixelFormat32bppPARGB);
     Graphics graphics(&bitmap);
     graphics.SetPageUnit(UnitPixel);
     graphics.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
-    auto* font=panelFont(mono,bold,static_cast<float>(size),FontStyleRegular);
+    auto* font=panelFont(mono,bold,static_cast<float>(size),italic ? FontStyleItalic : FontStyleRegular,face);
     StringFormat format(StringFormat::GenericTypographic());
     format.SetFormatFlags(intrinsic ? StringFormatFlagsNoWrap | StringFormatFlagsMeasureTrailingSpaces : StringFormatFlagsLineLimit);
     const RectF box(0,0,static_cast<float>(width),scrollable ? 8192.f : std::min(1024.f,12*font->GetHeight(&graphics)+1));
@@ -151,8 +213,10 @@ inline JSValue createLayout(JSContext* ctx,const char* name) {
     if (JS_IsException(convert.v)) return JS_EXCEPTION;
     Value measure(ctx,JS_NewCFunction(ctx,wrappedHeight,"wrappedHeight",5));
     if (JS_IsException(measure.v)) return JS_EXCEPTION;
-    JSValue args[]{convert.v,measure.v};
-    return JS_Call(ctx,factory.v,JS_UNDEFINED,2,args);
+    Value family(ctx,JS_NewCFunction(ctx,fontFamily,"fontFamily",1));
+    if (JS_IsException(family.v)) return JS_EXCEPTION;
+    JSValue args[]{convert.v,measure.v,family.v};
+    return JS_Call(ctx,factory.v,JS_UNDEFINED,3,args);
 }
 
 // SVG path data. Unsupported commands discard the path instead of drawing
@@ -377,7 +441,8 @@ inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cove
         MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), text.data(), count);
         const bool bold = op.number(8) >= 600;
         auto* font=panelFont(op.number(9)!=0,bold,std::clamp(op.number(7),1.f,128.f),
-                             op.at(11).u32() ? FontStyleUnderline : FontStyleRegular);
+                             (op.at(11).u32() ? FontStyleUnderline : FontStyleRegular) |
+                             (op.at(14).u32() ? FontStyleItalic : FontStyleRegular),op.at(13).text());
         StringFormat format(StringFormat::GenericTypographic());
         format.SetFormatFlags(op.at(12).u32() ? StringFormatFlagsLineLimit : StringFormatFlagsNoWrap);
         format.SetLineAlignment(StringAlignmentCenter);
@@ -388,11 +453,23 @@ inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cove
         const float w = op.number(9), h = op.number(10);
         if (w < 1 || h < 1) return;
         GraphicsPath path(op.at(12).u32() ? FillModeAlternate : FillModeWinding);
-        if (!geometry(op.at(6).text(), path)) return;
+        const auto source=op.at(6);
+        if (JS_IsArray(source.v)) {
+            const auto shape=source.at(0).u32();
+            const RectF box(source.number(1),source.number(2),source.number(3),source.number(4));
+            if (shape==2) {
+                if (path.AddLine(box.X,box.Y,box.Width,box.Height)!=Ok) return;
+            } else if (box.Width>0 && box.Height>0) {
+                if (shape==1) {
+                    if (path.AddEllipse(box)!=Ok) return;
+                } else if (shape==3) rounded(path,box,source.number(5));
+                else return;
+            } else return;
+        } else if (!geometry(source.text(),path)) return;
         const float scale = std::min(rect.Width / w, rect.Height / h);
         Matrix matrix(scale, 0, 0, scale, rect.X + (rect.Width - w * scale)/2 - op.number(7)*scale,
             rect.Y + (rect.Height - h * scale)/2 - op.number(8)*scale);
-        path.Transform(&matrix);
+        if (path.Transform(&matrix)!=Ok) return;
         const auto state = g.Save();
         g.SetClip(rect, CombineModeIntersect);
         const auto mask=op.at(11);
@@ -416,7 +493,19 @@ inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cove
             }
             if (valid) g.SetClip(&visible, CombineModeIntersect);
         }
-        g.FillPath(&brush, &path);
+        if (op.at(5).u32()>>24) g.FillPath(&brush,&path);
+        // Transform geometry and stroke to the same logical viewport. The
+        // outer Graphics transform already accounts for display scaling.
+        const float stroke=op.number(13);
+        if (stroke>0 && stroke<=128) {
+            Pen pen(Color(op.at(14).u32()),std::min(4096.f,stroke*scale));
+            const auto cap=op.at(15).u32(), join=op.at(16).u32();
+            const auto end=cap==1 ? LineCapRound : cap==2 ? LineCapSquare : LineCapFlat;
+            pen.SetLineCap(end,end,DashCapFlat);
+            pen.SetLineJoin(join==1 ? LineJoinRound : join==2 ? LineJoinBevel : LineJoinMiter);
+            pen.SetMiterLimit(4.f);
+            g.DrawPath(&pen,&path);
+        }
         g.Restore(state);
     } else if (kind == 3 && cover) {
         const auto state = g.Save();

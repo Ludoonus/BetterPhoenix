@@ -11,6 +11,15 @@ export function getTheme() {
 export function sendMessage(...args) {
     return composer().sendMessage(...args);
 }
+// Insertion changes the draft only. A local command window or a transport
+// that can send messages does not supply a connected text editor.
+export function insertTextIntoChatInputBox(text) {
+    if (typeof text !== "string") throw TypeError("Expected draft text");
+    const editor = globalThis.BetterPhoenixComposer;
+    if (typeof editor?.insertText !== "function")
+        throw Error("No Phoenix composer connection for draft insertion.");
+    return editor.insertText(text);
+}
 export function copyWithToast(text, toast) {
     host.copyWithToast(text, toast);
 }

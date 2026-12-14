@@ -185,6 +185,16 @@ Versions 0.1.7 and later load the repository’s own `@api/ChatButtons`, its sty
 
 The [native test](../native/plugins/compat/composer_tests.hpp) uses the original SilentMessageToggle installed from the pinned ZIP. A disposable composer supplies local drafts. The test checks SVG pixels, pointer and keyboard input, multiline text, automatic reset on the following submission, an existing prefix, a disabled composer, teardown and a fresh worker. The portable manager test checks the disconnected error and rollback separately. Neither test establishes visual parity with Discord’s real chat bar or sends a message.
 
+### Local date and time controls
+
+An original plugin can use a date, time or local date and time input in a dialog. Click the field or focus it and press Enter. Windows handles the edit. Enter applies a change, Tab moves on and Escape discards the edit. A required field needs a value. Dates and times use numeric components, with years from 1601 to 9999 and precision up to whole seconds. The adapter checks the field's range and step before dispatching input and change events.
+
+The [Windows test](../native/plugins/compat/date_input_tests.hpp) imports the original [SendTimestamps](https://github.com/Vendicated/Vencord/tree/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/sendTimestamps) plugin. It opens its toolbar icon, cancels once, chooses February 29, 2028 at 17:36 and selects the long format. The plugin builds the markup and inserts it into a disposable local draft. The shared insertion API requires a connected editor. It has no send fallback.
+
+![Original timestamp picker with nine format choices in the native test window](images/timestamp-picker.png)
+
+The live chat bar still needs a Phoenix composer connection. The test uses its own draft and never sends a message. The screenshot was captured in a local Windows session. Relative times and localized dates vary.
+
 ### Text selection and editor components
 
 In a BetterPhoenix dialog, `document.getSelection()`, `window.getSelection()` and `getSelection()` return the same live, read-only selection for the worker’s active text field. Read `toString()`, `isCollapsed`, `rangeCount`, `type`, the start and end nodes and their UTF-16 offsets. The active field also exposes `selectionStart` and `selectionEnd`. Windows line endings count as one newline. Changes emit `selectionchange` on the document and a nonempty selection also reaches the element’s `select` listener or React `onSelect`. Finishing or cancelling the edit clears the selection.
@@ -395,7 +405,25 @@ The [worker implementation](../native/plugins/compat/patcher.inc) handles up to 
 
 The Windows tests check startup, reload, method restoration and independent runtimes. A React test changes button text and CSS class through `createElement`, measures the rendered pixels and checks that removing the patch preserves component state. For an optional comparison, run `node scripts/compare-bd-patcher.mjs` with Node 22.13 or newer and internet access. The script verifies hashes for the [BetterDiscord API](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/patcher.ts) and [implementation](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/modules/patcher.ts), supplies a local dispatcher, and compares the fixture and 128 callback combinations in Node. This comparison covers JavaScript semantics only.
 
+### Fonts and field hints
+
+[Quick CSS](GETTING_STARTED.md#change-plugin-fonts) and imported styles can supply a local `font-family` list, `font-style`, named and numeric weights, and wrapping. Families resolve once per cached list. The same resolved face drives measurement, drawing, hit regions and the focused editor. Windows may substitute a missing style. Font discovery is bounded to 12 candidates and 512 bytes per declaration. Remote fonts, file paths and web fonts are unsupported.
+
+The shared CSS parser accepts `::placeholder`, `::-webkit-input-placeholder` and `::-moz-placeholder` at the end of a selector. This preserves grouped theme rules for input controls. Hint text can use separate font and color declarations. Its background and box properties cannot change the field or its click target. Entering text restores the field style.
+
+### Icon and label styles
+
+The native panel renderer supports solid SVG fills and strokes on paths, rectangles, circles, ellipses, lines, polylines and polygons. Nested groups inherit SVG attributes and CSS, including `currentColor`, local variables, fill rules, opacity, line caps and joins. Group opacity applies after painting the fill and stroke together. Stroke widths accept numbers and pixels from 0 to 128. SVG paint servers, external references and arbitrary group transforms remain unsupported.
+
+Labels can inherit left, center or right alignment and uppercase or lowercase styling. The original plugin text stays intact. Themes can override the built-in defaults for `--radius-xs`, `--radius-sm`, `--radius-md`, `--radius-lg`, `--radius-xl` and `--radius-round`. These defaults are local approximations of the host style.
+
+[See the original Vencord switch with midnight](GETTING_STARTED.md#style-plugin-icons). The test verifies both states, clicks the themed switch and removes the sheet to compare the original pixels.
+
+Grid rows use the tallest measured cell and stretch eligible auto-sized controls. Fixed heights, explicit alignment and maximum heights remain in effect.
+
 ### Quick CSS on plugin panels
+
+Use [Details](GETTING_STARTED.md#check-plugin-selectors) to check which selectors match elements in currently open plugin panels. Counts cover the mounted plugin document at the time of the request. A competing declaration can still override a matching rule.
 
 The [desktop compiler](../native/desktop/quick_css.hpp) produces a native palette and a bounded stylesheet for interactive plugin documents. The [panel compiler](../native/desktop/panel_css.hpp) accepts class, ID, element, attribute, descendant, child, hover and focus selectors. Use `:root` for inherited variables. See the [working example](GETTING_STARTED.md#style-a-plugin-panel).
 
@@ -630,6 +658,14 @@ node scripts/check-portable.mjs --managed-media
 The extracted manager imports the original SpotifyControls folder and starts a normal isolated plugin worker. The check creates two muted Windows players in separate test processes. It selects one through [Music source](LOCAL_PLUGINS.md#choose-a-music-source), sends mouse input only to the worker's panel, and reads back pause, seek and resume from the selected player. It restarts the manager, closes the selected session, checks that the panel disappears while the other player remains available, then explicitly selects the second source. The test also compares the installed plugin bytes before and after. It cannot verify an actual Spotify account or exact visual parity with Vencord.
 
 Source selection belongs to the host. Only an enabled media plugin can use the picker. The manager requests app identities on its existing status tick while that plugin is selected. The worker returns up to 32 source identifiers of at most 255 UTF-16 code units. It stores the selection with the installation's enable switch. Plugin settings and the plugin's UI stay independent of this choice.
+
+To check fallback motion with the original player and sprite, run the following **only on an idle test desktop**. The check moves the foreground Phoenix window 96 times. Use a restored window with room around it, no call or stream, normal animation settings and at least a minute of idle time. Schedule the command from a hidden terminal so Phoenix keeps focus. The probe verifies the starting bounds again after the run. It stops if foreground ownership, user input or expected placement changes.
+
+```powershell
+node scripts/check-portable.mjs --phoenix-panel --phoenix-motion
+```
+
+An independent observer checks both rectangles at 7 and 16 ms while the plugin thread stays busy. It measures from the command and from the observed client move. [Recorded measurements](IMPLEMENTATION_STATUS.md#fallback-movement-while-dragging) include failed deadlines and the slowest observations. This is a developer test. Installation and startup never move Discord for this purpose.
 
 ### Placement in Phoenix
 

@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { zip } from './lib/plugin-zip-fixtures.mjs';
 import { compileFile, compilerOptions } from './lib/theme-compiler.mjs';
@@ -13,6 +13,9 @@ import { compileFile, compilerOptions } from './lib/theme-compiler.mjs';
 const sources = [
   {
     name: 'ClearVision',
+    ink: '.outerRadioBase_oJuRbG{stroke:var(--icon-strong);stroke-width:4;}',
+    switches: ['80848e ffffff 80848e 242429', '5865f2 ffffff 5865f2 242429'],
+    typography: ['font-family:var(--main-font);', '--font-primary:var(--main-font);'],
     hover: '0e0e0f 1db954 1db954 f2f3f5',
     url: 'https://raw.githubusercontent.com/ClearVision/ClearVision-v7/81822515a91db4b821e2573f635e80fec3e763a0/ClearVision-v7-BetterDiscord.theme.css',
     hash: '6d9970c318c8aa457cf082d2737c174459bf49e2921f7d35cadad4476e531204',
@@ -28,6 +31,9 @@ const sources = [
   },
   {
     name: 'Frosted Glass',
+    ink: 'polyline{stroke:rgb(var(--gradient-primary));}',
+    switches: ['80848e ffffff 80848e 000000', '5865f2 ffffff 5865f2 000000'],
+    typography: ['font-family:var(--font, "gg sans"), "gg sans";', "--font:'Whitney';"],
     hover: '000000 454eb5 5b41b6 ffffff',
     url: 'https://raw.githubusercontent.com/DiscordStyles/FrostedGlass/c87ce3498268bdb3757f20858365c1f4f505cec3/dist/FrostedGlass.theme.css',
     hash: 'a5abb873fb6148902df48ef6db4693a3be6003d08c0194dc22952ac0b311d3f4',
@@ -55,6 +61,9 @@ const sources = [
   },
   {
     name: 'midnight',
+    ink: '.vc-switch-container .vc-switch-slider > svg > path{fill:var(--bg-1)!important;}',
+    switches: ['2b303b 8592ad 2b303b 16181d', '46aec5 16181d 46aec5 16181d'],
+    typography: ["--font-primary:var(--font), 'gg sans', 'Noto Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;"],
     hover: '16181d 46aec5 46aec5 8592ad',
     url: 'https://raw.githubusercontent.com/refact0r/midnight-discord/fe87a21144207852cdfe382af32bdf05eda1cfb8/themes/midnight.theme.css',
     hash: '70981accbba0a5c737b75c0ea277944c5d383b19eb98c62ce372bf5b49892756',
@@ -108,6 +117,29 @@ async function checkPlayer(build, folder, name, css, expected) {
   console.log(name + ' | native player at 01:30 | ' + colors + ' | hover and reset verified');
 }
 
+// The native reader validates the original archive digest before loading
+// settings. No desktop or user-owned window is captured.
+async function checkSettings(build, folder, name, css, archive, expected) {
+  const frames = await mkdtemp(path.join(folder, 'settings-'));
+  await writeFile(path.join(frames, 'panel.css'), css, { flag: 'wx' });
+  await copyFile(archive, path.join(frames, 'Vencord.zip'));
+  const result = spawnSync(path.join(build, 'bd-package-tests.exe'), ['--test-themed-settings'],
+    { cwd: frames, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, name + '\n' + result.stderr + result.stdout);
+  assert.match(result.stdout, /PASS original repository settings switch toggled with both theme resets/);
+  for (const [index, state] of ['unchecked', 'checked'].entries()) {
+    const line = result.stdout.split(/\r?\n/).find(s => s.startsWith('switch ' + state + ' '));
+    const sample = line?.match(/track=([a-f0-9]{6}) thumb=([a-f0-9]{6}) mark=([a-f0-9]{6}) corner=([a-f0-9]{6})$/);
+    assert.ok(sample, name + ' missing switch samples for ' + state);
+    assert.equal(sample.slice(1).join(' '), expected[index], name + ' changed switch pixels for ' + state);
+    const [base, themed, reset] = await Promise.all(['plain', 'theme', 'reset'].map(part =>
+      readFile(path.join(frames, 'vencord-views', state + '-' + part + '.png'))));
+    assert.ok(base.length && themed.length && !themed.equals(base) && base.equals(reset), name + ' failed to restore the ' + state + ' frame');
+  }
+  console.log(name + ' | original settings | switch track, thumb, glyph, corners, click and both resets verified');
+}
+
 const args = process.argv.slice(2);
 const compiler = compilerOptions(args);
 const wallpapers = args[0] === '--wallpapers';
@@ -128,12 +160,20 @@ if (player) {
   if (!linked) throw Error('--plugin-preview requires --linked-palettes.');
   args.shift();
 }
+const settings = args[0] === '--settings-preview';
+let repository;
+if (settings) {
+  if (!linked || !args[1] || args[1].startsWith('-'))
+    throw Error('--settings-preview requires --linked-palettes and a pinned Vencord.zip path.');
+  args.shift();
+  repository = await realpath(args.shift());
+}
 if (args.length !== 1 || (args[0].startsWith('-') && args[0] !== '--download'))
-  throw Error('Usage: node scripts/check-theme-sources.mjs [--build-dir DIR] [--wallpapers] [--linked-palettes [--benchmark]] [--zip-preview [--live-urls]] [--plugin-preview] (--download | SOURCE_DIR)');
+  throw Error('Usage: node scripts/check-theme-sources.mjs [--build-dir DIR] [--wallpapers] [--linked-palettes [--benchmark]] [--zip-preview [--live-urls]] [--plugin-preview] [--settings-preview Vencord.zip] (--download | SOURCE_DIR)');
 const build = await realpath(path.dirname(compiler));
 const folder = await mkdtemp(path.join(build, 'pinned-themes-'));
 try {
-  for (const { name, hover, url, hash, accent, text, muted, wallpaper, sheets, expectedPalette, overWallpaper } of sources) {
+  for (const { name, hover, typography, ink, switches, url, hash, accent, text, muted, wallpaper, sheets, expectedPalette, overWallpaper } of sources) {
     const file = path.basename(new URL(url).pathname);
     const bytes = args[0] === '--download' ? await download(url) : await readFile(path.join(args[0], file));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), hash, name + ' source mismatch');
@@ -187,7 +227,14 @@ try {
         console.log(name + ' | wallpaper URL, framing and blur verified from pinned CSS | no image downloaded');
       }
       if (linked) {
-        if (player) await checkPlayer(build, folder, name, inspect('--linked-panel'), hover);
+        if (player || settings) {
+          const sheet = inspect('--linked-panel');
+          assert.ok(sheet.includes(ink), name + ' dropped a vector paint rule');
+          for (const declaration of typography)
+            assert.ok(sheet.includes(declaration), name + ' lost a font declaration ' + declaration);
+          if (player) await checkPlayer(build, folder, name, sheet, hover);
+          if (settings) await checkSettings(build, folder, name, sheet, repository, switches);
+        }
         const palette = inspect('--linked-palette');
         assert.equal(palette, expectedPalette, name + ' linked palette or alpha changed');
         if (measure) console.log(name + ' | compiler | ' + inspect('--benchmark-linked'));

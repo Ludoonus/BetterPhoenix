@@ -19,6 +19,17 @@ struct Trace {
         std::string property;
         unsigned matches{};
     };
+    // Canonical selectors are emitted in source order before the extra
+    // palette defaults. Store one record per declaration block until the
+    // compiler resolves conditions, then expand its selector list.
+    struct PanelBlock {
+        Item item;
+        size_t group{};
+        std::string selectors;
+    };
+    std::vector<PanelBlock> panels;
+    size_t panelBytes{};
+    bool panelTruncated{};
     std::array<Item,8> colors{};
     std::vector<Origin> origins{{}};
     std::vector<Item> issues;

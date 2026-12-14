@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.31 — 2026-12-14
+
+- [Follow moving windows](docs/IMPLEMENTATION_STATUS.md#fallback-movement-while-dragging) between native position events. Stop extra checks when the client settles.
+- [Check plugin selectors](docs/GETTING_STARTED.md#check-plugin-selectors) from Quick CSS or Themes. Jump to a matching source line and distinguish a missing panel from an unmatched rule.
+- Keep theme font lists, input hints and wrapping in native panels and dialogs. Match font measurement, drawing, focused editing and click targets.
+- [Style plugin icons](docs/GETTING_STARTED.md#style-plugin-icons) with SVG fills, strokes and inherited colors. Keep grid controls aligned after long labels wrap.
+- Support native date and time controls. Verify the original SendTimestamps picker against a disposable local draft. [Release notes](docs/releases/v0.1.31.md).
+
 ## 0.1.30 — 2026-12-14
 
 - Keep clickable panel and menu regions aligned during busy JavaScript. Check five clicks from an extracted Windows installation.

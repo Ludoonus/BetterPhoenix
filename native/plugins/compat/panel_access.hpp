@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "panel_paint.hpp"
+#include "panel_access_lifetime.hpp"
 #include <oleacc.h>
 #include <memory>
 #include <new>
@@ -53,6 +54,7 @@ struct Controls {
 // Simple MSAA children use 1-based indices. A posted action carries the
 // underlying node ID so a redraw cannot redirect it to a replacement.
 class AccessiblePanel final : public IAccessible {
+    AccessLifetime lifetime_;
     LONG refs_ = 1;
     std::weak_ptr<Controls> controls_;
     explicit AccessiblePanel(const std::shared_ptr<Controls>& controls) : controls_(controls) {}

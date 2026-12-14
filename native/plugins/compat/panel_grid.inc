@@ -74,6 +74,32 @@ R"grid(
         }
         return margin+Math.max(px("min-width"),padding+content);
     }
+    // Stretch the measured box once. Re-running layout for every taller
+    // neighbour would multiply work inside nested grids. The resulting box
+    // is shared by native paint, accessibility and pointer hit testing.
+    function stretchCell(c,rem,span) {
+        const s=c.style;
+        if (rem<=0 || (s.height && s.height!=="auto") || c.tag==="SVG" || c.tag==="IMG" ||
+            s["margin-top"]==="auto" || s["margin-bottom"]==="auto") return;
+        const limit=pixels(s["max-height"],c.fs,span,Infinity);
+        const extra=Math.min(rem,limit-c.h);
+        if (!(extra>0)) return;
+        c.h+=extra;
+        c.outerH+=extra;
+        if (c.content) c.content[3]+=extra;
+        const flex=s.display==="flex" || s.display==="inline-flex";
+        const column=s["flex-direction"]==="column";
+        for (const child of c.children) {
+            if (child.style.position==="absolute") {
+                if (child.style.bottom!=null && child.style.top==null) child.y+=extra;
+                continue;
+            }
+            if (!flex) continue;
+            const align=column ? s["justify-content"] : child.style["align-self"]??s["align-items"];
+            if (align==="center") child.y+=extra/2;
+            if (align==="end" || align==="flex-end") child.y+=extra;
+        }
+    }
     function gridLayout(item,flow,inside,height,pl,pt) {
         const {style:s,fs}=item;
         const gx=Math.max(0,pixels(s["column-gap"],fs,inside));
@@ -111,9 +137,11 @@ R"grid(
                 line=Math.max(line,c.outerH);
             }
             for (let j=0;j<n && i+j<flow.length;j++) {
-                const c=flow[i+j],align=c.style["align-self"]||s["align-items"];
+                const c=flow[i+j],self=c.style["align-self"];
+                const align=self && self!=="auto" ? self : s["align-items"];
                 const rem=line-c.outerH;
-                c.y+=pt+top+(align==="center"?rem/2:align==="end"?rem:0);
+                if (!align || align==="normal" || align==="stretch") stretchCell(c,rem,height);
+                c.y+=pt+top+(align==="center"?rem/2:align==="end" || align==="flex-end"?rem:0);
             }
             top+=line+gy;
         }

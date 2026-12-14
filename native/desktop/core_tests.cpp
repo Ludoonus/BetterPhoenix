@@ -781,6 +781,77 @@ void testGradients() {
     using theme_report::Destination;
     auto edited=base;
     edited.quickCss=shared;
+    {
+        using namespace panel_inspection;
+        auto inspected=base;
+        inspected.quickCss=R"CSS(:root { container-name: p; --mode:on; }
+.before, :is(.test,.other) {
+   color: #234;
+   background-color: #123;
+}
+@container p style(--mode: off) { .disabled { opacity:.7; } }
+@container p style(--mode: on) { .chosen { color:#f53; } }
+.panel { height:33px;
+  & > button { color:#777; }
+  width:60px;
+})CSS";
+        auto view=inspect(inspected);
+        const auto compiled=quick_css::compileProfile(inspected,quick_css::Target::linkedPreview);
+        require(view.selectorCount==6 && view.selectors.size()==6 && view.sheet==revision(compiled.panelCss) &&
+            view.selectors[0].line==3 && view.selectors[0].detail.find(L"color, background-color")!=std::wstring::npos &&
+            view.selectors[1].name==L":is(.test,.other)" && view.selectors[2].name==L".chosen" && view.selectors[2].line==7 &&
+            view.selectors[4].name==L".panel > button" && view.selectors[4].line==9 && view.selectors[5].line==10 &&
+            view.selectors[4].destination==Destination::css,
+            "Report source order, nested rule or condition changed");
+        Snapshot result{};
+        result.state=Snapshot::ready;
+        result.size=view.selectorCount;
+        result.sheet=view.sheet;
+        result.matches[2]=1;
+        result.matches[4]=3;
+        Mailbox inbox{};
+        require(inbox.request(11) && !inbox.request(12),"Concurrent inspection replaced a pending request");
+        inbox.respond([&]{return result;});
+        Snapshot reply{};
+        require(!inbox.take(12,reply) && inbox.take(11,reply) && !inbox.take(11,reply),"Stale or repeated reply");
+        Query request;
+        request.sheet=view.sheet;
+        request.size=view.selectorCount;
+        request.matches.resize(request.size);
+        require(request.include(reply) && request.include(reply) && request.panels==2 && request.matches[4]==6,
+            "Counts from simultaneous panels should add");
+        ++reply.sheet;
+        require(!request.include(reply),"Stale stylesheet accepted");
+        reply=result;
+        reply.matches[5]=2049;
+        require(!request.include(reply) && request.matches[4]==6 && request.panels==2,"Malformed reply corrupted earlier counts");
+        reply=result;
+        reply.size=maxPanelSelectors+1;
+        require(!request.include(reply),"Invalid result size");
+        const auto row=view.panelRow;
+        view.finish(request);
+        require(view.rows[row+1].line==7 && view.rows[row+1].value==L"2 matches" &&
+            view.rows[row+2].line==9 && view.rows[row+2].value==L"6 matches" &&
+            view.rows[row+3].value==L"No match" && view.rows[row+3].line==3,
+            "Matches should keep their original lines and distinguish zero from unavailable");
+        auto offline=inspect(inspected);
+        offline.finish({});
+        require(offline.rows[row+1].value==L"No open panel","Missing worker reported zero matches");
+        inspected.quickCss.clear();
+        for (unsigned n=0;n<maxPanelSelectors;++n)
+            inspected.quickCss+=".item-"+std::to_string(n)+"{color:#abc;}\n";
+        auto many=inspect(inspected);
+        require(many.selectors.size()==maxPanelSelectors,"Full selector budget was truncated");
+        request.sheet=many.sheet;
+        request.size=many.selectorCount;
+        request.matches.assign(request.size,0);
+        request.matches.back()=1;
+        const auto previous=many.rows.size();
+        many.finish(request);
+        require(many.rows.size()==previous+48 && many.rows[many.panelRow+1].line==maxPanelSelectors &&
+            many.rows[many.panelRow+1].value==L"1 match","A late match should remain visible in a long sheet");
+        std::puts("PASS live selector report source lines groups conditions bounds stale replies and large sheets");
+    }
     const auto gradientReport=inspect(edited);
     const auto& accent=gradientReport.rows.at(4);
     require(gradientReport.initial==4 && accent.destination==Destination::css &&
@@ -1187,6 +1258,73 @@ void testQuickCss(const fs::path& root) {
     for (auto bad: {"position:fixed","left:25fr","top:expression(foo)","pointer-events:all","visibility:auto",
                    "line-height:-3px","z-index:65535","z-index:0.5","z-index:4em"})
         rejects([&]{quick_css::compile(base,std::string(".item{")+bad+"}");},"Invalid positioning");
+    const auto placeholders=quick_css::compile(base,R"CSS(
+        :root{--font:'UI Local'}
+        ::-webkit-input-placeholder,body,button,input,select,textarea{font-family:var(--font,"Default"),sans-serif}
+        body,button,input,select,textarea,::-moz-placeholder{font-weight:bold}
+        button,::placeholder{color:#ffeedd}
+        .form input::placeholder{font-style:italic}
+    )CSS");
+    require(!placeholders.panelLimited && !placeholders.skipped && placeholders.panelSelectors==16 &&
+            placeholders.panelCss.find("::-webkit-input-placeholder,body,button,input,select,textarea{font-family:")!=std::string::npos &&
+            placeholders.panelCss.find("textarea,::-moz-placeholder{font-weight:bold;")!=std::string::npos &&
+            placeholders.panelCss.find("button,::placeholder{color:#ffeedd;")!=std::string::npos &&
+            placeholders.panelCss.find(".form input::placeholder{font-style:italic;")!=std::string::npos,
+            "Forward text controls and placeholders in grouped theme selectors");
+    for (auto bad : {"input::placeholder div","input::placeholder::placeholder","button,::unknown-placeholder",
+                     "input::placeholder:active","::before::placeholder"})
+        rejects([&]{quick_css::compile(base,std::string(bad)+"{color:#123}");},"Unsupported placeholder selector");
+    const auto wrapRules=quick_css::compile(base,R"CSS(
+        button{white-space:nowrap;text-wrap:wrap}
+        .title{text-wrap-mode:nowrap!important}
+    )CSS");
+    require(!wrapRules.skipped && wrapRules.panelSelectors==2 &&
+            wrapRules.panelCss.find("white-space:nowrap;text-wrap:wrap;")!=std::string::npos &&
+            wrapRules.panelCss.find("text-wrap-mode:nowrap!important;")!=std::string::npos,
+            "Preserve inherited text wrapping order for native labels");
+    for (auto bad : {"white-space:invalid","text-wrap:auto","text-wrap-mode:break-word"})
+        rejects([&]{quick_css::compile(base,std::string("button{")+bad+"}");},"Invalid wrap mode");
+    const auto icons=quick_css::compile(base,R"CSS(
+        svg{fill:none;stroke:currentColor;stroke-width:4;stroke-linecap:round;stroke-linejoin:bevel}
+        svg path{fill:var(--ink,#abcdef) !important;fill-rule:evenodd;fill-opacity:50%;stroke-opacity:0.4}
+        svg line{stroke:rgb(var(--gradient-primary));stroke-width:var(--weight,2px)}
+        .label{text-align:right;text-transform:uppercase}
+    )CSS");
+    require(!icons.panelLimited && !icons.skipped && icons.panelSelectors==4 &&
+        icons.panelCss.find("fill:none;stroke:currentcolor;stroke-width:4;")!=std::string::npos &&
+        icons.panelCss.find("stroke-linecap:round;stroke-linejoin:bevel;")!=std::string::npos &&
+        icons.panelCss.find("fill:var(--ink,#abcdef)!important;fill-rule:evenodd;")!=std::string::npos &&
+        icons.panelCss.find("fill-opacity:50%;stroke-opacity:0.4;")!=std::string::npos &&
+        icons.panelCss.find("stroke:rgb(var(--gradient-primary));stroke-width:var(--weight,2px);")!=std::string::npos &&
+        icons.panelCss.find("text-align:right;text-transform:uppercase;")!=std::string::npos,
+        "Solid SVG paint, inherited stroke metrics and label style");
+    for (auto bad : {"fill:url(#local)","stroke:url(https://example.invalid/icon)","stroke-width:-1",
+        "stroke-width:129px","stroke-width:var(--weight,999)","stroke-width:50%",
+        "stroke:var(--ink,url(#bad))","stroke-linecap:miter","stroke-linejoin:square",
+        "fill-opacity:101%","stroke-opacity:2","fill-rule:other","text-align:unknown","text-transform:url(bad)"})
+        rejects([&]{quick_css::compile(base,std::string("svg{")+bad+"}");},"Invalid SVG paint or label value");
+    const auto typography=quick_css::compile(base,R"CSS(
+        :root{--font-primary:'UI Local',Arial, sans-serif;--font-code:var(--fixed, Consolas)}
+        .item{font-family:var(--font-primary, var(--other, "Local Font")),system-ui;
+            font-style:italic;font-weight:bold}
+        .item code{font-family:Segoe UI, 'Example, Family', monospace;font-style:normal;font-weight:normal}
+        .item em{font-style:oblique}
+    )CSS");
+    require(!typography.panelLimited && !typography.skipped && typography.panelSelectors==4 &&
+            typography.panelCss.find("--font-primary:'UI Local',Arial, sans-serif;")!=std::string::npos &&
+            typography.panelCss.find("--font-code:var(--fixed, Consolas);")!=std::string::npos &&
+            typography.panelCss.find("font-family:var(--font-primary, var(--other, \"Local Font\")),system-ui;")!=std::string::npos &&
+            typography.panelCss.find("font-family:Segoe UI, 'Example, Family', monospace;")!=std::string::npos &&
+            typography.panelCss.find("font-style:italic;")!=std::string::npos &&
+            typography.panelCss.find("font-weight:bold;")!=std::string::npos &&
+            typography.panelCss.find("font-style:oblique;")!=std::string::npos &&
+            typography.panelCss.find("font-weight:normal;")!=std::string::npos,"Native font stacks and inherited styles");
+    for (auto bad : {"font-family:var(one, Arial)","font-family:var(--, Arial)","font-family:var(--x,)",
+                     "font-family:Segoe UI,","font-family:9pt Arial","font-family:foo,,bar",
+                     "font-family:url(test.woff2)","font-family:'C:/fonts/bad.ttf'","font-family:'a' other",
+                     "font-family:a,b,c,d,e,f,g,h,i,j,k,l,m","font-family:Arial, local('test')",
+                     "font-style:slanted","font-weight:1050"})
+        rejects([&]{quick_css::compile(base,std::string(".item{")+bad+"}");},"Invalid native font style");
     const auto borders=quick_css::compile(base,R"CSS(
         :root{--edge:2px solid var(--ink, rgb(40 50 60 / 75%))}
         .item{border:var(--edge);border-color:currentColor transparent #abc rgba(1, 2, 3, .5);

@@ -1141,6 +1141,35 @@ bool JsCompatRuntime::Impl::publishAppearance() {
     return !JS_IsException(result.v) || failed();
 }
 
+panel_inspection::Snapshot JsCompatRuntime::inspectStyles() {
+    using panel_inspection::Snapshot;
+    auto* i=impl_;
+    if (!i || !nativePanel_ || !i->context || !i->sheet.empty() || !overlayVisible()) return {};
+    Snapshot out{};
+    out.state=Snapshot::pending;
+    if (i->interrupted || !JS_IsObject(i->panelLayout) || !JS_IsString(i->userCss)) return out;
+    i->budget(120);
+    auto* ctx=i->context;
+    size_t length{};
+    const auto* source=JS_ToCStringLen(ctx,&length,i->userCss);
+    if (!source) { JS_FreeValue(ctx,JS_GetException(ctx)); return out; }
+    out.sheet=panel_inspection::revision(std::string_view(source,length));
+    JS_FreeCString(ctx,source);
+    panel::Value inspect(ctx,JS_GetPropertyStr(ctx,i->panelLayout,"inspect"));
+    if (!JS_IsFunction(ctx,inspect.v)) return out;
+    panel::Value result(ctx,JS_Call(ctx,inspect.v,i->panelLayout,1,&i->userCss));
+    if (JS_IsException(result.v)) { JS_FreeValue(ctx,JS_GetException(ctx)); return out; }
+    if (JS_IsNull(result.v) || JS_IsUndefined(result.v)) return out;
+    size_t bytes{};
+    const auto* data=JS_GetArrayBuffer(ctx,&bytes,result.v);
+    if (!data) { JS_FreeValue(ctx,JS_GetException(ctx)); return out; }
+    if (!bytes || bytes>sizeof(out.matches) || bytes%sizeof(uint16_t)) return out;
+    std::memcpy(out.matches.data(),data,bytes);
+    out.size=static_cast<unsigned>(bytes/sizeof(uint16_t));
+    out.state=Snapshot::ready;
+    return out;
+}
+
 void JsCompatRuntime::setPanelCss(const std::string& css) {
     auto* i=impl_;
     if (!i->context || !nativePanel_ || i->interrupted) return;

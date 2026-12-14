@@ -15,7 +15,7 @@ namespace bp::addon {
 // identity before launch and updates the client window only on status changes.
 // This is fault containment, not a sandbox for arbitrary native code.
 struct Channel {
-    static constexpr DWORD version=17;
+    static constexpr DWORD version=18;
     DWORD protocol, settingsOnly;
     enum Dialog : LONG { Waiting, Open, Closed };
     volatile LONG dialog;
@@ -28,6 +28,7 @@ struct Channel {
     volatile LONG viewState;
     startup::Snapshot managerStartup;
     char view[65536];
+    panel_inspection::Mailbox inspection;
     // Only the selected media plugin is queried, on the existing manager
     // status timer. The worker sends app identities, never track contents.
     volatile LONG sourceQuery, sourceChange;
@@ -364,6 +365,15 @@ public:
     LONG commandRevision() const {
         return InterlockedCompareExchange(&mapping_.data->commandRevision,0,0);
     }
+    bool requestStyles(uint64_t ticket) {
+        if (!mapping_.data || mapping_.data->settingsOnly || !mapping_.data->inspection.request(ticket))
+            return false;
+        PostThreadMessageW(thread_,WM_NULL,0,0);
+        return true;
+    }
+    bool takeStyles(uint64_t ticket,panel_inspection::Snapshot& snapshot) {
+        return mapping_.data && mapping_.data->inspection.take(ticket,snapshot);
+    }
     bool requestView(const std::string& request, Channel::View view) {
         auto& c = *mapping_.data;
         const auto state = InterlockedCompareExchange(&c.viewState, 0, 0);
@@ -491,7 +501,8 @@ inline int runWorker(HANDLE handle) {
                 else if (!host.settingsDialogOpen(id))
                     InterlockedCompareExchange(&c.dialog,Channel::Closed,Channel::Open);
             }
-            const auto view = InterlockedCompareExchange(&c.viewState, 0, 0);
+            if (!configuring) c.inspection.respond([&]{return host.inspectStyles(id);});
+        const auto view = InterlockedCompareExchange(&c.viewState, 0, 0);
             if (view == Channel::Edit || (!configuring && (view == Channel::ReadLog || view == Channel::Commands))) {
                 if (view==Channel::Edit) startup::trace=c.managerStartup;
                 const std::string request(c.view, strnlen_s(c.view, sizeof(c.view)));

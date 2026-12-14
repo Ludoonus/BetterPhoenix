@@ -122,6 +122,9 @@ export async function checkRuntime({ project, execute, audit, temporary, environ
     const proof = /PASS paced 3600 seconds, 100 hidden and restored settings sessions, no hidden frames, elapsed_ms=(\d+)/.exec(stress.stdout);
     if (!proof || Number(proof[1]) < 3_600_000) throw Error('Incomplete one-hour visibility and resource test.');
   }
+  const access = /^accessibility_cleanup created=(\d+) released=(\d+)$/m.exec(stress.stdout);
+  if (!access || Number(access[1]) < 4 || access[1] !== access[2])
+    throw Error('The external reader did not exercise and release the native accessibility providers.');
   if (!stress.stdout.includes('accessibility_initialization open_before/open_after handles=') ||
       !stress.stdout.includes('runtime_ms median=') ||
       !stress.stdout.includes('windows_idle ms=') ||

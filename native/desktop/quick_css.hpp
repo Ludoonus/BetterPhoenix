@@ -212,6 +212,9 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
 
     auto styleRule=[&](auto&& self,syntax::Reader& reader,const std::string& raw,size_t group,unsigned nesting)->void {
         const auto opening=start;
+        const auto owner=origin();
+        unsigned propertyLine{};
+        std::string propertyNames;
         syntax::Scope match;
         std::string selectors,properties;
         unsigned count=0, linkRank=0;
@@ -228,7 +231,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 }
             }
             if (!panelEligible) return;
-            if (!panel::selector(part) || (group && (part=="body" || part=="html" || part==":root"))) {
+            if (!panel::styleSelector(part) || (group && (part=="body" || part=="html" || part==":root"))) {
                 panelEligible=false;
                 return;
             }
@@ -252,6 +255,13 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         const bool root=!nesting && (raw==":root" || raw=="html");
         auto flush=[&] {
             if (properties.empty()) return;
+            if (trace && !result.panelLimited && !trace->panelTruncated) {
+                trace->panelBytes+=selectors.size()+propertyNames.size();
+                trace->panelTruncated=trace->panelBytes>2*maxPanelCssBytes;
+                if (!trace->panelTruncated)
+                    trace->panels.push_back({{owner,propertyLine,Trace::label(propertyNames),0},group,selectors});
+                propertyNames.clear();
+            }
             if (!group) emitPanel(selectors,properties,count,root);
             else {
                 if (pending.size()>=16384) fail("Too many conditional panel rules.");
@@ -336,6 +346,13 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 }
                 const auto normalized=panelEligible ? panel::value(key,value) : std::string{};
                 if (!normalized.empty()) {
+                    if (trace) {
+                        if (properties.empty()) propertyLine=start;
+                        if (propertyNames.size()<140) {
+                            if (!propertyNames.empty()) propertyNames+=", ";
+                            propertyNames+=key;
+                        }
+                    }
                     properties+=key+":"+normalized+(important ? "!important;" : ";");
                     if (root) forwarded.insert(key);
                 } else if (!group && panelEligible && linkRank && key=="outline") {
@@ -752,6 +769,10 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         result.panelCss=std::move(rootCss);
         result.panelSelectors=roots;
         gap(1,"plugin selector limit");
+    }
+    if (trace) {
+        if (result.panelLimited) trace->panels.clear();
+        else std::erase_if(trace->panels,[&](const auto& entry) { return !enabled[entry.group]; });
     }
     for (const auto& [key, variable] : vars)
         if (!variable.consumed && !forwarded.contains(key)) gap(variable.line,key,variable.origin);

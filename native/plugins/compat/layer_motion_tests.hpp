@@ -382,10 +382,41 @@ inline bool busyInputMotion(HWND client,compat::JsCompatRuntime& runtime) {
     return true;
 }
 
+// Exercise the polling boundary on the offscreen process. Withhold its
+// location event, then replay duplicates after the last genuine change.
+inline bool boundedMovementWatch(HWND client) {
+    compat::panel::LayerMovementWatch watch;
+    watch.start(client);
+    if (watch.armed() || !watch.sample(client,true) || watch.armed()) return false;
+    if (!watch.timer()) {
+        std::puts("PASS bounded movement observer event-only fallback");
+        return true;
+    }
+    if (WaitForSingleObject(watch.timer(),0)!=WAIT_TIMEOUT) return false;
+    RECT original{};
+    if (!GetWindowRect(client,&original)) return false;
+    constexpr UINT flags=SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER;
+    watch.begin();
+    if (!watch.armed() || !SetWindowPos(client,nullptr,original.left+10,original.top,0,0,flags) ||
+        WaitForSingleObject(watch.timer(),500)!=WAIT_OBJECT_0 || !watch.sample(client,false)) return false;
+    if (!SetWindowPos(client,nullptr,original.left,original.top,0,0,flags) ||
+        !watch.sample(client,true)) return false;
+    const auto until=GetTickCount64()+1000;
+    unsigned ticks{};
+    while (watch.armed() && GetTickCount64()<until) {
+        if (WaitForSingleObject(watch.timer(),500)!=WAIT_OBJECT_0 ||
+            watch.sample(client,false) || !watch.sample(client,true)) return false;
+        ++ticks;
+    }
+    if (!ticks || watch.armed() || WaitForSingleObject(watch.timer(),64)!=WAIT_TIMEOUT) return false;
+    std::printf("PASS bounded movement observer resampled a missed move and stopped after %u ticks\n",ticks);
+    return true;
+}
+
 inline bool externalMovement(compat::JsCompatRuntime* sprite=nullptr) {
     using Clock=std::chrono::steady_clock;
     MotionPeer peer;
-    if (!peer.start()) return false;
+    if (!peer.start() || !boundedMovementWatch(peer.window)) return false;
     struct TestLayer {
         HWND window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_LAYERED,L"Static",L"",WS_POPUP,
             -23990,-22380,280,140,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);

@@ -153,6 +153,7 @@ struct PluginHost::Impl {
     std::list<PluginInfo> plugins;
     fs::path workerApp;
     std::string panelCss;
+    uint64_t inspection{};
     PanelAppearance appearance;
     std::map<std::wstring, std::unique_ptr<addon::Worker>> workers;
 
@@ -496,6 +497,50 @@ void PluginHost::setCommandWindow(std::function<void(bool)> notify) {
 LONG PluginHost::commandRevision(const std::wstring& id) const {
     const auto it=impl_->workers.find(id);
     return it==impl_->workers.end()?0:it->second->commandRevision();
+}
+
+panel_inspection::Snapshot PluginHost::inspectStyles(const std::wstring& id) {
+    const auto* p=impl_->byId(id);
+    if (!p || !p->jsRuntime) return {};
+    return static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->inspectStyles();
+}
+
+panel_inspection::Query PluginHost::requestStyles(unsigned count,uint64_t sheet) {
+    panel_inspection::Query query;
+    if (!count || count>maxPanelSelectors) return query;
+    if (sheet!=panel_inspection::revision(impl_->panelCss)) {
+        ++query.unavailable;
+        return query;
+    }
+    if (!++impl_->inspection) ++impl_->inspection;
+    query.ticket=impl_->inspection;
+    query.sheet=sheet;
+    query.size=count;
+    query.matches.resize(count);
+    query.expires=GetTickCount64()+1000;
+    for (const auto& [id,worker]:impl_->workers) {
+        if (worker->requestStyles(query.ticket)) query.waiting.push_back(id);
+        else ++query.unavailable;
+    }
+    return query;
+}
+
+bool PluginHost::pollStyles(panel_inspection::Query& query) {
+    const bool expired=GetTickCount64()>=query.expires;
+    std::erase_if(query.waiting,[&](const auto& id) {
+        const auto it=impl_->workers.find(id);
+        panel_inspection::Snapshot result{};
+        if (it!=impl_->workers.end()) {
+            if (it->second->takeStyles(query.ticket,result)) {
+                if (!query.include(result)) ++query.unavailable;
+                return true;
+            }
+            if (!expired) return false;
+        }
+        ++query.unavailable;
+        return true;
+    });
+    return query.waiting.empty();
 }
 
 bool PluginHost::requestCommands(const std::wstring& id,const std::string& request) {

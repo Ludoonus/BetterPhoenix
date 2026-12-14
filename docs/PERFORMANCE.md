@@ -65,9 +65,24 @@ The two resource rows separate the manager probe from the graphics host. The man
 
 **Settings in one process.** Follow [Verify the repository ZIP](VENCORD_COMPAT.md#verify-the-repository-zip) and include `--inspect-runtime` for the short check or `--soak-runtime` for one hour. Five warmups and 100 separate JavaScript runtimes execute the original SpotifyControls settings code in one probe. `runtime_ms` covers runtime creation and plugin startup. `panel_ms` covers opening the panel. The same resource limits apply to this process. The hour run also rejects a frame produced while the test window is hidden.
 
-A separate test process reads the offscreen dialog through Windows UI Automation and Microsoft Active Accessibility before the baseline and at sessions 50 and 100. The probe checks the reader’s exit and records the initial change in the worker’s resources separately. In a paired 140-second trial with the earlier probe, the untouched process stayed at 155 handles. Reading the test dialog with UI Automation raised the second process from 155 to 210. That late initialization failed the check. Each close must immediately destroy the panel, its backdrop and the worker timer window. The test fails on a GDI increase or private memory growth above 8 MiB at any cleanup sample. It records raw counts at shutdown. When Windows still has additional USER objects or handles, the test keeps processing messages for up to 150 seconds and checks the original limits again. The reported workload time excludes this interval.
+A separate test process reads the offscreen dialog through Windows UI Automation and Microsoft Active Accessibility before the baseline and at sessions 50 and 100. The probe checks the reader’s exit and records the initial change in the worker’s resources separately. In a paired 140-second trial with the earlier probe, the untouched process stayed at 155 handles. Reading the test dialog with UI Automation raised the second process from 155 to 210. That late initialization failed the check. Each close must immediately destroy the panel, its backdrop and the worker timer window. The test fails on a GDI increase or private memory growth above 8 MiB at any cleanup sample. It records raw counts at shutdown. When Windows still has additional USER objects or handles, the test keeps processing messages for up to 150 seconds and checks the original limits again. The reported workload time excludes this interval. The worker also counts its own native accessibility providers separately. The external reader must exercise at least four providers and release every one. The portable verifier checks the two counts in the output as well as the process-wide resource limits.
 
-In a 185-second run, all 100 panels resumed after hiding with no hidden frames. At the final close USER objects had risen from nine to ten. The count returned to nine 16 seconds later. The separate `windows_idle` line reports the delay and the final counts.
+In a 185-second run, all 100 panels resumed after hiding with no hidden frames. At the final close USER objects had risen from nine to eleven. The count returned to nine after 83 seconds. The worker created and released 20 accessibility providers. The separate `windows_idle` line reports the delay and the final Windows counts. This measurement used a development build with the provider counter.
+
+## Movement observer
+
+The [separate-window movement results](IMPLEMENTATION_STATUS.md#fallback-movement-while-dragging) compare Windows event delivery with short position checks during movement. One diagnostic fixture used two per-pixel windows, a separate offscreen client process and 300 position changes per run. It sampled just the worker thread with Windows thread times and cycle counters. The windows never re-rendered their contents.
+
+| Measurement | Events alone | Events and one-shot timer |
+| --- | ---: | ---: |
+| Aligned at the end of each scripted step | 300 / 300 | 300 / 300 |
+| Follower CPU during movement, one logical core | 1.40% | 2.46% |
+| Measured thread cycles in 5 s before movement | 0 | 0 |
+| Measured thread cycles in 5 s after settling | 0 | 0 |
+
+A separate run of the revision that raises the sleeping observer thread's scheduling priority measured 3.45% of one logical core during 300 moves over 4.53 seconds. Both five-second idle periods recorded zero thread cycles. Every scripted step ended with both windows aligned. Windows thread CPU time has coarse resolution in a short run.
+
+These short tests isolate the movement thread. Total application CPU, power usage, animated plugin work and the cost of moving Phoenix itself require separate measurements. The [native cutoff test](../native/plugins/compat/layer_motion_tests.hpp) deliberately misses a notification, checks that the timer catches the move, and then verifies that duplicate events leave the timer stopped.
 
 ## Observed on December 14, 2026
 

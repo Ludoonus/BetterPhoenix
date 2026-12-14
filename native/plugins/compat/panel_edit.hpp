@@ -4,6 +4,7 @@
 #include <functional>
 #include <optional>
 #include "panel_paint.hpp"
+#include "panel_date.hpp"
 
 namespace bp::compat::panel {
 
@@ -17,6 +18,7 @@ class InlineEdit {
     bool done_{}, apply_{};
     int tab_{};
     bool hotkey_{}, multiline_{};
+    DateField date_;
     bool watchSelection_{}, selectionDirty_{}, includeDraft_{};
     size_t limit_{};
     static std::wstring shortcut(HWND field) {
@@ -65,6 +67,7 @@ class InlineEdit {
         switch (msg) {
         case WM_GETDLGCODE: return DLGC_WANTALLKEYS;
         case WM_KEYDOWN:
+            if (self.date_.kind && IsWindowVisible(DateTime_GetMonthCal(w))) break;
             if (self.multiline_ && wp==VK_RETURN && GetKeyState(VK_CONTROL)>=0) break;
             if (wp==VK_RETURN || wp==VK_ESCAPE || wp==VK_TAB) {
                 self.finish(wp!=VK_ESCAPE,wp==VK_TAB ? (GetKeyState(VK_SHIFT)<0 ? -1 : 1) : 0);
@@ -76,6 +79,7 @@ class InlineEdit {
             if (wp==VK_RETURN || wp==VK_ESCAPE || wp==VK_TAB) return 0;
             break;
         case WM_KILLFOCUS:
+            if (self.date_.kind && wp && reinterpret_cast<HWND>(wp)==DateTime_GetMonthCal(w)) break;
             self.finish(reinterpret_cast<HWND>(wp)==GetWindow(w,GW_OWNER));
             break;
         case WM_CLOSE: self.finish(false); return 0;
@@ -121,6 +125,28 @@ class InlineEdit {
             if (area.control==control_ && (area.role=="textbox" || area.role=="hotkey")) return &area;
         return nullptr;
     }
+    static HFONT fieldFont(const Value& request,float scale) {
+        // Use the text run's resolved face, never the placeholder's. This
+        // conversion happens once, when a native editor receives focus.
+        const auto text=request.at(4);
+        if (JS_IsArray(text.v)) {
+            const auto face=text.at(1).text();
+            const auto size=std::clamp(text.number(0),1.f,128.f)*scale;
+            auto* font=panelFont(face=="monospace",text.number(2)>=600,size,
+                (text.at(3).u32() ? Gdiplus::FontStyleItalic : Gdiplus::FontStyleRegular) |
+                (text.at(4).u32() ? Gdiplus::FontStyleUnderline : Gdiplus::FontStyleRegular),face);
+            Gdiplus::Bitmap bitmap(1,1,PixelFormat32bppPARGB);
+            Gdiplus::Graphics graphics(&bitmap);
+            graphics.SetPageUnit(Gdiplus::UnitPixel);
+            LOGFONTW lf{};
+            if (font->GetLogFontW(&graphics,&lf)==Gdiplus::Ok) {
+                lf.lfQuality=CLEARTYPE_QUALITY;
+                if (auto selected=CreateFontIndirectW(&lf)) return selected;
+            }
+        }
+        return CreateFontW(-static_cast<int>(std::round(15*scale)),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,
+            DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+    }
     static bool position(HWND owner,const HitArea& r,RECT& pos) {
         RECT panel{};
         if (!IsWindowVisible(owner) || !GetWindowRect(owner,&panel) ||
@@ -144,6 +170,7 @@ public:
         if (font_) DeleteObject(font_);
         window_=nullptr;
         font_=nullptr;
+        date_={};
         control_=0;
         tab_=0;
         apply_=false;
@@ -157,7 +184,12 @@ public:
         RECT r{};
         if (!control_ || !area || area->value.size()>limit || !position(owner,*area,r)) return;
         hotkey_=area->role=="hotkey";
-        multiline_=!hotkey_ && request.at(2).u32()!=0;
+        if (!hotkey_) {
+            const auto type=request.at(5).u32();
+            if (type>DateField::local) return;
+            if (type) date_={static_cast<DateField::Kind>(type),request.at(6).u32()!=0,request.at(7).u32()!=0};
+        }
+        multiline_=!hotkey_ && !date_.kind && request.at(2).u32()!=0;
         limit_=limit;
         // A textarea exposes LF to script. A Win32 multiline EDIT uses
         // CRLF and counts both characters against EM_SETLIMITTEXT.
@@ -166,31 +198,35 @@ public:
             if (multiline_ && c==L'\n' && (initial.empty() || initial.back()!=L'\r')) initial.push_back(L'\r');
             initial.push_back(c);
         }
-        if (hotkey_) {
-            INITCOMMONCONTROLSEX init{sizeof(INITCOMMONCONTROLSEX),ICC_HOTKEY_CLASS};
+        if (hotkey_ || date_.kind) {
+            INITCOMMONCONTROLSEX init{sizeof(INITCOMMONCONTROLSEX),static_cast<DWORD>(hotkey_ ? ICC_HOTKEY_CLASS : ICC_DATE_CLASSES)};
             if (!InitCommonControlsEx(&init)) return;
         }
-        window_=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_CLIENTEDGE,hotkey_ ? HOTKEY_CLASSW : L"EDIT",
-            hotkey_ ? L"" : initial.c_str(),WS_POPUP|(hotkey_ ? 0 : multiline_
-                ? ES_MULTILINE|ES_AUTOVSCROLL|ES_WANTRETURN|WS_VSCROLL : ES_AUTOHSCROLL),
+        const DWORD fieldStyle=hotkey_ ? 0 : date_.kind ?
+            ((date_.required ? 0 : DTS_SHOWNONE) | (date_.kind==DateField::time ? DTS_TIMEFORMAT : DTS_SHORTDATEFORMAT)) :
+            multiline_ ? ES_MULTILINE|ES_AUTOVSCROLL|ES_WANTRETURN|WS_VSCROLL : ES_AUTOHSCROLL;
+        const auto type=hotkey_ ? HOTKEY_CLASSW : date_.kind ? DATETIMEPICK_CLASSW : L"EDIT";
+        window_=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_CLIENTEDGE,type,
+            hotkey_ || date_.kind ? L"" : initial.c_str(),WS_POPUP|fieldStyle,
             r.left,r.top,r.right-r.left,r.bottom-r.top,
             owner,nullptr,GetModuleHandleW(nullptr),nullptr);
         if (!window_ || !SetWindowSubclass(window_,proc,1,reinterpret_cast<DWORD_PTR>(this)) ||
             !SetPropW(window_,L"BetterPhoenix.PopupOwner",owner)) { close(); return; }
         done_=false;
-        const auto mode=hotkey_ ? 0 : request.at(3).u32();
+        const auto mode=hotkey_ || date_.kind ? 0 : request.at(3).u32();
         watchSelection_=mode!=0;
         includeDraft_=mode==2;
-        font_=CreateFontW(-static_cast<int>(std::round(15*scale)),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,
-            DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+        font_=fieldFont(request,scale);
         if (font_) SendMessageW(window_,WM_SETFONT,reinterpret_cast<WPARAM>(font_),FALSE);
-        if (!hotkey_) {
+        if (date_.kind) {
+            if (!date_.configure(window_,initial)) { close(); return; }
+        } else if (!hotkey_) {
             SendMessageW(window_,EM_SETLIMITTEXT,multiline_ ? 2*limit : limit,0);
             SendMessageW(window_,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(5,5));
         }
         ShowWindow(window_,SW_SHOW);
         SetFocus(window_);
-        if (!hotkey_) SendMessageW(window_,EM_SETSEL,0,-1);
+        if (!hotkey_ && !date_.kind) SendMessageW(window_,EM_SETSEL,0,-1);
     }
     void place(HWND owner,const std::vector<HitArea>& areas) {
         if (!window_) return;
@@ -237,6 +273,8 @@ public:
             auto text=shortcut(window_);
             if (!text.empty()) out={control_,tab_,std::move(text),
                 static_cast<WORD>(SendMessageW(window_,HKM_GETHOTKEY,0,0))};
+        } else if (apply_ && date_.kind) {
+            if (auto text=date_.read(window_)) out={control_,tab_,std::move(*text)};
         } else if (apply_) {
             auto text=fieldText();
             normalize(text);

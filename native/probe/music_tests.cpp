@@ -8,6 +8,7 @@
 #include "../plugins/compat/account_anchor.hpp"
 #include "native_menu_test.hpp"
 #include "account_focus_test.hpp"
+#include "panel_motion_test.hpp"
 #include <gdiplus.h>
 #include <algorithm>
 #include <array>
@@ -274,7 +275,7 @@ void checkStack(HWND client,const std::filesystem::path& bundle,const std::share
     std::puts("PASS Phoenix original components reserve distinct space, expand, collapse and reclaim the vacant slot");
 }
 
-enum class Target { fixture, panel, stack, menu, list };
+enum class Target { fixture, panel, stack, menu, list, motion };
 
 // Test the layer owned by this process. WindowFromPoint provides an
 // independent check of which window would receive the next real click.
@@ -310,7 +311,8 @@ void checkListAccess(HWND client, HWND layer, RECT frame) {
 // Use the desktop selector and an independent UI Automation reading of the
 // account row. Only the test-owned media source and layer are observed.
 void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_ptr<Player>& service,
-                       Media::Playback::MediaPlayer& fixture, const std::filesystem::path& capture, Target targetKind) {
+                       Media::Playback::MediaPlayer& fixture, const std::filesystem::path& capture, Target targetKind,
+                       const std::vector<std::filesystem::path>& decoration) {
     wchar_t local[4096]{};
     const auto n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, static_cast<DWORD>(std::size(local)));
     check(n && n < std::size(local), "Missing local application directory");
@@ -354,6 +356,43 @@ void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_pt
     )JS") == "true", "Missing original artwork, metadata or controls on Phoenix");
     if (!capture.empty()) saveFrame(capture / L"phoenix-player.png", pixels, width, height);
     std::printf("Phoenix account recognition via %s\n",anchor.usesIds() ? "control IDs" : "English fallback");
+    if (targetKind==Target::motion) {
+        std::unique_ptr<bp::compat::JsCompatRuntime> companion;
+        HWND sprite{};
+        if (!decoration.empty()) {
+            check(decoration.size()==2 && bp::test::motionEnabled(),"Use a motion-enabled test profile with a sprite script and image");
+            companion=std::make_unique<bp::compat::JsCompatRuntime>(window,decoration[1],decoration[0]);
+            companion->setClientWindowResolver([&]{return target.current();});
+            check(companion->start(),"Load the original companion script");
+            until([&] {
+                check(target.current()==window,"Phoenix changed before the motion test");
+                companion->tick();
+                sprite=bp::test::motionSprite(window);
+                return sprite && companion->overlayVisible() && companion->framesRendered();
+            },"No test-owned click-through sprite on the live client");
+        }
+        const bool onTime=bp::test::measurePanelMotion(window,target.pid,layer,rect,sprite);
+        std::fflush(stdout);
+        if (companion) {
+            companion->stop();
+            check(!IsWindow(sprite) && !bp::test::motionSprite(window) && runtime.overlayVisible(),
+                  "The companion did not retire independently of the player");
+        }
+        if (!onTime) {
+            // Never perform the later click checks on a desktop that changed
+            // mid-run. Retire both fixtures before reporting the missed gate.
+            fixture.Close();
+            const bool stopped=runtime.invokeLifecycle("stop");
+            runtime.stop();
+            check(stopped && !IsWindow(layer) && !IsWindow(sprite),
+                  "A test surface survived movement test cancellation");
+            std::puts("Motion fixtures retired after an incomplete measurement or missed deadline");
+            std::fflush(stdout);
+            throw std::runtime_error("Motion deadline missed or the desktop changed. Check the client and alignment samples.");
+        }
+        if (companion) std::puts("PASS live simultaneous player and click-through sprite movement and independent cleanup");
+        std::puts("PASS live Phoenix player geometry during busy worker movement and restoration");
+    }
     if (targetKind==Target::list) checkListAccess(window,layer,rect);
     if (targetKind==Target::menu) bp::test::checkNativeMenu(window,layer);
     if (targetKind==Target::stack) {
@@ -503,7 +542,7 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     if (targetKind!=Target::fixture) {
         fixture.Play();
         awaitMutedSession(provider, id, false);
-        checkPhoenixPanel(bundle, service, fixture, capture, targetKind);
+        checkPhoenixPanel(bundle, service, fixture, capture, targetKind,observerFiles);
         return;
     }
     struct OwnedWindow {
@@ -794,12 +833,17 @@ int wmain(int argc, wchar_t** argv) {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             live(argv[2], {}, argc == 4 ? std::filesystem::canonical(argv[3]) : std::filesystem::path{}, Target::panel);
         }
+        else if (argc==5 && std::wstring(argv[1])==L"--phoenix-motion") {
+            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            live(argv[2],{std::filesystem::canonical(argv[3]),std::filesystem::canonical(argv[4])},{},Target::motion);
+        }
         else if (argc==3 && (std::wstring(argv[1])==L"--phoenix-menu" || std::wstring(argv[1])==L"--phoenix-stack" ||
-                            std::wstring(argv[1])==L"--phoenix-list")) {
+                            std::wstring(argv[1])==L"--phoenix-list" || std::wstring(argv[1])==L"--phoenix-motion")) {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             const std::wstring command=argv[1];
             live(argv[2],{},{},command==L"--phoenix-menu" ? Target::menu :
-                                command==L"--phoenix-stack" ? Target::stack : Target::list);
+                                command==L"--phoenix-stack" ? Target::stack :
+                                command==L"--phoenix-motion" ? Target::motion : Target::list);
         }
         else if (argc == 3 && std::wstring(argv[1]) == L"--share-commands") shareCommands(argv[2]);
         else if (argc == 3 && std::wstring(argv[1]) == L"--live") live(argv[2], {});

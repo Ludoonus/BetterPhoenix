@@ -2,6 +2,7 @@
 #pragma once
 #include "../plugins/panel_limits.hpp"
 #include "../css_gradient.hpp"
+#include "../css_font.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -123,6 +124,21 @@ struct SelectorReader {
 inline bool selector(std::string_view s) {
     SelectorReader reader{s};
     return s.size()<=512 && reader.chain(0) && reader.text.empty();
+}
+
+// A placeholder is a terminal text run on a field. Keep complete selector
+// lists intact while leaving DOM queries and navigation selectors unchanged.
+inline bool styleSelector(std::string_view s) {
+    if (s.size()>512) return false;
+    for (std::string_view suffix : {"::placeholder","::-webkit-input-placeholder","::-moz-placeholder"}) {
+        if (!s.ends_with(suffix)) continue;
+        s.remove_suffix(suffix.size());
+        if (s.empty()) return true;
+        if (std::string_view(" \t\r\n\f>+~").find(s.back())!=s.npos)
+            return selector(std::string(s)+"*");
+        return selector(s);
+    }
+    return selector(s);
 }
 
 inline bool length(std::string_view v) {
@@ -349,6 +365,25 @@ inline bool borderValue(std::string_view key,std::string_view input,unsigned dep
 
 inline std::string value(const std::string& key,const std::string& text,unsigned depth) {
     if (text.empty() || text.size()>512 || depth>12) return {};
+    // Only solid local paint is accepted. SVG references would require a
+    // separate resource scope and must never reach the panel as URLs.
+    const bool vectorInk=key=="fill" || key=="stroke";
+    const bool vectorMetric=key=="stroke-width" || key=="fill-opacity" || key=="stroke-opacity";
+    if (vectorInk) {
+        const auto word=phoenix_theme::LowerAscii(text);
+        if (word=="none" || word=="currentcolor") return word;
+    }
+    if (key=="stroke-linecap") return text=="butt" || text=="round" || text=="square" ? text : "";
+    if (key=="stroke-linejoin") return text=="miter" || text=="round" || text=="bevel" ? text : "";
+    if (key=="fill-rule") return text=="nonzero" || text=="evenodd" ? text : "";
+    if (key=="text-align") return text=="center" || text=="right" || text=="left" ? text : "";
+    if (key=="text-transform") return text=="uppercase" || text=="lowercase" || text=="none" ? text : "";
+    if (key=="text-wrap" || key=="text-wrap-mode") return text=="wrap" || text=="nowrap" ? text : "";
+    if (key=="white-space")
+        return text=="normal" || text=="nowrap" || text=="pre" || text=="pre-wrap" ||
+            text=="pre-line" || text=="break-spaces" ? text : "";
+    if (key=="font-family") return bp::css::fonts::Families{}.read(text,true) ? text : "";
+    if (key=="font-style") return text=="normal" || text=="italic" || text=="oblique" ? text : "";
     if (key.starts_with("border") && key!="border-radius") return borderValue(key,text,depth) ? text : "";
     if (key=="top" || key=="right" || key=="bottom" || key=="left")
         return (text=="auto" || length(text)) ? text : "";
@@ -372,7 +407,7 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     }
     if (key=="transition" || key.starts_with("transition-")) return transition(key,text) ? text : "";
     const bool custom=variable(key);
-    const bool ink=key=="color" || key=="background" || key=="background-color";
+    const bool ink=vectorInk || key=="color" || key=="background" || key=="background-color";
     const bool spacing=key=="margin" || key=="padding";
     const bool edge=(key.starts_with("padding-") || key.starts_with("margin-")) &&
         (key.ends_with("-left") || key.ends_with("-right") || key.ends_with("-top") || key.ends_with("-bottom")) &&
@@ -380,8 +415,10 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     const bool size=spacing || edge || key=="width" || key=="height" || key=="font-size" ||
         key=="gap" || key=="border-radius";
     const bool image=key=="background-image";
-    if (!custom && !ink && !image && !size && key!="font-weight") return {};
+    if (!custom && !ink && !vectorMetric && !image && !size && key!="font-weight") return {};
     if (custom && channels(text)) return text;
+    if (custom && (key.find("font")!=key.npos || text.find_first_of(",\"'")!=text.npos) &&
+        bp::css::fonts::Families{}.read(text,true)) return text;
     if (text.starts_with("var(") && text.ends_with(')')) {
         const auto body=text.substr(4,text.size()-5);
         const auto comma=body.find(',');
@@ -390,6 +427,12 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
         if (comma==body.npos) return "var("+name+")";
         const auto fallback=value(key,phoenix_theme::TrimAscii(body.substr(comma+1)),depth+1);
         return fallback.empty() ? std::string{} : "var("+name+","+fallback+")";
+    }
+    if (vectorMetric) {
+        auto token=std::string_view(text);
+        if (key!="stroke-width") return ratio(token,1) ? text : "";
+        if (token.ends_with("px")) token.remove_suffix(2);
+        return decimal(token,128) ? text : "";
     }
     if ((custom || image || key=="background") && imageValue(text,depth)) return text;
     if (image) return {};
@@ -401,7 +444,8 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
         if (borderValue("border",text,depth)) return text;
     }
     if (key=="font-weight")
-        return text.size()==3 && text[0]>='1' && text[0]<='9' && text.substr(1)=="00" ? text : "";
+        return text=="bold" || text=="normal" ||
+            (text.size()==3 && text[0]>='1' && text[0]<='9' && text.substr(1)=="00") ? text : "";
     if (spacing) {
         std::istringstream list(text);
         std::string item;

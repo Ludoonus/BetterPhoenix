@@ -318,6 +318,9 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
                     node.append(button);
                     return node;
                 }
+                if (mode==="prompt") return h("div",{id:"prompt"},
+                    h("input",{type:"text","aria-label":"Prompt",placeholder:"Example",
+                        style:{background:"#000",color:"#00ff00",height:"36px",fontSize:"18px"}}));
                 if (mode==="custom") return h(Controls);
                 return BdApi.UI.buildSettingsPanel({
                     settings:[
@@ -389,6 +392,57 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
         return fail("DOM listener");
     dialogKey(runtime,VK_ESCAPE);
     if (!check("!rootNode.isConnected && !rootNode.parentNode")) return fail("DOM detach");
+    runtime.debugRun("mode='prompt'");
+    if (!open()) return fail("placeholder panel");
+    const auto promptInk=[&](const std::string& css) {
+        runtime.setPanelCss(css);
+        runtime.tick();
+        std::vector<uint8_t> pixels;
+        int width{},height{};
+        SettingControl field;
+        if (!findSetting(runtime,L"Prompt",field) || !runtime.paintCompositorSurface(pixels,width,height))
+            return -1;
+        const auto& box=field.box;
+        if (box.left<0 || box.top<0 || box.right>width || box.bottom>height || box.right-box.left<40) return -2;
+        int red{},green{},blue{};
+        for (int y=box.top+2;y<box.bottom-2;++y) for (int x=box.left+1;x<box.right-1;++x) {
+            const auto* c=&pixels[(static_cast<size_t>(y)*width+x)*4];
+            if (c[2]>128 && c[1]<48 && c[0]<48) ++red;
+            if (c[1]>128 && c[2]<48 && c[0]<48) ++green;
+            if (c[0]>128 && c[1]<48 && c[2]<48) ++blue;
+        }
+        return (red>=8 ? 1 : 0) | (green>=8 ? 2 : 0) | (blue>=8 ? 4 : 0);
+    };
+    const std::string promptCss="#prompt{--hint:#ff0000}"
+        "#prompt input{font-family:'Absent Font',Consolas,monospace;font-weight:bold;font-style:italic}"
+        "#prompt input::placeholder{color:var(--hint);background:#0000ff;display:none;font-family:Arial;font-style:normal;font-weight:normal}"
+        "button,::placeholder{color:#0000ff}";
+    const int standard=promptInk(promptCss);
+    if (standard!=1) {
+        std::printf("FAIL placeholder ink %d\n",standard);
+        return fail("placeholder color and rule isolation");
+    }
+    if (promptInk("input::-webkit-input-placeholder{color:#0000ff}")!=4 ||
+        promptInk("input::-moz-placeholder{color:#ff0000}")!=1 ||
+        promptInk("#prompt ::placeholder{color:#0000ff!important}input::placeholder{color:#ff0000}")!=4 ||
+        promptInk("")!=2 || promptInk(promptCss)!=1) return fail("placeholder cascade or removal");
+    if (!activate("Prompt")) return fail("focus styled field");
+    const auto focusedField=testEdit(runtime);
+    LOGFONTW fieldFont{};
+    if (!focusedField || GetObjectW(reinterpret_cast<HFONT>(SendMessageW(focusedField,WM_GETFONT,0,0)),
+                                    sizeof(fieldFont),&fieldFont)!=sizeof(fieldFont) ||
+        std::wcscmp(fieldFont.lfFaceName,L"Consolas") || fieldFont.lfHeight!=-18 ||
+        fieldFont.lfWeight!=FW_BOLD || !fieldFont.lfItalic) {
+        std::printf("FAIL native input font %ls height=%ld weight=%ld italic=%u\n",
+            fieldFont.lfFaceName,fieldFont.lfHeight,fieldFont.lfWeight,static_cast<unsigned>(fieldFont.lfItalic));
+        return false;
+    }
+    if (!typeSetting(runtime,L"Example",VK_RETURN) || promptInk(promptCss)!=2 ||
+        !check("document.bpDialog.querySelector('input').value==='Example'")) return fail("entered value style");
+    runtime.setPanelCss("");
+    dialogKey(runtime,VK_ESCAPE);
+    if (dialogShade(client)) return fail("placeholder modal retirement");
+    std::puts("PASS BetterDiscord placeholder cascade native text entry and removal with resolved font");
     FrameReceiver formFrames;
     if (!formFrames.listen(client)) return fail("form listener");
     runtime.debugRun("mode='form'");
@@ -485,7 +539,7 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
             return fail("unsupported HTML setting");
     }
     runtime.debugRun("mode='custom'");
-    if (!open() || !check("count===9") || !switchState(runtime,L"Custom switch",false) ||
+    if (!open() || !check("count===10") || !switchState(runtime,L"Custom switch",false) ||
         !activate("Custom switch") || !switchState(runtime,L"Custom switch",true) ||
         !activate("Checkbox") || !check("events.at(-1)==='box:true'")) return fail("components");
     if (!activate("Custom number") || !typeSetting(runtime,L"99",VK_RETURN) ||

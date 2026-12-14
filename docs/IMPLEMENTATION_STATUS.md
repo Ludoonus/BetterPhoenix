@@ -15,6 +15,16 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 - The [event tests](VENCORD_COMPAT.md#check-event-delivery-from-the-portable-zip) cover declared Vencord handlers and BetterDiscord dispatcher lookup against the same Windows media session. They establish the dispatcher and media source only.
 - Isolated tests exercise overlapping independent probes, stale output rejection, JS timers and lifecycle, package reloads, GPU readback, file transactions, native desktop controls and updater rollback. A green run establishes those behaviors only.
 
+### Inspecting selectors in open panels
+
+**Quick CSS → Details** and **Themes → Details** request a one-time count from each running script worker. The [worker exchange](../native/plugins/panel_inspection.hpp) is separate from the settings, command and log requests. Each reply identifies a particular request and compiled stylesheet. It contains one bounded count per selector and no element names, field contents or plugin text. The manager checks the revision, length and every count before adding a panel to the report. It stops waiting after one second. A missing or stale reply never becomes evidence of zero matches.
+
+The [native selector test](../native/plugins/compat/bd_package_tests.cpp) opened three buttons in a separate BetterDiscord worker. A 1,024-selector stylesheet returned 1,023 zeros followed by a three. The same test rejected a stale request and applied a burst of Quick CSS changes on the original window. [Manager tests](../native/desktop/core_tests.cpp) cover matched rules after 1,023 unrelated entries, nested selectors, inactive conditions, aggregation, malformed replies and file order. The list keeps matches first and displays at most 48 selector rows.
+
+A Windows x64 [portable test](../native/desktop/ui_tests.cpp) loaded the original SpotifyControls plugin on Phoenix 2.0.101321 with two muted test players. One rule resized the existing player. **Details** showed one matching element and zero for the other selector. **Go to line** selected the declaration on line 3 without editing the source. Clearing the preview restored the original bounds on the same worker and window. Playback on the second test player continued.
+
+These are matches in mounted plugin documents. The count does not guarantee a declaration won the cascade, made visible pixels or changed native Discord layout. [Read a report](GETTING_STARTED.md#check-plugin-selectors).
+
 ### Plugin panel selectors
 
 In v0.1.22, the native [original player test](../native/plugins/compat/spotify_js_live_tests.cpp) applies nested CSS to an unmodified slider. It requires at least 360 mint pixels in the track sample and zero after substituting a nonmatching input type or disabling the container query. The [BetterDiscord fixture](../native/plugins/compat/bd_package_tests.cpp) checks live queries. [Try the slider rule](GETTING_STARTED.md#style-a-plugin-slider).
@@ -38,7 +48,7 @@ The [inactive editor check](VENCORD_COMPAT.md#configure-without-activating) open
 In v0.1.30, the original EditUsers editor imports and exports a generated avatar and banner backup. The test confirms the same JSON after a fresh worker opens, including after failed replacements. The original ShikiCodeblocks preview shows 13 numbered rows. A native regression check caught truncated glyphs even when all the original text nodes were present. Both [settings checks](VENCORD_COMPAT.md#local-files-and-code-previews) run without a live Discord connection. The user context menu and message highlighter remain unavailable.
 
 - TextReplace received native drag events. Its own code handled cancellation, reordering and storage. The tests compare the order after reopening and run the rule against local text. Live messages are outside this check.
-- ConsoleJanitor persisted a nested checkbox after label activation. SendTimestamps rendered six examples through the shared parser.
+- ConsoleJanitor persisted a nested checkbox after label activation. SendTimestamps rendered six examples through the shared parser. The [original picker](VENCORD_COMPAT.md#local-date-and-time-controls) now also opens from the original toolbar button, accepts a native edit and inserts its selected format into an isolated local draft. Live message composition remains disconnected.
 - The [BetterDiscord React utilities](VENCORD_COMPAT.md#betterdiscord-react-utilities) resolve ownership and target updates inside a worker. Unrelated components keep their state.
 
 On 13 December 2026 the extracted Windows x64 v0.1.21 candidate passed the original player, Oneko, settings, local command and theme shortcut checks on Phoenix 2.0.101321 at 96 DPI. The [color and voice settings checks](LOCAL_PLUGINS.md#try-the-original-color-and-voice-editors) used the original Vencord components. The picker discarded a draft and saved a new color across restart. The voice list used installed Windows voices without playing audio. Neither check establishes live Discord account access.
@@ -300,6 +310,12 @@ node scripts/check-theme-sources.mjs --wallpapers --linked-palettes --benchmark 
 
 The profile tests also save, replace, reopen and export from a long portable folder. Temporary file names generated during a save can push an otherwise usable folder beyond the legacy Windows path limit.
 
+### Native text and control checks
+
+The [font test](../native/plugins/compat/panel_font_tests.hpp) renders adjacent buttons with a missing first choice and a local fallback. On this machine the first button grew from 61 to 132 pixels. Clicking the same point reached the newly widened button. Restoring the original styles restored both the pixels and the previous click target.
+
+The [settings test](../native/plugins/compat/bd_settings_tests.hpp) checks the font on the focused Windows editor itself. A hint can use different text styling from a typed value. The compiled ClearVision, Frosted Glass and midnight styles retain their original font declarations.
+
 ### Original player and theme check
 
 Two different tests used to share Windows playback events. During a native playback run, the offline component could receive a session change and drop its simulated track. An overlapping run produced empty frames. The [local host](../native/plugins/host.cpp) now offers a disconnected media transport. Both [offline fixtures](../native/plugins/compat/spotify_js_live_tests.cpp) require it before sending events. With independent test players starting and stopping, 24 consecutive rounds of the original component's palette, selector and reset checks passed.
@@ -311,6 +327,12 @@ The [native playback test](../native/probe/music_tests.cpp) uses a muted Windows
 ```sh
 node scripts/check-theme-sources.mjs --linked-palettes --plugin-preview --download
 ```
+
+To check [Vencord's original settings switches](GETTING_STARTED.md#style-plugin-icons), pass the pinned source archive to the same tool. It launches the original component in a disposable test profile and checks both states against each compiled sheet. The test compares the track, thumb, mark and top corner. It also clicks the themed control and verifies the original frame returns after each reset. ClearVision and Frosted Glass retain the original mark colors. Midnight overrides them with its own rules.
+
+~~~sh
+node scripts/check-theme-sources.mjs --linked-palettes --plugin-preview --settings-preview Vencord.zip --download
+~~~
 
 ### CSS modes and palette coverage
 
@@ -537,6 +559,39 @@ Starting in v0.1.28, the [dialog frame](../native/plugins/compat/dialog_frame.hp
 - Three consecutive [hardware checks](../native/probe/composition_test.cpp) sampled the dialog and opposite corners of the dimmed test client. The checks covered a 100-pixel move, a resize, renderer shutdown, reconnection and cleanup. Using a system shadow brush had produced a gray fallback. Painting black explicitly made the color match within four levels per RGB channel.
 
 The manager’s own settings windows use normal Windows drawing. An active text field is still a native control. The move test checks its position synchronously and makes no claim about physical display latency.
+
+### Separate-window movement check
+
+The [opt-in movement probe](../native/probe/panel_motion_test.hpp) measures the fallback used when the renderer is disconnected. It creates a silent playback session and loads the same original player bundle as the other music tests. It checks window rectangles only. A camera or compositor capture is still needed to measure what reaches a display.
+
+On a Windows test desktop, use a restored, foreground Phoenix window with at least 80 pixels of space on both sides and 24 pixels above and below. Leave calls and close popups. Run the native test executable with `--phoenix-motion` followed by the absolute path to the player bundle. Schedule it from a hidden terminal after a minute of inactivity so the launcher keeps Phoenix in front. This moves the idle window through 96 small steps and verifies the starting bounds afterward. It stops moving on user input, a focus change or an unexpected placement. No CI or ordinary startup path runs this test.
+
+On December 14, three runs against Phoenix 2.0.101321 at 96 DPI matched the expected bounds at 286 of 288 seven-millisecond samples and 288 of 288 sixteen-millisecond samples. One run failed the stricter check. Three further runs timed the Windows move call separately. All 288 matched at both samples. The p95 time from starting a move to observing alignment ranged from 1.46 to 1.84 ms, with 0.29 to 0.30 ms remaining after the move call returned. The plugin thread did not pump its message queue during each sequence. These measurements cover a 317 × 156 test player. They do not establish a frame deadline for every plugin, hardware configuration or physical drag.
+
+The same check can load a second script with its own GIF. Three runs using the original player and sprite installed by the extracted application kept both rectangles aligned at all 288 seven-millisecond and 288 sixteen-millisecond samples. The p95 time to observe both expected positions was 1.80–3.12 ms. The sprite stayed click-through and retired independently. These are scripted moves with the same busy test thread for both runtimes. The test does not measure a camera, display scanout or asynchronous frame presentation.
+
+### Fallback movement while dragging
+
+The [follower](../native/plugins/compat/layer_follower.hpp) watches the same client as the plugin. It still uses Windows location events. During a move, one worker can also check the client bounds between events with a high-resolution one-shot timer. It shares the observer across that worker's layers and requests a one-millisecond interval. The timer stops after 48 ms without a changed rectangle. Duplicate location events cannot keep it active. If Windows cannot create the timer the normal event path remains available.
+
+An early paired probe checked only after the Windows move call returned. One run counted 93 of 96 moves at 7 ms and 94 of 96 at 16 ms. The slowest call took 31.93 ms, so that probe could miss an entire deadline. The [revised probe](../native/probe/panel_motion_test.hpp) samples independently while the call is in progress. It checks alignment from the request time and from the first observed client move. It also checks both layers remain aligned until the last sample. A request miss still fails the test.
+
+In three alternating trials per build on Phoenix 2.0.101321 at 96 DPI, the original player and click-through sprite moved together. Each build had 288 opportunities at each deadline. All runs, including failed request deadlines, are included.
+
+| Observation | Events alone | Events and short movement checks |
+| --- | ---: | ---: |
+| At 7 ms from the request | 286 / 288 | 285 / 288 |
+| At 16 ms from the request | 287 / 288 | 287 / 288 |
+| At 7 ms from the observed client move | 288 / 288 | 288 / 288 |
+| At 16 ms from the observed client move | 288 / 288 | 288 / 288 |
+| Per-run p95 after the client moved | 1.83–2.41 ms | 1.46–1.75 ms |
+| Worst observed delay after the client moved | 6.04 ms | 2.24 ms |
+
+The extra checks reduced the observed delay after Phoenix moved. They cannot make Phoenix process a command sooner. These are window rectangle samples from one PC. A physical drag, display timing and multi-monitor changes remain unverified. See [the idle and movement profile](PERFORMANCE.md#movement-observer) for CPU costs.
+
+One subsequent packaged run missed a seven-millisecond sample for the sprite. The player matched all 96 early samples, the sprite matched 95, and both matched at 16 ms. The longest measured lag behind the client was 7.25 ms.
+
+The revised observer requests above-normal scheduling for the position-only thread. The script and painting threads keep their usual scheduling. Three runs of this revision matched both deadlines on both clocks for all 288 scripted moves. The per-run p95 from client movement to joint alignment was 1.22–1.42 ms. The maximum was 1.75 ms. These are separate observations on one machine. They cannot establish the same timing on another installation.
 
 ### Plugin movement in Phoenix 2.0.101321
 

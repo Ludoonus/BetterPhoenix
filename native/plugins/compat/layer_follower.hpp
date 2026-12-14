@@ -3,6 +3,7 @@
 #include "window_event.hpp"
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <thread>
 
@@ -24,6 +25,55 @@ struct LayerAnchor {
     }
 };
 
+// WinEvents can arrive after the client has already moved. During a
+// drag, use a one-shot timer to catch the new bounds between events. The
+// observer thread owns this state. Late, duplicate events cannot extend a
+// burst. With no timer support the ordinary WinEvent path stays in charge.
+class LayerMovementWatch {
+    using Clock=std::chrono::steady_clock;
+    HANDLE timer_{};
+    RECT last_{};
+    Clock::time_point until_{};
+    bool armed_{};
+    void schedule() {
+        if (!timer_ || armed_ || Clock::now()>=until_) return;
+        LARGE_INTEGER due{};
+        due.QuadPart=-10000; // one millisecond, relative
+        armed_=SetWaitableTimer(timer_,&due,0,nullptr,nullptr,FALSE)!=FALSE;
+    }
+public:
+    LayerMovementWatch()=default;
+    LayerMovementWatch(const LayerMovementWatch&)=delete;
+    LayerMovementWatch& operator=(const LayerMovementWatch&)=delete;
+    ~LayerMovementWatch() { if (timer_) CloseHandle(timer_); }
+    HANDLE timer() const { return timer_; }
+    bool armed() const { return armed_; }
+    void start(HWND window) {
+        GetWindowRect(window,&last_);
+        if (!timer_) timer_=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+            TIMER_MODIFY_STATE|SYNCHRONIZE);
+    }
+    void begin() {
+        until_=Clock::now()+std::chrono::milliseconds(48);
+        schedule();
+    }
+    // A client-area change within a stationary frame still needs the
+    // normal notification. A timer tick only acts on changed bounds.
+    bool sample(HWND window,bool event) {
+        if (!timer_) return event;
+        if (!event) armed_=false;
+        RECT current{};
+        if (!GetWindowRect(window,&current)) return false;
+        if (!EqualRect(&last_,&current)) {
+            last_=current;
+            begin();
+            return true;
+        }
+        if (!event) schedule();
+        return event;
+    }
+};
+
 // The UI thread may be busy executing a plugin, parsing CSS or painting a
 // cover. A position-only layered-window update needs none of those resources.
 // Share one sleeping observer across the projected layers of a worker.
@@ -40,6 +90,7 @@ class LayerFollower {
         // A generation lets each such window consume the latest move without
         // posting callbacks into the JS runtime or waiting on its thread.
         std::atomic<unsigned> location{};
+        LayerMovementWatch watch;
         ~Group() { if (quit) CloseHandle(quit); }
 
         void move() {
@@ -77,12 +128,29 @@ class LayerFollower {
             }
         }
         void run() {
-            WindowEvent changes;
+            // Keep this position-only thread responsive while the worker
+            // is painting. It blocks whenever the client is stationary.
+            SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);
+            WindowEvent changes,drag;
             if (!changes.listen(client,EVENT_OBJECT_LOCATIONCHANGE,this,[](void* p,LONG object,LONG child) {
-                if (object==OBJID_WINDOW && child==CHILDID_SELF) static_cast<Group*>(p)->move();
+                auto& group=*static_cast<Group*>(p);
+                if (object==OBJID_WINDOW && child==CHILDID_SELF &&
+                    group.watch.sample(group.client,true)) group.move();
             })) return;
+            watch.start(client);
+            if (watch.timer()) drag.listen(client,EVENT_SYSTEM_MOVESIZESTART,this,[](void* p,LONG,LONG) {
+                static_cast<Group*>(p)->watch.begin();
+            });
             move();
-            while (MsgWaitForMultipleObjectsEx(1,&quit,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0+1) {
+            const HANDLE handles[]={quit,watch.timer()};
+            const DWORD n=watch.timer()?2:1;
+            for (;;) {
+                const auto wait=MsgWaitForMultipleObjectsEx(n,handles,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+                if (watch.timer() && wait==WAIT_OBJECT_0+1) {
+                    if (watch.sample(client,false)) move();
+                    continue;
+                }
+                if (wait!=WAIT_OBJECT_0+n) return;
                 MSG msg{};
                 while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
                     if (WaitForSingleObject(quit,0)!=WAIT_TIMEOUT) return;

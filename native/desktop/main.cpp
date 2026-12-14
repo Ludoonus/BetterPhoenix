@@ -58,6 +58,7 @@ constexpr UINT_PTR kCssTimer = 3;
 constexpr UINT_PTR kOptionsTimer = 4;
 constexpr UINT_PTR kNavigationTimer = 5;
 constexpr UINT_PTR kShortcutTimer = 6;
+constexpr UINT_PTR kInspectTimer = 7;
 constexpr COLORREF kBackground = RGB(31, 27, 34);
 constexpr COLORREF kSidebar = RGB(22, 19, 26);
 constexpr COLORREF kCard = RGB(38, 33, 42);
@@ -704,6 +705,7 @@ private:
     UINT dpi_ = 96;
     unsigned page_ = 0;
     std::optional<bp::theme_report::Report> report_;
+    std::optional<bp::panel_inspection::Query> inspection_;
     int width_ = 1080;
     int height_ = 730;
     HFONT body_ = nullptr;
@@ -977,6 +979,7 @@ private:
         SetWindowTextW(control(kReport),report_ ? L"Back" : L"Details");
         show(kReport,themes || page_==5);
         move(kReportList,left,120,content,height_-376);
+        if (report_) fitReportRows();
         move(kReportInfo,left,height_-207,content,114);
         move(kReportGo,left+content-142,height_-249,142,34);
         show(kReportList,report_.has_value());
@@ -1227,7 +1230,7 @@ private:
         const auto visuals=page_==2 && window && IsWindowVisible(window) && !IsIconic(window)
             ? plugins_.visuals(window) : bp::VisualState::none;
         if (visuals!=pluginVisuals_) { pluginVisuals_=visuals; invalidate(); }
-        std::wstring state=L"Theme off";
+        std::wstring state=page_==5 || page_==kThemes ? L"Native theme off" : L"Theme off";
         if (page_==2) {
             if (options_.noPluginWindows) state=L"Overlays off";
             else if (!scanned_) state=L"Looking for Phoenix";
@@ -1856,27 +1859,69 @@ private:
         SetWindowTextW(control(kReportGo),row ? row->action() : L"");
         show(kReportGo,row && *row->action());
     }
-    void buildReport() {
+    void fitReportRows() const {
+        const HWND list=control(kReportList);
+        RECT frame{},client{};
+        if (!GetClientRect(list,&client) || !GetWindowRect(list,&frame) || client.bottom<scale(36)) return;
+        // Leave full rows at every scale. Keep the list's outer border
+        // separate from the usable height reported by the native control.
+        const int count=std::max(1,MulDiv(client.bottom,1,scale(36)));
+        const int row=client.bottom/count;
+        SendMessageW(list,LB_SETITEMHEIGHT,0,row);
+        const int remainder=client.bottom%count;
+        if (remainder) SetWindowPos(list,nullptr,0,0,frame.right-frame.left,frame.bottom-frame.top-remainder,
+            SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+    }
+    void displayReport(size_t selection,size_t top=0) {
         const auto list=control(kReportList);
-        const auto old=static_cast<size_t>(SendMessageW(list,LB_GETCURSEL,0,0));
-        const auto inspecting=bool(report_);
-        auto next=bp::theme_report::inspect(theme_);
         SendMessageW(list,WM_SETREDRAW,FALSE,0);
         SendMessageW(list,LB_RESETCONTENT,0,0);
-        report_=std::move(next);
         for (const auto& row:report_->rows) {
             const auto label=row.accessible();
             SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
         }
-        const auto selection=inspecting && old<report_->rows.size() ? old : report_->initial;
-        SendMessageW(list,LB_SETCURSEL,selection,0);
+        SendMessageW(list,LB_SETCURSEL,selection<report_->rows.size() ? selection : report_->initial,0);
+        if (top && top<report_->rows.size()) SendMessageW(list,LB_SETTOPINDEX,top,0);
         SendMessageW(list,WM_SETREDRAW,TRUE,0);
         showReportDetail();
         InvalidateRect(list,nullptr,FALSE);
         invalidate();
     }
+    void cancelInspection() {
+        KillTimer(hwnd_,kInspectTimer);
+        inspection_.reset();
+    }
+    void pollInspection() {
+        if (!report_ || report_->selectors.empty()) { cancelInspection(); return; }
+        if (!inspection_) inspection_=plugins_.requestStyles(report_->selectorCount,report_->sheet);
+        if (!plugins_.pollStyles(*inspection_)) return;
+        const auto list=control(kReportList);
+        const auto selection=static_cast<size_t>(SendMessageW(list,LB_GETCURSEL,0,0));
+        const auto top=static_cast<size_t>(SendMessageW(list,LB_GETTOPINDEX,0,0));
+        const auto before=report_->rows.size();
+        report_->finish(*inspection_);
+        cancelInspection();
+        const auto preserve=[&](size_t index) {
+            return index>report_->panelRow && index<before ? index+(report_->rows.size()-before) : index;
+        };
+        displayReport(preserve(selection),preserve(top));
+    }
+    void buildReport() {
+        cancelInspection();
+        const auto old=report_ ? static_cast<size_t>(SendMessageW(control(kReportList),LB_GETCURSEL,0,0)) : SIZE_MAX;
+        report_=bp::theme_report::inspect(theme_);
+        // Ask on the next timer turn, after the normal CSS preview is
+        // published. The manager never waits for a script or paints its UI.
+        if (!report_->selectors.empty() && !SetTimer(hwnd_,kInspectTimer,40,nullptr)) {
+            bp::panel_inspection::Query failed;
+            failed.unavailable=1;
+            report_->finish(failed);
+        }
+        displayReport(old);
+    }
     void closeReport() {
         if (!report_) return;
+        cancelInspection();
         report_.reset();
         SendMessageW(control(kReportList),LB_RESETCONTENT,0,0);
         SetWindowTextW(control(kReportInfo),L"");
@@ -3090,13 +3135,13 @@ private:
             }
             auto name=bounds, value=bounds, file=bounds;
             name.left+=scale(row.swatch ? 42 : 14);
-            name.right=bounds.left+scale(150);
+            name.right=bounds.left+std::clamp<LONG>((bounds.right-bounds.left)*36/100,scale(152),scale(360));
             value.left=name.right+scale(8);
-            value.right=bounds.left+scale(314);
+            value.right=name.right+scale(164);
             file.left=value.right+scale(10);
             file.right-=scale(14);
             text(item.hDC,row.name,name,strong_,pressed ? kAccent : kText);
-            text(item.hDC,row.value,value,body_,row.swatch ? kText : kMuted);
+            text(item.hDC,row.value,value,body_,row.match ? RGB(152,220,193) : row.swatch ? kText : kMuted);
             text(item.hDC,row.source,file,small_,pressed ? kText : kMuted);
             if (focused) DrawFocusRect(item.hDC,&bounds);
             return;
@@ -3577,6 +3622,7 @@ private:
             return 0;
         case kUpdateResult: completeUpdate(std::unique_ptr<UpdateResult>(reinterpret_cast<UpdateResult*>(lparam))); return 0;
         case WM_TIMER:
+            if (wparam == kInspectTimer) { pollInspection(); return 0; }
             if (wparam == kNavigationTimer) { syncNavigation(); return 0; }
             if (wparam == kOptionsTimer) { if (dialogDeadline_) pollConfiguration(); else pollOptions(); return 0; }
             if (wparam == kCssTimer) { KillTimer(hwnd_, kCssTimer); showCssSummary(); return 0; }
@@ -3619,6 +3665,7 @@ private:
             tray_.remove();
             KillTimer(hwnd_,kNavigationTimer);
             navigation_.reset();
+            cancelInspection();
             closing_.store(true); cancelLinks_.store(true); KillTimer(hwnd_, kStatusTimer); KillTimer(hwnd_, kQuitTimer);
             updates_.cancel();
             if (updateWorker_.joinable()) updateWorker_.join();

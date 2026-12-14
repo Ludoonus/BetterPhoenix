@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "bd_settings_tests.hpp"
+#include "panel_access_lifetime.hpp"
+#include "date_input_tests.hpp"
 #include "player_frame_test.hpp"
 #include "source_import.hpp"
 #include "../../desktop/command_view.hpp"
@@ -333,6 +335,8 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
     Sample base{}, peak{}, last{};
     Clock::time_point began{};
     Sample beforeAccess{};
+    using Access=compat::panel::AccessLifetime;
+    const auto initialAccess=Access::counts();
     for (int cycle=-5;cycle<100;++cycle) {
         if (cycle==0) { base=peak=resources(); began=Clock::now(); }
         {
@@ -414,7 +418,9 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
     // until Windows reaps them. Report both readings and never count that
     // idle interval towards the timed workload or relax the resource limits.
     const auto withinLimits=[&] {
-        return last.handles<=base.handles+3 && last.user<=base.user && last.gdi<=base.gdi &&
+        const auto current=Access::counts();
+        return current.created-initialAccess.created==current.released-initialAccess.released &&
+            last.handles<=base.handles+3 && last.user<=base.user && last.gdi<=base.gdi &&
             last.bytes<=base.bytes+8*1024*1024;
     };
     if (peak.gdi>base.gdi || peak.bytes>base.bytes+8*1024*1024) return false;
@@ -426,7 +432,11 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
     }
     std::printf("windows_idle ms=%.0f handles=%lu user=%lu gdi=%lu private=%zu\n",
         elapsed(stopped),last.handles,last.user,last.gdi,last.bytes);
-    if (!withinLimits()) return false;
+    const auto finalAccess=Access::counts();
+    const auto opened=finalAccess.created-initialAccess.created, released=finalAccess.released-initialAccess.released;
+    std::printf("accessibility_cleanup created=%llu released=%llu\n",
+        static_cast<unsigned long long>(opened),static_cast<unsigned long long>(released));
+    if (opened<4 || opened!=released || !withinLimits()) return false;
     std::puts("PASS 100 immediate dialog backdrop and timer window retirements");
     if (seconds) std::printf("PASS paced %u seconds, 100 hidden and restored settings sessions, no hidden frames, elapsed_ms=%.0f\n",
         seconds,measuredMs);
@@ -578,7 +588,77 @@ inline bool originalBackup(HWND client,const fs::path& root,const fs::path& sour
 
 // The caller verifies the original repository digest before launching this
 // probe. Keep storage and screenshots in a fresh test-owned directory.
-inline bool originalSettingViews(HWND client,bool stress=false,unsigned seconds=0,bool picker=false) {
+// Exercise the repository's original settings component with a compiled
+// sheet. All file I/O, pixels and pointer targets belong to this fixture.
+inline bool themedSettings(HWND client,const fs::path& root,const fs::path& player) {
+    const auto sheet=bp::package::readFile(fs::current_path()/L"panel.css",256*1024);
+    if (sheet.empty()) return false;
+    compat::JsCompatRuntime runtime(client,{},player);
+    runtime.setPanelDpiResolver([](HWND){return 96u;});
+    runtime.enableNativePanel();
+    runtime.setClientWindowResolver([client] {return client;});
+    if (!runtime.loadStorage(root,L"theme-settings") || !runtime.start() ||
+        !runtime.invokeLifecycle("start") || runtime.editSettings("dialog").find("\"dialog\":true")==std::string::npos)
+        return false;
+    for (int round=0;round<2;++round) {
+        const bool checked=round!=0;
+        const auto name=checked ? "checked" : "unchecked";
+        std::vector<uint8_t> baseline;
+        for (int pass=0;pass<3;++pass) {
+            if (pass) runtime.setPanelCss(pass==1 ? sheet : "");
+            RECT size{};
+            SettingControl item;
+            if (!centeredDialog(runtime,client,560,size) || !findSetting(runtime,L"Hover Controls",item) ||
+                item.role!=ROLE_SYSTEM_CHECKBUTTON || ((item.state&STATE_SYSTEM_CHECKED)!=0)!=checked ||
+                runtime.debugRun("document.querySelectorAll('.vc-switch-input').length===3 && "
+                    "document.querySelector('.vc-switch-input').checked")!=(checked?"true":"false")) return false;
+            const auto& box=item.box;
+            if (box.left<0 || box.top<0 || box.right>size.right || box.bottom>size.bottom ||
+                box.right-box.left<20 || box.bottom-box.top<10) return false;
+            int w{},h{};
+            std::vector<uint8_t> pixels;
+            const auto stage=pass==0 ? "plain" : pass==1 ? "theme" : "reset";
+            if (!runtime.paintCompositorSurface(pixels,w,h) || w!=size.right || h!=size.bottom ||
+                !saveDialog(runtime,size,root/(std::string(name)+"-"+stage+".png"))) return false;
+            if (!pass) baseline=pixels;
+            if (pass==2 && baseline!=pixels) {
+                std::printf("FAIL settings %s pixels after removing theme\n",name);
+                return false;
+            }
+            const int y=(box.top+box.bottom)/2;
+            if (pass==1) {
+                // Hit testing gives us the original component's bounds.
+                // Sample the track, disc and glyph away from antialiasing.
+                if (box.right-box.left<38) return false;
+                const auto rgb=[&](int x,int row) {
+                    const auto* p=pixels.data()+4*(w*row+box.left+x);
+                    return static_cast<unsigned>((p[2]<<16)|(p[1]<<8)|p[0]);
+                };
+                std::printf("switch %s track=%06x thumb=%06x mark=%06x corner=%06x\n",name,
+                    rgb(checked?8:32,y),rgb(checked?23:8,y),rgb(checked?31:13,y),rgb(0,box.top));
+            }
+        }
+        if (!checked) {
+            // Use the mounted, themed control. Require fresh geometry after
+            // both changes before examining the next state's plain image.
+            runtime.setPanelCss(sheet);
+            RECT size{};
+            SettingControl item;
+            if (!centeredDialog(runtime,client,560,size) || !findSetting(runtime,L"Hover Controls",item) ||
+                !clickPanel(runtime,client,(item.box.left+item.box.right)/2,(item.box.top+item.box.bottom)/2) ||
+                !centeredDialog(runtime,client,560,size) || !findSetting(runtime,L"Hover Controls",item) ||
+                !(item.state&STATE_SYSTEM_CHECKED)) return false;
+            runtime.setPanelCss("");
+        }
+    }
+    dialogKey(runtime,VK_ESCAPE);
+    if (dialogShade(client) || runtime.debugRun("!!document.bpDialog")!="false" ||
+        !runtime.invokeLifecycle("stop")) return false;
+    std::puts("PASS original repository settings switch toggled with both theme resets");
+    return true;
+}
+
+inline bool originalSettingViews(HWND client,bool stress=false,unsigned seconds=0,bool picker=false,bool themed=false) {
     const auto root=fs::current_path()/(stress ? L"settings-stress" : L"vencord-views");
     if (!fs::create_directory(root)) return false;
     const auto fail=[](const char* label) {
@@ -613,6 +693,7 @@ inline bool originalSettingViews(HWND client,bool stress=false,unsigned seconds=
         const auto player=compile("spotifyControls");
         ShowWindow(client,SW_SHOWNOACTIVATE);
         if (stress) return stressSettingViews(client,player,seconds);
+    if (themed) return themedSettings(client,root,player);
         if (!originalBackup(client,root,compile("editUsers"),picker) ||
             !originalCodePreview(client,root,compile("shikiCodeblocks.desktop"))) return false;
         for (int cycle=0; cycle<2; ++cycle) {
@@ -816,6 +897,7 @@ inline bool originalSettingViews(HWND client,bool stress=false,unsigned seconds=
         std::puts("PASS original ConsoleJanitor nested checkbox labels, native state and restart");
         {
             const auto script=compile("sendTimestamps");
+            if (!originalDatePicker(client,root,script)) return false;
             compat::JsCompatRuntime runtime(client,{},script);
             runtime.setPanelDpiResolver([](HWND){return 96u;});
             runtime.enableSettingsOnly();

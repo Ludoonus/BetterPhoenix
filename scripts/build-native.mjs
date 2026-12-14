@@ -381,6 +381,8 @@ async function build(config) {
         const live = await run('test-oneko-js-live-adapter', liveTests, [path.join(stage, 'oneko-js-live-workspace'), path.join(project, 'tests', 'fixtures', 'bd-package', 'ts-fixture', 'index.ts'), bdOneko], [0], 60000);
         if (!live.stdout.includes('PASS sprite composition channel pixels hide restore detach'))
           throw Error('Missing sprite frame channel lifecycle.');
+        if (!live.stdout.includes('PASS bounded movement observer'))
+          throw Error('The movement observer did not retire its short polling interval.');
         if (!live.stdout.includes('PASS busy script input motion panel=24 menu=16 retired=8 uploads=0'))
           throw Error('Connected input windows fell behind a moving client during JavaScript execution.');
         if (!live.stdout.includes('PASS busy plugin thread 24 moves without pumping messages, layers=2') ||
@@ -573,6 +575,10 @@ async function build(config) {
             !bd.stdout.includes('PASS menu region gaps native cutouts fallback reconnect and idle suppression') ||
             !bd.stdout.includes('PASS independent BetterDiscord menu group disabled toggle callbacks hide stop') ||
             !bd.stdout.includes('PASS BetterDiscord original source scope metadata classes factories default exports static lifecycle rollback') ||
+            !bd.stdout.includes('PASS native SVG paint inherited stroke scale fill rule opacity labels and removal') ||
+            !bd.stdout.includes('PASS native plugin fonts named families fallback italic measurement and click reflow') ||
+            !bd.stdout.includes('PASS BetterDiscord placeholder cascade native text entry and removal with resolved font') ||
+            !bd.stdout.includes('PASS native date and time controls local leap day seconds invalid values clearing and retirement') ||
             !bd.stdout.includes('PASS bd-package-discovery')) throw new Error('Incomplete package checks.');
         receipt.checks.push({ name: 'bd-package-discovery', passed: true, metrics: bd.stdout.trim() });
         await fs.copyFile(bdTests, path.join(output, 'bd-package-tests.exe'));

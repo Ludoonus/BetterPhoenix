@@ -8,6 +8,7 @@
 #include "../plugins/plugin_api.hpp"
 #include "compat/addon_catalog.hpp"
 #include "panel_appearance.hpp"
+#include "panel_inspection.hpp"
 #include "visual_state.hpp"
 #include <filesystem>
 #include <functional>
@@ -111,6 +112,9 @@ public:
     void setCommandWindow(std::function<void(bool)> notify);
     LONG commandRevision(const std::wstring& id) const;
     bool hasCommands(const std::wstring& id) const { return commandRevision(id)!=0; }
+    panel_inspection::Snapshot inspectStyles(const std::wstring& id);
+    panel_inspection::Query requestStyles(unsigned count,uint64_t sheet);
+    bool pollStyles(panel_inspection::Query& query);
     bool requestCommands(const std::wstring& id,const std::string& request);
     std::string commandView(const std::wstring& id,const std::string& request);
     bool hasSettings(const std::wstring& id);

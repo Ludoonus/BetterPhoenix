@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "quick_css.hpp"
+#include "../plugins/panel_inspection.hpp"
+#include <iterator>
 
 namespace bp::theme_report {
 enum class Destination { none, appearance, css, theme };
@@ -23,6 +25,7 @@ struct Row {
     std::optional<COLORREF> swatch;
     Destination destination=Destination::none;
     unsigned sheet{},line{};
+    bool match{};
     std::wstring accessible() const {
         return name+L"   "+value+L"   "+source;
     }
@@ -39,6 +42,50 @@ struct Report {
     std::wstring summary;
     std::vector<Row> rows;
     unsigned initial{};
+    unsigned selectorCount{};
+    uint64_t sheet{};
+    size_t panelRow{};
+    bool truncated{};
+    std::vector<Row> selectors;
+
+    void finish(const panel_inspection::Query& query) {
+        if (selectors.empty()) return;
+        const bool received=query.panels && query.size==selectorCount && query.sheet==sheet &&
+            query.matches.size()==selectorCount && selectors.size()<=selectorCount;
+        const bool incomplete=query.unavailable || !query.waiting.empty() || (query.panels && !received);
+        const auto panels=received ? query.panels : 0u;
+        auto& summaryRow=rows.at(panelRow);
+        const auto checked=std::to_wstring(panels)+(panels==1 ? L" open panel" : L" open panels");
+        summaryRow.source=panels ? checked : incomplete ? L"Check again" : L"No open panel";
+        unsigned matched{};
+        for (size_t n=0;n<selectors.size();++n) {
+            auto& row=selectors[n];
+            const auto hits=received ? query.matches[n] : 0u;
+            row.match=hits>0;
+            if (hits) ++matched;
+            row.value=hits ? std::to_wstring(hits)+(hits==1 ? L" match" : L" matches") :
+                !received ? (incomplete ? L"Unavailable" : L"No open panel") : L"No match";
+            row.detail+=L"\r\n";
+            if (!received) row.detail+=L"Open a plugin panel and check again.";
+            else if (hits) row.detail+=L"Matched "+std::to_wstring(hits)+(hits==1 ? L" element in " : L" elements in ")+checked+
+                L". A more specific rule can still override this style.";
+            else row.detail+=L"Check the selector and the current state of the open panel.";
+            if (incomplete && received) row.detail+=L" Some workers did not respond.";
+        }
+        summaryRow.detail=received ? std::to_wstring(matched)+(matched==1 ? L" selector matched in " : L" selectors matched in ")+checked+L"." :
+            L"Open a plugin panel, then reopen this report to check its selectors.";
+        if (incomplete) summaryRow.detail+=L" Some results were unavailable. Try again after the preview updates.";
+        if (truncated) summaryRow.detail+=L" Only part of the stylesheet fit in this report.";
+        constexpr size_t limit=48;
+        if (selectors.size()>limit) summaryRow.detail+=L"\r\nShowing up to 48 selectors, with matches first.";
+        // Within each group retain file order, including repeated selectors.
+        std::vector<Row> displayed;
+        displayed.reserve(std::min(limit,selectors.size()));
+        for (bool positive:{true,false}) for (size_t n=0;n<selectors.size() && displayed.size()<limit;++n)
+            if (positive==bool(received && query.matches[n])) displayed.push_back(std::move(selectors[n]));
+        rows.insert(rows.begin()+panelRow+1,std::make_move_iterator(displayed.begin()),std::make_move_iterator(displayed.end()));
+        selectors.clear();
+    }
 };
 
 inline void describe(Row& row,const Theme& theme,const quick_css::Trace& trace,const quick_css::Trace::Item& item) {
@@ -126,6 +173,28 @@ inline Report inspect(const Theme& theme) {
             row.value=std::to_wstring(result.panelSelectors)+L" selectors";
             row.source=result.panelLimited ? L"Shared colors only" : L"Available to plugins";
             row.detail=L"These selectors reach plugin panels. A selector only changes matching elements in an open panel.";
+            out.panelRow=out.rows.size();
+            out.truncated=trace.panelTruncated;
+            out.selectorCount=result.panelSelectors;
+            out.sheet=panel_inspection::revision(result.panelCss);
+            for (const auto& group:trace.panels) {
+                // The compiler normalizes HTML aliases and expands nested
+                // selector groups. Split at CSS list boundaries, not commas
+                // inside an attribute or :is(). Preserve the source line.
+                auto item=group.item;
+                item.matches=0;
+                quick_css::syntax::selectors(group.selectors,[&](std::string_view selector) {
+                    Row rule;
+                    describe(rule,theme,trace,item);
+                    rule.name=wide(quick_css::Trace::label(selector));
+                    rule.detail=rule.source+L"\r\n"+rule.name+L"   ·   "+wide(item.property);
+                    out.selectors.push_back(std::move(rule));
+                });
+            }
+            if (!out.selectors.empty()) {
+                row.source=L"Checking open panels…";
+                row.detail=L"Checking which selectors match elements in open plugin panels.";
+            }
             out.rows.push_back(std::move(row));
         }
         if (result.skipped>trace.issues.size()) out.summary+=L" (first "+std::to_wstring(trace.issues.size())+L" shown)";

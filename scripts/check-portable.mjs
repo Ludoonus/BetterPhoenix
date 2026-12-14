@@ -28,7 +28,7 @@ if (verifyFileDialogs && !args.includes('--vencord-zip')) throw Error('Use --ven
 const capturePanel = args.includes('--capture-panel');
 if (capturePanel && !args.includes('--phoenix-panel')) throw Error('--capture-panel needs --phoenix-panel.');
 const placementChecks = ['--phoenix-stack', '--phoenix-list', '--phoenix-menu'].filter(flag => args.includes(flag));
-if (placementChecks.length && !args.includes('--phoenix-panel')) throw Error('Use placement checks with --phoenix-panel.');
+if ((placementChecks.length || args.includes('--phoenix-motion')) && !args.includes('--phoenix-panel')) throw Error('Use placement checks with --phoenix-panel.');
 const notificationTheme = option('--notification-theme');
 if (notificationTheme && !args.includes('--vencord-zip')) throw Error('A notification theme check needs --vencord-zip.');
 const project = await realpath(root);
@@ -253,6 +253,7 @@ try {
       'PASS original VcNarrator voice section uses the local list without speaking',
       'PASS original ClientTheme palette native picker cancel save callback CSS variables and restart',
       'PASS original ConsoleJanitor nested checkbox labels, native state and restart',
+      'PASS original SendTimestamps native date input cancel leap day previews draft insertion and cleanup',
       'PASS original SendTimestamps time examples rendered without a chat connection',
       'PASS original rule editor without activating plugin or providing a composer',
       'PASS original TextReplace rule drag cancel, reorder, persistence and dispatch',
@@ -522,7 +523,8 @@ try {
     const result = other.then(value => ({ value }), error => ({ error }));
     try {
       const managed = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--managed-media=' + other.child.pid], options);
-      if (!managed.stdout.includes('PASS managed music original plugin two players pause seek resume persisted source retirement explicit reconnect cleanup'))
+      if (!managed.stdout.includes('PASS live plugin selector counts match zero source line and CSS restoration same worker') ||
+          !managed.stdout.includes('PASS managed music original plugin two players pause seek resume persisted source retirement explicit reconnect cleanup'))
         throw Error('Missing manager playback or session lifetime verification.');
       console.log(managed.stdout.trim());
     } finally {
@@ -573,6 +575,22 @@ try {
         console.log('Test panel images in ' + frames);
       }
       console.log(panel.stdout.trim());
+      if (args.includes('--phoenix-motion')) {
+        // Only on an idle test desktop. Reuse the exact application payload
+        // verified above, including the original script and sprite sheet.
+        const folder = path.join(data, '.local', 'bundled', 'oneko-js', 'assets');
+        const moving = await execute(probe, ['--phoenix-motion', player,
+          path.join(folder, 'oneko-original.js'), path.join(folder, 'oneko.gif')],
+          { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+        if (!moving.stdout.includes('PASS live simultaneous player and click-through sprite movement and independent cleanup') ||
+            !moving.stdout.includes('Phoenix motion observed=96 stable=96 client_ms') ||
+            !moving.stdout.includes('Phoenix motion after_client_7ms=96 after_client_16ms=96') ||
+            !moving.stdout.includes('Phoenix motion panel_7ms=96 panel_16ms=96 sprite_7ms=96 sprite_16ms=96') ||
+            !moving.stdout.includes('Phoenix motion steps=96 aligned_7ms=96 aligned_16ms=96') ||
+            !moving.stdout.includes('PASS Phoenix account row aligned original player and retirement'))
+          throw Error('Incomplete paired movement or cleanup.');
+        console.log(moving.stdout.trim());
+      }
       for (const flag of placementChecks) {
         const menu = flag === '--phoenix-menu';
         if (flag === '--phoenix-list') console.log('Keep Phoenix in front and the pointer outside the player.');

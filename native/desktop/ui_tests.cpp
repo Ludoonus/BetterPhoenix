@@ -95,7 +95,10 @@ LRESULT send(HWND window, UINT message, WPARAM wparam = 0, LPARAM lparam = 0) {
 }
 HWND control(const OwnedApp& app, int id) {
     HWND window = GetDlgItem(app.window, id);
-    if (!window) throw std::runtime_error("An expected native desktop control is missing");
+    if (!window) {
+        DWORD code{}; GetExitCodeProcess(app.process,&code);
+        throw std::runtime_error("Missing desktop control "+std::to_string(id)+", manager exit code "+std::to_string(code));
+    }
     return window;
 }
 std::wstring text(HWND window) {
@@ -1196,6 +1199,62 @@ void verifyManagedMusic(const fs::path& exe, DWORD secondPid) {
     press(127);
     wait(app,[&]{ return actual.PlaybackState() == Playback::Playing; }, "Selected player did not resume");
     require(worker() == original, "Changing source restarted the worker");
+    {
+        // A selection in the report must map back to the unsaved source,
+        // even when a matching selector follows an unrelated earlier rule.
+        const auto originalLayer=layer(original);
+        click(app,105);
+        const auto editor=control(app,820);
+        const std::wstring lead=L"#search-results { color:#123; }\r\n#vc-spotify-player {\r\n";
+        const std::wstring line=L"  height: 204px !important;";
+        const auto input=lead+line+L"\r\n}";
+        const auto edit=[&](const wchar_t* css) {
+            send(editor,EM_SETSEL,0,-1);
+            send(editor,EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(css));
+            require(text(editor)==css,"The test manager lost its local stylesheet");
+        };
+        edit(input.c_str());
+        wait(app,[&] {
+            RECT current{};
+            return layer(original)==originalLayer && GetClientRect(originalLayer,&current) &&
+                current.bottom>measured.bottom+MulDiv(20,GetDpiForWindow(client),96);
+        },"Quick CSS preview did not change the existing player");
+        click(app,859);
+        const auto list=control(app,860);
+        const auto findRow=[&](const wchar_t* name,const wchar_t* expected) {
+            const auto count=send(list,LB_GETCOUNT);
+            for (int i=0;i<count;++i) {
+                const auto length=send(list,LB_GETTEXTLEN,i);
+                if (length<=0 || length>4096) continue;
+                std::wstring row(static_cast<size_t>(length)+1,L'\0');
+                if (send(list,LB_GETTEXT,i,reinterpret_cast<LPARAM>(row.data()))==length &&
+                    row.starts_with(name) && row.find(expected)!=row.npos) return i;
+            }
+            return -1;
+        };
+        wait(app,[&] { return findRow(L"#vc-spotify-player",L"1 match")>=0 &&
+            findRow(L"#search-results",L"No match")>=0; },"Report did not distinguish matched and unmatched selectors");
+        RECT listArea{};
+        const auto rowHeight=send(list,LB_GETITEMHEIGHT);
+        require(rowHeight>0 && GetClientRect(list,&listArea) && listArea.bottom%rowHeight==0,
+            "Inspector clipped a partial row");
+        const int matchIndex=findRow(L"#vc-spotify-player",L"1 match");
+        send(list,LB_SETCURSEL,matchIndex);
+        send(list,LB_SETTOPINDEX,matchIndex);
+        send(app.window,WM_COMMAND,MAKEWPARAM(860,LBN_SELCHANGE),reinterpret_cast<LPARAM>(list));
+        require(text(control(app,861)).find(L"line 3")!=std::wstring::npos,"Missing plugin style location");
+        click(app,862);
+        const auto selection=static_cast<DWORD>(send(editor,EM_GETSEL));
+        require(LOWORD(selection)==lead.size() && HIWORD(selection)==lead.size()+line.size() && text(editor)==input,
+            "Report changed or selected the wrong Quick CSS declaration");
+        edit(L"");
+        wait(app,[&] {
+            RECT current{};
+            return layer(original)==originalLayer && GetClientRect(originalLayer,&current) &&
+                EqualRect(&current,&measured) && worker()==original;
+        },"Clearing inspected CSS changed the player, its worker or bounds");
+        std::puts("PASS live plugin selector counts match zero source line and CSS restoration same worker");
+    }
     close(app);
     open();
     const DWORD resumed = worker();
@@ -1445,11 +1504,26 @@ void verifyCurrentLink(const fs::path& exe,bool shortcuts=false) {
         return value;
     };
     const auto edge=point(link),inside=point(link,12),other=point(peer);
+    // A launcher can briefly cover the source during startup. Require two
+    // consecutive unobstructed observations before sampling any pixels.
+    // Never activate Phoenix or move another window to obtain a reading.
+    const auto exposed=[&] {
+        return WindowFromPoint(edge)==client && WindowFromPoint(inside)==client &&
+            WindowFromPoint(other)==client;
+    };
+    unsigned visible{};
+    for (int i=0;i<50 && visible<2;++i) {
+        visible=exposed() ? visible+1 : 0;
+        if (visible<2) Sleep(20);
+    }
+    RECT current{},confirmed{},sibling{};
+    require(visible==2 && navigation::viewport(client,target.pid,current) && EqualRect(&view,&current) &&
+        reader.find(client,target.pid,current,confirmed,&sibling) && EqualRect(&link,&confirmed) &&
+        EqualRect(&peer,&sibling) && exposed(),"Keep both Phoenix navigation links visible and stationary");
     const auto baseline=pixel(edge),interior=pixel(inside),neighbor=pixel(other);
     constexpr auto ink=RGB(40,207,134);
-    require(baseline!=CLR_INVALID && neighbor!=CLR_INVALID && interior!=CLR_INVALID && baseline!=ink &&
-            WindowFromPoint(edge)==client && WindowFromPoint(other)==client,
-            "Keep Phoenix and both navigation links uncovered for the visible pixel check");
+    require(baseline!=CLR_INVALID && neighbor!=CLR_INVALID && interior!=CLR_INVALID &&
+        baseline!=ink && exposed(),"Cannot establish the unstyled Phoenix navigation colors");
     if (shortcuts) {
         verifyThemeShortcut(exe,profile,client,[&](bool active) {
             return pixel(edge)==(active ? ink : baseline) && pixel(inside)==interior && pixel(other)==neighbor &&
