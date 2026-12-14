@@ -792,7 +792,7 @@ struct JsCompatRuntime::Impl {
         const auto areas=anchor ? anchor->popovers() : panel::Popovers{};
         for (auto& stack:toasts)
             if (!stack.yieldToNative(areas)) stack.hide();
-        if (!tooltip.yieldToNative(client,areas)) tooltip.close();
+        if (!tooltip.yieldToNative(areas)) tooltip.close();
         if (!popup.yieldToNative(client,areas)) requestInputFrame();
     }
 
@@ -3329,7 +3329,7 @@ void JsCompatRuntime::tick() {
             }
             i->editor.place(i->overlay,i->hitRegions);
             if (i->popup.active() || i->editor.window() || i->pressed>=0) i->tooltip.close();
-            else i->tooltip.update(i->overlay,target,i->hint);
+            else i->tooltip.update(i->overlay,target,i->hint,client,origin,i->display.active() ? SIZE{width,height} : SIZE{});
             if (i->popup.active() || !i->hint.text.empty()) i->clipTransient();
         }
         return;

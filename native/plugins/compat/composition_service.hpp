@@ -94,10 +94,10 @@ class Service {
         DWORD pid{};
         if (!tag || !GetWindowThreadProcessId(layer,&pid) || pid==GetCurrentProcessId()) return;
         for (const auto& p:peers_) if (p->layer==layer && p->tag==tag) return;
-        const bool toast=GetPropW(layer,toastKey)==window_;
-        if (!toast && GetPropW(layer,layerKey)!=window_) return;
+        const auto passive=passiveOwnerKey(layer,window_);
+        if (!passive && GetPropW(layer,layerKey)!=window_) return;
         auto p=std::make_unique<Peer>();
-        p->ownerKey=toast ? toastKey : layerKey;
+        p->ownerKey=passive ? passive : layerKey;
         p->worker.reset(OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid));
         wchar_t exe[4096]{};
         DWORD size=4096;
@@ -110,9 +110,8 @@ class Service {
         p->input=std::make_unique<FrameExchange>(p->mapping.value,changed_.value,capacity(unsigned(id&3)),false);
         if (!*p->input || p->input->closed()) return;
         if (!initialize()) { failed_=true; return; }
-        // Toasts sit above the entire panel group even if a panel is added
-        // or recreated after the toast is already visible.
-        p->visual=std::make_unique<CompositionLayer>(device_.Get(),toast ? group_.Get() : panels_.Get());
+        // Labels and notifications stay above panels even if a panel is recreated.
+        p->visual=std::make_unique<CompositionLayer>(device_.Get(),passive ? group_.Get() : panels_.Get());
         p->layer=layer;
         p->tag=tag;
         peers_.push_back(std::move(p));

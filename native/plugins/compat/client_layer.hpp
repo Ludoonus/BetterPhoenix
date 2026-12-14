@@ -58,9 +58,8 @@ class ClientLayer {
         layer_=layer;
         client_=client;
         opened_=now;
-        // A toast already has its own ownership property. Adding layerKey would
-        // also register it as a keyboard and pointer target.
-        return (GetPropW(layer,toastKey)==client || SetPropW(layer,layerKey,client)) &&
+        // Giving a passive visual layerKey would register it for keyboard and pointer input.
+        return (passiveOwnerKey(layer,client) || SetPropW(layer,layerKey,client)) &&
             SetPropW(layer,linkKey,reinterpret_cast<HANDLE>(nonce)) &&
             SetEvent(discover_.value);
     }
@@ -100,7 +99,7 @@ public:
             retry_=now+2000;
             try {
                 if (!open(layer,client,bytes,now)) close();
-                else retry_=0; // A new toast may replace a connected stack immediately.
+                else retry_=0; // A new visual can replace a connected one immediately.
             }
             catch (...) { close(); }
         }

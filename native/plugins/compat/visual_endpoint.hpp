@@ -9,6 +9,12 @@ namespace bp::compat::panel::display {
 inline constexpr wchar_t linkKey[]=L"BetterPhoenix.Frame.v1";
 inline constexpr wchar_t layerKey[]=L"BetterPhoenix.LayerClient";
 inline constexpr wchar_t toastKey[]=L"BetterPhoenix.ToastClient";
+inline constexpr wchar_t tooltipKey[]=L"BetterPhoenix.TooltipClient";
+inline const wchar_t* passiveOwnerKey(HWND layer,HWND client) {
+    if (GetPropW(layer,tooltipKey)==client) return tooltipKey;
+    if (GetPropW(layer,toastKey)==client) return toastKey;
+    return nullptr;
+}
 inline std::wstring endpoint(HWND client) {
     DWORD pid{};
     GetWindowThreadProcessId(client,&pid);

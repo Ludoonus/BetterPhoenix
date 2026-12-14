@@ -439,14 +439,16 @@ A [two-process Windows test](../native/probe/composition_test.cpp) moves its own
 
 On this Windows desktop, three consecutive runs of the same native build each produced 540 recognizable samples after warmup. The maximum horizontal gap was **0 px in all 1,620 samples** with no missing pairs. Each run then verified a smaller frame with different pixels, a clear, a restored frame and removal on worker exit with one last update queued. Twenty separate transport runs passed with 1,000 rapid publications apiece.
 
-### Passive notifications in the development build
+### Passive notifications and tooltips
 
 The [toast stack](../native/plugins/compat/toast_layer.hpp) sends visible rows in client coordinates and reuses them while the window moves. The renderer places these notifications above the group containing regular plugin panels. A worker keeps its click-through window available for fallback.
 
 - The [local receiver test](../native/plugins/compat/toast_tests.hpp) checks the BetterDiscord stack against its actual window bounds and confirms an idle tick sends no replacement frame. The extracted-app test runs the original Vencord ViewRaw feedback code and checks the top stack and its expiry.
 - The [two-process Windows test](../native/probe/composition_test.cpp) overlaps two markers, moves the client 100 pixels while the worker windows stay put, and samples the visible colors. It checks the input target at the overlap, then disconnects and reconnects the renderer and verifies cleanup. Four consecutive runs passed on this desktop.
+- Starting in v0.1.27, the [tooltip renderer](../native/plugins/compat/panel_tooltip.hpp) shares one rounded bitmap between the worker window and the compositor. The hover fixture checked the background, text, transparent corners, idle frame suppression and cleanup. A [menu test](../native/plugins/compat/tooltip_tests.hpp) checked that both paths cut out the same region and restored it after dismissal. Narrowing the viewport switched to the whole fallback label. Widening it resumed composition.
+- Three consecutive two-process runs sampled the label background before and after a 100-pixel move and again after reconnection. The test checked that Windows had cloaked the separate tooltip window and that the same label survived the move. These samples establish placement at the tested positions. They do not measure every frame of a physical drag.
 
-These are controlled Windows tests. Physical dragging in Phoenix during a voice session and transitions between monitors still need live verification. Tooltips, plugin menus and dialogs continue to use independent windows.
+Physical dragging in Phoenix during a voice session and transitions between monitors still need live verification. Plugin menus, dialogs, and labels extending outside the client continue to use independent windows.
 
 ### Plugin movement in Phoenix 2.0.101321
 

@@ -25,6 +25,7 @@
 #include "module_tests.hpp"
 #include "speech_tests.hpp"
 #include "toast_tests.hpp"
+#include "tooltip_tests.hpp"
 #include "bd_utils_tests.hpp"
 #include "bd_export_tests.hpp"
 #include "async_tests.hpp"
@@ -1616,6 +1617,8 @@ int main(int argc, char** argv) try {
     }
 
     {
+        bp::test::FrameReceiver panelOutput,hintOutput;
+        if (!panelOutput.listen(client) || !hintOutput.listen(client)) return 1;
         const auto source=workspace / L"HoverHints.plugin.js";
         std::ofstream(source) << R"JS(/** @name HoverHints */
             module.exports = {
@@ -1637,8 +1640,12 @@ int main(int argc, char** argv) try {
         probe.enableNativePanel();
         if (!probe.start() || !probe.invokeLifecycle("start")) { std::puts("FAIL tooltip startup"); return 1; }
         probe.tick();
+        const auto legacy=bp::test::panelFor(client);
+        if (!panelOutput.capture(client,legacy)) { std::puts("FAIL tooltip panel frame"); return 1; }
+        panelOutput.reader->acknowledge(GetTickCount64());
+        probe.tick();
         const auto panel=bp::test::panelFor(client);
-        if (!panel) { std::puts("FAIL tooltip panel"); return 1; }
+        if (!panel || panel==legacy) { std::puts("FAIL tooltip panel handoff"); return 1; }
         const auto move=[&](int y) {
             SendMessageW(panel,WM_MOUSEMOVE,0,MAKELPARAM(20,y));
             probe.tick();
@@ -1651,7 +1658,24 @@ int main(int argc, char** argv) try {
             probe.debugRun("tip.active && hints.join()")!="in") {
             std::puts("FAIL BetterDiscord hover placement pixels or duplicate events"); return 1;
         }
-        if (move(32) || IsWindow(first) ||
+        if (GetPropW(first,bp::compat::panel::display::layerKey) ||
+            GetPropW(first,bp::compat::panel::display::tooltipKey)!=client || !hintOutput.capture(client,first)) {
+            std::puts("FAIL tooltip passive frame or owner"); return 1;
+        }
+        const auto pixels=static_cast<const DWORD*>(hintOutput.frame.pixels);
+        const auto count=hintOutput.frame.bytes()/sizeof(DWORD);
+        const auto ink=std::count_if(pixels,pixels+count,[](DWORD pixel) {
+            return (pixel>>24)==255 && ((pixel>>16)&255)>190 && ((pixel>>8)&255)>190 && (pixel&255)>190;
+        });
+        if (pixels[0]!=0 || pixels[count-1]!=0 || ink<5 ||
+            std::count(pixels,pixels+count,0xff1b744cu)<100) {
+            std::puts("FAIL tooltip alpha, text or background"); return 1;
+        }
+        bp::compat::panel::VisualFrame idle{};
+        if (move(9)!=first || hintOutput.reader->receive(idle)!=bp::compat::panel::FrameExchange::Result::empty) {
+            std::puts("FAIL tooltip repainted on idle tick"); return 1;
+        }
+        if (move(32) || IsWindow(first) || !hintOutput.reader->closed() ||
             probe.debugRun("!tip.active && !manual.active && hints.join()")!="in,out") {
             std::puts("FAIL disabled tooltip or leave"); return 1;
         }
@@ -1668,8 +1692,11 @@ int main(int argc, char** argv) try {
         const auto last=move(8);
         if (!last || !probe.invokeLifecycle("stop")) return 1;
         probe.stop();
-        ShowWindow(client,SW_HIDE);
         if (IsWindow(last)) return 1;
+        if (!bp::test::tooltipClipping(client)) { std::puts("FAIL tooltip clipping or fallback"); return 1; }
+        ShowWindow(client,SW_HIDE);
+        std::puts("PASS tooltip native menu clipping, client edge fallback and resume");
+        std::puts("PASS tooltip client frame alpha text background idle suppression and retirement");
         std::puts("PASS BetterDiscord tooltips enter leave disabled manual placement pixels removal cleanup");
     }
 

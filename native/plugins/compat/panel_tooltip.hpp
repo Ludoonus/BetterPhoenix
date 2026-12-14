@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "layer_motion.hpp"
+#include "client_layer.hpp"
 #include "panel_occlusion.hpp"
 #include <algorithm>
 #include <string>
@@ -21,9 +22,13 @@ class Tooltip {
     HWND window{};
     LayerMotion placement;
     LayerOcclusion occlusion_;
+    display::ClientLayer display_;
+    HBITMAP bitmap{};
+    DWORD* pixels{};
+    RECT bounds{};
     HFONT font{};
     Hint shown;
-    POINT origin{};
+    POINT origin{},clientOrigin{};
     UINT dpi{};
     ULONGLONG due{};
     static constexpr UINT format = DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS;
@@ -37,8 +42,7 @@ class Tooltip {
     }
     int px(int value) const { return MulDiv(value,static_cast<int>(dpi),96); }
     void paint(HDC dc) const {
-        RECT r{};
-        GetClientRect(window,&r);
+        RECT r{0,0,measured.cx,measured.cy};
         SetDCBrushColor(dc,background());
         FillRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
         InflateRect(&r,-px(10),-px(7));
@@ -56,25 +60,60 @@ class Tooltip {
         if (msg==WM_PRINTCLIENT) { self.paint(reinterpret_cast<HDC>(wp)); return 0; }
         if (msg==WM_PAINT) {
             PAINTSTRUCT ps{};
-            self.paint(BeginPaint(w,&ps));
+            BeginPaint(w,&ps);
             EndPaint(w,&ps);
             return 0;
         }
         if (msg==WM_NCDESTROY) {
+            self.display_.close();
+            RemovePropW(w,display::tooltipKey);
             RemoveWindowSubclass(w,proc,id);
             self.window=nullptr;
         }
         return DefSubclassProc(w,msg,wp,lp);
     }
     SIZE measured{};
-    bool create(HWND owner) {
+    bool rasterize() {
+        const auto [width,height]=measured;
+        if (width<1 || height<1 || width>2048 || height>2048) return false;
+        BITMAPINFO info{};
+        info.bmiHeader={sizeof(BITMAPINFOHEADER),width,-height,1,32,BI_RGB};
+        HDC dc=CreateCompatibleDC(nullptr);
+        if (!dc) return false;
+        void* bits{};
+        bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+        const auto previous=bitmap ? SelectObject(dc,bitmap) : nullptr;
+        const int radius=px(12);
+        const auto shape=CreateRoundRectRgn(0,0,width+1,height+1,radius,radius);
+        bool ok=false;
+        if (bits && previous && previous!=HGDI_ERROR && shape && SelectClipRgn(dc,shape)!=ERROR) {
+            pixels=static_cast<DWORD*>(bits);
+            const size_t count=size_t(width)*height;
+            std::fill_n(pixels,count,0u);
+            paint(dc);
+            SelectClipRgn(dc,nullptr);
+            if (GdiFlush()) {
+                // GDI writes RGB. The background and text are non-black, leaving
+                // only the clipped corner pixels at transparent black.
+                for (size_t i=0;i<count;++i) if (pixels[i]&0x00ffffff) pixels[i]|=0xff000000;
+                POINT zero{};
+                BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+                ok=UpdateLayeredWindow(window,nullptr,nullptr,&measured,dc,&zero,0,&blend,ULW_ALPHA)!=FALSE;
+            }
+        }
+        if (shape) DeleteObject(shape);
+        if (previous && previous!=HGDI_ERROR) SelectObject(dc,previous);
+        DeleteDC(dc);
+        return ok;
+    }
+    bool create(HWND owner,HWND client) {
         font=CreateFontW(-px(14),0,0,0,FW_MEDIUM,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Segoe UI");
         if (!font) return false;
         window=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TRANSPARENT|WS_EX_TOOLWINDOW|WS_EX_LAYERED,
             L"Static",shown.text.c_str(),WS_POPUP,0,0,0,0,owner,nullptr,GetModuleHandleW(nullptr),nullptr);
         if (!window || !SetWindowSubclass(window,proc,1,reinterpret_cast<DWORD_PTR>(this)) ||
-            !SetLayeredWindowAttributes(window,0,255,LWA_ALPHA)) return false;
+            !SetPropW(window,display::tooltipKey,client)) return false;
         HDC dc=GetDC(window);
         if (!dc) return false;
         const auto previous=SelectObject(dc,font);
@@ -85,12 +124,9 @@ class Tooltip {
         const LONG width=std::min<LONG>(box.right,px(300))+px(20);
         const LONG height=std::min<LONG>(box.bottom,px(156))+px(14);
         measured={width,height};
-        const int radius=px(12);
-        if (auto region=CreateRoundRectRgn(0,0,width+1,height+1,radius,radius))
-            if (!SetWindowRgn(window,region,FALSE)) DeleteObject(region);
-        return true;
+        return rasterize();
     }
-    bool place() {
+    bool place(HWND client,POINT from) {
         const auto [width,height]=measured;
         RECT a=shown.area;
         OffsetRect(&a,origin.x,origin.y);
@@ -112,29 +148,41 @@ class Tooltip {
             x=std::clamp(x,r.left,std::max(r.left,r.right-width));
             y=std::clamp(y,r.top,std::max(r.top,r.bottom-height));
         }
-        if (!SetWindowPos(window,HWND_TOP,x,y,width,height,SWP_SHOWWINDOW|SWP_NOACTIVATE|SWP_NOOWNERZORDER))
+        bounds={x-from.x,y-from.y,x-from.x+width,y-from.y+height};
+        POINT to{x,y};
+        if (!LayerMotion::rebase(client,from,to)) return false;
+        if ((!IsWindowVisible(window) || placement.moved(to)) &&
+            !SetWindowPos(window,HWND_TOP,to.x,to.y,0,0,SWP_NOSIZE|SWP_SHOWWINDOW|SWP_NOACTIVATE|SWP_NOOWNERZORDER))
             return false;
-        UpdateWindow(window);
+        placement.follow(window,client,to,from);
         return true;
     }
     void release() {
         placement.reset();
         occlusion_.destroyed();
         if (window) DestroyWindow(window);
+        if (bitmap) DeleteObject(bitmap);
+        bitmap=nullptr;
+        pixels=nullptr;
         window=nullptr;
         if (font) DeleteObject(font);
         font=nullptr;
     }
 public:
-    bool yieldToNative(HWND client,const Popovers& menus) {
-        return occlusion_.applyAtWindow(window,client,menus);
+    bool yieldToNative(Popovers menus) {
+        if (!window) return true;
+        menus.focusedRow={};
+        if (!occlusion_.apply(window,bounds,menus)) return false;
+        // A change of text, style or DPI creates a new bitmap and publisher.
+        display_.present(pixels,bounds,occlusion_.cutouts(),false);
+        return true;
     }
     Tooltip() = default;
     Tooltip(const Tooltip&)=delete;
     Tooltip& operator=(const Tooltip&)=delete;
     ~Tooltip() { release(); }
     void close() { release(); shown={}; }
-    void update(HWND owner,POINT target,const Hint& next) {
+    void update(HWND owner,POINT target,const Hint& next,HWND client,POINT from,SIZE view) {
         if (next.text.empty()) { if (!shown.text.empty()) close(); return; }
         const auto now=GetTickCount64();
         if (shown.text!=next.text || shown.delayed!=next.delayed || shown.side!=next.side ||
@@ -145,16 +193,23 @@ public:
         }
         if (now<due) return;
         const auto scale=GetDpiForWindow(owner);
-        if (window && origin.x==target.x && origin.y==target.y && dpi==scale && EqualRect(&shown.area,&next.area)) return;
-        if (dpi!=scale) release();
-        shown.area=next.area;
-        origin=target;
-        dpi=scale?scale:96;
-        if ((!window && !create(owner)) || !place()) { close(); return; }
-        const auto client=static_cast<HWND>(GetPropW(owner,L"BetterPhoenix.LayerClient"));
-        POINT from{},to{};
-        if (client && ClientToScreen(client,&from) && ClientToScreen(window,&to))
-            placement.follow(window,client,to,from);
+        // Replacing the input window also destroys its owned tooltip.
+        if (!window && font) release();
+        if (window && (dpi!=scale || GetWindow(window,GW_OWNER)!=owner ||
+            GetPropW(window,display::tooltipKey)!=client)) release();
+        if (!window || origin.x!=target.x || origin.y!=target.y ||
+            clientOrigin.x!=from.x || clientOrigin.y!=from.y || !EqualRect(&shown.area,&next.area)) {
+            shown.area=next.area;
+            origin=target;
+            clientOrigin=from;
+            dpi=scale?scale:96;
+            if ((!window && !create(owner,client)) || !place(client,from)) { close(); return; }
+        }
+        // A client visual would crop a label that crosses the window edge.
+        if (bounds.left<0 || bounds.top<0 || bounds.right>view.cx || bounds.bottom>view.cy)
+            display_.reset(window);
+        else
+            display_.prepare(window,client,size_t(measured.cx)*measured.cy*4,true,false);
     }
 };
 } // namespace bp::compat::panel

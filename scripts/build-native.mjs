@@ -400,7 +400,7 @@ async function build(config) {
         const compositionTest = path.join(stage, 'composition-test.exe');
         await run('compile-composition-test', cl, [...desktopCommon, '/Fo' + path.join(obj, 'composition-test.obj'),
           path.join(project, 'native', 'probe', 'composition_test.cpp'), '/Fe' + compositionTest,
-          'user32.lib', 'gdi32.lib', 'dwmapi.lib', 'd3d11.lib', 'dxgi.lib', 'dcomp.lib']);
+          'user32.lib', 'gdi32.lib', 'comctl32.lib', 'dwmapi.lib', 'd3d11.lib', 'dxgi.lib', 'dcomp.lib']);
         const exchange = await run('test-composition-transport', compositionTest, [], [0], 20000);
         if (!exchange.stdout.includes('PASS shared popup holes, unchanged frame, full occlusion and recovery') ||
             !exchange.stdout.includes('PASS cross-process composition frames, size bounds, latest pixels, resize, clear and exit'))
@@ -543,6 +543,8 @@ async function build(config) {
             !bd.stdout.includes('PASS isolated Quick CSS startup coalesced preview removal same window') ||
             !bd.stdout.includes('PASS isolated keyboard worker callback visibility and shutdown') ||
             !bd.stdout.includes('PASS DOM ranges input change step coalescing clamp cancellation replacement') ||
+            !bd.stdout.includes('PASS tooltip native menu clipping, client edge fallback and resume') ||
+            !bd.stdout.includes('PASS tooltip client frame alpha text background idle suppression and retirement') ||
             !bd.stdout.includes('PASS BetterDiscord tooltips enter leave disabled manual placement pixels removal cleanup') ||
             !bd.stdout.includes('PASS BetterDiscord CSS grouped opacity reversal preferences idle timer cleanup') ||
             !bd.stdout.includes('PASS BetterDiscord React Patcher button text pixels state restoration') ||

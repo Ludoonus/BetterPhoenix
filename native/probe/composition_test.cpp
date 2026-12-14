@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../plugins/compat/client_layer.hpp"
+#include "../plugins/compat/panel_tooltip.hpp"
 #include "../plugins/compat/composition_service.hpp"
 #include <thread>
 #include <atomic>
@@ -55,6 +56,7 @@ struct Worker {
     Handle ready{CreateEventW(&sa,FALSE,FALSE,nullptr)};
     Handle advance{CreateEventW(&sa,FALSE,FALSE,nullptr)};
     Handle process;
+    DWORD threadId{};
     FrameExchange input{mapping.value,ready.value,capacity,false};
     bool start(HWND client=nullptr) {
         if (!input || !advance.value) return false;
@@ -81,6 +83,7 @@ struct Worker {
         if (!ok) return false;
         CloseHandle(child.hThread);
         process.value=child.hProcess;
+        threadId=child.dwThreadId;
         return true;
     }
     bool expect(VisualFrame& frame,unsigned sequence,unsigned width,DWORD color) {
@@ -292,6 +295,24 @@ int visible() {
     std::puts("PASS client visual follows movement, shrinks, clears and retires without a client redraw");
     return 0;
 }
+// Sample only our test label. A cloaked HWND proves that the fallback
+// window cannot supply the observed pixels.
+HWND composedLabel(HWND client,DWORD threadId) {
+    struct Match { HWND client,window; } found{client,nullptr};
+    EnumThreadWindows(threadId,[](HWND window,LPARAM lp)->BOOL {
+        auto& match=*reinterpret_cast<Match*>(lp);
+        if (GetPropW(window,display::tooltipKey)!=match.client) return TRUE;
+        DWORD cloak{};
+        if (SUCCEEDED(DwmGetWindowAttribute(window,DWMWA_CLOAKED,&cloak,sizeof(cloak))) && (cloak&DWM_CLOAKED_APP)) {
+            match.window=window;
+            return FALSE;
+        }
+        return TRUE;
+    },reinterpret_cast<LPARAM>(&found));
+    return found.window;
+}
+constexpr int labelWidth=208, labelHeight=180;
+
 int presentWorker(HWND client,HANDLE acknowledged,HANDLE close) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     POINT origin{};
@@ -324,6 +345,8 @@ int presentWorker(HWND client,HANDLE acknowledged,HANDLE close) {
     if (!UpdateLayeredWindow(toast.hwnd,nullptr,&dst,&toastSize,dc,&zero,0,&blend,ULW_ALPHA) || !GdiFlush()) return 57;
     std::fill(bits,bits+marker*6,secondary);
     display::ClientLayer output,notice;
+    Tooltip label;
+    const Hint hint{{60,16,148,20},L"Sync","bottom","info"};
     bool signaled=false;
     const auto start=GetTickCount64();
     for (;;) {
@@ -333,6 +356,7 @@ int presentWorker(HWND client,HANDLE acknowledged,HANDLE close) {
         notice.present(feedback.data(),{0,9,marker,12},{},false);
         if (GetPropW(toast.hwnd,display::layerKey)) return 56;
         if (output.prepare(layer.hwnd,client,capacity,true)) {
+            label.close();
             if (!signaled || output.active() || !(GetWindowLongPtrW(layer.hwnd,GWL_EXSTYLE)&WS_EX_LAYERED)) return 36;
             ShowWindow(layer.hwnd,SW_SHOWNOACTIVATE);
             signaled=false;
@@ -341,12 +365,17 @@ int presentWorker(HWND client,HANDLE acknowledged,HANDLE close) {
         output.present(bits,{0,9,marker,15},{},false);
         if (output.active() && notice.active() && !signaled) {
             ShowWindow(layer.hwnd,SW_SHOWNOACTIVATE);
-            signaled=true;
-            SetEvent(acknowledged);
+            label.update(layer.hwnd,origin,hint,client,origin,{labelWidth,labelHeight});
+            if (!label.yieldToNative({})) return 58;
+            if (composedLabel(client,GetCurrentThreadId())) {
+                signaled=true;
+                SetEvent(acknowledged);
+            }
         }
         if (GetTickCount64()-start>12000) return 37;
         if (MsgWaitForMultipleObjectsEx(1,&close,12,QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0) break;
     }
+    label.close();
     notice.reset(toast.hwnd);
     output.reset(layer.hwnd);
     SelectObject(dc,old);
@@ -359,9 +388,10 @@ int connection() {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     RECT work{};
     if (!SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0)) return 40;
-    const int x=work.right-strip-16,y=work.bottom-height-12;
+    const int x=work.right-labelWidth-116,y=work.bottom-labelHeight-12;
     Window background,client;
-    if (!background.create(x,y,strip,0) || !client.create(x,y,marker,WS_EX_NOREDIRECTIONBITMAP)) return 41;
+    if (!background.create(x,y,strip,0) || !client.create(x,y,labelWidth,WS_EX_NOREDIRECTIONBITMAP) ||
+        !SetWindowPos(client.hwnd,nullptr,0,0,labelWidth,labelHeight,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE)) return 41;
     ComPtr<ID3D11Device> dev;
     ComPtr<ID3D11DeviceContext> ctx;
     CHECK_CALL(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
@@ -424,13 +454,25 @@ int connection() {
         }
         return false;
     };
-    if (!sample(0,true)) return 46;
+    const auto tip=composedLabel(client.hwnd,worker.threadId);
+    RECT labelBox{};
+    if (!tip || !GetWindowRect(tip,&labelBox)) return 59;
+    const auto labelVisible=[&](int offset) {
+        for (int i=0;i<12;++i) {
+            if (FAILED(DwmFlush())) return false;
+            const auto pixel=GetPixel(read.dc,(labelBox.left+labelBox.right)/2+offset,labelBox.top+3);
+            if (std::abs(int(GetRValue(pixel))-66)<=4 && std::abs(int(GetGValue(pixel))-80)<=4 &&
+                std::abs(int(GetBValue(pixel))-198)<=4) return true;
+        }
+        return false;
+    };
+    if (!sample(0,true) || !labelVisible(0)) return 46;
     const POINT hit{x+12,y+10};
     auto overlay=WindowFromPoint(hit);
     DWORD pid{};
     if (!GetWindowThreadProcessId(overlay,&pid) || pid!=GetProcessId(worker.process.value)) return 47;
     if (!SetWindowPos(client.hwnd,nullptr,x+100,y,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER)) return 48;
-    if (!sample(100,true)) return 49;
+    if (!sample(100,true) || !labelVisible(100) || composedLabel(client.hwnd,worker.threadId)!=tip) return 49;
     if (!SetWindowPos(client.hwnd,nullptr,x,y,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER)) return 51;
     listener.suspend=true;
     if (!transition() || !sample(0,true)) return 52;
@@ -438,11 +480,13 @@ int connection() {
     if (!GetWindowThreadProcessId(fallback,&pid) || pid!=GetProcessId(worker.process.value) ||
         !(GetWindowLongPtrW(fallback,GWL_EXSTYLE)&WS_EX_LAYERED)) return 53;
     listener.suspend=false;
-    if (!transition() || !sample(0,true)) return 54;
+    if (!transition() || !sample(0,true) || !labelVisible(0)) return 54;
     overlay=WindowFromPoint(hit);
     if (!GetWindowThreadProcessId(overlay,&pid) || pid!=GetProcessId(worker.process.value) ||
         !(GetWindowLongPtrW(overlay,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP)) return 55;
-    if (!worker.stop() || !sample(0,false)) return 50;
+    const auto restored=composedLabel(client.hwnd,worker.threadId);
+    if (!restored || !worker.stop() || !sample(0,false) || IsWindow(restored)) return 50;
+    std::puts("PASS visible native tooltip pixels move with client, reconnect and retire");
     std::puts("PASS passive visual above interactive panel, click-through, synchronized motion and retirement");
     std::puts("PASS worker handoff, transparent input window, client-only motion, fallback, reconnection and retirement");
     return 0;

@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.27 — 2026-12-14
+
+- Move in-bounds plugin tooltips with the connected Phoenix window. Keep labels readable at the edges and clear them on dismissal. [Release notes](docs/releases/v0.1.27.md)
 
 - Draw BetterDiscord and Vencord toasts above plugin panels in the connected Phoenix window. Keep clicks on the underlying controls and restore the separate notification window during a disconnect.
 
