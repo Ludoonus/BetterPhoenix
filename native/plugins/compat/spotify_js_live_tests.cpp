@@ -91,9 +91,47 @@ void pumpFor(std::chrono::milliseconds duration) {
 
 LRESULT CALLBACK dummyProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) { return DefWindowProcW(hwnd, message, wparam, lparam); }
 
+// Run the unchanged plugin against a second process's accessibility
+// provider. Only test-owned windows move or receive hit tests.
+bool accountChanges(bp::compat::JsCompatRuntime& runtime,HWND original) {
+    bp::test::MotionPeer peer;
+    if (!peer.start(true)) return false;
+    const auto group=GetDlgItem(peer.window,77);
+    if (!group || GetParent(group)!=peer.window) return false;
+    runtime.setClientWindowResolver([w=peer.window]{return w;});
+    runtime.tick();
+    HWND layer{};
+    const auto aligned=[&] {
+        const auto limit=GetTickCount64()+2500;
+        do {
+            if (!peer.valid() || !bp::test::pumpPanel(runtime,8)) return false;
+            const auto current=bp::test::panelFor(peer.window);
+            RECT bounds{},controls{};
+            if (!current || !GetWindowRect(current,&bounds) || !GetWindowRect(group,&controls) ||
+                bounds.bottom!=controls.top || bounds.left!=controls.left || bounds.right!=controls.right) continue;
+            if (!layer) layer=current;
+            const auto point=MAKELPARAM((bounds.left+bounds.right)/2,bounds.bottom-4);
+            return current==layer && bounds.top<bounds.bottom &&
+                SendMessageW(current,WM_NCHITTEST,0,point)==HTCLIENT;
+        } while (GetTickCount64()<limit);
+        return false;
+    };
+    if (!aligned()) return false;
+    for (int top:{620,720,620,720}) {
+        const auto start=GetTickCount64();
+        if (!peer.valid() || !MoveWindow(group,10,top,320,780-top,FALSE) || !aligned()) return false;
+        std::printf("Original panel account top=%d elapsed_ms=%llu\n",top,GetTickCount64()-start);
+    }
+    runtime.setClientWindowResolver([original]{return original;});
+    runtime.tick();
+    if (!bp::test::panelFor(original) || bp::test::panelFor(peer.window) || !peer.close()) return false;
+    std::puts("PASS original panel follows external account growth and collapse with live hits");
+    return true;
+}
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc==2 && std::string_view(argv[1])=="--account-client") return bp::test::motionClient(true);
     if (argc==2 && std::string_view(argv[1])=="--motion-client") return bp::test::motionClient();
     if (argc < 2) { std::printf("usage: spotify-js-live-tests <workspace> [plugin-id]\n"); return 2; }
     std::wstring pluginId = L"spotify-controls-js";
@@ -239,6 +277,10 @@ int main(int argc, char** argv) {
     }
     runtime->tick();
     const bool playerFrame=bp::test::checkPlayerFrame(*runtime, false);
+    if (playerFrame && !accountChanges(*runtime,client)) {
+        std::puts("FAIL original panel external account changes");
+        host.stopAll(); DestroyWindow(client); CoUninitialize(); return 1;
+    }
     if (!playerFrame || !bp::test::accountListAccess(bp::test::panelFor(client)) ||
         !bp::test::followClientMoves(*runtime,client,bp::test::panelFor(client)) ||
         !bp::test::clickPanel(*runtime, client, 160, 127)) {

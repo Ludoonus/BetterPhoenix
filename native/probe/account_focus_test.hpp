@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "../plugins/compat/account_anchor.hpp"
+#include "../plugins/compat/layer_publisher.hpp"
+#include <vector>
 #include <commctrl.h>
 #include <atomic>
 #include <cstdio>
@@ -11,7 +13,8 @@ namespace bp::test::focus {
 class Row final : public IRawElementProviderSimple {
     std::atomic<ULONG> references_{1};
     const CONTROLTYPEID role_;
-    explicit Row(CONTROLTYPEID type) : role_(type) {}
+    const wchar_t* const id_;
+    Row(CONTROLTYPEID type,const wchar_t* id) : role_(type),id_(id) {}
     static constexpr auto className=L"BetterPhoenix.FocusFixture";
     static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         auto* row=reinterpret_cast<Row*>(GetWindowLongPtrW(w,GWLP_USERDATA));
@@ -59,6 +62,10 @@ public:
         if (id==UIA_ControlTypePropertyId) {
             value->vt=VT_I4;
             value->lVal=role_;
+        } else if (id==UIA_AutomationIdPropertyId && id_) {
+            value->vt=VT_BSTR;
+            value->bstrVal=SysAllocString(id_);
+            if (!value->bstrVal) return E_OUTOFMEMORY;
         } else if (id==UIA_HasKeyboardFocusPropertyId || id==UIA_IsKeyboardFocusablePropertyId) {
             value->vt=VT_BOOL;
             value->boolVal=(id==UIA_IsKeyboardFocusablePropertyId || focused.load()) ? VARIANT_TRUE : VARIANT_FALSE;
@@ -75,8 +82,8 @@ public:
         cls.lpfnWndProc=proc;
         return RegisterClassW(&cls)!=0 || GetLastError()==ERROR_CLASS_ALREADY_EXISTS;
     }
-    static Row* make(HWND parent,CONTROLTYPEID role,int x,int y,int w,int h) {
-        auto* row=new Row(role);
+    static Row* make(HWND parent,CONTROLTYPEID role,int x,int y,int w,int h,const wchar_t* id=nullptr) {
+        auto* row=new Row(role,id);
         const auto created=CreateWindowExW(0,className,L"",WS_VISIBLE|WS_CHILD,x,y,w,h,parent,
                                             nullptr,GetModuleHandleW(nullptr),row);
         row->Release(); // The fixture window owns the remaining reference.
@@ -97,15 +104,15 @@ inline bool check() {
     const auto px=[&](int v) { return MulDiv(v,dpi,96); };
     if (!dpi || !SetWindowPos(client,nullptr,0,0,px(800),px(650),SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE))
         return false;
-    const auto button=[&](HWND owner,LPCWSTR name,DWORD flags,int x,int y,int w,int h) {
-        return CreateWindowExW(0,L"Button",name,WS_VISIBLE|WS_CHILD|flags,px(x),px(y),px(w),px(h),owner,nullptr,GetModuleHandleW(nullptr),nullptr);
+    const auto node=[&](HWND parent,CONTROLTYPEID role,int x,int y,int w,int h,const wchar_t* id=nullptr) {
+        return Row::make(parent,role,px(x),px(y),px(w),px(h),id);
     };
-    auto group=button(client,L"Account",BS_GROUPBOX,8,580,312,60);
-    if (!group || !button(group,L"Mute",0,2,16,60,36) || !button(group,L"Deafen",0,65,16,70,36) ||
-        !button(group,L"User Settings",0,145,16,155,36)) return false;
-    const auto node=[&](HWND parent,CONTROLTYPEID role,int x,int y,int w,int h) {
-        return Row::make(parent,role,px(x),px(y),px(w),px(h));
-    };
+    const auto panel=node(client,UIA_GroupControlTypeId,8,580,312,60,L"user-panels");
+    if (!panel) return false;
+    const auto group=panel->window;
+    if (!node(group,UIA_ButtonControlTypeId,2,16,60,36,L"user-panel-mute") ||
+        !node(group,UIA_ButtonControlTypeId,65,16,70,36,L"user-panel-deafen") ||
+        !node(group,UIA_ButtonControlTypeId,145,16,155,36,L"user-panel-settings")) return false;
     auto list=node(client,UIA_ListControlTypeId,60,40,260,530);
     if (!list) return false;
     auto low=node(list->window,UIA_ListItemControlTypeId,0,400,260,16);
@@ -131,6 +138,31 @@ inline bool check() {
         std::fprintf(stderr,"Account focus fixture could not resolve its control group at %u DPI\n",dpi);
         return false;
     }
+    // The provider can retain the old group after the viewport grows.
+    // Hold it there long enough to cover several samples, then expose an
+    // actual height change so a cached projection alone cannot pass.
+    if (!anchor.usesIds()) return false;
+    const auto original=account;
+    const auto viewport=[&](int height) {
+        return SetWindowPos(client,nullptr,0,0,px(800),px(height),
+            SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOZORDER) && GetClientRect(client,&view);
+    };
+    const auto previousBottom=view.bottom;
+    if (!viewport(690)) return false;
+    const auto projectedTop=original.top+view.bottom-previousBottom;
+    const auto started=GetTickCount64();
+    bool stale=false;
+    if (!until([&] {
+            RECT proposed{original.left,original.top,original.right,projectedTop};
+            stale|=!anchor.read(view,account,dpi) || account.top!=projectedTop ||
+                !anchor.accountObstructions(proposed).local(proposed).empty();
+            return stale || GetTickCount64()-started>=96;
+        }) || stale) return false;
+    if (!MoveWindow(group,px(8),px(610),px(312),original.bottom+view.bottom-previousBottom-px(610),FALSE) ||
+        !until([&]{return anchor.read(view,account,dpi) && account.top==px(610);})) return false;
+    if (!viewport(650) || !MoveWindow(group,px(8),px(580),px(312),px(60),FALSE) ||
+        !until([&]{return anchor.read(view,account,dpi) && EqualRect(&account,&original);})) return false;
+    std::puts("PASS stale account geometry during resize, hit projection and measured correction");
     const auto focus=[&](Row* row,bool covered) {
         low->focused=row==low;
         high->focused=row==high;
@@ -191,6 +223,55 @@ inline bool check() {
     surface.point={px(200),px(35)};
     if (!SetWindowSubclass(surface.layer,Surface::observe,1,reinterpret_cast<DWORD_PTR>(&surface))) return false;
     auto& clip=surface.clip;
+    // Keep the old panel in place during account expansion. Windows hit
+    // testing and the client's shared pixels must yield the same strip
+    // before a new layout arrives. No focus or menu notification is sent.
+    const auto checkResize=[&]() {
+        const LONG width=px(260),height=px(110);
+        const RECT slot{px(40),px(400),px(40)+width,px(400)+height};
+        const std::vector<DWORD> pixels(size_t(width)*height,0xff238965u);
+        const size_t bytes=pixels.size()*sizeof(DWORD);
+        struct Local {
+            HANDLE value;
+            ~Local() { if (value) CloseHandle(value); }
+        } memory{CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,
+                     DWORD(FrameExchange::mappingBytes(bytes)),nullptr)},
+          changed{CreateEventW(nullptr,FALSE,FALSE,nullptr)};
+        FrameExchange reader(memory.value,changed.value,bytes,false);
+        LayerPublisher output(std::make_shared<FrameExchange>(memory.value,changed.value,bytes,true));
+        surface.point={px(200),px(95)};
+        const auto resize=[&](int top,bool expanded) {
+            const auto start=GetTickCount64();
+            if (!MoveWindow(group,px(8),px(top),px(312),px(640-top),FALSE) ||
+                !until([&]{return anchor.read(view,account,dpi) && account.top==px(top);})) return false;
+            const auto elapsed=GetTickCount64()-start;
+            std::printf("Native account bounds top=%d elapsed_ms=%llu\n",top,elapsed);
+            if (!clip.apply(surface.layer,slot,anchor.accountObstructions(slot))) return false;
+            const auto region=GetWindowRgn(surface.layer,surface.region);
+            if (expanded ? (region!=SIMPLEREGION ||
+                            !PtInRegion(surface.region,px(200),px(35)) ||
+                            PtInRegion(surface.region,surface.point.x,surface.point.y)) :
+                           region!=ERROR) return false;
+            if (clip.contains(surface.point)!=expanded || clip.contains({px(200),px(35)})) return false;
+            output.present(pixels.data(),slot,clip.cutouts(),false);
+            VisualFrame frame{};
+            if (reader.receive(frame)!=FrameExchange::Result::ready || !frame.pixels ||
+                frame.info.x!=slot.left || frame.info.y!=slot.top || frame.bytes()!=bytes) return false;
+            const auto* image=static_cast<const DWORD*>(frame.pixels);
+            for (LONG y=0;y<height;++y) for (LONG x=0;x<width;++x) {
+                const auto index=size_t(y)*width+x;
+                if (image[index]!=(y+slot.top>=account.top ? 0u : pixels[index])) return false;
+            }
+            RECT relocated=slot;
+            OffsetRect(&relocated,0,account.top-slot.bottom);
+            return anchor.accountObstructions(relocated).local(relocated).empty() && !surface.mismatch;
+        };
+        return resize(480,true) && resize(580,false) && resize(480,true) && resize(580,false) &&
+            surface.cut && surface.restored && GetFocus()==fg;
+    };
+    if (!checkResize()) return false;
+    std::puts("PASS native account expansion and collapse, matching input region and shared pixels");
+    surface.point={px(200),px(35)};
     const auto test=[&](CONTROLTYPEID role,DWORD opened,DWORD closed) {
         surface.cut=surface.restored=false;
         auto item=node(client,role,170,410,190,120);

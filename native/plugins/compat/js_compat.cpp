@@ -798,7 +798,10 @@ struct JsCompatRuntime::Impl {
 
     bool applyOcclusion(bool presenting=false) {
         if (!overlay) return true;
-        auto areas=anchor ? anchor->popovers() : panel::Popovers{};
+        panel::Popovers areas;
+        if (anchor) {
+            areas=accountSlot && !presenting ? anchor->accountObstructions(slotBounds) : anchor->popovers();
+        }
         if (pausedForList) areas.full=true;
         if (!occlusion.apply(overlay,slotBounds,areas)) { hideLayer(); return false; }
         if (pointer.x>=0 && pointer.y>=0 && occlusion.contains(pointer)) resetPointer();

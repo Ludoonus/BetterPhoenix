@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Respond to native account-area size changes and release overlapping plugin pixels and clicks while repositioning. [Test coverage and limits](docs/IMPLEMENTATION_STATUS.md#account-area-changes)
+
 ## 0.1.25 — 2026-12-14
 
 - Move supported plugin panels and sprites with the connected Phoenix window. Restore separate windows automatically if the connection drops. [Release notes](docs/releases/v0.1.25.md)

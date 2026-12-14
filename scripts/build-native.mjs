@@ -411,7 +411,9 @@ async function build(config) {
         const musicTests = path.join(stage, 'music-tests.exe');
         await run('compile-music-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'music-tests.obj'), path.join(project, 'native', 'probe', 'music_tests.cpp'), musicObject, jsCompatObject, quickJsObject, ...desktopObjects.slice(0, 2), '/Fe' + musicTests, ...desktopLibs]);
         const music = await run('test-music-selection', musicTests, [], [0], 15000);
-        if (!music.stdout.includes('PASS concurrent native menu and tooltip, independent release') ||
+        if (!music.stdout.includes('PASS stale account geometry during resize, hit projection and measured correction') ||
+            !music.stdout.includes('PASS native account expansion and collapse, matching input region and shared pixels') ||
+            !music.stdout.includes('PASS concurrent native menu and tooltip, independent release') ||
             !music.stdout.includes('PASS focusless native menu and tooltip, partial region and restoration') ||
             !music.stdout.includes('PASS account focus provider list row, peer, unrelated button and restoration') ||
             !music.stdout.includes('PASS explicit repeat and shuffle targets independent of current state') ||
@@ -429,6 +431,8 @@ async function build(config) {
               !result.stdout.includes(entry ? 'PASS unsupported-webpack-patches' : 'PASS spotify-js-live original-tree css svg events retirement pixels native-input'))
             throw new Error(id + ' local source gate failed.');
           if (!entry) {
+            if (!result.stdout.includes('PASS original panel follows external account growth and collapse with live hits'))
+              throw Error('Missing external account layout test.');
             if (!result.stdout.includes('PASS panel composition channel exact CSS pixels and detach'))
               throw Error('Missing original panel frame channel comparison.');
             if (!result.stdout.includes('PASS playback promises wait for confirmation and reject declined commands'))

@@ -419,6 +419,18 @@ After warmup, each version held 193 process handles before and after 240 attach 
 
 **Native reflow remains open.** The measured account group and channel list expose geometry without a Windows transform action. The host can stack its own panels and yield to menus. It cannot shorten Phoenix’s list or reposition its voice controls through those properties. A panel can still cover channel rows or sit above the voice controls. See [how to reproduce](VENCORD_COMPAT.md#placement-in-phoenix).
 
+### Account-area changes
+
+The current checkout watches the verified account group's bounding rectangle on the existing Windows accessibility thread. The [account reader](../native/plugins/compat/account_anchor.hpp) also listens for window size changes. A move without a size change leaves placement to the compositor. If the account area grows, the worker removes the overlapping strip from its input window and shared pixels while the panel moves.
+
+**Live Phoenix 2.0.101321, Windows x64 at 96 DPI.** The native account group measured 317 × 58 px. Four scripted height changes produced no group property events. An isolated observer waiting for the next poll took 594–610 ms. With the viewport listener, four spaced changes took 31–47 ms. Rapid resizes exposed an older rectangle from both cached and fresh accessibility lookups.
+
+For a group identified by its native control IDs, the reader now uses its last measured bottom gap while the provider catches up. It rechecks conflicting readings with increasing intervals for up to about half a second. The normal age and DPI checks still apply. Twelve consecutive height changes returned the expected position in 0–265 ms in a development run. Times include the window operation and clock rounding. They measure availability of the calculated position, not display latency or twelve fresh provider measurements. The test restored the original size.
+
+**Controlled Windows tests.** In the [test provider](../native/probe/account_focus_test.hpp), the native rectangle stays unchanged for 96 ms after a resize. The test checks placement and the protected region during the delay, then changes the actual group height and requires a correction. In ten runs, 40 expansions and collapses took a median of 15 ms and a maximum of 16 ms to reach the reader. The fixture compares every pixel in the worker frame with the Windows input region. A [second process](../native/plugins/compat/spotify_js_live_tests.cpp) changes its group height four times under an original player. The same plugin window must follow the group and continue accepting hits.
+
+Run `npm run build:desktop` on Windows to repeat both controlled checks. The build receipt records the results under `music-selection` and `spotify-js-live-adapter`. For a live check, compare the panel position and click targets while joining and leaving a voice session, then repeat while starting and stopping screen sharing. A real call transition, native list displacement and reference-client ordering remain unverified.
+
 ### Client-owned composition experiment
 
 A [two-process Windows test](../native/probe/composition_test.cpp) moves its own DirectComposition window at a target speed of 800 pixels per second. One marker belongs to the client. A worker sends a second marker through shared memory, then blocks for the drag. Both visuals are children of the same root. The client moves the window without uploading new pixels or committing new visual positions during the drag.

@@ -203,10 +203,21 @@ inline bool windowReservations(HWND client) {
 
 // The real client uses a different process. Exercise that code path too,
 // with an offscreen peer launched from this exact test executable.
-inline int motionClient() {
+inline int motionClient(bool withAccount=false) {
     const auto w=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,L"Static",L"",WS_POPUP,
         -24000,-23000,760,790,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if (!w) return 1;
+    if (withAccount) {
+        auto group=CreateWindowExW(0,L"Button",L"Account",WS_CHILD|WS_VISIBLE|BS_GROUPBOX,
+            10,720,320,60,w,reinterpret_cast<HMENU>(UINT_PTR{77}),GetModuleHandleW(nullptr),nullptr);
+        if (!group) return 2;
+        int x=5;
+        for (auto* name:{L"Mute",L"Deafen",L"User Settings"}) {
+            if (!CreateWindowExW(0,L"Button",name,WS_CHILD|WS_VISIBLE,x,15,96,36,group,
+                    nullptr,GetModuleHandleW(nullptr),nullptr)) return 3;
+            x+=100;
+        }
+    }
     ShowWindow(w,SW_SHOWNOACTIVATE);
     const auto stop=GetTickCount64()+15000;
     while (IsWindow(w) && GetTickCount64()<stop) {
@@ -266,40 +277,53 @@ inline bool busyMovement(HWND client,HWND panel,HWND sprite,POINT local) {
     return true;
 }
 
+struct MotionPeer {
+    PROCESS_INFORMATION info{};
+    HWND window{};
+    bool valid() const {
+        DWORD pid{};
+        return window && WaitForSingleObject(info.hProcess,0)==WAIT_TIMEOUT &&
+            GetWindowThreadProcessId(window,&pid)==info.dwThreadId && pid==info.dwProcessId;
+    }
+    ~MotionPeer() {
+        if (valid()) PostMessageW(window,WM_CLOSE,0,0);
+        if (info.hThread) CloseHandle(info.hThread);
+        if (info.hProcess) CloseHandle(info.hProcess);
+    }
+    bool start(bool withAccount=false) {
+        wchar_t exe[4096]{};
+        const auto size=GetModuleFileNameW(nullptr,exe,4096);
+        if (!size || size>=4096) return false;
+        STARTUPINFOW startup{};
+        startup.cb=sizeof(startup);
+        wchar_t movement[]=L"layer-test --motion-client",account[]=L"layer-test --account-client";
+        auto* command=withAccount ? account : movement;
+        if (!CreateProcessW(exe,command,nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&startup,&info))
+            return false;
+        const auto limit=GetTickCount64()+5000;
+        while (!valid() && GetTickCount64()<limit) {
+            if (WaitForSingleObject(info.hProcess,10)!=WAIT_TIMEOUT) return false;
+            EnumThreadWindows(info.dwThreadId,[](HWND candidate,LPARAM target)->BOOL {
+                if (!IsWindowVisible(candidate)) return TRUE;
+                *reinterpret_cast<HWND*>(target)=candidate;
+                return FALSE;
+            },reinterpret_cast<LPARAM>(&window));
+        }
+        return valid();
+    }
+    bool close() {
+        DWORD code{};
+        if (!valid() || !PostMessageW(window,WM_CLOSE,0,0) ||
+            WaitForSingleObject(info.hProcess,3000)!=WAIT_OBJECT_0 ||
+            !GetExitCodeProcess(info.hProcess,&code) || code) return false;
+        return true;
+    }
+};
+
 inline bool externalMovement(compat::JsCompatRuntime* sprite=nullptr) {
     using Clock=std::chrono::steady_clock;
-    wchar_t exe[4096]{};
-    const auto size=GetModuleFileNameW(nullptr,exe,4096);
-    if (!size || size>=4096) return false;
-    struct Peer {
-        PROCESS_INFORMATION info{};
-        HWND window{};
-        bool valid() const {
-            DWORD pid{};
-            return window && WaitForSingleObject(info.hProcess,0)==WAIT_TIMEOUT &&
-                GetWindowThreadProcessId(window,&pid)==info.dwThreadId && pid==info.dwProcessId;
-        }
-        ~Peer() {
-            if (valid()) PostMessageW(window,WM_CLOSE,0,0);
-            if (info.hThread) CloseHandle(info.hThread);
-            if (info.hProcess) CloseHandle(info.hProcess);
-        }
-    } peer;
-    STARTUPINFOW startup{};
-    startup.cb=sizeof(startup);
-    wchar_t command[]=L"layer-test --motion-client";
-    if (!CreateProcessW(exe,command,nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&startup,&peer.info))
-        return false;
-    const auto limit=GetTickCount64()+5000;
-    while (!peer.valid() && GetTickCount64()<limit) {
-        if (WaitForSingleObject(peer.info.hProcess,10)!=WAIT_TIMEOUT) return false;
-        EnumThreadWindows(peer.info.dwThreadId,[](HWND window,LPARAM target)->BOOL {
-            if (!IsWindowVisible(window)) return TRUE;
-            *reinterpret_cast<HWND*>(target)=window;
-            return FALSE;
-        },reinterpret_cast<LPARAM>(&peer.window));
-    }
-    if (!peer.valid()) return false;
+    MotionPeer peer;
+    if (!peer.start()) return false;
     struct TestLayer {
         HWND window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_LAYERED,L"Static",L"",WS_POPUP,
             -23990,-22380,280,140,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -377,10 +401,7 @@ inline bool externalMovement(compat::JsCompatRuntime* sprite=nullptr) {
         return false;
     motion.reset();
     std::puts("PASS late frame uses current origin and final move before subscription is retained");
-    DWORD code{};
-    if (!peer.valid() || !PostMessageW(peer.window,WM_CLOSE,0,0) ||
-        WaitForSingleObject(peer.info.hProcess,3000)!=WAIT_OBJECT_0 ||
-        !GetExitCodeProcess(peer.info.hProcess,&code) || code) return false;
+    if (!peer.close()) return false;
     std::sort(samples.begin(),samples.end());
     std::printf("PASS external client moves=200 misses=0 position_p50_ms=%.3f position_p95_ms=%.3f max_ms=%.3f\n",
                 samples[99],samples[189],samples.back());

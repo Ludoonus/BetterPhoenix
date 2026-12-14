@@ -4,6 +4,9 @@
 #include <ole2.h>
 #include <uiautomation.h>
 #include <wrl/client.h>
+#include <wrl/implements.h>
+#include <memory>
+#include <algorithm>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -27,14 +30,64 @@ private:
     using Condition = Microsoft::WRL::ComPtr<IUIAutomationCondition>;
     HWND client_;
     DWORD pid_{};
-    std::mutex mutex_;
-    std::condition_variable wake_;
+    struct Signal {
+        std::mutex mutex;
+        std::condition_variable wake;
+        bool resized{};
+    };
+    // Windows may deliver a final callback after removal. Neither the
+    // provider nor its callback owns the anchor, HWND or plugin runtime.
+    class BoundsChanged final : public Microsoft::WRL::RuntimeClass<
+        Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,IUIAutomationPropertyChangedEventHandler> {
+        std::weak_ptr<Signal> signal_;
+    public:
+        explicit BoundsChanged(const std::shared_ptr<Signal>& signal):signal_(signal) {}
+        HRESULT STDMETHODCALLTYPE HandlePropertyChangedEvent(IUIAutomationElement*,PROPERTYID id,VARIANT) override {
+            if (id==UIA_BoundingRectanglePropertyId) {
+                if (auto signal=signal_.lock()) {
+                    { std::lock_guard lock(signal->mutex); signal->resized=true; }
+                    signal->wake.notify_one();
+                }
+            }
+            return S_OK;
+        }
+    };
+    struct Watch {
+        IUIAutomation* api;
+        Element target;
+        bool subscribed{};
+        Microsoft::WRL::ComPtr<BoundsChanged> handler;
+        explicit Watch(IUIAutomation* automation):api(automation) {}
+        ~Watch() { reset(); }
+        void reset() {
+            if (subscribed) api->RemovePropertyChangedEventHandler(target.Get(),handler.Get());
+            subscribed=false;
+            target.Reset();
+        }
+        void follow(const Element& next,const std::shared_ptr<Signal>& signal) {
+            if (target.Get()==next.Get()) return;
+            reset();
+            if (!next) return;
+            if (!handler) handler=Microsoft::WRL::Make<BoundsChanged>(signal);
+            PROPERTYID property=UIA_BoundingRectanglePropertyId;
+            // A provider may not implement events. Keep polling and avoid
+            // repeating a failed registration on every idle sample.
+            target=next;
+            subscribed=handler && SUCCEEDED(api->AddPropertyChangedEventHandlerNativeArray(
+                target.Get(),TreeScope_Element,nullptr,handler.Get(),&property,1));
+        }
+    };
+    const std::shared_ptr<Signal> signal_=std::make_shared<Signal>();
+    std::mutex& mutex_=signal_->mutex;
+    std::condition_variable& wake_=signal_->wake;
     bool stopping_{},invalidated_{},usesIds_{};
     HWND notify_{};
     UINT update_{};
-    WindowEvent focus_, menus_, visibility_;
+    WindowEvent focus_, menus_, visibility_, viewportChanges_;
     Popovers popovers_{};
     RECT bounds_{}, viewport_{};
+    RECT lastClient_{}; // Accessed only by the owner of viewportChanges_.
+    ULONGLONG lastResize_{};
     UINT sampledDpi_{};
     ULONGLONG sampled_{};
     std::thread thread_;
@@ -199,6 +252,18 @@ private:
         return true;
     }
 
+    bool project(const RECT& view,RECT& result) const {
+        result=bounds_;
+        if (!EqualRect(&view,&viewport_)) {
+            if (!usesIds_ || bounds_.right>view.right || view.bottom<=0) return false;
+            // Keep a recognized bottom-aligned group pinned until the
+            // provider supplies the new viewport's measured geometry.
+            OffsetRect(&result,0,view.bottom-viewport_.bottom);
+            if (result.top<view.bottom/2 || result.bottom>view.bottom) return false;
+        }
+        return true;
+    }
+
     void invalidate() {
         { std::lock_guard lock(mutex_); invalidated_=true; }
         wake_.notify_one();
@@ -208,6 +273,7 @@ private:
         Microsoft::WRL::ComPtr<IUIAutomation> api;
         if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&api)))) return;
         Element cached,root;
+        Watch watch(api.Get());
         Condition popups;
         Microsoft::WRL::ComPtr<IUIAutomationTreeWalker> lists;
         Microsoft::WRL::ComPtr<IUIAutomationCacheRequest> geometry;
@@ -225,6 +291,7 @@ private:
             }
         }
         unsigned polls{},misses{},settle{};
+        DWORD retryDelay{};
         ULONGLONG nextCheck{};
         bool requested=false,identified=false;
         for (;;) {
@@ -248,6 +315,7 @@ private:
                 requested=true;
                 continue;
             }
+            if (notify_ && scope_==Scope::account) watch.follow(cached,signal_);
             Popovers latest;
             bool measured=false;
             const bool inspect=scope_==Scope::menus ? visible : cached!=nullptr;
@@ -262,18 +330,27 @@ private:
             }
             std::unique_lock lock(mutex_);
             const RECT current=cached ? area : RECT{};
-            const bool reflow=scope_==Scope::account &&
+            // Phoenix can report the old group even on a fresh UIA lookup.
+            // Keep the last verified anchor during a brief settling period.
+            // Popup geometry and shutdown still run on every wake.
+            const auto now=GetTickCount64();
+            const bool settling=visible && usesIds_ && sampledDpi_==dpi && lastResize_ &&
+                now-lastResize_<500 && (!cached || area.bottom-view.bottom!=bounds_.bottom-viewport_.bottom);
+            retryDelay=settling ? (retryDelay ? std::min<DWORD>(128,retryDelay*2) : 16) : 0;
+            const bool reflow=!settling && scope_==Scope::account &&
                 (!EqualRect(&bounds_,&current) || sampledDpi_!=dpi || !EqualRect(&viewport_,&view));
-            if (!inspect) { latest={}; measured=true; nextCheck=0; }
+            if (!inspect && !settling) { latest={}; measured=true; nextCheck=0; }
             const bool changed=measured && latest!=popovers_;
             if (measured) popovers_=latest;
-            usesIds_=cached && identified;
-            bounds_=current;
-            viewport_=view;
-            sampledDpi_=dpi;
-            sampled_=GetTickCount64();
+            if (!settling) {
+                usesIds_=cached && identified;
+                bounds_=current;
+                viewport_=view;
+                sampledDpi_=dpi;
+                sampled_=now;
+            }
             if (notify_ && (changed || reflow)) PostMessageW(notify_,update_,reflow,0);
-            const auto ready=[&]{ return stopping_ || invalidated_; };
+            const auto ready=[&]{ return stopping_ || invalidated_ || signal_->resized; };
             // Menus on a sprite, toast or document do not need an account
             // search or an idle timer. Retain a fallback while a menu is open
             // in case a provider omits the closing notification.
@@ -287,7 +364,7 @@ private:
             else {
                 // A provider can move a menu after its opening event. Follow
                 // changes promptly, then back off once its bounds stabilize.
-                const auto delay=settle ? 32 :
+                const auto delay=settle ? 32u : retryDelay ? retryDelay :
                     !popovers_.empty() || scope_==Scope::menus ? 300 : cached ? 600 : 2500;
                 wake_.wait_for(lock,std::chrono::milliseconds(delay),ready);
             }
@@ -296,8 +373,11 @@ private:
             invalidated_=false;
             // Batch focus changes from one menu opening. Never query UIA
             // in the callback, on the renderer or on the plugin thread.
-            if (requested && wake_.wait_for(lock,std::chrono::milliseconds(8),[&]{return stopping_;})) return;
-            if (requested) invalidated_=false;
+            if ((requested || signal_->resized) &&
+                wake_.wait_for(lock,std::chrono::milliseconds(8),[&]{return stopping_;})) return;
+            requested|=invalidated_;
+            invalidated_=false;
+            signal_->resized=false;
         }
     }
 
@@ -312,6 +392,23 @@ public:
         if (!notify_) return;
         const auto refresh=[](void* self,LONG,LONG) { static_cast<AccountAnchor*>(self)->invalidate(); };
         focus_.listen(client_,EVENT_OBJECT_FOCUS,this,refresh,true);
+        if (scope_==Scope::account) {
+            // Some native providers do not publish UIA group bounds during
+            // a resize. Screen movement leaves the client rectangle alone.
+            GetClientRect(client_,&lastClient_);
+            viewportChanges_.listen(client_,EVENT_OBJECT_LOCATIONCHANGE,this,[](void* self,LONG object,LONG child) {
+                if (object!=OBJID_WINDOW || child!=CHILDID_SELF) return;
+                auto& anchor=*static_cast<AccountAnchor*>(self);
+                RECT current{};
+                if (!GetClientRect(anchor.client_,&current) || EqualRect(&current,&anchor.lastClient_)) return;
+                anchor.lastClient_=current;
+                std::lock_guard lock(anchor.mutex_);
+                anchor.lastResize_=GetTickCount64();
+                anchor.signal_->resized=true;
+                anchor.wake_.notify_one();
+                if (anchor.usesIds_) PostMessageW(anchor.notify_,anchor.update_,TRUE,0);
+            },true);
+        }
         // The client can open a context menu or tooltip without transferring
         // keyboard focus. Only this client HWND may wake the geometry reader.
         menus_.listen(client_,EVENT_SYSTEM_MENUSTART,this,refresh,true,EVENT_SYSTEM_MENUPOPUPEND);
@@ -320,6 +417,7 @@ public:
         },true,EVENT_OBJECT_HIDE);
     }
     ~AccountAnchor() {
+        viewportChanges_.reset();
         visibility_.reset();
         menus_.reset();
         focus_.reset();
@@ -339,6 +437,19 @@ public:
     }
     bool usesIds() { std::lock_guard lock(mutex_); return usesIds_; }
     Popovers popovers() { std::lock_guard lock(mutex_); return popovers_; }
+    // Between the native group's expansion and the worker's next layout
+    // pass, protect the new controls from both old pixels and hit targets.
+    Popovers accountObstructions(RECT slot) {
+        RECT view{};
+        const bool valid=GetClientRect(client_,&view)!=FALSE;
+        std::lock_guard lock(mutex_);
+        if (scope_!=Scope::account) return popovers_;
+        auto cuts=popovers_;
+        RECT protectedArea{},overlap{};
+        if (!valid || IsRectEmpty(&bounds_) || !project(view,protectedArea)) cuts.full=true;
+        else if (IntersectRect(&overlap,&protectedArea,&slot)) cuts.add(overlap);
+        return cuts;
+    }
     bool owns(HWND w, DWORD pid,Scope scope=Scope::account) const {
         return w==client_ && pid==pid_ && scope==scope_;
     }
@@ -347,17 +458,12 @@ public:
     bool read(RECT view, RECT& result, UINT dpi) {
         std::lock_guard lock(mutex_);
         const bool changed=sampledDpi_!=dpi || !EqualRect(&view,&viewport_);
-        if (changed && !invalidated_) { invalidated_=true; wake_.notify_one(); }
-        if (!dpi || sampledDpi_!=dpi || GetTickCount64()-sampled_>2000 || IsRectEmpty(&bounds_)) return false;
-        result=bounds_;
-        if (changed) {
-            if (!usesIds_ || bounds_.right>view.right || view.bottom<=0) return false;
-            // Keep a recognized bottom-aligned group pinned until the
-            // provider supplies the new viewport's measured geometry.
-            OffsetRect(&result,0,view.bottom-viewport_.bottom);
-            if (result.top<view.bottom/2 || result.bottom>view.bottom) return false;
+        if (changed && !signal_->resized && (!lastResize_ || GetTickCount64()-lastResize_>=500)) {
+            signal_->resized=true;
+            wake_.notify_one();
         }
-        return true;
+        if (!dpi || sampledDpi_!=dpi || GetTickCount64()-sampled_>2000 || IsRectEmpty(&bounds_)) return false;
+        return project(view,result);
     }
 };
 } // namespace bp::compat::panel
