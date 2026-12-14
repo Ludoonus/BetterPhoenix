@@ -29,6 +29,11 @@ struct GraphicsRuntime {
     ~GraphicsRuntime() { if (token) Gdiplus::GdiplusShutdown(token); }
 };
 
+inline bool graphicsReady() {
+    static GraphicsRuntime runtime;
+    return runtime.token!=0;
+}
+
 // Keep all QuickJS references scoped to a frame, including failed draws.
 struct Value {
     JSContext* c;
@@ -460,8 +465,7 @@ bool prepareOverrides(JSContext* ctx, JSValue renderer, JSValue css);
 
 inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::Cover* cover,
                   std::vector<uint8_t>& out, int& width, int& height, std::vector<HitArea>& regions, JSValue userCss, bool popup = false, bool* animating = nullptr, Hint* hint = nullptr, POINT* placement = nullptr, JSValue detached = JS_UNDEFINED, float scale = 1.f, int maxHeight = 2048) {
-    static GraphicsRuntime runtime;
-    if (!runtime.token || !(scale >= 1 && scale <= 5) || available < 1 || available > 2048) return false;
+    if (!graphicsReady() || !(scale >= 1 && scale <= 5) || available < 1 || available > 2048) return false;
     if (JS_IsString(userCss) && !prepareOverrides(ctx,renderer,userCss)) return false;
     Value paintFn(ctx, JS_GetPropertyStr(ctx, renderer, "paint"));
     const auto now = std::chrono::steady_clock::now().time_since_epoch();

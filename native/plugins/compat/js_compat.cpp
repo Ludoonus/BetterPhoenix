@@ -2639,10 +2639,18 @@ bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& wid
     if (JS_IsObject(i->panelLayout) || !JS_IsUndefined(i->userCss) ||
         JS_ToBool(i->context, document.get("hasReactRoot").v) ||
         JS_ToBool(i->context, document.get("interactive").v) || document.get("head").get("childNodes").get("length").u32()) {
-        i->budget(50);
         if (JS_IsUndefined(i->panelLayout)) {
+            // GDI+ startup and compiling the built-in layout engine happen
+            // once per process and context respectively. Bound the factory
+            // separately so the first plugin frame gets the normal budget.
+            if (!panel::graphicsReady()) {
+                lastError_ = L"Panel graphics initialization failed";
+                return false;
+            }
+            i->budget(200);
             i->panelLayout = panel::createLayout(i->context,"<panel-layout>");
         }
+        i->budget(50);
         const bool painted = JS_IsObject(i->panelLayout) &&
             panel::paint(i->context, i->panelLayout, i->availableWidth, i->snapshot.cover.get(), out, width, height, i->hitRegions, i->userCss, false, &i->animating, &i->hint, &i->cssPosition, JS_UNDEFINED, i->panelScale,
                          i->dialogId ? i->viewportHeight-32 : 2048);
