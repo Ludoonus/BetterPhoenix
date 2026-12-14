@@ -1207,8 +1207,22 @@ void testQuickCss(const fs::path& root) {
             motion.panelCss.find("brightness(1.25)")!=std::string::npos &&
             motion.panelCss.find("height 400ms linear -40ms")!=std::string::npos &&
             motion.panelCss.find("text-decoration:underline")!=std::string::npos,"Plugin transition compilation");
+    const auto inkMotion=quick_css::compile(base,R"CSS(
+        .toggle { transform:translateX(-3px); transition:100ms transform ease-in-out, background .2s ease; }
+        .toggle.on { transform:translate(50%, 1em); }
+        .tile { transition-property:color, background-color, fill, stroke; transition-duration:.2s; }
+        .tile:hover { transform:translateY(0); }
+    )CSS");
+    require(inkMotion.panelSelectors==4 && !inkMotion.skipped && inkMotion.theme.colors==base.colors &&
+        inkMotion.panelCss.find("translateX(-3px)")!=std::string::npos &&
+        inkMotion.panelCss.find("translate(50%, 1em)")!=std::string::npos &&
+        inkMotion.panelCss.find("transition-property:color, background-color, fill, stroke")!=std::string::npos,
+        "Color and position transitions");
     for (auto bad : {"opacity:2", "transition:height 11s", "transition-duration:-1ms", "filter:url(bad)",
-                     "transition:color 1s", "transition:height .5s,", "filter:brightness(900%)",
+                     "transition:color color 1s", "transition:stroke 11s", "transition:width .2s",
+                     "transform:translateX(2px,4px)", "transform:translate(+-,0)", "transform:translate(,0)",
+                     "transform:translate(12px,)", "transform:translate(12px,0,0)", "transform:translateX(2e2px)",
+                     "transform:translateY(4097px)", "transform:rotate(15deg)", "transform:translateX(url(x))", "transition:height .5s,", "filter:brightness(900%)",
                      "transition-timing-function:invalid", "transition-property:opacity,whatever"}) {
         rejects([&]{quick_css::compile(base,std::string(".card{")+bad+"}");},"Invalid panel effect");
     }

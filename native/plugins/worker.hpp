@@ -2,6 +2,7 @@
 #pragma once
 #include "host.hpp"
 #include "compat/application_start.hpp"
+#include "compat/visual_endpoint.hpp"
 #include "panel_limits.hpp"
 #include "shortcut_queue.hpp"
 #include <optional>
@@ -472,7 +473,11 @@ inline int runWorker(HANDLE handle) {
         while (!InterlockedCompareExchange(&c.stopping, 0, 0) && GetMessageW(&message, nullptr, 0, 0) > 0) {
             c.receiveRegistry(host);
             TranslateMessage(&message);
-            DispatchMessageW(&message);
+            const auto handled=DispatchMessageW(&message);
+            if (!configuring && message.message==compat::panel::display::firstFrameMessage && handled) {
+                const auto client=c.resolve();
+                c.visuals.publish(client,host.visuals(client));
+            }
             for (LONG count=0; !configuring && count<ShortcutQueue::capacity; ++count) {
                 const auto key=c.shortcutKeys.front();
                 if (!key || InterlockedCompareExchange(&c.stopping,0,0)) break;

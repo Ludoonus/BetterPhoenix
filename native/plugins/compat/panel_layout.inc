@@ -471,7 +471,7 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         item.transform=style["text-transform"] ?? parent?.transform;
         inheritVector(item,parent?.vector);
         if (hint) item.hint=hintText(item,hint,hintPriority);
-        applyMotion(item);
+        applyMotion(item,parent);
         item.border=borders(item);
         // A label such as {count} followed by a literal is a single text
         // run. Keep the DOM intact for queries and React reconciliation.
@@ -734,15 +734,14 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
             c.x+=(item.border?.sizes[3]??0)+(left ?? (right==null ? 0 : boxWidth-c.outerW-right));
             c.y+=(item.border?.sizes[0]??0)+(top ?? (bottom==null ? 0 : boxHeight-c.outerH-bottom));
             if (cs.transform?.includes("translate(-50%")) {
-                c.x-=c.w/2;
-                c.y-=c.h/2;
+                if (!c.shift) { c.x-=c.w/2; c.y-=c.h/2; }
                 c.align=1;
             }
         }
         if (text && (pl||pt||pr||pb)) item.content=[pl,pt,inside,Math.max(0,h-pt-pb)];
-        const shift=s.transform?.match(/^translate([XY])\(([-+.\d]+(?:px|%|em|rem)?)\)$/);
-        let dx=shift?.[1]==="X" ? px(shift[2],w) : 0;
-        let dy=shift?.[1]==="Y" ? px(shift[2],h) : 0;
+        const shift=item.shift;
+        let dx=shift ? Math.max(-4096,Math.min(4096,shift[0]+shift[1]*w)) : 0;
+        let dy=shift ? Math.max(-4096,Math.min(4096,shift[2]+shift[3]*h)) : 0;
         if (s.position==="relative") {
             dx+=s.left!=null && s.left!=="auto" ? px(s.left,width) : -px(s.right,width);
             dy+=s.top!=null && s.top!=="auto" ? px(s.top,height) : -px(s.bottom,height);
@@ -788,7 +787,7 @@ R"panel(    function orderedChildren({children,style}) {
             for (const child of orderedChildren(item)) draw(child,x,y,ops,path,legend,dragId,dropParent);
             return;
         }
-        const background=color(s["background-color"]);
+        const background=item.background ?? surfaceColor(s["background-color"],item.fg);
         const radius=pixels(s["border-radius"],fs,w);
         if (background) ops.push([0,...rect,background,radius]);
         const image=s["background-image"];
@@ -837,6 +836,10 @@ R"panel(    function orderedChildren({children,style}) {
             const hit={x,y,w,h,node,path,column,order:item.order,branch:item.branch,submenu:item.submenu,action:enabled&&action,context:enabled&&context,tab,id,role,value,
                 dragId,
                 hand:enabled && (action || dragSource || s.cursor==="pointer"),label,inputCheck,range:enabled&&item.range?controlIds.get(node):0};
+            if (hit.range && !popupRoot && typeof props.renderValueHint==="function") {
+                hit.preview=props.renderValueHint;
+                hit.previewVars=item.vars;
+            }
             if (item.dateKind) { hit.dateKind=item.dateKind; hit.seconds=item.seconds; }
             if (role==="textbox") hit.font=[fs,item.face,item.weight,item.italic?1:0,item.underline?1:0];
             if (inputCheck && hit.action && legend && !legend.target) {
@@ -902,9 +905,43 @@ R"panel(    function orderedChildren({children,style}) {
             parent[5]=Math.max(parent[5],end ? end[5] : op[2]+op[4]);
         }
     }
+    let hoverPoint;
+    // Host-only style portal. The original component provides all display
+    // text. CSS sees the shared role, never an injected plugin DOM node.
+    function rangeColors(vars) {
+        const n={nodeType:1,tagName:"DIV",className:"bp-tooltip bp-tooltipGrey",
+            parentNode:styleRoot,childNodes:[]};
+        const style=Object.create(vars);
+        let priority;
+        for (const r of rules(n)) if (!r.placeholder && r.test(n)) {
+            Object.assign(style,r.props.normal);
+            if (r.props.important) Object.assign(priority??=Object.create(null),r.props.important);
+        }
+        Object.assign(style,priority);
+        const read=key=>color(style[key] && resolve(style,style[key])) ?? 0;
+        return [read("color"),read("background-color")];
+    }
+    function rangeHint(hit) {
+        if (!hoverPoint || !hit.preview) return;
+        const {x,y}=hoverPoint;
+        if (x<hit.x || x>=hit.x+hit.w || y<hit.y || y>=hit.y+hit.h) return;
+        const value=rangeValue(hit,x,"hover");
+        if (value===undefined) return;
+        try {
+            const render=hit.preview;
+            const label=render(value);
+            if ((typeof label!=="string" && typeof label!=="number") || !String(label).trim()) return;
+            hit.tint??=rangeColors(hit.previewVars);
+            return [x,hit.y,1,hit.h,String(label).slice(0,1024),"top","primary",0,0,...hit.tint];
+        } catch { return; }
+    }
     function tooltip() {
         if (popupRoot) return;
         const tip=document.panelTooltip;
+        if (!tip && hoverPoint && hover?.[0]) {
+            const range=hits.find(h=>h.node===hover[0] && h.preview);
+            if (range) return rangeHint(range);
+        }
         const target=tip?.node ?? hover?.find(n=>(n.props||n).title!=null);
         if (!target) return;
         const label=tip ? tip.label : (target.props||target).title;
@@ -1073,7 +1110,7 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         }
         if (ops.some(op=>op[0]===4)) boundGroups(ops);
         return [Math.ceil(surfaceHeight),ops,hits.map(r=>[r.x,r.y,r.x+r.w,r.y+r.h,r.range,
-            r.id,r.label,r.role,r.value,focused===r.node?1:0,r.hand?1:0,r.dragId||0]),moving?1:0,tooltip(),placement,dialog && scroll.limit>0 ? 1 : 0];
+            r.id,r.label,r.role,r.value,focused===r.node?1:0,r.hand?1:0,r.dragId||0,r.preview?1:0]),moving?1:0,tooltip(),placement,dialog && scroll.limit>0 ? 1 : 0];
     }
 )panel"
 #include "panel_drag.inc"
@@ -1184,11 +1221,11 @@ R"panel(    function send(node,prop,value) {
         if (node.isConnected) send(node,"onChange",{type:"change",target:node,currentTarget:node});
         return true;
     }
-    function moveRange(hit,x,type) {
+    function rangeValue(hit,x,type) {
         const {node}=hit, p=node.props||node;
         const min=Number(p.min??0), max=Number(p.max??100);
         const step=p.step==="any"?0:Number(p.step??1);
-        if(![min,max,step].every(Number.isFinite)||max<=min||step<0) return false;
+        if(![min,max,step].every(Number.isFinite)||max<=min||step<0) return;
         let amount=min+(max-min)*(x-hit.x)/hit.w;
         if(type==="left" || type==="right")
             amount=Number(p.value??min)+(type==="left"?-1:1)*(step||1);
@@ -1198,8 +1235,14 @@ R"panel(    function send(node,prop,value) {
             else if (type==="left") amount=stops.findLast(v=>v<current)??min;
             else amount=stops.reduce((a,b)=>Math.abs(b-amount)<Math.abs(a-amount)?b:a);
         } else if(step) amount=min+Math.round((amount-min)/step)*step;
-        if(!Number.isFinite(amount)) return false;
-        node.valueAsNumber=Math.max(min,Math.min(max,Number(amount.toPrecision(14))));
+        if(!Number.isFinite(amount)) return;
+        return Math.max(min,Math.min(max,Number(amount.toPrecision(14))));
+    }
+    function moveRange(hit,x,type) {
+        const amount=rangeValue(hit,x,type);
+        if (amount===undefined) return false;
+        const {node}=hit;
+        node.valueAsNumber=amount;
         node.value=String(node.valueAsNumber);
         const value={type:"input",target:node,currentTarget:node};
         send(node,"onInput",value);
@@ -1305,7 +1348,9 @@ R"panel(    function send(node,prop,value) {
         let hit=hits.findLast(h=>(type==="hover"|| (type==="context" ? h.context : h.action)) &&
             x>=h.x && x<h.x+h.w && y>=h.y && y<h.y+h.h);
         if(type==="hover") {
-            if(hover?.[0]===hit?.node) return false;
+            hoverPoint=hit?.preview ? {x,y} : undefined;
+            // A move inside the same slider needs a tooltip change only.
+            if(hover?.[0]===hit?.node) return hit?.preview ? (tooltip() ?? []) : false;
             const old=hover||[], next=hit?.path||[];
             if (popupRoot && hit) openBranch(hit);
             setHover(hit?.path);

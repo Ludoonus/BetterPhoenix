@@ -5,6 +5,108 @@
 
 namespace bp::test {
 
+// Run the locale and parser contracts in their own fresh runtimes. Native
+// locale initialization and first React mount should not share a plugin
+// startup deadline with the module registry checks below.
+inline bool formattingFixture(HWND client,const fs::path& workspace,const wchar_t* id,const char* body) {
+    const auto dir=workspace/id;
+    if (!fs::create_directory(dir)) return false;
+    std::ofstream(dir/L"index.ts",std::ios::binary)<<R"TS(
+        import definePlugin from "@utils/types";
+        import { React, Parser } from "@webpack/common";
+        export default definePlugin({
+            name: "FormattingFixture",
+            start() {
+                const api=BdApi.Webpack;
+                const verify=(ok,msg)=>{ if (!ok) throw Error(msg); };
+                const instant=Date.UTC(2021,3,20,16,20,30);
+    )TS"<<body<<R"TS(
+                globalThis.checked=true;
+            },
+            stop() {}
+        });
+    )TS";
+    const auto script=dir/L"format.vencord.js";
+    const auto compiled=vencord::compile(dir);
+    std::ofstream(script,std::ios::binary)<<compiled.script;
+    compat::JsCompatRuntime runtime(client,{},script);
+    const auto started=GetTickCount64();
+    if (!runtime.start() || !runtime.invokeLifecycle("start") || runtime.debugRun("checked")!="true" ||
+        !runtime.invokeLifecycle("stop")) {
+        std::printf("FAIL %ls after %llu ms %ls %ls\n",id,GetTickCount64()-started,
+            runtime.error().c_str(),runtime.lastError().c_str());
+        return false;
+    }
+    runtime.stop();
+    return true;
+}
+
+inline bool formattingContracts(HWND client,const fs::path& workspace) {
+    if (!formattingFixture(client,workspace,L"locale-formatting",R"TS(
+                const format = new Intl.NumberFormat("en-US", {minimumFractionDigits:2, maximumFractionDigits:2}).format;
+                const date = new Intl.DateTimeFormat("en-US", {year:"numeric",month:"numeric",day:"numeric",timeZone:"UTC"});
+                const names = new Intl.DisplayNames(["en"], {type:"language"});
+                const combined=new Intl.DateTimeFormat("en-US",{dateStyle:"full",timeStyle:"medium",timeZone:"UTC"});
+                const relative=new Intl.RelativeTimeFormat("en-US",{numeric:"auto"});
+                verify(combined.format(instant).includes("Tuesday") && combined.format(instant).includes("4:20:30") &&
+                    new Intl.DateTimeFormat("de-DE",{timeStyle:"short",timeZone:"UTC"}).format(instant)==="16:20" &&
+                    combined.resolvedOptions().timeStyle==="medium" && relative.format(-1,"day")==="yesterday" &&
+                    relative.format(2,"hours")==="in 2 hours" &&
+                    new Intl.RelativeTimeFormat("en").format(-1,"day")==="1 day ago","native date styles");
+                for (const invalid of [()=>new Intl.DateTimeFormat("en",{dateStyle:"huge"}),
+                    ()=>combined.format(NaN),()=>relative.format(Infinity,"day"),()=>relative.format(1,"millennium")]) {
+                    let threw=false;
+                    try { invalid(); } catch(e) { threw=e instanceof RangeError; }
+                    verify(threw,"invalid date input");
+                }
+                verify(Intl===window.Intl && format(-1234.995)==="-1,235.00" && format(9007199254740993n)==="9,007,199,254,740,993.00" &&
+                    Intl.NumberFormat("de-DE").format(1234.5)==="1.234,5" && Intl.NumberFormat("en-US").format(2.5e-3)==="0.003" &&
+                    /^0?1\/0?2\/2025$/.test(date.format(Date.UTC(2025,0,2))) &&
+                    names.of("de")==="German" && names.of("fr-FR").includes("French"),"native formatting");
+    )TS")) return false;
+    std::puts("PASS independent locale formatting, display names, date styles and invalid inputs");
+    if (!formattingFixture(client,workspace,L"timestamp-rendering",R"TS(
+                {
+                    const container=document.body.appendChild(document.createElement("div"));
+                    const root=BdApi.ReactDOM.createRoot(container);
+                    const render=text=>root.render(React.createElement("div",null,...Parser.parse(text)));
+                    const after=globalThis.setTimeout, cancel=globalThis.clearTimeout, pending=new Set();
+                    globalThis.setTimeout=(fn, ms)=>{
+                        const id=after(fn,ms);
+                        if (ms>100) pending.add(id);
+                        return id;
+                    };
+                    globalThis.clearTimeout=id=>{pending.delete(id);return cancel(id);};
+                    try {
+                        const sec=instant/1000;
+                        verify(api.getByKeys("parse","defaultRules")===Parser,"shared parser export");
+                        render(["t","T","d","D","s","S","f","F"].map(c=>"<t:"+sec+":"+c+">").join(" ")+" <t:"+sec+">");
+                        const labels=Array.from(container.querySelectorAll("time"));
+                        verify(labels.length===9 && labels[0].textContent===new Intl.DateTimeFormat(undefined,{timeStyle:"short"}).format(instant)
+                            && labels[6].textContent===labels[8].textContent && labels.every(el=>el.textContent)
+                            && !pending.size,"absolute timestamps without timers");
+                        render("`<t:1:t>` <t:1:z> <t:999999999999> \\<t:1:d> <@1234>");
+                        verify(!container.querySelector("time") && container.querySelector("code")?.textContent==="<t:1:t>" &&
+                            container.textContent==="<t:1:t> <t:1:z> <t:999999999999> <t:1:d> <@1234>","literal and unsupported markup");
+                        render("<t:"+sec+":R> <t:"+(sec+86400)+":R>");
+                        verify(pending.size===1 && container.querySelectorAll("time").length===2,"single shared relative timer");
+                        render("plain text");
+                        verify(!pending.size,"relative timer left running after replacement");
+                        render("<t:100:R>");
+                        verify(pending.size===1,"restarted relative timer");
+                    } finally {
+                        root.unmount();
+                        globalThis.setTimeout=after;
+                        globalThis.clearTimeout=cancel;
+                        container.remove();
+                    }
+                    verify(!pending.size,"relative timer left running after removal");
+                }
+    )TS")) return false;
+    std::puts("PASS independent timestamp parser, absolute labels, shared relative timer and disposal");
+    return true;
+}
+
 // Use locally owned functions so the registry never needs a web client or
 // a module from a user's live account. Exercise both APIs in the same realm.
 inline bool moduleSubscriptions(HWND client,const fs::path& workspace) {
@@ -15,7 +117,7 @@ inline bool moduleSubscriptions(HWND client,const fs::path& workspace) {
         import { findByCode, findByCodeLazy, findComponentByCode, findComponentByCodeLazy,
             findExportedComponentLazy, waitFor, onceReady, publishModule, wreq, extractAndLoadChunks,
             extractAndLoadChunksLazy } from "@webpack";
-        import { React, Parser, ThemeStore, ClientThemesBackgroundStore } from "@webpack/common";
+        import { React, ThemeStore, ClientThemesBackgroundStore } from "@webpack/common";
         import { Theme, getTheme } from "@utils/discord";
         const local = findByCodeLazy("fixture function marker");
         const component = findComponentByCodeLazy("fixture render marker");
@@ -53,63 +155,6 @@ inline bool moduleSubscriptions(HWND client,const fs::path& workspace) {
                     !(await extractAndLoadChunks([])), "missing webpack chunk or custom matcher accepted");
                 remove();
                 verify(!(await extractAndLoadChunks(["test section"])), "removed native provider remained visible");
-                const format = new Intl.NumberFormat("en-US", {minimumFractionDigits:2, maximumFractionDigits:2}).format;
-                const date = new Intl.DateTimeFormat("en-US", {year:"numeric",month:"numeric",day:"numeric",timeZone:"UTC"});
-                const names = new Intl.DisplayNames(["en"], {type:"language"});
-                const instant=Date.UTC(2021,3,20,16,20,30);
-                const combined=new Intl.DateTimeFormat("en-US",{dateStyle:"full",timeStyle:"medium",timeZone:"UTC"});
-                const relative=new Intl.RelativeTimeFormat("en-US",{numeric:"auto"});
-                verify(combined.format(instant).includes("Tuesday") && combined.format(instant).includes("4:20:30") &&
-                    new Intl.DateTimeFormat("de-DE",{timeStyle:"short",timeZone:"UTC"}).format(instant)==="16:20" &&
-                    combined.resolvedOptions().timeStyle==="medium" && relative.format(-1,"day")==="yesterday" &&
-                    relative.format(2,"hours")==="in 2 hours" &&
-                    new Intl.RelativeTimeFormat("en").format(-1,"day")==="1 day ago","native date styles");
-                {
-                    const container=document.body.appendChild(document.createElement("div"));
-                    const root=BdApi.ReactDOM.createRoot(container);
-                    const render=text=>root.render(React.createElement("div",null,...Parser.parse(text)));
-                    const after=globalThis.setTimeout, cancel=globalThis.clearTimeout, pending=new Set();
-                    globalThis.setTimeout=(fn, ms)=>{
-                        const id=after(fn,ms);
-                        if (ms>100) pending.add(id);
-                        return id;
-                    };
-                    globalThis.clearTimeout=id=>{pending.delete(id);return cancel(id);};
-                    try {
-                        const sec=instant/1000;
-                        verify(api.getByKeys("parse","defaultRules")===Parser,"shared parser export");
-                        render(["t","T","d","D","s","S","f","F"].map(c=>"<t:"+sec+":"+c+">").join(" ")+" <t:"+sec+">");
-                        const labels=Array.from(container.querySelectorAll("time"));
-                        verify(labels.length===9 && labels[0].textContent===new Intl.DateTimeFormat(undefined,{timeStyle:"short"}).format(instant)
-                            && labels[6].textContent===labels[8].textContent && labels.every(el=>el.textContent)
-                            && !pending.size,"absolute timestamps without timers");
-                        render("`<t:1:t>` <t:1:z> <t:999999999999> \\<t:1:d> <@1234>");
-                        verify(!container.querySelector("time") && container.querySelector("code")?.textContent==="<t:1:t>" &&
-                            container.textContent==="<t:1:t> <t:1:z> <t:999999999999> <t:1:d> <@1234>","literal and unsupported markup");
-                        render("<t:"+sec+":R> <t:"+(sec+86400)+":R>");
-                        verify(pending.size===1 && container.querySelectorAll("time").length===2,"single shared relative timer");
-                        render("plain text");
-                        verify(!pending.size,"relative timer left running after replacement");
-                        render("<t:100:R>");
-                        verify(pending.size===1,"restarted relative timer");
-                    } finally {
-                        root.unmount();
-                        globalThis.setTimeout=after;
-                        globalThis.clearTimeout=cancel;
-                        container.remove();
-                    }
-                    verify(!pending.size,"relative timer left running after removal");
-                }
-                for (const invalid of [()=>new Intl.DateTimeFormat("en",{dateStyle:"huge"}),
-                    ()=>combined.format(NaN),()=>relative.format(Infinity,"day"),()=>relative.format(1,"millennium")]) {
-                    let threw=false;
-                    try { invalid(); } catch(e) { threw=e instanceof RangeError; }
-                    verify(threw,"invalid date input");
-                }
-                verify(Intl===window.Intl && format(-1234.995)==="-1,235.00" && format(9007199254740993n)==="9,007,199,254,740,993.00" &&
-                    Intl.NumberFormat("de-DE").format(1234.5)==="1.234,5" && Intl.NumberFormat("en-US").format(2.5e-3)==="0.003" &&
-                    /^0?1\/0?2\/2025$/.test(date.format(Date.UTC(2025,0,2))) &&
-                    names.of("de")==="German" && names.of("fr-FR").includes("French"),"native formatting");
                 let hits = 0;
                 waitFor(["localExample"], (facade, id) => {
                     verify(id==="fixture" && facade.localExample === example, "late module");

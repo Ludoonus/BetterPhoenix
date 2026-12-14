@@ -113,6 +113,7 @@ constexpr int kPluginAdd = 812, kPluginSearch = 813, kPluginReload = 814, kPlugi
 constexpr int kPluginRemove = 816, kPluginUndo = 817;
 constexpr int kPluginLog = 828, kLogText = 829, kLogRefresh = 833;
 constexpr int kPluginFocus = 819, kMusicSource = 825, kReviewPlugin = 835, kPluginBrowse = 836;
+constexpr int kSyncPanels = 839;
 constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOptionsNext = 832, kOptionsOpen = 837, kCatalogFilter = 838;
 constexpr int kOptionAction = 840, kOptionText = 843, kOptionChoice = 846;
 constexpr int kCss = 820, kImportCss = 821, kClearCss = 822, kLinkedCss = 823, kCssMode = 824, kWallpaper = 834;
@@ -812,6 +813,7 @@ private:
         button(L"Commands",kPluginCommands);
         add(L"COMBOBOX", L"Music source", CBS_DROPDOWNLIST | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL, kMusicSource);
         button(L"Focus controls", kPluginFocus);
+        button(L"Sync panels...", kSyncPanels);
         button(L"Review request...", kReviewPlugin);
         button(L"Back to plugins", kOptionsBack);
         button(L"Open in Phoenix", kOptionsOpen);
@@ -947,6 +949,7 @@ private:
         move(kCheckUpdates, left + 20, 254, 126, 38); show(kCheckUpdates, page_ == 4);
         move(kApplyUpdate, left + 20, 470, 170, 38); show(kApplyUpdate, page_ == 4);
         move(kUpdateStatus, left + 20, 362, content - 40, 78); show(kUpdateStatus, page_ == 4);
+        move(kSyncPanels, left+content-154, 71, 154, 34);
         const bool plugins = page_ == 2 && optionsId_.empty() && !importReview_;
         const bool listing = plugins && !archive_;
         const bool catalog=plugins && !catalog_.empty();
@@ -1030,7 +1033,22 @@ private:
         show(kMusicSource, true);
         invalidate();
     }
+    bool needsPanelSync() const {
+        return page_==2 && !importReview_ && !archive_ && catalog_.empty() && optionsId_.empty() && !commandScreen_ &&
+            !pluginClient_.ambiguous && pluginClient_.target.handle &&
+            (pluginVisuals_==bp::VisualState::separate || pluginVisuals_==bp::VisualState::mixed);
+    }
+    void refreshPanelSync() {
+        const auto buttonWindow=control(kSyncPanels);
+        const bool offer=needsPanelSync();
+        if (offer==((GetWindowLongPtrW(buttonWindow,GWL_STYLE)&WS_VISIBLE)!=0)) return;
+        if (!offer && GetFocus()==buttonWindow)
+            SetFocus(control(page_==2 && optionsId_.empty() ? kPluginList : kNavFirst+static_cast<int>(page_)));
+        show(kSyncPanels,offer);
+        invalidate();
+    }
     void refreshPanelAction() {
+        refreshPanelSync();
         const auto* plugin = !importReview_ && page_==2 && optionsId_.empty() ? selectedPlugin() : nullptr;
         refreshMusic(plugin);
         const bool commands=plugin && !archive_ && plugin->running && plugins_.hasCommands(plugin->id);
@@ -1229,7 +1247,11 @@ private:
         const auto window=pluginClient_.target.handle;
         const auto visuals=page_==2 && window && IsWindowVisible(window) && !IsIconic(window)
             ? plugins_.visuals(window) : bp::VisualState::none;
-        if (visuals!=pluginVisuals_) { pluginVisuals_=visuals; invalidate(); }
+        if (visuals!=pluginVisuals_ || before!=window || ambiguous!=pluginClient_.ambiguous) {
+            pluginVisuals_=visuals;
+            refreshPanelSync();
+            invalidate();
+        }
         std::wstring state=page_==5 || page_==kThemes ? L"Native theme off" : L"Theme off";
         if (page_==2) {
             if (options_.noPluginWindows) state=L"Overlays off";
@@ -1252,7 +1274,7 @@ private:
         if (options_.noPluginWindows) return L"Plugin windows are off for this session.";
         if (pluginClient_.ambiguous) return L"Several clients are open. Pick one in Client → Advanced.";
         if (pluginVisuals_==bp::VisualState::separate || pluginVisuals_==bp::VisualState::mixed)
-            return L"Open Client to reconnect and keep plugins in sync with the window.";
+            return L"Reconnect to keep panels in step when you move Discord.";
         if (pluginVisuals_==bp::VisualState::attached) return L"Visible plugin panels move with the Phoenix window.";
         if (pluginClient_.target.handle) return L"Enable a plugin to use it in the open Phoenix window.";
         if (!manualClient_.empty()) return L"Open the selected Phoenix version or choose Client → Find again.";
@@ -2894,6 +2916,13 @@ private:
         if (ChooseColorW(&picker)) { theme_.colors[index] = picker.rgbResult; changed(); showCssSummary(); InvalidateRect(control(kColorFirst + static_cast<int>(index)), nullptr, TRUE); }
     }
     void command(int id, int notification) {
+        // Navigation only. The existing Client page owns selection,
+        // confirmation and cancellation if the window changes.
+        const bool sync=id==kSyncPanels;
+        if (sync) {
+            if (notification!=BN_CLICKED || busy_ || closing_ || updateRestarting_ || !needsPanelSync()) return;
+            id=kNavFirst+3;
+        }
         if (id >= kNavFirst && id < kNavFirst + static_cast<int>(kPageNames.size())) {
             if (installingAddons_) return;
             if (id!=kNavFirst+3) cancelConnect();
@@ -2909,6 +2938,12 @@ private:
             if (page_ == 3 && selectedClient_.empty() && !scanned_ && !busy_) scanClients();
             if (page_ == 2) refreshPlugins();
             updatePluginWindow();
+            if (sync && IsWindowEnabled(control(kLaunch))) {
+                SetFocus(control(kLaunch));
+                if (canWaitForClient()) setMessage(native_.online ?
+                    L"Choose Reconnect on quit, then quit Discord from the tray." :
+                    L"Choose Connect after quit, then quit Discord from the tray.");
+            }
             return;
         }
         if (updateRestarting_ && id != kOpenFiles) return;
@@ -3347,7 +3382,7 @@ private:
             configuration_ ? (optionsNeedSource_ ? L"Plugin off. Open editor uses Vencord controls from this PC or GitHub." :
             L"The plugin stays off while you edit its settings.") :
             optionsNeedSource_ ? L"Open in Phoenix uses the local Vencord source or downloads it once from GitHub." :
-            L"Plugin settings", left, 76, content);
+            L"Plugin settings", left, 76, content-(needsPanelSync()?168:0));
         if (page_ == 0) {
             label(dc, L"Theme name", left, 103, 246, 20);
             label(dc, L"Starting palette", left + 274, 103, content - 274, 20);

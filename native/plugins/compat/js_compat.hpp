@@ -88,6 +88,8 @@ public:
     // Drives one tick: refreshes the viewport, dispatches mousemove and
     // requestAnimationFrame, then renders the styled element.
     void tick();
+    // Request a first render after the host accepts startup and storage.
+    void queueInitialFrame();
     music::Player* mediaPlayer() const;
     void connectMedia(std::shared_ptr<music::Player> player, bool control);
     // True when module.exports exposed function-typed start/stop (the
@@ -130,12 +132,15 @@ public:
     void setClientWindowResolver(std::function<HWND()> resolver) { resolver_ = std::move(resolver); }
     void setMotionPreference(std::function<bool()> reduced) { motionPreference_ = std::move(reduced); }
     bool prefersReducedMotion() const;
+    // CSS and requestAnimationFrame share a monotonic clock in milliseconds.
+    void setAnimationClock(std::function<double()> now);
     // Stops the timer, destroys the overlay and frees the JS context.
     void stop();
 
     // Observable lifecycle counters for tests and the UI.
     unsigned long long tickCount() const;
     unsigned long long framesRendered() const;
+    bool animationPending() const;
     // Current value of one element style property (test/diagnostic access).
     std::wstring styleValue(const char* key) const;
     // True while the native layer exists and is shown on screen.

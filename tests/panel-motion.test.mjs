@@ -30,6 +30,7 @@ function create(css, props = {}, children = [], parseColor = () => assert.fail("
   return {
     paint(time, reduced = false) { return renderer.paint(320, false, '', time, reduced); },
     click(x,y) { return renderer.event(x,y,'click'); },
+    move(x,y) { return renderer.event(x,y,'hover'); },
     hover(on, y = 15) { renderer.event(on ? 15 : -1, on ? y : -1, 'hover'); }
   };
 }
@@ -1121,4 +1122,185 @@ test('content picks bind to the live input, stay separate from path picks and cl
   node.props.onInput = () => { node.props.bpPaths = true; };
   choose()(png);
   assert.equal(events.at(-1), 'input');
+});
+
+test('translations use one timeline for paint and input, including a shortened reversal', () => {
+    const clicks=[];
+    const button={tagName:'BUTTON',childNodes:[],props:{onClick:()=>clicks.push(true)},
+        style:{width:'40px',height:'20px',background:'#197722',transform:'translateX(-3px)',transition:'100ms transform linear'}};
+    const host=create('div{height:100px}',{},[button]);
+    const point = (time,x,y,active,reduce=false) => {
+        const [,ops,hits,moving]=host.paint(time,reduce);
+        assert.deepEqual(Array.from(ops[0].slice(1,3)),[x,y]);
+        assert.deepEqual(Array.from(hits.at(-1).slice(0,4)),[x,y,x+40,y+20]);
+        assert.equal(moving,active);
+    };
+    point(0,-3,0,0);
+    button.style.transform='translateX(12px)';
+    point(10,-3,0,1);
+    point(60,4.5,0,1);
+    host.click(2,10);
+    host.click(43,10);
+    assert.deepEqual(clicks,[true]);
+    button.style.transform='translateX(-3px)';
+    point(60,4.5,0,1);
+    point(85,.75,0,1);
+    point(110,-3,0,0);
+    button.style.transform='translate(50%, 1em)';
+    point(120,-3,0,1);
+    point(170,8.5,8,1);
+    button.style.transform='translateY(50%)';
+    point(175,0,10,0,true);
+    point(180,0,10,0);
+    button.style.transform='rotate(40deg)';
+    point(185,0,0,0);
+    button.style.transform='none';
+    point(190,0,0,0);
+});
+
+test('theme colors interpolate in premultiplied alpha and settle without an idle frame', () => {
+    const style={height:'40px',background:'transparent',color:'#112233',transition:'background 200ms linear, color .1s linear'};
+    const host=create('',{style,textContent:'body'});
+    assert.equal(host.paint(0)[3],0);
+    style.background='#dd2244';
+    style.color='#335577';
+    assert.equal(host.paint(25)[3],1);
+    const sample=host.paint(75);
+    assert.equal(sample[1][0][5],0x40dd2244);
+    assert.equal(sample[1][1][5],0xff223c55);
+    assert.equal(sample[3],1);
+    assert.equal(host.paint(125)[1][0][5],0x80dd2244);
+    assert.equal(host.paint(225)[3],0);
+    style.background='#1100aa80';
+    host.paint(250);
+    assert.equal(host.paint(350)[1][0][5],0xc0991766);
+    style.background='transparent';
+    const reset=host.paint(375,true);
+    assert.equal(reset[3],0);
+    assert.equal(reset[1].length,1);
+    assert.equal(host.paint(425)[3],0);
+});
+
+test('a transitioning SVG paint stays local and follows its original descendants', () => {
+    const first={tagName:'PATH',props:{d:'M0 0H12V12Z'}};
+    const group={tagName:'G',style:{fill:'#000000',stroke:'#ffff00',transition:'all .2s linear'},childNodes:[first]};
+    first.parentNode=group;
+    const peer={tagName:'PATH',props:{d:'M0 0V12H12Z'}};
+    const host=create('',{tagName:'SVG',props:{viewBox:'0 0 20 20',width:40,height:40,fill:'#778899'}},
+        [group,peer],()=>null);
+    const sample=(ms,fill,stroke,active)=>{
+        const [,ops,,moving]=host.paint(ms);
+        assert.equal(ops[0][5],fill);
+        assert.equal(ops[0][14],stroke);
+        assert.equal(ops[1][5],0xff778899);
+        assert.equal(moving,active);
+    };
+    sample(10,0xff000000,0xffffff00,0);
+    group.style.fill='#ffffff';
+    group.style.stroke='#ff0000';
+    sample(50,0xff000000,0xffffff00,1);
+    sample(150,0xff808080,0xffff8000,1);
+    sample(250,0xffffffff,0xffff0000,0);
+    group.style.fill='none';
+    sample(260,0,0xffff0000,0);
+});
+
+test('inherited text, currentColor backgrounds and inline vectors settle on the same frame', () => {
+    const style={color:'#102030',transition:'color 100ms linear'};
+    const child={tagName:'DIV',style:{width:'20px',height:'20px',background:'currentColor',transition:'all .2s linear'},
+        childNodes:[]};
+    const svg={tagName:'SVG',props:{width:20,height:20,viewBox:'0 0 20 20',fill:'currentColor'},
+        childNodes:[{tagName:'PATH',props:{d:'M0 0L20 20Z'},style:{transition:'fill 300ms linear'}}]};
+    svg.childNodes[0].parentNode=svg;
+    const host=create('',{style},[child,svg],()=>null);
+    const sample=(time,ink,active)=>{
+        const [,ops,,moving]=host.paint(time);
+        assert.deepEqual(Array.from(ops,op=>op[5]),[ink,ink]);
+        assert.equal(moving,active);
+    };
+    sample(0,0xff102030,0);
+    style.color='#305070';
+    sample(10,0xff102030,1);
+    sample(60,0xff203850,1);
+    sample(110,0xff305070,0);
+    sample(300,0xff305070,0);
+});
+
+test('a descendant with a fill transition cannot animate or overwrite its siblings', () => {
+    const style={fill:'#d05080'};
+    const paths=[{transition:'all .3s linear'},{}].map(style=>({tagName:'PATH',props:{d:'M0 0H4V5Z'},style}));
+    const host=create('',{tagName:'SVG',style,props:{width:20,height:20,viewBox:'0 0 20 20'}},paths,()=>null);
+    host.paint(0);
+    style.fill='#336688';
+    const [,ops,,moving]=host.paint(20);
+    assert.deepEqual(Array.from(ops,op=>op[5]),[0xff336688,0xff336688]);
+    assert.equal(moving,0);
+});
+
+test('color transitions include inheriting the normal state and reversing after a pause', () => {
+    const child={tagName:'SPAN',style:{transition:'color 200ms linear',color:'#004488'},textContent:'ink',childNodes:[]};
+    const host=create('',{style:{color:'#886600'}},[child]);
+    const color = t => host.paint(t)[1][0][5];
+    assert.equal(color(0),0xff004488);
+    delete child.style.color;
+    assert.equal(color(15),0xff004488);
+    assert.equal(color(115),0xff445544);
+    child.style.color='#004488';
+    assert.equal(color(115),0xff445544);
+    assert.equal(color(165),0xff224d66);
+    assert.equal(color(215),0xff004488);
+    assert.equal(host.paint(215)[3],0);
+});
+
+test('formatted range previews use the shared scale, original formatter and a host tooltip role', () => {
+  const changes = [], lookups = [];
+  const props = { type: 'range', min: 0, max: 100, value: 37, step: 5, 'aria-valuetext': 'selected 37',
+    renderValueHint(value) { lookups.push(value); return 'probe ' + value; },
+    onInput(e) { changes.push('input ' + e.currentTarget.valueAsNumber); },
+    onChange(e) { changes.push('change ' + e.currentTarget.valueAsNumber); } };
+  const ui = create('input{width:200px;height:24px}.tooltipGrey_a9_BcD{color:#fcfccc;background-color:var(--tip)}' +
+    'body{--tip:#000000}', { tagName: 'INPUT', props });
+  const start = ui.paint(0);
+  assert.equal(start[4], undefined);
+  assert.equal(start[2][0][12], 1);
+  assert.equal(start[2][0][8], 'selected 37');
+  assert.deepEqual(lookups, []);
+  assert.equal(ui.move(51, 10), true);
+  const first = ui.paint(1)[4];
+  assert.deepEqual(Array.from(first), [51,0,1,24,'probe 25','top','primary',0,0,0xfffcfccc,0xff000000]);
+  const moved = ui.move(143, 10);
+  assert.equal(moved[0], 143);
+  assert.equal(moved[4], 'probe 70');
+  assert.deepEqual(changes, []);
+  assert.equal(props.value, 37);
+  assert.equal(ui.paint(2)[2][0][8], 'selected 37');
+  assert.equal(ui.click(143, 10), true);
+  assert.deepEqual(changes, ['input 70', 'change 70']);
+  ui.move(-1, -1);
+  assert.equal(ui.paint(3)[4], undefined);
+});
+
+test('range previews honor markers, missing labels and disabled inputs without firing changes', () => {
+  const props = { type: 'range', value: 20, min: -30, max: 70, step: 'any', snapPoints: [-30,20,70],
+    renderValueHint: n => n, onChange: () => assert.fail('hover changed the value') };
+  const ui = create('input{width:200px;height:24px}', { tagName: 'INPUT', props });
+  ui.paint(0);
+  ui.move(4, 11);
+  assert.equal(ui.paint(1)[4][4], '-30');
+  assert.equal(ui.move(110, 11)[4], '20');
+  assert.equal(ui.move(197, 11)[4], '70');
+  props.renderValueHint = () => { throw Error('plugin formatter failed'); };
+  assert.equal(ui.paint(2)[4], undefined);
+  assert.deepEqual(Array.from(ui.move(111, 11)), []);
+  props.renderValueHint = () => ({ unavailable: true });
+  assert.equal(ui.paint(3)[4], undefined);
+  props.renderValueHint = n => String(n);
+  props.disabled = true;
+  assert.equal(ui.paint(4)[4], undefined);
+  props.disabled = false;
+  props.max = props.min;
+  assert.equal(ui.paint(5)[4], undefined);
+  delete props.renderValueHint;
+  assert.equal(ui.paint(6)[2][0][12], 0);
+  assert.equal(ui.move(106, 11), false);
 });

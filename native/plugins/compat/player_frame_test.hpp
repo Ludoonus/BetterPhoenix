@@ -33,7 +33,7 @@ inline bool motionEnabled() {
 
 // Probe the actual BGRA surface. A nonempty tree or a text-only render
 // must never pass the original component's visual smoke test.
-inline bool checkPlayerFrame(compat::JsCompatRuntime& runtime, bool withCover) {
+inline bool checkPlayerFrame(compat::JsCompatRuntime& runtime, bool withCover, bool withAlbum = false) {
     std::vector<uint8_t> image;
     int w = 0, h = 0;
     if (!runtime.paintCompositorSurface(image, w, h) || w != 320 || h != 156 ||
@@ -61,6 +61,13 @@ inline bool checkPlayerFrame(compat::JsCompatRuntime& runtime, bool withCover) {
             std::printf("Missing player icon at %d,127\n",x);
             return false;
         }
+    // A broad text region can still pass with an empty third row. Check
+    // the three glyph bands independently, away from the cover and track.
+    if (withAlbum && (ink(65,15,240,12)<20 || ink(65,33,240,11)<10 || ink(65,49,240,11)<10)) {
+        std::printf("Missing player metadata ink %d %d %d\n",
+            ink(65,15,240,12),ink(65,33,240,11),ink(65,49,240,11));
+        return false;
+    }
     if (ink(65,14,240,23)<20 || ink(65,37,240,21)<10 ||
         ink(10,85,48,22)<12 || ink(260,85,50,22)<12) {
         std::printf("Player text ink %d %d %d %d\n",ink(65,14,240,23),ink(65,37,240,21),

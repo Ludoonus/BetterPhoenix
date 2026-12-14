@@ -26,7 +26,7 @@ R"panel(    // Attributes provide local SVG presentation defaults, below the CSS
     }
     function vectorColor(value,fg,opacity) {
         if (value==="none") return 0;
-        const ink=color(value) ?? fg;
+        const ink=typeof value==="number" ? value : color(value) ?? fg;
         if (opacity==null) return ink;
         const amount=opacity.endsWith("%") ? Number(opacity.slice(0,-1))/100 : Number(opacity);
         if (!Number.isFinite(amount) || amount>=1) return ink;

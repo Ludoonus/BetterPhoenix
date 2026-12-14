@@ -110,6 +110,8 @@ The [v0.1.18 inspector](docs/GETTING_STARTED.md#find-the-rule-behind-a-color) co
 
 ### M5 · Custom plugins and Oneko
 
+The [startup comparison](docs/PERFORMANCE.md#first-frame-comparison) covers independent button and sprite processes. Both can paint on startup and hand off after the first confirmed renderer frame. The [log viewer](docs/VENCORD_COMPAT.md#plugin-logging) limits bursts before formatting messages and preserves separate room for warnings and errors.
+
 [Implemented so far](docs/LOCAL_PLUGINS.md) — local scripts, [CommonJS folders](docs/LOCAL_PLUGINS.md#local-modules), [linked plugin activation](docs/LOCAL_PLUGINS.md#linked-plugins), [worker-local events](docs/LOCAL_PLUGINS.md#plugin-events), Vencord source import, search, enable, disable, reload, removal and undo, scoped storage, plugin-defined settings, notices and separate JS workers. The [test record](docs/IMPLEMENTATION_STATUS.md) covers manager recovery and live overlays. Remaining work includes dependency version checks, package updates, permission controls, fuller settings support and broader porting support.
 
 - Install a local package, dropped BetterDiscord `.plugin.js` or supported prebuilt Vencord bundle. Identify format and unsupported dependencies before activation. Build Vencord TS/TSX in developer tooling or provide optional install-time transformation. Keep build tools out of the client. Preserve source, author, license, version, dependencies, API range, settings migrations and declared permissions. No automatic execution of arbitrary package install scripts.
@@ -131,6 +133,8 @@ The [v0.1.18 inspector](docs/GETTING_STARTED.md#find-the-rule-behind-a-color) co
 The [original date and time picker](docs/VENCORD_COMPAT.md#local-date-and-time-controls) now reaches a disposable draft through shared button, SVG, field, dialog and editor APIs. The next composer test needs a real supported Phoenix draft connection with a specific target and user action.
 
 ### M7 · Expand coverage by common capability
+
+The [panel connection shortcut](docs/IMPLEMENTATION_STATUS.md#panel-connection-status) helps locate a separate window after an update. The [original player test](docs/IMPLEMENTATION_STATUS.md#original-player-and-theme-check) checks the three metadata rows with local media. The [theme check](docs/GETTING_STARTED.md#original-themes-on-a-plugin) exercises the original switch with imported colors and motion settings.
 
 The [input tests](docs/IMPLEMENTATION_STATUS.md#input-during-script-execution) exercise active JavaScript, independent menu retirement and clicks from the extracted worker. [Account selectors](docs/VENCORD_COMPAT.md#scoped-account-panel-styles) inherit theme variables without changing the source plugin. Physical drag latency, native voice order and channel-list reflow remain open.
 

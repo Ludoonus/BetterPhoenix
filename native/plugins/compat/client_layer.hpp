@@ -81,6 +81,10 @@ class ClientLayer {
 public:
     ~ClientLayer(){ close(); }
     bool active() const { return active_; }
+    bool firstFrame(HWND layer,HWND client,HANDLE tag) const {
+        return layer && layer_==layer && client && client_==client && tag && !active_ && !failed_ &&
+            !pending_ && channel_ && channel_->tag==tag && channel_->exchange->live(GetTickCount64());
+    }
     void reset(HWND& layer) { if (active_) layer=layer_; close(); }
     void close() {
         if (layer_) {

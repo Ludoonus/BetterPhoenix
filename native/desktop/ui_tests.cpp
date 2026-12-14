@@ -2015,7 +2015,7 @@ void verifyLivePlugins(const fs::path& exe) {
         return sprite;
     };
     ready();
-    require(send(control(app,810),LB_GETCOUNT)==1 && text(control(app,811))==L"Enable",
+    require(!IsWindowVisible(control(app,839)) && send(control(app,810),LB_GETCOUNT)==1 && text(control(app,811))==L"Enable",
         "The fresh package should list just the disabled bundled plugin");
     click(app,811);
     const auto standalone=[&]{
@@ -2024,6 +2024,19 @@ void verifyLivePlugins(const fs::path& exe) {
     };
     const HWND first=checkSprite();
     standalone();
+    const auto repair=control(app,839);
+    require(IsWindowVisible(repair) && IsWindowEnabled(repair) && text(repair)==L"Sync panels...",
+        "A detached surface should have a connection shortcut");
+    click(app,839);
+    const auto launchButton=control(app,605);
+    GUITHREADINFO focus{sizeof(focus)};
+    require(!IsWindowVisible(repair) && IsWindowVisible(launchButton) && IsWindowEnabled(launchButton) &&
+        text(launchButton)==L"Connect after quit" && GetGUIThreadInfo(GetWindowThreadProcessId(launchButton,nullptr),&focus) &&
+        focus.hwndFocus==launchButton && client==choice.target.current() && checkSprite()==first,
+        "Sync panels must focus the existing connection action without scheduling it");
+    click(app,102);
+    standalone();
+    std::puts("PASS separate panel shortcut focuses Connect after quit without changing the running client");
     reopenProfile(app, exe, data, true);
     require(checkSprite()==first,"Reopening changed the live plugin surface");
     std::puts("PASS live tray reopen keyboard session and sprite continuity");

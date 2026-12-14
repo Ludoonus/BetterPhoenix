@@ -85,6 +85,7 @@ try {
     const live = await execute(probe, [path.join(temporary, 'betterphoenix.exe'), '--live-plugins'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
     if (!live.stdout.includes('PASS live separate visual status, restart, disable, dismissal and idle recovery') ||
+        !live.stdout.includes('PASS separate panel shortcut focuses Connect after quit without changing the running client') ||
         !live.stdout.includes('PASS live client wait button cancellation navigation and close without restarting Discord') ||
         !live.stdout.includes('PASS live tray reopen keyboard session and sprite continuity') ||
         !live.stdout.includes('PASS live Phoenix BetterDiscord toast after dismissal, placement, click-through and expiry') ||
@@ -104,7 +105,8 @@ try {
   }
   const checkVisuals = args.includes('--check-visuals') || args.includes('--live-plugins');
   const restartWorkers = args.includes('--restart-workers');
-  if (checkVisuals || restartWorkers) {
+  const restartControls = args.includes('--restart-controls');
+  if (checkVisuals || restartWorkers || restartControls) {
     const probe = path.resolve(project, option('--test-dir', 'build/desktop'), 'composition-test.exe');
     if (await realpath(probe) !== probe || !probe.startsWith(path.join(project, 'build') + path.sep))
       throw Error('Expected the native composition test in the project build directory.');
@@ -118,7 +120,13 @@ try {
     if (checkVisuals) await check('--packaged-visuals', 60000, [
       'PASS packaged worker confirms client frames, 64 moves, hidden, restored, disconnected and reattached'
     ]);
-    if (checkVisuals) {
+    const restart = (flag, kind) => check(flag, 300000, [
+      'plugin_type=' + kind + ' ready_ms median=', 'first_window_ms median=', 'retired 100 handles=',
+      'process_first_frame_ms median=', 'status_ms median=',
+      'manager idle_start/peak/idle_end handles=', 'renderer idle_start/peak/idle_end handles=',
+      'PASS 100 packaged worker processes presented, exited normally and retired their windows and visuals'
+    ]);
+    if (checkVisuals || restartControls) {
       const plugins = path.join(data, 'plugins');
       await mkdir(plugins, { recursive: true });
       if (await realpath(plugins) !== plugins) throw Error('Unexpected plugin test directory.');
@@ -126,17 +134,14 @@ try {
       const script = path.join(plugins, name);
       const fixture = await readFile(path.join(project, 'tests', 'fixtures', name));
       await writeFile(script, fixture, { flag: 'wx' });
-      await check('--packaged-controls', 60000, [
+      if (checkVisuals) await check('--packaged-controls', 60000, [
         'PASS packaged BetterDiscord input follows 64 moves and five clicks across hide, restore, fallback and reconnect'
       ]);
+      if (restartControls) await restart('--restart-controls', 'button');
       if (!(await readFile(script)).equals(fixture)) throw Error('Input check changed the installed plugin.');
       await rm(script);
     }
-    if (restartWorkers) await check('--restart-workers', 300000, [
-      'retired 100 handles=', 'process_first_frame_ms median=', 'status_ms median=',
-      'manager idle_start/peak/idle_end handles=', 'renderer idle_start/peak/idle_end handles=',
-      'PASS 100 packaged worker processes presented, exited normally and retired their windows and visuals'
-    ]);
+    if (restartWorkers) await restart('--restart-workers', 'sprite');
   }
   // Each editor check gets the same verified binary and a new portable
   // profile. Earlier settings or a running plugin must not help it pass.
@@ -615,6 +620,7 @@ try {
         !live.stdout.includes('PASS confirmed native commands pause seek drag play') ||
         !live.stdout.includes('PASS original cover filter brightness hover and restoration') ||
         !live.stdout.includes('PASS original account panel DPI 120 144 192 96 physical pixels and clicks') ||
+        !live.stdout.includes('PASS formatted range hover follows original component, no seek or panel uploads, CSS reset and leave') ||
         !live.stdout.includes('PASS captured seek drag readback 30000 to 90000') ||
         !live.stdout.includes('PASS music-live original-component owned-silent-session'))
       throw Error('Incomplete live media and listener results.');

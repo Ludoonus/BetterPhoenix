@@ -261,6 +261,32 @@ inline bool ratio(std::string_view text, double maximum) {
 
 // Mirror the bounded numeric subset in panel_motion.inc. Reject the whole
 // declaration if a list entry would be silently widened to another property.
+// Translate within a plugin surface. The renderer resolves percentages
+// against the element's own box after it finishes flex or grid layout.
+inline bool translation(std::string_view text) {
+    if (text=="none") return true;
+    const auto open=text.find('(');
+    if (open==text.npos || !text.ends_with(')')) return false;
+    const auto name=phoenix_theme::LowerAscii(std::string(text.substr(0,open)));
+    if (name!="translate" && name!="translatex" && name!="translatey") return false;
+    const auto args=text.substr(open+1,text.size()-open-2);
+    const auto comma=args.find(',');
+    const auto coordinate=[](std::string_view input) {
+        std::string_view token=bp::css::trimToken(input);
+        if (token.starts_with('+')) {
+            token.remove_prefix(1);
+            if (token.starts_with('-')) return false;
+        }
+        // The JS length parser accepts plain decimals only.
+        const auto unit=token.find_first_not_of("-.0123456789");
+        return !token.empty() && length(token) &&
+            (unit==token.npos || token.substr(unit)=="px" || token.substr(unit)=="rem" ||
+             token.substr(unit)=="em" || token.substr(unit)=="%");
+    };
+    if (!coordinate(args.substr(0,comma))) return false;
+    return comma==args.npos || (name=="translate" && coordinate(args.substr(comma+1)));
+}
+
 inline bool transition(const std::string& key, std::string_view text) {
     if (text=="none") return key=="transition" || key=="transition-property";
     for (unsigned i=0; i<16; ++i) {
@@ -270,7 +296,8 @@ inline bool transition(const std::string& key, std::string_view text) {
         unsigned times=0;
         std::string word;
         while (list>>word) {
-            if (word=="height" || word=="opacity" || word=="filter" || word=="all") {
+            if (word=="height" || word=="opacity" || word=="filter" || word=="all" || word=="transform" ||
+                word=="background" || word=="background-color" || word=="color" || word=="fill" || word=="stroke") {
                 if (property || (key!="transition" && key!="transition-property")) return false;
                 property=true;
             } else if (word=="linear" || word=="ease" || word=="ease-in" || word=="ease-out" || word=="ease-in-out") {
@@ -405,6 +432,7 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
         return text.starts_with("brightness(") && text.ends_with(')') &&
             ratio(std::string_view(text).substr(11,text.size()-12),8) ? text : "";
     }
+    if (key=="transform") return translation(text) ? text : "";
     if (key=="transition" || key.starts_with("transition-")) return transition(key,text) ? text : "";
     const bool custom=variable(key);
     const bool ink=vectorInk || key=="color" || key=="background" || key=="background-color";

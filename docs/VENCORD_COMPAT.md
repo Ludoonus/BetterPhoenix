@@ -171,6 +171,8 @@ The [package test](../native/plugins/compat/bd_package_tests.cpp) toggles two id
 
 The Windows [log viewer](LOCAL_PLUGINS.md#view-a-plugin-log) reads the selected worker's current messages. Each worker keeps up to 256 recent entries and 60 KiB of UTF-8 text including line endings. An entry has a 4 KiB limit including the severity prefix. Older entries expire first. Refresh requests a snapshot through the existing settings channel. There is no continuous log stream or automatic file export.
 
+Each worker can record 512 regular messages, 32 warnings and 32 errors per second. Console calls and both plugin APIs share these limits. The first excess entry in each group leaves a notice. Further calls in that group skip string conversion until the next interval. A flood of debug messages leaves room for errors. The [worker tests](../native/plugins/compat/bd_log_tests.hpp) check separate workers, exact recovery at one second and the conversion count during a burst.
+
 - [Vencord Logger](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/utils/Logger.ts) is available through the named `Logger` import from `@utils/Logger`. The [adapter](../native/plugins/compat/vencord/utils-Logger.js) supports `log`, `debug`, `info`, `warn`, `error`, `makeTitle` and `errorCustomFmt`.
 - [BetterDiscord Logger](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/logger.ts) supports the same five levels and `stacktrace`. Pass a plugin name first on `BdApi.Logger`, or use the logger from `new BdApi(name)` and omit that argument.
 - The native viewer uses plain text. Browser CSS, interactive object inspection and collapsible console groups are unavailable. Objects use JavaScript string conversion. The worker flattens embedded line breaks and preserves complete UTF-8 characters at the cutoff.
@@ -501,7 +503,11 @@ The [desktop mapper](../native/desktop/surface_css.hpp) can use an unambiguous f
 
 ### Panel motion and visual effects
 
-The [shared transition code](../native/plugins/compat/panel_motion.inc) animates numeric heights, opacity and artwork brightness in plugin panels. Use `transition` or the property, duration, delay and timing function longhands. Supported timing functions are `linear`, `ease`, `ease-in`, `ease-out` and `ease-in-out`. Quick CSS accepts up to 16 transitions per list and time values up to 10 seconds. The painter also supports underlined text. Opacity applies to a group so overlapping children fade together. The painter limits temporary group storage to 16 MiB and nesting to 16 levels.
+The [shared transition code](../native/plugins/compat/panel_motion.inc) animates numeric heights, opacity, brightness, text color, solid backgrounds, SVG fill and stroke, and translations on plugin elements. It mixes colors in premultiplied sRGB. A child that inherits animated paint follows its parent without an extra fade. The same translated box drives paint and hit testing.
+
+Quick CSS accepts one `translateX()`, `translateY()` or `translate()` with plain lengths in px, em, rem, percentages or zero. Percentages use the element's own width and height. Rotation, chained transforms and interpolation between SVG path geometries are outside this subset.
+
+The original Vencord switch slides over 100 ms. With [midnight applied](GETTING_STARTED.md#style-plugin-icons), the track, thumb and mark change color over 200 ms. Use `transition` or the property, duration, delay and timing function longhands. Supported timing functions are `linear`, `ease`, `ease-in`, `ease-out` and `ease-in-out`. Quick CSS accepts up to 16 transitions per list and time values up to 10 seconds. The painter also supports underlined text. Opacity applies to a group so overlapping children fade together. The painter limits temporary group storage to 16 MiB and nesting to 16 levels.
 
 While a transition runs, the worker schedules frames at roughly 16 ms intervals. It uses elapsed time and releases the timer when the panel settles or hides. Turning Windows animation effects off applies the end values immediately. This covers a subset of panel CSS. Popup animations, general filters, keyframes and CSS media queries remain unsupported.
 
@@ -515,6 +521,10 @@ New-Item -ItemType Directory -Path .\build\desktop\frames
 The probe renders the component in a separate native test window using a muted Windows media session it owns. It records the cover before, during and after hover and the panel as it expands and collapses. It skips the intermediate frame when Windows animations are off. These captures cannot establish pixel parity with Vencord inside Discord.
 
 ### Sliders and input timing
+
+When a shared Slider supplies `onValueRender`, pausing over its track shows the value under the pointer. The [range calculation](../native/plugins/compat/panel_layout.inc) applies the same step or marker as a click. Hover never dispatches an input or change event. A non-text result or thrown formatter leaves the hint hidden. The original component still owns accessibility text, playback and seeking.
+
+The native [tooltip](../native/plugins/compat/panel_tooltip.hpp) accepts opaque `color` and `background-color` through `.bp-tooltipGrey` and supported build-suffixed class names. The style target belongs to the host and does not appear in plugin DOM queries. It uses the next worker tick after a 40 ms pause. Once visible, the label moves with the pointer. Changes in the same range reuse the window and leave the panel bitmap alone. See the [measurement](PERFORMANCE.md#range-preview-timing).
 
 The [shared Slider](../native/plugins/compat/vencord/webpack-common.js) exposes track, fill and handle elements to plugin CSS. The [panel renderer](../native/plugins/compat/panel_layout.inc) compiles selectors when the stylesheet changes. It rechecks node classes, ancestry and hover on each layout. Lengths support simple sums and scalar products or divisions in `calc()`. Nested expressions and general browser layout remain open.
 
@@ -692,7 +702,7 @@ On Phoenix 2.0.101321, Windows exposes the account group as `user-panels` with s
 
 To check the connection status without opening Discord, run `npm run package:check -- --check-visuals` from the matching Windows build. This uses the extracted executable, a bundled sprite, a disposable BetterDiscord button and an offscreen DirectComposition window owned by the test. The test requires hardware D3D11. It checks a delayed first commit, 64 moves for each plugin, hiding, restoring and reconnecting. The [button check](IMPLEMENTATION_STATUS.md#input-during-script-execution) also verifies the clickable area and the result of five clicks. The `--live-plugins` check also runs this test and verifies the [visible status in the manager](IMPLEMENTATION_STATUS.md#panel-connection-status).
 
-Add `--restart-workers` to [check 100 separate worker processes](PERFORMANCE.md#plugin-lifecycles) in the extracted app. The test uses its own window and the original bundled sprite. It waits for each frame, process exit and removal of the previous visual before starting the next worker.
+To [measure worker startup and retirement](PERFORMANCE.md#plugin-lifecycles), add `--restart-controls` for a BetterDiscord button, `--restart-workers` for the original bundled sprite or both for 200 launches. Each worker must present a frame, exit normally and release its visual before the next one starts.
 
 Starting in v0.1.26, the worker subscribes to Windows bounding rectangle changes on that group only. A notification wakes the existing geometry reader. During a client resize, the worker keeps an ID-verified group at its last measured distance from the bottom while waiting for updated bounds. During the transition, the old panel gives up clicks and pixels in the newly occupied area. If a provider omits notifications, the idle check still runs about every 600 ms. See the [account resize tests](IMPLEMENTATION_STATUS.md#account-area-changes).
 

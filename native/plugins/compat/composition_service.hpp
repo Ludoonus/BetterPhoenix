@@ -168,6 +168,18 @@ class Service {
         try { self.enroll(w); } catch (...) { self.failed_=true; }
         return !self.failed_;
     }
+    static void notifyFirstFrame(const Peer& peer) {
+        // Only a registered endpoint on the verified layer's own worker
+        // thread may receive the notification. The tag is an opaque value.
+        const auto target=static_cast<HWND>(GetPropW(peer.layer,firstFrameTarget));
+        if (!target || GetPropW(peer.layer,linkKey)!=peer.tag) return;
+        DWORD pid{};
+        const auto thread=GetWindowThreadProcessId(peer.layer,&pid);
+        wchar_t name[64]{};
+        if (!thread || pid!=GetProcessId(peer.worker.value) || GetWindowThreadProcessId(target,nullptr)!=thread ||
+            !GetClassNameW(target,name,64) || wcscmp(name,workerClass)) return;
+        PostMessageW(target,firstFrameMessage,reinterpret_cast<WPARAM>(peer.layer),reinterpret_cast<LPARAM>(peer.tag));
+    }
     void update() {
         bool dirty=false;
         const bool attached=scene_.ready(generation_);
@@ -192,7 +204,9 @@ class Service {
         }
         if (dirty && FAILED(device_->Commit())) { failed_=true; return; }
         const auto now=GetTickCount64();
-        if (attached) for (auto& p:peers_) if (p->presented) p->input->acknowledge(now);
+        if (attached) for (auto& p:peers_) {
+            if (p->presented && p->input->acknowledge(now)) notifyFirstFrame(*p);
+        }
         // Keep the device across short hides and source changes. Do not keep
         // a second graphics device alive for an entire plugin-free session.
         if (!peers_.empty()) idleSince_=0;

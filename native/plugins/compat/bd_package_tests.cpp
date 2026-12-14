@@ -32,6 +32,7 @@
 #include "tooltip_tests.hpp"
 #include "menu_surface_test.hpp"
 #include "bd_utils_tests.hpp"
+#include "bd_log_tests.hpp"
 #include "bd_export_tests.hpp"
 #include "async_tests.hpp"
 #include "sprite_tests.hpp"
@@ -271,6 +272,7 @@ int main(int argc, char** argv) try {
     if (argc>=3 && !bp::test::themeWorker(client,workspace,bp::fs::path(argv[2]))) {
         std::puts("FAIL theme worker contract"); return 1;
     }
+    if (!bp::test::formattingContracts(client,workspace)) return 1;
     if (!bp::test::moduleSubscriptions(client,workspace) || !bp::test::speechLifecycle(client,workspace)) return 1;
     if (!bp::test::spriteStyles(client,workspace)) {
         std::puts("FAIL CSS sprite style contract"); return 1;
@@ -292,6 +294,9 @@ int main(int argc, char** argv) try {
     }
     if (!jsPackageFound) { std::printf("FAIL: BD-style package not discovered\n"); return 1; }
 
+    if (!bp::test::betterDiscordLog(client,workspace)) {
+        std::puts("FAIL BetterDiscord log limits"); return 1;
+    }
     if (!bp::test::betterDiscordUtils(client,workspace)) {
         std::puts("FAIL BetterDiscord utilities"); return 1;
     }
@@ -505,8 +510,18 @@ int main(int argc, char** argv) try {
             return nullptr;
         };
         auto* runtime=script();
-        if (!runtime) return 1;
-        runtime->tick();
+        if (!runtime || runtime->tickCount() || runtime->framesRendered()) return 1;
+        // Dispatch only app messages for this runtime. Neither the 100 ms
+        // timer nor a synchronous paint in a plugin lifecycle can pass.
+        HWND target=bp::test::messageWindowFor(*runtime);
+        if (!target) return 1;
+        MSG queued{};
+        for (int count=0;count<8 && PeekMessageW(&queued,target,WM_APP,0xbfff,PM_REMOVE);++count)
+            DispatchMessageW(&queued);
+        if (runtime->tickCount()!=1 || runtime->framesRendered()!=1 || !bp::test::panelFor(client)) {
+            std::puts("FAIL first frame must arrive on one queued turn without a timer"); return 1;
+        }
+        std::puts("PASS first visual after activation uses one posted turn without a timer");
         std::vector<uint8_t> frame;
         int width{},height{};
         if (!runtime->paintCompositorSurface(frame,width,height) || width!=320 || height!=38 ||
@@ -1711,8 +1726,24 @@ int main(int argc, char** argv) try {
         probe.tick();
         const auto legacy=bp::test::panelFor(client);
         if (!panelOutput.capture(client,legacy)) { std::puts("FAIL tooltip panel frame"); return 1; }
-        panelOutput.reader->acknowledge(GetTickCount64());
-        probe.tick();
+        namespace display=bp::compat::panel::display;
+        const auto target=bp::test::messageWindowFor(probe);
+        const auto token=reinterpret_cast<LPARAM>(GetPropW(legacy,display::linkKey));
+        const auto signal=[&](HWND layer,LPARAM tag) {
+            return SendMessageW(target,display::firstFrameMessage,reinterpret_cast<WPARAM>(layer),tag);
+        };
+        const auto ticks=probe.tickCount(),frames=probe.framesRendered();
+        bp::compat::panel::VisualFrame repeat{};
+        if (!target || !token || GetPropW(legacy,display::firstFrameTarget)!=target ||
+            signal(legacy,token) || !panelOutput.reader->acknowledge(GetTickCount64()) ||
+            panelOutput.reader->acknowledge(GetTickCount64()) ||
+            signal(client,token) || signal(legacy,token^1) || bp::test::panelFor(client)!=legacy ||
+            !signal(legacy,token) || signal(legacy,token) || probe.tickCount()!=ticks ||
+            probe.framesRendered()!=frames ||
+            panelOutput.reader->receive(repeat)!=bp::compat::panel::FrameExchange::Result::empty) {
+            std::puts("FAIL first frame notification identity, receipt or repeated work"); return 1;
+        }
+        std::puts("PASS first committed frame ignores early, stale and duplicate notices without a script tick or upload");
         const auto panel=bp::test::panelFor(client);
         if (!panel || panel==legacy) { std::puts("FAIL tooltip panel handoff"); return 1; }
         const auto move=[&](int y) {

@@ -54,12 +54,21 @@ Build and package the Windows app from one checkout. Use the matching probes and
 ~~~powershell
 npm run build:desktop
 npm run package:desktop
-npm run package:check -- --check-visuals --restart-workers
+npm run package:check -- --check-visuals --restart-controls --restart-workers
 ~~~
 
-**Separate processes.** The [restart test](../native/probe/packaged_restarts.inc) keeps an offscreen composition host alive while the manager test launches five warmups and 100 fresh workers from the extracted executable. Each runs the bundled sprite. The probe checks the executable path, a committed frame, a normal exit code and removal of the worker window and visual before continuing. A second matching window fails the test. The host must release the cached visual group at both idle boundaries and exit cleanly at the end.
+**Separate processes.** The [restart test](../native/probe/packaged_restarts.inc) runs an offscreen composition host in its own process. Use `--restart-controls` for an interactive BetterDiscord button and `--restart-workers` for the bundled sprite. Each option launches five warmups and 100 fresh workers from the extracted app. The harness verifies the executable path, a committed frame, a normal exit and removal of both the window and the visual on each cycle. It rejects duplicate windows. The host releases the cached visual group at both idle boundaries and must exit cleanly.
 
-The timing starts before launch. `process_first_frame_ms` ends when the test sees the separate window hidden after the renderer acknowledges a frame. `status_ms` ends when the worker reports attachment on its existing timer. The probe checks about every 10 ms. Neither timing measures monitor scanout, physical drag latency or the manager’s next repaint.
+All four measurements begin before process launch. The probe checks the worker and its windows about every 10 ms.
+
+| Field | Where timing stops |
+| --- | --- |
+| `ready_ms` | The worker reports successful plugin startup. |
+| `first_window_ms` | The observer finds one matching window for this client. |
+| `process_first_frame_ms` | The renderer has acknowledged a frame. The sprite's separate window is cloaked or the button has switched to its transparent input window. |
+| `status_ms` | The shared worker report confirms attachment. |
+
+The worker stays alive until the independent host also observes the committed visual. This last check happens after timing and before teardown. None of these measurements cover monitor scanout, movement during a physical drag or the manager's next repaint.
 
 The two resource rows separate the manager probe from the graphics host. The manager must end within three handles and 8 MiB of its initial private memory reading, with no increase in USER or GDI objects. Peaks are post-exit samples. Graphics host counts are diagnostic. During calibration, its GUI thread count could increase with the USER count while the same three windows remained. The test checks actual visual retirement independently.
 
@@ -68,6 +77,33 @@ The two resource rows separate the manager probe from the graphics host. The man
 A separate test process reads the offscreen dialog through Windows UI Automation and Microsoft Active Accessibility before the baseline and at sessions 50 and 100. The probe checks the reader’s exit and records the initial change in the worker’s resources separately. In a paired 140-second trial with the earlier probe, the untouched process stayed at 155 handles. Reading the test dialog with UI Automation raised the second process from 155 to 210. That late initialization failed the check. Each close must immediately destroy the panel, its backdrop and the worker timer window. The test fails on a GDI increase or private memory growth above 8 MiB at any cleanup sample. It records raw counts at shutdown. When Windows still has additional USER objects or handles, the test keeps processing messages for up to 150 seconds and checks the original limits again. The reported workload time excludes this interval. The worker also counts its own native accessibility providers separately. The external reader must exercise at least four providers and release every one. The portable verifier checks the two counts in the output as well as the process-wide resource limits.
 
 In a 185-second run, all 100 panels resumed after hiding with no hidden frames. At the final close USER objects had risen from nine to eleven. The count returned to nine after 83 seconds. The worker created and released 20 accessibility providers. The separate `windows_idle` line reports the delay and the final Windows counts. This measurement used a development build with the provider counter.
+
+### First frame comparison
+
+On Windows x64, the same test host and observer ran both workloads against three development builds, then repeated the notification build. The builds used identical styling and plugin inputs. Values are median / p95 in milliseconds, 100 measured launches per cell.
+
+| Build | Button frame | Sprite frame | Button status | Sprite status |
+| --- | ---: | ---: | ---: | ---: |
+| Earlier timing | 260.21 / 285.40 | 257.42 / 282.78 | 694.78 / 713.08 | 697.14 / 731.72 |
+| First paint on startup | 149.02 / 162.24 | 151.14 / 166.59 | 149.63 / 163.07 | 151.96 / 167.99 |
+| First paint and commit notification | 75.50 / 94.69 | 57.75 / 82.15 | 76.09 / 95.93 | 58.66 / 83.41 |
+| Notification repeat | 70.54 / 97.31 | 53.84 / 82.28 | 72.02 / 98.16 | 54.48 / 85.78 |
+
+The first change schedules a paint as soon as plugin startup succeeds. The second lets the worker check the renderer's first commit immediately. A notification alone cannot switch the windows. The worker verifies that the same client and layer still have a current committed frame. Older renderers can use the periodic check. A resize or active input can also defer the switch.
+
+The original observer could miss a short-lived visual when a worker exited between two host checks. Those incomplete runs are excluded. All rows use the corrected observer and the same teardown check.
+
+### Range preview timing
+
+A native probe sent 100 alternating pointer entries and exits across a paused component’s timeline. Each entry or exit ended when the worker reported its updated panel frame. The three builds ran five times apiece in alternating order with the compiler idle. Each cell is the median of the five run statistics in milliseconds.
+
+| Windows x64 build | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Previous build without previews | 4.94 | 7.14 | 8.05 |
+| Preview window on every entry | 9.12 | 13.26 | 18.07 |
+| Short initial wait on the existing worker tick | 5.21 | 6.85 | 8.33 |
+
+The first version created and retired a window even on brief crossings. Waiting at least 40 ms before showing the first hint avoided this work in the crossing test. The measurement covers panel updates. It excludes the deliberate wait for a hint, display composition and scanout. The small differences between the first and last rows do not establish a speedup over the previous build. A separate check verifies label text and movement with no additional panel uploads and no change to the paused track.
 
 ## Movement observer
 

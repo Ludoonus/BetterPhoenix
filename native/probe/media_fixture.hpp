@@ -48,6 +48,7 @@ inline winrt::Windows::Media::Playback::MediaPlayer mutedPlayer() {
     details.Type(Media::MediaPlaybackType::Music);
     details.MusicProperties().Title(L"BetterPhoenix silent test");
     details.MusicProperties().Artist(L"Local fixture");
+    details.MusicProperties().AlbumTitle(L"Offline album");
     // A 2 x 2, 24-bit solid-color BMP. Keep the fixture entirely in memory.
     std::vector<uint8_t> bitmap(70);
     bitmap[0] = 'B'; bitmap[1] = 'M'; bitmap[2] = 70; bitmap[10] = 54; bitmap[14] = 40;

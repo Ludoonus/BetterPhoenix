@@ -8,6 +8,11 @@ namespace bp::compat::panel::display {
 // client window, worker process and a single lifetime of its presentation HWND.
 inline constexpr wchar_t linkKey[]=L"BetterPhoenix.Frame.v1";
 inline constexpr wchar_t layerKey[]=L"BetterPhoenix.LayerClient";
+// Optional notification to the worker's own message window. No new
+// handle, timer or shared-memory field is needed for older peers.
+inline constexpr wchar_t firstFrameTarget[]=L"BetterPhoenix.FirstFrame.v1";
+inline constexpr wchar_t workerClass[]=L"BetterPhoenixJsCompat";
+inline constexpr UINT firstFrameMessage=WM_APP+0x127;
 inline constexpr wchar_t navigationKey[]=L"BetterPhoenix.NavigationClient";
 inline constexpr wchar_t toastKey[]=L"BetterPhoenix.ToastClient";
 inline constexpr wchar_t tooltipKey[]=L"BetterPhoenix.TooltipClient";

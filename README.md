@@ -28,7 +28,7 @@ BetterPhoenix brings themes, Quick CSS and a growing set of original BetterDisco
 > [!IMPORTANT]
 > This unsigned Windows 10/11 x64 preview requires the native Discord Phoenix desktop client. Mobile access alone is insufficient. [Verify the download](docs/GETTING_STARTED.md#verify-the-download) before running it.
 
-Keep BetterPhoenix running in the tray for plugins. With a visible plugin panel, open **Plugins** and look for **Attached to Phoenix**. If panels trail behind the window, [check the connection](docs/GETTING_STARTED.md#2-connect).
+Keep BetterPhoenix running in the tray for plugins. With a visible plugin panel, open **Plugins** and look for **Attached to Phoenix**. If panels trail behind the window, choose **Sync panels…** and follow the [connection steps](docs/GETTING_STARTED.md#2-connect).
 
 Already installed? Choose **Updates → Check now**, then **Restart to update**. Afterward, [reconnect once](docs/GETTING_STARTED.md#2-connect) to load the new renderer. For v0.1.4 or earlier, [move to the new ZIP once](docs/UPDATES.md#upgrade-from-v014-or-earlier).
 

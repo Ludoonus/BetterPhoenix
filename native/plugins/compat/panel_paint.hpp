@@ -535,6 +535,7 @@ struct HitArea : RECT {
     std::string role;
     bool focused, hand;
     uint32_t dragId=0;
+    bool preview=false;
 };
 
 inline std::wstring controlText(const Value& field) {
@@ -546,6 +547,18 @@ inline std::wstring controlText(const Value& field) {
     return out;
 }
 
+inline Hint readHint(const Value& spec,float scale,int width,int height) {
+    if (!JS_IsArray(spec.v) || spec.get("length").u32()<9) return {};
+    RECT area{static_cast<LONG>(std::floor(spec.number(0)*scale)),
+              static_cast<LONG>(std::floor(spec.number(1)*scale)),
+              static_cast<LONG>(std::ceil((spec.number(0)+spec.number(2))*scale)),
+              static_cast<LONG>(std::ceil((spec.number(1)+spec.number(3))*scale))};
+    const RECT viewport{0,0,width,height};
+    if (!IntersectRect(&area,&area,&viewport)) return {};
+    return {area,controlText(spec.at(4)),spec.at(5).text(),spec.at(6).text(),
+            spec.at(7).u32()!=0,spec.at(8).u32()!=0,spec.at(9).u32(),spec.at(10).u32(),spec.get("length").u32()>=11};
+}
+
 inline bool reducedMotion() {
     BOOL enabled = TRUE;
     return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) && !enabled;
@@ -553,14 +566,18 @@ inline bool reducedMotion() {
 
 bool prepareOverrides(JSContext* ctx, JSValue renderer, JSValue css);
 
+struct FrameTiming {
+    double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    bool reduced=reducedMotion();
+};
+
 inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::Cover* cover,
-                  std::vector<uint8_t>& out, int& width, int& height, std::vector<HitArea>& regions, JSValue userCss, bool popup = false, bool* animating = nullptr, Hint* hint = nullptr, POINT* placement = nullptr, JSValue detached = JS_UNDEFINED, float scale = 1.f, int maxHeight = 2048) {
+                  std::vector<uint8_t>& out, int& width, int& height, std::vector<HitArea>& regions, JSValue userCss, bool popup = false, bool* animating = nullptr, Hint* hint = nullptr, POINT* placement = nullptr, JSValue detached = JS_UNDEFINED, float scale = 1.f, int maxHeight = 2048, FrameTiming timing = {}) {
     if (!graphicsReady() || !(scale >= 1 && scale <= 5) || available < 1 || available > 2048) return false;
     if (JS_IsString(userCss) && !prepareOverrides(ctx,renderer,userCss)) return false;
     Value paintFn(ctx, JS_GetPropertyStr(ctx, renderer, "paint"));
-    const auto now = std::chrono::steady_clock::now().time_since_epoch();
     JSValue args[]{JS_NewFloat64(ctx, available / static_cast<double>(scale)), JS_NewBool(ctx, popup), userCss,
-        JS_NewFloat64(ctx, std::chrono::duration<double, std::milli>(now).count()), JS_NewBool(ctx, reducedMotion()), detached,
+        JS_NewFloat64(ctx, timing.ms), JS_NewBool(ctx, timing.reduced), detached,
         JS_NewFloat64(ctx, std::clamp(maxHeight, 1, 2048) / static_cast<double>(scale))};
     Value frame(ctx, JS_Call(ctx, paintFn.v, renderer, 7, args));
     if (JS_IsException(frame.v)) return false;
@@ -579,20 +596,7 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
             *placement={static_cast<LONG>(std::clamp(x,0.0,65535.0)),static_cast<LONG>(std::clamp(y,0.0,65535.0))};
         }
     }
-    if (hint) {
-        *hint={};
-        const auto spec=frame.at(4);
-        if (JS_IsArray(spec.v)) {
-            RECT area{static_cast<LONG>(std::floor(spec.number(0)*scale)),
-                      static_cast<LONG>(std::floor(spec.number(1)*scale)),
-                      static_cast<LONG>(std::ceil((spec.number(0)+spec.number(2))*scale)),
-                      static_cast<LONG>(std::ceil((spec.number(1)+spec.number(3))*scale))};
-            const RECT viewport{0,0,available,h};
-            if (IntersectRect(&area,&area,&viewport))
-                *hint={area,controlText(spec.at(4)),spec.at(5).text(),spec.at(6).text(),
-                       spec.at(7).u32()!=0,spec.at(8).u32()!=0};
-        }
-    }
+    if (hint) *hint=readHint(frame.at(4),scale,available,h);
     const auto ops = frame.at(1);
     const auto count = ops.get("length").u32();
     if (!count || count > 4096) return false;
@@ -671,7 +675,7 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
             SetRectEmpty(&rect);
         }
         regions.push_back({rect,region.at(4).u32(),control,
-            controlText(region.at(6)),controlText(region.at(8)),region.at(7).text(),region.at(9).u32()!=0,region.at(10).u32()!=0,region.at(11).u32()});
+            controlText(region.at(6)),controlText(region.at(8)),region.at(7).text(),region.at(9).u32()!=0,region.at(10).u32()!=0,region.at(11).u32(),region.at(12).u32()!=0});
     }
     if (!regions.empty()) {
         g.Flush(Gdiplus::FlushIntentionSync);

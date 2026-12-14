@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.32 — 2026-12-14
+
+- Schedule the first plugin paint after startup. Let the renderer confirm a frame immediately and retain the older timer fallback. See the [startup comparison](docs/PERFORMANCE.md#first-frame-comparison).
+- Add **Sync panels…** to the Plugins page when a visible panel is separate. It opens the [connection controls](docs/GETTING_STARTED.md#2-connect) and leaves Discord running.
+- Animate plugin translations and colors, including inherited paint and SVGs. Respect reduced motion. Verify the unchanged Vencord switch across three imported themes.
+- Show [formatted range previews](docs/VENCORD_COMPAT.md#sliders-and-input-timing) without changing playback. Check title, artist, album and native tooltip colors on the original player with muted test media.
+- Isolate locale formatting, timestamp rendering and module subscription tests in separate plugin runtimes. Keep the production startup deadline unchanged.
+- Bound log formatting during bursts and keep warnings and errors available. Document the [API limits](docs/VENCORD_COMPAT.md#plugin-logging) and [BetterDiscord utility coverage](docs/LOCAL_PLUGINS.md#betterdiscord-utilities).
+
 ## 0.1.31 — 2026-12-14
 
 - [Follow moving windows](docs/IMPLEMENTATION_STATUS.md#fallback-movement-while-dragging) between native position events. Stop extra checks when the client settles.

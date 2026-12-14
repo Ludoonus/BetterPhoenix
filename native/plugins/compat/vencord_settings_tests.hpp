@@ -593,7 +593,11 @@ inline bool originalBackup(HWND client,const fs::path& root,const fs::path& sour
 inline bool themedSettings(HWND client,const fs::path& root,const fs::path& player) {
     const auto sheet=bp::package::readFile(fs::current_path()/L"panel.css",256*1024);
     if (sheet.empty()) return false;
+    double now=1000.;
+    bool reduced=false;
     compat::JsCompatRuntime runtime(client,{},player);
+    runtime.setAnimationClock([&]{return now;});
+    runtime.setMotionPreference([&]{return reduced;});
     runtime.setPanelDpiResolver([](HWND){return 96u;});
     runtime.enableNativePanel();
     runtime.setClientWindowResolver([client] {return client;});
@@ -644,11 +648,62 @@ inline bool themedSettings(HWND client,const fs::path& root,const fs::path& play
             runtime.setPanelCss(sheet);
             RECT size{};
             SettingControl item;
-            if (!centeredDialog(runtime,client,560,size) || !findSetting(runtime,L"Hover Controls",item) ||
-                !clickPanel(runtime,client,(item.box.left+item.box.right)/2,(item.box.top+item.box.bottom)/2) ||
-                !centeredDialog(runtime,client,560,size) || !findSetting(runtime,L"Hover Controls",item) ||
-                !(item.state&STATE_SYSTEM_CHECKED)) return false;
+            if (!centeredDialog(runtime,client,560,size) || !findSetting(runtime,L"Hover Controls",item)) return false;
+            const auto box=item.box;
+            const auto x=(box.left+box.right)/2, y=(box.top+box.bottom)/2;
+            if (box.left<0 || box.top<0 || box.right>size.right || box.bottom>size.bottom ||
+                box.right-box.left<38 || box.bottom-box.top<16 ||
+                !clickPanel(runtime,client,x,y) || !centeredDialog(runtime,client,560,size) ||
+                !findSetting(runtime,L"Hover Controls",item) || !(item.state&STATE_SYSTEM_CHECKED) ||
+                !EqualRect(&box,&item.box)) return false;
+            // Hold the worker's frame clock between samples. Extra paints
+            // at the same time must not advance CSS or change the hit box.
+            if (!runtime.animationPending()) return false;
+            std::vector<uint8_t> previous;
+            for (int ms : {0,50,100,200}) {
+                const auto uploaded=runtime.framesRendered();
+                now=1000.+ms;
+                if (ms && (!pumpPanel(runtime,80) ||
+                    (ms<=100 && runtime.framesRendered()<=uploaded))) return false;
+                std::vector<uint8_t> frame;
+                int width{},height{};
+                if (!runtime.paintCompositorSurface(frame,width,height) ||
+                    width!=size.right || height!=size.bottom ||
+                    !saveDialog(runtime,size,root/("slide-"+std::to_string(ms)+".png"))) return false;
+                std::printf("slide %d",ms);
+                for (int offset : {4,8,17,27,32}) {
+                    const auto* p=frame.data()+4*(width*(y-6)+box.left+offset);
+                    std::printf(" %02x%02x%02x",p[2],p[1],p[0]);
+                }
+                // Sample the center of the moving checkmark.
+                const int mark=ms==0 ? 16 : ms==50 ? 23 : 31;
+                const auto* glyph=frame.data()+4*(width*y+box.left+mark);
+                std::printf(" mark %02x%02x%02x\n",glyph[2],glyph[1],glyph[0]);
+                if (ms>0 && ms<=100 && frame==previous) {
+                    std::printf("FAIL original switch missing intermediate frame at %d ms\n",ms);
+                    return false;
+                }
+                previous=std::move(frame);
+            }
+            if (runtime.animationPending()) return false;
+            const auto settled=runtime.framesRendered();
+            if (!pumpPanel(runtime,120) || runtime.framesRendered()!=settled) return false;
+            // Turn motion off and test both directions without advancing
+            // the clock. All colors and geometry must settle immediately.
+            reduced=true;
+            for (bool on : {false,true}) {
+                if (!clickPanel(runtime,client,x,y) || runtime.animationPending() ||
+                    !findSetting(runtime,L"Hover Controls",item) ||
+                    ((item.state&STATE_SYSTEM_CHECKED)!=0)!=on || !EqualRect(&box,&item.box)) return false;
+                int width{},height{};
+                std::vector<uint8_t> current;
+                if (!runtime.paintCompositorSurface(current,width,height) ||
+                    width!=size.right || height!=size.bottom || (current==previous)!=on) return false;
+            }
+            std::puts("PASS original switch intermediate uploads, idle retirement and reduced motion");
             runtime.setPanelCss("");
+            runtime.tick();
+            if (runtime.animationPending()) return false;
         }
     }
     dialogKey(runtime,VK_ESCAPE);

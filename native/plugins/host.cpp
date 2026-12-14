@@ -690,6 +690,7 @@ bool PluginHost::loadModule(const std::wstring& id, bool settingsOnly) {
         if (!runtime->flushStorage(true)) {
             stop(id); p->status = L"Could not save plugin settings."; return false;
         }
+        runtime->queueInitialFrame();
         p->status = settingsOnly ? L"Settings open" : L"Running";
         return true;
     }

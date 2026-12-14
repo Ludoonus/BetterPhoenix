@@ -14,6 +14,8 @@ struct Hint {
     std::wstring text;
     std::string side, style;
     bool fixed = false, delayed = false;
+    DWORD foreground{}, background{};
+    bool range=false;
 };
 
 // An owned, click-through window, painted only when the content changes.
@@ -31,9 +33,14 @@ class Tooltip {
     POINT origin{},clientOrigin{};
     UINT dpi{};
     ULONGLONG due{};
+    bool dirty{};
     static constexpr UINT format = DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS;
 
+    static COLORREF rgb(DWORD argb) {
+        return RGB((argb>>16)&255,(argb>>8)&255,argb&255);
+    }
     COLORREF background() const {
+        if ((shown.background>>24)==255) return rgb(shown.background);
         if (shown.style=="info") return RGB(66,80,198);
         if (shown.style=="success") return RGB(27,116,76);
         if (shown.style=="warn") return RGB(144,86,16);
@@ -47,7 +54,7 @@ class Tooltip {
         FillRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
         InflateRect(&r,-px(10),-px(7));
         auto previous=SelectObject(dc,font);
-        SetTextColor(dc,RGB(249,249,251));
+        SetTextColor(dc,(shown.foreground>>24)==255 ? rgb(shown.foreground) : RGB(249,249,251));
         SetBkMode(dc,TRANSPARENT);
         DrawTextW(dc,shown.text.c_str(),-1,&r,format);
         SelectObject(dc,previous);
@@ -73,15 +80,20 @@ class Tooltip {
         return DefSubclassProc(w,msg,wp,lp);
     }
     SIZE measured{};
-    bool rasterize() {
+    bool rasterize(bool resized) {
         const auto [width,height]=measured;
         if (width<1 || height<1 || width>2048 || height>2048) return false;
         BITMAPINFO info{};
         info.bmiHeader={sizeof(BITMAPINFOHEADER),width,-height,1,32,BI_RGB};
         HDC dc=CreateCompatibleDC(nullptr);
         if (!dc) return false;
-        void* bits{};
-        bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+        if (resized && bitmap) {
+            DeleteObject(bitmap);
+            bitmap=nullptr;
+            pixels=nullptr;
+        }
+        void* bits=pixels;
+        if (!bitmap) bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
         const auto previous=bitmap ? SelectObject(dc,bitmap) : nullptr;
         const int radius=px(12);
         const auto shape=CreateRoundRectRgn(0,0,width+1,height+1,radius,radius);
@@ -93,9 +105,11 @@ class Tooltip {
             paint(dc);
             SelectClipRgn(dc,nullptr);
             if (GdiFlush()) {
-                // GDI writes RGB. The background and text are non-black, leaving
-                // only the clipped corner pixels at transparent black.
-                for (size_t i=0;i<count;++i) if (pixels[i]&0x00ffffff) pixels[i]|=0xff000000;
+                // Black is a valid CSS color. Only the actual rounded
+                // corners are transparent, regardless of the text color.
+                for (LONG y=0;y<height;++y) for (LONG x=0;x<width;++x)
+                    if ((x>=radius && x<width-radius) || (y>=radius && y<height-radius) ||
+                        PtInRegion(shape,x,y)) pixels[y*width+x]|=0xff000000;
                 POINT zero{};
                 BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
                 ok=UpdateLayeredWindow(window,nullptr,nullptr,&measured,dc,&zero,0,&blend,ULW_ALPHA)!=FALSE;
@@ -104,6 +118,7 @@ class Tooltip {
         if (shape) DeleteObject(shape);
         if (previous && previous!=HGDI_ERROR) SelectObject(dc,previous);
         DeleteDC(dc);
+        dirty=ok;
         return ok;
     }
     bool create(HWND owner,HWND client) {
@@ -114,6 +129,9 @@ class Tooltip {
             L"Static",shown.text.c_str(),WS_POPUP,0,0,0,0,owner,nullptr,GetModuleHandleW(nullptr),nullptr);
         if (!window || !SetWindowSubclass(window,proc,1,reinterpret_cast<DWORD_PTR>(this)) ||
             !SetPropW(window,display::tooltipKey,client)) return false;
+        return redraw();
+    }
+    bool redraw() {
         HDC dc=GetDC(window);
         if (!dc) return false;
         const auto previous=SelectObject(dc,font);
@@ -123,8 +141,9 @@ class Tooltip {
         ReleaseDC(window,dc);
         const LONG width=std::min<LONG>(box.right,px(300))+px(20);
         const LONG height=std::min<LONG>(box.bottom,px(156))+px(14);
+        const bool resized=width!=measured.cx || height!=measured.cy;
         measured={width,height};
-        return rasterize();
+        return rasterize(resized);
     }
     bool place(HWND client,POINT from) {
         const auto [width,height]=measured;
@@ -173,8 +192,8 @@ public:
         if (!window) return true;
         menus.focusedRow={};
         if (!occlusion_.apply(window,bounds,menus)) return false;
-        // A change of text, style or DPI creates a new bitmap and publisher.
-        display_.present(pixels,bounds,occlusion_.cutouts(),false);
+        display_.present(pixels,bounds,occlusion_.cutouts(),dirty);
+        dirty=false;
         return true;
     }
     Tooltip() = default;
@@ -185,11 +204,19 @@ public:
     void update(HWND owner,POINT target,const Hint& next,HWND client,POINT from,SIZE view) {
         if (next.text.empty()) { if (!shown.text.empty()) close(); return; }
         const auto now=GetTickCount64();
-        if (shown.text!=next.text || shown.delayed!=next.delayed || shown.side!=next.side ||
-            shown.style!=next.style || shown.fixed!=next.fixed) {
+        const bool content=shown.text!=next.text || shown.foreground!=next.foreground ||
+            shown.background!=next.background;
+        if (shown.range!=next.range || shown.delayed!=next.delayed || shown.side!=next.side ||
+            shown.style!=next.style ||
+            shown.fixed!=next.fixed || (content && next.delayed)) {
             release();
             shown=next;
-            due=now+(next.delayed?450:0);
+            // Brief crossings never need an HWND. Reuse the worker's next
+            // normal tick. Changes within one range do not restart the delay.
+            due=now+(next.delayed ? 450 : next.range ? 40 : 0);
+        } else if (content) {
+            shown=next;
+            if (window && (!SetWindowTextW(window,shown.text.c_str()) || !redraw())) { close(); return; }
         }
         if (now<due) return;
         const auto scale=GetDpiForWindow(owner);
@@ -197,7 +224,7 @@ public:
         if (!window && font) release();
         if (window && (dpi!=scale || GetWindow(window,GW_OWNER)!=owner ||
             GetPropW(window,display::tooltipKey)!=client)) release();
-        if (!window || origin.x!=target.x || origin.y!=target.y ||
+        if (content || !window || origin.x!=target.x || origin.y!=target.y ||
             clientOrigin.x!=from.x || clientOrigin.y!=from.y || !EqualRect(&shown.area,&next.area)) {
             shown.area=next.area;
             origin=target;

@@ -518,7 +518,10 @@ async function build(config) {
         if (!bd.stdout.includes('PASS source-graph independent local-only duplicate rejection cached-modules') ||
             !bd.stdout.includes('PASS folder modules cache cycles JSON CSS disabled local copy limits reload archive undo') ||
             !bd.stdout.includes('PASS folder example original CSS pixels click notice persisted count cleanup') ||
+            !bd.stdout.includes('PASS independent locale formatting, display names, date styles and invalid inputs') ||
+            !bd.stdout.includes('PASS independent timestamp parser, absolute labels, shared relative timer and disposal') ||
             !bd.stdout.includes('PASS BetterDiscord utilities tree settings classes live aliases and debounce') ||
+            !bd.stdout.includes('PASS BetterDiscord logger burst limits, severity isolation, recovery and skipped conversions') ||
             !bd.stdout.includes('PASS BetterDiscord passive toast pixels, client coordinates, idle suppression and hide') ||
             !bd.stdout.includes('PASS connected dialog exact pixels idle nested keys fallback capture and single dismissal') ||
             !bd.stdout.includes('PASS native field selection coalesces events, maps UTF-16 newlines and clears on cancel') ||

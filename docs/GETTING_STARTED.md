@@ -365,13 +365,14 @@ To try your own color, paste this into **Quick CSS**. It targets the marks insid
 ~~~css
 .vc-switch-container .vc-switch-slider > svg > path {
     fill: #f08bb4 !important;
+  transition: fill 200ms ease;
 }
 .vc-switch-container.vc-switch-checked .vc-switch-slider > svg > path {
     fill: #73d7a8 !important;
 }
 ~~~
 
-Remove the rules to restore the previous colors. Other plugins can use different selectors. See [icon and label support](VENCORD_COMPAT.md#icon-and-label-styles) for the supported properties.
+The mark fades between colors over 200 ms. Turning off **Animation effects** in Windows accessibility settings makes the change immediate. Remove the rules to restore the previous colors. Other plugins can use different selectors. See [icon and label support](VENCORD_COMPAT.md#icon-and-label-styles) for the supported properties.
 
 ### Style a plugin panel
 
@@ -397,6 +398,15 @@ In v0.1.8 and later, use `#vc-spotify-player :is([aria-label="play"], [aria-labe
 In v0.1.9 and later, try `button:hover { background-color: color-mix(in srgb, #81e8cf 25%, transparent) !important; }` for a translucent tint on hover. This works on buttons inside plugin panels. Native palette slots still need opaque colors.
 
 Rules can target any [supported plugin panel or menu](VENCORD_COMPAT.md#quick-css-on-plugin-panels). Use a plugin-specific class or ID to limit the scope. The editor counts selectors sent to plugins. A selector can match zero elements on the current screen.
+
+Pause over the timeline to preview the time before you seek. Moving the pointer keeps playback where it is. For custom colors, add this to **Quick CSS** and choose **Save and apply**. The rule also styles other formatted slider previews.
+
+~~~css
+.bp-tooltipGrey {
+  color: #faf7ff;
+  background-color: #2b2241;
+}
+~~~
 
 To reveal the buttons only when the pointer is over the player, go to **Plugins → SpotifyControls → Settings** and enable **Show controls on hover**. This is the plugin’s own setting. To brighten the cover on hover, add these optional rules.
 
@@ -484,7 +494,7 @@ After updating, reconnect once from the updated folder and leave BetterPhoenix r
 
 While **Plugins** is open, the top right shows how visible plugin panels, sprites, dialogs and toast stacks are drawn. The indicator updates on the usual status check. Tooltips, popups and the current page outline do not change this indicator.
 
-**If plugins trail during a drag**, use the steps above, then look for **Attached to Phoenix** on the Plugins page while a panel is visible. Starting Discord normally uses separate windows for plugin visuals. Reconnecting keeps the plugins you already installed.
+**If plugins trail while you drag Discord**, open **Plugins** while a panel is visible. If the status says **Separate windows** or **Some windows separate**, choose **Sync panels…**. This opens **Client** and focuses its connection button. Choose **Connect after quit** or **Reconnect on quit**. When you're ready, right-click Discord in the system tray and choose **Quit Discord**. After Phoenix reopens, check **Plugins** again for **Attached to Phoenix**. Your installed plugins and settings stay in place.
 
 To use Discord without a theme, quit Discord from the system tray and choose **Open Discord normally**. Enabled plugins can still appear while the manager is open. This starts the selected installed Phoenix client directly and leaves saved settings alone. For a custom location outside the detected installations, use your Discord shortcut.
 
@@ -497,8 +507,8 @@ The normal Discord shortcut stays unchanged. The renderer can keep watching save
 | Plugins ready | Phoenix is available. A plugin may need a track, an open page or another condition before it shows anything. |
 | Attached to Phoenix | The connected renderer has acknowledged the visible plugin surfaces. They move with Phoenix. |
 | Waiting for quit | Quit Discord from its tray icon to finish connecting, or choose **Cancel**. |
-| Separate windows | The panels are following Discord in separate windows. [Reconnect from this folder](#2-connect) to move them with Phoenix. |
-| Some windows separate | Only some visible surfaces have attached. If this persists, close any open plugin dialog and reconnect from this folder. |
+| Separate windows | Choose **Sync panels…** to [reconnect from this folder](#2-connect) so the panels move with Phoenix. |
+| Some windows separate | Some panels are still separate. Close the plugin dialog and choose **Sync panels…** if the status persists. |
 | Waiting for Phoenix | Restore the selected native client or check the version under Client. |
 | Choose a client | Several clients are open. Select one under Client → Advanced. |
 | Theme off or Native theme off | No theme renderer is reporting in this profile. Plugins can still run. |

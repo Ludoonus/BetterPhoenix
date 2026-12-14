@@ -318,6 +318,8 @@ The [settings test](../native/plugins/compat/bd_settings_tests.hpp) checks the f
 
 ### Original player and theme check
 
+The muted [Windows media fixture](../native/probe/media_fixture.hpp) supplies distinct title, artist and album fields. The [player test](../native/probe/music_tests.cpp) checks the original component’s store, text nodes, three separate rows of visible glyphs, cover, track and controls. This is a local playback check. Spotify account playback and voice-call layout need separate verification.
+
 Two different tests used to share Windows playback events. During a native playback run, the offline component could receive a session change and drop its simulated track. An overlapping run produced empty frames. The [local host](../native/plugins/host.cpp) now offers a disconnected media transport. Both [offline fixtures](../native/plugins/compat/spotify_js_live_tests.cpp) require it before sending events. With independent test players starting and stopping, 24 consecutive rounds of the original component's palette, selector and reset checks passed.
 
 The [native playback test](../native/probe/music_tests.cpp) uses a muted Windows player owned by the probe. It seeks by clicking and dragging the original control at 150% scale, returns to 100% and checks 01:30 of 02:00. The [pinned stylesheet check](../scripts/check-theme-sources.mjs) samples the card, the track at two positions and the thumb. It requires a visible difference and exact restoration of the resting and hovered pixels for each theme. Font rasterization can vary across Windows installations, so whole-frame comparison happens within the run.
@@ -328,11 +330,13 @@ The [native playback test](../native/probe/music_tests.cpp) uses a muted Windows
 node scripts/check-theme-sources.mjs --linked-palettes --plugin-preview --download
 ```
 
-To check [Vencord's original settings switches](GETTING_STARTED.md#style-plugin-icons), pass the pinned source archive to the same tool. It launches the original component in a disposable test profile and checks both states against each compiled sheet. The test compares the track, thumb, mark and top corner. It also clicks the themed control and verifies the original frame returns after each reset. ClearVision and Frosted Glass retain the original mark colors. Midnight overrides them with its own rules.
+To check [Vencord's original settings switches](GETTING_STARTED.md#style-plugin-icons), pass the pinned source archive to the same tool. It launches the original component in a disposable test profile and checks both states against each compiled sheet. The test compares the track, thumb, mark and top corner. It clicks the themed control and samples the moving disc and mark at 0, 50, 100 and 200 ms on a controlled frame clock. It requires intermediate uploads, a stable hit box, no further uploads over 120 ms at rest, immediate changes in both directions with reduced motion, and a byte-for-byte return to the original frame after each reset. ClearVision and Frosted Glass retain the original mark colors. Midnight overrides them with its own rules.
 
 ~~~sh
 node scripts/check-theme-sources.mjs --linked-palettes --plugin-preview --settings-preview Vencord.zip --download
 ~~~
+
+Add `--save-previews` immediately before `--download` or the local source folder to keep the verified PNGs. The command prints the new folder under the build directory. It saves only the test player's normal and hover frames and the settings control's two states, according to the preview options you enable.
 
 ### CSS modes and palette coverage
 
@@ -430,13 +434,19 @@ The [folder package tests](../native/plugins/compat/bd_package_tests.cpp) cover 
 
 ### Player colors and pointer exit
 
+The [native player test](../native/probe/music_tests.cpp) uses the component’s own formatter. A paused track stays at 1:30 while the preview shows 1:00, 0:30 and 1:30 at different locations. The check requires the same tooltip window, unchanged panel upload count, click-through behavior and retirement on exit. It also checks opening the original album menu, releasing a captured drag outside the track and clearing Quick CSS. The [theme source check](../scripts/check-theme-sources.mjs) samples the tooltip’s foreground and background before, during and after each original theme.
+
 On December 14, two runs of the [live capture test](VENCORD_COMPAT.md#placement-in-phoenix) used the pinned SpotifyControls import with a silent two-minute track on Phoenix 2.0.101321 at 96 DPI. All six panel captures remained 317 × 156 pixels at the same account row. The hovered thumb faded to the exact pre-hover image. Six legacy colors matched the current names byte for byte. Clearing them restored the original panel. The probe captured its own surface only.
 
 An earlier comparison counted fully opaque pixels. It could accept a partially faded thumb, so the test now waits for the entire frame to match. The [packaged restart test](PERFORMANCE.md#plugin-lifecycles) separately checks real process exits. The settings measurements below use separate JavaScript runtimes in a single test process.
 
 ### Panel connection status
 
-The **Plugins** tab reports **Attached to Phoenix**, **Separate windows** or **Some windows separate** for visible panels, sprites, dialogs and toast stacks. Without a visible surface, **Plugins ready** means that a client is available. The [worker](../native/plugins/worker.hpp) reports only a window identity and a mode on its existing timer. It never sends frame contents for this status. The [manager](../native/desktop/main.cpp) ignores reports for another window.
+When a panel is separate, **Plugins → Sync panels…** opens **Client** and focuses the connection action. It does not quit Discord or schedule a restart. The [desktop UI test](../native/desktop/ui_tests.cpp) checks that the running window and panel survive the shortcut, and that the shortcut disappears when there is no separate panel.
+
+The [first frame comparison](PERFORMANCE.md#first-frame-comparison) measures the interval from starting a new worker until it can hand a visual to the renderer. The worker schedules one paint after a successful start. The first renderer commit can wake the worker without waiting for the next status timer. The worker checks the actual acknowledgement, ownership, size and current interaction before switching the windows. Early, duplicate and stale messages cannot complete a handoff. The older timer path still passed hide, restore, disconnect, reconnect, 64 moves and five button clicks.
+
+The **Plugins** tab reports **Attached to Phoenix**, **Separate windows** or **Some windows separate** for visible panels, sprites, dialogs and toast stacks. Without a visible surface, **Plugins ready** means that a client is available. The [worker](../native/plugins/worker.hpp) reports a window identity and a mode after the first successful handoff and on its existing timer. It never sends frame contents for this status. The [manager](../native/desktop/main.cpp) ignores reports for another window.
 
 The [packaged worker test](../native/probe/packaged_visuals.inc) uses a private offscreen client and the actual portable executable. It holds back the first commit, checks that the separate window remains visible, then verifies the confirmed frame and cloaked fallback across 64 moves, hiding, restoration, disconnect and reconnect. Display latency requires a separate measurement.
 

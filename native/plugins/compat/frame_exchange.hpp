@@ -63,8 +63,11 @@ public:
     FrameExchange(const FrameExchange&)=delete;
     FrameExchange& operator=(const FrameExchange&)=delete;
     explicit operator bool() const { return state_!=nullptr; }
-    void acknowledge(ULONGLONG when) {
-        if (state_ && !producer_) InterlockedExchange64(&state_->committedAt,static_cast<LONG64>(when));
+    // Only the first committed frame of this mapping needs a wakeup.
+    bool acknowledge(ULONGLONG when) {
+        if (!state_ || producer_) return false;
+        const auto prior=InterlockedExchange64(&state_->committedAt,static_cast<LONG64>(when));
+        return when && !prior;
     }
     bool live(ULONGLONG now) const {
         if (!state_) return false;

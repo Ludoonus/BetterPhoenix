@@ -21,6 +21,7 @@
 #include <commctrl.h>
 #include "runtime_heap.hpp"
 #include "turn_budget.hpp"
+#include "log_budget.hpp"
 #include "application_start.hpp"
 #include "panel_paint.hpp"
 #include "toast_layer.hpp"
@@ -209,7 +210,9 @@ struct JsCompatRuntime::Impl {
         inputPending = PostMessageW(tickHwnd,kInputFrame,0,0) != 0;
     }
     std::chrono::steady_clock::time_point startedAt;
+    std::function<double()> animationClock;
     double frameClock() const {
+        if (animationClock) return animationClock();
         return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-startedAt).count();
     }
     HDC layerDc = nullptr;
@@ -225,6 +228,7 @@ struct JsCompatRuntime::Impl {
     bool composed() const { return display.active() || dialogFrame.active(); }
     std::unique_ptr<panel::LayerPublisher> publisher;
     RECT slotBounds{};
+    panel::LayerMotion::Edge slotEdge=panel::LayerMotion::Edge::origin;
     sprite::Frame lastSprite{};
 
     int layerWidth = 0, layerHeight = 0;
@@ -615,7 +619,15 @@ struct JsCompatRuntime::Impl {
             else if (self.pressed >= 0 && self.rightPressed == (msg == WM_RBUTTONUP) &&
                 (self.activeRange || self.pressed == self.hit(point)) && self.clicks.size() < 8)
                 self.clicks.push_back({point,self.rightPressed,self.activeRange,false});
-            if (!self.clicks.empty()) self.requestInputFrame();
+            if (self.activeRange && self.pressed>=0 && static_cast<size_t>(self.pressed)<self.hitRegions.size() &&
+                self.hitRegions[self.pressed].preview) {
+                // Refresh the preview at release, including a captured
+                // release over another target or outside the slider.
+                self.pointer=point;
+                self.hovered=self.hit(point);
+                self.hoverChanged=true;
+            }
+            if (!self.clicks.empty() || self.hoverChanged) self.requestInputFrame();
             self.dragSource=0;
             self.activeRange = 0;
             self.pressed = -1;
@@ -640,14 +652,21 @@ struct JsCompatRuntime::Impl {
                     self.clicks.push_back({point,false,self.activeRange,true});
             }
             const int next = self.hit(point);
-            if (next != self.hovered) {
+            // Only formatted ranges consume pointer motion inside one hit
+            // target. Keep just the newest sample at the drag cadence.
+            const bool preview=next>=0 && self.hitRegions[next].preview && next==self.hovered &&
+                point.x!=self.pointer.x && self.pressed<0;
+            if (preview) {
+                self.pointer=point;
+                self.hoverChanged=true;
+            } else if (next != self.hovered) {
                 self.hovered = next;
                 self.pointer = point;
                 self.hoverChanged = true;
                 TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, w, 0};
                 TrackMouseEvent(&track);
             }
-            if (self.hoverChanged || !self.clicks.empty()) self.requestInputFrame(self.activeRange!=0 || self.draggingItem);
+            if (self.hoverChanged || !self.clicks.empty()) self.requestInputFrame(preview || self.activeRange!=0 || self.draggingItem);
             return 0;
         }
         case WM_MOUSELEAVE:
@@ -673,6 +692,10 @@ struct JsCompatRuntime::Impl {
             JS_FreeValue(context, args[2]);
             if (JS_IsException(handled.v)) {
                 panel::Value error(context, JS_GetException(context));
+                return;
+            }
+            if (JS_IsArray(handled.v) && std::string_view(type)=="hover") {
+                hint=panel::readHint(handled,panelScale,layerWidth,layerHeight);
                 return;
             }
             if (userAction && JS_IsObject(handled.v)) beginField(handled);
@@ -741,6 +764,7 @@ struct JsCompatRuntime::Impl {
         overlay = CreateWindowExW(style | WS_EX_TOOLWINDOW | (interactive ? 0 : WS_EX_TRANSPARENT) | WS_EX_NOACTIVATE,
             L"Static", title, WS_POPUP, 0, 0, width, height, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         if (!overlay) { clearLayer(); return false; }
+        if (!modalInput && tickHwnd) SetPropW(overlay,panel::display::firstFrameTarget,tickHwnd);
         if (interactive && !SetWindowSubclass(overlay, panelProc, 1, reinterpret_cast<DWORD_PTR>(this))) {
             clearLayer();
             return false;
@@ -810,6 +834,7 @@ struct JsCompatRuntime::Impl {
         resetPointer();
         acceptsInput = false;
         if (overlay) {
+            RemovePropW(overlay,panel::display::firstFrameTarget);
             RemovePropW(overlay, L"BetterPhoenix.LayerClient");
             DestroyWindow(overlay);
         }
@@ -917,6 +942,7 @@ struct JsCompatRuntime::Impl {
             uploadDue=false;
             ++framesRendered;
         }
+        slotEdge=edge;
         slotBounds={target.x-origin.x,target.y-origin.y,target.x-origin.x+layerWidth,target.y-origin.y+layerHeight};
         if (!accountSlot) trackMenus(client);
         if (!applyOcclusion(true)) return false;
@@ -931,6 +957,29 @@ struct JsCompatRuntime::Impl {
         display.present(pixels,slotBounds,occlusion.cutouts(),upload);
         panelStack.presented();
         return true;
+    }
+
+    bool acceptFirstFrame(HWND layer,HANDLE tag) {
+        // The message is only a hint. Validate the current channel and its
+        // acknowledgement before touching either window. A resize, drag,
+        // menu or active editor defers the handoff to the normal UI turn.
+        if (!started || !layer || layer!=overlay || dialogId || keyboard || pressed>=0 ||
+            GetCapture()==layer || editor.window() || popup.active() || pausedForList ||
+            !IsWindowVisible(layer) || IsRectEmpty(&slotBounds)) return false;
+        const auto client=static_cast<HWND>(GetPropW(layer,panel::display::layerKey));
+        RECT view{};
+        POINT origin{};
+        if (!display.firstFrame(layer,client,tag) || !IsWindowVisible(client) || IsIconic(client) ||
+            !GetClientRect(client,&view) || view.right!=viewportWidth || view.bottom!=viewportHeight ||
+            !ClientToScreen(client,&origin)) return false;
+        // Reuse the last frame and client-relative placement. No script
+        // execution, extra animation callback or pixel upload is required.
+        POINT target{origin.x+slotBounds.left,origin.y+slotBounds.top};
+        if (!presentLayer(client,target,false,origin,{view.right,view.bottom},slotEdge)) {
+            panelDirty=uploadDue=true;
+            return false;
+        }
+        return display.active();
     }
 
     enum class SpriteState { Absent, Hidden, Visible };
@@ -982,6 +1031,7 @@ struct JsCompatRuntime::Impl {
     unsigned long long framesRendered = 0;
     std::deque<std::string> log;
     size_t logBytes = 0;
+    LogBudget logBudget;
     struct Timer {
         unsigned long long id;
         JSValue callback;
@@ -1250,6 +1300,14 @@ static JSValue bpCancelAnimationFrame(JSContext* ctx, JSValueConst, int argc, JS
     return JS_UNDEFINED;
 }
 
+void JsCompatRuntime::setAnimationClock(std::function<double()> now) {
+    impl_->animationClock = std::move(now);
+}
+
+bool JsCompatRuntime::animationPending() const {
+    return impl_->animating || impl_->motionTimer || !impl_->frames.empty();
+}
+
 bool JsCompatRuntime::prefersReducedMotion() const {
     return motionPreference_ ? motionPreference_() : panel::reducedMotion();
 }
@@ -1341,15 +1399,36 @@ static JSValue bpCreateElementV2(JSContext* ctx, JSValueConst, int argc, JSValue
     return element;
 }
 
-// console.* → per-plugin log, in order, truthfully.
-static const char* kConsoleLevels[] = { "log", "warn", "error", "info", "debug" };
+// console.* shares one per-worker budget with the compatibility loggers.
+struct ConsoleLevel {
+    const char* name;
+    LogBudget::Group group;
+};
+static constexpr ConsoleLevel kConsoleLevels[] = {
+    {"log", LogBudget::Group::message},
+    {"warn", LogBudget::Group::warning},
+    {"error", LogBudget::Group::error},
+    {"info", LogBudget::Group::message},
+    {"debug", LogBudget::Group::message}
+};
 template <int Idx>
 static JSValue bpConsoleMethodMagic(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int) {
     auto* self = JsCompatRuntime::fromContext(ctx);
     if (!self) return JS_UNDEFINED;
+    auto& state = *self->impl();
+    constexpr auto level = kConsoleLevels[Idx];
+    const auto decision = state.logBudget.take(level.group, LogBudget::Clock::now());
+    if (decision == LogBudget::Decision::omit) return JS_UNDEFINED;
     constexpr size_t limit = 4096;
-    std::string line = kConsoleLevels[Idx];
+    std::string line = level.name;
     line += ": ";
+    if (decision == LogBudget::Decision::notice) {
+        line += "[BetterPhoenix] Rate limit reached. Additional ";
+        line += level.group == LogBudget::Group::message ? "log messages" :
+                level.group == LogBudget::Group::warning ? "warnings" : "errors";
+        line += " skipped for the rest of this second.";
+        argc = 0;
+    }
     for (int i = 0; i < argc && line.size() < limit; ++i) {
         if (i) line += ' ';
         size_t length = 0;
@@ -1367,7 +1446,6 @@ static JSValue bpConsoleMethodMagic(JSContext* ctx, JSValueConst, int argc, JSVa
     }
     // A line cannot terminate the IPC string or start another log record.
     for (char& ch : line) if (static_cast<unsigned char>(ch) < 32) ch = ' ';
-    auto& state = *self->impl();
     const size_t bytes = line.size() + 2;
     while (state.log.size() >= 256 || state.logBytes + bytes > 60 * 1024) {
         state.logBytes -= state.log.front().size() + 2;
@@ -2279,6 +2357,11 @@ std::wstring JsCompatRuntime::takeNotice() {
 }
 
 LRESULT CALLBACK tickWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (message==panel::display::firstFrameMessage) {
+        auto* self=reinterpret_cast<JsCompatRuntime*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+        return self && self->impl() && self->impl()->acceptFirstFrame(
+            reinterpret_cast<HWND>(wparam),reinterpret_cast<HANDLE>(lparam));
+    }
     if (message==kNativeLayout) {
         auto* self=reinterpret_cast<JsCompatRuntime*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
         if (self && self->impl()) {
@@ -2619,7 +2702,7 @@ bool JsCompatRuntime::start(Prepare prepare) {
         JS_NewCFunctionMagic(i->context, bpConsoleMethodMagic<4>, "debug", 0, JS_CFUNC_generic_magic, 4),
     };
     for (size_t n = 0; n < std::size(kConsoleLevels); ++n)
-        JS_SetPropertyStr(i->context, console, kConsoleLevels[n], consoleLevels[n]);
+        JS_SetPropertyStr(i->context, console, kConsoleLevels[n].name, consoleLevels[n]);
     JS_SetPropertyStr(i->context, i->global, "console", console);
     // Peers live exclusively in this context. QuickJS traces both directions
     // and owns the queued delivery closures until the next timer turn.
@@ -2768,10 +2851,10 @@ bool JsCompatRuntime::start(Prepare prepare) {
         WNDCLASSEXW windowClass{ sizeof(WNDCLASSEXW) };
         windowClass.lpfnWndProc = tickWindowProc;
         windowClass.hInstance = GetModuleHandleW(nullptr);
-        windowClass.lpszClassName = L"BetterPhoenixJsCompat";
+        windowClass.lpszClassName = panel::display::workerClass;
         classRegistered = RegisterClassExW(&windowClass) != 0;
     }
-    i->tickHwnd = CreateWindowExW(0, L"BetterPhoenixJsCompat", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
+    i->tickHwnd = CreateWindowExW(0, panel::display::workerClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!i->tickHwnd) { error_ = L"Could not create the tick window"; return false; }
     SetWindowLongPtrW(i->tickHwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
     if (i->workers) i->workers->attach(i->tickHwnd);
@@ -2909,7 +2992,7 @@ bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& wid
         i->budget(50);
         const bool painted = JS_IsObject(i->panelLayout) &&
             panel::paint(i->context, i->panelLayout, i->availableWidth, i->snapshot.cover.get(), out, width, height, i->hitRegions, i->userCss, false, &i->animating, &i->hint, &i->cssPosition, JS_UNDEFINED, i->panelScale,
-                         i->dialogId ? i->viewportHeight-32 : 2048);
+                         i->dialogId ? i->viewportHeight-32 : 2048, {i->frameClock(), prefersReducedMotion()});
         if (JS_HasException(i->context)) {
             panel::Value error(i->context, JS_GetException(i->context));
             const char* message = JS_ToCString(i->context, error.v);
@@ -3221,6 +3304,13 @@ JSValue JsCompatRuntime::Impl::settle(JSValue returned, std::wstring& error, boo
         if (canReply) workers->wait(int(wait));
         else Sleep(wait);
     }
+}
+
+void JsCompatRuntime::queueInitialFrame() {
+    // Coalesce with pending CSS and input. Rendering stays out of start()
+    // and the normal idle timer remains the fallback if the post fails.
+    if (impl_->started && !impl_->settingsOnly && (nativePanel_ || !impl_->sheet.empty()))
+        impl_->requestInputFrame();
 }
 
 void JsCompatRuntime::tick() {

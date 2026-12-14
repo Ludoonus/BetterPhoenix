@@ -128,10 +128,10 @@ bool clipping() {
     Worker peer;
     auto sender=std::make_shared<FrameExchange>(peer.mapping.value,peer.ready.value,capacity,true);
     if (!peer.input || !*sender || sender->live(1000)) return false;
-    peer.input.acknowledge(1000);
+    if (sender->acknowledge(1000) || !peer.input.acknowledge(1000) || peer.input.acknowledge(1000)) return false;
     if (!sender->live(984) || !sender->live(2600) || sender->live(2601) || sender->live(900)) return false;
-    peer.input.acknowledge(0);
-    if (sender->live(1000)) return false;
+    if (peer.input.acknowledge(0) || sender->live(1000) || !peer.input.acknowledge(1001) ||
+        peer.input.acknowledge(0)) return false;
     LayerPublisher output(sender);
     const RECT slot{14,71,14+marker,77};
     std::array<DWORD,marker*6> pixels{};
@@ -694,6 +694,7 @@ int wmain(int argc,wchar_t** argv) {
     if (argc==2 && !wcscmp(argv[1],L"--packaged-visuals")) return packagedVisuals();
     if (argc==2 && !wcscmp(argv[1],L"--packaged-controls")) return packagedVisuals(false,nullptr,nullptr,true);
     if (argc==2 && !wcscmp(argv[1],L"--restart-workers")) return packagedVisuals(true);
+    if (argc==2 && !wcscmp(argv[1],L"--restart-controls")) return packagedVisuals(true,nullptr,nullptr,true);
     if (argc==2 && !wcscmp(argv[1],L"--connection")) return connection();
     if (argc==5 && (!wcscmp(argv[1],L"--layer") || !wcscmp(argv[1],L"--modal"))) {
         const auto number=[](const wchar_t* s){return _wcstoui64(s,nullptr,10);};

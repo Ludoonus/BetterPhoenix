@@ -15,13 +15,13 @@ int packagedVisuals(bool restarts=false,HANDLE ready=nullptr,HANDLE quit=nullptr
     plugin.capabilities=BPH_CAP_OVERLAY;
     plugin.entryFile=assets/L"assets/oneko-original.js";
     plugin.runtime=L"js";
-    if (restarts) return restartWorkers(app,workspace,plugin);
     if (controls) {
         plugin.id=L"MotionControlFixture";
         plugin.capabilities|=BPH_CAP_SETTINGS;
         plugin.entryFile=workspace/L"plugins"/L"MotionControlFixture.plugin.js";
         if (!fs::is_regular_file(plugin.entryFile) || fs::canonical(plugin.entryFile)!=plugin.entryFile) return 120;
     }
+    if (restarts) return restartWorkers(app,workspace,plugin,controls);
     Window client;
     if (!client.create(-15000,-15000,640,WS_EX_NOREDIRECTIONBITMAP,true) ||
         !SetWindowPos(client.hwnd,nullptr,0,0,640,480,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE)) return 93;
@@ -81,7 +81,7 @@ int packagedVisuals(bool restarts=false,HANDLE ready=nullptr,HANDLE quit=nullptr
             return false;
         };
         for (int i=-warmupCount;i<measuredCount;++i) {
-            if (!until([&]{return service->active()==1 && scene.ready(generation);})) return 116;
+            if (!until([&]{return service->active()==1 && scene.ready(generation);}) || !SetEvent(ready)) return 116;
             if (!until([&] {
                 unsigned count{};
                 packagedLayer(client.hwnd,&count);
@@ -98,9 +98,7 @@ int packagedVisuals(bool restarts=false,HANDLE ready=nullptr,HANDLE quit=nullptr
     }
     const auto connected=[&] {
         if (!service || service->active()!=1) return false;
-        const HWND window=layer();
-        if (!controls) return cloaked(window);
-        return window && !cloaked(window) && (GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP);
+        return committedLayer(layer(),controls);
     };
     // The control is part of this test only. Never send input to the
     // desktop, a Discord window, or a plugin from a user's installation.

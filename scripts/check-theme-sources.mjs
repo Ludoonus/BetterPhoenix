@@ -31,6 +31,7 @@ const sources = [
   },
   {
     name: 'Frosted Glass',
+    hint: ['18181c', 'ffffff'],
     ink: 'polyline{stroke:rgb(var(--gradient-primary));}',
     switches: ['80848e ffffff 80848e 000000', '5865f2 ffffff 5865f2 000000'],
     typography: ['font-family:var(--font, "gg sans"), "gg sans";', "--font:'Whitney';"],
@@ -61,7 +62,10 @@ const sources = [
   },
   {
     name: 'midnight',
-    ink: '.vc-switch-container .vc-switch-slider > svg > path{fill:var(--bg-1)!important;}',
+    hint: ['1c1f26', '8592ad'],
+    // The track, thumb and mark use the theme's 200 ms ease curve.
+    motion: ['2b303b 8592ad', '366373 586072', '4195aa 2c3039', '46aec5 16181d'],
+    ink: '.vc-switch-container .vc-switch-slider > svg > path{fill:var(--bg-1)!important;transition:fill 0.2s ease;}',
     switches: ['2b303b 8592ad 2b303b 16181d', '46aec5 16181d 46aec5 16181d'],
     typography: ["--font-primary:var(--font), 'gg sans', 'Noto Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;"],
     hover: '16181d 46aec5 46aec5 8592ad',
@@ -92,7 +96,7 @@ async function download(url, limit = 65536) {
 
 // Check the frozen component with real Windows media events from the
 // probe's own muted player. The pinned CSS is data, never executable code.
-async function checkPlayer(build, folder, name, css, expected) {
+async function checkPlayer(build, folder, name, css, expected, hint) {
   const frames = await mkdtemp(path.join(folder, 'player-'));
   const sheet = path.join(frames, 'panel.css');
   await writeFile(sheet, css, { flag: 'wx' });
@@ -104,6 +108,20 @@ async function checkPlayer(build, folder, name, css, expected) {
   assert.equal(result.status, 0, name + '\n' + result.stderr + result.stdout);
   assert.match(result.stdout, /PASS original theme hover and reset at 01:30 of 02:00/);
   assert.match(result.stdout, /PASS music-live original-component owned-silent-session/);
+  assert.ok(result.stdout.includes('PASS formatted range hover follows original component, no seek or panel uploads, CSS reset and leave'));
+  const hints = Array.from(result.stdout.matchAll(/Range preview background=([a-f0-9]{6}) text=([a-f0-9]{6})/g), m => m.slice(1));
+  assert.equal(hints.length, 4, name + ' missing range label samples');
+  assert.deepEqual(hints[1], hints[3], name + ' did not restore the label');
+  const palette = [['000000', 'ffff00'], ['18181c', 'f9f9fb'], hint ?? ['18181c', 'f9f9fb']];
+  for (const [index, [background, text]] of palette.entries()) {
+    const [bg, ink] = hints[index];
+    assert.equal(bg, background, name + ' range label background');
+    // Read the most opaque glyph sample. Antialiasing can change its exact ink.
+    for (const i of [0, 2, 4])
+      assert.ok(Math.abs(parseInt(ink.slice(i, i + 2), 16) - parseInt(text.slice(i, i + 2), 16)) <= 8,
+        name + ' range label text ' + ink + ' differs from ' + text);
+  }
+  console.log(name + ' | range preview | ' + hints[2].join(' ') + ' | formatter, pixels and reset verified');
   const samples = result.stdout.match(/Hover samples background=([a-f0-9]{6}) track=([a-f0-9]{6}),([a-f0-9]{6}) thumb=([a-f0-9]{6})/);
   assert.ok(samples, name + ' missing hover samples');
   const colors = samples.slice(1).join(' ');
@@ -113,13 +131,14 @@ async function checkPlayer(build, folder, name, css, expected) {
       readFile(path.join(frames, part + state + '.png'))));
     assert.ok(base.length > 0 && themed.length > 0 && !base.equals(themed) && base.equals(reset),
       name + ' missing original, theme or reset pixels ' + state);
+    retain('player', name, state, themed);
   }
   console.log(name + ' | native player at 01:30 | ' + colors + ' | hover and reset verified');
 }
 
 // The native reader validates the original archive digest before loading
 // settings. No desktop or user-owned window is captured.
-async function checkSettings(build, folder, name, css, archive, expected) {
+async function checkSettings(build, folder, name, css, archive, expected, motion) {
   const frames = await mkdtemp(path.join(folder, 'settings-'));
   await writeFile(path.join(frames, 'panel.css'), css, { flag: 'wx' });
   await copyFile(archive, path.join(frames, 'Vencord.zip'));
@@ -128,6 +147,17 @@ async function checkSettings(build, folder, name, css, archive, expected) {
   if (result.error) throw result.error;
   assert.equal(result.status, 0, name + '\n' + result.stderr + result.stdout);
   assert.match(result.stdout, /PASS original repository settings switch toggled with both theme resets/);
+  assert.match(result.stdout, /PASS original switch intermediate uploads, idle retirement and reduced motion/);
+  const slides = result.stdout.split(/\r?\n/).filter(s => s.startsWith('slide '));
+  assert.equal(slides.length, 4, name + ' missing native switch frames');
+  for (const [i, ms] of [0,50,100,200].entries()) {
+    const [track,thumb] = (motion?.[i] ?? expected[1]).split(' ');
+    // Five positions across the moving disc and one glyph interior point.
+    const sample = i===0 ? [track,thumb,thumb,track,track] :
+      i===1 ? [track,track,thumb,thumb,track] : [track,track,track,thumb,thumb];
+    assert.equal(slides[i], ['slide',ms,...sample,'mark',track].join(' '),
+      name + ' changed the original switch at ' + ms + ' ms');
+  }
   for (const [index, state] of ['unchecked', 'checked'].entries()) {
     const line = result.stdout.split(/\r?\n/).find(s => s.startsWith('switch ' + state + ' '));
     const sample = line?.match(/track=([a-f0-9]{6}) thumb=([a-f0-9]{6}) mark=([a-f0-9]{6}) corner=([a-f0-9]{6})$/);
@@ -136,8 +166,9 @@ async function checkSettings(build, folder, name, css, archive, expected) {
     const [base, themed, reset] = await Promise.all(['plain', 'theme', 'reset'].map(part =>
       readFile(path.join(frames, 'vencord-views', state + '-' + part + '.png'))));
     assert.ok(base.length && themed.length && !themed.equals(base) && base.equals(reset), name + ' failed to restore the ' + state + ' frame');
+    retain('settings', name, '-' + state, themed);
   }
-  console.log(name + ' | original settings | switch track, thumb, glyph, corners, click and both resets verified');
+  console.log(name + ' | original settings | switch movement, color, glyph, idle, reduced motion, click and both resets verified');
 }
 
 const args = process.argv.slice(2);
@@ -168,12 +199,26 @@ if (settings) {
   args.shift();
   repository = await realpath(args.shift());
 }
+const save = args[0] === '--save-previews';
+if (save) {
+  if (!player && !settings) throw Error('--save-previews requires --plugin-preview or --settings-preview.');
+  args.shift();
+}
+const captures = new Map();
+function retain(kind, name, state, image) {
+  if (!save) return;
+  const slug = name.toLowerCase().replaceAll(' ', '-');
+  assert.match(slug, /^[a-z0-9-]+$/);
+  const file = kind + '-' + slug + state + '.png';
+  assert.ok(!captures.has(file), 'Duplicate preview ' + file);
+  captures.set(file, image);
+}
 if (args.length !== 1 || (args[0].startsWith('-') && args[0] !== '--download'))
-  throw Error('Usage: node scripts/check-theme-sources.mjs [--build-dir DIR] [--wallpapers] [--linked-palettes [--benchmark]] [--zip-preview [--live-urls]] [--plugin-preview] [--settings-preview Vencord.zip] (--download | SOURCE_DIR)');
+  throw Error('Usage: node scripts/check-theme-sources.mjs [--build-dir DIR] [--wallpapers] [--linked-palettes [--benchmark]] [--zip-preview [--live-urls]] [--plugin-preview] [--settings-preview Vencord.zip] [--save-previews] (--download | SOURCE_DIR)');
 const build = await realpath(path.dirname(compiler));
 const folder = await mkdtemp(path.join(build, 'pinned-themes-'));
 try {
-  for (const { name, hover, typography, ink, switches, url, hash, accent, text, muted, wallpaper, sheets, expectedPalette, overWallpaper } of sources) {
+  for (const { name, hover, hint, typography, ink, switches, motion, url, hash, accent, text, muted, wallpaper, sheets, expectedPalette, overWallpaper } of sources) {
     const file = path.basename(new URL(url).pathname);
     const bytes = args[0] === '--download' ? await download(url) : await readFile(path.join(args[0], file));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), hash, name + ' source mismatch');
@@ -232,8 +277,8 @@ try {
           assert.ok(sheet.includes(ink), name + ' dropped a vector paint rule');
           for (const declaration of typography)
             assert.ok(sheet.includes(declaration), name + ' lost a font declaration ' + declaration);
-          if (player) await checkPlayer(build, folder, name, sheet, hover);
-          if (settings) await checkSettings(build, folder, name, sheet, repository, switches);
+          if (player) await checkPlayer(build, folder, name, sheet, hover, hint);
+          if (settings) await checkSettings(build, folder, name, sheet, repository, switches, motion);
         }
         const palette = inspect('--linked-palette');
         assert.equal(palette, expectedPalette, name + ' linked palette or alpha changed');
@@ -258,6 +303,13 @@ try {
     assert.ok(summary.startsWith((text ? '3' : '1') + '/8 colors,'));
     assert.match(summary, /skipped @import/);
     console.log(name + ' | entry alone | accent ' + accent + ' | ' + summary);
+  }
+  if (save) {
+    // Only publish the probe's own bitmaps after every source, pixel and reset check.
+    assert.equal(captures.size, sources.length * (Number(player) + Number(settings)) * 2);
+    const output = await mkdtemp(path.join(build, 'theme-previews-'));
+    for (const [file, image] of captures) await writeFile(path.join(output, file), image, { flag: 'wx' });
+    console.log('Verified previews in ' + output);
   }
 } finally {
   await rm(folder, { recursive: true, force: true });

@@ -44,13 +44,14 @@ void awaitMutedSession(const Player& provider, const std::wstring& id, bool cont
         const bool own = s.selected == id && s.source == id;
         const bool title = own && s.title == L"BetterPhoenix silent test";
         const bool artist = own && s.artist == L"Local fixture";
-        if (own && s.playing && s.cover && title &&
+        const bool album = own && s.album == L"Offline album";
+        if (own && s.playing && s.cover && title && album &&
             (!controls || (!s.pending && s.supports(Action::pause) && artist))) return;
         if (GetTickCount64() >= deadline) {
             std::fprintf(stderr, "Muted session timeout: listed=%d matched=%d playing=%d "
-                "cover=%d title=%d artist=%d pause=%d pending=%d revision=%llu\n",
+                "cover=%d title=%d artist=%d album=%d pause=%d pending=%d revision=%llu\n",
                 std::find(s.sources.begin(), s.sources.end(), id) != s.sources.end(),
-                own, own && s.playing, own && !!s.cover, title, artist,
+                own, own && s.playing, own && !!s.cover, title, artist, album,
                 own && s.supports(Action::pause), own && s.pending,
                 static_cast<unsigned long long>(s.revision));
             throw std::runtime_error("Waiting for the muted test session");
@@ -215,6 +216,37 @@ void hoverSamples(bp::compat::JsCompatRuntime& runtime, HWND window) {
         times[49],times[94],times[98],times.back());
 }
 
+// Read the probe's own label. The desktop and other windows never enter the DC.
+void previewColors(HWND tip) {
+    RECT size{};
+    check(tip && GetClientRect(tip,&size) && size.right>=30 && size.right<=1280 &&
+        size.bottom>=15 && size.bottom<=1024,"Invalid themed range tooltip");
+    const auto dc=CreateCompatibleDC(nullptr);
+    BITMAPINFO info{};
+    info.bmiHeader={sizeof(BITMAPINFOHEADER),size.right,-size.bottom,1,32,BI_RGB};
+    void* bits{};
+    const auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+    check(dc && bitmap && bits,"Tooltip capture allocation");
+    const auto old=SelectObject(dc,bitmap);
+    SendMessageW(tip,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT);
+    check(GdiFlush(),"Tooltip pixels");
+    const auto data=static_cast<const DWORD*>(bits);
+    const DWORD base=data[(size.bottom/2)*size.right+4]&0xffffff;
+    DWORD ink=base;
+    int most=0;
+    for (LONG i=0;i<size.right*size.bottom;++i) {
+        const DWORD c=data[i]&0xffffff;
+        const auto distance=std::abs(int(GetRValue(c))-GetRValue(base))+
+            std::abs(int(GetGValue(c))-GetGValue(base))+std::abs(int(GetBValue(c))-GetBValue(base));
+        if (distance>most) { most=distance; ink=c; }
+    }
+    SelectObject(dc,old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    check(most>20,"Invisible tooltip text");
+    std::printf("Range preview background=%06lx text=%06lx\n",base,ink);
+}
+
 void saveFrame(const std::filesystem::path& file, std::vector<uint8_t>& pixels, int width, int height) {
     check(!std::filesystem::exists(file), "Capture already exists");
     CLSID encoder{};
@@ -351,6 +383,8 @@ void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_pt
     check(RGB(cover[2],cover[1],cover[0]) == RGB(242,87,31) && runtime.debugRun(R"JS(
         globalThis.tree = (n = document.body) => [n, ...(n.childNodes || []).flatMap(tree)];
         tree().some(n => n.textContent === "BetterPhoenix silent test") &&
+        tree().some(n => n.textContent === "Local fixture") &&
+        tree().some(n => n.textContent === "Offline album") &&
         tree().filter(n => n.tagName === "SVG").map(n => n.props["aria-label"]).join() ===
             "shuffle,previous,pause,next,repeat"
     )JS") == "true", "Missing original artwork, metadata or controls on Phoenix");
@@ -584,7 +618,7 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
         const track = mediaStore.getTrack();
         globalThis.initialTrack = track;
         return track?.name === "BetterPhoenix silent test" && track?.artists[0]?.name === "Local fixture" &&
-            track.isLocal && track.id === null && mediaChanges.at(-1) === track;
+            track.album?.name === "Offline album" && track.isLocal && track.id === null && mediaChanges.at(-1) === track;
     })())JS");
     const auto playing = provider.state();
     check(playing.cover && (playing.cover->pixels[0] & 0xFFFFFF) == 0xf2571f, "Missing or incorrect cover");
@@ -612,9 +646,10 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
         globalThis.nodes = (n = document.body) => [n, ...(n.childNodes || []).flatMap(nodes)];
         nodes().some(n => n.textContent === "BetterPhoenix silent test") &&
             nodes().some(n => n.textContent === "Local fixture") &&
+        nodes().some(n => n.textContent === "Offline album") &&
             nodes().some(n => n.props?.src === "betterphoenix:media/cover")
     )JS") == "true", "Original component metadata and pause");
-    check(bp::test::checkPlayerFrame(runtime, true), "Native cover, text, track and SVG pixels");
+    check(bp::test::checkPlayerFrame(runtime, true, true), "Native cover, title, artist, album, track and SVG pixels");
     const auto surface = [&](const wchar_t* name, int minimum=156, int maximum=156) {
         std::vector<uint8_t> pixels;
         int width{},height{};
@@ -659,7 +694,12 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
         surface(L"collapsed-again.png",124,124);
         hoverControls(false);
     }
+    SendMessageW(player,WM_MOUSEMOVE,0,MAKELPARAM(160,80));
+    runtime.tick();
+    check(bp::test::pumpPanel(runtime,170) && bp::test::tooltipFor(player),"No range hint before opening a menu");
     const auto menu = bp::test::openMenu(runtime, window, 27, 26);
+    check(!bp::test::tooltipFor(player),"A range preview covered the active menu");
+    SendMessageW(player,WM_MOUSELEAVE,0,0);
     check(menu != nullptr, "Album menu for the owned session");
     bp::test::chooseMenuItem(runtime, menu, 80, 58);
     RECT bounds{};
@@ -732,9 +772,55 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
         return state.source==id && state.selected==id && !state.pending && !state.playing && state.accepted &&
             actual.Position().count()/10000==90000 && state.position==90000;
     }, "Captured drag readback");
+    check(bp::test::pumpPanel(runtime,150) && !bp::test::tooltipFor(layer),
+        "A captured release outside the slider left a range preview");
     std::puts("PASS captured seek drag readback 30000 to 90000");
     panelDpi = 96;
     runtime.tick();
+    // Use the original Slider's formatter on a paused two-minute session.
+    // Read the actual click-through window, not a substitute title string.
+    const auto preview=[&](int x,const wchar_t* expected,COLORREF background=RGB(24,24,28)) {
+        SendMessageW(player,WM_MOUSEMOVE,0,MAKELPARAM(x,80));
+        runtime.tick();
+        auto tip=bp::test::tooltipFor(player);
+        if (!bp::test::checkTooltip(tip,expected,background)) {
+            wchar_t text[80]{};
+            if (tip) GetWindowTextW(tip,text,80);
+            std::printf("Range hint at %d expected %ls, got %ls (visible=%d)\n",x,expected,text,tip!=nullptr);
+            check(false,"Missing formatted range preview");
+        }
+        return tip;
+    };
+    SendMessageW(player,WM_MOUSEMOVE,0,MAKELPARAM(160,80));
+    runtime.tick();
+    check(!bp::test::tooltipFor(player),"A passing hover opened a range window");
+    SendMessageW(player,WM_MOUSELEAVE,0,0);
+    runtime.tick();
+    check(bp::test::pumpPanel(runtime,150) && !bp::test::tooltipFor(player),"A cancelled range preview appeared late");
+    SendMessageW(player,WM_MOUSEMOVE,0,MAKELPARAM(145,80));
+    runtime.tick();
+    check(bp::test::pumpPanel(runtime,170),"Show the first range preview");
+    const auto floating=preview(160,L"01:00");
+    RECT middle{},quarter{};
+    check(GetWindowRect(floating,&middle) && bp::test::pumpPanel(runtime,240),"Settle original hover");
+    const auto uploaded=runtime.framesRendered();
+    check(preview(86,L"00:30")==floating && GetWindowRect(floating,&quarter) &&
+        quarter.left<middle.left && preview(234,L"01:30")==floating,"Reused range preview did not move");
+    check(runtime.framesRendered()==uploaded,"Moving a range preview uploaded the main panel");
+    runtime.setPanelCss(".tooltipGrey_a1B2c3{background-color:#000000;color:#ffff00}");
+    runtime.tick();
+    check(preview(160,L"01:00",RGB(0,0,0))==floating,"Theme changed the range preview window");
+    previewColors(floating);
+    runtime.setPanelCss("");
+    runtime.tick();
+    check(preview(86,L"00:30")==floating,"Clearing CSS did not restore the range preview");
+    const auto paused=provider.state();
+    check(paused.position==90000 && !paused.playing && !paused.pending &&
+        actual.Position().count()/10000==90000,"Hovering sought the paused session");
+    SendMessageW(player,WM_MOUSELEAVE,0,0);
+    runtime.tick();
+    check(!IsWindow(floating) && !bp::test::tooltipFor(player),"Range preview survived pointer exit");
+    std::puts("PASS formatted range hover follows original component, no seek or panel uploads, CSS reset and leave");
     if (!panelSheet.empty()) {
         const auto bytes=std::filesystem::file_size(panelSheet);
         check(bytes && bytes<=bp::maxPanelCssBytes,"Style fixture is empty or too large");
@@ -749,6 +835,8 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
             SendMessageW(player,hover ? WM_MOUSEMOVE : WM_MOUSELEAVE,0,MAKELPARAM(120,80));
             runtime.tick();
             check(bp::test::pumpPanel(runtime,275),"Waiting for theme and hover");
+            if (hover) previewColors(bp::test::tooltipFor(player));
+            else check(!bp::test::tooltipFor(player),"Range preview survived clearing hover");
             std::vector<uint8_t> pixels;
             int w{},h{};
             check(runtime.paintCompositorSurface(pixels,w,h) && w==320 && h>0,"No styled player");

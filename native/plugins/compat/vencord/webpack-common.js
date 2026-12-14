@@ -88,7 +88,7 @@ export class Slider extends React.Component {
             h("div", { className: "bp-barFill", style: { width: progress } }),
             h("div", { className: "bp-grabber", style: { left: progress } }),
             h("input", { type: "range", min: minValue, max: maxValue, value, step: stops ? "any" : step, disabled,
-                snapPoints: stops,
+                snapPoints: stops, renderValueHint: onValueRender,
                 style: { appearance: "none" }, "aria-label": label, "aria-valuetext": onValueRender?.(value),
                 onChange: event => {
                     const next = event.currentTarget.valueAsNumber;
