@@ -508,6 +508,8 @@ The compiler forwarded 863 selectors to the ClearVision trial, 471 to Frosted Gl
 
 ## Preliminary idle comparison
 
+See [Windows idle measurements](PERFORMANCE.md) for the grouped sampler, its limitations, and the five-minute v0.1.20 observation. The earlier comparison below covered only the main process.
+
 One 45-second run per configuration followed a 12-second warm-up in a freshly opened Phoenix session. The manager was closed. The themed runs used the same test image at 100% background and 0% panel opacity. Counters cover the main client process. CPU is the average percentage of one logical core. Memory is the median of 46 readings in MiB. Process write bytes include unrelated Discord activity and are not a disk trace.
 
 | Configuration | CPU | Private | Working set | Write bytes |
@@ -528,6 +530,12 @@ With the black theme, manager minimized and both plugins visible, four concurren
 | Local clock | Below resolution | 2.37 | 12.98 | 0 |
 | Oneko | Below resolution | 2.28 | 13.59 | 0 |
 | Phoenix | 4.30% | 157.99 | 256.95 | 455,551 |
+
+## Verified public update to v0.1.28
+
+On December 14, 2026, the original v0.1.20 and v0.1.27 managers independently discovered [v0.1.28](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.28) on startup. Both downloaded the single public ZIP and restarted. All eight installed program files matched a separate download. The test profiles kept the wallpaper, Quick CSS, plugin data and Vencord setting. The BetterDiscord plugin started a second time. Both tests used disposable installations.
+
+The [release workflow](https://github.com/Ludoonus/BetterPhoenix/actions/runs/49259277382) produced a 2,524,183-byte ZIP with 11 files. The downloaded SHA-256 matched GitHub and the release notes. The [upgrade rehearsal](../scripts/check-upgrade.mjs) pins the prior release. The additional v0.1.20 check used its published size and digest in an isolated copy of the same rehearsal.
 
 ## Verified public update to v0.1.16
 

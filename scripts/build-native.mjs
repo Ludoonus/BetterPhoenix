@@ -638,6 +638,16 @@ async function build(config) {
         receipt.checks.push({ name: 'update-file-transactions', passed: true });
         const idleProbe = path.join(stage, 'manager-idle.exe');
         await run('compile-manager-idle-probe', cl, [...common, '/Fo' + path.join(obj, 'manager-idle.obj'), path.join(project, 'native', 'probe', 'manager_idle.cpp'), '/Fe' + idleProbe, 'user32.lib', 'psapi.lib']);
+        // Probe only this build driver. A Node process must be rejected
+        // before counters are read, even when a real manager is running.
+        const guard = await run('test-manager-idle-target', idleProbe,
+          ['--group', '0', '1', '--manager', String(process.pid)], [1], 10000);
+        if (!guard.stderr.includes('Select a running BetterPhoenix manager or worker.'))
+          throw new Error('Idle probe did not reject an unrelated executable.');
+        const interval = await run('test-manager-idle-interval', idleProbe,
+          ['--group', '0', '0', '--client', String(process.pid)], [1], 10000);
+        if (!interval.stderr.includes('Invalid sample duration.')) throw new Error('Idle probe accepted an empty interval.');
+        receipt.checks.push({ name: 'idle-probe-target-and-interval', passed: true });
         await fs.copyFile(idleProbe, path.join(output, 'manager-idle.exe'));
         const uiTests = path.join(stage, 'desktop-ui-tests.exe');
         await run('compile-desktop-ui-tests', cl, [...desktopCommon, '/I' + obj, '/Fo' + path.join(obj, 'desktop-ui-tests.obj'), path.join(desktopSource, 'ui_tests.cpp'), ...desktopObjects.slice(0, 3), zipObject, '/Fe' + uiTests, ...desktopLibs, 'psapi.lib']);

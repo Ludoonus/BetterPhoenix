@@ -173,7 +173,7 @@ Count only verified original-addon results toward compatibility. Keep adapted so
 
 ## Performance gates for every milestone
 
-These are proposed engineering targets, pending M0 measurements. Compare the whole setup with unmodified Phoenix, including manager and workers. Record manager open and closed separately. Report CPU as percentage points of one logical core and memory as total incremental private bytes. Record GPU allocations, working set, handles, wakeups and disk writes alongside them.
+Use the [grouped process sampler](docs/PERFORMANCE.md) for aligned idle readings and five alternating pairs. A short observation of the installed preview verified collection. The paired baseline, display latency and wakeup measurements remain open. These engineering targets are provisional. Compare the whole setup with unmodified Phoenix, including manager and workers. Record manager open and closed separately. Report CPU as percentage points of one logical core and memory as total incremental private bytes. Record GPU allocations, working set, handles, wakeups and disk writes alongside them.
 
 | Workload | Initial target above baseline |
 | --- | --- |

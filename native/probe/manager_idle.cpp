@@ -4,6 +4,11 @@
 #define NOMINMAX
 #include <windows.h>
 #include <psapi.h>
+#include "video_counters.hpp"
+#include <chrono>
+#include <memory>
+#include <string_view>
+#include <thread>
 #include <cstdio>
 #include <filesystem>
 #include <stdexcept>
@@ -14,6 +19,8 @@ struct Sample {
     ULONGLONG timeMs{}, cpu{}, writeBytes{};
     SIZE_T privateBytes{}, workingSet{};
     DWORD handles{};
+    ULONGLONG readBytes{},writeOps{},cycles{};
+    DWORD gdi{},user{};
 };
 static ULONGLONG ticks(FILETIME file) {
     return (static_cast<ULONGLONG>(file.dwHighDateTime) << 32) | file.dwLowDateTime;
@@ -22,14 +29,16 @@ static Sample sample(HANDLE process) {
     FILETIME created{}, ended{}, kernel{}, user{};
     PROCESS_MEMORY_COUNTERS_EX memory{};
     DWORD handles{};
+    ULONGLONG cycles{};
     IO_COUNTERS io{};
     if (WaitForSingleObject(process, 0) != WAIT_TIMEOUT ||
         !GetProcessTimes(process, &created, &ended, &kernel, &user) ||
-        !GetProcessHandleCount(process, &handles) || !GetProcessIoCounters(process, &io) ||
+        !QueryProcessCycleTime(process,&cycles) || !GetProcessHandleCount(process, &handles) || !GetProcessIoCounters(process, &io) ||
         !GetProcessMemoryInfo(process, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory)))
         throw std::runtime_error("The process exited or its counters are unavailable.");
     return {GetTickCount64(), ticks(kernel) + ticks(user), io.WriteTransferCount,
-            memory.PrivateUsage, memory.WorkingSetSize, handles};
+            memory.PrivateUsage, memory.WorkingSetSize, handles,io.ReadTransferCount,io.WriteOperationCount,cycles,
+        GetGuiResources(process,GR_GDIOBJECTS),GetGuiResources(process,GR_USEROBJECTS)};
 }
 static void measure(HANDLE process, DWORD warm, DWORD seconds) {
     Sleep(warm * 1000);
@@ -44,8 +53,7 @@ static void measure(HANDLE process, DWORD warm, DWORD seconds) {
     }
 }
 
-static void measureRunning(DWORD pid, DWORD warm, DWORD seconds, bool manager) {
-    if (!pid || warm > 600 || !seconds || seconds > 1800) throw std::runtime_error("Invalid PID or interval.");
+static HANDLE openVerified(DWORD pid,bool manager) {
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
     if (!process) throw std::runtime_error("Cannot open the requested process for counters.");
     try {
@@ -59,6 +67,89 @@ static void measureRunning(DWORD pid, DWORD warm, DWORD seconds, bool manager) {
         } else if ((name != L"Discord.exe" && name != L"DiscordCanary.exe" && name != L"DiscordPTB.exe") ||
             path.parent_path().filename().wstring().find(L"phoenix-") != 0)
             throw std::runtime_error("Select a running native Discord Phoenix process.");
+        return process;
+    } catch (...) {
+        CloseHandle(process);
+        throw;
+    }
+}
+
+// Hold verified process handles across warm-up and all samples. A process
+// that exits invalidates the capture even if Windows reuses its PID.
+struct Target {
+    DWORD pid;
+    const char* role;
+    HANDLE process;
+    Sample first{},current{};
+    Target(DWORD id,const char* label,bool manager):pid(id),role(label),process(openVerified(id,manager)) {}
+    Target(const Target&)=delete;
+    Target& operator=(const Target&)=delete;
+    ~Target(){ CloseHandle(process); }
+};
+
+static DWORD decimal(const wchar_t* text) {
+    if (!text || !*text) throw std::runtime_error("Expected a nonnegative integer.");
+    DWORD result=0;
+    while (*text) {
+        const auto c=*text++;
+        if (c<L'0' || c>L'9' || result>(MAXDWORD-DWORD(c-L'0'))/10)
+            throw std::runtime_error("Invalid decimal argument.");
+        result=result*10+DWORD(c-L'0');
+    }
+    return result;
+}
+
+static int measureGroup(int argc,wchar_t** argv) {
+    if (argc<6 || argc>68 || argc%2!=0)
+        throw std::runtime_error("Usage: manager-idle.exe --group warmup seconds [--client PID] [--manager PID] [--worker PID ...]");
+    const auto warm=decimal(argv[2]),seconds=decimal(argv[3]);
+    if (warm>600 || !seconds || seconds>3600) throw std::runtime_error("Invalid sample duration.");
+    std::vector<std::unique_ptr<Target>> targets;
+    bool client=false, manager=false;
+    for (int n=4;n<argc;n+=2) {
+        const auto pid=decimal(argv[n+1]);
+        const std::wstring_view option(argv[n]);
+        const char* role=nullptr;
+        if (option==L"--client" && !client) { client=true; role="client"; }
+        else if (option==L"--manager" && !manager) { manager=true; role="manager"; }
+        else if (option==L"--worker") role="worker";
+        if (!role || !pid) throw std::runtime_error("Invalid group role or PID.");
+        for (const auto& item:targets) if (item->pid==pid) throw std::runtime_error("Duplicate process in sample group.");
+        targets.push_back(std::make_unique<Target>(pid,role,option!=L"--client"));
+    }
+    bp::metrics::VideoCounters gpu;
+    gpu.collect();
+    using Clock=std::chrono::steady_clock;
+    const auto start=Clock::now()+std::chrono::seconds(warm);
+    std::puts("index,elapsedUs,spanUs,role,pid,cpu100ns,privateBytes,workingSetBytes,handles,readBytes,writeBytes,writeOps,cycles,gdiObjects,userObjects,gpuDedicatedBytes,gpuSharedBytes");
+    for (DWORD i=0;i<=seconds;++i) {
+        std::this_thread::sleep_until(start+std::chrono::seconds(i));
+        const auto before=Clock::now();
+        for (auto& item:targets) {
+            item->current=sample(item->process);
+            if (!i) item->first=item->current;
+        }
+        gpu.collect();
+        const auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(before-start).count();
+        const auto span=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-before).count();
+        for (const auto& item:targets) {
+            const auto& a=item->first;
+            const auto& b=item->current;
+            const auto video=gpu.read(item->pid);
+            std::printf("%lu,%lld,%lld,%s,%lu,%llu,%zu,%zu,%lu,%llu,%llu,%llu,%llu,%lu,%lu,%lld,%lld\n",
+                i,elapsed,span,item->role,item->pid,b.cpu-a.cpu,b.privateBytes,b.workingSet,b.handles,
+                b.readBytes-a.readBytes,b.writeBytes-a.writeBytes,b.writeOps-a.writeOps,b.cycles-a.cycles,
+                b.gdi,b.user,video.dedicated,video.shared);
+        }
+        std::fflush(stdout);
+    }
+    return 0;
+}
+
+static void measureRunning(DWORD pid, DWORD warm, DWORD seconds, bool manager) {
+    if (!pid || warm > 600 || !seconds || seconds > 1800) throw std::runtime_error("Invalid PID or interval.");
+    HANDLE process=openVerified(pid,manager);
+    try {
         measure(process, warm, seconds);
     } catch (...) {
         CloseHandle(process);
@@ -70,6 +161,7 @@ static void measureRunning(DWORD pid, DWORD warm, DWORD seconds, bool manager) {
 int wmain(int argc, wchar_t** argv) {
     HANDLE owned = nullptr;
     try {
+        if (argc>1 && std::wstring_view(argv[1])==L"--group") return measureGroup(argc,argv);
         if (argc != 5) throw std::runtime_error("Usage: manager-idle.exe (betterphoenix.exe scratch-parent | --client PID | --manager PID) settle-seconds sample-seconds");
         const bool manager = std::wstring(argv[1]) == L"--manager";
         if (manager || std::wstring(argv[1]) == L"--client") {
