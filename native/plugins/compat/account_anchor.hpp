@@ -11,6 +11,7 @@
 #include <mutex>
 #include <thread>
 #include <string_view>
+#include "automation_start.hpp"
 #include "window_event.hpp"
 #include "panel_occlusion.hpp"
 
@@ -271,25 +272,34 @@ private:
 
     void sample() {
         Microsoft::WRL::ComPtr<IUIAutomation> api;
-        if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&api)))) return;
-        Element cached,root;
-        Watch watch(api.Get());
         Condition popups;
         Microsoft::WRL::ComPtr<IUIAutomationTreeWalker> lists;
         Microsoft::WRL::ComPtr<IUIAutomationCacheRequest> geometry;
-        if (notify_) {
+        if (!uia::startReader(mutex_,wake_,stopping_,[&] {
+            // Build a complete subscription on each attempt. A failed
+            // cache request must not silently disable popup cutouts.
+            api.Reset();
+            lists.Reset();
+            popups.Reset();
+            geometry.Reset();
+            if (FAILED(CoCreateInstance(CLSID_CUIAutomation,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&api))) ||
+                !api) return false;
+            if (!notify_) return true;
             const auto menu=control(api.Get(),UIA_MenuControlTypeId);
             const auto tip=control(api.Get(),UIA_ToolTipControlTypeId);
             const auto dialog=control(api.Get(),UIA_WindowControlTypeId);
             IUIAutomationCondition* roles[]{menu.Get(),tip.Get(),dialog.Get()};
-            if (menu && tip && dialog && SUCCEEDED(api->CreateOrConditionFromNativeArray(roles,3,&popups)) &&
-                SUCCEEDED(api->CreateCacheRequest(&geometry)) && geometry) {
-                geometry->AddProperty(UIA_BoundingRectanglePropertyId);
-                geometry->AddProperty(UIA_IsOffscreenPropertyId);
-                if (scope_==Scope::account && SUCCEEDED(geometry->AddProperty(UIA_ControlTypePropertyId)))
-                    includeFocus(api.Get(),popups,&lists);
-            }
-        }
+            if (!menu || !tip || !dialog || FAILED(api->CreateOrConditionFromNativeArray(roles,3,&popups)) ||
+                !popups || FAILED(api->CreateCacheRequest(&geometry)) || !geometry ||
+                FAILED(geometry->AddProperty(UIA_BoundingRectanglePropertyId)) ||
+                FAILED(geometry->AddProperty(UIA_IsOffscreenPropertyId))) return false;
+            if (scope_==Scope::menus) return true;
+            if (FAILED(geometry->AddProperty(UIA_ControlTypePropertyId))) return false;
+            includeFocus(api.Get(),popups,&lists);
+            return lists!=nullptr;
+        })) return;
+        Element cached,root;
+        Watch watch(api.Get());
         unsigned polls{},misses{},settle{};
         DWORD retryDelay{};
         ULONGLONG nextCheck{};

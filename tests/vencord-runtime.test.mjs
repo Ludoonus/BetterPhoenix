@@ -4,6 +4,24 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { registerHostAliases } from '../scripts/vencord-aliases.mjs';
 import { catalogHeader, inventory } from '../scripts/lib/vencord-runtime-probe.mjs';
+import { formatDuration } from '../native/plugins/compat/vencord/utils-text.js';
+
+test('standalone @utils/text uses the same clock boundaries as the full repository', () => {
+  for (const [milliseconds, clock, human] of [
+    [0, '00:00', '0s'],
+    [999, '00:00', '0s'],
+    [59_999, '00:59', '59s'],
+    [60_205, '01:00', '1m 0s'],
+    [125_999, '02:05', '2m 5s'],
+    [3_599_999, '59:59', '59m 59s'],
+    [3_605_020, '01:00:05', '1h 0m 5s'],
+    [86_400_000, '1d 00:00:00', '1d 0h 0m 0s'],
+    [90_061_500, '1d 01:01:01', '1d 1h 1m 1s'],
+  ]) {
+    assert.equal(formatDuration(milliseconds), clock, String(milliseconds));
+    assert.equal(formatDuration(milliseconds, true), human, String(milliseconds));
+  }
+});
 
 test('host aliases preserve esbuild package metadata and leave other imports alone', () => {
   const directory = path.resolve('native/plugins/compat/vencord');

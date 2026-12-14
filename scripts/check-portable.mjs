@@ -529,7 +529,8 @@ try {
       if (!panel.stdout.includes('PASS Phoenix account row aligned original player and retirement'))
         throw Error('Missing live Phoenix placement and retirement result.');
       if (frames) {
-        if (!panel.stdout.includes('PASS Phoenix paused slider matched the Windows player and provider') ||
+        if (!panel.stdout.includes('PASS original clock labels 01:00 elapsed and 02:00 total') ||
+            !panel.stdout.includes('PASS Phoenix paused slider matched the Windows player and provider') ||
             !panel.stdout.includes('PASS Phoenix original player legacy and current colors match and clear to resting pixels') ||
             !panel.stdout.includes('PASS Phoenix original midpoint, hover track, thumb, pointer exit and unchanged account bounds'))
           throw Error('Missing native player seek, hover or pointer exit evidence.');

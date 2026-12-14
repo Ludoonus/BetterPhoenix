@@ -80,10 +80,10 @@ public:
         VARIANT id{};
         id.vt=VT_I4;
         id.lVal=UIA_HyperlinkControlTypeId;
-        if (FAILED(CoCreateInstance(CLSID_CUIAutomation,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&api_))) ||
-            FAILED(api_->get_ControlViewWalker(&walker_)) ||
-            FAILED(api_->CreatePropertyCondition(UIA_ControlTypePropertyId,id,&links_)) ||
-            FAILED(api_->CreateCacheRequest(&cache_))) return false;
+        if (FAILED(CoCreateInstance(CLSID_CUIAutomation,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&api_))) || !api_ ||
+            FAILED(api_->get_ControlViewWalker(&walker_)) || !walker_ ||
+            FAILED(api_->CreatePropertyCondition(UIA_ControlTypePropertyId,id,&links_)) || !links_ ||
+            FAILED(api_->CreateCacheRequest(&cache_)) || !cache_) return false;
         for (auto key:{UIA_AriaPropertiesPropertyId,UIA_IsOffscreenPropertyId,
                        UIA_ProcessIdPropertyId,UIA_BoundingRectanglePropertyId,UIA_ControlTypePropertyId})
             if (FAILED(cache_->AddProperty(key))) return false;

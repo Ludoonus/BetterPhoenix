@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "../plugins/compat/account_anchor.hpp"
+#include "../plugins/compat/automation_start.hpp"
 #include "navigation_bounds.hpp"
 #include "navigation_target.hpp"
 #include "navigation_surface.hpp"
@@ -23,7 +24,10 @@ class Tracker {
 
     void observe() {
         Reader reader;
-        if (!reader.open()) return;
+        if (!uia::startReader(lock_,wake_,stopping_,[&] {
+            reader=Reader{};
+            return reader.open();
+        })) return;
         bool cached=false;
         ULONGLONG retry=0;
         for (;;) {

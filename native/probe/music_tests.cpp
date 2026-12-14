@@ -409,8 +409,12 @@ void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_pt
         const auto handle=[&]{ return colorCount(width/2-7,width/2+7,y-8,y+8,RGB(242,243,245)); };
         until([&] {
             runtime.tick();
-            return aligned() && runtime.debugRun("tree().some(n=>n.textContent===\"1:00\")")=="true";
-        },"The original timeline did not display the paused 1:00 position");
+            return aligned() && runtime.debugRun(R"JS((() => {
+                const time=label=>tree().find(n=>n.props?.["aria-label"]===label)?.textContent;
+                return time("Progress")==="01:00" && time("Total Duration")==="02:00";
+            })())JS")=="true";
+        },"The original timeline did not show 01:00 elapsed and 02:00 total");
+        std::puts("PASS original clock labels 01:00 elapsed and 02:00 total");
         SendMessageW(layer,WM_MOUSELEAVE,0,0);
         check(bp::test::pumpPanel(runtime,180),"Waiting for the original pointer exit transition");
         runtime.tick();

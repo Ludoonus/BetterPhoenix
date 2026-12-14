@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "navigation_target.hpp"
+#include "../plugins/compat/automation_start.hpp"
 #include "core.hpp"
 #include "plugin_client.hpp"
 #include "quick_css.hpp"
@@ -873,6 +874,25 @@ void testQuickCss(const fs::path& root) {
         !navigation::contained({0,0,500,800},{-1,20,10,60}) &&
         !navigation::contained({0,0,500,800},{5,5,5,6}),"Navigation state or viewport guard");
     std::puts("PASS current-page outline scope priority variables reset and viewport");
+    {
+        std::mutex mutex;
+        std::condition_variable wake;
+        bool stopping=false;
+        unsigned attempts=0;
+        require(uia::startReader(mutex,wake,stopping,[&]{ return ++attempts==3; }) &&
+                attempts==3,"Transient automation startup did not recover");
+        // Shutdown may arrive during a failed COM call before the worker
+        // starts waiting. The callback must run without the observer lock.
+        require(!uia::startReader(mutex,wake,stopping,[&]{
+            std::lock_guard guard(mutex);
+            stopping=true;
+            wake.notify_one();
+            return false;
+        }),"Automation reader ignored shutdown");
+        require(!uia::startReader(mutex,wake,stopping,[&]{ ++attempts; return true; }) &&
+            attempts==3,"Closed automation reader started a new connection");
+        std::puts("PASS automation startup retries transient errors and stops on shutdown");
+    }
     base.quickCss = R"(/* @name Sample */
         :root { --primary: #abc; --background-primary: var(--primary); --accent: rgb(20, 80, 240); }
         .irrelevant { --background-primary: #fff; }
