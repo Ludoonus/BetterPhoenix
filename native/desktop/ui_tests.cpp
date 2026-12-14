@@ -19,6 +19,7 @@
 #pragma comment(lib,"oleacc.lib")
 #include <psapi.h>
 #include <tlhelp32.h>
+#include <cstdio>
 #include <memory>
 #include <algorithm>
 #include <chrono>
@@ -1907,6 +1908,8 @@ void verifyLivePlugins(const fs::path& exe) {
 }
 
 int wmain(int argc, wchar_t** argv) {
+    // Preserve the last completed check when the build runner times out.
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc != 3) { std::cerr << "Usage: desktop-ui-tests <betterphoenix.exe> <isolated-project-test-workspace>\n"; return 2; }
     try {
         const fs::path executable(argv[1]), inputWorkspace(argv[2]);
@@ -2235,11 +2238,13 @@ int wmain(int argc, wchar_t** argv) {
 
         // A release archive has no checkout metadata. Its marker must also win
         // over this test install's enclosing developer checkout.
+        std::puts("Checking theme and add-on imports");
         verifyThemeZip(executable, workspace, inputWorkspace);
         verifyThemeLibrary(executable, workspace, inputWorkspace);
         verifyAddonImport(executable, workspace, inputWorkspace);
         verifyLocalCommands(executable,workspace);
         verifyPluginZip(executable, workspace, inputWorkspace);
+        std::puts("Checking portable installation and restarts");
         const auto portableInstall = workspace / L"portable install";
         require(fs::create_directory(portableInstall), "The isolated portable install already exists");
         const auto portableExecutable = portableInstall / L"betterphoenix.exe";
@@ -2460,6 +2465,7 @@ int wmain(int argc, wchar_t** argv) {
 
         // A second, unrelated source tree makes hardcoded player options fail.
         // Its own checks and onChange control the available settings.
+        std::puts("Checking plugin settings and worker lifecycle");
         const auto probe = workspace / L"settings probe" / L"index.ts";
         fs::create_directories(probe.parent_path());
         {

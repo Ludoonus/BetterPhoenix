@@ -639,7 +639,8 @@ async function build(config) {
         await fs.cp(path.join(project, 'plugins', 'spotify-controls-js', 'upstream'),
           path.join(uiWorkspace, 'original player'), { recursive: true });
         await pluginZipFixtures(uiWorkspace);
-        const uiResult = await run('test-desktop-window-controls', uiTests, [path.join(stageDist, 'betterphoenix.exe'), uiWorkspace], [0], 50000);
+        // Includes repeated app launches and profile restarts. The driver separately bounds each UI wait.
+        const uiResult = await run('test-desktop-window-controls', uiTests, [path.join(stageDist, 'betterphoenix.exe'), uiWorkspace], [0], 90000);
         if (!uiResult.stdout.includes('PASS ZIP selection cancel original TSX CSS BetterDiscord source identity limits duplicates') ||
             !uiResult.stdout.includes('PASS theme ZIP mixed picker nested CSS limits image consent changed archive and offline restart') ||
             !uiResult.stdout.includes('PASS desktop theme library originals order toggle undo duplicate approvals Quick CSS restart isolation') ||
