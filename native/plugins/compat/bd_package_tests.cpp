@@ -7,6 +7,7 @@
 #include "../host.hpp"
 #include "panel_flow_tests.hpp"
 #include "runtime_heap_tests.hpp"
+#include "turn_budget.hpp"
 #include "../package_files.hpp"
 #include "../panel_limits.hpp"
 #include "js_compat.hpp"
@@ -78,6 +79,13 @@ int main(int argc, char** argv) try {
         } else if (argc!=2) return 2;
     }
     if (argc>=3 || seconds) std::setvbuf(stdout,nullptr,_IONBF,0);
+    using bp::compat::TurnBudget;
+    static_assert(!TurnBudget::exhausted(0,100,100));
+    static_assert(!TurnBudget::exhausted(99,100,500099));
+    static_assert(TurnBudget::exhausted(0,100,500100));
+    static_assert(TurnBudget::exhausted(100,100,100));
+    static_assert(TurnBudget::exhausted(0,100,99));
+    static_assert(TurnBudget::exhausted(0,100,~ULONGLONG{0}));
     // Simulate the fixed trailer of a Git-generated ZIP without depending on Git.
     for (const auto length : {40u, 64u}) {
         const std::string id(length, 'b');

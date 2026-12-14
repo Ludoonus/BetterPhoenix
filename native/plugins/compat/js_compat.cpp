@@ -20,6 +20,7 @@
 #include <dwmapi.h>
 #include <commctrl.h>
 #include "runtime_heap.hpp"
+#include "turn_budget.hpp"
 #include "panel_paint.hpp"
 #include "toast_layer.hpp"
 #include "panel_access.hpp"
@@ -156,7 +157,12 @@ struct JsCompatRuntime::Impl {
     ULONGLONG deadline = 0;
     bool interrupted = false;
     ULONGLONG textDelay=0;
-    void budget(DWORD ms) { deadline = GetTickCount64() + ms; textDelay=0; }
+    TurnBudget turn;
+    void budget(DWORD ms) {
+        deadline = GetTickCount64() + ms;
+        textDelay=0;
+        turn.begin(ms);
+    }
     JSContext* context = nullptr;
     JSValue global = JS_UNDEFINED;
     struct Frame { uint32_t id; JSValue callback; };
@@ -2286,7 +2292,7 @@ bool JsCompatRuntime::start(Prepare prepare) {
     JS_SetMemoryLimit(i->runtime, 64u * 1024 * 1024);
     JS_SetInterruptHandler(i->runtime, [](JSContext*, void* data) -> int {
         auto& state = *static_cast<Impl*>(data);
-        if (GetTickCount64() >= state.deadline) state.interrupted = true;
+        if (state.turn.expired(GetTickCount64(),state.deadline)) state.interrupted = true;
         return state.interrupted ? 1 : 0;
     }, i);
     i->budget(1000);
