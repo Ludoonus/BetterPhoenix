@@ -55,7 +55,15 @@ inline bool originalComponents(HWND client) {
             script.find("unrelated-source")!=std::string::npos) return false;
         const auto file=root/L"components.vencord.js";
         std::ofstream(file,std::ios::binary) << script;
+        // Button.css animates the hover color over 150 ms. Own the clock
+        // and preference so neither scheduling nor system settings can
+        // turn a mid-transition pixel into a failed click assertion.
+        double now=1000.;
+        bool reduced=false;
         compat::JsCompatRuntime runtime(client,{},file);
+        runtime.setAnimationClock([&]{return now;});
+        runtime.setMotionPreference([&]{return reduced;});
+        runtime.setPanelDpiResolver([](HWND){return 96u;});
         runtime.enableNativePanel();
         ShowWindow(client,SW_SHOWNOACTIVATE);
         if (!runtime.start() || !runtime.invokeLifecycle("start")) {
@@ -84,10 +92,36 @@ inline bool originalComponents(HWND client) {
             std::printf("FAIL original component panel=%d label=%s blue=%d %ls\n",!!panel,label().c_str(),blue(),runtime.lastError().c_str());
             return false;
         }
+        const auto sample=[&](int elapsed) {
+            now+=elapsed;
+            runtime.tick();
+            return blue();
+        };
         SendMessageW(panel,WM_MOUSEMOVE,0,MAKELPARAM(36,15));
-        runtime.tick();
-        if (blue()!=0xcc || !clickPanel(runtime,client,36,15) || label()!="Count 1") {
-            std::printf("FAIL component hover/input blue=%d label=%s\n",blue(),label().c_str()); return false;
+        const int start=sample(0);
+        const int middle=sample(75);
+        const int end=sample(75);
+        // ease-out has advanced about 68.5% from #345678 to #4455cc
+        // at half duration. An instantaneous or linear jump must fail.
+        if (start!=0x78 || middle<177 || middle>179 || end!=0xcc || label()!="Count 0") {
+            std::printf("FAIL component hover at 0/75/150 ms blue=%d/%d/%d\n",start,middle,end);
+            return false;
+        }
+        SendMessageW(panel,WM_MOUSEMOVE,0,MAKELPARAM(36,84));
+        const int outgoing=sample(0);
+        const int restored=sample(50);
+        reduced=true;
+        SendMessageW(panel,WM_MOUSEMOVE,0,MAKELPARAM(36,15));
+        const int instant=sample(0);
+        if (outgoing!=0xcc || restored!=0x78 || instant!=0xcc || runtime.animationPending()) {
+            std::printf("FAIL component leave or reduced motion blue=%d/%d/%d pending=%d\n",
+                outgoing,restored,instant,runtime.animationPending());
+            return false;
+        }
+        std::puts("PASS original Button hover 0/75/150 ms, 50 ms leave and reduced motion");
+        reduced=false;
+        if (!clickPanel(runtime,client,36,15) || label()!="Count 1") {
+            std::printf("FAIL component input label=%s\n",label().c_str()); return false;
         }
         // The opaque account slot must block the native row underneath.
         // A disabled button still cannot capture the mouse or run callbacks.

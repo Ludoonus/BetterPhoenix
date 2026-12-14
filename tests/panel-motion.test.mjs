@@ -1158,6 +1158,33 @@ test('translations use one timeline for paint and input, including a shortened r
     point(190,0,0,0);
 });
 
+test('button hover follows both CSS durations and respects reduced motion immediately', () => {
+  const panel=create(
+    '.surface{height:32px;background-color:#345678;transition:50ms ease-in;transition-property:background-color,color}' +
+    '.surface:hover{background-color:#4455cc;transition:.15s ease-out}',
+    {className:'surface',tagName:'BUTTON'}
+  );
+  const sample=(t,reduced=false)=>{
+    const frame=panel.paint(t,reduced);
+    return [frame[1][0][5]&255,frame[3]];
+  };
+  assert.deepEqual(sample(0),[120,0]);
+  panel.hover(true);
+  assert.deepEqual(sample(10),[120,1]);
+  assert.deepEqual(sample(85),[178,1]);
+  panel.hover(true);
+  assert.deepEqual(sample(85),[178,1],'repeated input cannot advance the clock');
+  assert.deepEqual(sample(160),[204,0]);
+  panel.hover(false);
+  assert.deepEqual(sample(175),[204,1]);
+  assert.deepEqual(sample(200),[178,1]);
+  assert.deepEqual(sample(225),[120,0]);
+  panel.hover(true);
+  assert.deepEqual(sample(230,true),[204,0]);
+  panel.hover(false);
+  assert.deepEqual(sample(230,true),[120,0]);
+});
+
 test('theme colors interpolate in premultiplied alpha and settle without an idle frame', () => {
     const style={height:'40px',background:'transparent',color:'#112233',transition:'background 200ms linear, color .1s linear'};
     const host=create('',{style,textContent:'body'});

@@ -298,6 +298,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
       !probe.stdout.includes('PASS original Vencord modal utility legacy exports keys lazy cancellation callbacks and stop') ||
       !probe.stdout.includes('PASS original ViewRaw empty message toast') ||
       !probe.stdout.includes('PASS original Vencord Notifications') ||
+      !probe.stdout.includes('PASS original Button hover 0/75/150 ms, 50 ms leave and reduced motion') ||
       !probe.stdout.includes('PASS disabled control blocks clicks behind it without capture or callback') ||
       !probe.stdout.includes('PASS original ImageFilename and FixImagesQuality URL helpers') ||
       !probe.stdout.includes('PASS repository sibling identity, settings migration and lifecycle isolation') ||
