@@ -692,6 +692,7 @@ int connection() {
 int wmain(int argc,wchar_t** argv) {
     if (argc==1) return transport();
     if (argc==2 && !wcscmp(argv[1],L"--packaged-visuals")) return packagedVisuals();
+    if (argc==2 && !wcscmp(argv[1],L"--packaged-controls")) return packagedVisuals(false,nullptr,nullptr,true);
     if (argc==2 && !wcscmp(argv[1],L"--restart-workers")) return packagedVisuals(true);
     if (argc==2 && !wcscmp(argv[1],L"--connection")) return connection();
     if (argc==5 && (!wcscmp(argv[1],L"--layer") || !wcscmp(argv[1],L"--modal"))) {

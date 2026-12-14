@@ -117,6 +117,20 @@ try {
     if (checkVisuals) await check('--packaged-visuals', 60000, [
       'PASS packaged worker confirms client frames, 64 moves, hidden, restored, disconnected and reattached'
     ]);
+    if (checkVisuals) {
+      const plugins = path.join(data, 'plugins');
+      await mkdir(plugins, { recursive: true });
+      if (await realpath(plugins) !== plugins) throw Error('Unexpected plugin test directory.');
+      const name = 'MotionControlFixture.plugin.js';
+      const script = path.join(plugins, name);
+      const fixture = await readFile(path.join(project, 'tests', 'fixtures', name));
+      await writeFile(script, fixture, { flag: 'wx' });
+      await check('--packaged-controls', 60000, [
+        'PASS packaged BetterDiscord input follows 64 moves and five clicks across hide, restore, fallback and reconnect'
+      ]);
+      if (!(await readFile(script)).equals(fixture)) throw Error('Input check changed the installed plugin.');
+      await rm(script);
+    }
     if (restartWorkers) await check('--restart-workers', 300000, [
       'retired 100 handles=', 'process_first_frame_ms median=', 'status_ms median=',
       'manager idle_start/peak/idle_end handles=', 'renderer idle_start/peak/idle_end handles=',

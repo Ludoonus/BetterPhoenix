@@ -18,6 +18,12 @@ private:
     LayerAnchor anchor_{};
     LayerFollower follower_;
     bool moving_{};
+    // Only worker-owned input windows are enrolled. Keep the set small,
+    // stable and local to the window thread, just like the WinEvent list.
+    static constexpr unsigned maxInputs=16;
+    inline static thread_local std::array<LayerMotion*,maxInputs> inputs_{};
+    inline static thread_local unsigned count_{};
+    unsigned index_=maxInputs;
 
     void sync() {
         DWORD pid{};
@@ -40,7 +46,22 @@ public:
     LayerMotion(const LayerMotion&)=delete;
     LayerMotion& operator=(const LayerMotion&)=delete;
     ~LayerMotion() { reset(); }
+    // No message pump, JS callbacks, painting, or polling of window geometry
+    // on the steady path. Handle only a pending client location event.
+    static void duringScript() {
+        for (unsigned n=0;n<count_;++n) {
+            auto* input=inputs_[n];
+            if (input->follower_.takeMove()) input->sync();
+        }
+    }
     void reset() {
+        if (index_<maxInputs) {
+            auto* last=inputs_[--count_];
+            inputs_[index_]=last;
+            last->index_=index_;
+            inputs_[count_]=nullptr;
+            index_=maxInputs;
+        }
         follower_.reset();
         events_.reset();
         layer_=client_=nullptr;
@@ -68,6 +89,10 @@ public:
             client_=client;
             layer_=layer;
             follower_.start(client,pid_,layer);
+            if (follower_.input() && count_<maxInputs) {
+                index_=count_;
+                inputs_[count_++]=this;
+            }
         }
         screen_=target;
         anchor_={{target.x-origin.x,target.y-origin.y},view,edge};

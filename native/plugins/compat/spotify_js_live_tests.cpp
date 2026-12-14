@@ -452,6 +452,45 @@ int main(int argc, char** argv) {
             return false;
         }
         std::puts("PASS original control colors with legacy theme variables, explicit names and reset");
+        // The account host is the ancestor of the original component.
+        // Test both short stylesheets and the selector index used by real themes.
+        auto scopedFrame=[&](const std::string& rule) {
+            return frame(bp::quick_css::compile(bp::preset(0),rule).panelCss);
+        };
+        std::string padding;
+        for (unsigned n=0;n<72;++n)
+            padding+=".unused"+std::to_string(n)+"{color: red;}\n";
+        const auto scopedInk=scopedFrame(R"CSS(
+            #app-mount .panels__5e434 { --interactive-normal: #18db82; }
+        )CSS");
+        const auto indexedInk=scopedFrame(padding+R"CSS(
+            #app-mount > .panels_aB12-Z { --interactive-icon-default: #18db82; }
+        )CSS");
+        const auto descendant=scopedFrame(R"CSS(
+            [class^="panels_"] > #vc-spotify-player { --interactive-normal:#18db82; }
+        )CSS");
+        const auto noAlias=scopedFrame(R"CSS(
+            .panels_brokenlong .vc-spotify-button { --interactive-icon-default:#de6140; }
+            .other .panels_aB12-Z { --interactive-icon-default:#de6140 !important; }
+            [class$="panels_"] { --interactive-icon-default:#de6140; }
+        )CSS");
+        const auto hostOnly=scopedFrame(R"CSS(
+            .panels__5e434 { width: 46px; margin: 18px; padding: 8px;
+                background: rgba(24,38,70,.4); --interactive-normal: #18db82; }
+        )CSS");
+        const auto paintedOnce=frame(":root{--bp-account-surface:#18264666;--interactive-icon-default:#18db82;}");
+        const bool cleanDom=runtime->debugRun(R"JS(
+            !document.querySelector('.panels__5e434') && !document.querySelector('.bp-panels') &&
+            !document.querySelector('[class^="panels_"]')
+        )JS")=="true";
+        if (scopedInk!=reference || indexedInk!=reference || descendant!=reference || noAlias!=original ||
+            hostOnly!=paintedOnce || paintedOnce==reference || !cleanDom || frame("")!=original) {
+            std::printf("FAIL account inheritance simple=%d indexed=%d descendant=%d misses=%d host=%d dom=%d\n",
+                scopedInk==reference,indexedInk==reference,descendant==reference,noAlias==original,
+                hostOnly==paintedOnce && paintedOnce!=reference,cleanDom);
+            return false;
+        }
+        std::puts("PASS account host style inheritance, scoped descendants, native dimensions and single background");
         auto variant=bp::preset(0);
         const auto source=R"CSS(
             @container page style(--controls: yes) {

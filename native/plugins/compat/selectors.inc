@@ -24,8 +24,14 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false) {
         return role ? ".bp-"+role[1] : key;
     }
     const classCache = new WeakMap();
-    function classTokens(node) {
-        const value = node.className;
+    // A mount point represents its native host for styles only. Never put
+    // synthetic class names in the DOM or expose them to plugin queries.
+    function styleClasses(node) {
+        if (hostStyles && node.slot==="accountPanel" && node.parentNode===root())
+            return node.className ? "bp-panels "+node.className : "bp-panels";
+        return node.className;
+    }
+    function classTokens(node,value=styleClasses(node)) {
         if (!value || typeof value !== "string") return [];
         let cached = classCache.get(node);
         if (cached?.value !== value) {
@@ -50,7 +56,7 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false) {
         if (!byKey.size) return () => entries;
         const order=new Map(entries.map((entry,i)=>[entry,i]));
         return node=>{
-            const {id,className,tagName}=node;
+            const {id,tagName}=node, className=styleClasses(node);
             const prior=cache.get(node);
             if (prior && prior.id===id && prior.className===className && prior.tagName===tagName)
                 return prior.items;
@@ -63,7 +69,7 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false) {
             if (hostStyles && node===root() && id!=="app-mount") add("#app-mount");
             if (tagName) add(tagName);
             if (className) {
-                const tokens=classTokens(node);
+                const tokens=classTokens(node,className);
                 if (hostStyles && className.includes("_")) {
                     for (const key of new Set(tokens.map(t=>roleKey("."+t)))) add(key);
                 } else for (const token of tokens) add("."+token);
@@ -98,7 +104,16 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false) {
         const [,key,op,quoted,single,bare,flag] = m;
         const fold = flag?.toLowerCase() === "i" ? s => s.replace(/[A-Z]/g,c=>c.toLowerCase()) : s => s;
         const expected = fold(quoted ?? single ?? bare ?? "");
+        // Class-prefix selectors are the other common spelling of a CSS
+        // module role. Require the separator, so bar never matches barFill.
+        const prefix=hostStyles && key==="class" && (op==="^=" || op==="*=") &&
+            /^([A-Za-z][A-Za-z0-9]*)_{1,2}$/.exec(expected);
+        const alias=prefix && "bp-"+prefix[1];
         return node => {
+            if (alias) {
+                const tokens=classTokens(node);
+                if (op==="^=" ? fold(tokens[0]??"")===alias : tokens.some(s=>fold(s)===alias)) return true;
+            }
             const value = attribute(node,key);
             if (value == null || !op) return value != null;
             const actual = fold(value);

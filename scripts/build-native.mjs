@@ -381,6 +381,8 @@ async function build(config) {
         const live = await run('test-oneko-js-live-adapter', liveTests, [path.join(stage, 'oneko-js-live-workspace'), path.join(project, 'tests', 'fixtures', 'bd-package', 'ts-fixture', 'index.ts'), bdOneko], [0], 60000);
         if (!live.stdout.includes('PASS sprite composition channel pixels hide restore detach'))
           throw Error('Missing sprite frame channel lifecycle.');
+        if (!live.stdout.includes('PASS busy script input motion panel=24 menu=16 retired=8 uploads=0'))
+          throw Error('Connected input windows fell behind a moving client during JavaScript execution.');
         if (!live.stdout.includes('PASS busy plugin thread 24 moves without pumping messages, layers=2') ||
             !live.stdout.includes('PASS retired layer stayed still while surviving sprite followed'))
           throw Error('The sprite and panel failed the independent movement check.');
@@ -439,6 +441,8 @@ async function build(config) {
               throw Error('The host did not propagate playback responses.');
             if (!result.stdout.includes('PASS original control colors with legacy theme variables, explicit names and reset'))
               throw Error('The original player did not accept legacy theme colors.');
+            if (!result.stdout.includes('PASS account host style inheritance, scoped descendants, native dimensions and single background'))
+              throw Error('The account panel did not inherit scoped CSS correctly.');
             if (!result.stdout.includes('PASS original controls inherit theme variables exact dark light and restored pixels'))
               throw Error('The original controls did not inherit mode-specific CSS variables.');
             if (!result.stdout.includes('PASS original SVG OKLab OKLCH channel variables and nested RGB fallback exact pixels'))

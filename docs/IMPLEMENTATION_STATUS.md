@@ -444,6 +444,14 @@ Separate windows can still appear a frame apart. These samples do not measure ph
 
 The [independent movement observer](../native/plugins/compat/layer_follower.hpp) uses location events to move an existing per-pixel window. It shares one sleeping thread across layers for the same worker and client. The normal listener still handles resizing, unavailable observers and other window types. A [native regression](../native/plugins/compat/layer_motion_tests.hpp) withholds all message processing on the plugin thread for 24 moves and resizes. It checks a bottom-anchored panel and an original sprite, then retires the panel and checks that the sprite keeps following the client.
 
+#### Input during script execution
+
+The client can draw a panel at the new position while its separate input window still points to the old one. In an offscreen Windows test, the previous worker missed the first move for the full 500 ms observation limit while busy running JavaScript. In 0.1.30 the same movement observer signals a change. At its next [execution checkpoint](../native/plugins/compat/js_compat.cpp) the worker positions its input windows on their owning thread. This requires no additional timer or redraw.
+
+Three runs of the [busy-worker test](../native/plugins/compat/layer_motion_tests.hpp) each moved a bottom panel 24 times and a centered menu 16 times. The test replaced one registration and checked that the retired menu stayed put for the last eight moves. No new frames were uploaded. An unrelated queued message stayed pending. Time from a requested move and resize to both expected window rectangles had a p95 of 2.80, 2.79 and 3.19 ms. The slowest observation was 8.93 ms.
+
+The [extracted app check](../native/probe/packaged_visuals.inc) separately installs a [test button](../tests/fixtures/MotionControlFixture.plugin.js) in its temporary profile. It verifies the worker-owned input rectangle across 64 moves and five clicks, including after hiding, restoring, disconnecting and reconnecting. These are scripted geometry and behavior measurements. They exclude physical display latency and time spent in a blocking native operation.
+
 A separate Windows experiment used a no-redirection window with an opaque topmost DirectComposition visual, matching the case where ordinary child windows disappear behind client content. Two markers moved at 800 pixels per second. After each composition flush the probe compared the visible horizontal positions of the two colors. All sampled pairs were recognizable. The busy runs inserted a 90 ms sleep before each message pump. The two pairs ran in opposite order.
 
 | UI thread | Movement code | Aligned frames | Median gap | p95 gap | Maximum gap |

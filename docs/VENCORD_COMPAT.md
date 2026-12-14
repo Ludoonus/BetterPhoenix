@@ -431,6 +431,20 @@ Version 0.1.9 supports two-stop [`color-mix()`](https://www.w3.org/TR/css-color-
 
 Each worker receives the current sheet on startup. Rapid edits can replace unread previews. The worker holds the sheet outside the plugin DOM, reparses styles when they change and invalidates the panel and any open menu. Clearing the editor removes the override. The standalone palette validator continues to flag selectors that have no native palette mapping.
 
+#### Scoped account panel styles
+
+Starting in 0.1.30, a selector such as `#app-mount .panels__5e434` can set variables and text styles for controls in the account panel. A nested rule can target an individual control. Try this in Quick CSS with a plugin panel open.
+
+~~~css
+[class^="panels_"] {
+  --interactive-normal: #18db82;
+}
+~~~
+
+Clear the rule to restore the original colors. The [selector engine](../native/plugins/compat/selectors.inc) recognizes six-character module suffixes and the common `[class^="role_"]` and `[class*="role__"]` forms for supported host controls. A rule for `bar_` leaves `barFill_` alone. The matcher keeps the host names out of plugin DOM queries.
+
+The native host controls the wrapper size and placement. Its background is painted once, so a translucent fill keeps the intended opacity. Width, padding and margins on the wrapper cannot move Phoenix's voice controls or resize the channel list. Child elements still use their own layout rules.
+
 #### Theme variable names
 
 Older BetterDiscord themes can style newer plugin components and the reverse. A declaration on an element supplies the paired name on that element and its descendants. If the same element declares both names, each keeps its own value. Names are case-sensitive. The [native layout engine](../native/plugins/compat/panel_layout.inc) performs this translation in memory. Your installed files stay unchanged.
@@ -640,7 +654,7 @@ $frames = New-Item -ItemType Directory -Path .\build\desktop\player-frames
 
 On Phoenix 2.0.101321, Windows exposes the account group as `user-panels` with separate IDs for mute, deafen and settings. BetterPhoenix checks those IDs first. On a client that lacks the group ID it looks for a unique group with the English button labels. An ambiguous match, stale sample or missing group hides the panel. Only the first method was verified on this build. Other locales still need a live check.
 
-To check the connection status without opening Discord, run `npm run package:check -- --check-visuals` from the matching Windows build. This uses the extracted executable with its bundled plugin and a test-owned, offscreen DirectComposition window. The test requires hardware D3D11. It checks a delayed first commit, 64 moves, hiding, restoring and reconnecting. The `--live-plugins` check also runs this test and verifies the [visible status in the manager](IMPLEMENTATION_STATUS.md#panel-connection-status).
+To check the connection status without opening Discord, run `npm run package:check -- --check-visuals` from the matching Windows build. This uses the extracted executable, a bundled sprite, a disposable BetterDiscord button and an offscreen DirectComposition window owned by the test. The test requires hardware D3D11. It checks a delayed first commit, 64 moves for each plugin, hiding, restoring and reconnecting. The [button check](IMPLEMENTATION_STATUS.md#input-during-script-execution) also verifies the clickable area and the result of five clicks. The `--live-plugins` check also runs this test and verifies the [visible status in the manager](IMPLEMENTATION_STATUS.md#panel-connection-status).
 
 Add `--restart-workers` to [check 100 separate worker processes](PERFORMANCE.md#plugin-lifecycles) in the extracted app. The test uses its own window and the original bundled sprite. It waits for each frame, process exit and removal of the previous visual before starting the next worker.
 

@@ -2506,6 +2506,7 @@ bool JsCompatRuntime::start(Prepare prepare) {
     JS_SetInterruptHandler(i->runtime, [](JSContext*, void* data) -> int {
         auto& state = *static_cast<Impl*>(data);
         if (state.turn.expired(GetTickCount64(),state.deadline)) state.interrupted = true;
+        else if (!state.interrupted) panel::LayerMotion::duringScript();
         return state.interrupted ? 1 : 0;
     }, i);
     i->budget(1000);

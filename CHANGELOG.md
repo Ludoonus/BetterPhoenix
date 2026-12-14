@@ -2,6 +2,8 @@
 
 ## 0.1.30 — 2026-12-14
 
+- Keep clickable panel and menu regions aligned during busy JavaScript. Check five clicks from an extracted Windows installation.
+- Apply account-panel theme variables and scoped control colors without resizing the native host or doubling its background.
 - See which installed plugin is requesting a file and choose whether to share paths or contents. Save JSON from supported settings through a Windows dialog.
 - Reopen files and images stored by plugins within the existing storage limit. Keep the previous data when an oversized write fails.
 - Give visible plugin animations a faster timer while work is pending. Pause when hidden and return to idle afterwards.

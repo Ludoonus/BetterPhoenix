@@ -2,7 +2,7 @@
 // Run only inside a fresh, verified portable extraction. The client below
 // belongs to this test. Never use a Discord or user-supplied window.
 #include "packaged_restarts.inc"
-int packagedVisuals(bool restarts=false,HANDLE ready=nullptr,HANDLE quit=nullptr) {
+int packagedVisuals(bool restarts=false,HANDLE ready=nullptr,HANDLE quit=nullptr,bool controls=false) {
     namespace fs=std::filesystem;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const auto dir=fs::current_path(),app=dir/L"betterphoenix.exe",workspace=dir/L"data";
@@ -16,12 +16,18 @@ int packagedVisuals(bool restarts=false,HANDLE ready=nullptr,HANDLE quit=nullptr
     plugin.entryFile=assets/L"assets/oneko-original.js";
     plugin.runtime=L"js";
     if (restarts) return restartWorkers(app,workspace,plugin);
+    if (controls) {
+        plugin.id=L"MotionControlFixture";
+        plugin.capabilities|=BPH_CAP_SETTINGS;
+        plugin.entryFile=workspace/L"plugins"/L"MotionControlFixture.plugin.js";
+        if (!fs::is_regular_file(plugin.entryFile) || fs::canonical(plugin.entryFile)!=plugin.entryFile) return 120;
+    }
     Window client;
     if (!client.create(-15000,-15000,640,WS_EX_NOREDIRECTIONBITMAP,true) ||
         !SetWindowPos(client.hwnd,nullptr,0,0,640,480,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE)) return 93;
     bp::addon::Worker worker;
     if (!ready && !worker.launch(app,workspace,plugin,client.hwnd,"",{})) {
-        std::fwprintf(stderr,L"Could not start the packaged sprite: %ls\n",plugin.status.c_str());
+        std::fwprintf(stderr,L"Could not start the packaged plugin: %ls\n",plugin.status.c_str());
         return 94;
     }
     using bp::VisualState;
@@ -90,6 +96,43 @@ int packagedVisuals(bool restarts=false,HANDLE ready=nullptr,HANDLE quit=nullptr
         RemovePropW(client.hwnd,testClientKey);
         return WaitForSingleObject(quit,8000)==WAIT_OBJECT_0 ? 0 : 120;
     }
+    const auto connected=[&] {
+        if (!service || service->active()!=1) return false;
+        const HWND window=layer();
+        if (!controls) return cloaked(window);
+        return window && !cloaked(window) && (GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP);
+    };
+    // The control is part of this test only. Never send input to the
+    // desktop, a Discord window, or a plugin from a user's installation.
+    LONG left=46;
+    const auto aligned=[&](HWND window) {
+        POINT origin{};
+        RECT rect{};
+        return window && GetPropW(window,display::layerKey)==client.hwnd &&
+            ClientToScreen(client.hwnd,&origin) && GetWindowRect(window,&rect) &&
+            rect.left==origin.x+left && rect.top==origin.y+38 && rect.right-rect.left==104 && rect.bottom-rect.top==34;
+    };
+    const auto click=[&] {
+        const auto window=layer();
+        const auto readyUntil=GetTickCount64()+1500;
+        while (!window || window!=worker.keyboardPanel()) {
+            if (GetTickCount64()>=readyUntil || !pump(true)) return false;
+        }
+        if (!aligned(window)) return false;
+        const auto point=MAKELPARAM(24,15);
+        DWORD_PTR unused{};
+        for (auto message:{WM_LBUTTONDOWN,WM_LBUTTONUP}) {
+            if (window!=worker.keyboardPanel() || !SendMessageTimeoutW(window,message,message==WM_LBUTTONDOWN ? MK_LBUTTON : 0,point,
+                SMTO_BLOCK|SMTO_ABORTIFHUNG,1000,&unused)) return false;
+        }
+        left=left==46 ? 174 : 46;
+        const auto limit=GetTickCount64()+2000;
+        do {
+            if (!pump(true) || window!=layer()) return false;
+            if (aligned(window)) return true;
+        } while (GetTickCount64()<limit);
+        return false;
+    };
     const auto wait=[&](VisualState wanted) {
         const auto deadline=GetTickCount64()+6500;
         do {
@@ -97,7 +140,7 @@ int packagedVisuals(bool restarts=false,HANDLE ready=nullptr,HANDLE quit=nullptr
             if (worker.visuals(client.hwnd)==wanted &&
                 (wanted!=none || (!layer() && service && !service->active())) &&
                 (wanted!=separate || (layer() && !cloaked(layer()))) &&
-                (wanted!=attached || (service && service->active()==1 && cloaked(layer())))) return true;
+                (wanted!=attached || connected())) return true;
         } while (GetTickCount64()<deadline);
         std::fprintf(stderr,"expected mode %u got %u with %zu visuals\n",static_cast<unsigned>(wanted),
             static_cast<unsigned>(worker.visuals(client.hwnd)),service?service->active():0);
@@ -119,19 +162,39 @@ int packagedVisuals(bool restarts=false,HANDLE ready=nullptr,HANDLE quit=nullptr
     }
     if (!offered || GetTickCount64()-offered<650) return 104;
     if (!wait(attached)) return 98;
+    const auto inputWindow=layer();
+    if (controls && (!connected() || !click())) return 121;
+    using Clock=std::chrono::steady_clock;
+    std::array<double,64> times{};
     for (int n=0;n<64;++n) {
-        if (!SetWindowPos(client.hwnd,nullptr,-15000+5*n,-15000-2*n,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE) ||
-            !pump(true) || worker.visuals(client.hwnd)!=attached || service->active()!=1 ||
-            !cloaked(fallback)) return 99;
+        const auto start=Clock::now();
+        if (!SetWindowPos(client.hwnd,nullptr,-15000+5*(n+1),-15000-2*(n+1),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE))
+            return 99;
+        if (controls) {
+            while (!aligned(inputWindow)) {
+                if (Clock::now()-start>std::chrono::milliseconds(500)) return 122;
+                Sleep(1);
+            }
+            times[n]=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+        }
+        if (!pump(true) || worker.visuals(client.hwnd)!=attached || !connected() ||
+            (controls && (inputWindow!=layer() || !aligned(inputWindow)))) return 99;
     }
+    if (controls && !click()) return 123;
     ShowWindow(client.hwnd,SW_HIDE);
-    if (!wait(none)) return 100;
+    if (!wait(none) || (controls && worker.keyboardPanel())) return 100;
     ShowWindow(client.hwnd,SW_SHOWNOACTIVATE);
-    if (!wait(attached)) return 101;
+    if (!wait(attached) || (controls && !click())) return 101;
     service.reset();
-    if (!wait(separate)) return 102;
+    if (!wait(separate) || (controls && !click())) return 102;
     service=std::make_unique<display::Service>(scene,app.wstring());
-    if (!wait(attached)) return 103;
+    if (!wait(attached) || (controls && !click())) return 103;
+    if (controls) {
+        std::sort(times.begin(),times.end());
+        std::printf("PASS packaged BetterDiscord input follows 64 moves and five clicks across hide, restore, fallback and reconnect p50_ms=%.3f p95_ms=%.3f max_ms=%.3f\n",
+            times[31],times[60],times.back());
+        return 0;
+    }
     std::puts("PASS packaged worker confirms client frames, 64 moves, hidden, restored, disconnected and reattached");
     return 0;
 }

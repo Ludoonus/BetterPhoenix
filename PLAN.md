@@ -130,6 +130,8 @@ The [v0.1.18 inspector](docs/GETTING_STARTED.md#find-the-rule-behind-a-color) co
 
 ### M7 · Expand coverage by common capability
 
+The [input tests](docs/IMPLEMENTATION_STATUS.md#input-during-script-execution) exercise active JavaScript, independent menu retirement and clicks from the extracted worker. [Account selectors](docs/VENCORD_COMPAT.md#scoped-account-panel-styles) inherit theme variables without changing the source plugin. Physical drag latency, native voice order and channel-list reflow remain open.
+
 The [color name tests](docs/VENCORD_COMPAT.md#theme-variable-names) cover 11 pairs in both directions. The [live player check](docs/IMPLEMENTATION_STATUS.md#player-colors-and-pointer-exit) compares the original panel before and after hover, recoloring and reset. Keep the [process restart and JavaScript runtime checks](docs/PERFORMANCE.md#plugin-lifecycles) separate when evaluating resource use.
 
 The [toast and tooltip checks](docs/IMPLEMENTATION_STATUS.md#passive-notifications-and-tooltips), [connected menu checks](docs/IMPLEMENTATION_STATUS.md#connected-plugin-menus) and [dialog checks](docs/IMPLEMENTATION_STATUS.md#connected-plugin-dialogs) cover shared BetterDiscord and Vencord display paths. The original player menu and an independent nested menu run through the same host. Verify movement during a real voice call and across displays at different scales. Continue tracking list reflow and native voice ordering separately.

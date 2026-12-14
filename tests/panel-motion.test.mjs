@@ -563,6 +563,41 @@ test('common theme branches work on live focus, wrappers and children', () => {
     make('base_pog62O','DIV',[make('notice_Q02kKo')])),true);
 });
 
+test('account roles participate in style matching without changing plugin queries or native geometry', () => {
+  const createEngine = runInNewContext(source(matcher) + '\ncreateSelectorEngine');
+  const root = { tagName: 'BODY', className: 'theme-dark' };
+  const panel = { parentNode: root, slot: 'accountPanel', nodeType: 1, className: '' };
+  const control = { parentNode: panel, nodeType: 1, className: 'bp-bar visible' };
+  const other = { parentNode: root, nodeType: 1, className: 'bp-barFill' };
+  root.childNodes = [panel, other];
+  panel.childNodes = [control];
+  const init = styles => createEngine(() => root, () => null, () => false, styles);
+  const styles = init(true), dom = init(false);
+  for (const selector of ['.panels__5e434', '[class^="panels_"]', '[class*="panels__"]', '[class^="PANELS_" i]']) {
+    assert.equal(styles.query(selector)(panel), true, selector);
+    assert.equal(dom.query(selector)(panel), false, 'unchanged DOM ' + selector);
+  }
+  for (const selector of ['.panels_1234567', '[class$="panels_"]', '[class*="panel_"]', '[class^="PANELS_"]'])
+    assert.equal(styles.query(selector)(panel), false, selector);
+  assert.equal(styles.query('#app-mount > .panels_a1B-49 > [class^="bar_"]')(control), true);
+  assert.equal(styles.query('[class*="bar_"]')(other), false);
+  assert.equal(styles.query('.panels__5e434 ~ .barFill_AbCD12')(other), true);
+  assert.equal(dom.query('[class^="bar_"]')(control), false);
+  const rule = styles.compile('.panels__5e434');
+  const candidates = styles.index([rule, ...Array.from({ length: 75 }, (_, n) => styles.compile('.none' + n))]);
+  assert.equal(candidates(panel).includes(rule), true);
+  panel.slot = '';
+  assert.equal(candidates(panel).includes(rule), false, 'a retired mount is no longer an account panel');
+  panel.slot = 'accountPanel';
+  assert.equal(candidates(panel).includes(rule), true);
+  assert.equal(panel.className, '');
+  assert.equal(styles.query('[class^="bar_"]')({ className: 'other bp-bar' }), false);
+  assert.equal(styles.query('[class*="bar_"]')({ className: 'other bp-bar' }), true);
+  assert.equal(styles.query('[class^="bar_"]')({ className: 'bar_eHAsR2' }), true);
+  assert.equal(dom.query('[class^="bar_"]')({ className: 'bar_eHAsR2' }), true);
+  assert.equal(styles.query('.panels__5e434')({ parentNode: control, slot: 'accountPanel' }), false);
+});
+
 test('sibling selectors follow element order, hover and bounded backtracking', () => {
   let hover;
   const engine = runInNewContext(source(matcher) + '\ncreateSelectorEngine')(()=>null,()=>null,n=>n===hover);

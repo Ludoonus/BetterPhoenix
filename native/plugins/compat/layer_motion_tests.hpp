@@ -320,6 +320,68 @@ struct MotionPeer {
     }
 };
 
+// Connected panels and menus use pixel-free hit windows. While QuickJS
+// is running, no ordinary messages are pumped on this worker's thread.
+// Exercise an account panel and a menu together, then retire just one.
+inline bool busyInputMotion(HWND client,compat::JsCompatRuntime& runtime) {
+    using Motion=compat::panel::LayerMotion;
+    using Clock=std::chrono::steady_clock;
+    struct Surface {
+        HWND w=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_NOREDIRECTIONBITMAP,
+            L"Static",L"",WS_POPUP|SS_NOTIFY,-23000,-22000,60,35,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        Motion motion;
+        ~Surface() { motion.reset(); if (w) DestroyWindow(w); }
+    } panel,menu;
+    if (!panel.w || !menu.w) return false;
+    const auto place=[&](Surface& s,LONG x,LONG y,Motion::Edge edge) {
+        ShowWindow(s.w,SW_SHOWNOACTIVATE);
+        return s.motion.follow(s.w,client,{x,y},{0,0},{760,790},edge);
+    };
+    if (!place(panel,17,720,Motion::Edge::bottom) || !place(menu,231,310,Motion::Edge::center)) return false;
+    constexpr UINT sentinel=WM_APP+0x2d1;
+    if (!PostMessageW(panel.w,sentinel,0,0)) return false;
+    const auto frames=runtime.framesRendered();
+    std::array<double,24> samples{};
+    RECT retired{};
+    for (size_t n=0;n<samples.size();++n) {
+        const int i=static_cast<int>(n);
+        if (i==8) {
+            // Replacing a non-tail slot must not lose the surviving input.
+            panel.motion.reset();
+            if (!place(panel,17,720,Motion::Edge::bottom)) return false;
+        }
+        if (i==16) {
+            menu.motion.reset();
+            if (!GetWindowRect(menu.w,&retired)) return false;
+        }
+        const int x=-24500+9*i,y=-21800-5*i,w=760+2*i,h=790+4*i;
+        const auto start=Clock::now();
+        if (!SetWindowPos(client,nullptr,x,y,w,h,SWP_NOZORDER|SWP_NOACTIVATE)) return false;
+        for (;;) {
+            // Repeatedly cross the engine's interrupt interval. The only
+            // place that services a pending move is the runtime checkpoint.
+            if (runtime.debugRun("(()=>{let n=0;while(n<10000)++n;return n;})()")!="10000")
+                return false;
+            RECT a{},b{};
+            if (!GetWindowRect(panel.w,&a) || !GetWindowRect(menu.w,&b)) return false;
+            const bool moved=i<16 ? b.left==x+231+i && b.top==y+310+2*i : !!EqualRect(&retired,&b);
+            if (moved && a.left==x+17 && a.top==y+h-70 && a.right==a.left+60 && a.bottom==a.top+35) break;
+            if (Clock::now()-start>std::chrono::milliseconds(500)) {
+                std::printf("FAIL input motion step %d panel offset %ld,%ld menu offset %ld,%ld\n",
+                    i,a.left-x,a.top-y,b.left-x,b.top-y);
+                return false;
+            }
+        }
+        samples[n]=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+    }
+    MSG queued{};
+    if (runtime.framesRendered()!=frames || !PeekMessageW(&queued,panel.w,sentinel,sentinel,PM_REMOVE)) return false;
+    std::sort(samples.begin(),samples.end());
+    std::printf("PASS busy script input motion panel=24 menu=16 retired=8 uploads=0 p50_ms=%.3f p95_ms=%.3f max_ms=%.3f\n",
+        samples[11],samples[22],samples.back());
+    return true;
+}
+
 inline bool externalMovement(compat::JsCompatRuntime* sprite=nullptr) {
     using Clock=std::chrono::steady_clock;
     MotionPeer peer;
@@ -351,6 +413,7 @@ inline bool externalMovement(compat::JsCompatRuntime* sprite=nullptr) {
     }
     const auto uploads=sprite ? sprite->framesRendered() : 0;
     if (!busyMovement(peer.window,layer.window,active.window,local)) return false;
+    if (sprite && !busyInputMotion(peer.window,*sprite)) return false;
     std::array<double,200> samples{};
     for (int i=0;i<static_cast<int>(samples.size());++i) {
         const int x=-22380+(i*7)%621,y=-23710+(i*5)%788,h=790+i%61;

@@ -344,7 +344,8 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
     }
 )panel"
 #include "panel_motion.inc"
-R"panel(    function tree(node, parent, depth, budget) {
+R"panel(    const hostText=new Set(["color","font-family","font-size","font-weight","line-height","text-align"]);
+    function tree(node, parent, depth, budget) {
         if (depth>48 || --budget.nodes<0) throw Error("Panel tree limit");
         // React owns its internal visibility flag independently of HTML props.
         if (node.hidden || node.props?.hidden ||
@@ -360,6 +361,14 @@ R"panel(    function tree(node, parent, depth, budget) {
         }
         const inline=declarations(Object.entries(node.style||{}));
         Object.assign(style,inline.normal,priority,inline.important);
+        if (node.slot==="accountPanel" && node.parentNode===styleRoot) {
+            // Phoenix owns the wrapper bounds. Only inherit styles here.
+            // The desktop compiler projects its background onto the opaque
+            // native base below, including for translucent theme colors.
+            for (const key of Object.keys(style))
+                if (!key.startsWith("--") && !hostText.has(key))
+                    delete style[key];
+        }
         if (style.display==="none") return;
         const vars = Object.create(parent?.vars ?? defaults);
         for (const k of Object.keys(style)) {

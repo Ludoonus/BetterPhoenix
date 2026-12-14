@@ -2,6 +2,7 @@
 #pragma once
 #include "window_event.hpp"
 #include <array>
+#include <atomic>
 #include <memory>
 #include <thread>
 
@@ -35,9 +36,14 @@ class LayerFollower {
         SRWLOCK guard=SRWLOCK_INIT;
         std::array<Slot,16> slots{};
         unsigned long revision{};
+        // NOREDIRECTIONBITMAP hit windows must move on their owning thread.
+        // A generation lets each such window consume the latest move without
+        // posting callbacks into the JS runtime or waiting on its thread.
+        std::atomic<unsigned> location{};
         ~Group() { if (quit) CloseHandle(quit); }
 
         void move() {
+            location.fetch_add(1,std::memory_order_relaxed);
             // Do not hold the slot lock over any window manager call. A frame
             // published during the move wins over an old anchor.
             for (int attempt=0;attempt<2;++attempt) {
@@ -45,6 +51,9 @@ class LayerFollower {
                 const auto batch=slots;
                 const auto version=revision;
                 ReleaseSRWLockShared(&guard);
+                bool pixels=false;
+                for (const auto& slot:batch) if (slot.layer) { pixels=true; break; }
+                if (!pixels) return;
                 DWORD current{};
                 POINT origin{};
                 RECT bounds{};
@@ -88,6 +97,8 @@ class LayerFollower {
     };
     std::shared_ptr<Observer> observer_;
     Slot* slot_{};
+    bool input_{};
+    unsigned observed_{};
 public:
     LayerFollower()=default;
     LayerFollower(const LayerFollower&)=delete;
@@ -101,10 +112,13 @@ public:
         slot_=nullptr;
         ReleaseSRWLockExclusive(&g.guard);
         observer_.reset();
+        input_=false;
     }
     void start(HWND client,DWORD pid,HWND layer) {
-        if (pid==GetCurrentProcessId() || !(GetWindowLongPtrW(layer,GWL_EXSTYLE)&WS_EX_LAYERED) ||
-            GetLayeredWindowAttributes(layer,nullptr,nullptr,nullptr)) return;
+        if (pid==GetCurrentProcessId()) return;
+        const auto style=GetWindowLongPtrW(layer,GWL_EXSTYLE);
+        const bool input=(style&WS_EX_NOREDIRECTIONBITMAP)!=0;
+        if (!input && (!(style&WS_EX_LAYERED) || GetLayeredWindowAttributes(layer,nullptr,nullptr,nullptr))) return;
         static thread_local std::weak_ptr<Observer> shared;
         try {
             auto current=shared.lock();
@@ -118,10 +132,20 @@ public:
                 shared=current;
             }
             observer_=std::move(current);
+            input_=input;
+            observed_=observer_->group->location.load(std::memory_order_relaxed);
         } catch (...) { /* The owner-thread listener remains installed. */ }
     }
+    bool input() const { return input_; }
+    bool takeMove() {
+        if (!input_) return false;
+        const auto now=observer_->group->location.load(std::memory_order_relaxed);
+        const bool changed=now!=observed_;
+        observed_=now;
+        return changed;
+    }
     void publish(HWND layer,const LayerAnchor& anchor) {
-        if (!observer_) return;
+        if (!observer_ || input_) return;
         auto& g=*observer_->group;
         AcquireSRWLockExclusive(&g.guard);
         if (!slot_) for (auto& entry:g.slots)
