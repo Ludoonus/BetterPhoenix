@@ -379,6 +379,8 @@ async function build(config) {
         if (createHash('sha256').update(await fs.readFile(bdOneko)).digest('hex') !== '15763a12a7b843aac424741223712f87190a8a93b030fef6ae3dd07d7932cc38')
           throw Error('The pinned BetterDiscord Oneko plugin changed.');
         const live = await run('test-oneko-js-live-adapter', liveTests, [path.join(stage, 'oneko-js-live-workspace'), path.join(project, 'tests', 'fixtures', 'bd-package', 'ts-fixture', 'index.ts'), bdOneko], [0], 60000);
+        if (!live.stdout.includes('PASS sprite composition channel pixels hide restore detach'))
+          throw Error('Missing sprite frame channel lifecycle.');
         if (!live.stdout.includes('PASS busy plugin thread 24 moves without pumping messages, layers=2') ||
             !live.stdout.includes('PASS retired layer stayed still while surviving sprite followed'))
           throw Error('The sprite and panel failed the independent movement check.');
@@ -395,6 +397,17 @@ async function build(config) {
         // Live gate for the ORIGINAL Vencord spotifyControls bundle: the
         // unmodified bundle evaluates in the shared JS runtime through the
         // real PluginHost (no browser surface), with start/stop/cleanup.
+        const compositionTest = path.join(stage, 'composition-test.exe');
+        await run('compile-composition-test', cl, [...desktopCommon, '/Fo' + path.join(obj, 'composition-test.obj'),
+          path.join(project, 'native', 'probe', 'composition_test.cpp'), '/Fe' + compositionTest,
+          'user32.lib', 'gdi32.lib', 'dwmapi.lib', 'd3d11.lib', 'dxgi.lib', 'dcomp.lib']);
+        const exchange = await run('test-composition-transport', compositionTest, [], [0], 20000);
+        if (!exchange.stdout.includes('PASS shared popup holes, unchanged frame, full occlusion and recovery') ||
+            !exchange.stdout.includes('PASS cross-process composition frames, size bounds, latest pixels, resize, clear and exit'))
+          throw Error('Missing cross-process frame test.');
+        receipt.checks.push({ name: 'composition-frame-transport', passed: true, mode: 'two-process' });
+        await safeFile(output, path.join(output, 'composition-test.exe'));
+        await fs.copyFile(compositionTest, path.join(output, 'composition-test.exe'));
         const musicTests = path.join(stage, 'music-tests.exe');
         await run('compile-music-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'music-tests.obj'), path.join(project, 'native', 'probe', 'music_tests.cpp'), musicObject, jsCompatObject, quickJsObject, ...desktopObjects.slice(0, 2), '/Fe' + musicTests, ...desktopLibs]);
         const music = await run('test-music-selection', musicTests, [], [0], 15000);
@@ -416,6 +429,8 @@ async function build(config) {
               !result.stdout.includes(entry ? 'PASS unsupported-webpack-patches' : 'PASS spotify-js-live original-tree css svg events retirement pixels native-input'))
             throw new Error(id + ' local source gate failed.');
           if (!entry) {
+            if (!result.stdout.includes('PASS panel composition channel exact CSS pixels and detach'))
+              throw Error('Missing original panel frame channel comparison.');
             if (!result.stdout.includes('PASS playback promises wait for confirmation and reject declined commands'))
               throw Error('The host did not propagate playback responses.');
             if (!result.stdout.includes('PASS original controls inherit theme variables exact dark light and restored pixels'))

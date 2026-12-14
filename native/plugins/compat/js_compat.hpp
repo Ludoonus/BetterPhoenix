@@ -26,6 +26,7 @@
 
 struct JSContext;
 namespace bp::music { class Player; }
+namespace bp::compat::panel { class FrameExchange; }
 namespace bp::vencord { class SettingViews; }
 
 namespace bp::compat {
@@ -105,6 +106,8 @@ public:
     bool pluginEnabled(const std::string& name) const { return lookup_ && lookup_(name); }
     void setPackageRoot(const std::filesystem::path& root) { packageRoot_ = root; }
     void enableNativePanel() { nativePanel_ = true; }
+    // Optional client composition output. Use a fresh exchange per attachment.
+    void setFrameOutput(std::shared_ptr<panel::FrameExchange> output);
     // An embedded host can supply its own logical-to-screen density.
     void setPanelDpiResolver(std::function<UINT(HWND)> resolve) { panelDpi_ = std::move(resolve); }
     // D3D11 compositor channel: when set, every tick publishes the plugin

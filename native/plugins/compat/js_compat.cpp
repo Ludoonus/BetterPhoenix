@@ -34,6 +34,7 @@
 #include "account_anchor.hpp"
 #include "account_stack.hpp"
 #include "layer_motion.hpp"
+#include "layer_publisher.hpp"
 #include "web_workers.hpp"
 #include "sprite_frame.hpp"
 
@@ -205,6 +206,7 @@ struct JsCompatRuntime::Impl {
     panel::LayerMotion placement;
     panel::PanelStack panelStack;
     panel::LayerOcclusion occlusion;
+    std::unique_ptr<panel::LayerPublisher> publisher;
     RECT slotBounds{};
     sprite::Frame lastSprite{};
 
@@ -668,6 +670,7 @@ struct JsCompatRuntime::Impl {
     }
 
     void clearLayer() {
+        if (publisher) publisher->hide();
         finishListAccess();
         accountSlot=false;
         panelStack.reset();
@@ -707,6 +710,7 @@ struct JsCompatRuntime::Impl {
     }
 
     void hideLayer() {
+        if (publisher) publisher->hide();
         finishListAccess();
         accountSlot=false;
         if (anchor && anchor->menusOnly() && !hasToasts()) anchor.reset();
@@ -748,12 +752,14 @@ struct JsCompatRuntime::Impl {
         if (!popup.yieldToNative(client,areas)) requestInputFrame();
     }
 
-    bool applyOcclusion() {
+    bool applyOcclusion(bool presenting=false) {
         if (!overlay) return true;
         auto areas=anchor ? anchor->popovers() : panel::Popovers{};
         if (pausedForList) areas.full=true;
         if (!occlusion.apply(overlay,slotBounds,areas)) { hideLayer(); return false; }
         if (pointer.x>=0 && pointer.y>=0 && occlusion.contains(pointer)) resetPointer();
+        if (publisher && !presenting && IsWindowVisible(overlay))
+            publisher->present(pixels,slotBounds,occlusion.cutouts(),false);
         return true;
     }
 
@@ -775,9 +781,10 @@ struct JsCompatRuntime::Impl {
         }
         slotBounds={target.x-origin.x,target.y-origin.y,target.x-origin.x+layerWidth,target.y-origin.y+layerHeight};
         if (!accountSlot) trackMenus(client);
-        if (!applyOcclusion()) return false;
+        if (!applyOcclusion(true)) return false;
         if (!panel::placeLayer(overlay,client,target,moved && !upload,keyboard,false,front)) { hideLayer(); return false; }
         placement.follow(overlay,client,target,origin,view,edge);
+        if (publisher) publisher->present(pixels,slotBounds,occlusion.cutouts(),upload);
         panelStack.presented();
         return true;
     }
@@ -2806,6 +2813,16 @@ void JsCompatRuntime::publishCompositorSurface() {
     if (pixelsChanged) i->lastSurfaceBuf = std::move(buf);
 }
 
+
+void JsCompatRuntime::setFrameOutput(std::shared_ptr<panel::FrameExchange> output) {
+    auto* i=impl_;
+    if (!i) return;
+    i->publisher.reset();
+    if (!output || !*output) return;
+    i->publisher=std::make_unique<panel::LayerPublisher>(std::move(output));
+    if (i->overlay && IsWindowVisible(i->overlay))
+        i->publisher->present(i->pixels,i->slotBounds,i->occlusion.cutouts(),true);
+}
 
 void JsCompatRuntime::setSurfaceOutputDir(const std::filesystem::path& dir) {
     if (impl_) impl_->surfaceDir = dir;

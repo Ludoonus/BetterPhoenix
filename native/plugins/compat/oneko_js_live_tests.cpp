@@ -7,6 +7,7 @@
 // Exit code 0 + PASS on stdout is the gate; metrics are printed, never faked.
 #include "../host.hpp"
 #include "js_compat.hpp"
+#include "frame_exchange_test.hpp"
 #include "layer_motion_tests.hpp"
 #include <string_view>
 #include <objbase.h>
@@ -167,15 +168,20 @@ int main(int argc, char** argv) {
         bp::fs::exists(frameDir / L"plugin-surface-oneko-js.bgra")) {
         std::printf("FAIL: sprite used the disk channel\n"); return 1;
     }
+    bp::test::PublishedFrames frames(*runtime,32*32*4);
+    if (!frames.next(32,32)) { std::puts("FAIL missing shared sprite"); return 1; }
     const auto ticks = runtime->tickCount();
     ShowWindow(client, SW_HIDE);
     runtime->tick();
-    if (runtime->tickCount() != ticks || runtime->overlayVisible()) {
+    if (!frames.next(0,0) || runtime->tickCount() != ticks || runtime->overlayVisible()) {
         std::printf("FAIL: hidden client kept rendering\n"); return 1;
     }
     ShowWindow(client, SW_SHOWNOACTIVATE);
     runtime->tick();
-    if (runtime->tickCount() != ticks + 1 || !runtime->overlayVisible()) return 1;
+    if (runtime->tickCount() != ticks + 1 || !runtime->overlayVisible() || !frames.next(32,32)) return 1;
+    frames.detach();
+    if (!frames.next(0,0)) return 1;
+    std::puts("PASS sprite composition channel pixels hide restore detach");
     const auto resources = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
     for (int i = 0; i < 10; ++i) {
         if (!host.setEnabled(L"oneko-js", false) || !host.setEnabled(L"oneko-js", true)) return 1;

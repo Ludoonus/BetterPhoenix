@@ -419,6 +419,14 @@ After warmup, each version held 193 process handles before and after 240 attach 
 
 **Native reflow remains open.** The measured account group and channel list expose geometry without a Windows transform action. The host can stack its own panels and yield to menus. It cannot shorten Phoenix’s list or reposition its voice controls through those properties. A panel can still cover channel rows or sit above the voice controls. See [how to reproduce](VENCORD_COMPAT.md#placement-in-phoenix).
 
+### Client-owned composition experiment
+
+A [two-process Windows test](../native/probe/composition_test.cpp) moves its own DirectComposition window at a target speed of 800 pixels per second. One marker belongs to the client. A worker sends a second marker through shared memory, then blocks for the drag. Both visuals are children of the same root. The client moves the window without uploading new pixels or committing new visual positions during the drag.
+
+On this Windows desktop, three consecutive runs of the same native build each produced 540 recognizable samples after warmup. The maximum horizontal gap was **0 px in all 1,620 samples** with no missing pairs. Each run then verified a smaller frame with different pixels, a clear, a restored frame and removal on worker exit with one last update queued. Twenty separate transport runs passed with 1,000 rapid publications apiece.
+
+These measurements cover the test client only. The shipped Phoenix connection still follows the window using location events. The original plugin fixtures separately verify the publisher's pixel output. They do not prove that a running Phoenix client has accepted a visual, routed input to it or changed native layout. [Run the test and review its limits](VENCORD_COMPAT.md#client-owned-directcomposition-test).
+
 ### Original player with imported CSS
 
 The [native theme compiler](../native/desktop/theme_compiler.cpp) applied local snapshots of ClearVision, Frosted Glass, midnight and system24 to the same original component in a 320 px window. The worker paused a silent local player and captured the baseline, styled result and reset. Each sheet changed pixels. Reset restored the original image byte for byte in all four trials. The system24 sample changed the height from 156 to 145 px. The other three retained the original height. The [shared Quick CSS example](GETTING_STARTED.md#give-plugin-panels-a-shared-palette) passed the same check.

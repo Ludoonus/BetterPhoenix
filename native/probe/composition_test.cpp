@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: Apache-2.0
+// Pass --visible explicitly to sample only the small test-owned marker strip.
+// No Discord window, client data, installed plugin or audio session is used.
+#include "../plugins/compat/composition_layer.hpp"
+#include "../plugins/compat/layer_publisher.hpp"
+#include <dwmapi.h>
+#include <cstdio>
+#include <cstdlib>
+#include <algorithm>
+#include <array>
+#include <vector>
+#include <chrono>
+
+using namespace bp::compat::panel;
+using Microsoft::WRL::ComPtr;
+namespace {
+constexpr int marker=32, strip=208, height=20;
+constexpr DWORD primary=0xff5ce2ac, secondary=0xfff7a083, changed=0xff90a1ff;
+constexpr size_t capacity=marker*6*sizeof(DWORD);
+struct Handle {
+    HANDLE value{};
+    explicit Handle(HANDLE handle=nullptr):value(handle) {}
+    Handle(const Handle&)=delete;
+    Handle& operator=(const Handle&)=delete;
+    ~Handle(){ if (value) CloseHandle(value); }
+};
+
+int produce(HANDLE mapping,HANDLE ready,HANDLE advance) {
+    FrameExchange out(mapping,ready,capacity,true);
+    std::array<DWORD,marker*6> pixels{};
+    const auto send=[&](unsigned seq,unsigned width,DWORD color) {
+        pixels.fill(color);
+        return out.publish({{seq,0,9,width,6},pixels.data()});
+    };
+    if (!out || out.publish({{1,0,9,marker+1,6},pixels.data()}) ||
+        out.publish({{1,0,9,UINT_MAX,UINT_MAX},pixels.data()})) return 2;
+    // The client deliberately consumes none of the first 999 frames.
+    for (unsigned n=1;n<=1000;++n) if (!send(n,marker,n==1000 ? secondary : n)) return 3;
+    if (WaitForSingleObject(advance,15000)!=WAIT_OBJECT_0 || !send(1001,marker/2,changed)) return 4;
+    if (WaitForSingleObject(advance,3000)!=WAIT_OBJECT_0 || !out.publish({{1002},nullptr})) return 5;
+    if (WaitForSingleObject(advance,3000)!=WAIT_OBJECT_0 || !send(1003,marker,secondary)) return 6;
+    // Leave a pending repaint on exit. A dead producer must never be able
+    // to replace the panel that the client is retiring.
+    return WaitForSingleObject(advance,3000)==WAIT_OBJECT_0 && send(1004,marker,changed) ? 0 : 7;
+}
+
+struct Worker {
+    SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
+    Handle mapping{CreateFileMappingW(INVALID_HANDLE_VALUE,&sa,PAGE_READWRITE,0,
+        DWORD(FrameExchange::mappingBytes(capacity)),nullptr)};
+    Handle ready{CreateEventW(&sa,FALSE,FALSE,nullptr)};
+    Handle advance{CreateEventW(&sa,FALSE,FALSE,nullptr)};
+    Handle process;
+    FrameExchange input{mapping.value,ready.value,capacity,false};
+    bool start() {
+        if (!input || !advance.value) return false;
+        wchar_t exe[4096]{},args[144]{};
+        const auto n=GetModuleFileNameW(nullptr,exe,4096);
+        if (!n || n>=4096) return false;
+        HANDLE handles[]{mapping.value,ready.value,advance.value};
+        swprintf_s(args,L"worker --produce %llu %llu %llu",reinterpret_cast<UINT_PTR>(mapping.value),
+            reinterpret_cast<UINT_PTR>(ready.value),reinterpret_cast<UINT_PTR>(advance.value));
+        STARTUPINFOEXW si{};
+        si.StartupInfo.cb=sizeof(si);
+        SIZE_T size{};
+        InitializeProcThreadAttributeList(nullptr,1,0,&size);
+        std::vector<BYTE> storage(size);
+        si.lpAttributeList=reinterpret_cast<PPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+        if (!InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&size)) return false;
+        PROCESS_INFORMATION child{};
+        const bool ok=UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+            handles,sizeof(handles),nullptr,nullptr) && CreateProcessW(exe,args,nullptr,nullptr,TRUE,
+            CREATE_NO_WINDOW|EXTENDED_STARTUPINFO_PRESENT,nullptr,nullptr,&si.StartupInfo,&child);
+        DeleteProcThreadAttributeList(si.lpAttributeList);
+        if (!ok) return false;
+        CloseHandle(child.hThread);
+        process.value=child.hProcess;
+        return true;
+    }
+    bool expect(VisualFrame& frame,unsigned sequence,unsigned width,DWORD color) {
+        if (sequence!=1000 && !SetEvent(advance.value)) return false;
+        const HANDLE waits[]{ready.value,process.value};
+        const auto start=GetTickCount64();
+        while (GetTickCount64()-start<3000) {
+            if (WaitForMultipleObjects(2,waits,FALSE,2000)!=WAIT_OBJECT_0) return false;
+            const auto state=input.receive(frame);
+            if (state==FrameExchange::Result::invalid) return false;
+            if (state==FrameExchange::Result::empty || frame.info.sequence<sequence) continue;
+            if (frame.info.sequence!=sequence || frame.info.width!=width ||
+                input.receive(frame)!=FrameExchange::Result::empty) return false;
+            if (!width) return !frame.pixels;
+            if (frame.info.height!=6 || frame.info.x!=0 || frame.info.y!=9) return false;
+            const auto* p=static_cast<const DWORD*>(frame.pixels);
+            return std::all_of(p,p+width*6,[&](DWORD v){ return v==color; });
+        }
+        return false;
+    }
+    bool stop() {
+        DWORD code{};
+        return SetEvent(advance.value) && WaitForSingleObject(process.value,3000)==WAIT_OBJECT_0 &&
+            GetExitCodeProcess(process.value,&code) && code==0;
+    }
+    ~Worker() {
+        if (process.value) for (int n=0;n<5 && WaitForSingleObject(process.value,20)==WAIT_TIMEOUT;++n)
+            SetEvent(advance.value);
+    }
+};
+
+bool clipping() {
+    Worker peer;
+    auto sender=std::make_shared<FrameExchange>(peer.mapping.value,peer.ready.value,capacity,true);
+    if (!peer.input || !*sender) return false;
+    LayerPublisher output(sender);
+    const RECT slot{14,71,14+marker,77};
+    std::array<DWORD,marker*6> pixels{};
+    pixels.fill(secondary);
+    Popovers holes;
+    holes.add({11,0,marker,6});
+    holes.add({8,3,16,9});
+    VisualFrame frame;
+    output.present(pixels.data(),slot,holes,true);
+    if (peer.input.receive(frame)!=FrameExchange::Result::ready ||
+        frame.info.x!=slot.left || frame.info.y!=slot.top || frame.bytes()!=capacity) return false;
+    for (int y=0;y<6;++y) for (int x=0;x<marker;++x) {
+        const bool covered=x>=11 || (x>=8 && y>=3);
+        if (static_cast<const DWORD*>(frame.pixels)[y*marker+x]!=(covered?0u:secondary)) return false;
+    }
+    output.present(pixels.data(),slot,holes,false);
+    if (peer.input.receive(frame)!=FrameExchange::Result::empty) return false;
+    output.present(pixels.data(),slot,{},false);
+    if (peer.input.receive(frame)!=FrameExchange::Result::ready || frame.info.sequence!=2 ||
+        std::memcmp(frame.pixels,pixels.data(),capacity)) return false;
+    holes.full=true;
+    output.present(pixels.data(),slot,holes,false);
+    if (peer.input.receive(frame)!=FrameExchange::Result::ready || frame.pixels) return false;
+    output.hide();
+    if (peer.input.receive(frame)!=FrameExchange::Result::empty) return false;
+    output.present(pixels.data(),slot,{},false);
+    if (peer.input.receive(frame)!=FrameExchange::Result::ready || frame.info.sequence!=4 ||
+        std::memcmp(frame.pixels,pixels.data(),capacity)) return false;
+    return true;
+}
+
+int transport() {
+    if (!clipping()) return 9;
+    std::puts("PASS shared popup holes, unchanged frame, full occlusion and recovery");
+    Worker worker;
+    VisualFrame frame;
+    if (!worker.start() || !worker.expect(frame,1000,marker,secondary) ||
+        !worker.expect(frame,1001,marker/2,changed) || !worker.expect(frame,1002,0,0) ||
+        !worker.expect(frame,1003,marker,secondary) || !worker.stop()) return 10;
+    if (worker.input.receive(frame)!=FrameExchange::Result::ready || frame.info.sequence!=1004) return 8;
+    std::puts("PASS cross-process composition frames, size bounds, latest pixels, resize, clear and exit");
+    return 0;
+}
+struct Window {
+    HWND hwnd{};
+    ~Window(){ if (hwnd) DestroyWindow(hwnd); }
+    bool create(int x,int y,int w,DWORD style) {
+        hwnd=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|WS_EX_TOPMOST|style,L"Static",L"",
+            WS_POPUP,x,y,w,height,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        if (!hwnd) return false;
+        ShowWindow(hwnd,SW_SHOWNOACTIVATE);
+        return true;
+    }
+};
+struct Sampler {
+    HDC dc=GetDC(nullptr);
+    HDC mem=CreateCompatibleDC(dc);
+    DWORD* bits{};
+    HBITMAP bmp{};
+    HGDIOBJ old{};
+    ~Sampler() {
+        if (old) SelectObject(mem,old);
+        if (bmp) DeleteObject(bmp);
+        if (mem) DeleteDC(mem);
+        if (dc) ReleaseDC(nullptr,dc);
+    }
+    bool open() {
+        BITMAPINFO bi{};
+        bi.bmiHeader={sizeof(BITMAPINFOHEADER),strip,-height,1,32,BI_RGB};
+        bmp=CreateDIBSection(dc,&bi,DIB_RGB_COLORS,reinterpret_cast<void**>(&bits),nullptr,0);
+        if (!mem || !bmp || !bits) return false;
+        old=SelectObject(mem,bmp);
+        return old!=nullptr;
+    }
+    bool sample(int x,int y) {
+        return SUCCEEDED(DwmFlush()) && BitBlt(mem,0,0,strip,height,dc,x,y,SRCCOPY|CAPTUREBLT) && GdiFlush();
+    }
+    int locate(int row,DWORD rgb,int len) const {
+        int start=-1,count=0;
+        for (int x=0;x<strip;++x) {
+            const auto pixel=bits[row*strip+x];
+            bool match=true;
+            for (int c=0;c<24;c+=8) if (std::abs(int((pixel>>c)&255)-int((rgb>>c)&255))>4) match=false;
+            if (match) { if (start<0) start=x; ++count; }
+            else if (count && count<len) return -1;
+        }
+        return count==len ? start : -1;
+    }
+};
+
+#define CHECK_CALL(action) do { const auto result=(action); if (FAILED(result)) { \
+    std::printf("FAIL line=%d HRESULT=%08lx\n",__LINE__,result); return 21; } } while(0)
+int visible() {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    RECT work{};
+    if (!SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0)) return 11;
+    const int x=work.right-strip-16,y=work.bottom-height-12;
+    Window background,client;
+    if (!background.create(x,y,strip,0) || !client.create(x,y,marker,WS_EX_NOREDIRECTIONBITMAP)) return 12;
+    ComPtr<ID3D11Device> dev;
+    ComPtr<ID3D11DeviceContext> ctx;
+    CHECK_CALL(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx));
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDCompositionDevice> comp;
+    ComPtr<IDCompositionTarget> target;
+    ComPtr<IDCompositionVisual> root;
+    CHECK_CALL(dev.As(&dxgi));
+    CHECK_CALL(DCompositionCreateDevice(dxgi.Get(),IID_PPV_ARGS(&comp)));
+    CHECK_CALL(comp->CreateTargetForHwnd(client.hwnd,TRUE,&target));
+    CHECK_CALL(comp->CreateVisual(&root));
+    CHECK_CALL(target->SetRoot(root.Get()));
+    CompositionLayer clientContent(comp.Get(),root.Get()),plugin(comp.Get(),root.Get());
+    std::array<DWORD,marker*height> base{};
+    base.fill(primary);
+    CHECK_CALL(clientContent.submit(ctx.Get(),{{1,0,0,marker,height},base.data()}));
+    Worker worker;
+    VisualFrame frame;
+    if (!worker.start() || !worker.expect(frame,1000,marker,secondary)) return 13;
+    CHECK_CALL(plugin.submit(ctx.Get(),frame));
+    if (plugin.submit(ctx.Get(),frame)!=S_FALSE) return 14;
+    CHECK_CALL(comp->Commit());
+    CHECK_CALL(comp->WaitForCommitCompletion());
+    Sampler read;
+    if (!read.open()) return 15;
+    using Clock=std::chrono::steady_clock;
+    const auto start=Clock::now();
+    int samples=0,missing=0,moved=0,drift=0,last=-1;
+    // The worker is blocked and the host never resubmits a frame during motion.
+    for (;;) {
+        MSG msg{};
+        while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+        const auto us=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-start).count();
+        if (us>=3200000) break;
+        constexpr int span=strip-marker;
+        const auto offset=int(us*4/5000)%(span*2);
+        if (!SetWindowPos(client.hwnd,nullptr,x+(offset<=span?offset:span*2-offset),y,0,0,
+                SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE) || !read.sample(x,y)) return 16;
+        if (us<200000) continue;
+        const int a=read.locate(3,primary,marker),b=read.locate(12,secondary,marker);
+        if (a<0 || b<0) { ++missing; continue; }
+        ++samples;
+        if (last!=a) ++moved;
+        last=a;
+        drift=std::max(drift,std::abs(a-b));
+    }
+    std::printf("Client visual frames=%d missing=%d positions=%d maximum drift=%d px\n",samples,missing,moved,drift);
+    if (samples<60 || moved<50 || missing>samples/10 || drift) return 17;
+    const auto verify=[&](DWORD color,int len) {
+        if (FAILED(comp->Commit()) || FAILED(comp->WaitForCommitCompletion())) return false;
+        for (int i=0;i<12;++i) {
+            if (!read.sample(x,y)) return false;
+            const int a=read.locate(3,primary,marker);
+            if (a>=0 && a==read.locate(12,color,len) &&
+                (len==marker || read.locate(12,primary,marker-len)==a+len)) return true;
+        }
+        return false;
+    };
+    if (!worker.expect(frame,1001,marker/2,changed)) return 18;
+    CHECK_CALL(plugin.submit(ctx.Get(),frame));
+    if (!verify(changed,marker/2)) return 19;
+    if (!worker.expect(frame,1002,0,0)) return 20;
+    CHECK_CALL(plugin.submit(ctx.Get(),frame));
+    if (!verify(primary,marker)) return 22;
+    if (!SetEvent(worker.advance.value) || WaitForSingleObject(worker.ready.value,3000)!=WAIT_OBJECT_0) return 23;
+    if (plugin.consume(ctx.Get(),worker.input,worker.process.value)!=S_OK) return 26;
+    if (!verify(secondary,marker) || !worker.stop()) return 24;
+    if (plugin.consume(ctx.Get(),worker.input,worker.process.value)!=S_OK) return 27;
+    if (!verify(primary,marker) || plugin.consume(ctx.Get(),worker.input,worker.process.value)!=S_FALSE) return 25;
+    std::puts("PASS client visual follows movement, shrinks, clears and retires without a client redraw");
+    return 0;
+}
+} // namespace
+
+int wmain(int argc,wchar_t** argv) {
+    if (argc==1) return transport();
+    if (argc==2 && !wcscmp(argv[1],L"--visible")) return visible();
+    if (argc==5 && !wcscmp(argv[1],L"--produce")) {
+        const auto handle=[](const wchar_t* s){ return reinterpret_cast<HANDLE>(_wcstoui64(s,nullptr,10)); };
+        return produce(handle(argv[2]),handle(argv[3]),handle(argv[4]));
+    }
+    return 1;
+}

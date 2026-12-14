@@ -59,6 +59,7 @@ class LayerOcclusion {
 public:
     void destroyed() { current_={}; size_={}; }
     bool contains(POINT p) const { return current_.contains(p); }
+    const Popovers& cutouts() const { return current_; }
     // Transient plugin windows can live outside their owner panel. Use their
     // own client-relative bounds and leave list focus to the account slot.
     bool applyAtWindow(HWND layer,HWND client,Popovers popups) {

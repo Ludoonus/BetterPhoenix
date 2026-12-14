@@ -7,6 +7,7 @@
 #include "../host.hpp"
 #include "../../desktop/quick_css.hpp"
 #include "js_compat.hpp"
+#include "frame_exchange_test.hpp"
 #include "player_frame_test.hpp"
 #include "layer_motion_tests.hpp"
 #include <objbase.h>
@@ -465,6 +466,15 @@ int main(int argc, char** argv) {
         std::puts("FAIL Quick CSS SVG scope, priority or custom property"); return 1;
     }
     const auto greenPixels=tinted;
+    {
+        bp::test::PublishedFrames frames(*runtime,greenPixels.size());
+        if (!frames.next(320,156,greenPixels.data())) {
+            std::puts("FAIL shared player pixels differ from original CSS frame"); return 1;
+        }
+        frames.detach();
+        if (!frames.next(0,0)) return 1;
+        std::puts("PASS panel composition channel exact CSS pixels and detach");
+    }
     // Use the same selector for plugin queries and the desktop compiler.
     const auto scoped=bp::quick_css::compile(bp::preset(0),R"CSS(
         :where([id^="vc-spotify-"]) :is([aria-label^="PL" i],.absent)[aria-label$=ay]:not([disabled],.inactive)

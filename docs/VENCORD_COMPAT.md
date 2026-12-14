@@ -628,6 +628,25 @@ Sprites and unstyled text remain passive Windows layers. In v0.1.10 and later, R
 
 Text layout is limited to 2,048 nodes, 48 levels and 2,048 pixels of height. Oversized panels are hidden when they cannot fit the window. Multiple unpositioned documents reflow when a sibling grows, shrinks or closes. Explicitly positioned panels can overlap. The [live checks](IMPLEMENTATION_STATUS.md) cover Oneko and the [Local clock](LOCAL_PLUGINS.md) fixture.
 
+## Client-owned DirectComposition test
+
+The [Windows probe](../native/probe/composition_test.cpp) owns its entire visual tree. It creates a worker with an anonymous mapping and two events. The worker publishes premultiplied BGRA frames. The test client uploads them to a child visual and places that child above its existing content using the [documented sibling order](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-idcompositionvisual-addvisual). Window movement requires no frame publication. The existing production client still uses independent layered windows.
+
+From a Windows x64 checkout with the [native build prerequisites](GETTING_STARTED.md), run these commands in PowerShell. Use an unused output folder.
+
+```powershell
+node scripts/build-native.mjs --desktop --test --out-dir build/native/composition-check
+.\build\native\composition-check\composition-test.exe --visible
+```
+
+The build runs the transport test without reading the display. The optional visible check needs an unlocked hardware-accelerated desktop. It briefly displays a 208 × 20 pixel strip near the lower right of the work area. Keep the strip unobstructed. It samples marker positions there after composition flushes and writes only counts and drift. It never starts Discord or saves screen images.
+
+- The [exchange](../native/plugins/compat/frame_exchange.hpp) holds three bounded slots. A single writer owns one, a single reader owns another and the third carries the latest complete frame. Allocate a fresh mapping for every worker. The sender and receiver must use the same byte capacity. A 320 × 156 panel uses 599,296 bytes including metadata.
+- The [publisher](../native/plugins/compat/layer_publisher.hpp) uses the existing panel or sprite bitmap and client-relative placement. It clears pixels under native popups, skips unchanged frames, and signals a clear on hide or detach. The original plugin tests opt into this second output via `setFrameOutput`. They check exact player pixels and sprite visibility separately from the marker test.
+- The [client visual](../native/plugins/compat/composition_layer.hpp) needs an owning DirectComposition root and its matching graphics device. The host must dispatch frame and process-exit signals to the composition thread, call `consume`, commit changes, and retire the attachment with its client session. A signaled worker process takes priority over a pending repaint.
+
+The test establishes the frame path in an owned window. Shipping it in Phoenix still requires a verified client-owned parent, session and worker lifetime wiring, clip and input agreement, and an atomic switch from the independent window so content is never shown twice. Native list and voice layout are separate capabilities. See [measurements](IMPLEMENTATION_STATUS.md#client-owned-composition-experiment).
+
 ## Optional D3D11 surface test path
 
 The renderer still has a file-based path for isolated compositor experiments. In a real Phoenix session a text row on this path could remain invisible until a redraw, then persist after disable. The manager no longer enables this output for its JS packages.
