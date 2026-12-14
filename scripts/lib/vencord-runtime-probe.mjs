@@ -117,13 +117,15 @@ export async function checkRuntime({ project, execute, audit, temporary, environ
     loaded, started, completed, editors, commandPlugins, entries.size);
   console.log('PASS original settings before activation %d with controls, %d partial', configurable, partial);
   const stress = await execute(audit, [soakRuntime ? '--soak-vencord-settings' : '--stress-vencord-settings'],
-    soakRuntime ? { ...options, timeout: 3_720_000 } : options);
+    { ...options, timeout: (soakRuntime ? 3_600_000 : 0) + 240_000 });
   if (soakRuntime) {
     const proof = /PASS paced 3600 seconds, 100 hidden and restored settings sessions, no hidden frames, elapsed_ms=(\d+)/.exec(stress.stdout);
     if (!proof || Number(proof[1]) < 3_600_000) throw Error('Incomplete one-hour visibility and resource test.');
   }
   if (!stress.stdout.includes('accessibility_initialization open_before/open_after handles=') ||
       !stress.stdout.includes('runtime_ms median=') ||
+      !stress.stdout.includes('windows_idle ms=') ||
+      !stress.stdout.includes('PASS 100 immediate dialog backdrop and timer window retirements') ||
       !stress.stdout.includes('PASS original player 100 fresh JS runtimes settings open dismiss resource bounds'))
     throw Error('Incomplete settings, accessibility or runtime resource test.');
   console.log(stress.stdout.trim());

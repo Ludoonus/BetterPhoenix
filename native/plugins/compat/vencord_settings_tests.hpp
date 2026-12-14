@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "bd_settings_tests.hpp"
+#include "player_frame_test.hpp"
 #include "source_import.hpp"
 #include "../../desktop/command_view.hpp"
 #include <chrono>
@@ -313,6 +314,21 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
     const auto elapsed=[](auto from) {
         return std::chrono::duration<double,std::milli>(Clock::now()-from).count();
     };
+    const auto dispatchUntil=[](Clock::time_point until) {
+        for (;;) {
+            MSG msg{};
+            while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
+                if (msg.message==WM_QUIT) return false;
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            const auto left=until-Clock::now();
+            if (left<=Clock::duration::zero()) return true;
+            const auto ms=std::chrono::ceil<std::chrono::milliseconds>(left);
+            if (MsgWaitForMultipleObjectsEx(0,nullptr,static_cast<DWORD>(ms.count()),
+                QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_FAILED) return false;
+        }
+    };
     std::vector<double> load, panel;
     Sample base{}, peak{}, last{};
     Clock::time_point began{};
@@ -345,27 +361,14 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
                 // Keep the real message queue active. Never focus a live client.
                 // One half of each period is visible on the offscreen fixture,
                 // the other half must retire both surfaces and stop presenting.
-                const auto dispatchUntil=[&](int part) {
-                    const auto until=began+std::chrono::milliseconds((2*cycle+part)*seconds*5);
-                    for (;;) {
-                        MSG msg{};
-                        while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
-                            if (msg.message==WM_QUIT) return false;
-                            TranslateMessage(&msg);
-                            DispatchMessageW(&msg);
-                        }
-                        const auto left=until-Clock::now();
-                        if (left<=Clock::duration::zero()) return true;
-                        const auto ms=std::chrono::ceil<std::chrono::milliseconds>(left);
-                        if (MsgWaitForMultipleObjectsEx(0,nullptr,static_cast<DWORD>(ms.count()),
-                            QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_FAILED) return false;
-                    }
+                const auto phase=[&](int part) {
+                    return dispatchUntil(began+std::chrono::milliseconds((2*cycle+part)*seconds*5));
                 };
-                if (!dispatchUntil(1) || !centeredDialog(runtime,client,560,r)) return false;
+                if (!phase(1) || !centeredDialog(runtime,client,560,r)) return false;
                 ShowWindow(client,SW_HIDE);
                 runtime.tick();
                 const auto frames=runtime.framesRendered();
-                if (runtime.overlayVisible() || dialogShade(client) || !dispatchUntil(2) ||
+                if (runtime.overlayVisible() || dialogShade(client) || !phase(2) ||
                     runtime.framesRendered()!=frames || runtime.overlayVisible() || dialogShade(client)) {
                     std::puts("FAIL hidden settings panel kept presenting");
                     return false;
@@ -377,10 +380,16 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
                     return false;
                 }
             }
+            const auto foreground=runtime.keyboardPanel(), shade=dialogShade(client), timer=messageWindowFor(runtime);
+            if (!foreground || !shade || !timer) return false;
             dialogKey(runtime,VK_ESCAPE);
             if (dialogShade(client) || runtime.debugRun("!!document.bpDialog")!="false" ||
                 !runtime.invokeLifecycle("stop")) return false;
             runtime.stop();
+            if (IsWindow(foreground) || IsWindow(shade) || IsWindow(timer)) {
+                std::puts("FAIL settings dialog, backdrop or timer window survived shutdown");
+                return false;
+            }
         }
         if (cycle<0) continue;
         last=resources();
@@ -392,6 +401,7 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
             std::printf("sample %d handles=%lu user=%lu gdi=%lu private=%zu\n",
                 cycle+1,last.handles,last.user,last.gdi,last.bytes);
     }
+    const auto measuredMs=elapsed(began);
     std::sort(load.begin(),load.end());
     std::sort(panel.begin(),panel.end());
     std::printf("runtime_ms median=%.3f p95=%.3f panel_ms median=%.3f p95=%.3f\n",
@@ -399,10 +409,27 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
     std::printf("after_cleanup initial/peak/end handles=%lu/%lu/%lu user=%lu/%lu/%lu gdi=%lu/%lu/%lu private=%zu/%zu/%zu\n",
         base.handles,peak.handles,last.handles,base.user,peak.user,last.user,base.gdi,peak.gdi,last.gdi,
         base.bytes,peak.bytes,last.bytes);
-    if (last.handles>base.handles+3 || last.user>base.user || last.gdi>base.gdi ||
-        last.bytes>base.bytes+8*1024*1024) return false;
+    // Destroy our windows synchronously on every pass. A cross-process
+    // accessibility query can leave COM service threads in the worker
+    // until Windows reaps them. Report both readings and never count that
+    // idle interval towards the timed workload or relax the resource limits.
+    const auto withinLimits=[&] {
+        return last.handles<=base.handles+3 && last.user<=base.user && last.gdi<=base.gdi &&
+            last.bytes<=base.bytes+8*1024*1024;
+    };
+    if (peak.gdi>base.gdi || peak.bytes>base.bytes+8*1024*1024) return false;
+    const auto stopped=Clock::now();
+    const auto deadline=stopped+std::chrono::seconds(150);
+    while (!withinLimits() && Clock::now()<deadline) {
+        if (!dispatchUntil(std::min(deadline,Clock::now()+std::chrono::seconds(1)))) return false;
+        last=resources();
+    }
+    std::printf("windows_idle ms=%.0f handles=%lu user=%lu gdi=%lu private=%zu\n",
+        elapsed(stopped),last.handles,last.user,last.gdi,last.bytes);
+    if (!withinLimits()) return false;
+    std::puts("PASS 100 immediate dialog backdrop and timer window retirements");
     if (seconds) std::printf("PASS paced %u seconds, 100 hidden and restored settings sessions, no hidden frames, elapsed_ms=%.0f\n",
-        seconds,elapsed(began));
+        seconds,measuredMs);
     std::puts("PASS original player 100 fresh JS runtimes settings open dismiss resource bounds");
     return true;
 }

@@ -4,14 +4,18 @@
 #include <cstdio>
 
 namespace bp::test {
-// Only dispatch the selected worker's messages. Keep the real desktop
-// cursor out of synthetic hover tests on the offscreen window.
-inline bool pumpPanel(compat::JsCompatRuntime& runtime, unsigned milliseconds) {
+inline HWND messageWindowFor(compat::JsCompatRuntime& runtime) {
     HWND worker = nullptr;
     while ((worker = FindWindowExW(HWND_MESSAGE,worker,L"BetterPhoenixJsCompat",nullptr))) {
         if (GetWindowThreadProcessId(worker,nullptr) == GetCurrentThreadId() &&
             GetWindowLongPtrW(worker,GWLP_USERDATA) == reinterpret_cast<LONG_PTR>(&runtime)) break;
     }
+    return worker;
+}
+// Only dispatch the selected worker's messages. Keep the real desktop
+// cursor out of synthetic hover tests on the offscreen window.
+inline bool pumpPanel(compat::JsCompatRuntime& runtime, unsigned milliseconds) {
+    const auto worker=messageWindowFor(runtime);
     if (!worker) return false;
     const auto start = GetTickCount64();
     while (GetTickCount64()-start < milliseconds) {

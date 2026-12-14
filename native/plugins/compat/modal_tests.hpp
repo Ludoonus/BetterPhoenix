@@ -39,6 +39,13 @@ inline bool centeredDialog(compat::JsCompatRuntime& runtime, HWND client, int wi
         background.left!=origin.x || background.top!=origin.y ||
         background.right-origin.x!=view.right || background.bottom-origin.y!=view.bottom ||
         GetWindow(panel,GW_HWNDNEXT)!=shade) {
+        const auto neighbor=GetWindow(panel,GW_HWNDNEXT);
+        DWORD nearPid{};
+        const auto tid=GetWindowThreadProcessId(neighbor,&nearPid);
+        std::printf("ERROR offsets dx=%ld dy=%ld backdrop=%ld,%ld,%ld,%ld adjacent=%d sameThread=%d sameProcess=%d visible=%d\n",
+            screen.left-(origin.x+(view.right-size.right)/2),screen.top-(origin.y+(view.bottom-size.bottom)/2),
+            background.left-origin.x,background.top-origin.y,background.right-origin.x-view.right,background.bottom-origin.y-view.bottom,
+            int(neighbor==shade),int(tid==GetCurrentThreadId()),int(nearPid==GetCurrentProcessId()),int(IsWindowVisible(neighbor)));
         std::printf("FAIL dialog panel=%d shade=%d size=%ldx%ld expected=%d %ls\n",
             !!panel,!!shade,size.right,size.bottom,width,runtime.lastError().c_str());
         return false;
