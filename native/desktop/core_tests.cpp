@@ -507,6 +507,72 @@ void testWallpaperCss() {
     std::puts("PASS theme wallpaper cascade mode scopes priority URL boundaries and no implicit load");
 }
 
+void testRegisteredSwitches(const fs::path& root) {
+    auto theme=preset(0);
+    const std::string sheet=R"CSS(
+        :root { container-name:app; --accent-color:#112233; }
+        body { container-name:page; }
+        @container app style(--option: bright) { body { --accent-color:#445566; } }
+        @container page style(--option: bright) { .bright { top:4px; } }
+        @container page style(--option: dim) { .dim { top:8px; } }
+    )CSS";
+    const std::string option=R"CSS(
+        @property --option {
+            syntax: 'dim | bright | other'; /* comments can contain } */
+            inherits: false; example: "not;a{block}"; initial-value: bright
+        }
+    )CSS";
+    const auto test=[&](const std::string& css,bool onRoot,bool onBody) {
+        const auto projected=quick_css::compile(theme,sheet+css);
+        require(projected.theme.colors[4]==(onRoot ? RGB(68,85,102) : RGB(17,34,51)) &&
+                projected.panelCss.find(onBody ? ".bright{top:4px;}" : ".dim{top:8px;}")!=std::string::npos &&
+                projected.panelCss.find(onBody ? ".dim{" : ".bright{")==std::string::npos,
+                "Unexpected registered container value "+css);
+        return projected.skipped;
+    };
+    test(option,true,true);
+    test(option+":root { --option: dim; }",false,true);
+    test(option+":root { --option: dim; } body { --option:inherit; }",false,false);
+    test(option+"body { --option:var(--alias); } :root { --alias:dim; }",true,false);
+    test(option+"body { --option:dim!important; --option:bright; }",true,false);
+    test(option+"body { --option:DIM; }",true,true);
+    test(option+"body { --option:unknown; }",true,true);
+    test(option+"body { --option:var(--option); }",true,true);
+    const std::string inherit=R"CSS(@property --option { syntax:"bright|dim"; inherits:TRUE; initial-value:dim; })CSS";
+    test(option+inherit,false,false);
+    test(inherit+":root{--option:bright;} body{--option:unset;}",true,true);
+    test(inherit+":root{--option:bright;} body{--option:initial;}",true,false);
+    test(inherit+":root{--value:bright;--option:var(--value);} body{--value:dim;}",true,true);
+    test(inherit+":root{--option:bright;} body{--option:var(--missing);}",true,true);
+    test(inherit+"@media (prefers-color-scheme:light){"+option+"}",false,false);
+    test(option+"@container app style(--option: bright){"+inherit+"}",true,true);
+    const auto baseline=test(inherit,false,false);
+    for (const auto* invalid:{
+        "syntax:'bright'; initial-value:bright", "syntax:'bright'; inherits:false",
+        "syntax:'dim'; inherits:false; initial-value:bright",
+        "syntax:'<color>'; inherits:false; initial-value:bright",
+        "syntax:'bright | '; inherits:false; initial-value:bright",
+        "syntax:'initial | bright'; inherits:false; initial-value:bright",
+        "syntax:'bright'; inherits:maybe; initial-value:bright",
+        "syntax:'bright'; inherits:false; initial-value:bright; :root { --accent-color:#bad; }"
+    }) require(test(inherit+"@property --option{"+invalid+"}",false,false)>baseline,
+               "Invalid registration displaced a valid one or was silently accepted");
+    rejects([&]{quick_css::compile(theme,sheet+"@property --a{inherits:true;");},"Unclosed registration");
+    std::string oversized;
+    for (int i=0;i<=256;++i)
+        oversized+="@property --p"+std::to_string(i)+"{syntax:'on';inherits:false;initial-value:on;}";
+    rejects([&]{quick_css::compile(theme,sheet+oversized);},"Registration count budget");
+    const auto path=root/L"switches.theme.css";
+    write(path,sheet+option);
+    theme.layers={{theme_library::imported(theme_source::read(path)),true}};
+    theme.quickCss=inherit;
+    require(quick_css::compileProfile(theme).theme.colors[4]==RGB(17,34,51),"Later Quick CSS registration ignored");
+    theme.quickCss.clear();
+    require(quick_css::compileProfile(theme).theme.colors[4]==RGB(68,85,102) && read(path)==sheet+option,
+            "Clearing Quick CSS failed to recover the theme default or changed its bytes");
+    std::puts("PASS native keyword registrations defaults inheritance layer order invalid input and query isolation");
+}
+
 void testCssCascade(const fs::path& root) {
     auto base=preset(0);
     const auto sheet=R"CSS(
@@ -1454,7 +1520,77 @@ void testThemeSharing(const fs::path& root) {
     std::puts("PASS concurrent theme reader, bounded retry, unchanged files, rollback and recovery");
 }
 
+void testPersonalColors(const fs::path& root) {
+    const auto dir=root/L"Personal colors", file=root/L"Source colors.theme.css";
+    const std::string original=":root{--bg-primary:#ffffff80;--text-normal:#facade!important;}\n"
+        ".sidebar__7f901{background-color:#345678;}\n"
+        ".colorBrand_a45bb6.lookFilled_c0f0a0{background:linear-gradient(#ff0000,#0000ff);}";
+    write(file,original);
+    fs::create_directories(dir);
+    Model model(dir);
+    auto theme=preset(0);
+    const auto defaults=theme.colors;
+    require(serializeTheme(theme).find("colorOverrides")==std::string::npos &&
+        !parseTheme(serializeTheme(theme)).overrideMask(),"Empty color preferences changed legacy profiles");
+    theme.layers={{theme_library::imported(theme_source::read(file)),true}};
+    theme.quickCss=":root{--border-subtle:#12345655;--text-muted:#123456;}\n";
+    const auto css=quick_css::compileProfile(theme);
+    require(css.mapped==6 && css.activeCssColors()==6 && css.blended==1 && css.sampledAccent &&
+        css.colorSheets[1]==1 && css.colorSheets[2]==1 && css.colorSheets[4]==1 && css.colorSheets[6]==1 &&
+        !css.colorSheets[5] && !css.colorSheets[7] && css.alpha[5]==0x55,
+        "Wrong source for library surfaces, projected gradient or Quick CSS");
+    theme.colorOverrides[2]=RGB(0x21,0x43,0x65);
+    theme.colorOverrides[4]=RGB(0,0,0);
+    theme.colorOverrides[5]=RGB(0x16,0x33,0x55);
+    require(theme.overrideMask()==0x34,"Black must be a valid personal color");
+    const auto pinned=quick_css::compileProfile(theme);
+    require(pinned.activeCssColors()==3 && pinned.mapped==6 && pinned.nativeColor(2).hex()=="#214365" &&
+        !pinned.blended && !pinned.sampledAccent && pinned.alpha[5]==255 &&
+        pinned.nativeColor(4).hex()=="#000000" && pinned.theme.colors[6]==css.theme.colors[6] &&
+        theme.colors==defaults && pinned.panelCss.find("--control-primary-background-default:linear-gradient(")==std::string::npos,
+        "A personal color failed to replace the intended role");
+    const auto report=theme_report::inspect(theme);
+    require(report.rows.at(4).destination==theme_report::Destination::appearance &&
+        report.rows.at(4).value==L"#000000" && report.rows.at(4).source==L"Custom" &&
+        report.rows.at(5).detail.find(L"Restore colors")!=std::wstring::npos &&
+        report.rows.at(7).destination==theme_report::Destination::css,
+        "The color report attributed a custom choice to a stylesheet");
+    model.save(theme);
+    auto reopened=model.load();
+    const auto saved=dir/L".local/native/themes/betterphoenix.theme.css";
+    const auto exported=model.exportTheme(reopened);
+    require(reopened.colors==defaults && reopened.colorOverrides==theme.colorOverrides &&
+        reopened.quickCss==theme.quickCss && reopened.layers.at(0).source->original==original && read(file)==original &&
+        read(saved).find("--bg-primary: #214365;")!=std::string::npos &&
+        read(exported/L"themes/betterphoenix.theme.css").find("--bg-primary: #214365;")!=std::string::npos,
+        "Saved profile, CSS sources and resolved export disagree");
+    reopened.colorOverrides[5].reset();
+    require(quick_css::compileProfile(reopened).alpha[5]==0x55 && reopened.overrideMask()==0x14,
+        "Restoring one border failed to preserve its alpha or changed another slot");
+    reopened.layers.front().enabled=false;
+    const auto standalone=quick_css::compileProfile(reopened);
+    require(standalone.nativeColor(4).hex()=="#000000" && standalone.activeCssColors()==2,
+        "A library toggle discarded a personal color");
+    reopened.layers.front().enabled=true;
+    reopened.colorOverrides={};
+    model.save(reopened);
+    const auto restored=quick_css::compileProfile(model.load());
+    require(restored.theme.colors==css.theme.colors && restored.alpha==css.alpha && restored.panelCss==css.panelCss &&
+        restored.sampledAccent && restored.blended==css.blended && read(file)==original,
+        "Restore did not recover the original gradient, panel colors or source");
+    for (const auto value:{"null","[]","{\"accent\":true}","{\"accent\":\"#xyzxyz\"}","{\"extra\":\"#123456\"}"}) {
+        auto invalid=serializeTheme(reopened);
+        invalid.insert(1,"\"colorOverrides\":"+std::string(value)+",");
+        rejects([&]{parseTheme(invalid);},"Invalid saved color choice");
+    }
+    reopened.colorOverrides[2]=0xff000000;
+    rejects([&]{model.save(reopened);},"Invalid personal color flags");
+    require(!model.load().overrideMask(),"A rejected save changed the profile");
+    std::puts("PASS personal colors theme sources CSS gradient alpha single restore save export and invalid values");
+}
+
 void testThemeLibrary(const fs::path& root) {
+    testPersonalColors(root);
     const auto folder=root/L"Library source 雪",dir=root/L"Library profile";
     const auto first=folder/L"First.theme.css",second=folder/L"Second.css";
     const std::string original="\xef\xbb\xbf/**\r\n * @name Rain 雪\r\n * @version 2.9\r\n * @author Example\r\n */\n"
@@ -1972,7 +2108,7 @@ int wmain(int argc, wchar_t** argv) {
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
         testContract(fs::path(argv[2]));
-        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testPaletteAlpha(testRoot); testGradients(); testQuickCss(testRoot); testThemeSharing(testRoot); testThemeLibrary(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
+        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testRegisteredSwitches(testRoot); testPaletteAlpha(testRoot); testGradients(); testQuickCss(testRoot); testThemeSharing(testRoot); testThemeLibrary(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
         std::cout << "PASS: Native desktop core: " << checks << " checks passed (shared theme contract, WIC images, persistence, receipts, portable export).\n";
         // This unique task-owned directory is the only recursive cleanup target.
         const auto physical = fs::canonical(testRoot);

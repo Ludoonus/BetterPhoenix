@@ -900,11 +900,13 @@ struct JsCompatRuntime::Impl {
         if (!popup.yieldToNative(areas)) requestInputFrame();
     }
 
-    bool applyOcclusion(bool presenting=false) {
+    bool applyOcclusion(const SIZE* presenting=nullptr) {
         if (!overlay) return true;
         panel::Popovers areas;
         if (anchor) {
-            areas=accountSlot && !presenting ? anchor->accountObstructions(slotBounds) : anchor->popovers();
+            // The group can grow after layout and before the worker commits
+            // its frame. Recheck the latest cached geometry for both paths.
+            areas=accountSlot ? anchor->accountObstructions(slotBounds,presenting) : anchor->popovers();
         }
         if (pausedForList) areas.full=true;
         if (!occlusion.apply(overlay,slotBounds,areas)) { hideLayer(); return false; }
@@ -945,7 +947,7 @@ struct JsCompatRuntime::Impl {
         slotEdge=edge;
         slotBounds={target.x-origin.x,target.y-origin.y,target.x-origin.x+layerWidth,target.y-origin.y+layerHeight};
         if (!accountSlot) trackMenus(client);
-        if (!applyOcclusion(true)) return false;
+        if (!applyOcclusion(&view)) return false;
         if (!panel::placeLayer(overlay,client,target,moved && (inputOnly || !upload),keyboard,false,front)) { hideLayer(); return false; }
         placement.follow(overlay,client,target,origin,view,edge);
         if (dialogInput && !dialogFrame.present(overlay,client,target,origin,view,slotBounds,layerDc,
@@ -1172,7 +1174,8 @@ bool JsCompatRuntime::Impl::publishAppearance() {
     if (JS_IsException(gradient.v)) return failed();
     static_assert(std::size(bp::css::paletteAliases)==PanelAppearance::keys.size());
     panel::Value tokens(context,appearance.custom ? JS_NewObject(context) : JS_UNDEFINED);
-    if (JS_IsException(tokens.v)) return failed();
+    panel::Value overrides(context,appearance.overrides ? JS_NewObject(context) : JS_UNDEFINED);
+    if (JS_IsException(tokens.v) || JS_IsException(overrides.v)) return failed();
     if (appearance.custom) {
         for (size_t slot=0;slot<appearance.colors.size();++slot) {
             if (!(appearance.custom & (1u<<slot))) continue;
@@ -1181,13 +1184,16 @@ bool JsCompatRuntime::Impl::publishAppearance() {
                           static_cast<unsigned>(appearance.alpha[slot]));
             panel::Value ink(context,JS_NewStringLen(context,text,appearance.alpha[slot]==255 ? 7 : 9));
             if (JS_IsException(ink.v)) return failed();
-            for (const auto* alias:bp::css::paletteAliases[slot])
+            for (const auto* alias:bp::css::paletteAliases[slot]) {
                 if (JS_SetPropertyStr(context,tokens.v,alias,JS_DupValue(context,ink.v))<0) return failed();
+                if ((appearance.overrides & (1u<<slot)) &&
+                    JS_SetPropertyStr(context,overrides.v,alias,JS_DupValue(context,ink.v))<0) return failed();
+            }
         }
     }
-    JSValueConst args[]={name.v,colors.v,gradient.v,tokens.v};
+    JSValueConst args[]={name.v,colors.v,gradient.v,tokens.v,overrides.v};
     appearancePending=false;
-    panel::Value result(context,JS_Call(context,fn.v,cleanup,4,args));
+    panel::Value result(context,JS_Call(context,fn.v,cleanup,5,args));
     return !JS_IsException(result.v) || failed();
 }
 
@@ -2265,8 +2271,8 @@ R"JS(
         }
     };
     dispose.speech = status => speechApi?.update(status);
-    dispose.appearance = (theme,colors,gradient,tokens) => {
-        const notify = () => stores.appearance(theme,colors,gradient,tokens);
+    dispose.appearance = (theme,colors,gradient,tokens,overrides) => {
+        const notify = () => stores.appearance(theme,colors,gradient,tokens,overrides);
         if (renderer) renderer.ReactDOM.flushSync(notify);
         else notify();
     };

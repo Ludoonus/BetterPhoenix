@@ -12,16 +12,17 @@ const extract = files => files
 const code = extract([files[0], ...files.slice(2)]);
 
 function worker(host) {
+  const document = {};
   let loads = 0;
   const errors = [];
   const window = { matchMedia: () => ({ native: true }) };
   const { webpack, clear, appearance } = runInNewContext(code + '\n({ webpack, clear: flux.clear, appearance: stores.appearance })', {
     window,
     loadServerList() { ++loads; return runInNewContext(extract([files[1]]), {}, { timeout: 1000 }); },
-    VencordHost: host, document: {}, console: { error: (...args) => errors.push(args) }
+    VencordHost: host, document, console: { error: (...args) => errors.push(args) }
   }, { timeout: 1000 });
   const dispatcher = webpack.getByKeys('dispatch', 'subscribe');
-  return { webpack, clear, appearance, window, errors, get loads() { return loads; }, emit: event => dispatcher.dispatch(event), ...webpack.Stores };
+  return { webpack, clear, appearance, window, document, errors, get loads() { return loads; }, emit: event => dispatcher.dispatch(event), ...webpack.Stores };
 }
 
 function connection() {
@@ -60,6 +61,25 @@ test('BetterDiscord store lookup, immutable snapshots, replacement and worker is
   a.emit(connection());
   assert.equal(events.length, 3);
   assert.deepEqual(a.errors, []);
+});
+
+test('personal tokens are frozen, reset independently and stay in the originating worker', () => {
+  const a = worker(), b = worker();
+  const palette = Symbol.for('betterphoenix.palette');
+  const overrides = Symbol.for('betterphoenix.paletteOverrides');
+  const tokens = { '--brand-500': '#112233', '--text-muted': '#7b6834' };
+  const custom = { '--brand-500': '#112233' };
+  a.appearance('dark', { accent: 0x112233 }, null, tokens, custom);
+  assert.equal(a.document[palette], tokens);
+  assert.equal(a.document[overrides], custom);
+  assert.ok(Object.isFrozen(tokens) && Object.isFrozen(custom));
+  assert.throws(() => { custom['--brand-500'] = '#ffeeee'; }, TypeError);
+  assert.equal(b.document[overrides], undefined);
+  a.appearance('dark', { accent: 0x112233 }, null, tokens);
+  assert.equal(a.document[palette], tokens);
+  assert.equal(a.document[overrides], undefined);
+  a.appearance('dark', null, null);
+  assert.equal(a.document[palette], undefined);
 });
 
 test('worker-local theme subscriptions, immutable snapshots, atomic gradients and color scheme changes', () => {

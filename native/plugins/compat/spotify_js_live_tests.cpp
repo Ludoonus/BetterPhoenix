@@ -123,6 +123,53 @@ bool accountChanges(bp::compat::JsCompatRuntime& runtime,HWND original) {
         if (!peer.valid() || !MoveWindow(group,10,top,320,780-top,FALSE) || !aligned()) return false;
         std::printf("Original panel account top=%d elapsed_ms=%llu\n",top,GetTickCount64()-start);
     }
+    // Keep pumping the actual plugin as well as the position follower.
+    // A short move alone misses expiry of an in-flight accessibility read.
+    RECT initial{};
+    if (!GetWindowRect(peer.window,&initial)) return false;
+    const auto cpu=[] {
+        FILETIME created{},exited{},kernel{},user{};
+        if (!GetProcessTimes(GetCurrentProcess(),&created,&exited,&kernel,&user)) return 0ull;
+        const auto ticks=[](FILETIME t) { return (static_cast<ULONGLONG>(t.dwHighDateTime)<<32)|t.dwLowDateTime; };
+        return ticks(kernel)+ticks(user);
+    };
+    const auto startCpu=cpu();
+    ULONGLONG first[3]{},began[3]{};
+    unsigned translation=0;
+    const auto started=GetTickCount64();
+    unsigned steps=0,phase=0,matched[3]{},unsettled=0;
+    while (GetTickCount64()-started<3600) {
+        if (!peer.valid()) return false;
+        const auto elapsed=GetTickCount64()-started;
+        if ((phase==0 && elapsed>=900) || (phase==1 && elapsed>=2250)) {
+            if (!matched[phase]) return false;
+            const int top=phase==0 ? 620 : 720;
+            ++phase;
+            began[phase]=elapsed;
+            if (GetParent(group)!=peer.window || !MoveWindow(group,10,top,320,780-top,FALSE)) return false;
+        }
+        const auto step=static_cast<LONG>(steps%160);
+        if (!SetWindowPos(peer.window,nullptr,initial.left+5*(step>80 ? 160-step : step),
+            initial.top+3*static_cast<LONG>(steps%37),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE) ||
+            !bp::test::pumpPanel(runtime,4)) return false;
+        runtime.tick();
+        RECT box{},controls{};
+        if (bp::test::panelFor(peer.window)!=layer || !IsWindowVisible(layer) ||
+            !GetWindowRect(layer,&box) || !GetWindowRect(group,&controls)) return false;
+        if (box.bottom==controls.top && box.left==controls.left && box.right==controls.right) {
+            if (!matched[phase]++) first[phase]=GetTickCount64()-started-began[phase];
+        } else {
+            ++unsettled;
+            if (matched[phase]) ++translation;
+        }
+        ++steps;
+    }
+    if (steps<60 || phase!=2 || !matched[phase] || !peer.valid() ||
+        !SetWindowPos(peer.window,nullptr,initial.left,initial.top,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE) ||
+        !aligned()) return false;
+    std::printf("drag settle_ms=%llu / %llu / %llu movement_miss=%u cpu_ms=%.2f\n",first[0],first[1],first[2],translation,(cpu()-startCpu)/10000.0);
+    std::printf("PASS original panel sustained drag samples=%u aligned=%u/%u/%u unsettled=%u missing=0\n",
+                steps,matched[0],matched[1],matched[2],unsettled);
     runtime.setClientWindowResolver([original]{return original;});
     runtime.tick();
     if (!bp::test::panelFor(original) || bp::test::panelFor(peer.window) || !peer.close()) return false;

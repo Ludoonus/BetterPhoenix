@@ -134,7 +134,7 @@ inline Report inspect(const Theme& theme) {
         if (linked_css::stylesheet(theme.quickCss)!=theme.quickCss)
             throw std::runtime_error("Review the style link in Quick CSS first.");
         const auto result=quick_css::compileProfile(theme,quick_css::Target::linkedPreview,&trace);
-        out.summary=std::to_wstring(result.mapped)+L" of 8 colors from CSS   ·   "+
+        out.summary=std::to_wstring(result.activeCssColors())+L" of 8 colors from CSS   ·   "+
             std::to_wstring(result.panelSelectors)+L" plugin selectors   ·   "+std::to_wstring(result.skipped)+L" skipped";
         bool first=true;
         for (unsigned i=0;i<colorNames.size();++i) {
@@ -143,7 +143,16 @@ inline Report inspect(const Theme& theme) {
             row.name=colorNames[i];
             row.swatch=result.theme.colors[i];
             row.value=wide(result.nativeColor(i).hex());
-            if (hit.matches) {
+            if (theme.colorOverrides[i]) {
+                row.destination=Destination::appearance;
+                row.source=L"Custom";
+                row.detail=L"You chose this color in Appearance. Choose Restore colors there to use ";
+                if (hit.matches) {
+                    Row underlying;
+                    describe(underlying,theme,trace,hit);
+                    row.detail+=underlying.source+L" again.";
+                } else row.detail+=L"the starting palette again.";
+            } else if (hit.matches) {
                 describe(row,theme,trace,hit);
                 if (first) { out.initial=i; first=false; }
                 if (i==4 && result.sampledAccent) {

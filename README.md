@@ -36,6 +36,7 @@ Already installed? Choose **Updates → Check now**, then **Restart to update**.
 
 | Start with | What to do |
 | --- | --- |
+| [Appearance](docs/GETTING_STARTED.md#change-a-theme-color) | See where each color comes from. Paste a hex code, then restore one color or all of them without editing your theme. |
 | [Wallpaper](docs/GETTING_STARTED.md#make-it-yours) | Drop or paste an image into **Background**. Pick **Fill** or **Fit**, position it and select **Save and apply**. |
 | [Themes](docs/GETTING_STARTED.md#install-and-manage-themes) | Add a CSS file, folder, ZIP or HTTPS link. Reorder layers or disable them independently. Try [Lagoon](examples/Lagoon.theme.css) or [compare three original themes](docs/GETTING_STARTED.md#original-themes-on-a-plugin). |
 | [Quick CSS](docs/GETTING_STARTED.md#give-plugin-panels-a-shared-palette) | Reuse [older theme colors](docs/VENCORD_COMPAT.md#theme-variable-names), [check matching rules](docs/GETTING_STARTED.md#check-plugin-selectors), [change plugin fonts](docs/GETTING_STARTED.md#change-plugin-fonts), adjust [transparency](docs/GETTING_STARTED.md#panel-and-border-transparency) or [use a gradient](docs/GETTING_STARTED.md#use-a-css-gradient) as your wallpaper. |

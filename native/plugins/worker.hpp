@@ -16,7 +16,7 @@ namespace bp::addon {
 // identity before launch and updates the client window only on status changes.
 // This is fault containment, not a sandbox for arbitrary native code.
 struct Channel {
-    static constexpr DWORD version=18;
+    static constexpr DWORD version=19;
     DWORD protocol, settingsOnly;
     enum Dialog : LONG { Waiting, Open, Closed };
     volatile LONG dialog;

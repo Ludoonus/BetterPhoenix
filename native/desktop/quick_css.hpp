@@ -6,6 +6,7 @@
 #include "panel_css.hpp"
 #include "navigation_css.hpp"
 #include "css_rules.hpp"
+#include "css_properties.hpp"
 #include "surface_css.hpp"
 #include "css_trace.hpp"
 #include "linked_css.hpp"
@@ -23,6 +24,15 @@ struct Result {
     Theme theme;
     unsigned mapped = 0, skipped = 0;
     unsigned mappedColors = 0;
+    // One-based theme index. A mapped role at index zero is from Quick
+    // CSS. Keep the underlying source even while a personal color is active.
+    std::array<unsigned,8> colorSheets{};
+    unsigned activeCssColors() const {
+        unsigned count=0;
+        for (size_t i=0;i<colorSheets.size();++i)
+            if ((mappedColors & (1u<<i)) && !theme.colorOverrides[i]) ++count;
+        return count;
+    }
     std::string firstGap;
     std::string panelCss;
     unsigned panelSelectors = 0;
@@ -53,6 +63,7 @@ struct Declaration {
     bool scoped = false;
     bool shorthand = false;
     unsigned origin = 0;
+    unsigned sheet = 0;
 };
 using Variables = std::map<std::string, Declaration>;
 inline std::string trim(const std::string& value) { return phoenix_theme::TrimAscii(value); }
@@ -126,6 +137,7 @@ inline std::string resolve(const std::string& value, const Variables& vars,const
 enum class Target { desktop, paletteOnly, linkedPreview };
 inline Result compile(const Theme& base, const std::string& source, Target target=Target::desktop, bool profile=false, Trace* trace=nullptr) {
     if (trace) *trace=Trace{};
+    unsigned activeSheet=0;
     const auto origin=[&] { return trace ? trace->active : 0u; };
     Result result{};
     result.theme=base;
@@ -162,6 +174,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     struct Conditional { size_t group,offset; unsigned count; std::string css; };
     std::vector<Conditional> pending;
     std::vector<syntax::Query> queries(1);
+    std::map<std::string,syntax::KeywordProperty> registered;
     auto assign=[](Variables& into,const std::string& name,Declaration value) {
         auto [it,created]=into.try_emplace(name,std::move(value));
         if (created) return;
@@ -326,17 +339,17 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                         auto& bySubject=surfaces[static_cast<size_t>(candidate.element)];
                         auto& local=bySubject[std::string(candidate.subject)];
                         assign(local,custom ? key : "background-color",
-                            {value,start,important,false,candidate.rank,true,key=="background",origin()});
+                            {value,start,important,false,candidate.rank,true,key=="background",origin(),activeSheet});
                     }
                 }
                 const bool global=match.root && (custom || image || layout || filter || key=="container-name");
                 const bool onBody=match.body && (custom || image || layout || filter || key=="container-name");
                 const bool shorthand=image && key=="background";
                 const auto store=[&](const std::string& name) {
-                    if (global) assign(vars,name,{value,start,important,false,match.root,!root,shorthand,origin()});
+                    if (global) assign(vars,name,{value,start,important,false,match.root,!root,shorthand,origin(),activeSheet});
                     if (onBody) {
                         if (body.size()>=16384) fail("Too many body variables.");
-                        body.push_back({group,name,{value,start,important,false,match.body,true,shorthand,origin()}});
+                        body.push_back({group,name,{value,start,important,false,match.body,true,shorthand,origin(),activeSheet}});
                     }
                 };
                 store(image ? imageKey : key);
@@ -407,6 +420,16 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                     continue;
                 }
             }
+            if (!group && name=="@property") {
+                const auto key=trim(raw.substr(name.size()));
+                auto registration=syntax::readProperty(reader,start);
+                if (!panel::variable(key) || key.size()>128 || !registration) gap(start,raw);
+                else {
+                    if (!registered.contains(key) && registered.size()>=256) fail("Too many keyword registrations.");
+                    registered.insert_or_assign(key,std::move(*registration));
+                }
+                continue;
+            }
             if (!group && name=="@container") {
                 const auto q=syntax::query(raw);
                 if (panel::variable(q.property)) {
@@ -441,13 +464,15 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         for (size_t i=0;i<base.layers.size();++i) {
             const auto& layer=base.layers[i];
             if (!layer.enabled) continue;
-            if (trace) trace->sheet=static_cast<unsigned>(i+1);
+            activeSheet=static_cast<unsigned>(i+1);
+            if (trace) trace->sheet=activeSheet;
             try { document(layer.source->css()); }
             catch (const std::runtime_error& error) {
                 throw std::runtime_error(utf8(layer.source->fileName)+". "+error.what());
             }
         }
     }
+    activeSheet=0;
     if (trace) trace->sheet=0;
     document(source);
     if (trace) trace->active=0;
@@ -463,6 +488,29 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             // A body query shadows a container with the same name on html.
             // An inherited value is still computed in its original scope.
             enabled[i]=false;
+            if (const auto found=registered.find(q.property);found!=registered.end()) {
+                // An omitted or invalid value of a non-inheriting option uses
+                // the registered initial keyword even if html specifies one.
+                const auto& option=found->second;
+                const auto compute=[&](auto&& self,const Variables& local,const Variables* ancestor)->std::string {
+                    bool inherit=option.inherits;
+                    if (const auto it=local.find(q.property);it!=local.end()) {
+                        const auto& decl=it->second;
+                        decl.consumed=true;
+                        try {
+                            const auto value=trim(resolve(decl.value,local,ancestor));
+                            if (option.accepts(value)) return value;
+                            const auto cssWide=phoenix_theme::LowerAscii(value);
+                            if (cssWide=="initial") return option.initial;
+                            if (cssWide=="inherit") inherit=true;
+                            else if (cssWide!="unset") gap(decl.line,q.property,decl.origin);
+                        } catch (const std::runtime_error&) { gap(decl.line,q.property,decl.origin); }
+                    }
+                    return inherit && ancestor ? self(self,*ancestor,nullptr) : option.initial;
+                };
+                enabled[i]=compute(compute,scope,parent)==q.expected;
+                continue;
+            }
             const auto& owner=parent && !scope.contains(q.property) ? *parent : scope;
             const auto it=owner.find(q.property);
             if (it==owner.end()) continue;
@@ -641,6 +689,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     std::string buttonFill;
     const auto projected=[&](surface::Element element,std::optional<size_t> slot) -> std::optional<bp::css::Color> {
         Trace::Item hit;
+        unsigned sheet=0;
         if (surfaceLimit) return {};
         std::optional<bp::css::Color> found;
         for (const auto& [subject,scope]:surfaces[static_cast<size_t>(element)]) {
@@ -673,9 +722,11 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 gap(rule.line,subject,rule.origin);
                 return {};
             }
+            sheet=rule.sheet;
             if (trace) hit={rule.origin,rule.line,rule.shorthand ? "background" : "background-color",hit.matches+1};
             found=color;
         }
+        if (found && slot) result.colorSheets[*slot]=sheet;
         if (trace && found && slot) {
             hit.matches+=trace->colors[*slot].matches;
             trace->colors[*slot]=std::move(hit);
@@ -700,7 +751,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             };
             result.theme.colors[slot]=RGB(mix(color.r,GetRValue(previous)),
                 mix(color.g,GetGValue(previous)),mix(color.b,GetBValue(previous)));
-            ++result.blended;
+            if (!profile || !base.colorOverrides[slot]) ++result.blended;
         } else {
             result.alpha[slot]=alpha;
             result.theme.colors[slot]=surface && !alpha ? previous : RGB(color.r,color.g,color.b);
@@ -741,6 +792,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             }
             declaration.consumed=true;
             apply(slot,*color);
+            result.colorSheets[slot]=declaration.sheet;
             if (trace) trace->colors[slot]={declaration.origin,declaration.line,key,1};
             mapped=true;
             break;
@@ -753,7 +805,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         }
         if (color) {
             apply(slot,*color);
-            if (slot==4) {
+            if (slot==4 && (!profile || !base.colorOverrides[slot])) {
                 result.sampledAccent=!buttonFill.starts_with('#');
                 if (target!=Target::paletteOnly && !vars.contains("--control-primary-background-default") &&
                     !bodyVars.contains("--control-primary-background-default")) {
@@ -785,6 +837,13 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
 }
 
 inline Result compileProfile(const Theme& theme, Target target=Target::desktop, Trace* trace=nullptr) {
-    return compile(theme,theme.quickCss,target,true,trace);
+    auto result=compile(theme,theme.quickCss,target,true,trace);
+    for (size_t i=0;i<theme.colorOverrides.size();++i) {
+        if (const auto color=theme.colorOverrides[i]) {
+            result.theme.colors[i]=*color;
+            result.alpha[i]=255;
+        }
+    }
+    return result;
 }
 } // namespace bp::quick_css

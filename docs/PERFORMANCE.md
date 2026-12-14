@@ -120,6 +120,25 @@ A separate run of the revision that raises the sleeping observer thread's schedu
 
 These short tests isolate the movement thread. Total application CPU, power usage, animated plugin work and the cost of moving Phoenix itself require separate measurements. The [native cutoff test](../native/plugins/compat/layer_motion_tests.hpp) deliberately misses a notification, checks that the timer catches the move, and then verifies that duplicate events leave the timer stopped.
 
+### Moving panels and changing controls
+
+The [original player test](../native/plugins/compat/spotify_js_live_tests.cpp) runs unmodified SpotifyControls with offline media. It moves a separate Windows test client for 3.6 seconds and expands and collapses the native controls underneath. The player must keep the same visible window, align in each phase and answer a hit test after the drag.
+
+The [account observer](../native/plugins/compat/account_anchor.hpp) keeps the last verified client-relative position when an accessibility read spans two screen positions. A matching group can refresh that position for 250 ms at a time. It can also report a new height. The observer keeps the bottom edge fixed and moves the panel above the new bounds. A different width or an expired position needs a stable measurement. The renderer checks for overlap again before publishing a frame.
+
+In a separate diagnostic, an extra 14 ms inside each position sample reproduced a lost anchor after two seconds. The earlier observer missed 442 of 766 reads over a 4.6-second move. The new observer kept all 611 reads in a repetition with the same delay. A separate run with the controls expanding while the client moved kept all 608 reads. These were controlled delays in a test copy.
+
+Two comparisons on December 14 used five alternating pairs each. Each row combines ten height changes over five runs. The baseline uses the same position fix with the previous event and idle schedule. The alternatives cap extra group-size checks while the window moves. All configurations use the same position follower.
+
+| Schedule | Height change median | Slowest | Aligned samples | Later movement misses | Missing panels | Test CPU median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First baseline | 297 ms | 782 ms | 899 / 1098 | 0 | 0 | 578.12 ms |
+| 48 ms | 94 ms | 204 ms | 959 / 996 | 0 | 0 | 625 ms |
+| Second baseline | 328 ms | 703 ms | 852 / 1080 | 0 | 0 | 515.62 ms |
+| 96 ms with recent-read suppression | 110 ms | 250 ms | 961 / 1017 | 0 | 0 | 609.38 ms |
+
+The release uses the 48 ms schedule. It adds no stationary timer. A movement miss counts a misaligned sample after the first aligned position within the current layout. The aligned column also includes the settling time after a height change. CPU time covers the test process, including forced plugin ticks and Windows accessibility work. It excludes the second process. These readings measure window rectangles on an off-screen client. They cannot establish physical input-to-display latency, call layout inside Phoenix or mixed-DPI behavior.
+
 ## Observed on December 14, 2026
 
 An installed v0.1.20 preview with one worker and Phoenix 2.0.101321 ran for a 60-second warm-up and five minutes of sampling. Three concurrent copies of the earlier counter probe collected 301 readings each. Their maximum elapsed-time skew was 16 ms. The combined median used aligned samples.

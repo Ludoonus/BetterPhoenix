@@ -23,10 +23,15 @@ struct PanelAppearance {
     std::uint32_t custom{};
     std::array<std::uint8_t,keys.size()> alpha{255,255,255,255,255,255,255,255};
     std::array<char,513> gradient{};
+    // Slots explicitly chosen on top of an imported theme. Ordinary
+    // palette values remain fallbacks, below the document's root rules.
+    std::uint8_t overrides{};
     bool operator==(const PanelAppearance&) const = default;
     bool valid() const {
         if (mode>=names.size() || hasColors>1 || custom>255 || (!hasColors && custom) || gradient.back()!=0) return false;
-        for (auto rgb:colors) if (rgb>0xffffff) return false;
+        if (overrides & ~custom) return false;
+        for (size_t i=0;i<colors.size();++i)
+            if (colors[i]>0xffffff || ((overrides & (1u<<i)) && alpha[i]!=255)) return false;
         return true;
     }
 };

@@ -1520,6 +1520,23 @@ int main(int argc, char** argv) try {
             if (!colorPixel("void 0",0x80402010) ||
                 !colorPixel(R"JS(BdApi.DOM.addStyle("tokens",":root{--background-primary:#bbaadd}.counter{background:var(--background-primary)}"))JS",
                     0xffbbaadd)) return 1;
+            palette.overrides=1u<<2;
+            if (palette.valid()) return 1; // A custom color must be opaque.
+            palette.alpha[2]=255;
+            palette.overrides=1u<<1;
+            if (palette.valid()) return 1; // No corresponding palette slot.
+            palette.overrides=1u<<2;
+            probe.setPanelAppearance(palette);
+            if (!colorPixel("void 0",0xff804020) ||
+                !colorPixel(R"JS(BdApi.DOM.addStyle("tokens",":root{--background-primary:#bbaadd!important}.counter{background:var(--background-base-low)}"))JS",
+                    0xff804020) ||
+                !colorPixel(R"JS(BdApi.DOM.addStyle("tokens",":root{--background-primary:#bbaadd!important}.counter{--background-primary:#abc123;background:var(--background-primary)}"))JS",
+                    0xffabc123)) return 1;
+            palette.overrides=0;
+            probe.setPanelAppearance(palette);
+            if (!colorPixel(R"JS(BdApi.DOM.addStyle("tokens",":root{--background-primary:#bbaadd!important}.counter{background:var(--background-primary)}"))JS",
+                    0xffbbaadd)) return 1;
+            std::puts("PASS personal palette root precedence descendant CSS retained live reset and invalid packets");
             probe.setPanelAppearance({});
             if (!colorPixel(R"JS(BdApi.DOM.addStyle("tokens",".counter{background:var(--control-primary-background-default)}"))JS",0xff5865f2) ||
                 !colorPixel(R"JS(BdApi.DOM.removeStyle("tokens"))JS",0xffaabbcc)) return 1;

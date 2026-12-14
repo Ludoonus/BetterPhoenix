@@ -6,6 +6,7 @@
 #include "client_wait.hpp"
 #include "quick_css.hpp"
 #include "theme_report.hpp"
+#include "color_picker.hpp"
 #include "theme_source.hpp"
 #include "theme_archive.hpp"
 #include "linked_download.hpp"
@@ -73,6 +74,7 @@ constexpr int kNavFirst = 100;
 constexpr int kThemeName = 120;
 constexpr int kPresetFirst = 130;
 constexpr int kColorFirst = 200;
+constexpr int kRestoreColors = 208;
 constexpr int kRadius = 300;
 constexpr int kOpacity = 301;
 constexpr int kPanelOpacity = 302;
@@ -371,7 +373,8 @@ struct UpdateResult {
 bp::PanelAppearance panelAppearance(const bp::quick_css::Result& sheet, const std::string& gradient) {
     const auto& theme=sheet.theme;
     bp::PanelAppearance result;
-    result.custom=sheet.mappedColors;
+    result.overrides=static_cast<std::uint8_t>(theme.overrideMask());
+    result.custom=sheet.mappedColors | result.overrides;
     static const auto base=bp::Theme{}.colors;
     if (gradient.size()<result.gradient.size()) std::copy(gradient.begin(),gradient.end(),result.gradient.begin());
     // The compiler already selected a scheme and resolved variables into the
@@ -774,6 +777,7 @@ private:
         SendMessageW(control(kThemeName), EM_SETLIMITTEXT, 80, 0);
         button(L"Ember", kPresetFirst); button(L"Midnight", kPresetFirst + 1); button(L"Moss", kPresetFirst + 2);
         for (unsigned i = 0; i < kColorNames.size(); ++i) button(kColorNames[i], kColorFirst + static_cast<int>(i));
+        button(L"Restore colors",kRestoreColors);
         slider(L"Corner scale", kRadius, 200); slider(L"Background opacity", kOpacity, 100); slider(L"Panel opacity", kPanelOpacity, 100);
         button(L"Fill", kFill); button(L"Fit", kFit);
         slider(L"Zoom", kZoom, 400);
@@ -924,6 +928,8 @@ private:
         for (int i = 0; i < 3; ++i) { move(kPresetFirst + i, presetLeft + i * (presetWidth + 8), 128, presetWidth, 34); show(kPresetFirst + i, page_ == 0); }
         const int colorWidth = (content - 40 - 36) / 4;
         for (int i = 0; i < 8; ++i) { move(kColorFirst + i, left + 20 + (i % 4) * (colorWidth + 12), 230 + (i / 4) * 82, colorWidth, 66); show(kColorFirst + i, page_ == 0); }
+        move(kRestoreColors,left+content-156,192,136,31);
+        show(kRestoreColors,page_==0 && theme_.overrideMask());
         move(kRadius, left + 16, 487, content - 110, 34); show(kRadius, page_ == 0);
         move(kFill, left, 376, 65, 34); show(kFill, page_ == 1);
         move(kFit, left + 72, 376, 65, 34); show(kFit, page_ == 1);
@@ -2009,13 +2015,18 @@ private:
         }
     }
     void showCssSummary() {
+        KillTimer(hwnd_,kCssTimer);
         if (report_) buildReport();
         cssPalette_.reset();
+        cssColorMask_=0;
+        colorSheets_={};
+        colorAlpha_.fill(255);
         try {
             themeTools();
             const auto input=bp::linked_css::stylesheet(theme_.quickCss);
             if (input!=theme_.quickCss) {
                 cssSummary_=L"Choose Load linked CSS in Quick CSS to review the site.";
+                refreshColorControls();
                 invalidate();
                 return;
             }
@@ -2030,6 +2041,7 @@ private:
             }
             if (!result.mapped && !result.currentLink && !result.panelSelectors && result.skipped && !result.hasImage()) {
                 cssSummary_=L"No local styles. Choose Load linked CSS for direct HTTPS imports.";
+                refreshColorControls();
                 invalidate();
                 return;
             }
@@ -2037,23 +2049,28 @@ private:
             outline_=result.currentLink.value_or(bp::navigation::Outline{});
             syncNavigation();
             cssPalette_=result.theme.colors;
-            cssSummary_ = result.mapped ? std::to_wstring(result.mapped) + L" of 8 colors overridden." : L"Using your Appearance colors.";
+            cssColorMask_=result.mappedColors;
+            colorSheets_=result.colorSheets;
+            colorAlpha_=result.alpha;
+            cssSummary_ = result.activeCssColors() ? std::to_wstring(result.activeCssColors()) + L" of 8 colors overridden." : L"Using your Appearance colors.";
             if (outline_.width) cssSummary_+=L"  Outline requested for the current page link.";
             if (result.translucent) cssSummary_+=L"  Translucent text or accents skipped.";
             if (result.blended) cssSummary_+=L"  Panel colors blended with Appearance.";
             if (result.panelLimited) cssSummary_+=L"  Only shared plugin colors fit.";
             else if (result.panelSelectors) cssSummary_+=L"  Plugin styles included.";
             if (!result.gradient.empty()) cssSummary_+=L"  Gradient available. Choose Use background to preview.";
-            else if (result.wallpaper) cssSummary_=std::to_wstring(result.mapped)+L" of 8 colors. Background from "+bp::wide(result.wallpaper->host)+L".";
+            else if (result.wallpaper) cssSummary_=std::to_wstring(result.activeCssColors())+L" of 8 colors. Background from "+bp::wide(result.wallpaper->host)+L".";
             else if (!result.localImage.empty()) {
                 if (hasWallpaper_) cssSummary_+=L"  Image: "+bp::wide(result.localImage);
                 else if (theme_.wallpaperAsset.empty()) cssSummary_+=L"  Open the theme folder to use its image.";
             }
             else if (result.skipped && !result.panelLimited && !result.translucent) cssSummary_ += L"  " + bp::wide(result.firstGap) + L".";
             if (result.sampledAccent) cssSummary_+=L"  Accent uses the middle of the button gradient.";
+            if (theme_.overrideMask()) cssSummary_=L"Custom colors in Appearance take priority.  "+cssSummary_;
         } catch (const std::exception& error) {
             cssSummary_ = bp::wide(error.what());
         }
+        refreshColorControls();
         invalidate();
     }
     void openStartupImports() {
@@ -2909,12 +2926,7 @@ private:
         const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd_, L"open", file.c_str(), nullptr, model_.root().c_str(), SW_SHOWNORMAL));
         if (result <= 32) setMessage(L"Windows could not open " + file.filename().wstring() + L". The file is inside your workspace.", true);
     }
-    void chooseColor(unsigned index) {
-        static COLORREF custom[16]{};
-        CHOOSECOLORW picker{}; picker.lStructSize = sizeof(picker); picker.hwndOwner = hwnd_;
-        picker.rgbResult = theme_.colors[index]; picker.lpCustColors = custom; picker.Flags = CC_FULLOPEN | CC_RGBINIT;
-        if (ChooseColorW(&picker)) { theme_.colors[index] = picker.rgbResult; changed(); showCssSummary(); InvalidateRect(control(kColorFirst + static_cast<int>(index)), nullptr, TRUE); }
-    }
+#include "palette_controls.inc"
     void command(int id, int notification) {
         // Navigation only. The existing Client page owns selection,
         // confirmation and cancellation if the window changes.
@@ -2925,6 +2937,8 @@ private:
         }
         if (id >= kNavFirst && id < kNavFirst + static_cast<int>(kPageNames.size())) {
             if (installingAddons_) return;
+            const bool fromEditor=page_==5 && IsWindowVisible(control(kCss));
+            if (fromEditor && !readCssEditor()) return;
             if (id!=kNavFirst+3) cancelConnect();
             readingAddons_=false;
             closeImport();
@@ -2934,7 +2948,8 @@ private:
             closeReport();
             page_ = static_cast<unsigned>(id - kNavFirst); layout();
             if (page_ == 1) updatePreviewAspect();
-            if (page_ == 5 || page_==kThemes) showCssSummary();
+            // Publish pending edits before another page can act on old CSS.
+            if (page_ == 5 || page_==kThemes || (fromEditor && KillTimer(hwnd_,kCssTimer))) showCssSummary();
             if (page_ == 3 && selectedClient_.empty() && !scanned_ && !busy_) scanClients();
             if (page_ == 2) refreshPlugins();
             updatePluginWindow();
@@ -3038,6 +3053,7 @@ private:
         if (id >= kOptionAction && id < kOptionAction+3) { applyOption(id-kOptionAction); return; }
         if (id >= kPresetFirst && id < kPresetFirst + 3) {
             const auto overrides = theme_.quickCss;
+            const auto personal=theme_.colorOverrides;
             auto layers=std::move(theme_.layers);
             const auto mode=theme_.cssMode;
             const auto framing = theme_.framing;
@@ -3046,10 +3062,12 @@ private:
             const double opacity = theme_.wallpaperOpacity, panelOpacity = theme_.panelOpacity;
             theme_ = bp::preset(static_cast<unsigned>(id - kPresetFirst)); theme_.wallpaperAsset = wallpaper; theme_.wallpaperGradient=gradient;
             theme_.quickCss = overrides; theme_.cssMode=mode;
+            theme_.colorOverrides=personal;
             theme_.layers=std::move(layers);
             theme_.framing = framing;
             theme_.wallpaperOpacity = opacity; theme_.panelOpacity = panelOpacity; syncControls(); changed(); showCssSummary(); return;
         }
+        if (id==kRestoreColors) { restoreColors(); return; }
         if (id >= kColorFirst && id < kColorFirst + 8) { chooseColor(static_cast<unsigned>(id - kColorFirst)); return; }
         switch (id) {
         case kFit:
@@ -3293,13 +3311,15 @@ private:
         wchar_t label[256]{}; GetWindowTextW(item.hwndItem, label, static_cast<int>(std::size(label)));
         if (id >= kColorFirst && id < kColorFirst + 8) {
             const unsigned index = static_cast<unsigned>(id - kColorFirst);
-            RECT swatch{ bounds.left + scale(12), bounds.top + scale(17), bounds.left + scale(42), bounds.top + scale(47) };
-            roundedRect(item.hDC, swatch, theme_.colors[index], RGB(97, 80, 104), scale(8));
-            RECT name{ bounds.left + scale(51), bounds.top + scale(13), bounds.right - scale(8), bounds.top + scale(33) };
-            text(item.hDC, kColorNames[index], name, small_, foreground);
-            wchar_t hex[16]{}; swprintf_s(hex, L"#%02X%02X%02X", GetRValue(theme_.colors[index]), GetGValue(theme_.colors[index]), GetBValue(theme_.colors[index]));
-            RECT code{ name.left, bounds.top + scale(34), name.right, bounds.top + scale(53) };
-            text(item.hDC, hex, code, small_, disabled ? foreground : kMuted);
+            RECT swatch{bounds.left+scale(10),bounds.top+scale(18),bounds.left+scale(38),bounds.top+scale(46)};
+            roundedRect(item.hDC,swatch,activeColor(index),RGB(97,80,104),scale(8));
+            const auto line=[&](int y) {
+                return RECT{bounds.left+scale(45),bounds.top+scale(y),bounds.right-scale(5),bounds.top+scale(y+17)};
+            };
+            text(item.hDC,kColorNames[index],line(7),small_,foreground);
+            text(item.hDC,colorCode(index),line(24),small_,disabled ? foreground : kMuted);
+            const auto sourceColor=theme_.colorOverrides[index] ? kAccent : (cssColorMask_ & (1u<<index)) ? kLavender : kMuted;
+            text(item.hDC,colorSource(index),line(41),small_,disabled ? foreground : sourceColor);
         } else {
             bounds.left += scale(nav ? 18 : 8); bounds.right -= scale(8);
             text(item.hDC, label, bounds, selectedNav || primary ? strong_ : body_, foreground, (nav ? DT_LEFT : DT_CENTER) | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
@@ -3387,7 +3407,11 @@ private:
             label(dc, L"Theme name", left, 103, 246, 20);
             label(dc, L"Starting palette", left + 274, 103, content - 274, 20);
             roundedRect(dc, rect(left, 186, content, 236), kCard, kBorder, scale(14));
-            label(dc, L"Palette", left + 20, 200, content - 40, 22, true, kText);
+            label(dc,cssPalette_ ? L"Active colors" : L"CSS preview paused",left+20,197,content-188,22,true,kText);
+            label(dc,!cssPalette_ ? L"Check Themes or Quick CSS. Your edits here will take priority." :
+                theme_.overrideMask() ? L"Custom colors take priority. Restore colors to follow your theme." :
+                cssColorMask_ ? L"Choose a theme or Quick CSS color to set a personal color." :
+                L"Choose a color to edit your starting palette.",left+20,388,content-40,22);
             roundedRect(dc, rect(left, 444, content, 132), kCard, kBorder, scale(14));
             label(dc, L"Corner scale", left + 20, 460, content - 40, 22, true, kText);
             wchar_t radius[32]{}; swprintf_s(radius, L"%.2f x", theme_.radiusScale);

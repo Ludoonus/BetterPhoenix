@@ -18,6 +18,37 @@
 #pragma comment(lib, "uiautomationcore.lib")
 
 namespace bp::compat::panel {
+// UI Automation supplies screen coordinates. A reply spanning two window
+// origins can confirm size, but never gives a trustworthy new offset.
+struct AccountFreshness {
+    ULONGLONG measured{},moving{};
+    void confirm(ULONGLONG now) { measured=now; moving=0; }
+    bool usable(ULONGLONG now,bool sameView) const {
+        return (measured && now-measured<=2000) || (sameView && moving && now-moving<=250);
+    }
+    // Return true only if the panel needs another layout pass.
+    bool translated(ULONGLONG now,bool sameView,RECT& slot,const RECT& reply) {
+        if (!sameView || IsRectEmpty(&slot) || IsRectEmpty(&reply)) {
+            moving=0;
+            return false;
+        }
+        const auto height=reply.bottom-reply.top;
+        if (slot.right-slot.left!=reply.right-reply.left || height>slot.bottom ||
+            !usable(now,true)) {
+            // A new column or an expired anchor needs a stable measurement.
+            slot={};
+            measured=moving=0;
+            return true;
+        }
+        moving=now;
+        // The account group grows up from the bottom. Keep the verified
+        // bottom and both horizontal edges, even if the window has moved.
+        if (height==slot.bottom-slot.top) return false;
+        slot.top=slot.bottom-height;
+        return true;
+    }
+};
+
 // Resolve the semantic account group on the external client's UIA provider.
 // Prefer stable control IDs. Only older providers need button names. No process-wide
 // scans, content reads, fixed sidebar offsets or input automation.
@@ -88,9 +119,10 @@ private:
     Popovers popovers_{};
     RECT bounds_{}, viewport_{};
     RECT lastClient_{}; // Accessed only by the owner of viewportChanges_.
+    ULONGLONG nextCheckOnMove_{};
     ULONGLONG lastResize_{};
     UINT sampledDpi_{};
-    ULONGLONG sampled_{};
+    AccountFreshness freshness_;
     std::thread thread_;
 
     static Condition control(IUIAutomation* api, LONG type) {
@@ -321,6 +353,12 @@ private:
             // measured across two different client origins during a drag.
             if (positioned && ClientToScreen(client_,&end) && (end.x!=before.x || end.y!=before.y)) {
                 std::unique_lock pause(mutex_);
+                if (scope_==Scope::account) {
+                    const bool sameView=visible && cached && sampledDpi_==dpi && usesIds_==identified &&
+                        EqualRect(&view,&viewport_);
+                    if (freshness_.translated(GetTickCount64(),sameView,bounds_,area) && notify_)
+                        PostMessageW(notify_,update_,TRUE,0);
+                }
                 if (wake_.wait_for(pause,std::chrono::milliseconds(24),[&]{return stopping_;})) return;
                 requested=true;
                 continue;
@@ -344,7 +382,7 @@ private:
             // Keep the last verified anchor during a brief settling period.
             // Popup geometry and shutdown still run on every wake.
             const auto now=GetTickCount64();
-            const bool settling=visible && usesIds_ && sampledDpi_==dpi && lastResize_ &&
+            const bool settling=visible && usesIds_ && !IsRectEmpty(&bounds_) && sampledDpi_==dpi && lastResize_ &&
                 now-lastResize_<500 && (!cached || area.bottom-view.bottom!=bounds_.bottom-viewport_.bottom);
             retryDelay=settling ? (retryDelay ? std::min<DWORD>(128,retryDelay*2) : 16) : 0;
             const bool reflow=!settling && scope_==Scope::account &&
@@ -357,7 +395,7 @@ private:
                 bounds_=current;
                 viewport_=view;
                 sampledDpi_=dpi;
-                sampled_=now;
+                freshness_.confirm(now);
             }
             if (notify_ && (changed || reflow)) PostMessageW(notify_,update_,reflow,0);
             const auto ready=[&]{ return stopping_ || invalidated_ || signal_->resized; };
@@ -403,14 +441,22 @@ public:
         const auto refresh=[](void* self,LONG,LONG) { static_cast<AccountAnchor*>(self)->invalidate(); };
         focus_.listen(client_,EVENT_OBJECT_FOCUS,this,refresh,true);
         if (scope_==Scope::account) {
-            // Some native providers do not publish UIA group bounds during
-            // a resize. Screen movement leaves the client rectangle alone.
+            // Some providers omit bounds events as the native controls grow.
+            // Briefly check their size during motion, without an idle timer.
             GetClientRect(client_,&lastClient_);
             viewportChanges_.listen(client_,EVENT_OBJECT_LOCATIONCHANGE,this,[](void* self,LONG object,LONG child) {
                 if (object!=OBJID_WINDOW || child!=CHILDID_SELF) return;
                 auto& anchor=*static_cast<AccountAnchor*>(self);
                 RECT current{};
-                if (!GetClientRect(anchor.client_,&current) || EqualRect(&current,&anchor.lastClient_)) return;
+                if (!GetClientRect(anchor.client_,&current)) return;
+                if (EqualRect(&current,&anchor.lastClient_)) {
+                    const auto now=GetTickCount64();
+                    if (now<anchor.nextCheckOnMove_) return;
+                    anchor.nextCheckOnMove_=now+48;
+                    { std::lock_guard lock(anchor.mutex_); anchor.signal_->resized=true; }
+                    anchor.wake_.notify_one();
+                    return;
+                }
                 anchor.lastClient_=current;
                 std::lock_guard lock(anchor.mutex_);
                 anchor.lastResize_=GetTickCount64();
@@ -449,9 +495,10 @@ public:
     Popovers popovers() { std::lock_guard lock(mutex_); return popovers_; }
     // Between the native group's expansion and the worker's next layout
     // pass, protect the new controls from both old pixels and hit targets.
-    Popovers accountObstructions(RECT slot) {
+    Popovers accountObstructions(RECT slot,const SIZE* presenting=nullptr) {
         RECT view{};
-        const bool valid=GetClientRect(client_,&view)!=FALSE;
+        if (presenting) view={0,0,presenting->cx,presenting->cy};
+        const bool valid=presenting || GetClientRect(client_,&view)!=FALSE;
         std::lock_guard lock(mutex_);
         if (scope_!=Scope::account) return popovers_;
         auto cuts=popovers_;
@@ -472,7 +519,7 @@ public:
             signal_->resized=true;
             wake_.notify_one();
         }
-        if (!dpi || sampledDpi_!=dpi || GetTickCount64()-sampled_>2000 || IsRectEmpty(&bounds_)) return false;
+        if (!dpi || sampledDpi_!=dpi || !freshness_.usable(GetTickCount64(),!changed) || IsRectEmpty(&bounds_)) return false;
         return project(view,result);
     }
 };

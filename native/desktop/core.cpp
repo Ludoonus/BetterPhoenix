@@ -519,6 +519,8 @@ void validateTheme(const Theme& theme) {
     const auto name = trim(theme.name);
     if (name.empty() || theme.name.size() > 80 || controls(theme.name)) throw std::runtime_error("Theme name must contain 1-80 printable characters.");
     for (auto color : theme.colors) if ((color & 0xff000000U) != 0) throw std::runtime_error("A palette color contains unsupported flags.");
+    for (const auto& chosen : theme.colorOverrides)
+        if (chosen && (*chosen & 0xff000000U)) throw std::runtime_error("Invalid custom palette color.");
     range(theme.radiusScale, 0, 2, "Corner scale"); range(theme.wallpaperOpacity, 0, 1, "Background opacity"); range(theme.panelOpacity, 0, 1, "Panel opacity");
     range(theme.framing.zoom, 1, 4, "Background zoom");
     range(theme.framing.x, 0, 1, "Horizontal alignment");
@@ -549,6 +551,12 @@ std::string serializeTheme(const Theme& theme) {
         }
         preview.Insert(L"blur", number(theme.previewBlur)); preview.Insert(L"density", string(theme.previewDensity)); preview.Insert(L"fontSize", number(theme.previewFontSize));
         if (theme.cssMode!=L"dark") document.Insert(L"cssMode",string(theme.cssMode));
+        if (theme.overrideMask()) {
+            JsonObject chosen;
+            for (size_t i=0;i<theme.colorOverrides.size();++i)
+                if (auto color=theme.colorOverrides[i]) chosen.Insert(colorKeys[i],string(colorString(*color)));
+            document.Insert(L"colorOverrides",chosen);
+        }
         document.Insert(L"colors", colors); document.Insert(L"radiusScale", number(theme.radiusScale)); document.Insert(L"wallpaper", wallpaper); document.Insert(L"preview", preview);
         return utf8(document.Stringify().c_str()) + "\n";
     });
@@ -561,6 +569,16 @@ Theme parseTheme(const std::string& document) {
         if (object.HasKey(L"cssMode")) theme.cssMode=requiredString(object,L"cssMode");
         const auto colors = requiredObject(object, L"colors");
         for (std::size_t i = 0; i < theme.colors.size(); ++i) theme.colors[i] = parseColor(requiredString(colors, colorKeys[i]));
+        if (object.HasKey(L"colorOverrides")) {
+            const auto chosen=requiredObject(object,L"colorOverrides");
+            unsigned found=0;
+            for (size_t i=0;i<theme.colorOverrides.size();++i) {
+                if (!chosen.HasKey(colorKeys[i])) continue;
+                theme.colorOverrides[i]=parseColor(requiredString(chosen,colorKeys[i]));
+                ++found;
+            }
+            if (chosen.Size()!=found) throw std::runtime_error("Unknown custom palette color.");
+        }
         theme.radiusScale = requiredNumber(object, L"radiusScale");
         const auto wallpaper = requiredObject(object, L"wallpaper");
         theme.wallpaperAsset = requiredString(wallpaper, L"path"); theme.wallpaperOpacity = requiredNumber(wallpaper, L"opacity"); theme.panelOpacity = requiredNumber(wallpaper, L"panelOpacity");

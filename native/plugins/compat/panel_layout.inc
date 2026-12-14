@@ -58,9 +58,12 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily) => {
     mirrorPalette(defaults);
     const baseDefaults = defaults;
     const paletteKey = Symbol.for("betterphoenix.palette");
-    let lastPalette;
+    const overridesKey = Symbol.for("betterphoenix.paletteOverrides");
+    let lastPalette, colorOverrides;
     function refreshPalette() {
         const palette = document[paletteKey];
+        // A reset can leave the base palette untouched.
+        colorOverrides = document[overridesKey];
         if (palette === lastPalette) return;
         lastPalette = palette;
         defaults = Object.create(baseDefaults);
@@ -451,6 +454,9 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         }
         const inline=declarations(Object.entries(node.style||{}));
         Object.assign(style,inline.normal,priority,inline.important);
+        // A personal choice wins on the root only. Local variables on
+        // descendants still belong to the original theme or component.
+        if (!parent && colorOverrides) Object.assign(style,colorOverrides);
         if (style.display==="none") return;
         const vars = Object.create(parent?.vars ?? defaults);
         for (const k of Object.keys(style)) {

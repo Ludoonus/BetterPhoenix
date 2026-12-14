@@ -6,6 +6,7 @@
 #include "theme_library.hpp"
 #include "addon_import.hpp"
 #include <shlobj.h>
+#include <ColorDlg.h>
 #pragma comment(lib,"shell32.lib")
 #include "quick_css.hpp"
 #include "client_refresh.hpp"
@@ -452,6 +453,173 @@ void verifyThemeZip(const fs::path& exe,const fs::path& parent,const fs::path& i
         model.imageInfo(model.load().wallpaperAsset).width==8,"Offline restart lost ZIP theme or retained archive access");
     close(app);
     std::puts("PASS theme ZIP mixed picker nested CSS limits image consent changed archive and offline restart");
+}
+
+// All messages go to the color dialog of this disposable manager.
+void pickColor(OwnedApp& app,int button,COLORREF initial,std::optional<COLORREF> choice,bool useHex=false) {
+    require(PostMessageW(control(app,button),BM_CLICK,0,0)!=FALSE,"Open system color picker");
+    HWND dialog{};
+    wait(app,[&]{
+        HWND found{};
+        while ((found=FindWindowExW(nullptr,found,L"#32770",nullptr))) {
+            DWORD pid{};
+            GetWindowThreadProcessId(found,&pid);
+            if (pid!=app.pid || GetWindow(found,GW_OWNER)!=app.window || !IsWindowVisible(found) ||
+                !GetDlgItem(found,COLOR_RED) || !GetDlgItem(found,COLOR_GREEN) || !GetDlgItem(found,COLOR_BLUE)) continue;
+            dialog=found;
+            return true;
+        }
+        return false;
+    },"System color picker not found on the test manager");
+    const auto channels=[&](COLORREF color) {
+        return text(GetDlgItem(dialog,COLOR_RED))==std::to_wstring(GetRValue(color)) &&
+            text(GetDlgItem(dialog,COLOR_GREEN))==std::to_wstring(GetGValue(color)) &&
+            text(GetDlgItem(dialog,COLOR_BLUE))==std::to_wstring(GetBValue(color));
+    };
+    wait(app,[&]{return channels(initial);},"The color picker did not start at the displayed color");
+    const auto hex=GetDlgItem(dialog,4710);
+    const auto matches=[&](COLORREF color) {
+        wchar_t code[8]{};
+        swprintf_s(code,L"#%02X%02X%02X",GetRValue(color),GetGValue(color),GetBValue(color));
+        return hex && IsWindowVisible(hex) && text(hex)==code;
+    };
+    require(matches(initial),"Hex must start at the visible color");
+    if (useHex) {
+        const auto input=[&](const wchar_t* value) {
+            require(send(hex,WM_SETTEXT,0,reinterpret_cast<LPARAM>(value))!=0,"Replace hex field");
+        };
+        HWND ok=GetDlgItem(dialog,IDOK);
+        for (const auto bad:{L"",L"##ABC",L"99FG00",L"#FFAA7780",L"12 34 56",L"#123456                                            Z"}) {
+            input(bad);
+            require(!IsWindowEnabled(ok) && channels(initial),"Invalid hex changed RGB or enabled OK");
+        }
+        input(L"#aB3");
+        wait(app,[&]{return IsWindowEnabled(ok) && channels(RGB(170,187,51));},"Short hex did not update RGB");
+        input(L" 1752bf ");
+        wait(app,[&]{return IsWindowEnabled(ok) && channels(RGB(23,82,191));},"Hex paste did not update RGB");
+        if (choice) require(channels(*choice),"Unexpected confirmation color");
+    } else if (choice) {
+        const auto edit=[&](int id,BYTE channel) {
+            const auto value=std::to_wstring(channel);
+            send(GetDlgItem(dialog,id),WM_SETTEXT,0,reinterpret_cast<LPARAM>(value.c_str()));
+        };
+        edit(COLOR_RED,GetRValue(*choice));
+        edit(COLOR_GREEN,GetGValue(*choice));
+        edit(COLOR_BLUE,GetBValue(*choice));
+        wait(app,[&]{return channels(*choice) && matches(*choice);},"RGB controls failed to update hex");
+    }
+    require(PostMessageW(GetDlgItem(dialog,choice ? IDOK : IDCANCEL),BM_CLICK,0,0)!=FALSE,"Finish native color dialog");
+    wait(app,[&]{return !IsWindow(dialog) && IsWindowEnabled(app.window);},"Color picker remained open");
+}
+
+void selectRestore(OwnedApp& app,WPARAM key) {
+    // Address only the menu loop on this test manager's UI thread. Avoid
+    // moving the pointer, changing the foreground window or injecting input.
+    const DWORD ui=GetWindowThreadProcessId(app.window,nullptr);
+    const auto popup=[&] {
+        GUITHREADINFO info{sizeof(info)};
+        return GetGUIThreadInfo(ui,&info) && info.hwndMenuOwner==app.window && (info.flags&GUI_INMENUMODE);
+    };
+    require(PostMessageW(control(app,208),BM_CLICK,0,0)!=FALSE,"Open the restore menu");
+    wait(app,popup,"Restore options did not open");
+    const auto press=[&](WPARAM code) {
+        require(PostMessageW(app.window,WM_KEYDOWN,code,1)!=FALSE,"Select restore option");
+    };
+    press(key);
+    if (key!=VK_ESCAPE) press(VK_RETURN);
+    wait(app,[&]{return !popup();},"Restore options stayed open");
+}
+
+void verifyPersonalColors(const fs::path& exe,const fs::path& parent) {
+    const auto root=parent/L"Color choices";
+    require(fs::create_directories(root),"Expected a new color test profile");
+    const auto file=root/L"Evening.theme.css";
+    const std::string original=":root{--bg-primary:#426887;--accent:#cba742;}";
+    std::ofstream(file,std::ios::binary)<<original;
+    Model model(root);
+    auto theme=preset(0);
+    theme.layers={{theme_library::imported(theme_source::read(file)),true}};
+    theme.quickCss=":root{--accent:#336699;}\n";
+    model.save(theme);
+    OwnedApp app;
+    const auto start=[&]{
+        launch(app,exe,root);
+        wait(app,[&]{return IsWindowEnabled(control(app,204)) && IsWindowVisible(control(app,204));},
+            "Open the Appearance page");
+    };
+    const auto expected=[&](const wchar_t* caption,bool custom){
+        wait(app,[&]{
+            return text(control(app,204))==caption && (IsWindowVisible(control(app,208))!=FALSE)==custom;
+        },"Incorrect color source, code or restore state");
+    };
+    start();
+    expected(L"Accent, #336699, Quick CSS",false);
+    require(text(control(app,202))==L"Chat, #426887, Theme","Imported color source missing");
+    pickColor(app,204,RGB(51,102,153),{},true);
+    expected(L"Accent, #336699, Quick CSS",false);
+    const auto chosen=RGB(23,82,191);
+    pickColor(app,204,RGB(51,102,153),chosen,true);
+    expected(L"Accent, #1752BF, Custom",true);
+    click(app,131);
+    expected(L"Accent, #1752BF, Custom",true);
+    save(app,model,[&](const Theme& t){
+        return t.colorOverrides[4]==chosen && t.colors==preset(1).colors && t.quickCss==theme.quickCss &&
+            quick_css::compileProfile(t).theme.colors[4]==chosen;
+    });
+    close(app);
+    start();
+    expected(L"Accent, #1752BF, Custom",true);
+    pickColor(app,204,chosen,{});
+    const auto customizeChat=[&] {
+        pickColor(app,202,RGB(66,104,135),RGB(1,2,3));
+        wait(app,[&]{return text(control(app,202))==L"Chat, #010203, Custom";},"Chat override missing");
+    };
+    const auto checkChat=[&] {
+        wait(app,[&]{return text(control(app,202))==L"Chat, #426887, Theme";},"Chat did not return to its theme");
+    };
+    customizeChat();
+    selectRestore(app,VK_ESCAPE);
+    expected(L"Accent, #1752BF, Custom",true);
+    require(text(control(app,202))==L"Chat, #010203, Custom","Dismissing the menu discarded an edit");
+    selectRestore(app,VK_DOWN);
+    checkChat();
+    expected(L"Accent, #1752BF, Custom",true);
+    customizeChat();
+    selectRestore(app,VK_UP);
+    checkChat();
+    expected(L"Accent, #336699, Quick CSS",false);
+    pickColor(app,204,RGB(51,102,153),chosen);
+    expected(L"Accent, #1752BF, Custom",true);
+    std::puts("PASS native restore menu cancel one role and all roles");
+    std::puts("PASS native picker hex paste shorthand invalid input bidirectional RGB and cancel");
+    click(app,208);
+    expected(L"Accent, #336699, Quick CSS",false);
+    const auto draft=[&](const wchar_t* css) {
+        click(app,105);
+        require(send(control(app,820),WM_SETTEXT,0,reinterpret_cast<LPARAM>(css))!=0,"Replace Quick CSS");
+        click(app,100);
+    };
+    draft(L":root{--accent:#135;}");
+    require(text(control(app,204))==L"Accent, #113355, Quick CSS","Old swatch after leaving Quick CSS");
+    draft(L":root{--accent:");
+    const auto fallback=preset(1).colors[4];
+    pickColor(app,204,fallback,chosen,true);
+    expected(L"Accent, #1752BF, Custom",true);
+    draft(wide(theme.quickCss).c_str());
+    expected(L"Accent, #1752BF, Custom",true);
+    click(app,208);
+    expected(L"Accent, #336699, Quick CSS",false);
+    std::puts("PASS native immediate Quick CSS navigation incomplete draft custom color and recovery");
+    const auto base=preset(1).colors[0];
+    pickColor(app,200,base,RGB(0,0,0));
+    require(text(control(app,200))==L"Server rail, #000000, Palette","An unstyled slot must edit the base palette");
+    save(app,model,[&](const Theme& t){
+        return !t.overrideMask() && !t.colors[0] && t.quickCss==theme.quickCss && t.layers.size()==1 &&
+            t.layers.front().source->original==original && quick_css::compileProfile(t).theme.colors[4]==RGB(51,102,153);
+    });
+    close(app);
+    require(pluginBytes(file)==original,"Color edits changed the original stylesheet");
+    std::puts("PASS native active swatches picker cancel edit preset restart restore and unchanged sources");
 }
 
 void verifyThemeLibrary(const fs::path& exe,const fs::path& parent,const fs::path& input) {
@@ -2490,6 +2658,7 @@ int wmain(int argc, wchar_t** argv) {
         std::puts("Checking theme and add-on imports");
         verifyThemeZip(executable, workspace, inputWorkspace);
         verifyThemeLibrary(executable, workspace, inputWorkspace);
+        verifyPersonalColors(executable,workspace);
         verifyAddonImport(executable, workspace, inputWorkspace);
         verifyLocalCommands(executable,workspace);
         verifyPluginZip(executable, workspace, inputWorkspace);

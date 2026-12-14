@@ -73,6 +73,7 @@ const sources = [
     hash: '70981accbba0a5c737b75c0ea277944c5d383b19eb98c62ce372bf5b49892756',
     expectedPalette: '8 #16181d #16181d #1c1f26 #1c1f26 #46aec5 #53607933 #8592ad #363d49',
     overWallpaper: '8 #16181d #16181d #1c1f26 #1c1f26 #46aec5 #53607933 #8592ad #363d49',
+    standalone: 'midnight.css',
     sheets: [
       ['midnight.css', 'https://refact0r.github.io/midnight-discord/build/midnight.css',
         '2acac37c71ec7cfd8044c57705d87cad77dffbefed42bb3131d563f7602d6592']
@@ -218,7 +219,7 @@ if (args.length !== 1 || (args[0].startsWith('-') && args[0] !== '--download'))
 const build = await realpath(path.dirname(compiler));
 const folder = await mkdtemp(path.join(build, 'pinned-themes-'));
 try {
-  for (const { name, hover, hint, typography, ink, switches, motion, url, hash, accent, text, muted, wallpaper, sheets, expectedPalette, overWallpaper } of sources) {
+  for (const { name, hover, hint, typography, ink, switches, motion, url, hash, accent, text, muted, wallpaper, sheets, standalone, expectedPalette, overWallpaper } of sources) {
     const file = path.basename(new URL(url).pathname);
     const bytes = args[0] === '--download' ? await download(url) : await readFile(path.join(args[0], file));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), hash, name + ' source mismatch');
@@ -261,8 +262,8 @@ try {
         await writeFile(local, snapshot, { flag: 'wx' });
         pairs.push(address, local);
       }
-      const inspect = option => {
-        const result = spawnSync(compiler, [option, input, ...pairs], { encoding: 'utf8', windowsHide: true, timeout: option === '--benchmark-linked' ? 120000 : 10000 });
+      const inspect = (option, files = [input, ...pairs]) => {
+        const result = spawnSync(compiler, [option, ...files], { encoding: 'utf8', windowsHide: true, timeout: option === '--benchmark-linked' ? 120000 : 10000 });
         if (result.error) throw result.error;
         assert.equal(result.status, 0, result.stderr);
         return result.stdout.trim().replaceAll('\r\n', '\n');
@@ -279,6 +280,13 @@ try {
             assert.ok(sheet.includes(declaration), name + ' lost a font declaration ' + declaration);
           if (player) await checkPlayer(build, folder, name, sheet, hover, hint);
           if (settings) await checkSettings(build, folder, name, sheet, repository, switches, motion);
+        }
+        if (standalone) {
+          const local = path.join(folder, standalone);
+          assert.ok(pairs.includes(local), 'Check the standalone file hash before compiling');
+          const defaults = inspect('--linked-palette', [local]);
+          assert.equal(defaults, expectedPalette, standalone + ' lost its registered defaults');
+          console.log(name + ' | standalone CSS defaults ' + defaults[0] + '/8 roles without entry overrides');
         }
         const palette = inspect('--linked-palette');
         assert.equal(palette, expectedPalette, name + ' linked palette or alpha changed');

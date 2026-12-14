@@ -2,6 +2,12 @@
 
 ## 0.1.32 — 2026-12-14
 
+- Retain the last verified panel position across long drags and handle changing control heights. Check [movement and layout](docs/PERFORMANCE.md#moving-panels-and-changing-controls) with the original player in a moving Windows test client.
+- Show each active color, its hex value and its source in [Appearance](docs/GETTING_STARTED.md#change-a-theme-color). Edit theme colors independently and restore one or all without changing the original files.
+- Accept three or six hex digits in the Windows picker. Keep RGB in sync, preserve Cancel and flag invalid input.
+- Refresh colors when leaving Quick CSS. Keep a personal edit through an incomplete rule, a preset change and a restart.
+- Apply personal color choices to plugin root variables. Respect component-specific colors and restore the underlying palette on the next paint.
+- Read keyword defaults in named CSS style queries. Verify the complete, unmodified midnight stylesheet maps eight native roles without an entry file.
 - Schedule the first plugin paint after startup. Let the renderer confirm a frame immediately and retain the older timer fallback. See the [startup comparison](docs/PERFORMANCE.md#first-frame-comparison).
 - Add **Sync panels…** to the Plugins page when a visible panel is separate. It opens the [connection controls](docs/GETTING_STARTED.md#2-connect) and leaves Discord running.
 - Animate plugin translations and colors, including inherited paint and SVGs. Respect reduced motion. Verify the unchanged Vencord switch across three imported themes.

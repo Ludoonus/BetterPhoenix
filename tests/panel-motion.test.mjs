@@ -28,12 +28,31 @@ function create(css, props = {}, children = [], parseColor = () => assert.fail("
   const document = { body, head: { childNodes: [{ tagName: 'STYLE', textContent: css }] } };
   const renderer = runInNewContext(source(layout), { document, window: { innerWidth: 1200, innerHeight: 800 } }, { timeout: 1000 })(parseColor,measure);
   return {
+    document,
     paint(time, reduced = false) { return renderer.paint(320, false, '', time, reduced); },
     click(x,y) { return renderer.event(x,y,'click'); },
     move(x,y) { return renderer.event(x,y,'hover'); },
     hover(on, y = 15) { renderer.event(on ? 15 : -1, on ? y : -1, 'hover'); }
   };
 }
+
+test('personal colors override root declarations, leave local colors intact and restore on the next paint', () => {
+  const css = ':root{--background-primary:#bbaadd!important}' +
+    '.box{height:32px;background:var(--background-primary)}' +
+    '.inside{--background-primary:#123456;height:12px;background:var(--background-primary)}';
+  const ui = create(css, { className: 'box' }, [{ tagName: 'DIV', className: 'inside', childNodes: [] }]);
+  const palette = Symbol.for('betterphoenix.palette');
+  const overrides = Symbol.for('betterphoenix.paletteOverrides');
+  const fill = time => Array.from(ui.paint(time)[1]).filter(op => op[0] === 0).map(op => op[5] & 0xffffff);
+  ui.document[palette] = Object.freeze({ '--background-primary': '#804020' });
+  assert.deepEqual(fill(0), [0xbbaadd, 0x123456]);
+  ui.document[overrides] = ui.document[palette];
+  assert.deepEqual(fill(1), [0x804020, 0x123456]);
+  ui.document[overrides] = Object.freeze({ '--background-primary': '#000000' });
+  assert.deepEqual(fill(2), [0x000000, 0x123456]);
+  delete ui.document[overrides];
+  assert.deepEqual(fill(3), [0xbbaadd, 0x123456]);
+});
 
 test('flex children inherit wrapping in cascade order and grow the enclosing button', () => {
   const paint = css => {

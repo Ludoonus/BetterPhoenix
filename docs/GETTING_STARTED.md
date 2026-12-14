@@ -36,7 +36,7 @@ The manager can edit and export themes independently of Discord. Phoenix mobile 
 
 ## Make it yours
 
-1. In **Appearance**, start with Ember, Midnight or Moss, name the theme and choose palette colors using the native dialogs.
+1. In **Appearance**, start with Ember, Midnight or Moss. Name your theme and [choose a color](#change-a-theme-color).
 2. In **Background**, choose or drop a local image, or use **Ctrl+V** to paste a PNG or bitmap. **Ctrl+Z** restores the last image and its crop after replacement or removal.
 3. Choose **Fill** to cover the window or **Fit** to show the whole image. Drag the image or press **Ctrl + arrow keys** to move it. **Zoom** goes from 100% to 400%. If the picture already fits along an axis, zoom in to move it along that axis. **Reset crop** returns to centered Fill. Switching modes also resets zoom and position.
 4. Start with background opacity at 100% and panel opacity at 40% to see the image through chat. Raising panel opacity can make text easier to read unless a stylesheet sets a lower limit. To hide the image everywhere, remove it.
@@ -47,13 +47,31 @@ The preview shows image framing. It uses the connected window's proportions when
 
 Images are fully decoded before acceptance, with source limits of **20 MiB / 32 megapixels**. Supported EXIF orientation is applied and output is a PNG with a longest edge of at most **4096 pixels**. Input formats depend on available Windows WIC codecs; animated images use their first frame. Invalid replacements keep the prior image.
 
+### Change a theme color
+
+Open **Appearance** and select a swatch. The name under each color tells you where it came from.
+
+![Active colors from a theme, Quick CSS and personal choices in the native manager](images/active-colors.png)
+
+| Source | What happens when you choose a color |
+| --- | --- |
+| Palette | You edit the starting palette. Selecting another preset replaces it. |
+| Theme or Quick CSS | Your choice becomes **Custom**. The CSS stays intact. |
+| Custom | You change your saved choice. It stays in place when you switch presets or reorder themes. |
+
+In the Windows picker, paste `#1752BF` or `#FA7` into **Hex color**. The leading `#` is optional. RGB and hex update together. Select **OK** to preview, then **Save and apply** to keep the change. **Cancel** leaves the swatch alone. Use [CSS transparency](#panel-and-border-transparency) for translucent colors. The picker sets an opaque color.
+
+**Restore colors** returns one custom color to the current theme, Quick CSS or starting palette. With several choices, select the color to restore or choose **Restore all colors**. Restoring a color also restores any transparency supplied by the current CSS.
+
+If you see **CSS preview paused**, open **Themes** or **Quick CSS** and review the error or pending link. The swatches show the starting palette and any personal choices while the sheet is incomplete. An edit made during the pause stays **Custom** when the preview resumes.
+
 ## Install and manage themes
 
 **Available in v0.1.14 and later.** On v0.1.13 and earlier, use [Quick CSS](#quick-css-and-plugins-in-the-new-preview) to edit a single copy.
 
 1. Open **Themes**. Drop a `.theme.css` file, a plain CSS file, a local folder or a ZIP onto the list. You can also choose **Add theme** or paste a direct HTTPS stylesheet address and choose **Add link**. Try [Lagoon](../examples/Lagoon.theme.css) for a self-contained example.
 2. If the theme uses other stylesheets, choose **Load linked CSS**. Review each site. If a download refers to another site, BetterPhoenix asks again before contacting it. Choose **No** to cancel the import or refresh. A file that contains only links starts disabled until you load its styles and enable it.
-3. Select a row. Use **Enable** or **Disable**, then **Move up** or **Move down**. Enabled styles load from top to bottom. Quick CSS comes last. CSS specificity and `!important` still apply. The swatches show the combined palette.
+3. Select a row. Use **Enable** or **Disable**, then **Move up** or **Move down**. Enabled styles load from top to bottom. Quick CSS follows them. CSS specificity and `!important` still apply. The swatches also include personal colors from **Appearance**.
 4. For an image, choose **Use background** on the theme that provides it. Check the source and approve the image separately. A saved background is independent of theme order. Change or remove it on **Background**.
 5. Choose **Save and apply** or press **Ctrl+S**. Theme previews can already affect plugin panels and the current-page outline. The native palette needs a [connected Phoenix client](#use-the-native-windows-renderer).
 
@@ -73,7 +91,7 @@ In v0.1.18 or later, choose **Details** on **Themes** or **Quick CSS**. The list
 
 - **Go to line** selects the declaration in Quick CSS. This also works on an incomplete rule.
 - For a theme file, use **Show theme** to select its library row. A line marked **combined CSS** belongs to the expanded stylesheet, including approved imports. It can differ from the original file.
-- **Appearance** means the color still comes from your palette. **Midpoint** marks a gradient sampled for a solid Phoenix accent. Matching plugin panels can still draw the full supported gradient.
+- **Appearance** is your starting palette. **Custom** is a personal choice. Select it to see which source [Restore colors](#change-a-theme-color) will reveal. **Midpoint** marks a solid accent sampled from a gradient. A plugin panel can still draw the supported gradient.
 - **Back** closes the list. Opening details does not save or download anything. At most 48 skipped rules are listed.
 
 ![The native theme details list shows the source of each color and explains the sampled accent](../assets/screenshots/theme-details.png)
@@ -109,7 +127,7 @@ Open **Quick CSS** to paste a snippet, choose **Import CSS**, or drop a local UT
 }
 ```
 
-Overrides sit above your Appearance palette. **Clear CSS** and save to reveal enabled themes or, with no themes enabled, the Appearance palette. Import copies the text into the editor and leaves the original file unchanged. The editor reports mapped colors and skipped rules or variables. The eight swatches show the palette that will be saved. They include your existing colors wherever a theme has no supported override. Local imports are copied on open. For themes that rely on external stylesheets, check the palette count before saving. [See the results for three original themes](IMPLEMENTATION_STATUS.md#unmodified-theme-entry-files). External edits do not change the saved copy. A failed save preserves the previous theme.
+Quick CSS follows enabled themes. **Clear CSS** removes your draft and reveals styles underneath. [Custom colors](#change-a-theme-color) stay active until you restore them. Importing a file copies its text and local imports into the editor. Changes to the original file stay separate. Review the swatches and skipped rules before saving, especially for themes with [linked stylesheets](IMPLEMENTATION_STATUS.md#unmodified-theme-entry-files). A failed save preserves the previous theme.
 
 To try a complete local example, download [Lagoon.theme.css](../examples/Lagoon.theme.css) and drop it into **Quick CSS**. The chat turns dark blue and the accent turns mint. The optional SpotifyControls rules use the same mint color at 90% opacity and give the Play and Pause icons a gold fill.
 
@@ -186,7 +204,7 @@ A module selector can include the original class hash or a class prefix such as 
 
 Use the **Mode** menu in **Quick CSS** to select Dark, Light, Darker or Midnight. This selects the matching Discord class in the stylesheet. It leaves Discord’s own appearance preference alone. Dark is the default for older profiles. **Save and apply** remembers your selection, and changing the mode leaves the CSS text intact.
 
-BetterPhoenix reads supported palette variables from `html`, `:root`, `body` and the selected theme class. It handles simple `:is()` and `:where()` lists, light and dark `prefers-color-scheme` queries and a named root container with one custom property test. [See the exact coverage](IMPLEMENTATION_STATUS.md#css-modes-and-palette-coverage). If a theme sets a translucent surface under a mode or body rule, the manager keeps the underlying palette color and reports the skipped value. Direct palette overrides under `:root` still require opaque colors.
+BetterPhoenix reads supported palette variables from `html`, `:root`, `body` and the selected theme class. It understands simple `:is()` and `:where()` lists, light and dark `prefers-color-scheme` queries, and a single named `@container` style test. If a theme registers a keyword like `on` or `off` with `@property`, its default can activate that test. [See the exact coverage](IMPLEMENTATION_STATUS.md#css-modes-and-palette-coverage) and [transparency rules](#panel-and-border-transparency).
 
 ### Open a theme ZIP
 

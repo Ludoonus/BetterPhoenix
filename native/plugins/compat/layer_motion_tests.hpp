@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include "account_stack.hpp"
+#include "account_anchor.hpp"
 #include "layer_motion.hpp"
 #include "panel_occlusion.hpp"
 #include <chrono>
@@ -82,7 +83,46 @@ inline bool followClientMoves(compat::JsCompatRuntime& runtime,HWND client,HWND 
 }
 // Use only offscreen windows owned by this test process. No desktop or
 // third-party application needs to be open for the region and order gates.
+inline bool accountFreshness() {
+    compat::panel::AccountFreshness age;
+    const RECT original{10,720,330,780},shifted{5,685,325,745};
+    RECT slot=original;
+    if (age.usable(1,true)) return false;
+    age.confirm(100);
+    if (!age.usable(2100,false) || age.usable(2101,true)) return false;
+    age.confirm(100);
+    for (ULONGLONG now=150;now<=5100;now+=50)
+        if (age.translated(now,true,slot,shifted) || !age.usable(now,true) || !EqualRect(&original,&slot))
+            return false;
+    // Neither the 5 px horizontal drift nor the 3 px vertical drift from
+    // this reply should be applied to the anchored client coordinates.
+    const RECT expanded{10,620,330,780};
+    if (!age.translated(5150,true,slot,{15,623,335,783}) || !EqualRect(&expanded,&slot) ||
+        !age.translated(5200,true,slot,shifted) || !EqualRect(&original,&slot)) return false;
+    // The short extension cannot cross DPI or viewport changes, outlive a
+    // stalled provider, or renew a position whose verification expired.
+    if (age.usable(5200,false) || !age.usable(5450,true) || age.usable(5451,true) ||
+        !age.translated(5500,true,slot,shifted) || age.usable(5500,true) || !IsRectEmpty(&slot)) return false;
+    for (bool same:{false,true}) {
+        slot=original;
+        age.confirm(100);
+        age.translated(2050,true,slot,shifted);
+        if (!age.usable(2200,true) || age.translated(2201,same,slot,same ? RECT{} : shifted) ||
+            age.usable(2201,true)) return false;
+    }
+    for (const auto& changed:{RECT{10,620,345,780},RECT{10,20,330,880}}) {
+        slot=original;
+        age.confirm(200);
+        if (!age.translated(250,true,slot,changed) || age.usable(250,true) || !IsRectEmpty(&slot)) return false;
+        age.confirm(300);
+        if (!age.usable(300,true)) return false;
+    }
+    std::puts("PASS sustained account movement expiry resize changed controls and recovery");
+    return true;
+}
+
 inline bool windowReservations(HWND client) {
+    if (!accountFreshness()) return false;
     using namespace bp::compat::panel;
     POINT origin{};
     DWORD pid{};

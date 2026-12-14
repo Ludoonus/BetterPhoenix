@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -45,6 +46,15 @@ struct Theme {
     std::wstring cssMode = L"dark";
     std::vector<ThemeLayer> layers;
     std::string quickCss; // Always follows enabled themes in the cascade.
+    // Keep manual choices separate from both the base palette and sources.
+    // Clearing a choice restores the current cascade, including transparency.
+    std::array<std::optional<COLORREF>,8> colorOverrides{};
+    unsigned overrideMask() const {
+        unsigned mask=0;
+        for (size_t i=0;i<colorOverrides.size();++i)
+            if (colorOverrides[i]) mask|=1u<<i;
+        return mask;
+    }
 };
 
 struct ImageInfo {

@@ -13,8 +13,8 @@ BetterPhoenix is a **Windows desktop preview**. Its Windows desktop app runs nat
 
 | Feature | Implemented behavior | Scope / remaining gap |
 | --- | --- | --- |
-| Desktop controls | Native preset/color dialogs, name, rounding, image picker, drop, paste, undo, opacity, save/export and client discovery | Plugin settings depend on the controls exposed by the addon. [Supported settings](LOCAL_PLUGINS.md#change-plugin-settings) |
-| Eight palette colors | Shared versioned theme document and native tokens | Graphics matching/geometry heuristics can miss or group elements; no semantic selectors |
+| Desktop controls | Native presets, [hex and RGB editing](GETTING_STARTED.md#change-a-theme-color), name, rounding, image picker, drop, paste, undo, opacity, save/export and client discovery | Plugin settings depend on the controls exposed by the addon. [Supported settings](LOCAL_PLUGINS.md#change-plugin-settings) |
+| Eight palette colors | Per-color sources, reversible custom choices and shared plugin variables | The picker sets opaque colors. [CSS supports transparency](GETTING_STARTED.md#panel-and-border-transparency). Phoenix can group elements that share a color or geometry. |
 | Local wallpaper | Full desktop WIC decode; normalized PNG; source-name/dimension metadata; preview | Fit, Fill, drag, Ctrl + arrows and 100–400% zoom. Placement travels in the native configuration. |
 | [Theme wallpaper](GETTING_STARTED.md#use-a-theme-background) | Import a supported image from Quick CSS for offline use | Linked stylesheets and remote images require separate approval. Some CSS layouts cannot be reproduced. |
 | [Plugin notices](VENCORD_COMPAT.md#notices) | Text, buttons, dismissal and timeouts in a native panel | Panels from separate plugins may overlap. Animation and exact visual parity are unverified. |

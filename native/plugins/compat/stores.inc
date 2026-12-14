@@ -165,7 +165,8 @@ R"STORES(
                 return list;
             };
         }
-        function appearance(theme,colors,gradient,tokens) {
+        function appearance(theme,colors,gradient,tokens,overrides) {
+            document[Symbol.for("betterphoenix.paletteOverrides")]=overrides ? Object.freeze(overrides) : undefined;
             document[Symbol.for("betterphoenix.palette")]=tokens ? Object.freeze(tokens) : undefined;
             const previous=themeState, oldScheme=scheme();
             const palette=previous.theme!==theme || !!previous.colors!==!!colors ||

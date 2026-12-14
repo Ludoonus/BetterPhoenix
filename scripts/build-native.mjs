@@ -437,6 +437,8 @@ async function build(config) {
           if (!entry) {
             if (!result.stdout.includes('PASS offline source fixture has no Windows media provider'))
               throw Error('The offline component test did not isolate Windows media.');
+            if (!result.stdout.includes('PASS original panel sustained drag samples='))
+                throw Error('Missing sustained native panel movement test.');
             if (!result.stdout.includes('PASS original panel follows external account growth and collapse with live hits'))
               throw Error('Missing external account layout test.');
             if (!result.stdout.includes('PASS panel composition channel exact CSS pixels and detach'))
@@ -486,6 +488,7 @@ async function build(config) {
             motion.length !== 3 || motion.some(line => !line.includes('moves=64 frame_uploads=0')) ||
             motion.filter(line => line.includes('companion=1')).length !== 2 ||
             !spotifyLive.stdout.includes('PASS native focused row yields only the overlapping slot and preserves menu cutouts') ||
+            !spotifyLive.stdout.includes('PASS sustained account movement expiry resize changed controls and recovery') ||
             !spotifyLive.stdout.includes('PASS independent panel stacks, resize, chained movement and hide notification') ||
             !spotifyLive.stdout.includes('PASS account padding blocks hidden clicks, wheel reveals list, same window and restored hits') ||
             !spotifyLive.stdout.includes('PASS native layer stack resize retirement and 100 menu cutouts without GDI growth') ||
@@ -537,6 +540,7 @@ async function build(config) {
             !bd.stdout.includes('PASS BetterDiscord three independent documents resize, removal and restoration without sibling uploads') ||
             !bd.stdout.includes('PASS BetterDiscord fractional viewport insets and return to flow') ||
             !bd.stdout.includes('PASS BetterDiscord borders shorthand cascade nested variables sides radius hit box reflow and removal') ||
+            !bd.stdout.includes('PASS personal palette root precedence descendant CSS retained live reset and invalid packets') ||
             !bd.stdout.includes('PASS palette aliases native pixels live alpha plugin precedence and reset') ||
             !bd.stdout.includes('PASS bidirectional legacy palette names inherit, resolve in scope, preserve explicit colors and reset') ||
             !bd.stdout.includes('PASS shared speech voice list, bounded queue, events, cancellation and release') ||
@@ -635,11 +639,13 @@ async function build(config) {
         if (!result.stdout.includes('PASS automation startup retries transient errors and stops on shutdown') ||
             !result.stdout.includes('PASS native CSS alpha surfaces borders slider solid fallback export and reset') ||
             !result.stdout.includes('PASS native CSS cascade theme modes container inheritance alpha and renderer colors') ||
+            !result.stdout.includes('PASS native keyword registrations defaults inheritance layer order invalid input and query isolation') ||
             !result.stdout.includes('PASS linked CSS explicit hosts relative cache limits denial and offline palette') ||
             !result.stdout.includes('PASS native CSS background shorthand alignment size projection and reset') ||
             !result.stdout.includes('PASS relative images nested source bases modes local boundaries and separate remote approval') ||
             !result.stdout.includes('PASS local CSS imports nested order repeats comments offline limits containment and cycles') ||
             !result.stdout.includes('PASS native OKLab OKLCH sRGB gamut hue alpha variables and accent priority') ||
+            !result.stdout.includes('PASS personal colors theme sources CSS gradient alpha single restore save export and invalid values') ||
             !result.stdout.includes('PASS native CSS surface selectors role cascade clip nesting inheritance ambiguity and wallpaper export') ||
             !result.stdout.includes('PASS long portable path atomic save replacement reopen export and cleanup') ||
             !result.stdout.includes('PASS native relative RGB HSL arithmetic inherited alpha dimensions and invalid formulas') ||
@@ -687,6 +693,10 @@ async function build(config) {
         const uiResult = await run('test-desktop-window-controls', uiTests, [path.join(stageDist, 'betterphoenix.exe'), uiWorkspace], [0], 90000);
         if (!uiResult.stdout.includes('PASS ZIP selection cancel original TSX CSS BetterDiscord source identity limits duplicates') ||
             !uiResult.stdout.includes('PASS theme ZIP mixed picker nested CSS limits image consent changed archive and offline restart') ||
+            !uiResult.stdout.includes('PASS native active swatches picker cancel edit preset restart restore and unchanged sources') ||
+            !uiResult.stdout.includes('PASS native restore menu cancel one role and all roles') ||
+            !uiResult.stdout.includes('PASS native picker hex paste shorthand invalid input bidirectional RGB and cancel') ||
+            !uiResult.stdout.includes('PASS native immediate Quick CSS navigation incomplete draft custom color and recovery') ||
             !uiResult.stdout.includes('PASS desktop theme library originals order toggle undo duplicate approvals Quick CSS restart isolation') ||
             !uiResult.stdout.includes('PASS desktop CSS mode selection saved renderer color and source restart') ||
             !uiResult.stdout.includes('PASS desktop linked CSS named host default deny editor preserved') ||
