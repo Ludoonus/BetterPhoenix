@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include <chrono>
 
 namespace bp::test {
 // Verify the worker's actual bitmap, hit testing and native window dimensions.
@@ -44,18 +45,34 @@ inline bool betterDiscordNotices(HWND client, const fs::path& workspace) {
         std::printf("FAIL notice activation: %ls %ls\n",runtime.error().c_str(),runtime.lastError().c_str());
         return false;
     }
-    if (!noticeFrame(runtime,client,RGB(250,168,26)) ||
-        runtime.debugRun("document.querySelector('.bd-notice-content')?.textContent")!="Unsaved changes" ||
-        !clickPanel(runtime,client,720,18) || runtime.debugRun("actions.join()")!="saved,closed" ||
-        runtime.overlayVisible()) return false;
+    const auto fail=[&](const char* test) {
+        const auto message=runtime.lastError();
+        const auto actions=runtime.debugRun("actions.join()");
+        std::printf("FAIL notice %s visible=%d actions=%s error=%ls\n",test,int(runtime.overlayVisible()),
+            actions.c_str(),message.c_str());
+        return false;
+    };
+    if (!noticeFrame(runtime,client,RGB(250,168,26))) return fail("warning pixels");
+    if (runtime.debugRun("document.querySelector('.bd-notice-content')?.textContent")!="Unsaved changes") return fail("warning text");
+    if (!clickPanel(runtime,client,720,18)) return fail("save hit");
+    if (runtime.debugRun("actions.join()")!="saved,closed" || runtime.overlayVisible()) return fail("save action");
+    const auto start=std::chrono::steady_clock::now();
     runtime.debugRun("closeFirst(true); BdApi.UI.showNotice('Ready',{type:'success',timeout:120,onClose(){actions.push('expired')}})");
-    if (!noticeFrame(runtime,client,RGB(59,165,93)) || !pumpPanel(runtime,520)) return false;
-    runtime.tick();
+    if (!noticeFrame(runtime,client,RGB(59,165,93))) return fail("success pixels");
+    // The 300 ms removal timer starts inside the 120 ms expiry callback.
+    // Windows can coalesce or delay the worker tick that runs either one.
+    // Require an actual dismissal and preserve the minimum lifetime.
+    while (runtime.overlayVisible() && std::chrono::steady_clock::now()-start<std::chrono::seconds(2)) {
+        if (!pumpPanel(runtime,25)) return fail("worker pump");
+    }
+    if (std::chrono::steady_clock::now()-start<std::chrono::milliseconds(420))
+        return fail("premature removal");
     if (runtime.debugRun("actions.join()")!="saved,closed,expired" || runtime.overlayVisible() ||
-        runtime.debugRun("!document.body.firstChild && !document.head.firstChild")!="true") return false;
+        runtime.debugRun("!document.body.firstChild && !document.head.firstChild")!="true") return fail("timeout");
     runtime.debugRun("BdApi.UI.showNotice('Close',{type:'error',onClose(){actions.push('dismissed')}})");
-    if (!noticeFrame(runtime,client,RGB(237,66,69)) || !clickPanel(runtime,client,780,18) ||
-        runtime.debugRun("actions.at(-1)")!="dismissed") return false;
+    if (!noticeFrame(runtime,client,RGB(237,66,69))) return fail("error pixels");
+    if (!clickPanel(runtime,client,780,18)) return fail("close hit");
+    if (runtime.debugRun("actions.at(-1)")!="dismissed") return fail("close action");
     runtime.stop();
     if (runtime.overlayVisible()) return false;
     std::puts("PASS BetterDiscord notice pixels native action close timeout idempotence and shutdown");
