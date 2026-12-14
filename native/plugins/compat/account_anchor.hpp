@@ -280,11 +280,14 @@ private:
             if (requested || measured) misses=0;
             if (scope_==Scope::menus && popovers_.empty() && (measured || ++misses>=2)) wake_.wait(lock,ready);
             else {
-                const auto delay=scope_==Scope::menus ? 300 : cached ? (popovers_.empty()?600:300) : 2500;
+                // A provider can move a menu after its opening event. Follow
+                // changes promptly, then back off once its bounds stabilize.
+                const auto delay=changed && popovers_.count ? 32 :
+                    !popovers_.empty() || scope_==Scope::menus ? 300 : cached ? 600 : 2500;
                 wake_.wait_for(lock,std::chrono::milliseconds(delay),ready);
             }
             if (stopping_) return;
-            requested=invalidated_;
+            requested=invalidated_ || !popovers_.empty();
             invalidated_=false;
             // Batch focus changes from one menu opening. Never query UIA
             // in the callback, on the renderer or on the plugin thread.

@@ -212,6 +212,11 @@ inline bool check() {
             return false;
         }
         const auto shown=GetTickCount64()-start;
+        // Simulate a menu finishing its opening animation with no second
+        // focus, visibility or menu event. Both readers must follow it.
+        if (!MoveWindow(item->window,px(130),px(410),px(190),px(120),FALSE) ||
+            !until([&] { return cut() && !PtInRegion(surface.region,px(110),px(35)); })) return false;
+        const auto moved=GetTickCount64();
         if (!DestroyWindow(item->window)) return false;
         NotifyWinEvent(closed,client,OBJID_CLIENT,CHILDID_SELF);
         if (!until([&] {
@@ -219,7 +224,8 @@ inline bool check() {
             return b.empty() && anchor.popovers().empty() && clip.applyAtWindow(surface.layer,client,b) &&
                 GetWindowRgn(surface.layer,surface.region)==ERROR;
         }) || GetFocus()!=fg || surface.mismatch || !surface.restored) return false;
-        std::printf("Native popup role=%d open_ms=%llu restored_ms=%llu\n",role,shown,GetTickCount64()-start-shown);
+        std::printf("Native popup role=%d open_ms=%llu restored_ms=%llu moved_ms=%llu\n",
+                    role,shown,GetTickCount64()-moved,moved-start-shown);
         return true;
     };
     if (!test(UIA_MenuControlTypeId,EVENT_SYSTEM_MENUPOPUPSTART,EVENT_SYSTEM_MENUPOPUPEND) ||
