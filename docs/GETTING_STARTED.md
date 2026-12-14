@@ -345,7 +345,7 @@ Enable a plugin from **Plugins**. For themes, open **Themes**, choose which ones
 ### Start a plugin
 
 1. Start Discord Phoenix normally and leave its window visible. You can also open BetterPhoenix first.
-2. Open **Plugins**. When you see **Plugins ready**, [browse Vencord](LOCAL_PLUGINS.md#browse-vencord) or [import your own files](LOCAL_PLUGINS.md#bring-your-betterdiscord-folder). Plugins work without **Connect Phoenix**.
+2. Open **Plugins**. When you see **Plugins ready**, [browse Vencord](LOCAL_PLUGINS.md#browse-vencord) or [import your own files](LOCAL_PLUGINS.md#bring-your-betterdiscord-folder). Plugins work without **Connect Phoenix**. For smoother movement, [connect the native renderer](#2-connect).
 3. Select a plugin you trust, review its permissions and choose **Enable**. Use **Settings** if available. You can close the editor to the system tray while the plugin runs.
 
 For a quick visual check, enable the bundled Oneko and move the pointer inside Phoenix. The cat should follow without blocking clicks.
@@ -396,7 +396,9 @@ Open **Client**. BetterPhoenix looks for complete Windows x64 Phoenix installati
 
 ### 2. Connect
 
-Quit Discord if it is already running, then choose **Connect Phoenix**. This saves your theme and starts the selected client. **Advanced → Check files** checks the selected files without launching Discord. Older releases call these actions **Launch Phoenix** and **Validate files**.
+Quit Discord from the system tray, then choose **Client → Connect Phoenix**. This saves your theme and starts the selected client. **Advanced → Check files** checks the selected files without launching Discord. Older releases call these actions **Launch Phoenix** and **Validate files**.
+
+After an update, quit Discord and reconnect once to load the renderer from the updated folder. Keep the manager running from that same folder. Supported panels and sprites move with the Phoenix window automatically. If the renderer is unavailable, they can still run in separate windows and may trail during a drag. You do not need to reinstall any plugins.
 
 To use Discord without a theme, quit Discord from the system tray and choose **Open Discord normally**. Enabled plugins can still appear while the manager is open. This starts the selected installed Phoenix client directly and leaves saved settings alone. For a custom location outside the detected installations, use your Discord shortcut.
 

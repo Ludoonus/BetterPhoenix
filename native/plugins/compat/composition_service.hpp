@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include "visual_endpoint.hpp"
+#include "composition_scene.hpp"
+#include "composition_layer.hpp"
+#include <array>
+#include <memory>
+#include <vector>
+
+namespace bp::compat::panel::display {
+class Service {
+    template<class T> using Ptr=Microsoft::WRL::ComPtr<T>;
+    struct Peer {
+        HWND layer{};
+        HANDLE tag{};
+        Handle worker,mapping;
+        std::unique_ptr<FrameExchange> input;
+        std::unique_ptr<CompositionLayer> visual;
+        bool presented{};
+        ~Peer() { if (input) input->acknowledge(0); }
+    };
+    static constexpr size_t maxPeers=16;
+    Scene& scene_;
+    const std::wstring workerPath_;
+    HWND window_{};
+    unsigned generation_{};
+    Handle discover_,changed_;
+    Ptr<ID3D11Device> gpu_;
+    Ptr<ID3D11DeviceContext> context_;
+    Ptr<IDCompositionDevice> device_;
+    Ptr<IDCompositionVisual> group_;
+    std::vector<std::unique_ptr<Peer>> peers_;
+    bool failed_{};
+    ULONGLONG idleSince_{};
+
+    bool initialize() {
+        if (group_) return true;
+        Ptr<IDXGIDevice> dxgi;
+        if (FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            nullptr,0,D3D11_SDK_VERSION,&gpu_,nullptr,&context_)) || FAILED(gpu_.As(&dxgi)) ||
+            FAILED(DCompositionCreateDevice(dxgi.Get(),IID_PPV_ARGS(&device_))) ||
+            FAILED(device_->CreateVisual(&group_)) || !scene_.request(generation_,group_.Get())) return false;
+        // Request one client paint to install the group. No more client
+        // frames are needed for updates, retirement or desktop motion.
+        InvalidateRect(window_,nullptr,FALSE);
+        return true;
+    }
+    void releaseGraphics() {
+        idleSince_=0;
+        peers_.clear();
+        if (device_) device_->Commit();
+        if (group_) {
+            scene_.retire(generation_,group_.Get());
+            if (window_ && IsWindow(window_)) InvalidateRect(window_,nullptr,FALSE);
+        }
+        group_.Reset();
+        device_.Reset();
+        context_.Reset();
+        gpu_.Reset();
+    }
+    void release() {
+        releaseGraphics();
+        discover_.reset();
+        changed_.reset();
+        window_=nullptr;
+    }
+    bool connect() {
+        unsigned generation{};
+        auto w=scene_.current(generation);
+        if (generation==generation_ && (!window_ || !IsWindow(window_))) {
+            if (window_) release();
+            return false;
+        }
+        if (generation!=generation_) {
+            release();
+            generation_=generation;
+            failed_=false;
+            if (!w || !IsWindow(w)) return false;
+            const auto base=endpoint(w);
+            changed_.reset(CreateEventW(nullptr,FALSE,FALSE,(base+L".frame").c_str()));
+            if (!changed_ || GetLastError()==ERROR_ALREADY_EXISTS) return false;
+            discover_.reset(CreateEventW(nullptr,FALSE,FALSE,(base+L".discover").c_str()));
+            if (!discover_ || GetLastError()==ERROR_ALREADY_EXISTS) return false;
+            window_=w;
+        }
+        return !failed_;
+    }
+    void enroll(HWND layer) {
+        if (peers_.size()>=maxPeers || GetPropW(layer,layerKey)!=window_) return;
+        const HANDLE tag=GetPropW(layer,linkKey);
+        DWORD pid{};
+        if (!tag || !GetWindowThreadProcessId(layer,&pid) || pid==GetCurrentProcessId()) return;
+        for (const auto& p:peers_) if (p->layer==layer && p->tag==tag) return;
+        auto p=std::make_unique<Peer>();
+        p->worker.reset(OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid));
+        wchar_t exe[4096]{};
+        DWORD size=4096;
+        if (!p->worker || !QueryFullProcessImageNameW(p->worker.value,0,exe,&size) ||
+            _wcsicmp(exe,workerPath_.c_str()) || WaitForSingleObject(p->worker.value,0)!=WAIT_TIMEOUT) return;
+        const auto id=reinterpret_cast<UINT_PTR>(tag);
+        const auto name=address(window_,layer,pid,id);
+        p->mapping.reset(OpenFileMappingW(FILE_MAP_WRITE|FILE_MAP_READ,FALSE,name.c_str()));
+        if (!p->mapping) return;
+        p->input=std::make_unique<FrameExchange>(p->mapping.value,changed_.value,capacity(unsigned(id&3)),false);
+        if (!*p->input || p->input->closed()) return;
+        if (!initialize()) { failed_=true; return; }
+        p->visual=std::make_unique<CompositionLayer>(device_.Get(),group_.Get());
+        p->layer=layer;
+        p->tag=tag;
+        peers_.push_back(std::move(p));
+    }
+    static BOOL CALLBACK findLayer(HWND w,LPARAM data) {
+        auto& self=*reinterpret_cast<Service*>(data);
+        try { self.enroll(w); } catch (...) { self.failed_=true; }
+        return !self.failed_;
+    }
+    void update() {
+        bool dirty=false;
+        const bool attached=scene_.ready(generation_);
+        for (auto it=peers_.begin();it!=peers_.end();) {
+            auto& p=**it;
+            if (p.input->closed() || WaitForSingleObject(p.worker.value,0)!=WAIT_TIMEOUT ||
+                GetPropW(p.layer,linkKey)!=p.tag || GetPropW(p.layer,layerKey)!=window_) {
+                it=peers_.erase(it);
+                dirty=true;
+                continue;
+            }
+            if (attached) {
+                const auto hr=p.visual->consume(context_.Get(),*p.input,p.worker.value);
+                if (FAILED(hr)) { it=peers_.erase(it); dirty=true; continue; }
+                if (hr==S_OK) { dirty=true; p.presented=true; }
+            }
+            ++it;
+        }
+        if (dirty && FAILED(device_->Commit())) { failed_=true; return; }
+        const auto now=GetTickCount64();
+        if (attached) for (auto& p:peers_) if (p->presented) p->input->acknowledge(now);
+        // Keep the device across short hides and source changes. Do not keep
+        // a second graphics device alive for an entire plugin-free session.
+        if (!peers_.empty()) idleSince_=0;
+        else if (group_) {
+            if (!idleSince_) idleSince_=now;
+            else if (now-idleSince_>=3000) releaseGraphics();
+        }
+    }
+public:
+    Service(Scene& scene,std::wstring workerPath):scene_(scene),workerPath_(std::move(workerPath)) {}
+    ~Service(){ release(); }
+    size_t active() const {
+        size_t count=0;
+        for (auto& peer:peers_) if (peer->presented) ++count;
+        return count;
+    }
+    // Replace the status worker's existing sleep. Never poll the UI thread.
+    void wait(DWORD duration) noexcept {
+        const auto until=GetTickCount64()+duration;
+        try {
+            while (connect()) {
+                const auto now=GetTickCount64();
+                if (now>=until) return;
+                std::array<HANDLE,maxPeers+2> handles{discover_.value,changed_.value};
+                DWORD n=2;
+                for (auto& p:peers_) handles[n++]=p->worker.value;
+                const DWORD timeout=DWORD(until-now);
+                const auto result=WaitForMultipleObjects(n,handles.data(),FALSE,
+                    n>2 && !scene_.ready(generation_) && timeout>20 ? 20 : timeout);
+                if (result==WAIT_FAILED) { failed_=true; break; }
+                if (result==WAIT_OBJECT_0) EnumWindows(findLayer,reinterpret_cast<LPARAM>(this));
+                if (failed_) break;
+                update();
+                if (failed_) break;
+            }
+        } catch (...) { failed_=true; }
+        if (failed_) release();
+        const auto now=GetTickCount64();
+        if (until>now) Sleep(DWORD(until-now));
+    }
+};
+} // namespace bp::compat::panel::display

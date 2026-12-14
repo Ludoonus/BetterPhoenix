@@ -5,6 +5,7 @@
 #include <dxgi1_2.h>
 #include <d3d11.h>
 #include "lease.hpp"
+#include "../../../native/plugins/compat/composition_scene.hpp"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -13,9 +14,9 @@
 #include <type_traits>
 
 // SDK-declared dcomp.h ABI, checked against the selected Windows SDK.
-// Diagnostic-only: no pixels, presentation
-// acknowledgements, filesystem work, render-thread logging, or owning textures.
+// Keep frame exchange, graphics allocation and file operations off the client thread.
 namespace phoenix_dcomp {
+inline bp::compat::panel::display::Scene pluginScene;
 namespace detail {
 using CreateDeviceFn=HRESULT(WINAPI*)(IDXGIDevice*,REFIID,void**);
 using CreateDevice3Fn=HRESULT(WINAPI*)(IUnknown*,REFIID,void**);
@@ -64,7 +65,7 @@ struct SurfaceState : phoenix_lease::Extent {
     IUnknown* resource=nullptr; // Extra reference only for the active update lease.
 };
 struct VisualState {uint64_t id=0,content=0;uint32_t contentKinds=0;};
-struct TargetState {uint64_t id=0,root=0;HWND window=nullptr;};
+struct TargetState {uint64_t id=0,root=0;HWND window=nullptr;bool topmost=false;};
 struct VisualEdge {uint64_t parent=0,child=0;};
 inline std::array<SurfaceState,16> g_surfaces{};inline size_t g_surfaceCount=0;
 inline std::array<VisualState,64> g_visuals{};inline size_t g_visualCount=0;
@@ -91,8 +92,24 @@ inline VisualState* visualState(uint64_t id){if(!id)return nullptr;for(size_t i=
 inline TargetState* targetState(uint64_t id){if(!id)return nullptr;for(size_t i=0;i<g_targetCount;++i)if(g_targets[i].id==id)return &g_targets[i];if(g_targetCount==g_targets.size()){g_capacity.fetch_add(1);return nullptr;}auto& state=g_targets[g_targetCount++];state.id=id;return &state;}
 inline void surfaceSize(IUnknown* object,UINT w,UINT h){auto id=identify(object);AcquireSRWLockExclusive(&g_lock);auto state=surfaceState(id);if(state){state->resized(S_OK,w,h);}ReleaseSRWLockExclusive(&g_lock);}
 inline void surfaceExtent(IUnknown* object,UINT w,UINT h,DXGI_FORMAT format,DXGI_ALPHA_MODE alpha){auto id=identify(object);AcquireSRWLockExclusive(&g_lock);auto state=surfaceState(id);if(state){state->resized(S_OK,w,h);state->format=static_cast<UINT>(format);state->alpha=static_cast<UINT>(alpha);}ReleaseSRWLockExclusive(&g_lock);}
-inline void targetWindow(IDCompositionTarget* object,HWND window){auto id=identify(object);AcquireSRWLockExclusive(&g_lock);auto state=targetState(id);if(state)state->window=window;ReleaseSRWLockExclusive(&g_lock);}
-inline void rootVisual(IDCompositionTarget* object,IDCompositionVisual* visual){auto id=identify(object),child=identify(visual);AcquireSRWLockExclusive(&g_lock);auto state=targetState(id);if(state)state->root=child;visualState(child);ReleaseSRWLockExclusive(&g_lock);}
+inline void targetWindow(IDCompositionTarget* object,HWND window,BOOL topmost) {
+    const auto id=identify(object);
+    AcquireSRWLockExclusive(&g_lock);
+    if (auto state=targetState(id)) { state->window=window; state->topmost=topmost!=FALSE; }
+    ReleaseSRWLockExclusive(&g_lock);
+}
+inline void rootVisual(IDCompositionTarget* object,IDCompositionVisual* visual) {
+    const auto id=identify(object),child=identify(visual);
+    HWND window{};
+    AcquireSRWLockExclusive(&g_lock);
+    if (auto state=targetState(id)) {
+        state->root=child;
+        if (state->topmost) window=state->window;
+    }
+    visualState(child);
+    ReleaseSRWLockExclusive(&g_lock);
+    if (window) pluginScene.bind(window,visual);
+}
 inline void visualContent(IDCompositionVisual* visual,IUnknown* content,uint32_t kinds){auto id=identify(visual),child=identify(content);AcquireSRWLockExclusive(&g_lock);auto state=visualState(id);if(state){state->content=child;state->contentKinds=kinds;}if(kinds&1)surfaceState(child);ReleaseSRWLockExclusive(&g_lock);}
 inline void childVisual(IDCompositionVisual* parent,IDCompositionVisual* child,bool add,bool all=false){auto id=identify(parent),childId=identify(child);AcquireSRWLockExclusive(&g_lock);visualState(id);visualState(childId);bool found=false;for(size_t i=0;i<g_edgeCount;){auto& edge=g_edges[i];if(edge.parent==id&&(all||edge.child==childId)){found=true;if(!add){edge=g_edges[--g_edgeCount];continue;}}++i;}if(add&&!found&&id&&childId){if(g_edgeCount<g_edges.size())g_edges[g_edgeCount++]={id,childId};else g_capacity.fetch_add(1);}ReleaseSRWLockExclusive(&g_lock);}
 // Frame-end notification for the wallpaper/presentation owner (set by the
@@ -167,11 +184,17 @@ inline void probeKnownSurface(IDCompositionSurface*);
 inline void probeKnownVisual(IDCompositionVisual*);
 inline void probeTarget(IDCompositionTarget*);
 inline void probeSurfaceFactory(IDCompositionSurfaceFactory*);
-template<class I> HRESULT STDMETHODCALLTYPE commit(I* self){using Fn=HRESULT(STDMETHODCALLTYPE*)(I*);auto fn=original<Fn>(self,3);if(!fn)return E_FAIL;if(g_depth)return fn(self);Depth guard;auto hr=fn(self);g_commit.record(hr);return hr;}
+template<class I> HRESULT STDMETHODCALLTYPE commit(I* self){using Fn=HRESULT(STDMETHODCALLTYPE*)(I*);auto fn=original<Fn>(self,3);if(!fn)return E_FAIL;if(g_depth)return fn(self);Depth guard;
+    const auto pending=pluginScene.prepare();
+    const auto hr=fn(self);
+    if (pending) pluginScene.committed(pending,hr);
+    g_commit.record(hr);
+    return hr;
+}
 template<class I,size_t Slot,class V> HRESULT STDMETHODCALLTYPE createVisual(I* self,V** out){using Fn=HRESULT(STDMETHODCALLTYPE*)(I*,V**);auto fn=original<Fn>(self,Slot);if(!fn)return E_FAIL;if(g_depth)return fn(self,out);Depth guard;auto hr=fn(self,out);g_visual.record(hr);if(SUCCEEDED(hr)&&out&&*out)probeKnownVisual(*out);return hr;}
 template<class I> HRESULT STDMETHODCALLTYPE createSurface(I* self,UINT w,UINT h,DXGI_FORMAT f,DXGI_ALPHA_MODE a,IDCompositionSurface** out){using Fn=HRESULT(STDMETHODCALLTYPE*)(I*,UINT,UINT,DXGI_FORMAT,DXGI_ALPHA_MODE,IDCompositionSurface**);auto fn=original<Fn>(self,8);if(!fn)return E_FAIL;if(g_depth)return fn(self,w,h,f,a,out);Depth guard;auto hr=fn(self,w,h,f,a,out);g_surface.record(hr);if(SUCCEEDED(hr)&&out&&*out){surfaceExtent(*out,w,h,f,a);probeKnownSurface(*out);}return hr;}
 template<class I> HRESULT STDMETHODCALLTYPE createVirtualSurface(I* self,UINT w,UINT h,DXGI_FORMAT f,DXGI_ALPHA_MODE a,IDCompositionVirtualSurface** out){using Fn=HRESULT(STDMETHODCALLTYPE*)(I*,UINT,UINT,DXGI_FORMAT,DXGI_ALPHA_MODE,IDCompositionVirtualSurface**);auto fn=original<Fn>(self,9);if(!fn)return E_FAIL;if(g_depth)return fn(self,w,h,f,a,out);Depth guard;auto hr=fn(self,w,h,f,a,out);g_virtualSurface.record(hr);if(SUCCEEDED(hr)&&out&&*out){surfaceExtent(*out,w,h,f,a);probeKnownSurface(*out);}return hr;}
-template<class I,size_t Slot> HRESULT STDMETHODCALLTYPE createTarget(I* self,HWND window,BOOL topmost,IDCompositionTarget** out){using Fn=HRESULT(STDMETHODCALLTYPE*)(I*,HWND,BOOL,IDCompositionTarget**);auto fn=original<Fn>(self,Slot);if(!fn)return E_FAIL;if(g_depth)return fn(self,window,topmost,out);Depth guard;auto hr=fn(self,window,topmost,out);g_target.record(hr);if(SUCCEEDED(hr)&&out&&*out){probeTarget(*out);targetWindow(*out,window);g_targetObject.store(identify(*out));g_targetWindow.store(reinterpret_cast<uintptr_t>(window));}return hr;}
+template<class I,size_t Slot> HRESULT STDMETHODCALLTYPE createTarget(I* self,HWND window,BOOL topmost,IDCompositionTarget** out){using Fn=HRESULT(STDMETHODCALLTYPE*)(I*,HWND,BOOL,IDCompositionTarget**);auto fn=original<Fn>(self,Slot);if(!fn)return E_FAIL;if(g_depth)return fn(self,window,topmost,out);Depth guard;auto hr=fn(self,window,topmost,out);g_target.record(hr);if(SUCCEEDED(hr)&&out&&*out){probeTarget(*out);targetWindow(*out,window,topmost);g_targetObject.store(identify(*out));g_targetWindow.store(reinterpret_cast<uintptr_t>(window));}return hr;}
 template<class I,size_t Slot> HRESULT STDMETHODCALLTYPE surfaceFromHandle(I* self,HANDLE handle,IUnknown** out){using Fn=HRESULT(STDMETHODCALLTYPE*)(I*,HANDLE,IUnknown**);auto fn=original<Fn>(self,Slot);if(!fn)return E_FAIL;if(g_depth)return fn(self,handle,out);Depth guard;auto hr=fn(self,handle,out);g_handle.record(hr);if(SUCCEEDED(hr)&&out&&*out)probeSurface(*out);return hr;}
 inline HRESULT STDMETHODCALLTYPE beginDraw(IDCompositionSurface* self,const RECT* rect,REFIID iid,void** out,POINT* offset){using Fn=HRESULT(STDMETHODCALLTYPE*)(IDCompositionSurface*,const RECT*,REFIID,void**,POINT*);auto fn=original<Fn>(self,3);if(!fn)return E_FAIL;if(g_depth)return fn(self,rect,iid,out,offset);Depth guard;auto hr=fn(self,rect,iid,out,offset);g_begin.record(hr);AcquireSRWLockExclusive(&g_lock);g_beginIID=iid;ReleaseSRWLockExclusive(&g_lock);recordBegin(self,rect,iid,out,offset,hr);return hr;}
 inline HRESULT STDMETHODCALLTYPE endDraw(IDCompositionSurface* self){using Fn=HRESULT(STDMETHODCALLTYPE*)(IDCompositionSurface*);auto fn=original<Fn>(self,4);if(!fn)return E_FAIL;if(g_depth)return fn(self);Depth guard;if(g_preEndDrawCallback){const auto lease=phoenix_lease::Get();if(lease.active&&lease.resource)g_preEndDrawCallback(lease.resource);}auto hr=fn(self);g_end.record(hr);const bool drawn=phoenix_lease::Get().wallpaperDrawn;recordEnd(self,hr);phoenix_lease::EndLease();if(SUCCEEDED(hr)&&g_frameEndCallback)g_frameEndCallback(drawn);return hr;}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.25 — 2026-12-14
+
+- Move supported plugin panels and sprites with the connected Phoenix window. Restore separate windows automatically if the connection drops. [Release notes](docs/releases/v0.1.25.md)
+
 ## 0.1.24 — 2026-12-13
 
 - Give visible Phoenix menus priority over plugin panels, sprites and notifications, including menus that open without a focus change. [Release notes](docs/releases/v0.1.24.md)

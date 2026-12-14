@@ -236,7 +236,7 @@ async function build(config) {
     const common = ['/nologo', '/std:c++17', '/utf-8', '/O2', '/MT', '/W4', '/WX', '/EHsc'];
     const dll = path.join(stageDist, 'phoenix-themes.dll');
     const launcher = path.join(stageDist, 'betterphoenix-native.exe');
-    await run('compile-native-dll', cl, [...common, '/LD', '/Fo' + path.join(obj, 'phoenix-themes.obj'), path.join(vendor, 'src', 'phoenix_themes.cpp'), ...objectFiles, '/Fe' + dll, '/link', '/IMPLIB:' + path.join(obj, 'phoenix-themes.lib'), 'user32.lib', 'dwrite.lib', 'dwmapi.lib', 'ole32.lib', 'uuid.lib', 'comdlg32.lib', 'shell32.lib', 'windowscodecs.lib']);
+    await run('compile-native-dll', cl, [...common, '/LD', '/Fo' + path.join(obj, 'phoenix-themes.obj'), path.join(vendor, 'src', 'phoenix_themes.cpp'), ...objectFiles, '/Fe' + dll, '/link', '/IMPLIB:' + path.join(obj, 'phoenix-themes.lib'), 'd3d11.lib', 'dcomp.lib', 'dxgi.lib', 'user32.lib', 'dwrite.lib', 'dwmapi.lib', 'ole32.lib', 'uuid.lib', 'comdlg32.lib', 'shell32.lib', 'windowscodecs.lib']);
     await run('compile-native-launcher', cl, [...common, '/Fo' + path.join(obj, 'launcher.obj'), path.join(vendor, 'src', 'launcher.cpp'), '/Fe' + launcher, 'user32.lib', 'kernel32.lib', 'shell32.lib']);
     const themeDir = await safeDirectory(stage, path.join(stageDist, 'themes'));
     for (const entry of await fs.readdir(path.join(vendor, 'themes'))) if (entry.endsWith('.theme.css')) await fs.copyFile(path.join(vendor, 'themes', entry), path.join(themeDir, entry));

@@ -70,6 +70,17 @@ public:
         layer_=client_=notify_=nullptr;
         changed_=false;
     }
+    void replaceWindow(HWND next) {
+        if (!layer_ || !next || layer_==next) return;
+        const auto stamp=GetPropW(layer_,key());
+        const auto extent=GetPropW(layer_,extentKey);
+        if (!stamp || !SetPropW(next,key(),stamp)) { reset(); return; }
+        if (extent) SetPropW(next,extentKey,extent);
+        RemovePropW(layer_,key());
+        RemovePropW(layer_,extentKey);
+        layer_=next;
+        changed_=true;
+    }
     void presented() {
         if (!changed_) return;
         changed_=false;

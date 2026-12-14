@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "../plugins/compat/client_layer.hpp"
+#include "../plugins/compat/composition_service.hpp"
+#include <thread>
+#include <atomic>
 // Pass --visible explicitly to sample only the small test-owned marker strip.
 // No Discord window, client data, installed plugin or audio session is used.
 #include "../plugins/compat/composition_layer.hpp"
@@ -52,13 +56,15 @@ struct Worker {
     Handle advance{CreateEventW(&sa,FALSE,FALSE,nullptr)};
     Handle process;
     FrameExchange input{mapping.value,ready.value,capacity,false};
-    bool start() {
+    bool start(HWND client=nullptr) {
         if (!input || !advance.value) return false;
         wchar_t exe[4096]{},args[144]{};
         const auto n=GetModuleFileNameW(nullptr,exe,4096);
         if (!n || n>=4096) return false;
         HANDLE handles[]{mapping.value,ready.value,advance.value};
         swprintf_s(args,L"worker --produce %llu %llu %llu",reinterpret_cast<UINT_PTR>(mapping.value),
+            reinterpret_cast<UINT_PTR>(ready.value),reinterpret_cast<UINT_PTR>(advance.value));
+        if (client) swprintf_s(args,L"worker --layer %llu %llu %llu",reinterpret_cast<UINT_PTR>(client),
             reinterpret_cast<UINT_PTR>(ready.value),reinterpret_cast<UINT_PTR>(advance.value));
         STARTUPINFOEXW si{};
         si.StartupInfo.cb=sizeof(si);
@@ -109,7 +115,11 @@ struct Worker {
 bool clipping() {
     Worker peer;
     auto sender=std::make_shared<FrameExchange>(peer.mapping.value,peer.ready.value,capacity,true);
-    if (!peer.input || !*sender) return false;
+    if (!peer.input || !*sender || sender->live(1000)) return false;
+    peer.input.acknowledge(1000);
+    if (!sender->live(984) || !sender->live(2600) || sender->live(2601) || sender->live(900)) return false;
+    peer.input.acknowledge(0);
+    if (sender->live(1000)) return false;
     LayerPublisher output(sender);
     const RECT slot{14,71,14+marker,77};
     std::array<DWORD,marker*6> pixels{};
@@ -282,10 +292,152 @@ int visible() {
     std::puts("PASS client visual follows movement, shrinks, clears and retires without a client redraw");
     return 0;
 }
+int presentWorker(HWND client,HANDLE acknowledged,HANDLE close) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    POINT origin{};
+    if (!ClientToScreen(client,&origin)) return 31;
+    Window layer;
+    if (!layer.create(origin.x,origin.y,marker,WS_EX_LAYERED)) return 32;
+    if (!SetPropW(layer.hwnd,display::layerKey,client)) return 33;
+    HDC dc=CreateCompatibleDC(nullptr);
+    BITMAPINFO bi{};
+    bi.bmiHeader={sizeof(BITMAPINFOHEADER),marker,-6,1,32,BI_RGB};
+    DWORD* bits{};
+    auto bitmap=CreateDIBSection(dc,&bi,DIB_RGB_COLORS,reinterpret_cast<void**>(&bits),nullptr,0);
+    if (!dc || !bits || !bitmap) return 34;
+    auto old=SelectObject(dc,bitmap);
+    std::fill(bits,bits+marker*6,secondary);
+    POINT dst{origin.x,origin.y+9},zero{};
+    SIZE size{marker,6};
+    BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+    if (!UpdateLayeredWindow(layer.hwnd,nullptr,&dst,&size,dc,&zero,0,&blend,ULW_ALPHA)) return 35;
+    display::ClientLayer output;
+    bool signaled=false;
+    const auto start=GetTickCount64();
+    for (;;) {
+        MSG msg{};
+        while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+        if (output.prepare(layer.hwnd,client,capacity,true)) {
+            if (!signaled || output.active() || !(GetWindowLongPtrW(layer.hwnd,GWL_EXSTYLE)&WS_EX_LAYERED)) return 36;
+            ShowWindow(layer.hwnd,SW_SHOWNOACTIVATE);
+            signaled=false;
+            SetEvent(acknowledged);
+        }
+        output.present(bits,{0,9,marker,15},{},false);
+        if (output.active() && !signaled) {
+            ShowWindow(layer.hwnd,SW_SHOWNOACTIVATE);
+            signaled=true;
+            SetEvent(acknowledged);
+        }
+        if (GetTickCount64()-start>12000) return 37;
+        if (MsgWaitForMultipleObjectsEx(1,&close,12,QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0) break;
+    }
+    output.reset(layer.hwnd);
+    SelectObject(dc,old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    return signaled?0:38;
+}
+
+int connection() {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    RECT work{};
+    if (!SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0)) return 40;
+    const int x=work.right-strip-16,y=work.bottom-height-12;
+    Window background,client;
+    if (!background.create(x,y,strip,0) || !client.create(x,y,marker,WS_EX_NOREDIRECTIONBITMAP)) return 41;
+    ComPtr<ID3D11Device> dev;
+    ComPtr<ID3D11DeviceContext> ctx;
+    CHECK_CALL(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx));
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDCompositionDevice> comp;
+    ComPtr<IDCompositionTarget> target;
+    ComPtr<IDCompositionVisual> root;
+    CHECK_CALL(dev.As(&dxgi));
+    CHECK_CALL(DCompositionCreateDevice(dxgi.Get(),IID_PPV_ARGS(&comp)));
+    CHECK_CALL(comp->CreateTargetForHwnd(client.hwnd,TRUE,&target));
+    CHECK_CALL(comp->CreateVisual(&root));
+    CHECK_CALL(target->SetRoot(root.Get()));
+    CompositionLayer baseLayer(comp.Get(),root.Get());
+    std::array<DWORD,marker*height> base{};
+    base.fill(primary);
+    CHECK_CALL(baseLayer.submit(ctx.Get(),{{1,0,0,marker,height},base.data()}));
+    CHECK_CALL(comp->Commit());
+    wchar_t exe[4096]{};
+    if (!GetModuleFileNameW(nullptr,exe,4096)) return 42;
+    display::Scene scene;
+    scene.bind(client.hwnd,root.Get());
+    struct Listener {
+        std::atomic<bool> stop{},suspend{};
+        std::thread thread;
+        ~Listener(){stop=true;thread.join();}
+    } listener;
+    listener.thread=std::thread([&] {
+        while (!listener.stop) {
+            if (listener.suspend) { Sleep(10); continue; }
+            display::Service service(scene,exe);
+            while (!listener.stop && !listener.suspend) service.wait(40);
+        }
+    });
+    Worker worker;
+    if (!worker.start(client.hwnd)) return 43;
+    const auto transition=[&] {
+        const auto start=GetTickCount64();
+        while (GetTickCount64()-start<6000) {
+            MSG msg{};
+            while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+            const auto ticket=scene.prepare();
+            scene.committed(ticket,comp->Commit());
+            const HANDLE waits[]{worker.ready.value,worker.process.value};
+            const auto result=WaitForMultipleObjects(2,waits,FALSE,10);
+            if (result!=WAIT_TIMEOUT) return result==WAIT_OBJECT_0;
+        }
+        return false;
+    };
+    if (!transition()) return 44;
+    Sampler read;
+    if (!read.open()) return 45;
+    const auto sample=[&](int offset,bool active) {
+        for (int i=0;i<24;++i) {
+            if (!read.sample(x,y)) return false;
+            const auto top=read.locate(3,primary,marker);
+            const auto bottom=read.locate(12,active?secondary:primary,marker);
+            if (top==offset && bottom==offset) return true;
+        }
+        return false;
+    };
+    if (!sample(0,true)) return 46;
+    const POINT hit{x+12,y+12};
+    auto overlay=WindowFromPoint(hit);
+    DWORD pid{};
+    if (!GetWindowThreadProcessId(overlay,&pid) || pid!=GetProcessId(worker.process.value)) return 47;
+    if (!SetWindowPos(client.hwnd,nullptr,x+100,y,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER)) return 48;
+    if (!sample(100,true)) return 49;
+    if (!SetWindowPos(client.hwnd,nullptr,x,y,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER)) return 51;
+    listener.suspend=true;
+    if (!transition() || !sample(0,true)) return 52;
+    auto fallback=WindowFromPoint(hit);
+    if (!GetWindowThreadProcessId(fallback,&pid) || pid!=GetProcessId(worker.process.value) ||
+        !(GetWindowLongPtrW(fallback,GWL_EXSTYLE)&WS_EX_LAYERED)) return 53;
+    listener.suspend=false;
+    if (!transition() || !sample(0,true)) return 54;
+    overlay=WindowFromPoint(hit);
+    if (!GetWindowThreadProcessId(overlay,&pid) || pid!=GetProcessId(worker.process.value) ||
+        !(GetWindowLongPtrW(overlay,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP)) return 55;
+    if (!worker.stop() || !sample(0,false)) return 50;
+    std::puts("PASS worker handoff, transparent input window, client-only motion, fallback, reconnection and retirement");
+    return 0;
+}
 } // namespace
 
 int wmain(int argc,wchar_t** argv) {
     if (argc==1) return transport();
+    if (argc==2 && !wcscmp(argv[1],L"--connection")) return connection();
+    if (argc==5 && !wcscmp(argv[1],L"--layer")) {
+        const auto number=[](const wchar_t* s){return _wcstoui64(s,nullptr,10);};
+        return presentWorker(reinterpret_cast<HWND>(number(argv[2])),reinterpret_cast<HANDLE>(number(argv[3])),reinterpret_cast<HANDLE>(number(argv[4])));
+    }
     if (argc==2 && !wcscmp(argv[1],L"--visible")) return visible();
     if (argc==5 && !wcscmp(argv[1],L"--produce")) {
         const auto handle=[](const wchar_t* s){ return reinterpret_cast<HANDLE>(_wcstoui64(s,nullptr,10)); };

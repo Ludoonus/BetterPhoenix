@@ -28,7 +28,12 @@ struct VisualFrame {
 
 class FrameExchange {
     static constexpr LONG dirty=4;
-    struct State { volatile LONG pending; BYTE padding[64-sizeof(LONG)]; };
+    struct State {
+        volatile LONG pending,closed;
+        volatile LONG64 committedAt;
+        BYTE padding[48];
+    };
+    static_assert(sizeof(State)==64);
     struct Metadata { VisualFrame::Header info; BYTE padding[64-sizeof(VisualFrame::Header)]; };
     State* state_{};
     size_t stride_{},capacity_{};
@@ -58,6 +63,22 @@ public:
     FrameExchange(const FrameExchange&)=delete;
     FrameExchange& operator=(const FrameExchange&)=delete;
     explicit operator bool() const { return state_!=nullptr; }
+    void acknowledge(ULONGLONG when) {
+        if (state_ && !producer_) InterlockedExchange64(&state_->committedAt,static_cast<LONG64>(when));
+    }
+    bool live(ULONGLONG now) const {
+        if (!state_) return false;
+        const auto stamp=static_cast<ULONGLONG>(InterlockedCompareExchange64(&state_->committedAt,0,0));
+        // The compositor can acknowledge between the caller sampling the
+        // clock and this atomic load. Allow two timer ticks of forward skew.
+        return stamp && (stamp>now ? stamp-now<=32 : now-stamp<=1600);
+    }
+    void disconnect() {
+        if (!producer_ || !state_) return;
+        InterlockedExchange(&state_->closed,1);
+        SetEvent(event_);
+    }
+    bool closed() const { return !state_ || InterlockedCompareExchange(&state_->closed,0,0)!=0; }
     bool publish(const VisualFrame& frame,const RECT* holes=nullptr,unsigned count=0) {
         if (!state_ || !producer_ || !frame.valid(capacity_) || (count && (!frame.pixels || !holes))) return false;
         auto* next=slot();

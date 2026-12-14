@@ -19,6 +19,7 @@
 #include "wallpaper_d3d.hpp"
 #include "d3d_theme_hook.hpp"
 #include "dcomp_theme_hook.hpp"
+#include "../../../native/plugins/compat/composition_service.hpp"
 #include "plugin_surface.hpp"
 
 namespace {
@@ -149,6 +150,8 @@ DWORD WINAPI NativeStatusWorkerProc(LPVOID) {
     // An exclusive writer lease prevents two injected clients from fighting over status.json.
     HANDLE owner = CreateFileW((base + L"\\status.owner").c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (owner == INVALID_HANDLE_VALUE) WriteLog("Native status: another instance owns status.json; this process will not overwrite its session");
+    auto folder=g_selfDllPath.substr(0,g_selfDllPath.find_last_of(L"\\/")+1);
+    bp::compat::panel::display::Service visuals(phoenix_dcomp::pluginScene,folder+L"betterphoenix.exe");
     phoenix_status::Heartbeat heartbeat;
     ULONGLONG lastOwnerAttempt = GetTickCount64();
     while (InterlockedCompareExchange(&g_stopWatcher, 0, 0) == 0) {
@@ -186,11 +189,11 @@ DWORD WINAPI NativeStatusWorkerProc(LPVOID) {
                 ",\"panelOpacity\":" + std::to_string(status.panelOpacity) + ",\"radiusScale\":" + std::to_string(status.radiusScale) +
                 ",\"radiusScope\":\"existing corners above 0.5 and below 24 pixels\",\"panelOpacityScope\":\"matching panels; structural backdrop clear\",\"imageRequested\":" + (status.imageRequested ? "true" : "false") +
                 ",\"imageLoaded\":" + (status.imageLoaded ? "true" : "false") + ",\"retainedPreviousImage\":" + (status.retainedPreviousImage ? "true" : "false") +
-                ",\"imageWidth\":" + std::to_string(status.width) + ",\"imageHeight\":" + std::to_string(status.height) + ",\"resourceGeneration\":" + std::to_string(status.resourceGeneration) + "},\"frameDiagnostics\":" + phoenix_d3d::PresentationDiagnosticsJson() + ",\"compositionDiagnostics\":" + phoenix_dcomp::DiagnosticsJson() + "}\n";
+                ",\"imageWidth\":" + std::to_string(status.width) + ",\"imageHeight\":" + std::to_string(status.height) + ",\"resourceGeneration\":" + std::to_string(status.resourceGeneration) + "},\"frameDiagnostics\":" + phoenix_d3d::PresentationDiagnosticsJson() + ",\"attachedPluginLayers\":" + std::to_string(visuals.active()) + ",\"compositionDiagnostics\":" + phoenix_dcomp::DiagnosticsJson() + "}\n";
             if (WriteStatusAtomically(statusPath, json))
                 heartbeat.published(tick, status.generation, status.phase, status.message);
         }
-        Sleep(350);
+        visuals.wait(350);
     }
     FlushLogs();
     if (owner != INVALID_HANDLE_VALUE) CloseHandle(owner);

@@ -425,7 +425,13 @@ A [two-process Windows test](../native/probe/composition_test.cpp) moves its own
 
 On this Windows desktop, three consecutive runs of the same native build each produced 540 recognizable samples after warmup. The maximum horizontal gap was **0 px in all 1,620 samples** with no missing pairs. Each run then verified a smaller frame with different pixels, a clear, a restored frame and removal on worker exit with one last update queued. Twenty separate transport runs passed with 1,000 rapid publications apiece.
 
-These measurements cover the test client only. The shipped Phoenix connection still follows the window using location events. The original plugin fixtures separately verify the publisher's pixel output. They do not prove that a running Phoenix client has accepted a visual, routed input to it or changed native layout. [Run the test and review its limits](VENCORD_COMPAT.md#client-owned-directcomposition-test).
+### Plugin movement in Phoenix 2.0.101321
+
+On December 14, a Windows x64 preview connected to a real Phoenix window. An unchanged SpotifyControls import rendered a 317 × 156 panel using two muted Windows test players. In a stationary sample, all 3,327 opaque, bright plugin pixels matched the displayed pixels within four levels per RGB channel. The worker's old layered window was hidden and its input window stayed available. Pause, seek, resume, source persistence, retirement and explicit reconnect passed. The unselected player kept playing.
+
+In a separate motion run the test moved the window in five-pixel horizontal and three-pixel vertical steps, checked its position, waited for a compositor flush and compared the visible panel with the worker bitmap. **420 of 421 samples** matched at least 90% of the selected pixels. One sample missed during a short sequence around a source transition. The test restored the original window position. This is an engineering measurement on one desktop, with simulated moves and muted media. Physical drag latency, hit targets mid-drag, real Spotify playback and mixed-DPI transitions remain unverified.
+
+The [connection test](VENCORD_COMPAT.md#client-owned-directcomposition-test) separately checks automatic fallback and reconnection on a test window. Native voice and channel layout remain unchanged.
 
 ### Original player with imported CSS
 

@@ -35,6 +35,7 @@
 #include "account_stack.hpp"
 #include "layer_motion.hpp"
 #include "layer_publisher.hpp"
+#include "client_layer.hpp"
 #include "web_workers.hpp"
 #include "sprite_frame.hpp"
 
@@ -206,6 +207,7 @@ struct JsCompatRuntime::Impl {
     panel::LayerMotion placement;
     panel::PanelStack panelStack;
     panel::LayerOcclusion occlusion;
+    panel::display::ClientLayer display;
     std::unique_ptr<panel::LayerPublisher> publisher;
     RECT slotBounds{};
     sprite::Frame lastSprite{};
@@ -669,7 +671,42 @@ struct JsCompatRuntime::Impl {
         return true;
     }
 
+    void resetDisplay() {
+        const auto previous=overlay;
+        const bool was=display.active();
+        display.reset(overlay);
+        if (was) uploadDue=true;
+        if (previous!=overlay) {
+            placement.reset();
+            occlusion.destroyed();
+            SetWindowRgn(overlay,nullptr,FALSE);
+            if (controls) controls->window=overlay;
+        }
+    }
+
+    bool prepareDisplay(HWND client) {
+        const auto previous=overlay;
+        const bool idle=!keyboard && GetCapture()!=overlay && !popup.active() && !editor.window() && !pausedForList;
+        uploadDue|=display.prepare(overlay,client,size_t(layerWidth)*layerHeight*4,
+            !dialogId && !settingsOnly && !publisher,acceptsInput,idle);
+        if (overlay==previous) return true;
+        placement.reset();
+        occlusion.destroyed();
+        if (display.active() && !SetWindowSubclass(overlay,panelProc,1,reinterpret_cast<DWORD_PTR>(this))) {
+            resetDisplay();
+            return false;
+        }
+        if (controls) controls->window=overlay;
+        if (display.active()) panelStack.replaceWindow(overlay);
+        else {
+            panelStack.reset();
+            SetWindowRgn(overlay,nullptr,FALSE);
+        }
+        return true;
+    }
+
     void clearLayer() {
+        resetDisplay();
         if (publisher) publisher->hide();
         finishListAccess();
         accountSlot=false;
@@ -710,6 +747,7 @@ struct JsCompatRuntime::Impl {
     }
 
     void hideLayer() {
+        resetDisplay();
         if (publisher) publisher->hide();
         finishListAccess();
         accountSlot=false;
@@ -758,17 +796,28 @@ struct JsCompatRuntime::Impl {
         if (pausedForList) areas.full=true;
         if (!occlusion.apply(overlay,slotBounds,areas)) { hideLayer(); return false; }
         if (pointer.x>=0 && pointer.y>=0 && occlusion.contains(pointer)) resetPointer();
-        if (publisher && !presenting && IsWindowVisible(overlay))
-            publisher->present(pixels,slotBounds,occlusion.cutouts(),false);
+        if (!presenting && IsWindowVisible(overlay)) {
+            if (publisher) publisher->present(pixels,slotBounds,occlusion.cutouts(),false);
+            display.present(pixels,slotBounds,occlusion.cutouts(),false);
+        }
         return true;
     }
 
     bool presentLayer(HWND client, POINT& target, bool changed, POINT& origin, SIZE view,
                       panel::LayerMotion::Edge edge, bool front = false) {
         if (!panel::LayerMotion::rebase(client,origin,target)) { hideLayer(); return false; }
+        if (!prepareDisplay(client)) { hideLayer(); return false; }
         const bool moved = placement.moved(target);
         const bool upload = changed || uploadDue;
-        if (upload) {
+        if (display.active()) {
+            RECT old{};
+            if (!GetWindowRect(overlay,&old)) { hideLayer(); return false; }
+            if ((old.right-old.left!=layerWidth || old.bottom-old.top!=layerHeight) &&
+                !SetWindowPos(overlay,nullptr,0,0,layerWidth,layerHeight,
+                    SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOOWNERZORDER)) { hideLayer(); return false; }
+            if (upload) ++framesRendered;
+            uploadDue=false;
+        } else if (upload) {
             POINT source{};
             SIZE size{layerWidth, layerHeight};
             BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
@@ -782,9 +831,10 @@ struct JsCompatRuntime::Impl {
         slotBounds={target.x-origin.x,target.y-origin.y,target.x-origin.x+layerWidth,target.y-origin.y+layerHeight};
         if (!accountSlot) trackMenus(client);
         if (!applyOcclusion(true)) return false;
-        if (!panel::placeLayer(overlay,client,target,moved && !upload,keyboard,false,front)) { hideLayer(); return false; }
+        if (!panel::placeLayer(overlay,client,target,moved && (display.active() || !upload),keyboard,false,front)) { hideLayer(); return false; }
         placement.follow(overlay,client,target,origin,view,edge);
         if (publisher) publisher->present(pixels,slotBounds,occlusion.cutouts(),upload);
+        display.present(pixels,slotBounds,occlusion.cutouts(),upload);
         panelStack.presented();
         return true;
     }
