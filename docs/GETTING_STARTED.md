@@ -321,6 +321,8 @@ With [SpotifyControls](LOCAL_PLUGINS.md#install-a-vencord-plugin) running and th
 
 Pause typing for a quarter of a second to preview a valid edit. **Save and apply** keeps the source across restarts and applies any Phoenix palette changes. **Clear CSS** removes the preview. Save again to keep the defaults. If the editor reports an incomplete rule, finish the rule or undo the edit. The previous valid preview stays active.
 
+Older themes can keep `--interactive-normal`, `--interactive-active` and `--header-primary`. BetterPhoenix applies the [paired names](VENCORD_COMPAT.md#theme-variable-names) to plugin panels. If you already set both names, each keeps its own value.
+
 In v0.1.8 and later, use `#vc-spotify-player :is([aria-label="play"], [aria-label="pause"]):not([disabled])` in place of the Pause selector above to keep the same color when playback changes.
 
 In v0.1.9 and later, try `button:hover { background-color: color-mix(in srgb, #81e8cf 25%, transparent) !important; }` for a translucent tint on hover. This works on buttons inside plugin panels. Native palette slots still need opaque colors.

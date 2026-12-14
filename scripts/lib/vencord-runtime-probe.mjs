@@ -122,7 +122,9 @@ export async function checkRuntime({ project, execute, audit, temporary, environ
     const proof = /PASS paced 3600 seconds, 100 hidden and restored settings sessions, no hidden frames, elapsed_ms=(\d+)/.exec(stress.stdout);
     if (!proof || Number(proof[1]) < 3_600_000) throw Error('Incomplete one-hour visibility and resource test.');
   }
-  if (!stress.stdout.includes('PASS original player 100 fresh worker lifetimes settings open dismiss resource bounds'))
-    throw Error('Incomplete worker resource test.');
+  if (!stress.stdout.includes('accessibility_initialization open_before/open_after handles=') ||
+      !stress.stdout.includes('runtime_ms median=') ||
+      !stress.stdout.includes('PASS original player 100 fresh JS runtimes settings open dismiss resource bounds'))
+    throw Error('Incomplete settings, accessibility or runtime resource test.');
   console.log(stress.stdout.trim());
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Run only inside a fresh, verified portable extraction. The client below
 // belongs to this test. Never use a Discord or user-supplied window.
-int packagedVisuals() {
+#include "packaged_restarts.inc"
+int packagedVisuals(bool restarts=false,HANDLE ready=nullptr,HANDLE quit=nullptr) {
     namespace fs=std::filesystem;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const auto dir=fs::current_path(),app=dir/L"betterphoenix.exe",workspace=dir/L"data";
@@ -9,16 +10,17 @@ int packagedVisuals() {
     if (!dir.filename().wstring().starts_with(L"portable-") || fs::canonical(dir)!=dir ||
         !fs::is_regular_file(dir/L"portable.flag") || !fs::is_regular_file(app) || fs::canonical(app)!=app ||
         !fs::is_regular_file(assets/L"plugin.json") || fs::canonical(assets)!=assets) return 92;
-    Window client;
-    if (!client.create(-15000,-15000,640,WS_EX_NOREDIRECTIONBITMAP,true) ||
-        !SetWindowPos(client.hwnd,nullptr,0,0,640,480,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE)) return 93;
     bp::PluginInfo plugin;
     plugin.id=L"oneko-js";
     plugin.capabilities=BPH_CAP_OVERLAY;
     plugin.entryFile=assets/L"assets/oneko-original.js";
     plugin.runtime=L"js";
+    if (restarts) return restartWorkers(app,workspace,plugin);
+    Window client;
+    if (!client.create(-15000,-15000,640,WS_EX_NOREDIRECTIONBITMAP,true) ||
+        !SetWindowPos(client.hwnd,nullptr,0,0,640,480,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE)) return 93;
     bp::addon::Worker worker;
-    if (!worker.launch(app,workspace,plugin,client.hwnd,"",{})) {
+    if (!ready && !worker.launch(app,workspace,plugin,client.hwnd,"",{})) {
         std::fwprintf(stderr,L"Could not start the packaged sprite: %ls\n",plugin.status.c_str());
         return 94;
     }
@@ -55,26 +57,39 @@ int packagedVisuals() {
             const auto ticket=scene.prepare();
             scene.committed(ticket,comp->Commit());
         }
-        return worker.healthy(client.hwnd) && worker.visuals(other.hwnd)==none;
+        return ready || (worker.healthy(client.hwnd) && worker.visuals(other.hwnd)==none);
     };
-    struct Layer { HWND client,window{}; unsigned count{}; };
-    const auto layer=[&] {
-        Layer result{client.hwnd};
-        EnumWindows([](HWND window,LPARAM data)->BOOL {
-            auto& item=*reinterpret_cast<Layer*>(data);
-            if (GetPropW(window,display::layerKey)==item.client && IsWindowVisible(window)) {
-                item.window=window;
-                ++item.count;
-            }
-            return TRUE;
-        },reinterpret_cast<LPARAM>(&result));
-        return result.count==1 ? result.window : nullptr;
-    };
-    const auto cloaked=[](HWND window) {
-        DWORD flags{};
-        return window && SUCCEEDED(DwmGetWindowAttribute(window,DWMWA_CLOAKED,&flags,sizeof(flags))) &&
-            (flags&DWM_CLOAKED_APP);
-    };
+    const auto layer=[&] { return packagedLayer(client.hwnd); };
+    const auto cloaked=layerCloaked;
+    if (ready) {
+        service=std::make_unique<display::Service>(scene,app.wstring());
+        if (!SetPropW(client.hwnd,testClientKey,client.hwnd) || !pump(true) || !SetEvent(ready)) return 114;
+        unsigned generation{};
+        if (scene.current(generation)!=client.hwnd) return 115;
+        const auto until=[&](auto done) {
+            const auto deadline=GetTickCount64()+8500;
+            do {
+                if (WaitForSingleObject(quit,0)!=WAIT_TIMEOUT || !pump(true)) return false;
+                if (done()) return true;
+            } while (GetTickCount64()<deadline);
+            return false;
+        };
+        for (int i=-warmupCount;i<measuredCount;++i) {
+            if (!until([&]{return service->active()==1 && scene.ready(generation);})) return 116;
+            if (!until([&] {
+                unsigned count{};
+                packagedLayer(client.hwnd,&count);
+                return !service->active() && !count;
+            })) return 117;
+            // The shared device stays cached during short pauses. Compare
+            // idle readings only after the group has left the root visual.
+            if ((i==-1 || i==measuredCount-1) &&
+                (!until([&]{return !scene.ready(generation);}) || FAILED(comp->WaitForCommitCompletion()))) return 118;
+            if (!SetEvent(ready)) return 119;
+        }
+        RemovePropW(client.hwnd,testClientKey);
+        return WaitForSingleObject(quit,8000)==WAIT_OBJECT_0 ? 0 : 120;
+    }
     const auto wait=[&](VisualState wanted) {
         const auto deadline=GetTickCount64()+6500;
         do {

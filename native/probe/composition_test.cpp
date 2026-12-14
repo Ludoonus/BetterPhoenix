@@ -15,6 +15,7 @@
 #include "../plugins/compat/composition_layer.hpp"
 #include "../plugins/compat/layer_publisher.hpp"
 #include <dwmapi.h>
+#include <psapi.h>
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
@@ -65,14 +66,16 @@ struct Worker {
     DWORD threadId{};
     FrameExchange input{mapping.value,ready.value,capacity,false};
     bool start(HWND client=nullptr,bool modal=false) {
+        return launch(client,client ? (modal?L"--modal":L"--layer") : L"--produce");
+    }
+    bool launch(HWND client,const wchar_t* action) {
         if (!input || !advance.value) return false;
         wchar_t exe[4096]{},args[144]{};
         const auto n=GetModuleFileNameW(nullptr,exe,4096);
         if (!n || n>=4096) return false;
         HANDLE handles[]{mapping.value,ready.value,advance.value};
-        swprintf_s(args,L"worker --produce %llu %llu %llu",reinterpret_cast<UINT_PTR>(mapping.value),
-            reinterpret_cast<UINT_PTR>(ready.value),reinterpret_cast<UINT_PTR>(advance.value));
-        if (client) swprintf_s(args,L"worker %ls %llu %llu %llu",modal?L"--modal":L"--layer",reinterpret_cast<UINT_PTR>(client),
+        swprintf_s(args,L"worker %ls %llu %llu %llu",action,
+            client ? reinterpret_cast<UINT_PTR>(client) : reinterpret_cast<UINT_PTR>(mapping.value),
             reinterpret_cast<UINT_PTR>(ready.value),reinterpret_cast<UINT_PTR>(advance.value));
         STARTUPINFOEXW si{};
         si.StartupInfo.cb=sizeof(si);
@@ -689,6 +692,7 @@ int connection() {
 int wmain(int argc,wchar_t** argv) {
     if (argc==1) return transport();
     if (argc==2 && !wcscmp(argv[1],L"--packaged-visuals")) return packagedVisuals();
+    if (argc==2 && !wcscmp(argv[1],L"--restart-workers")) return packagedVisuals(true);
     if (argc==2 && !wcscmp(argv[1],L"--connection")) return connection();
     if (argc==5 && (!wcscmp(argv[1],L"--layer") || !wcscmp(argv[1],L"--modal"))) {
         const auto number=[](const wchar_t* s){return _wcstoui64(s,nullptr,10);};
@@ -696,8 +700,9 @@ int wmain(int argc,wchar_t** argv) {
         return worker(reinterpret_cast<HWND>(number(argv[2])),reinterpret_cast<HANDLE>(number(argv[3])),reinterpret_cast<HANDLE>(number(argv[4])));
     }
     if (argc==2 && !wcscmp(argv[1],L"--visible")) return visible();
-    if (argc==5 && !wcscmp(argv[1],L"--produce")) {
+    if (argc==5 && (!wcscmp(argv[1],L"--produce") || !wcscmp(argv[1],L"--restart-host"))) {
         const auto handle=[](const wchar_t* s){ return reinterpret_cast<HANDLE>(_wcstoui64(s,nullptr,10)); };
+        if (!wcscmp(argv[1],L"--restart-host")) return packagedVisuals(false,handle(argv[3]),handle(argv[4]));
         return produce(handle(argv[2]),handle(argv[3]),handle(argv[4]));
     }
     return 1;

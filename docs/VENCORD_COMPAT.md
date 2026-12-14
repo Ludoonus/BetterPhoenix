@@ -125,7 +125,7 @@ The [native worker](../native/plugins/panel_appearance.hpp) receives the selecte
 - `SearchableSelect` searches labels and primitive values and limits the visible page. An isolated 180-item test uses keyboard paging, text input and a numeric selection. The original VcNarrator component selects a local voice.
 - The [speech queue](../native/plugins/compat/speech.inc) uses [Windows speech synthesis](https://learn.microsoft.com/en-us/uwp/api/windows.media.speechsynthesis.speechsynthesizer.allvoices). Enumeration and playback are lazy. Each worker owns up to 16 queued utterances, each limited to 4,096 UTF-16 units. Windows receives plain text. The [native backend](../native/plugins/compat/speech_win32.hpp) clamps rate to 0.5–6, pitch to 0–2 and volume to 0–1. It handles pause, resume, cancellation and completion. Only enabled plugins may produce audible output. The native check synthesizes muted audio when an installed voice is available. The dropdown and stream tests do not verify live voice state, sample buttons that depend on the current user or audible playback.
 
-To measure worker reuse over an hour, follow [Verify the repository ZIP](#verify-the-repository-zip) and add `--soak-runtime` to the portable check. This includes the runtime inventory. It runs 100 fresh SpotifyControls workers with the original settings panel on an offscreen test window. Each session hides and restores the window and checks the native frame counter. The harness reports launch timing, private bytes and Win32 handle counts after cleanup. The timing covers the fixture and plugin worker only.
+To check an hour of settings use, follow [Verify the repository ZIP](#verify-the-repository-zip) and add `--soak-runtime` to the portable check. One test process starts and stops 100 fresh JavaScript runtimes. Each opens the original SpotifyControls settings dialog on an offscreen test window. The test hides and restores the window and checks that no frames were produced while it was hidden. It reports runtime startup, panel preparation and resources left after cleanup. See [the measurement procedure](PERFORMANCE.md#plugin-lifecycles) for the separate process test.
 
 ### Managed plugin styles
 
@@ -397,6 +397,26 @@ Version 0.1.9 supports two-stop [`color-mix()`](https://www.w3.org/TR/css-color-
 
 Each worker receives the current sheet on startup. Rapid edits can replace unread previews. The worker holds the sheet outside the plugin DOM, reparses styles when they change and invalidates the panel and any open menu. Clearing the editor removes the override. The standalone palette validator continues to flag selectors that have no native palette mapping.
 
+#### Theme variable names
+
+Older BetterDiscord themes can style newer plugin components and the reverse. A declaration on an element supplies the paired name on that element and its descendants. If the same element declares both names, each keeps its own value. Names are case-sensitive. The [native layout engine](../native/plugins/compat/panel_layout.inc) performs this translation in memory. Your installed files stay unchanged.
+
+| Older name | Current name |
+| --- | --- |
+| `--interactive-normal` | `--interactive-icon-default` |
+| `--interactive-hover` | `--interactive-icon-hover` |
+| `--interactive-active` | `--interactive-icon-active` |
+| `--text-normal` | `--text-default` |
+| `--header-primary` | `--text-strong` |
+| `--text-muted` | `--text-subtle` |
+| `--background-primary` | `--background-base-low` |
+| `--background-secondary` | `--background-base-lower` |
+| `--background-tertiary` | `--background-base-lowest` |
+| `--background-floating` | `--background-surface-high` |
+| `--brand-experiment` | `--brand-500` |
+
+The [BetterDiscord checks](../native/plugins/compat/bd_package_tests.cpp) compare painted pixels for every pair in both directions. The [original player checks](../native/plugins/compat/spotify_js_live_tests.cpp) cover inherited control colors, explicit overrides and removal. Selector support still depends on which elements the plugin exposes.
+
 ### Panel gradients
 
 A supported `background` or `background-image` declaration can draw one `linear-gradient()` on a native plugin element. The [parser](../native/css_gradient.hpp) accepts CSS angles, sides or corners, alpha colors, resolved variables, percentages and two positions on one stop. It accepts up to 16 stops after expansion and a value of up to 512 bytes. Pixel positions, color hints, repeating gradients and multiple layers remain unsupported.
@@ -495,11 +515,12 @@ From the repo root in PowerShell, use a separate local directory for the build d
 ```powershell
 $tools = Join-Path $PWD ".local/vencord-build"
 npm install --prefix $tools --ignore-scripts --no-audit --no-fund --no-save react@19.2.0 react-reconciler@0.33.0 scheduler@0.27.0 esbuild@0.25.11
-node scripts/build-vencord-bundle.mjs --esbuild-root $tools --plugin spotify-controls-js
-node scripts/build-vencord-bundle.mjs --esbuild-root $tools --plugin spotify-crack-js
+node scripts/build-vencord-bundle.mjs --esbuild-root $tools --plugin spotify-controls-js --check
+node scripts/build-vencord-bundle.mjs --esbuild-root $tools --plugin spotify-crack-js --check
 node scripts/verify-vencord-fixtures.mjs
-git diff --exit-code -- plugins/spotify-controls-js/bundle plugins/spotify-crack-js/bundle
 ```
+
+The two `--check` commands compare the checked-in fixtures with a fresh build in memory. To regenerate an outdated fixture, run its command again without that flag and review the diff. The final command checks the original source hashes.
 
 For a different source directory, use `--source <directory> --out <file.js>`. The bundler resolves a limited set of Vencord imports from `native/plugins/compat/vencord`. New imports may require shared host support. This separate developer workflow produces the reference fixture bundles for comparison. The desktop importer accepts source directly.
 
@@ -546,7 +567,7 @@ A [first-party settings fixture](../scripts/lib/vencord-settings-probe.mjs) chec
 
 Add `--inspect-runtime` to the repository ZIP command above to evaluate the verified snapshot in disposable workers. This flag runs third-party code. Use only the pinned source and the matching test build. The [report](research/VENCORD_RUNTIME.tsv) separates entry evaluation, lifecycle start, stop, the availability of settings, command path counts, the independent inactive editor result and the first error. A dash means that step was skipped or no error was recorded. No Discord account, connected store, media player or network resource is supplied to these workers. Plugin features that depend on these providers require separate checks.
 
-The same option starts 100 fresh instances of the original SpotifyControls worker after five warmups. Each one opens the original settings dialog, dismisses it and stops. It records setup time, first panel preparation, handles, GUI resources and process private bytes. The measurement excludes source compilation, live playback and compositor latency. Use `--live-plugins` separately on a Windows desktop with one visible supported Phoenix window to test the manager, original settings and the older source path.
+The same option runs the original SpotifyControls code in 100 fresh JavaScript runtimes within one test process after five warmups. Each one opens the original settings dialog, dismisses it and stops. It records setup time, first panel preparation, handles, GUI resources and process private bytes. The measurement excludes source compilation, live playback and compositor latency. Use `--live-plugins` separately on a Windows desktop with one visible supported Phoenix window to test the manager, original settings and the older source path.
 
 The [archive reader](../native/plugins/plugin_archive.hpp) holds the ZIP in memory while the picker is open. Vencord dependencies are resolved by exact archive keys under the selected directory. The reader does not expand unrelated files to disk or search the local filesystem for missing modules. Standalone BetterDiscord scripts are copied unchanged with a `bd-` filename prefix. The [miniz license](../vendor/miniz/LICENSE) is included in the portable notice.
 
@@ -572,7 +593,7 @@ node scripts/check-portable.mjs --phoenix-panel
 
 The extracted app imports the original source. A separate Windows test process loads that installed copy and provides a muted test session. It checks the visible layer against an independent reading of the account row, verifies artwork, metadata and all five controls, then checks that the panel disappears when playback ends. If there is enough vertical space, it clicks the cover twice and checks that the same window stays attached as the plugin expands and collapses its artwork. A skip is reported when the window is too short.
 
-Add `--capture-panel` to save the imported component’s rendered pixels in a new `build/desktop/verification/player-frames-*` folder. The files contain only the test layer. The probe never screenshots the desktop or sends commands to Discord or personal music apps.
+Add `--capture-panel` to save the imported component’s rendered pixels in a new `build/desktop/verification/player-frames-*` folder. The files contain only the test layer. The probe never screenshots the desktop or sends commands to Discord or personal music apps. The test seeks a silent local track to one minute, then compares `phoenix-paused.png` with `phoenix-hover.png`. It checks that the track and thumb react to the pointer, return to rest on exit and keep the same alignment above the account row.
 
 The same command also runs an isolated playback test. It changes the host density to 125%, 150%, 200% and back to 100%, checks artwork pixels and click targets at each size, then seeks and drags at 150%. It leaves Windows display settings alone.
 
@@ -586,6 +607,8 @@ $frames = New-Item -ItemType Directory -Path .\build\desktop\player-frames
 On Phoenix 2.0.101321, Windows exposes the account group as `user-panels` with separate IDs for mute, deafen and settings. BetterPhoenix checks those IDs first. On a client that lacks the group ID it looks for a unique group with the English button labels. An ambiguous match, stale sample or missing group hides the panel. Only the first method was verified on this build. Other locales still need a live check.
 
 To check the connection status without opening Discord, run `npm run package:check -- --check-visuals` from the matching Windows build. This uses the extracted executable with its bundled plugin and a test-owned, offscreen DirectComposition window. The test requires hardware D3D11. It checks a delayed first commit, 64 moves, hiding, restoring and reconnecting. The `--live-plugins` check also runs this test and verifies the [visible status in the manager](IMPLEMENTATION_STATUS.md#panel-connection-status).
+
+Add `--restart-workers` to [check 100 separate worker processes](PERFORMANCE.md#plugin-lifecycles) in the extracted app. The test uses its own window and the original bundled sprite. It waits for each frame, process exit and removal of the previous visual before starting the next worker.
 
 Starting in v0.1.26, the worker subscribes to Windows bounding rectangle changes on that group only. A notification wakes the existing geometry reader. During a client resize, the worker keeps an ID-verified group at its last measured distance from the bottom while waiting for updated bounds. During the transition, the old panel gives up clicks and pixels in the newly occupied area. If a provider omits notifications, the idle check still runs about every 600 ms. See the [account resize tests](IMPLEMENTATION_STATUS.md#account-area-changes).
 

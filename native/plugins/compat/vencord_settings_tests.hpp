@@ -5,6 +5,10 @@
 #include "../../desktop/command_view.hpp"
 #include <chrono>
 #include <psapi.h>
+#include <thread>
+#include <uiautomation.h>
+#include <wrl/client.h>
+#pragma comment(lib,"uiautomationcore.lib")
 
 namespace bp::test {
 
@@ -217,7 +221,38 @@ inline bool cachedSettingViews(HWND client,const fs::path& root,const std::strin
     return true;
 }
 
-// Measure worker lifetime and dialog preparation separately from compilation.
+// Exercise Windows accessibility before establishing the steady-state
+// baseline. The first reader can create process-wide UIA resources long
+// after a plugin has started. Never inspect a user or client window here.
+inline bool readOwnedSettings(HWND panel) {
+    using Microsoft::WRL::ComPtr;
+    DWORD pid{};
+    if (!panel || GetWindowThreadProcessId(panel,&pid)!=GetCurrentThreadId() || pid!=GetCurrentProcessId()) return false;
+    bool ok=false;
+    std::thread reader([&] {
+        if (FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return;
+        {
+            ComPtr<IUIAutomation> api;
+            ComPtr<IUIAutomationElement> item;
+            CONTROLTYPEID role{};
+            int owner{};
+            ok=SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&api))) &&
+                SUCCEEDED(api->ElementFromHandle(panel,&item)) && item &&
+                SUCCEEDED(item->get_CurrentProcessId(&owner)) && static_cast<DWORD>(owner)==pid &&
+                SUCCEEDED(item->get_CurrentControlType(&role)) && role!=0;
+        }
+        CoUninitialize();
+    });
+    const HANDLE done=reader.native_handle();
+    while (MsgWaitForMultipleObjectsEx(1,&done,INFINITE,QS_SENDMESSAGE,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0+1) {
+        MSG msg{};
+        PeekMessageW(&msg,nullptr,0,0,PM_NOREMOVE|PM_QS_SENDMESSAGE);
+    }
+    reader.join();
+    return ok;
+}
+
+// Measure fresh JS contexts and dialog preparation separately from compilation.
 // Sample Windows resources after each destroyed realm, including warmup.
 inline bool stressSettingViews(HWND client,const fs::path& player,unsigned seconds) {
     using Clock=std::chrono::steady_clock;
@@ -237,6 +272,7 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
     std::vector<double> load, panel;
     Sample base{}, peak{}, last{};
     Clock::time_point began{};
+    Sample beforeAccess{};
     for (int cycle=-5;cycle<100;++cycle) {
         if (cycle==0) { base=peak=resources(); began=Clock::now(); }
         {
@@ -251,6 +287,16 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
             if (runtime.editSettings("dialog").find("\"dialog\":true")==std::string::npos ||
                 !centeredDialog(runtime,client,560,r) || !runtime.keyboardPanel()) return false;
             if (cycle>=0) panel.push_back(elapsed(opening));
+            if (cycle==-5) beforeAccess=resources();
+            if ((cycle==-5 || cycle==-4 || cycle==49 || cycle==99) && !readOwnedSettings(runtime.keyboardPanel())) {
+                std::puts("FAIL original dialog unavailable to UI Automation");
+                return false;
+            }
+            if (cycle==-4) {
+                const auto after=resources();
+                std::printf("accessibility_initialization open_before/open_after handles=%lu/%lu user=%lu/%lu gdi=%lu/%lu private=%zu/%zu\n",
+                    beforeAccess.handles,after.handles,beforeAccess.user,after.user,beforeAccess.gdi,after.gdi,beforeAccess.bytes,after.bytes);
+            }
             if (seconds && cycle>=0) {
                 // Keep the real message queue active. Never focus a live client.
                 // One half of each period is visible on the offscreen fixture,
@@ -304,7 +350,7 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
     }
     std::sort(load.begin(),load.end());
     std::sort(panel.begin(),panel.end());
-    std::printf("worker_ms median=%.3f p95=%.3f panel_ms median=%.3f p95=%.3f\n",
+    std::printf("runtime_ms median=%.3f p95=%.3f panel_ms median=%.3f p95=%.3f\n",
         (load[49]+load[50])/2,load[94],(panel[49]+panel[50])/2,panel[94]);
     std::printf("after_cleanup initial/peak/end handles=%lu/%lu/%lu user=%lu/%lu/%lu gdi=%lu/%lu/%lu private=%zu/%zu/%zu\n",
         base.handles,peak.handles,last.handles,base.user,peak.user,last.user,base.gdi,peak.gdi,last.gdi,
@@ -313,7 +359,7 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
         last.bytes>base.bytes+8*1024*1024) return false;
     if (seconds) std::printf("PASS paced %u seconds, 100 hidden and restored settings sessions, no hidden frames, elapsed_ms=%.0f\n",
         seconds,elapsed(began));
-    std::puts("PASS original player 100 fresh worker lifetimes settings open dismiss resource bounds");
+    std::puts("PASS original player 100 fresh JS runtimes settings open dismiss resource bounds");
     return true;
 }
 

@@ -99,15 +99,27 @@ try {
     const installed = await readFile(path.join(data, '.local', 'bundled', relative));
     if (!installed.equals(content)) throw new Error('Packaged plugin differs from source: ' + relative);
   }
-  if (args.includes('--check-visuals') || args.includes('--live-plugins')) {
+  const checkVisuals = args.includes('--check-visuals') || args.includes('--live-plugins');
+  const restartWorkers = args.includes('--restart-workers');
+  if (checkVisuals || restartWorkers) {
     const probe = path.resolve(project, option('--test-dir', 'build/desktop'), 'composition-test.exe');
     if (await realpath(probe) !== probe || !probe.startsWith(path.join(project, 'build') + path.sep))
       throw Error('Expected the native composition test in the project build directory.');
-    const result = await execute(probe, ['--packaged-visuals'],
-      { cwd: temporary, env: environment, windowsHide: true, timeout: 60000, maxBuffer: 65536 });
-    if (!result.stdout.includes('PASS packaged worker confirms client frames, 64 moves, hidden, restored, disconnected and reattached'))
-      throw Error('Missing packaged connection and fallback evidence.');
-    console.log(result.stdout.trim());
+    const check = async (flag, timeout, evidence) => {
+      const result = await execute(probe, [flag],
+        { cwd: temporary, env: environment, windowsHide: true, timeout, maxBuffer: 65536 });
+      if (evidence.some(line => !result.stdout.includes(line)))
+        throw Error('Incomplete packaged plugin results for ' + flag);
+      console.log(result.stdout.trim());
+    };
+    if (checkVisuals) await check('--packaged-visuals', 60000, [
+      'PASS packaged worker confirms client frames, 64 moves, hidden, restored, disconnected and reattached'
+    ]);
+    if (restartWorkers) await check('--restart-workers', 300000, [
+      'retired 100 handles=', 'process_first_frame_ms median=', 'status_ms median=',
+      'manager idle_start/peak/idle_end handles=', 'renderer idle_start/peak/idle_end handles=',
+      'PASS 100 packaged worker processes presented, exited normally and retired their windows and visuals'
+    ]);
   }
   // Each editor check gets the same verified binary and a new portable
   // profile. Earlier settings or a running plugin must not help it pass.
@@ -512,11 +524,24 @@ try {
     if (args.includes('--phoenix-panel')) {
       // The probe saves only its own rendered pixels. No desktop capture.
       const frames = capturePanel ? await mkdtemp(path.join(base, 'player-frames-')) : null;
-      if (frames) console.log('Test panel images in ' + frames);
       const panel = await execute(probe, ['--phoenix-panel', player, ...(frames ? [frames] : [])],
         { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
       if (!panel.stdout.includes('PASS Phoenix account row aligned original player and retirement'))
         throw Error('Missing live Phoenix placement and retirement result.');
+      if (frames) {
+        if (!panel.stdout.includes('PASS Phoenix original midpoint, hover track, thumb, pointer exit and unchanged account bounds'))
+          throw Error('Missing native player hover or pointer exit evidence.');
+        const signature = Buffer.from('89504e470d0a1a0a', 'hex');
+        const [paused, hover] = await Promise.all(['phoenix-paused.png', 'phoenix-hover.png'].map(async name => {
+          const png = await readFile(path.join(frames, name));
+          if (png.length < 33 || !png.subarray(0, 8).equals(signature) ||
+              !png.readUInt32BE(16) || !png.readUInt32BE(20)) throw Error('Invalid test panel image ' + name);
+          return png;
+        }));
+        if (!paused.subarray(16, 24).equals(hover.subarray(16, 24)) || paused.equals(hover))
+          throw Error('Hover must change the player image without moving its edges.');
+        console.log('Test panel images in ' + frames);
+      }
       console.log(panel.stdout.trim());
       for (const flag of placementChecks) {
         const menu = flag === '--phoenix-menu';

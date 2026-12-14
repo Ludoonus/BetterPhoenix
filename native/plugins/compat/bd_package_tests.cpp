@@ -1477,6 +1477,35 @@ int main(int argc, char** argv) try {
             if (!colorPixel(R"JS(BdApi.DOM.addStyle("tokens",".counter{background:var(--control-primary-background-default)}"))JS",0xff5865f2) ||
                 !colorPixel(R"JS(BdApi.DOM.removeStyle("tokens"))JS",0xffaabbcc)) return 1;
             std::puts("PASS palette aliases native pixels live alpha plugin precedence and reset");
+            constexpr std::pair<const char*,const char*> names[]{
+                {"--interactive-normal","--interactive-icon-default"},
+                {"--interactive-hover","--interactive-icon-hover"},
+                {"--interactive-active","--interactive-icon-active"},
+                {"--text-normal","--text-default"},
+                {"--header-primary","--text-strong"},
+                {"--text-muted","--text-subtle"},
+                {"--background-primary","--background-base-low"},
+                {"--background-secondary","--background-base-lower"},
+                {"--background-tertiary","--background-base-lowest"},
+                {"--background-floating","--background-surface-high"},
+                {"--brand-experiment","--brand-500"}
+            };
+            for (const auto& [older,current]:names) {
+                const auto paint=[&](const char* source,const char* target) {
+                    const std::string scope=std::string(":root{")+source+":#2891de}.counter{background:var("+target+")}";
+                    const std::string local=std::string(".counter{background:var(--ink);--ink:var(")+target+");"+source+":#613edf}";
+                    const auto apply=[](const std::string& css) { return "BdApi.DOM.addStyle('peers','"+css+"')"; };
+                    return colorPixel(apply(scope).c_str(),0xff2891de) && colorPixel(apply(local).c_str(),0xff613edf);
+                };
+                if (!paint(older,current) || !paint(current,older)) {
+                    std::printf("FAIL color variables %s and %s\n",older,current);
+                    return 1;
+                }
+            }
+            if (!colorPixel(R"JS(BdApi.DOM.addStyle("peers",":root{--interactive-icon-default:#052341}.counter{--interactive-normal:var(--interactive-icon-default);background:var(--interactive-normal)}"))JS",0xff052341) ||
+                !colorPixel(R"JS(BdApi.DOM.addStyle("peers",".counter{--text-default:#b122f0;--text-normal:#761200!important;background:var(--text-default)}"))JS",0xffb122f0) ||
+                !colorPixel(R"JS(BdApi.DOM.removeStyle("peers"))JS",0xffaabbcc)) return 1;
+            std::puts("PASS bidirectional legacy palette names inherit, resolve in scope, preserve explicit colors and reset");
         }
         if (!colorPixel(R"JS(BdApi.DOM.addStyle("channels",":root{--ink:240 100% 50%}.counter{background:hsl(var(--ink) / 50%)}"))JS",0x80000080) ||
             !colorPixel(R"JS(BdApi.DOM.addStyle("channels",".counter{background:var(--miss,rgba(var(--raw, 17, 34, 51),1))}"))JS",0xff112233) ||

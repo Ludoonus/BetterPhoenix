@@ -1,4 +1,4 @@
-# Measure idle overhead on Windows
+# Measure Windows performance
 
 The developer build includes a [read-only process sampler](../native/probe/manager_idle.cpp). It measures processes you select. It does not restart Discord, enable a plugin, change the theme or send input. The sampler and these scripts are development tools. Users of the portable ZIP do not need them.
 
@@ -38,6 +38,26 @@ npm run perf:compare -- idle-000001 idle-000002 idle-000003 idle-000004 idle-000
 ```
 
 The comparison checks the raw CSV hashes, process sets, fixture label, probe hash, OS, architecture, durations, order and timing. It recomputes the metrics and prints each modified-minus-stock difference and the range and median of the five differences. The output does not automatically certify any [performance gate](../PLAN.md#performance-gates-for-every-milestone). Review outliers and missing data before drawing conclusions.
+
+## Plugin lifecycles
+
+Build and package the Windows app from one checkout. Use the matching probes and a desktop with hardware D3D11. These checks create their own test windows and portable profiles. They do not need a Discord account.
+
+~~~powershell
+npm run build:desktop
+npm run package:desktop
+npm run package:check -- --check-visuals --restart-workers
+~~~
+
+**Separate processes.** The [restart test](../native/probe/packaged_restarts.inc) keeps an offscreen composition host alive while the manager test launches five warmups and 100 fresh workers from the extracted executable. Each runs the bundled sprite. The probe checks the executable path, a committed frame, a normal exit code and removal of the worker window and visual before continuing. A second matching window fails the test. The host must release the cached visual group at both idle boundaries and exit cleanly at the end.
+
+The timing starts before launch. `process_first_frame_ms` ends when the test sees the separate window hidden after the renderer acknowledges a frame. `status_ms` ends when the worker reports attachment on its existing timer. The probe checks about every 10 ms. Neither timing measures monitor scanout, physical drag latency or the manager’s next repaint.
+
+The two resource rows separate the manager probe from the graphics host. The manager must end within three handles and 8 MiB of its initial private memory reading, with no increase in USER or GDI objects. Peaks are post-exit samples. Graphics host counts are diagnostic. During calibration, its GUI thread count could increase with the USER count while the same three windows remained. The test checks actual visual retirement independently.
+
+**Settings in one process.** Follow [Verify the repository ZIP](VENCORD_COMPAT.md#verify-the-repository-zip) and include `--inspect-runtime` for the short check or `--soak-runtime` for one hour. Five warmups and 100 separate JavaScript runtimes execute the original SpotifyControls settings code in one probe. `runtime_ms` covers runtime creation and plugin startup. `panel_ms` covers opening the panel. The same resource limits apply to this process. The hour run also rejects a frame produced while the test window is hidden.
+
+The settings probe records the cost of the first Windows accessibility read before the baseline and repeats the read at sessions 50 and 100. In a paired 140-second trial with the earlier probe, the untouched process stayed at 155 handles. Reading the test dialog with UI Automation raised the second process from 155 to 210. That late initialization failed the check. The revised probe measures it separately and retains the original bounds.
 
 ## Observed on December 14, 2026
 

@@ -114,7 +114,15 @@ for (const name of Object.keys(result.metafile.inputs).sort()) {
     inputs[rel.split(path.sep).join("/")] = createHash("sha256").update(text).digest("hex");
 }
 if (!Object.keys(inputs).length) throw new Error("No original source files were bundled");
-const { writeFile } = await import("node:fs/promises");
 const file = result.outputFiles[0];
-await writeFile(file.path, "// Upstream SHA-256 " + JSON.stringify(inputs) + "\n" + file.text);
-console.log("Compiled " + Object.keys(inputs).length + " upstream files.");
+const contents = "// Upstream SHA-256 " + JSON.stringify(inputs) + "\n" + file.text;
+if (process.argv.includes("--check")) {
+    const existing = await readFile(file.path, "utf8");
+    if (existing.replaceAll("\r\n", "\n") !== contents.replaceAll("\r\n", "\n"))
+        throw Error(pluginId + " is out of date. Rebuild the fixture with the same command without --check.");
+    console.log("Verified " + pluginId + " against the shared host and " + Object.keys(inputs).length + " upstream files.");
+} else {
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(file.path, contents);
+    console.log("Compiled " + Object.keys(inputs).length + " upstream files.");
+}

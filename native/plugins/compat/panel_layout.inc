@@ -26,6 +26,33 @@ R"panel(((nativeColor,wrappedHeight) => {
     }
     // The resolved native palette is below plugin CSS in the cascade. Retire
     // the complete set on reset, including aliases no longer supplied.
+    // Discord themes and plugin modules can use names from different
+    // versions. A declaration supplies its counterpart in this scope only
+    // when that name was not also declared. Preserve spelling and priority.
+    const colorPeer=Object.create(null);
+    for (const [older,current] of [
+        ["--interactive-normal","--interactive-icon-default"],
+        ["--interactive-hover","--interactive-icon-hover"],
+        ["--interactive-active","--interactive-icon-active"],
+        ["--text-normal","--text-default"],
+        ["--header-primary","--text-strong"],
+        ["--text-muted","--text-subtle"],
+        ["--background-primary","--background-base-low"],
+        ["--background-secondary","--background-base-lower"],
+        ["--background-tertiary","--background-base-lowest"],
+        ["--background-floating","--background-surface-high"],
+        ["--brand-experiment","--brand-500"]
+    ]) {
+        colorPeer[older]=current;
+        colorPeer[current]=older;
+    }
+    function mirrorPalette(tokens) {
+        for (const name of Object.keys(tokens)) {
+            const peer=colorPeer[name];
+            if (peer && !Object.hasOwn(tokens,peer)) tokens[peer]=tokens[name];
+        }
+    }
+    mirrorPalette(defaults);
     const baseDefaults = defaults;
     const paletteKey = Symbol.for("betterphoenix.palette");
     let lastPalette;
@@ -44,6 +71,7 @@ R"panel(((nativeColor,wrappedHeight) => {
         alias("--background-floating", "--card-background-default", "--control-secondary-background-default");
         alias("--brand-500", "--control-primary-background-default", "--text-link");
         const brand = palette["--brand-500"];
+        mirrorPalette(defaults);
         if (brand) {
             const rgb = brand.slice(1,7).match(/../g).map(hex => parseInt(hex,16));
             const light = rgb[0]*299 + rgb[1]*587 + rgb[2]*114 > 145000;
@@ -200,8 +228,12 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
                 }
                 if (end===input.length) return null;
                 const body=input.slice(start+4,end), comma=body.indexOf(",");
-                const name=(comma<0 ? body : body.slice(0,comma)).trim();
+                let name=(comma<0 ? body : body.slice(0,comma)).trim();
                 if (!/^--[\w-]+$/.test(name)) return null;
+                // Also cover var() in the declaring element, before child
+                // inheritance. Keep a reference to an inherited peer valid.
+                const peer=colorPeer[name];
+                if (peer && !Object.hasOwn(s,name) && Object.hasOwn(s,peer) && !path.has(peer)) name=peer;
                 let replacement=invalid;
                 if (s[name]!=null) {
                     if (path.has(name)) {
@@ -316,8 +348,11 @@ R"panel(    function tree(node, parent, depth, budget) {
         if (style.display==="none") return;
         const vars = Object.create(parent?.vars ?? defaults);
         for (const k of Object.keys(style)) {
-            if (k.startsWith("--")) vars[k] = resolve(style,style[k],k) || null;
-            else style[k] = resolve(style,style[k]);
+            if (k.startsWith("--")) {
+                const value=vars[k]=resolve(style,style[k],k) || null;
+                const peer=colorPeer[k];
+                if (peer && !Object.hasOwn(style,peer)) vars[peer]=value;
+            } else style[k] = resolve(style,style[k]);
         }
         const base = parent?.fs ?? 16;
         const item = {node,style,vars,tag:node.tagName,props:node.props||node,children:[],order:-budget.nodes,

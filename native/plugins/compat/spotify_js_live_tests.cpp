@@ -436,6 +436,22 @@ int main(int argc, char** argv) {
         }
         std::puts("PASS original account surface fallback, scoped class, transparent host and variable pixels");
         const auto reference=frame(":root{--interactive-icon-default:#18db82;}");
+        const auto legacy=frame(":root{--interactive-normal:#18db82;}");
+        const auto inherited=frame(bp::quick_css::compile(bp::preset(0),
+            ":root{--accent-ink:#18db82;--interactive-normal:var(--accent-ink);}").panelCss);
+        const auto both=frame(":root{--interactive-icon-default:#18db82;--interactive-normal:#de6140;}");
+        const auto opposite=frame(":root{--interactive-normal:#de6140;--interactive-icon-default:#18db82;}");
+        const auto exactCase=frame(":root{--Interactive-normal:#18db82;}");
+        const auto forward=frame(":root{--interactive-icon-active:#118af0;--text-strong:#b491fd;--text-default:#e0c8fd;}");
+        const auto back=frame(":root{--interactive-active:#118af0;--header-primary:#b491fd;--text-normal:#e0c8fd;}");
+        if (reference==original || legacy!=reference || inherited!=reference || both!=reference ||
+            opposite!=reference || exactCase!=original || forward==original || forward!=back || frame("")!=original) {
+            std::printf("FAIL original control theme names direct=%d compiled=%d explicit=%d case=%d colors=%d\n",
+                legacy==reference,inherited==reference,both==reference && opposite==reference,
+                exactCase==original,forward==back && forward!=original);
+            return false;
+        }
+        std::puts("PASS original control colors with legacy theme variables, explicit names and reset");
         auto variant=bp::preset(0);
         const auto source=R"CSS(
             @container page style(--controls: yes) {
@@ -697,8 +713,16 @@ int main(int argc, char** argv) {
         }
         if (pixelCount(20,145,76,84,0x1db954)<120) return "hover stylesheet";
         if (pixelCount(152,168,71,89,0xf2f3f5)<150) return "visible thumb";
+        // A 16px circle has narrow end rows. A fixed 4px radius left
+        // nearly the full width at both edges even at this larger size.
+        const auto footprint=[&]{ return pixelCount(148,172,68,92,0xf2f3f5); };
+        if (footprint()>200) return "round slider thumb";
         if (runtime->debugRun("fixture.previousCss = fixture.style.textContent; fixture.style.textContent += ' #vc-spotify-player { --spotify: #b510da; }'; true")!="true" ||
             pixelCount(20,145,76,84,0xb510da)<120) return "theme override";
+        host.setPanelCss("#app-mount .grabber_Ab3Cd9 {border-radius:0!important;}");
+        if (footprint()<220) return "theme slider radius";
+        host.setPanelCss("");
+        if (footprint()>200) return "restored slider radius";
         SendMessageW(layer,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(234,105));
         SendMessageW(layer,WM_LBUTTONUP,0,MAKELPARAM(234,105));
         runtime->tick();

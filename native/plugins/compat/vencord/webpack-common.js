@@ -66,7 +66,7 @@ const sliderCss = [
     ".bp-bar,.bp-barFill{top:10px;height:4px;border-radius:2px;}",
     ".bp-bar{background-color:#ffffff33;}",
     ".bp-barFill,.bp-grabber{background-color:var(--interactive-icon-active);}",
-    ".bp-grabber{top:12px;margin-top:-7px;width:10px;height:14px;border-radius:4px;transform:translateX(-50%);}"
+    ".bp-grabber{top:12px;margin-top:-7px;width:10px;height:14px;border-radius:50%;transform:translateX(-50%);}"
 ].join("\n");
 
 export class Slider extends React.Component {

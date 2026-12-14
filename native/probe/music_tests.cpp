@@ -340,6 +340,71 @@ void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_pt
             height == restHeight, "Second click did not restore the original panel");
         std::puts("PASS Phoenix original artwork expand collapse same layer and account anchor");
     } else std::puts("SKIP Phoenix expanded artwork needs more vertical space");
+    if (!capture.empty() && targetKind==Target::panel) {
+        // Only seek the muted session created above. The plugin remains a
+        // read-only observer and still calculates its own time and fill.
+        // The plugin reads external position changes on playback. Seek
+        // while paused, then resume after the provider confirms the target.
+        // This avoids racing the system’s periodic timeline notification.
+        const auto playback=fixture.PlaybackSession();
+        fixture.Pause();
+        until([&] { runtime.tick(); return !service->state().playing; },"Waiting for the owned pause");
+        const auto own=bp::test::testPlayerId(GetCurrentProcessId());
+        const auto paused=service->state();
+        check(paused.source==own && paused.duration==120000 && !paused.playing &&
+            service->request(paused,Action::seek,60000),"Refused an unverified playback target or seek");
+        until([&] {
+            runtime.tick();
+            const auto state=service->state();
+            return state.source==own && !state.playing && !state.pending &&
+                playback.Position().count()/10000==60000;
+        },"The paused source did not confirm the midpoint");
+        fixture.Play();
+        until([&] {
+            runtime.tick();
+            const auto state=service->state();
+            return state.playing && state.position>=60000 && state.position<61000 &&
+                runtime.debugRun(R"JS(tree().some(n=>n.textContent==="1:00"))JS")=="true";
+        },"The playing timeline did not receive the midpoint seek");
+        fixture.Pause();
+        until([&] {
+            runtime.tick();
+            const auto state=service->state();
+            const auto actual=playback.Position().count()/10000;
+            return !state.playing && !state.pending && state.position>=60000 && state.position<61000 &&
+                actual>=60000 && actual<61000;
+        },"The owned midpoint did not reach Windows and the plugin provider");
+        const int y=MulDiv(80,GetDpiForWindow(window),96);
+        const auto colorCount=[&](int x0,int x1,int y0,int y1,DWORD rgb) {
+            int count=0;
+            for (int v=std::max(0,y0);v<std::min(height,y1);++v)
+                for (int u=std::max(0,x0);u<std::min(width,x1);++u) {
+                    const auto* p=&pixels[4*(v*width+u)];
+                    if (RGB(p[2],p[1],p[0])==rgb && p[3]==255) ++count;
+                }
+            return count;
+        };
+        const auto green=[&]{ return colorCount(width/8,width*3/8,y-5,y+5,RGB(29,185,84)); };
+        const auto handle=[&]{ return colorCount(width/2-7,width/2+7,y-8,y+8,RGB(242,243,245)); };
+        until([&] {
+            runtime.tick();
+            return aligned() && runtime.debugRun("tree().some(n=>n.textContent===\"1:00\")")=="true";
+        },"The original timeline did not display the paused 1:00 position");
+        SendMessageW(layer,WM_MOUSELEAVE,0,0);
+        runtime.tick();
+        check(aligned() && green()==0 && handle()<100,"The original seek handle was visible before hover");
+        saveFrame(capture/L"phoenix-paused.png",pixels,width,height);
+        SendMessageW(layer,WM_MOUSEMOVE,0,MAKELPARAM(width/2,y));
+        until([&] {
+            runtime.tick();
+            return aligned() && green()>=width/4 && handle()>120;
+        },"The original hover rule did not show the active track and thumb");
+        saveFrame(capture/L"phoenix-hover.png",pixels,width,height);
+        SendMessageW(layer,WM_MOUSELEAVE,0,0);
+        until([&] { runtime.tick(); return aligned() && green()==0 && handle()<100; },
+            "The original seek handle did not disappear on pointer exit");
+        std::puts("PASS Phoenix original midpoint, hover track, thumb, pointer exit and unchanged account bounds");
+    }
     fixture.Close();
     until([&] {
         check(target.current() == window, "Phoenix closed during player retirement");

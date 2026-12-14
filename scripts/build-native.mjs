@@ -437,6 +437,8 @@ async function build(config) {
               throw Error('Missing original panel frame channel comparison.');
             if (!result.stdout.includes('PASS playback promises wait for confirmation and reject declined commands'))
               throw Error('The host did not propagate playback responses.');
+            if (!result.stdout.includes('PASS original control colors with legacy theme variables, explicit names and reset'))
+              throw Error('The original player did not accept legacy theme colors.');
             if (!result.stdout.includes('PASS original controls inherit theme variables exact dark light and restored pixels'))
               throw Error('The original controls did not inherit mode-specific CSS variables.');
             if (!result.stdout.includes('PASS original SVG OKLab OKLCH channel variables and nested RGB fallback exact pixels'))
@@ -524,6 +526,7 @@ async function build(config) {
             !bd.stdout.includes('PASS BetterDiscord fractional viewport insets and return to flow') ||
             !bd.stdout.includes('PASS BetterDiscord borders shorthand cascade nested variables sides radius hit box reflow and removal') ||
             !bd.stdout.includes('PASS palette aliases native pixels live alpha plugin precedence and reset') ||
+            !bd.stdout.includes('PASS bidirectional legacy palette names inherit, resolve in scope, preserve explicit colors and reset') ||
             !bd.stdout.includes('PASS shared speech voice list, bounded queue, events, cancellation and release') ||
             !bd.stdout.includes('PASS local appearance palette and gradient initial mode coalesced changes store and media listeners') ||
             !bd.stdout.includes('PASS shared module discovery Vencord lazy hooks BetterDiscord keyed patch bulk missing and isolation') ||
