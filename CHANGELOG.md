@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.26 — 2026-12-14
 
-- Respond to native account-area size changes and release overlapping plugin pixels and clicks while repositioning. [Test coverage and limits](docs/IMPLEMENTATION_STATUS.md#account-area-changes)
+- Respond to native account-area size changes and release overlapping plugin pixels and clicks while repositioning. [Release notes](docs/releases/v0.1.26.md)
 
 ## 0.1.25 — 2026-12-14
 
