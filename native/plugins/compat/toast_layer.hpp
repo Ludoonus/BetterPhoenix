@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "layer_motion.hpp"
+#include "panel_occlusion.hpp"
 #include "panel_paint.hpp"
 
 #include "layer_placement.hpp"
@@ -13,10 +14,12 @@ class ToastLayer {
     JSValue root_=JS_UNDEFINED, renderer_=JS_UNDEFINED;
     int width_{}, height_{}, viewportHeight_{};
     LayerMotion placement_;
+    LayerOcclusion occlusion_;
     bool dirty_{};
 
     void destroy() {
         placement_.reset();
+        occlusion_.destroyed();
         if (window_) {
             RemovePropW(window_,L"BetterPhoenix.ToastClient");
             DestroyWindow(window_);
@@ -75,6 +78,9 @@ public:
         JS_FreeValue(ctx,root_);
         root_=JS_DupValue(ctx,root);
         dirty_=true;
+    }
+    bool yieldToNative(HWND client,const Popovers& menus) {
+        return occlusion_.applyAtWindow(window_,client,menus);
     }
     bool active() const { return !JS_IsUndefined(root_); }
     bool update(JSContext* ctx, HWND client, POINT origin, int w, int h, JSValue css, bool top) {

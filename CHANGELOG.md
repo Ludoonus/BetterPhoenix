@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.24 — 2026-12-13
+
+- Give visible Phoenix menus priority over plugin panels, sprites and notifications, including menus that open without a focus change. [Release notes](docs/releases/v0.1.24.md)
+
 ## 0.1.23 — 2026-12-13
 
 - Move per-pixel plugin windows during long UI tasks. Check independent movement, resizing and the removal of one panel while another keeps moving. [Release notes](docs/releases/v0.1.23.md)

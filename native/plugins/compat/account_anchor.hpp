@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <windows.h>
+#include <ole2.h>
 #include <uiautomation.h>
 #include <wrl/client.h>
 #include <condition_variable>
@@ -17,6 +18,10 @@ namespace bp::compat::panel {
 // Prefer stable control IDs. Only older providers need button names. No process-wide
 // scans, content reads, fixed sidebar offsets or input automation.
 class AccountAnchor {
+public:
+    enum class Scope { account, menus };
+private:
+    const Scope scope_;
     using Element = Microsoft::WRL::ComPtr<IUIAutomationElement>;
     using Collection = Microsoft::WRL::ComPtr<IUIAutomationElementArray>;
     using Condition = Microsoft::WRL::ComPtr<IUIAutomationCondition>;
@@ -27,7 +32,7 @@ class AccountAnchor {
     bool stopping_{},invalidated_{},usesIds_{};
     HWND notify_{};
     UINT update_{};
-    WindowEvent focus_;
+    WindowEvent focus_, menus_, visibility_;
     Popovers popovers_{};
     RECT bounds_{}, viewport_{};
     UINT sampledDpi_{};
@@ -215,11 +220,11 @@ class AccountAnchor {
                 SUCCEEDED(api->CreateCacheRequest(&geometry)) && geometry) {
                 geometry->AddProperty(UIA_BoundingRectanglePropertyId);
                 geometry->AddProperty(UIA_IsOffscreenPropertyId);
-                if (SUCCEEDED(geometry->AddProperty(UIA_ControlTypePropertyId)))
+                if (scope_==Scope::account && SUCCEEDED(geometry->AddProperty(UIA_ControlTypePropertyId)))
                     includeFocus(api.Get(),popups,&lists);
             }
         }
-        unsigned polls{};
+        unsigned polls{},misses{};
         ULONGLONG nextCheck{};
         bool requested=false,identified=false;
         for (;;) {
@@ -229,7 +234,8 @@ class AccountAnchor {
             const UINT dpi = GetDpiForWindow(client_);
             POINT before{},end{};
             const bool positioned=ClientToScreen(client_,&before)!=FALSE;
-            if (dpi && IsWindowVisible(client_) && !IsIconic(client_) && GetClientRect(client_, &view)) {
+            const bool visible=dpi && IsWindowVisible(client_) && !IsIconic(client_) && GetClientRect(client_, &view);
+            if (scope_==Scope::account && visible) {
                 if (cached && (!measure(cached.Get(),view,area,identified) ||
                     (++polls % 10 == 0 && !matches(api.Get(),cached.Get(),identified)))) cached.Reset();
                 if (!cached) cached = locate(api.Get(),view,area,identified);
@@ -244,7 +250,8 @@ class AccountAnchor {
             }
             Popovers latest;
             bool measured=false;
-            if (notify_ && cached && (requested || GetTickCount64()>=nextCheck)) {
+            const bool inspect=scope_==Scope::menus ? visible : cached!=nullptr;
+            if (notify_ && inspect && (requested || GetTickCount64()>=nextCheck)) {
                 POINT origin{},after{};
                 if (!root) api->ElementFromHandle(client_,&root);
                 measured=ClientToScreen(client_,&origin) &&
@@ -255,8 +262,9 @@ class AccountAnchor {
             }
             std::unique_lock lock(mutex_);
             const RECT current=cached ? area : RECT{};
-            const bool reflow=!EqualRect(&bounds_,&current) || sampledDpi_!=dpi || !EqualRect(&viewport_,&view);
-            if (!cached) { latest={}; measured=true; nextCheck=0; }
+            const bool reflow=scope_==Scope::account &&
+                (!EqualRect(&bounds_,&current) || sampledDpi_!=dpi || !EqualRect(&viewport_,&view));
+            if (!inspect) { latest={}; measured=true; nextCheck=0; }
             const bool changed=measured && latest!=popovers_;
             if (measured) popovers_=latest;
             usesIds_=cached && identified;
@@ -265,8 +273,16 @@ class AccountAnchor {
             sampledDpi_=dpi;
             sampled_=GetTickCount64();
             if (notify_ && (changed || reflow)) PostMessageW(notify_,update_,reflow,0);
-            const auto delay=cached ? (popovers_.empty()?600:300) : 2500;
-            wake_.wait_for(lock,std::chrono::milliseconds(delay),[&]{ return stopping_ || invalidated_; });
+            const auto ready=[&]{ return stopping_ || invalidated_; };
+            // Menus on a sprite, toast or document do not need an account
+            // search or an idle timer. Retain a fallback while a menu is open
+            // in case a provider omits the closing notification.
+            if (requested || measured) misses=0;
+            if (scope_==Scope::menus && popovers_.empty() && (measured || ++misses>=2)) wake_.wait(lock,ready);
+            else {
+                const auto delay=scope_==Scope::menus ? 300 : cached ? (popovers_.empty()?600:300) : 2500;
+                wake_.wait_for(lock,std::chrono::milliseconds(delay),ready);
+            }
             if (stopping_) return;
             requested=invalidated_;
             invalidated_=false;
@@ -278,26 +294,48 @@ class AccountAnchor {
     }
 
 public:
-    AccountAnchor(HWND client,DWORD pid,HWND notify=nullptr,UINT update=0)
-        : client_(client),pid_(pid),notify_(notify),update_(update),thread_([this] {
+    AccountAnchor(HWND client,DWORD pid,HWND notify=nullptr,UINT update=0,Scope scope=Scope::account)
+        : scope_(scope),client_(client),pid_(pid),notify_(notify),update_(update),thread_([this] {
         if (SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
             sample();
             CoUninitialize();
         }
     }) {
-        if (notify_) focus_.listen(client_,EVENT_OBJECT_FOCUS,this,[](void* self,LONG,LONG) {
-            static_cast<AccountAnchor*>(self)->invalidate();
-        },true);
+        if (!notify_) return;
+        const auto refresh=[](void* self,LONG,LONG) { static_cast<AccountAnchor*>(self)->invalidate(); };
+        focus_.listen(client_,EVENT_OBJECT_FOCUS,this,refresh,true);
+        // The client can open a context menu or tooltip without transferring
+        // keyboard focus. Only this client HWND may wake the geometry reader.
+        menus_.listen(client_,EVENT_SYSTEM_MENUSTART,this,refresh,true,EVENT_SYSTEM_MENUPOPUPEND);
+        visibility_.listen(client_,EVENT_OBJECT_SHOW,this,[](void* self,LONG object,LONG) {
+            if (object==OBJID_CLIENT || object==OBJID_WINDOW) static_cast<AccountAnchor*>(self)->invalidate();
+        },true,EVENT_OBJECT_HIDE);
     }
     ~AccountAnchor() {
+        visibility_.reset();
+        menus_.reset();
         focus_.reset();
         { std::lock_guard lock(mutex_); stopping_ = true; }
         wake_.notify_one();
+        // An in-process provider can be servicing a final WM_GETOBJECT on
+        // this window thread. Dispatch only synchronous sends while it exits.
+        // Leave posted messages, input and timers in the owning message loop.
+        if (pid_==GetCurrentProcessId() && GetWindowThreadProcessId(client_,nullptr)==GetCurrentThreadId()) {
+            const HANDLE handle=thread_.native_handle();
+            while (MsgWaitForMultipleObjectsEx(1,&handle,INFINITE,QS_SENDMESSAGE,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0+1) {
+                MSG message{};
+                PeekMessageW(&message,nullptr,0,0,PM_NOREMOVE|PM_QS_SENDMESSAGE);
+            }
+        }
         thread_.join();
     }
     bool usesIds() { std::lock_guard lock(mutex_); return usesIds_; }
     Popovers popovers() { std::lock_guard lock(mutex_); return popovers_; }
-    bool owns(HWND w, DWORD pid) const { return w == client_ && pid == pid_; }
+    bool owns(HWND w, DWORD pid,Scope scope=Scope::account) const {
+        return w==client_ && pid==pid_ && scope==scope_;
+    }
+    HWND client() const { return client_; }
+    bool menusOnly() const { return scope_==Scope::menus; }
     bool read(RECT view, RECT& result, UINT dpi) {
         std::lock_guard lock(mutex_);
         const bool changed=sampledDpi_!=dpi || !EqualRect(&view,&viewport_);

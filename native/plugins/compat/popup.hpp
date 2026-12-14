@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "layer_motion.hpp"
+#include "panel_occlusion.hpp"
 #include "panel_paint.hpp"
 #include <commctrl.h>
 #include <functional>
@@ -17,6 +18,7 @@ class Popup {
     JSValue layout_ = JS_UNDEFINED;
     POINT anchor_{},localAnchor_{};
     LayerMotion placement_;
+    LayerOcclusion occlusion_;
     std::vector<Input> input_;
     std::vector<HitArea> areas_;
     uint32_t activeRange_ = 0;
@@ -162,6 +164,11 @@ class Popup {
     }
 public:
     explicit Popup(std::function<void(bool)> request) : requestFrame_(std::move(request)) {}
+    bool yieldToNative(HWND client,const Popovers& menus) {
+        if (occlusion_.applyAtWindow(window_,client,menus)) return true;
+        dismiss_=true;
+        return false;
+    }
     bool active() const { return window_ || requested_; }
     void request(HWND parent, POINT pt) {
         localAnchor_=pt;
@@ -172,6 +179,7 @@ public:
     }
     void close(JSContext* ctx, JSValue global) {
         placement_.reset();
+        occlusion_.destroyed();
         if (!active() && JS_IsUndefined(layout_)) return;
         if (window_) {
             const bool restore=returnFocus_ && !local_ && GetForegroundWindow()==window_ && IsWindowVisible(returnFocus_);

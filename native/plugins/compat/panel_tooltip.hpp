@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "layer_motion.hpp"
+#include "panel_occlusion.hpp"
 #include <algorithm>
 #include <string>
 #include <windows.h>
@@ -19,6 +20,7 @@ struct Hint {
 class Tooltip {
     HWND window{};
     LayerMotion placement;
+    LayerOcclusion occlusion_;
     HFONT font{};
     Hint shown;
     POINT origin{};
@@ -117,12 +119,16 @@ class Tooltip {
     }
     void release() {
         placement.reset();
+        occlusion_.destroyed();
         if (window) DestroyWindow(window);
         window=nullptr;
         if (font) DeleteObject(font);
         font=nullptr;
     }
 public:
+    bool yieldToNative(HWND client,const Popovers& menus) {
+        return occlusion_.applyAtWindow(window,client,menus);
+    }
     Tooltip() = default;
     Tooltip(const Tooltip&)=delete;
     Tooltip& operator=(const Tooltip&)=delete;

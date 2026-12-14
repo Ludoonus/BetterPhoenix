@@ -398,7 +398,8 @@ async function build(config) {
         const musicTests = path.join(stage, 'music-tests.exe');
         await run('compile-music-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'music-tests.obj'), path.join(project, 'native', 'probe', 'music_tests.cpp'), musicObject, jsCompatObject, quickJsObject, ...desktopObjects.slice(0, 2), '/Fe' + musicTests, ...desktopLibs]);
         const music = await run('test-music-selection', musicTests, [], [0], 15000);
-        if (!music.stdout.includes('PASS account focus provider list row, peer, unrelated button and restoration') ||
+        if (!music.stdout.includes('PASS focusless native menu and tooltip, partial region and restoration') ||
+            !music.stdout.includes('PASS account focus provider list row, peer, unrelated button and restoration') ||
             !music.stdout.includes('PASS explicit repeat and shuffle targets independent of current state') ||
             !music.stdout.includes('PASS music-selection')) throw new Error('Missing media selection test result.');
         receipt.checks.push({ name: 'music-selection', passed: true, metrics: music.stdout.trim() });

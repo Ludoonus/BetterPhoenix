@@ -76,17 +76,17 @@ public:
         source_=nullptr;
     }
     explicit operator bool() const { return local_ || events_!=nullptr; }
-    bool listen(HWND window,DWORD event,void* owner,void (*handler)(void*,LONG,LONG),bool wholeClient=false) {
+    bool listen(HWND window,DWORD event,void* owner,void (*handler)(void*,LONG,LONG),bool wholeClient=false,DWORD through=0) {
         reset();
         const DWORD thread=window ? GetWindowThreadProcessId(window,&pid_) : 0;
-        if (!thread || !pid_ || !handler) return false;
+        if (!thread || !pid_ || !handler || (through && through<event)) return false;
         owner_=owner;
         onChange_=handler;
         // Only BetterPhoenix windows owned by this very UI thread qualify.
         // A queued observer on our own thread also observes each layer we
         // create. Pending notifications then retain USER objects during a
         // burst of opens and closes. Observe only the actual local parent.
-        if (pid_==GetCurrentProcessId() && thread==GetCurrentThreadId() &&
+        if (!through && pid_==GetCurrentProcessId() && thread==GetCurrentThreadId() &&
             (event==EVENT_OBJECT_LOCATIONCHANGE || event==EVENT_OBJECT_HIDE)) {
             const auto id=reinterpret_cast<UINT_PTR>(this);
             if (!SetWindowSubclass(window,localEvent,id,id)) return false;
@@ -96,7 +96,7 @@ public:
             return true;
         }
         // The external client always uses an out-of-context observer.
-        events_=SetWinEventHook(event,event,nullptr,changed,pid_,wholeClient ? 0 : thread,WINEVENT_OUTOFCONTEXT);
+        events_=SetWinEventHook(event,through ? through : event,nullptr,changed,pid_,wholeClient ? 0 : thread,WINEVENT_OUTOFCONTEXT);
         if (!events_) return false;
         next_=first_;
         first_=this;

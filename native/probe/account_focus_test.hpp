@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "../plugins/compat/account_anchor.hpp"
+#include <commctrl.h>
 #include <atomic>
 #include <cstdio>
 
@@ -155,6 +156,75 @@ inline bool check() {
     };
     if (!focus(low,true) || !focus(high,false) || !focus(unrelated,false) || !focus(low,true) || !focus(nullptr,false))
         return false;
+    // Keep focus unchanged. A menu appearing inside the same HWND must
+    // invalidate both an account slot and a document with no account lookup.
+    using namespace compat::panel;
+    AccountAnchor menus(client,GetCurrentProcessId(),client,WM_APP+8,AccountAnchor::Scope::menus);
+    struct Surface {
+        HWND layer{};
+        HRGN region=CreateRectRgn(0,0,0,0);
+        LayerOcclusion clip;
+        POINT point{};
+        bool cut{}, restored{}, mismatch{};
+        static LRESULT CALLBACK observe(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR data) {
+            if (msg==WM_WINDOWPOSCHANGED) {
+                auto& s=*reinterpret_cast<Surface*>(data);
+                const bool hidden=GetWindowRgn(w,s.region)!=ERROR && !PtInRegion(s.region,s.point.x,s.point.y);
+                s.mismatch|=hidden!=s.clip.contains(s.point);
+                if (hidden) s.cut=true;
+                else if (s.cut) s.restored=true;
+            }
+            return DefSubclassProc(w,msg,wp,lp);
+        }
+        ~Surface() {
+            if (layer) { RemoveWindowSubclass(layer,observe,1); DestroyWindow(layer); }
+            if (region) DeleteObject(region);
+        }
+    } surface;
+    const auto fg=GetFocus();
+    POINT pt{px(40),px(400)};
+    if (!ClientToScreen(client,&pt)) return false;
+    surface.layer=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,L"Static",L"",WS_POPUP,
+        pt.x,pt.y,px(260),px(110),nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if (!surface.layer || !surface.region) return false;
+    ShowWindow(surface.layer,SW_SHOWNOACTIVATE);
+    surface.point={px(200),px(35)};
+    if (!SetWindowSubclass(surface.layer,Surface::observe,1,reinterpret_cast<DWORD_PTR>(&surface))) return false;
+    auto& clip=surface.clip;
+    const auto test=[&](CONTROLTYPEID role,DWORD opened,DWORD closed) {
+        surface.cut=surface.restored=false;
+        auto item=node(client,role,170,410,190,120);
+        if (!item) return false;
+        const auto start=GetTickCount64();
+        NotifyWinEvent(opened,client,OBJID_CLIENT,CHILDID_SELF);
+        const auto cut=[&] {
+            const auto a=anchor.popovers(), b=menus.popovers();
+            return a.count==1 && b.count==1 && EqualRect(&a.areas[0],&b.areas[0]) &&
+                clip.applyAtWindow(surface.layer,client,b) &&
+                GetWindowRgn(surface.layer,surface.region)==COMPLEXREGION &&
+                PtInRegion(surface.region,px(50),px(35)) &&
+                !PtInRegion(surface.region,px(200),px(35)) &&
+                PtInRegion(surface.region,px(200),px(4));
+        };
+        if (!until(cut)) {
+            std::fprintf(stderr,"Menu open role=%d account=%u standalone=%u\n",role,
+                anchor.popovers().count,menus.popovers().count);
+            return false;
+        }
+        const auto shown=GetTickCount64()-start;
+        if (!DestroyWindow(item->window)) return false;
+        NotifyWinEvent(closed,client,OBJID_CLIENT,CHILDID_SELF);
+        if (!until([&] {
+            const auto b=menus.popovers();
+            return b.empty() && anchor.popovers().empty() && clip.applyAtWindow(surface.layer,client,b) &&
+                GetWindowRgn(surface.layer,surface.region)==ERROR;
+        }) || GetFocus()!=fg || surface.mismatch || !surface.restored) return false;
+        std::printf("Native popup role=%d open_ms=%llu restored_ms=%llu\n",role,shown,GetTickCount64()-start-shown);
+        return true;
+    };
+    if (!test(UIA_MenuControlTypeId,EVENT_SYSTEM_MENUPOPUPSTART,EVENT_SYSTEM_MENUPOPUPEND) ||
+        !test(UIA_ToolTipControlTypeId,EVENT_OBJECT_SHOW,EVENT_OBJECT_HIDE)) return false;
+    std::puts("PASS focusless native menu and tooltip, partial region and restoration");
     std::puts("PASS account focus provider list row, peer, unrelated button and restoration");
     return true;
 }

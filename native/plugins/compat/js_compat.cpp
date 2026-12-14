@@ -689,6 +689,7 @@ struct JsCompatRuntime::Impl {
             DestroyWindow(overlay);
         }
         overlay = nullptr;
+        if (anchor && anchor->menusOnly() && !hasToasts()) anchor.reset();
         releaseBitmap();
     }
 
@@ -708,6 +709,7 @@ struct JsCompatRuntime::Impl {
     void hideLayer() {
         finishListAccess();
         accountSlot=false;
+        if (anchor && anchor->menusOnly() && !hasToasts()) anchor.reset();
         panelStack.reset();
         placement.reset();
         files.cancel();
@@ -718,6 +720,32 @@ struct JsCompatRuntime::Impl {
         if (animating) panelDirty = true;
         if (context) popup.close(context,global);
         if (overlay && IsWindowVisible(overlay)) { endFocus(); resetPointer(); ShowWindow(overlay, SW_HIDE); }
+    }
+
+    bool hasToasts() const { return toasts[0].active() || toasts[1].active(); }
+
+    // A visual needs native menu geometry even if its plugin has no account
+    // slot. Reuse the account observer whenever that slot is already active.
+    void trackMenus(HWND client) {
+        DWORD pid{};
+        using Scope=panel::AccountAnchor::Scope;
+        if (!client || dialogId || settingsOnly ||
+            !GetWindowThreadProcessId(client,&pid) || pid==GetCurrentProcessId()) {
+            anchor.reset();
+            return;
+        }
+        if (anchor && (anchor->owns(client,pid,Scope::menus) ||
+            (accountSlot && anchor->owns(client,pid)))) return;
+        anchor=std::make_unique<panel::AccountAnchor>(client,pid,tickHwnd,kNativeLayout,Scope::menus);
+    }
+
+    void clipTransient() {
+        const auto client=anchor ? anchor->client() : nullptr;
+        const auto areas=anchor ? anchor->popovers() : panel::Popovers{};
+        for (auto& stack:toasts)
+            if (!stack.yieldToNative(client,areas)) stack.hide();
+        if (!tooltip.yieldToNative(client,areas)) tooltip.close();
+        if (!popup.yieldToNative(client,areas)) requestInputFrame();
     }
 
     bool applyOcclusion() {
@@ -746,6 +774,7 @@ struct JsCompatRuntime::Impl {
             ++framesRendered;
         }
         slotBounds={target.x-origin.x,target.y-origin.y,target.x-origin.x+layerWidth,target.y-origin.y+layerHeight};
+        if (!accountSlot) trackMenus(client);
         if (!applyOcclusion()) return false;
         if (!panel::placeLayer(overlay,client,target,moved && !upload,keyboard,false,front)) { hideLayer(); return false; }
         placement.follow(overlay,client,target,origin,view,edge);
@@ -1973,7 +2002,10 @@ LRESULT CALLBACK tickWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM l
         auto* self=reinterpret_cast<JsCompatRuntime*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
         if (self && self->impl()) {
             auto* state=self->impl();
-            if (state->anchor) state->applyOcclusion();
+            if (state->anchor) {
+                state->clipTransient();
+                state->applyOcclusion();
+            }
             if (wparam) state->requestInputFrame();
         }
         return 0;
@@ -2938,6 +2970,7 @@ void JsCompatRuntime::tick() {
         if (!client || !IsWindow(client) || !IsWindowVisible(client) || IsIconic(client) ||
             (SUCCEEDED(DwmGetWindowAttribute(client, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)) {
             for (auto& stack:i->toasts) stack.hide();
+            i->anchor.reset();
             i->hideLayer();
             // Finish queued promises without sampling input or advancing animation.
             if (JS_IsJobPending(i->runtime)) {
@@ -3103,7 +3136,12 @@ void JsCompatRuntime::tick() {
                 i->panelDirty = true;
                 return;
             }
-        } else i->anchor.reset();
+        } else {
+            if (i->hasToasts() && !dialogId) i->trackMenus(client);
+            else if (i->anchor && (dialogId || !i->overlay || !i->anchor->owns(client,clientPid,panel::AccountAnchor::Scope::menus)))
+                i->anchor.reset();
+        }
+        if (i->hasToasts()) i->clipTransient();
         if (i->popup.active()) {
             i->budget(50);
             if (i->popup.tick(i->context, i->global, i->overlay, client, i->snapshot.cover.get(),
@@ -3208,6 +3246,7 @@ void JsCompatRuntime::tick() {
             i->editor.place(i->overlay,i->hitRegions);
             if (i->popup.active() || i->editor.window() || i->pressed>=0) i->tooltip.close();
             else i->tooltip.update(i->overlay,target,i->hint);
+            if (i->popup.active() || !i->hint.text.empty()) i->clipTransient();
         }
         return;
     }

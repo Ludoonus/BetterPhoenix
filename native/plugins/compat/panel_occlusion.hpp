@@ -59,6 +59,19 @@ class LayerOcclusion {
 public:
     void destroyed() { current_={}; size_={}; }
     bool contains(POINT p) const { return current_.contains(p); }
+    // Transient plugin windows can live outside their owner panel. Use their
+    // own client-relative bounds and leave list focus to the account slot.
+    bool applyAtWindow(HWND layer,HWND client,Popovers popups) {
+        if (!layer) return true;
+        popups.focusedRow={};
+        if (popups.empty()) return current_.empty() || apply(layer,{},popups);
+        if (!IsWindowVisible(layer)) return true;
+        RECT slot{};
+        POINT origin{};
+        if (!GetWindowRect(layer,&slot) || !client || !ClientToScreen(client,&origin)) return false;
+        OffsetRect(&slot,-origin.x,-origin.y);
+        return apply(layer,slot,popups);
+    }
     bool apply(HWND layer,RECT slot,const Popovers& popups) {
         const auto next=popups.local(slot);
         const LONG w=slot.right-slot.left,h=slot.bottom-slot.top;
@@ -77,13 +90,18 @@ public:
                 if (!ok) { DeleteObject(visible); return false; }
             }
         }
-        // Windows takes ownership of the region only on success.
+        // SetWindowRgn sends synchronous position messages. Hit tests during
+        // those callbacks must already use the region being installed.
+        const auto previous=current_;
+        const auto previousSize=size_;
+        current_=next;
+        size_={w,h};
         if (!SetWindowRgn(layer,visible,TRUE)) {
+            current_=previous;
+            size_=previousSize;
             if (visible) DeleteObject(visible);
             return false;
         }
-        current_=next;
-        size_={w,h};
         return true;
     }
 };

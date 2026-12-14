@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "../plugins/compat/account_anchor.hpp"
 #include <windows.h>
 #include <uiautomation.h>
 #include <wrl/client.h>
@@ -32,6 +33,16 @@ inline void checkNativeMenu(HWND client,HWND layer) {
     if (!actual.handle || !expected.handle || !hole.handle || !GetWindowRect(layer,&frame) ||
         GetWindowRgn(layer,actual.handle)!=ERROR)
         throw std::runtime_error("Close any menus covering the panel first");
+    struct Receiver {
+        HWND window=CreateWindowExW(0,L"Static",L"",0,0,0,0,0,HWND_MESSAGE,nullptr,GetModuleHandleW(nullptr),nullptr);
+        ~Receiver() { if (window) DestroyWindow(window); }
+    } receiver;
+    DWORD pid{};
+    if (!receiver.window || !GetWindowThreadProcessId(client,&pid)) throw std::runtime_error("No menu test client");
+    using Observer=compat::panel::AccountAnchor;
+    Observer menus(client,pid,receiver.window,WM_APP+3,Observer::Scope::menus);
+    RECT menuArea{};
+    bool seen=false;
     const auto start=Clock::now();
     const LONG width=frame.right-frame.left,height=frame.bottom-frame.top;
     bool cut=false;
@@ -53,22 +64,35 @@ inline void checkNativeMenu(HWND client,HWND layer) {
             if (FAILED(root->FindFirst(TreeScope_Descendants,menu.Get(),&native)) || !native ||
                 FAILED(native->get_CurrentBoundingRectangle(&bounds)) || !IntersectRect(&overlap,&frame,&bounds))
                 throw std::runtime_error("The cutout did not correspond to a visible menu");
+            POINT origin{};
+            if (!ClientToScreen(client,&origin)) throw std::runtime_error("Lost menu test client");
+            menuArea=bounds;
+            OffsetRect(&menuArea,-origin.x,-origin.y);
             POINT point{(overlap.left+overlap.right)/2,(overlap.top+overlap.bottom)/2};
             OffsetRect(&overlap,-frame.left,-frame.top);
             if (!SetRectRgn(expected.handle,0,0,width,height) ||
                 !SetRectRgn(hole.handle,overlap.left,overlap.top,overlap.right,overlap.bottom) ||
                 CombineRgn(expected.handle,expected.handle,hole.handle,RGN_DIFF)==ERROR ||
-                !EqualRgn(expected.handle,actual.handle) ||
-                SendMessageW(layer,WM_NCHITTEST,0,MAKELPARAM(point.x,point.y))!=HTTRANSPARENT)
-                throw std::runtime_error("Native menu overlap still drawn or clickable");
+                !EqualRgn(expected.handle,actual.handle))
+                throw std::runtime_error("Panel region does not match the native menu overlap");
+            if (SendMessageW(layer,WM_NCHITTEST,0,MAKELPARAM(point.x,point.y))!=HTTRANSPARENT)
+                throw std::runtime_error("Panel still accepts clicks inside the native menu");
             std::printf("PASS native menu region equals independently measured overlap %ldx%ld, hit transparent\n",
                         overlap.right-overlap.left,overlap.bottom-overlap.top);
             std::fflush(stdout);
             cut=true;
-        } else if (cut && type==ERROR) {
+        }
+        const auto passive=menus.popovers();
+        if (cut && type!=ERROR) {
+            for (unsigned i=0;i<passive.count;++i)
+                if (EqualRect(&menuArea,&passive.areas[i])) seen=true;
+        }
+        if (cut && type==ERROR && passive.empty()) {
+            if (!seen) throw std::runtime_error("The standalone layer missed the native menu");
             ComPtr<IUIAutomationElement> native;
             if (FAILED(root->FindFirst(TreeScope_Descendants,menu.Get(),&native)) || native)
                 throw std::runtime_error("Panel restored while menu was still present");
+            std::puts("PASS standalone popup observer matched native menu bounds and released them");
             std::puts("PASS native menu closed, original panel region restored");
             return;
         }

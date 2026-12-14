@@ -496,7 +496,8 @@ try {
         const extra = await execute(probe, [flag, player],
           { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
         const required = menu
-          ? ['PASS native menu region equals independently measured overlap', 'PASS native menu closed, original panel region restored']
+          ? ['PASS native menu region equals independently measured overlap', 'PASS native menu closed, original panel region restored',
+             'PASS standalone popup observer matched native menu bounds and released them']
           : flag === '--phoenix-list'
             ? ['PASS Phoenix list access from player padding and center, same layer and focus restored']
             : ['PASS Phoenix original components reserve distinct space, expand, collapse and reclaim the vacant slot'];
