@@ -5,10 +5,14 @@
 #include "../../desktop/command_view.hpp"
 #include <chrono>
 #include <psapi.h>
-#include <thread>
+#include <charconv>
+#include <cstring>
+#include <cwchar>
+#include <oleacc.h>
 #include <uiautomation.h>
 #include <wrl/client.h>
 #pragma comment(lib,"uiautomationcore.lib")
+#pragma comment(lib,"oleacc.lib")
 
 namespace bp::test {
 
@@ -221,35 +225,75 @@ inline bool cachedSettingViews(HWND client,const fs::path& root,const std::strin
     return true;
 }
 
-// Exercise Windows accessibility before establishing the steady-state
-// baseline. The first reader can create process-wide UIA resources long
-// after a plugin has started. Never inspect a user or client window here.
+// Read an offscreen dialog from a separate probe so the observer's COM
+// apartment, windows and thread pool are never included in worker samples.
+inline bool inspectTestDialog(const char* ownerText,const char* windowText) {
+    const auto number=[](const char* text,auto& value) {
+        const auto end=text+std::strlen(text);
+        const auto parsed=std::from_chars(text,end,value);
+        return parsed.ec==std::errc{} && parsed.ptr==end && value!=0;
+    };
+    DWORD pid{}, actual{}, clientPid{};
+    uintptr_t value{};
+    if (!number(ownerText,pid) || !number(windowText,value)) return false;
+    const auto panel=reinterpret_cast<HWND>(value);
+    const auto client=static_cast<HWND>(GetPropW(panel,L"BetterPhoenix.LayerClient"));
+    wchar_t type[64]{};
+    RECT bounds{};
+    if (!client || !GetWindowThreadProcessId(panel,&actual) || actual!=pid ||
+        !GetWindowThreadProcessId(client,&clientPid) || clientPid!=pid ||
+        !GetClassNameW(client,type,64) || std::wcscmp(type,L"BdPackageClient")!=0 ||
+        !GetWindowRect(panel,&bounds) || bounds.right>=0 || bounds.bottom>=0) return false;
+    const auto process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+    if (!process) return false;
+    wchar_t self[4096]{}, owner[4096]{};
+    DWORD size=4096;
+    const auto n=GetModuleFileNameW(nullptr,self,4096);
+    const bool own=n && n<4096 && QueryFullProcessImageNameW(process,0,owner,&size) && !_wcsicmp(self,owner);
+    CloseHandle(process);
+    if (!own || FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return false;
+    bool ok=false;
+    {
+        using Microsoft::WRL::ComPtr;
+        ComPtr<IUIAutomation> api;
+        ComPtr<IUIAutomationElement> item;
+        ComPtr<IAccessible> target;
+        CONTROLTYPEID role{};
+        int id{};
+        ok=SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&api))) &&
+            SUCCEEDED(api->ElementFromHandle(panel,&item)) && item &&
+            SUCCEEDED(item->get_CurrentProcessId(&id)) && static_cast<DWORD>(id)==pid &&
+            SUCCEEDED(item->get_CurrentControlType(&role)) && role!=0 &&
+            SUCCEEDED(AccessibleObjectFromWindow(panel,static_cast<DWORD>(OBJID_CLIENT),IID_PPV_ARGS(&target))) &&
+            target;
+    }
+    CoUninitialize();
+    return ok;
+}
+
 inline bool readOwnedSettings(HWND panel) {
-    using Microsoft::WRL::ComPtr;
     DWORD pid{};
     if (!panel || GetWindowThreadProcessId(panel,&pid)!=GetCurrentThreadId() || pid!=GetCurrentProcessId()) return false;
-    bool ok=false;
-    std::thread reader([&] {
-        if (FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return;
-        {
-            ComPtr<IUIAutomation> api;
-            ComPtr<IUIAutomationElement> item;
-            CONTROLTYPEID role{};
-            int owner{};
-            ok=SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&api))) &&
-                SUCCEEDED(api->ElementFromHandle(panel,&item)) && item &&
-                SUCCEEDED(item->get_CurrentProcessId(&owner)) && static_cast<DWORD>(owner)==pid &&
-                SUCCEEDED(item->get_CurrentControlType(&role)) && role!=0;
-        }
-        CoUninitialize();
-    });
-    const HANDLE done=reader.native_handle();
-    while (MsgWaitForMultipleObjectsEx(1,&done,INFINITE,QS_SENDMESSAGE,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0+1) {
-        MSG msg{};
-        PeekMessageW(&msg,nullptr,0,0,PM_NOREMOVE|PM_QS_SENDMESSAGE);
+    wchar_t exe[4096]{};
+    const auto n=GetModuleFileNameW(nullptr,exe,4096);
+    if (!n || n>=4096) return false;
+    auto args=L"\""+std::wstring(exe)+L"\" --inspect-test-dialog "+std::to_wstring(pid)+
+        L" "+std::to_wstring(reinterpret_cast<uintptr_t>(panel));
+    STARTUPINFOW startup{};
+    startup.cb=sizeof(startup);
+    PROCESS_INFORMATION child{};
+    if (!CreateProcessW(exe,args.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&startup,&child))
+        return false;
+    CloseHandle(child.hThread);
+    DWORD index{}, code{};
+    const auto wait=CoWaitForMultipleHandles(0,10000,1,&child.hProcess,&index);
+    const bool exited=SUCCEEDED(wait) && index==0 && GetExitCodeProcess(child.hProcess,&code) && code!=STILL_ACTIVE;
+    if (!exited) {
+        TerminateProcess(child.hProcess,1);
+        WaitForSingleObject(child.hProcess,2000);
     }
-    reader.join();
-    return ok;
+    CloseHandle(child.hProcess);
+    return exited && code==0;
 }
 
 // Measure fresh JS contexts and dialog preparation separately from compilation.
@@ -289,7 +333,7 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
             if (cycle>=0) panel.push_back(elapsed(opening));
             if (cycle==-5) beforeAccess=resources();
             if ((cycle==-5 || cycle==-4 || cycle==49 || cycle==99) && !readOwnedSettings(runtime.keyboardPanel())) {
-                std::puts("FAIL original dialog unavailable to UI Automation");
+                std::puts("FAIL test dialog inaccessible to the external UIA and MSAA reader");
                 return false;
             }
             if (cycle==-4) {

@@ -529,9 +529,10 @@ try {
       if (!panel.stdout.includes('PASS Phoenix account row aligned original player and retirement'))
         throw Error('Missing live Phoenix placement and retirement result.');
       if (frames) {
-        if (!panel.stdout.includes('PASS Phoenix original player legacy and current colors match and clear to resting pixels') ||
+        if (!panel.stdout.includes('PASS Phoenix paused slider matched the Windows player and provider') ||
+            !panel.stdout.includes('PASS Phoenix original player legacy and current colors match and clear to resting pixels') ||
             !panel.stdout.includes('PASS Phoenix original midpoint, hover track, thumb, pointer exit and unchanged account bounds'))
-          throw Error('Missing native player hover or pointer exit evidence.');
+          throw Error('Missing native player seek, hover or pointer exit evidence.');
         const signature = Buffer.from('89504e470d0a1a0a', 'hex');
         const images = ['paused', 'hover', 'restored', 'legacy', 'current', 'cleared'];
         const frameset = await Promise.all(images.map(async state => {
@@ -569,7 +570,8 @@ try {
     }
     const live = await execute(probe, ['--live', player, observer, listener],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
-    if (!live.stdout.includes('PASS Flux live Windows play pause retirement denied-control both formats') ||
+    if (!live.stdout.includes('PASS accepted paused seeks retire on fresh data, resume or track change') ||
+        !live.stdout.includes('PASS Flux live Windows play pause retirement denied-control both formats') ||
         !live.stdout.includes('PASS SpotifyStore live metadata pause identity retirement listeners both formats') ||
         !live.stdout.includes('PASS confirmed native commands pause seek drag play') ||
         !live.stdout.includes('PASS original cover filter brightness hover and restoration') ||

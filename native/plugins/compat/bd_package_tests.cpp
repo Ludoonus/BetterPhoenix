@@ -70,6 +70,8 @@ void pumpFor(std::chrono::milliseconds duration) {
 #include "bd_config_tests.hpp"
 
 int main(int argc, char** argv) try {
+    if (argc==4 && std::strcmp(argv[1],"--inspect-test-dialog")==0)
+        return bp::test::inspectTestDialog(argv[2],argv[3]) ? 0 : 1;
     // Hosted runs capture stdout through a pipe. Keep the last successful
     // check visible even if a native dependency terminates the process.
     unsigned seconds=0;

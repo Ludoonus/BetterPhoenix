@@ -3,6 +3,7 @@
 ## 0.1.29 — 2026-12-14
 
 - Check whether visible plugin surfaces are attached to Phoenix. Keep the active page outline aligned with the connected client.
+- Keep the player at the accepted position after a paused seek while Windows catches up.
 - Use 11 legacy and current CSS color pairs on plugin panels and override the round slider thumb in a theme.
 - Select text in supported plugin fields and inspect native startup timings on the original settings page. [Release notes](docs/releases/v0.1.29.md)
 

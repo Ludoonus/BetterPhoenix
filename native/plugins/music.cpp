@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "music.hpp"
+#include "paused_timeline.hpp"
 #include "music_volume.hpp"
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -82,7 +83,8 @@ std::wstring label(const winrt::hstring& text) {
     return value;
 }
 
-void playback(const Session& player, State& s) {
+void playback(const Session& player, State& s, detail::PausedTimeline& paused) {
+    int64_t stamp{};
     s.capabilities &= 1u << static_cast<unsigned>(Action::volume);
     s.sampledMs = GetTickCount64();
     s.position = s.duration = 0;
@@ -93,7 +95,7 @@ void playback(const Session& player, State& s) {
     const auto status = info.PlaybackStatus();
     s.playing = status == Status::Playing;
     const auto controls = info.Controls();
-    if (!controls || status == Status::Closed) return;
+    if (!controls || status == Status::Closed) { paused = {}; return; }
     const auto allow = [&](Action a, bool enabled) {
         if (enabled) s.capabilities |= 1u << static_cast<unsigned>(a);
     };
@@ -115,13 +117,15 @@ void playback(const Session& player, State& s) {
         if (time.StartTime().count() == 0 && end > 0) {
             s.duration = end / 10000;
             s.position = std::clamp<int64_t>(time.Position().count() / 10000, 0, s.duration);
-            if (s.playing && time.LastUpdatedTime().time_since_epoch().count() > 0) {
+            stamp = time.LastUpdatedTime().time_since_epoch().count();
+            if (s.playing && stamp > 0) {
                 const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(winrt::clock::now() - time.LastUpdatedTime()).count();
                 if (age > 0 && age < s.duration) s.position = std::min(s.duration, s.position + age);
             }
             allow(Action::seek, s.duration > 0 && controls.IsPlaybackPositionEnabled());
         }
     }
+    s.position = paused.observe(status == Status::Paused, stamp, s.duration, s.position);
 }
 
 bool send(const Session& session, const Command& command, const State& now) {
@@ -221,6 +225,7 @@ struct Player::Impl {
         Session::TimelinePropertiesChanged_revoker timeline;
         Session::MediaPropertiesChanged_revoker properties;
         State current;
+        detail::PausedTimeline paused;
         std::wstring mixerId;
         for (;;) {
             std::unique_lock guard(queue->lock);
@@ -297,8 +302,9 @@ struct Player::Impl {
                         continue;
                     }
                 }
+                if (rebound || metadata) paused = {};
                 if (!player) continue;
-                playback(player, current);
+                playback(player, current, paused);
                 if (command && !mixerAction) {
                     const bool stale = rebound || superseded(selected) || command->revision != displayed.revision || current.source != displayed.source ||
                         current.playing != displayed.playing || current.shuffle != displayed.shuffle ||
@@ -307,7 +313,8 @@ struct Player::Impl {
                     else {
                         accepted = send(player, *command, current);
                         current.message = accepted ? L"" : L"The player declined this action.";
-                        playback(player, current);
+                        if (accepted && command->action == Action::seek) paused.acceptedSeek(command->value);
+                        playback(player, current, paused);
                     }
                 } else current.message.clear();
                 if (metadata) {
@@ -326,6 +333,7 @@ struct Player::Impl {
             } catch (...) {
                 status.revoke(); timeline.revoke(); properties.revoke();
                 player = nullptr;
+                paused = {};
                 current = {};
                 current.selected = selected;
                 current.message = L"Player unavailable. Select a player again or refresh.";

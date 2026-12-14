@@ -57,7 +57,7 @@ The two resource rows separate the manager probe from the graphics host. The man
 
 **Settings in one process.** Follow [Verify the repository ZIP](VENCORD_COMPAT.md#verify-the-repository-zip) and include `--inspect-runtime` for the short check or `--soak-runtime` for one hour. Five warmups and 100 separate JavaScript runtimes execute the original SpotifyControls settings code in one probe. `runtime_ms` covers runtime creation and plugin startup. `panel_ms` covers opening the panel. The same resource limits apply to this process. The hour run also rejects a frame produced while the test window is hidden.
 
-The settings probe records the cost of the first Windows accessibility read before the baseline and repeats the read at sessions 50 and 100. In a paired 140-second trial with the earlier probe, the untouched process stayed at 155 handles. Reading the test dialog with UI Automation raised the second process from 155 to 210. That late initialization failed the check. The revised probe measures it separately and retains the original bounds.
+A separate test process reads the offscreen dialog through Windows UI Automation and Microsoft Active Accessibility before the baseline and at sessions 50 and 100. The probe checks the reader’s exit and records the initial change in the worker’s resources separately. In a paired 140-second trial with the earlier probe, the untouched process stayed at 155 handles. Reading the test dialog with UI Automation raised the second process from 155 to 210. That late initialization failed the check. All subsequent samples use the same resource limits.
 
 ## Observed on December 14, 2026
 

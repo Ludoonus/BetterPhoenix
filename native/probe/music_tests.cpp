@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../desktop/plugin_client.hpp"
 #include "../plugins/music.hpp"
+#include "../plugins/paused_timeline.hpp"
 #include "../plugins/compat/js_compat.hpp"
 #include "../plugins/compat/player_frame_test.hpp"
 #include "media_fixture.hpp"
@@ -135,6 +136,24 @@ void offline() {
     check(s.elapsed() == 59000, "Paused clock");
     s.playing = true;
     check(s.elapsed() == 60000, "Time past end");
+    bp::music::detail::PausedTimeline timeline;
+    check(timeline.observe(true,10,120000,321)==321, "Initial paused position");
+    timeline.acceptedSeek(60000);
+    check(timeline.observe(true,10,120000,321)==60000, "Stale paused position replaced an accepted seek");
+    timeline.acceptedSeek(90000);
+    check(timeline.observe(true,10,120000,321)==90000, "Repeated paused seek");
+    check(timeline.observe(true,10,120000,89999)==89999, "External position must win");
+    timeline.acceptedSeek(0);
+    check(timeline.observe(true,11,120000,89999)==89999, "Fresh timeline must win");
+    timeline.acceptedSeek(75000);
+    check(timeline.observe(true,11,110000,89999)==89999, "Duration change must win");
+    timeline.acceptedSeek(75000);
+    check(timeline.observe(false,11,110000,89999)==89999 &&
+        timeline.observe(true,11,110000,89999)==89999, "Resume must retire the seek");
+    timeline.acceptedSeek(75000);
+    timeline = {};
+    check(timeline.observe(true,11,110000,89999)==89999, "New track must retire the seek");
+    std::puts("PASS accepted paused seeks retire on fresh data, resume or track change");
     std::puts("PASS music-selection no-fallback duplicate-rejection capabilities clock");
 }
 
@@ -341,40 +360,42 @@ void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_pt
         std::puts("PASS Phoenix original artwork expand collapse same layer and account anchor");
     } else std::puts("SKIP Phoenix expanded artwork needs more vertical space");
     if (!capture.empty() && targetKind==Target::panel) {
-        // Only seek the muted session created above. The plugin remains a
-        // read-only observer and still calculates its own time and fill.
-        // The plugin reads external position changes on playback. Seek
-        // while paused, then resume after the provider confirms the target.
-        // This avoids racing the system’s periodic timeline notification.
+        // The original slider updates its position while paused. Pin the
+        // provider to our muted player and send input only to our own panel.
         const auto playback=fixture.PlaybackSession();
-        fixture.Pause();
-        until([&] { runtime.tick(); return !service->state().playing; },"Waiting for the owned pause");
         const auto own=bp::test::testPlayerId(GetCurrentProcessId());
-        const auto paused=service->state();
-        check(paused.source==own && paused.duration==120000 && !paused.playing &&
-            service->request(paused,Action::seek,60000),"Refused an unverified playback target or seek");
-        until([&] {
-            runtime.tick();
-            const auto state=service->state();
-            return state.source==own && !state.playing && !state.pending &&
-                playback.Position().count()/10000==60000;
-        },"The paused source did not confirm the midpoint");
-        fixture.Play();
-        until([&] {
-            runtime.tick();
-            const auto state=service->state();
-            return state.playing && state.position>=60000 && state.position<61000 &&
-                runtime.debugRun(R"JS(tree().some(n=>n.textContent==="1:00"))JS")=="true";
-        },"The playing timeline did not receive the midpoint seek");
         fixture.Pause();
+        until([&] {
+            runtime.tick();
+            const auto state=service->state();
+            return state.selected==own && state.source==own && state.duration==120000 &&
+                !state.playing && !state.pending && state.accepts(Action::seek,60000);
+        },"Waiting for the paused test player");
+        const int dpi=GetDpiForWindow(window);
+        const int y=MulDiv(80,dpi,96);
+        const int track=width-MulDiv(24,dpi,96);
+        check(track>120 && aligned() && GetWindowThreadProcessId(layer,nullptr)==GetCurrentThreadId(),
+            "Missing test-owned player layer or track");
+        runtime.connectMedia(service,true);
+        runtime.tick();
+        const auto paused=service->state();
+        check(paused.selected==own && paused.source==own && !paused.playing && !paused.pending &&
+            bp::test::clickPanel(runtime,window,(width+1)/2,y),"The original midpoint seek missed the test player");
+        // On odd-width panels the nearest pixel to the right of center
+        // lands slightly past 60 s. Require agreement within one pixel.
+        const auto step=(120000+track-1)/track;
         until([&] {
             runtime.tick();
             const auto state=service->state();
             const auto actual=playback.Position().count()/10000;
-            return !state.playing && !state.pending && state.position>=60000 && state.position<61000 &&
-                actual>=60000 && actual<61000;
-        },"The owned midpoint did not reach Windows and the plugin provider");
-        const int y=MulDiv(80,GetDpiForWindow(window),96);
+            return state.source==own && state.selected==own && state.answeredRevision==paused.revision &&
+                state.accepted && !state.playing && !state.pending &&
+                actual>=60000 && actual<60000+step && state.position==actual;
+        },"The paused midpoint did not reach Windows and the plugin provider");
+        std::printf("PASS Phoenix paused slider matched the Windows player and provider at %lld ms\n",
+            static_cast<long long>(playback.Position().count()/10000));
+        runtime.connectMedia(service,false);
+        runtime.tick();
         const auto colorCount=[&](int x0,int x1,int y0,int y1,DWORD rgb) {
             int count=0;
             for (int v=std::max(0,y0);v<std::min(height,y1);++v)
@@ -391,6 +412,7 @@ void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_pt
             return aligned() && runtime.debugRun("tree().some(n=>n.textContent===\"1:00\")")=="true";
         },"The original timeline did not display the paused 1:00 position");
         SendMessageW(layer,WM_MOUSELEAVE,0,0);
+        check(bp::test::pumpPanel(runtime,180),"Waiting for the original pointer exit transition");
         runtime.tick();
         check(aligned() && green()==0 && handle()<100,"The original seek handle was visible before hover");
         const auto resting=pixels;
@@ -652,7 +674,9 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     check(bp::test::clickPanel(runtime, window, 129, 120), "150% native seek bar at 25 percent");
     until([&]{
         runtime.tick();
-        return actual.Position().count() / 10000 == 30000 && !provider.state().pending;
+        const auto state=provider.state();
+        return state.source==id && state.selected==id && !state.pending && !state.playing && state.accepted &&
+            actual.Position().count()/10000==30000 && state.position==30000;
     }, "Seek readback");
     runtime.tick();
     const auto layer = bp::test::panelFor(window);
@@ -664,7 +688,9 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     runtime.tick();
     until([&]{
         runtime.tick();
-        return actual.Position().count() / 10000 == 90000 && !provider.state().pending;
+        const auto state=provider.state();
+        return state.source==id && state.selected==id && !state.pending && !state.playing && state.accepted &&
+            actual.Position().count()/10000==90000 && state.position==90000;
     }, "Captured drag readback");
     std::puts("PASS captured seek drag readback 30000 to 90000");
     panelDpi = 96;
