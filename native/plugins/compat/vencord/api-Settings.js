@@ -311,10 +311,10 @@ function createSettings(def, checks, storageKey) {
 
 // Only the worker sees plugin functions. The manager exchanges strings and
 // selected indices. It never evaluates source or infers behavior from a key.
-export function editor(plugin, commit, openDialog) {
+export function editor(plugin, commit, openDialog, pages = []) {
     const { settings, settingsAboutComponent } = plugin;
     const def = settings?.def ?? {};
-    if (!Object.keys(def).length && !settingsAboutComponent) return;
+    if (!Object.keys(def).length && !settingsAboutComponent && !pages.length) return;
     const flag = value => Boolean(typeof value === "function" ? value.call(settings) : value);
     const visible = d => d.target !== "WEB" && !flag(d.hidden) && d.type !== T.CUSTOM;
     function field(key) {
@@ -334,7 +334,7 @@ export function editor(plugin, commit, openDialog) {
         if (request === "dialog") {
             try {
                 if (controls) globalThis.VencordHost.installSettingViews(controls);
-                openDialog(plugin, visible, write);
+                openDialog(plugin, visible, write, pages);
                 return JSON.stringify({ rows: [], error, restart, dialog: true });
             } catch (e) { error = String(e.message || e).slice(0, 240); }
         } else if (request) {
@@ -351,7 +351,7 @@ export function editor(plugin, commit, openDialog) {
             } catch (e) { error = String(e.message || e).slice(0, 240); }
         }
         const rows = [];
-        let canOpen = !!settingsAboutComponent;
+        let canOpen = !!settingsAboutComponent || !!pages.length;
         for (const [key, d] of Object.entries(def)) {
             if (!visible(d)) continue;
             if (globalThis.VencordHost.settingViews || (d.type === T.COMPONENT && typeof d.component === "function")) canOpen = true;

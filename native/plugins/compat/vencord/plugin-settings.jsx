@@ -43,12 +43,25 @@ function Fields({ settings, views, visible, write, onClose }) {
     </div>;
 }
 
-export function openPluginSettings(plugin, visible, write) {
-    const views = globalThis.VencordHost.settingViews?.();
-    return openModal(({ onClose }) => <Modal title={plugin.name} subtitle="Settings" onClose={onClose}>
+export function openPluginSettings(plugin, visible, write, pages = []) {
+    const views = plugin.settings?.def && globalThis.VencordHost.settingViews?.();
+    const single = pages.length === 1 && !plugin.settingsAboutComponent && !plugin.settings?.def;
+    return openModal(({ onClose }) => <Modal title={single ? "Plugin settings" : plugin.name} subtitle={single ? undefined : "Settings"} onClose={onClose}>
         {plugin.settingsAboutComponent && <ErrorBoundary fallback={<div role="alert" className="vc-plugins-setting-error">The plugin's information could not be displayed.</div>}>
             <plugin.settingsAboutComponent />
         </ErrorBoundary>}
         {plugin.settings?.def && <Fields settings={plugin.settings} {...{ views, visible, write, onClose }} />}
+        {pages.map(({ key, title, Component, Icon }) =>
+            <ErrorBoundary key={key} fallback={<div role="alert" className="vc-plugins-setting-error">
+                {title} could not be displayed.
+            </div>}>
+                <section aria-label={title}>
+                    {!single && <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                        {Icon && <Icon width={16} height={16} />}<strong>{title}</strong>
+                    </div>}
+                    <Component />
+                </section>
+            </ErrorBoundary>
+        )}
     </Modal>, { modalKey: dialogKey });
 }

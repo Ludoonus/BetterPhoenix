@@ -21,6 +21,7 @@
 #include <commctrl.h>
 #include "runtime_heap.hpp"
 #include "turn_budget.hpp"
+#include "application_start.hpp"
 #include "panel_paint.hpp"
 #include "toast_layer.hpp"
 #include "panel_access.hpp"
@@ -2316,6 +2317,30 @@ static JSValue evaluatePackage(JSContext* ctx,JSValue global,const std::filesyst
     return JS_Call(ctx,run.v,JS_UNDEFINED,3,args);
 }
 
+// The manager publishes a complete, immutable set of launch milestones
+// with the settings request. No filenames or profile data cross this API.
+static JSValue applicationStart(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    const auto& trace=startup::trace;
+    if (!trace.complete()) return JS_UNDEFINED;
+    JSValue rows=JS_NewArray(ctx);
+    if (JS_IsException(rows)) return rows;
+    for (uint32_t n=0;n<startup::phases;++n) {
+        JSValue row=JS_NewObject(ctx);
+        if (JS_IsException(row) ||
+            JS_SetPropertyStr(ctx,row,"log",JS_NewString(ctx,startup::names[n]))<0 ||
+            JS_SetPropertyStr(ctx,row,"timestamp",JS_NewFloat64(ctx,static_cast<double>(trace.micros[n])/1000.0))<0) {
+            JS_FreeValue(ctx,row);
+            JS_FreeValue(ctx,rows);
+            return JS_EXCEPTION;
+        }
+        if (JS_SetPropertyUint32(ctx,rows,n,row)<0) {
+            JS_FreeValue(ctx,rows);
+            return JS_EXCEPTION;
+        }
+    }
+    return rows;
+}
+
 bool JsCompatRuntime::start(Prepare prepare) {
     auto* i = impl_;
     if (i->started) return true;
@@ -2505,6 +2530,9 @@ bool JsCompatRuntime::start(Prepare prepare) {
             return false;
         }
 
+        if (i->sourceFile.filename().wstring().ends_with(L".vencord.js"))
+            JS_SetPropertyStr(i->context,i->global,"__bpApplicationStart",
+                JS_NewCFunction(i->context,applicationStart,"applicationStart",0));
         if (!sourceName.empty())
             JS_SetPropertyStr(i->context,i->global,"__bpSourceName",JS_NewStringLen(i->context,sourceName.data(),sourceName.size()));
         i->budget(500);

@@ -73,6 +73,10 @@ test('responsive grid keeps fractional widths, logical gaps and stable fallback 
   }
   assert.deepEqual(boxes('repeat(auto-fit, minmax(140px, 1fr))'), [[5,0,145,24],[160,0,145,24],[5,30,145,24]]);
   assert.deepEqual(boxes('95px 1fr'), [[5,0,95,24],[110,0,195,24],[5,30,95,24]]);
+  assert.deepEqual(boxes('repeat(2, 45px) 1fr'), [[5,0,45,24],[60,0,45,24],[115,0,190,24]]);
+  assert.deepEqual(boxes('1fr repeat(2, 20px)'), [[5,0,240,24],[255,0,20,24],[285,0,20,24]]);
+  assert.deepEqual(boxes('repeat(2, minmax(45px, 1fr)) 80px'), [[5,0,100,24],[115,0,100,24],[225,0,80,24]]);
+  assert.deepEqual(boxes('repeat(99, 10px) 1fr'), [[5,0,300,24],[5,30,300,24],[5,60,300,24]]);
   assert.deepEqual(boxes('repeat(9999, 1fr)'), [[5,0,300,24],[5,30,300,24],[5,60,300,24]]);
 });
 

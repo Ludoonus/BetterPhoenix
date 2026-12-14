@@ -135,7 +135,7 @@ sortFriendRequests	pass	failed	-	-	-	controls	Could not start the plugin. Error:
 spotifyControls	pass	pass	pass	available	0	controls	-
 spotifyCrack	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 spotifyShareCommands	pass	pass	pass	none	3	none	-
-startupTimings	pass	pass	pass	none	0	none	-
+startupTimings	pass	pass	pass	available	0	none	-
 stickerPaste	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 streamerModeOnStream	pass	pass	pass	none	0	none	-
 superReactionTweaks	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches

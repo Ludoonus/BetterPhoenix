@@ -242,6 +242,12 @@ try {
     if (args.includes('--live-plugins')) {
       await writeFile(path.join(data, '.local', 'vencord-source.zip'), repository, { flag: 'wx' });
       await liveSettings('--live-cached-settings', 'cached');
+      const launchProfile = await isolated('timing-page', 'Vencord.zip', repository);
+      const clock = await execute(ui, [launchProfile.manager, '--live-timing-page'],
+        { cwd: launchProfile.folder, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+      if (!clock.stdout.includes('PASS live Phoenix original StartupTimings registration measured manager events reopen and cleanup'))
+        throw Error('Missing active manager settings page or incomplete shutdown.');
+      console.log(clock.stdout.trim());
       const { folder, manager } = await isolated('commands', 'Vencord.zip', repository);
       const commands = await execute(ui, [manager, '--live-commands'],
         { cwd: folder, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
@@ -326,6 +332,11 @@ try {
     if (!composer.stdout.includes('PASS original chat button native input keyboard multiline submit disabled cleanup reload'))
       throw Error('Unverified original composer lifecycle.');
     console.log(composer.stdout.trim());
+    const timingPage = await execute(audit, ['--test-timing-page'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+    if (!timingPage.stdout.includes('PASS original StartupTimings registered page four columns event deltas Escape and cleanup'))
+      throw Error('Missing original timing page or incorrect native event intervals.');
+    console.log(timingPage.stdout.trim());
     const editorComponent = await execute(audit, ['--test-editor-component'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
     if (!editorComponent.stdout.includes('PASS original CharacterCounter native draft UTF-16 selection pixels supplied limit disconnect and cleanup'))
@@ -340,7 +351,7 @@ try {
     console.log(search.stdout.trim());
     if (capturePanel) {
       const evidence = await mkdtemp(path.join(base, 'dialog-frames-'));
-      for (const name of ['dialog.png', 'editor-selection.png', 'editor-caret.png']) {
+      for (const name of ['dialog.png', 'editor-selection.png', 'editor-caret.png', 'timing.png']) {
         const frame = await readFile(path.join(temporary, name));
         await writeFile(path.join(evidence, name), frame, { flag: 'wx' });
       }

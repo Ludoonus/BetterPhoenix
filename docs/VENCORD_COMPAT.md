@@ -161,6 +161,14 @@ The [composer connection](../native/plugins/compat/vencord/composer.js) supplies
 
 The [original CharacterCounter test](../native/plugins/compat/composer_tests.hpp) compiles the entry from the verified Vencord archive. In a disposable Windows dialog it checks multiline typing, selection, Escape, Tab, an updated limit, the rendered right and bottom insets, missing-provider behavior, unmounting and stale callbacks. This is an isolated editor test. The native Phoenix chat composer has no verified connection yet.
 
+### Custom settings pages
+
+When an enabled plugin adds an entry to the original Settings module’s `customEntries`, the [page reader](../native/plugins/compat/vencord/settings-pages.js) validates the key, title and component before mounting it. The worker rereads the list when settings are requested. A page-only plugin opens directly from **Plugins → Settings**. Other plugins can show editable rows first. Opening settings never runs a second copy of the plugin.
+
+The [application clock](../native/plugins/compat/application_start.hpp) captures eight manager events once. It uses a wall-clock origin and monotonic elapsed time. A completed snapshot travels with the settings request. There is no frame timer, polling loop or Discord startup trace. The [JavaScript API](../native/plugins/compat/vencord/application-timing.js) makes the measurements available to the original component. An incomplete trace stays unavailable.
+
+The archive test includes the original StartupTimings page with known event intervals. To exercise real manager startup and reopen the page on a visible Phoenix window, add both `--vencord-zip <path>` and `--live-plugins` to the portable check. [What was verified](IMPLEMENTATION_STATUS.md#custom-settings-pages).
+
 ### Plugin databases
 
 Versions 0.1.7 and later expose a small [IndexedDB implementation](../native/plugins/compat/indexeddb.inc) in each QuickJS worker. Vencord ZIP imports follow `@api/DataStore` into the repository’s own `src/api/DataStore/index.ts`. This module needs the repository ZIP. BetterDiscord scripts can use `window.indexedDB` directly. Each plugin has its own database namespace in its existing SQLite-backed settings, separate from `localStorage` and `BdApi.Data`.

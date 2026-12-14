@@ -10,6 +10,7 @@ import { registerCommand, clearCommands } from "./api-Commands";
 import { installMenus, registerMenus, clearPatches } from "./menu";
 import { editor } from "./api-Settings";
 import { openPluginSettings } from "./plugin-settings";
+import { registeredPages } from "./settings-pages";
 import { React, FluxDispatcher, GuildStore } from "@webpack/common";
 import { commit, mount } from "./renderer";
 import plugin from "betterphoenix:entry";
@@ -69,7 +70,9 @@ host.event = (node, prop, value) => {
     return true;
 };
 globalThis.module.exports = {
-    editSettings: editor(plugin, commit, openPluginSettings),
+    get editSettings() {
+        return editor(plugin, commit, openPluginSettings, registeredPages(host.settingsSource));
+    },
     async start() {
         // Vencord defers same-turn property access for destructured imports.
         // Give the original lazy module its zero-delay turn before components

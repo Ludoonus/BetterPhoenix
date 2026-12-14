@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { applicationTiming } from "./application-timing";
 import React from "react";
 import { composer } from "./api-Commands";
 import { parse } from "./markup";
@@ -144,6 +145,10 @@ function codeBlock({ content, lang }) {
 export const Parser = { parse, defaultRules: { codeBlock: { react: codeBlock } } };
 
 const modules = globalThis.VencordHost.modules;
+if (typeof globalThis.__bpApplicationStart === "function") {
+    modules.set("application-timing", applicationTiming(globalThis.__bpApplicationStart));
+    delete globalThis.__bpApplicationStart;
+}
 modules.set("modals", { Modal, openModal, closeModal, openModalLazy, closeAllModals, ...modalComponents });
 modules.set("code-classes", { markup: "bp-markup", codeContainer: "bp-code-block" });
 modules.set("parser", Parser);

@@ -70,6 +70,10 @@ function load(key) {
         scopes.get(folder)?.bind(module.exports.default);
         registerSource(module.exports.default, key === entry ? entryFolder : folder);
     }
+    // Custom pages are registered on the original Settings module, including
+    // when it is imported directly from a repository workspace.
+    if (/^@plugins\/_core\/settings(?:\/index)?\.[jt]sx?$/.test(key))
+        globalThis.VencordHost.settingsSource = module.exports.default;
     // Installed modules store the original CSS. Key by module path so two
     // files with identical contents can be enabled independently.
     if (key.endsWith(".css?managed"))

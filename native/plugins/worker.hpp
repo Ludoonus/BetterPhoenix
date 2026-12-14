@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "host.hpp"
+#include "compat/application_start.hpp"
 #include "panel_limits.hpp"
 #include "shortcut_queue.hpp"
 #include <optional>
@@ -14,7 +15,7 @@ namespace bp::addon {
 // identity before launch and updates the client window only on status changes.
 // This is fault containment, not a sandbox for arbitrary native code.
 struct Channel {
-    static constexpr DWORD version=15;
+    static constexpr DWORD version=16;
     DWORD protocol, settingsOnly;
     enum Dialog : LONG { Waiting, Open, Closed };
     volatile LONG dialog;
@@ -25,6 +26,7 @@ struct Channel {
     // Settings, command previews and logs share a single bounded request.
     enum View : LONG { Idle, Edit, ReadLog, Commands, Reply };
     volatile LONG viewState;
+    startup::Snapshot managerStartup;
     char view[65536];
     // Only the selected media plugin is queried, on the existing manager
     // status timer. The worker sends app identities, never track contents.
@@ -365,6 +367,8 @@ public:
         if ((c.settingsOnly && view!=Channel::Edit) || (view==Channel::Edit && !hasSettings()) || (view==Channel::Commands && !commandRevision()) ||
             request.size()>=sizeof(c.view) || request.find('\0')!=request.npos ||
             (state != Channel::Idle && state != Channel::Reply)) return false;
+        // Share only fixed timestamps when a settings view is requested.
+        if (view==Channel::Edit) c.managerStartup=startup::trace;
         // Starting a new request also discards any abandoned reply.
         memcpy(c.view, request.c_str(), request.size() + 1);
         InterlockedExchange(&c.viewState,view);
@@ -477,6 +481,7 @@ inline int runWorker(HANDLE handle) {
             }
             const auto view = InterlockedCompareExchange(&c.viewState, 0, 0);
             if (view == Channel::Edit || (!configuring && (view == Channel::ReadLog || view == Channel::Commands))) {
+                if (view==Channel::Edit) startup::trace=c.managerStartup;
                 const std::string request(c.view, strnlen_s(c.view, sizeof(c.view)));
                 const auto response = view == Channel::ReadLog ? host.pluginLog(id) :
                     view == Channel::Commands ? host.commandView(id,request) : host.editSettings(id,request);

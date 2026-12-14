@@ -1682,6 +1682,63 @@ void verifyLiveCommands(const fs::path& exe) {
     std::puts("PASS live original CustomCommands create modal, dynamic fields, local draft, delete and worker cleanup");
 }
 
+void verifyLiveTimingPage(const fs::path& exe) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    const auto folder=exe.parent_path(), data=folder/L"data", zip=folder/L"Vencord.zip";
+    require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
+        fs::is_regular_file(folder/L"portable.flag") && !fs::exists(data) &&
+        repository::verified(pluginBytes(zip)), "Expected a clean portable folder with the pinned archive");
+    OwnedApp app;
+    const auto startup=launch(app,exe,{},{},zip,PluginWindows::Automatic);
+    const auto choice=plugin_client::choose(Model(data).inspectClients(),plugin_client::visible(),{},{});
+    const auto client=choice.target.current();
+    require(client && !choice.ambiguous,"Open exactly one installed native Phoenix client and leave it visible");
+    chooseFromZip(app,L"startupTimings");
+    const auto path=data/L"plugins/vc-StartupTimings.vencord.js";
+    const auto original=pluginBytes(path);
+    require(original.find("StartupTimingPage")!=std::string::npos && text(control(app,811))==L"Enable" &&
+        workers(app,exe).empty(),"Expected the original timing page to install disabled");
+    click(app,811);
+    wait(app,[&]{return IsWindowVisible(control(app,818)) && IsWindowEnabled(control(app,818));},
+        "The active worker did not publish its original settings page");
+    auto children=workers(app,exe);
+    require(children.size()==1,"Expected a single timing worker");
+    const auto pid=GetProcessId(children.front().get());
+    const auto layer=[&] {
+        LayerProbe sample{pid,client};
+        sample.dialogWidth=560;
+        require(choice.target.current()==client && EnumWindows(findLayer,reinterpret_cast<LPARAM>(&sample)),
+            "Lost the original settings target");
+        return sample;
+    };
+    LONG height{};
+    for (int i=0;i<2;++i) {
+        click(app,818);
+        HWND panel{};
+        wait(app,[&]{
+            auto sample=layer();
+            panel=sample.dialog;
+            RECT box{};
+            if (!panel || !sample.shade || sample.count!=1 || !GetWindowRect(panel,&box) ||
+                GetWindow(panel,GW_HWNDNEXT)!=sample.shade) return false;
+            height=box.bottom-box.top;
+            // A loading placeholder and a caught render error cannot satisfy
+            // this gate. Check the complete section on first open and reopen.
+            return height>MulDiv(275,GetDpiForWindow(client),96) &&
+                text(control(app,700))==L"Settings opened in Phoenix.";
+        },"The original timing grid never appeared above the native dialog backdrop");
+        send(panel,WM_CLOSE);
+        wait(app,[&]{return !layer().dialog && !layer().shade;},"Timing page did not close");
+    }
+    click(app,811);
+    wait(app,[&]{return workers(app,exe).empty() && !layer().count && !layer().shade &&
+        text(control(app,811))==L"Enable";},"Timing worker or settings did not retire");
+    require(pluginBytes(path)==original,"The settings page changed original plugin modules");
+    close(app);
+    std::cout<<"PASS live Phoenix original StartupTimings registration measured manager events reopen and cleanup"
+        <<" height="<<height<<" desktop-ready-ms="<<startup<<" dpi="<<GetDpiForWindow(client)<<"\n";
+}
+
 void verifyLiveVencordSettings(const fs::path& exe,bool legacy=false) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const auto root=exe.parent_path(), data=root/L"data";
@@ -1952,6 +2009,7 @@ int wmain(int argc, wchar_t** argv) {
         if (inputWorkspace==L"--configure-plugins") { verifyConfiguration(executable); return 0; }
         if (inputWorkspace==L"--live-commands") { verifyLiveCommands(executable); return 0; }
         if (inputWorkspace==L"--live-cached-settings") { verifyLiveVencordSettings(executable,true); return 0; }
+        if (inputWorkspace==L"--live-timing-page") { verifyLiveTimingPage(executable); return 0; }
         if (inputWorkspace==L"--live-vencord-settings") { verifyLiveVencordSettings(executable); return 0; }
         if (inputWorkspace==L"--live-settings") { verifyLiveSettings(executable); return 0; }
         require(inputWorkspace.is_absolute() && fs::is_directory(inputWorkspace), "Pass an existing absolute project-owned test workspace");

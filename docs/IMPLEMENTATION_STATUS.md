@@ -153,6 +153,14 @@ The [shared text selection path](VENCORD_COMPAT.md#text-selection-and-editor-com
 
 On December 14, the original CharacterCounter displayed `3/7/137` with three characters selected in a seven-character local draft. A second draft updated the count to `5/13/137` before committing. Escape restored `7/137`. The rendered element stayed 11 pixels from the right and 4 pixels from the bottom of its test container with and without a selection. The test catches a previous error where a group of inline spans took the full parent width and painted on the wrong edge. The [catalogue](research/VENCORD_RUNTIME.tsv) still records a failed start in the absence of a connected composer.
 
+### Custom settings pages
+
+Enable an imported plugin and choose **Settings**. A plugin that registers only a custom page opens it directly in Phoenix. Plugins with editable rows keep the manager controls and **Open in Phoenix**. Entries come from the original Settings module in that worker.
+
+On December 14 the original StartupTimings entry from the pinned archive opened twice on Windows at 560 × 354 pixels and 96 DPI. Each close removed the page and backdrop. Disabling the plugin retired the worker and left its installed modules unchanged. A separate deterministic test checks four grid columns, known event intervals and Escape.
+
+The eight events cover BetterPhoenix from application entry through the first window update. Discord startup and network timings are unavailable. The page lives in the plugin settings dialog. It does not add an item to Discord’s own settings sidebar.
+
 ### BetterDiscord settings
 
 On 13 December 2026 a disposable Windows installation loaded the [original BetterDiscord Demo Plugin 0.1.0](LOCAL_PLUGINS.md#betterdiscord-settings-in-phoenix) on native Phoenix 2.0.101321 at 96 DPI. The live test enabled the file through the manager, dismissed the changelog, opened **Settings**, toggled its root switch, and read `grandOverride true` from the original callback in **View log**. Re-enabling skipped the first-run dialog. Disabling the worker with settings open removed the panel and backdrop. The source hash was identical after installation and shutdown.

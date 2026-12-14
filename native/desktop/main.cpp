@@ -393,6 +393,7 @@ public:
     App(bp::fs::path workspace, Options options, const bp::desktop::Session& session) : session_(session), workspace_(std::move(workspace)), model_(workspace_, physicalDirectory(executablePath().parent_path())), updates_(model_.root(), executablePath().parent_path(), BETTERPHOENIX_VERSION), plugins_(workspace_), options_(std::move(options)), page_(options_.importImage.empty() ? (options_.clientPath.empty() ? options_.page : 3) : 1) {
         model_.prepareBundledPlugins();
         theme_ = model_.load();
+        bp::startup::mark(bp::startup::Phase::theme);
         selectedClient_ = options_.clientPath;
         manualClient_ = selectedClient_;
         plugins_.isolateScripts(executablePath());
@@ -400,6 +401,7 @@ public:
             return pluginClient_.target.current();
         });
         pluginList_ = plugins_.scan();
+        bp::startup::mark(bp::startup::Phase::discovery);
         try {
             const auto css=bp::quick_css::compileProfile(theme_);
             plugins_.setPanelCss(css.panelCss,panelAppearance(css,theme_.wallpaperGradient));
@@ -410,6 +412,7 @@ public:
         }
         publishThemes();
         plugins_.startEnabled();
+        bp::startup::mark(bp::startup::Phase::launch);
     }
     ~App() {
         closing_.store(true); cancelLinks_.store(true);
@@ -443,6 +446,7 @@ public:
             CW_USEDEFAULT, CW_USEDEFAULT, bounds.right - bounds.left, bounds.bottom - bounds.top,
             nullptr, nullptr, instance, this);
         if (!hwnd_) throw std::runtime_error("Cannot create the desktop window.");
+        bp::startup::mark(bp::startup::Phase::controls);
         session_.attach(hwnd_);
         if (const auto menu = GetSystemMenu(hwnd_, FALSE)) {
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -460,6 +464,7 @@ public:
         else scanClients();
         maybeCheckUpdates();
         ShowWindow(hwnd_, show); UpdateWindow(hwnd_);
+        bp::startup::mark(bp::startup::Phase::update);
         openStartupImports();
         MSG message{};
         while (GetMessageW(&message, nullptr, 0, 0) > 0) {
@@ -2377,9 +2382,16 @@ private:
                 return;
             }
             const bool opening = optionsRows_.empty();
-            if (configuration_ && opening && reply.error.empty()) {
-                if (reply.canOpen && !reply.needsSource) { requestOptions("dialog"); return; }
-                if (reply.rows.empty() && !reply.canOpen) {
+            if (opening && reply.error.empty()) {
+                // If the plugin supplies only a page, Settings should go straight
+                // there. Keep inline options and source preparation in the manager.
+                const bool direct = configuration_ || (reply.rows.empty() && pluginClient_.target.current());
+                if (direct && !canOpenOptions_ && reply.canOpen && !reply.needsSource) {
+                    canOpenOptions_ = true; // Never redirect a second time on a non-dialog reply.
+                    requestOptions("dialog");
+                    return;
+                }
+                if (configuration_ && reply.rows.empty() && !reply.canOpen) {
                     endConfiguration(L"This plugin has no visible settings.");
                     return;
                 }
@@ -3554,6 +3566,7 @@ private:
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR commandLine, int show) {
+    bp::startup::begin();
     // Plugin workers also use UI Automation screen rectangles and layered windows.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     static_cast<void>(previous); static_cast<void>(commandLine);
@@ -3561,6 +3574,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR commandLine, i
     Gdiplus::GdiplusStartupInput graphics;
     if (Gdiplus::GdiplusStartup(&graphicsToken, &graphics, nullptr) != Gdiplus::Ok) return 1;
     const HRESULT initialized = RoInitialize(RO_INIT_SINGLETHREADED);
+    bp::startup::mark(bp::startup::Phase::platform);
     int result = 1;
     try {
         constexpr wchar_t workerPrefix[] = L"--plugin-worker ";
@@ -3579,6 +3593,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR commandLine, i
                 const bool hasRequest = !options.importImage.empty() || !options.installPlugin.empty() ||
                     !options.importCss.empty() || !options.clientPath.empty();
                 if (session.acquire(hasRequest)) {
+                    bp::startup::mark(bp::startup::Phase::workspace);
                     App app(options.workspace, options, session);
                     result = app.run(instance, show);
                 } else result = hasRequest ? 2 : 0;

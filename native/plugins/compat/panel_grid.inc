@@ -5,20 +5,30 @@ R"grid(
     function gridTracks(value,width,fs,gap,count) {
         if (!value || value.length>512) return;
         const unit=/^(?:0|\d+(?:\.\d+)?(?:px|%|em|rem))$/;
-        const repeat=/^repeat\(\s*(\d+|auto-fill|auto-fit)\s*,\s*(.+)\)$/.exec(value);
+        // A fixed repeat can appear anywhere among other tracks. Expand one
+        // level only. Bound both the count and output before allocating.
+        let invalid=false;
+        value=value.replace(/(^|\s)repeat\(\s*(\d+)\s*,\s*((?:minmax\([^()]*\)|[^()])+)\)(?=\s|$)/g,
+            (_,space,number,group)=>{
+                const times=Number(number),unit=group.trim();
+                if (!unit || times<1 || times>32 || unit.length*times>4096) {
+                    invalid=true;
+                    return "";
+                }
+                return space+Array(times).fill(unit).join(" ");
+            });
+        if (invalid || value.length>4096) return;
+        const repeat=/^repeat\(\s*(auto-fill|auto-fit)\s*,\s*(.+)\)$/.exec(value);
         let n=1;
         if (repeat) {
             value=repeat[2].trim();
-            n=Number(repeat[1]);
-            if (!Number.isFinite(n)) {
-                const min=/^minmax\(\s*([^,]+),/.exec(value)?.[1].trim();
-                if (!min || !unit.test(min)) return;
-                const size=pixels(min,fs,width);
-                if (!(size>0)) return;
-                n=Math.max(1,Math.floor((width+gap)/(size+gap)));
-                if (repeat[1]==="auto-fit") n=Math.min(n,Math.max(1,count));
-            }
-            if (n<1 || n>32) return;
+            const min=/^minmax\(\s*([^,]+),/.exec(value)?.[1].trim();
+            if (!min || !unit.test(min)) return;
+            const size=pixels(min,fs,width);
+            if (!(size>0)) return;
+            n=Math.max(1,Math.floor((width+gap)/(size+gap)));
+            if (repeat[1]==="auto-fit") n=Math.min(n,Math.max(1,count));
+            if (n>32) return;
         }
         const parts=value.replace(/minmax\([^()]*\)/g,s=>s.replace(/\s+/g,"")).trim().split(/\s+/);
         if (parts.length*n>32) return;
