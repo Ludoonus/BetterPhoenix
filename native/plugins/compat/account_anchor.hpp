@@ -224,7 +224,7 @@ private:
                     includeFocus(api.Get(),popups,&lists);
             }
         }
-        unsigned polls{},misses{};
+        unsigned polls{},misses{},settle{};
         ULONGLONG nextCheck{};
         bool requested=false,identified=false;
         for (;;) {
@@ -278,11 +278,16 @@ private:
             // search or an idle timer. Retain a fallback while a menu is open
             // in case a provider omits the closing notification.
             if (requested || measured) misses=0;
+            // Two popups can share a button while a tooltip fades beside a
+            // menu. Some providers omit the hide event. Bound the extra reads
+            // to four stable samples and stop immediately on a clear view.
+            if (changed) settle=popovers_.count>1 ? 4u : popovers_.count ? 1u : 0u;
+            else if (settle) --settle;
             if (scope_==Scope::menus && popovers_.empty() && (measured || ++misses>=2)) wake_.wait(lock,ready);
             else {
                 // A provider can move a menu after its opening event. Follow
                 // changes promptly, then back off once its bounds stabilize.
-                const auto delay=changed && popovers_.count ? 32 :
+                const auto delay=settle ? 32 :
                     !popovers_.empty() || scope_==Scope::menus ? 300 : cached ? 600 : 2500;
                 wake_.wait_for(lock,std::chrono::milliseconds(delay),ready);
             }

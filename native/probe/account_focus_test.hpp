@@ -236,7 +236,7 @@ inline bool check() {
     auto tip=node(client,UIA_ToolTipControlTypeId,130,470,90,40);
     if (!menu || !tip) return false;
     const auto verify=[&](unsigned count) {
-        NotifyWinEvent(count==2 ? EVENT_OBJECT_SHOW : EVENT_OBJECT_HIDE,client,OBJID_CLIENT,CHILDID_SELF);
+        if (count!=1) NotifyWinEvent(count==2 ? EVENT_OBJECT_SHOW : EVENT_OBJECT_HIDE,client,OBJID_CLIENT,CHILDID_SELF);
         return until([&] {
             const auto a=anchor.popovers(), b=menus.popovers();
             if (a.count!=count || b.count!=count || !clip.applyAtWindow(surface.layer,client,b)) return false;
@@ -248,8 +248,15 @@ inline bool check() {
                 !!PtInRegion(surface.region,px(110),px(95))==(count==1);
         });
     };
-    if (!verify(2) || !DestroyWindow(tip->window) || !verify(1) ||
-        !DestroyWindow(menu->window) || !verify(0) || surface.mismatch || GetFocus()!=fg) return false;
+    if (!verify(2)) return false;
+    // Hold both bounds through a follow-up sample, then dismiss only
+    // the tooltip without sending another accessibility notification.
+    const auto both=GetTickCount64();
+    if (!until([&] { return GetTickCount64()-both>=85; })) return false;
+    const auto leaving=GetTickCount64();
+    if (!DestroyWindow(tip->window) || !verify(1)) return false;
+    std::printf("Native silent tooltip dismissal ms=%llu\n",GetTickCount64()-leaving);
+    if (!DestroyWindow(menu->window) || !verify(0) || surface.mismatch || GetFocus()!=fg) return false;
     std::puts("PASS concurrent native menu and tooltip, independent release");
     std::puts("PASS focusless native menu and tooltip, partial region and restoration");
     std::puts("PASS account focus provider list row, peer, unrelated button and restoration");
