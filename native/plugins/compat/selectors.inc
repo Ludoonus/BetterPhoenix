@@ -26,8 +26,9 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false) {
     const classCache = new WeakMap();
     // A mount point represents its native host for styles only. Never put
     // synthetic class names in the DOM or expose them to plugin queries.
+    let omitSlot;
     function styleClasses(node) {
-        if (hostStyles && node.slot==="accountPanel" && node.parentNode===root())
+        if (hostStyles && node!==omitSlot && node.slot==="accountPanel" && node.parentNode===root())
             return node.className ? "bp-panels "+node.className : "bp-panels";
         return node.className;
     }
@@ -454,6 +455,12 @@ R"selectors(            // A relative selector starts at the subject. Walk forwa
         if (rules.some(r=>!r)) return () => false;
         return node=>rules.some(rule=>rule.test(node));
     }
-    return {compile,list,query,attribute,index,beginPass};
+    function withoutSlot(rule,node) {
+        const previous=omitSlot;
+        omitSlot=node;
+        try { return rule.test(node); }
+        finally { omitSlot=previous; }
+    }
+    return {compile,list,query,attribute,index,beginPass,withoutSlot};
 }
 )selectors"

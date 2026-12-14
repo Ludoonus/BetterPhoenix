@@ -78,7 +78,12 @@ inline bool panelDrag(HWND client,const fs::path& workspace) {
         std::printf("FAIL direct DOM drag expected %.190s got %.190s\n",expected,result.c_str());
         return false;
     };
-    if (!panel || !check(R"JS((()=>{
+    if (!panel) {
+        std::printf("FAIL direct DOM drag missing panel at 150%% DPI %.180ls %.180ls\n",
+            probe.error().c_str(),probe.lastError().c_str());
+        return false;
+    }
+    if (!check(R"JS((()=>{
         const a=source.getBoundingClientRect(),b=sink.getClientRects()[0];
         const r=DOMRect.fromRect({x:8,y:3,width:-6,height:1});
         return [a.left,a.top,a.width,a.height,b.right,b.bottom,sink.offsetWidth,
@@ -126,7 +131,10 @@ inline bool panelDrag(HWND client,const fs::path& workspace) {
     probe.debugRun("sink.style.display='none'");
     probe.tick();
     if (!check("sink.getClientRects().length===0 && child.offsetHeight===0","true") ||
-        !probe.invokeLifecycle("stop")) return false;
+        !probe.invokeLifecycle("stop")) {
+        std::printf("FAIL direct DOM drag cleanup %.180ls\n",probe.lastError().c_str());
+        return false;
+    }
     std::puts("PASS direct DOM drag nested capture, CSS geometry, stacking, coalescing, cancellation and teardown at 150%");
     return true;
 }

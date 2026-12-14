@@ -563,6 +563,17 @@ test('common theme branches work on live focus, wrappers and children', () => {
     make('base_pog62O','DIV',[make('notice_Q02kKo')])),true);
 });
 
+test('account aliases inherit without deleting plugin layout from a stylesheet or an inline declaration', () => {
+  const host = '[class^="panels_"] { height:8px !important; display:none; --ink:#19ad85; }';
+  const row = { tagName:'BUTTON', textContent:'row', childNodes:[], style:{ height:'24px', color:'var(--ink)' } };
+  const paint = (css, style) => create(host + css, { slot:'accountPanel', className:'stage', style }, [row]).paint(0);
+  for (const panel of [paint('', { height:'120px' }), paint('.stage{height:120px}', {})]) {
+    assert.equal(panel[0], 120);
+    const glyph = panel[1].find(op => op[0] === 1);
+    assert.ok(glyph && glyph.includes(0xff19ad85));
+  }
+});
+
 test('account roles participate in style matching without changing plugin queries or native geometry', () => {
   const createEngine = runInNewContext(source(matcher) + '\ncreateSelectorEngine');
   const root = { tagName: 'BODY', className: 'theme-dark' };

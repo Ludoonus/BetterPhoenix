@@ -345,6 +345,14 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
 )panel"
 #include "panel_motion.inc"
 R"panel(    const hostText=new Set(["color","font-family","font-size","font-weight","line-height","text-align"]);
+    // Only rules that match through the virtual host class are restricted
+    // to inherited styling. Preserve the plugin's own layout and inline CSS.
+    // Host backgrounds are already painted once by the native base below.
+    function assignRule(target,source,host) {
+        if (!host) return Object.assign(target,source);
+        for (const key of Object.keys(source))
+            if (key.startsWith("--") || hostText.has(key)) target[key]=source[key];
+    }
     function tree(node, parent, depth, budget) {
         if (depth>48 || --budget.nodes<0) throw Error("Panel tree limit");
         // React owns its internal visibility flag independently of HTML props.
@@ -355,20 +363,14 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
             if (node.props?.[dim]!=null) style[dim]=String(node.props[dim]);
         }
         let priority;
+        const slot=node.slot==="accountPanel" && node.parentNode===styleRoot;
         for (const r of rules(node)) if (r.test(node)) {
-            Object.assign(style,r.props.normal);
-            if (r.props.important) Object.assign(priority ??= Object.create(null),r.props.important);
+            const host=slot && !matcher.withoutSlot(r,node);
+            assignRule(style,r.props.normal,host);
+            if (r.props.important) assignRule(priority ??= Object.create(null),r.props.important,host);
         }
         const inline=declarations(Object.entries(node.style||{}));
         Object.assign(style,inline.normal,priority,inline.important);
-        if (node.slot==="accountPanel" && node.parentNode===styleRoot) {
-            // Phoenix owns the wrapper bounds. Only inherit styles here.
-            // The desktop compiler projects its background onto the opaque
-            // native base below, including for translucent theme colors.
-            for (const key of Object.keys(style))
-                if (!key.startsWith("--") && !hostText.has(key))
-                    delete style[key];
-        }
         if (style.display==="none") return;
         const vars = Object.create(parent?.vars ?? defaults);
         for (const k of Object.keys(style)) {
