@@ -311,12 +311,27 @@ int presentWorker(HWND client,HANDLE acknowledged,HANDLE close) {
     SIZE size{marker,6};
     BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
     if (!UpdateLayeredWindow(layer.hwnd,nullptr,&dst,&size,dc,&zero,0,&blend,ULW_ALPHA)) return 35;
-    display::ClientLayer output;
+    // The top three rows of the plugin are covered by a passive notification.
+    // Leave its worker HWND stationary during the move just like the main layer.
+    Window toast;
+    if (!toast.create(origin.x,origin.y+9,marker,WS_EX_LAYERED|WS_EX_TRANSPARENT) ||
+        !SetPropW(toast.hwnd,display::toastKey,client)) return 39;
+    std::array<DWORD,marker*3> feedback{};
+    feedback.fill(changed);
+    // Reuse the bitmap for the passive fallback, then restore the panel source.
+    std::copy(feedback.begin(),feedback.end(),bits);
+    SIZE toastSize{marker,3};
+    if (!UpdateLayeredWindow(toast.hwnd,nullptr,&dst,&toastSize,dc,&zero,0,&blend,ULW_ALPHA) || !GdiFlush()) return 57;
+    std::fill(bits,bits+marker*6,secondary);
+    display::ClientLayer output,notice;
     bool signaled=false;
     const auto start=GetTickCount64();
     for (;;) {
         MSG msg{};
         while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+        notice.prepare(toast.hwnd,client,sizeof(feedback),true,false);
+        notice.present(feedback.data(),{0,9,marker,12},{},false);
+        if (GetPropW(toast.hwnd,display::layerKey)) return 56;
         if (output.prepare(layer.hwnd,client,capacity,true)) {
             if (!signaled || output.active() || !(GetWindowLongPtrW(layer.hwnd,GWL_EXSTYLE)&WS_EX_LAYERED)) return 36;
             ShowWindow(layer.hwnd,SW_SHOWNOACTIVATE);
@@ -324,7 +339,7 @@ int presentWorker(HWND client,HANDLE acknowledged,HANDLE close) {
             SetEvent(acknowledged);
         }
         output.present(bits,{0,9,marker,15},{},false);
-        if (output.active() && !signaled) {
+        if (output.active() && notice.active() && !signaled) {
             ShowWindow(layer.hwnd,SW_SHOWNOACTIVATE);
             signaled=true;
             SetEvent(acknowledged);
@@ -332,6 +347,7 @@ int presentWorker(HWND client,HANDLE acknowledged,HANDLE close) {
         if (GetTickCount64()-start>12000) return 37;
         if (MsgWaitForMultipleObjectsEx(1,&close,12,QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0) break;
     }
+    notice.reset(toast.hwnd);
     output.reset(layer.hwnd);
     SelectObject(dc,old);
     DeleteObject(bitmap);
@@ -403,12 +419,13 @@ int connection() {
             if (!read.sample(x,y)) return false;
             const auto top=read.locate(3,primary,marker);
             const auto bottom=read.locate(12,active?secondary:primary,marker);
-            if (top==offset && bottom==offset) return true;
+            const auto middle=read.locate(10,active ? changed : primary,marker);
+            if (top==offset && bottom==offset && middle==offset) return true;
         }
         return false;
     };
     if (!sample(0,true)) return 46;
-    const POINT hit{x+12,y+12};
+    const POINT hit{x+12,y+10};
     auto overlay=WindowFromPoint(hit);
     DWORD pid{};
     if (!GetWindowThreadProcessId(overlay,&pid) || pid!=GetProcessId(worker.process.value)) return 47;
@@ -426,6 +443,7 @@ int connection() {
     if (!GetWindowThreadProcessId(overlay,&pid) || pid!=GetProcessId(worker.process.value) ||
         !(GetWindowLongPtrW(overlay,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP)) return 55;
     if (!worker.stop() || !sample(0,false)) return 50;
+    std::puts("PASS passive visual above interactive panel, click-through, synchronized motion and retirement");
     std::puts("PASS worker handoff, transparent input window, client-only motion, fallback, reconnection and retirement");
     return 0;
 }

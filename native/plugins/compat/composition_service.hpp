@@ -13,6 +13,7 @@ class Service {
     struct Peer {
         HWND layer{};
         HANDLE tag{};
+        const wchar_t* ownerKey{};
         Handle worker,mapping;
         std::unique_ptr<FrameExchange> input;
         std::unique_ptr<CompositionLayer> visual;
@@ -28,7 +29,7 @@ class Service {
     Ptr<ID3D11Device> gpu_;
     Ptr<ID3D11DeviceContext> context_;
     Ptr<IDCompositionDevice> device_;
-    Ptr<IDCompositionVisual> group_;
+    Ptr<IDCompositionVisual> group_,panels_;
     std::vector<std::unique_ptr<Peer>> peers_;
     bool failed_{};
     ULONGLONG idleSince_{};
@@ -39,7 +40,8 @@ class Service {
         if (FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
             nullptr,0,D3D11_SDK_VERSION,&gpu_,nullptr,&context_)) || FAILED(gpu_.As(&dxgi)) ||
             FAILED(DCompositionCreateDevice(dxgi.Get(),IID_PPV_ARGS(&device_))) ||
-            FAILED(device_->CreateVisual(&group_)) || !scene_.request(generation_,group_.Get())) return false;
+            FAILED(device_->CreateVisual(&group_)) || FAILED(device_->CreateVisual(&panels_)) ||
+            FAILED(group_->AddVisual(panels_.Get(),FALSE,nullptr)) || !scene_.request(generation_,group_.Get())) return false;
         // Request one client paint to install the group. No more client
         // frames are needed for updates, retirement or desktop motion.
         InvalidateRect(window_,nullptr,FALSE);
@@ -53,6 +55,7 @@ class Service {
             scene_.retire(generation_,group_.Get());
             if (window_ && IsWindow(window_)) InvalidateRect(window_,nullptr,FALSE);
         }
+        panels_.Reset();
         group_.Reset();
         device_.Reset();
         context_.Reset();
@@ -86,12 +89,15 @@ class Service {
         return !failed_;
     }
     void enroll(HWND layer) {
-        if (peers_.size()>=maxPeers || GetPropW(layer,layerKey)!=window_) return;
+        if (peers_.size()>=maxPeers) return;
         const HANDLE tag=GetPropW(layer,linkKey);
         DWORD pid{};
         if (!tag || !GetWindowThreadProcessId(layer,&pid) || pid==GetCurrentProcessId()) return;
         for (const auto& p:peers_) if (p->layer==layer && p->tag==tag) return;
+        const bool toast=GetPropW(layer,toastKey)==window_;
+        if (!toast && GetPropW(layer,layerKey)!=window_) return;
         auto p=std::make_unique<Peer>();
+        p->ownerKey=toast ? toastKey : layerKey;
         p->worker.reset(OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid));
         wchar_t exe[4096]{};
         DWORD size=4096;
@@ -104,7 +110,9 @@ class Service {
         p->input=std::make_unique<FrameExchange>(p->mapping.value,changed_.value,capacity(unsigned(id&3)),false);
         if (!*p->input || p->input->closed()) return;
         if (!initialize()) { failed_=true; return; }
-        p->visual=std::make_unique<CompositionLayer>(device_.Get(),group_.Get());
+        // Toasts sit above the entire panel group even if a panel is added
+        // or recreated after the toast is already visible.
+        p->visual=std::make_unique<CompositionLayer>(device_.Get(),toast ? group_.Get() : panels_.Get());
         p->layer=layer;
         p->tag=tag;
         peers_.push_back(std::move(p));
@@ -120,7 +128,7 @@ class Service {
         for (auto it=peers_.begin();it!=peers_.end();) {
             auto& p=**it;
             if (p.input->closed() || WaitForSingleObject(p.worker.value,0)!=WAIT_TIMEOUT ||
-                GetPropW(p.layer,linkKey)!=p.tag || GetPropW(p.layer,layerKey)!=window_) {
+                GetPropW(p.layer,linkKey)!=p.tag || GetPropW(p.layer,p.ownerKey)!=window_) {
                 it=peers_.erase(it);
                 dirty=true;
                 continue;

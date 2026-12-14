@@ -439,6 +439,15 @@ A [two-process Windows test](../native/probe/composition_test.cpp) moves its own
 
 On this Windows desktop, three consecutive runs of the same native build each produced 540 recognizable samples after warmup. The maximum horizontal gap was **0 px in all 1,620 samples** with no missing pairs. Each run then verified a smaller frame with different pixels, a clear, a restored frame and removal on worker exit with one last update queued. Twenty separate transport runs passed with 1,000 rapid publications apiece.
 
+### Passive notifications in the development build
+
+The [toast stack](../native/plugins/compat/toast_layer.hpp) sends visible rows in client coordinates and reuses them while the window moves. The renderer places these notifications above the group containing regular plugin panels. A worker keeps its click-through window available for fallback.
+
+- The [local receiver test](../native/plugins/compat/toast_tests.hpp) checks the BetterDiscord stack against its actual window bounds and confirms an idle tick sends no replacement frame. The extracted-app test runs the original Vencord ViewRaw feedback code and checks the top stack and its expiry.
+- The [two-process Windows test](../native/probe/composition_test.cpp) overlaps two markers, moves the client 100 pixels while the worker windows stay put, and samples the visible colors. It checks the input target at the overlap, then disconnects and reconnects the renderer and verifies cleanup. Four consecutive runs passed on this desktop.
+
+These are controlled Windows tests. Physical dragging in Phoenix during a voice session and transitions between monitors still need live verification. Tooltips, plugin menus and dialogs continue to use independent windows.
+
 ### Plugin movement in Phoenix 2.0.101321
 
 On December 14, a Windows x64 preview connected to a real Phoenix window. An unchanged SpotifyControls import rendered a 317 × 156 panel using two muted Windows test players. In a stationary sample, all 3,327 opaque, bright plugin pixels matched the displayed pixels within four levels per RGB channel. The worker's old layered window was hidden and its input window stayed available. Pause, seek, resume, source persistence, retirement and explicit reconnect passed. The unselected player kept playing.

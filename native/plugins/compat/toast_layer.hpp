@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "layer_motion.hpp"
+#include "client_layer.hpp"
 #include "panel_occlusion.hpp"
 #include "panel_paint.hpp"
 
@@ -15,19 +16,23 @@ class ToastLayer {
     int width_{}, height_{}, viewportHeight_{};
     LayerMotion placement_;
     LayerOcclusion occlusion_;
-    bool dirty_{};
+    display::ClientLayer display_;
+    RECT bounds_{};
+    std::vector<uint8_t> frame_;
+    bool dirty_{},frameChanged_{};
 
     void destroy() {
-        placement_.reset();
+        hide();
         occlusion_.destroyed();
+        std::vector<uint8_t>().swap(frame_);
         if (window_) {
-            RemovePropW(window_,L"BetterPhoenix.ToastClient");
+            RemovePropW(window_,display::toastKey);
             DestroyWindow(window_);
         }
         window_=nullptr;
     }
 
-    bool upload(POINT target, const std::vector<uint8_t>& image, int h, bool top) {
+    bool upload(POINT target, bool top) {
         if (!window_) {
             window_=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TRANSPARENT,
                 L"STATIC",top ? L"BetterPhoenix.Toast.Top" : L"BetterPhoenix.Toast.Bottom",
@@ -46,8 +51,7 @@ class ToastLayer {
         auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
         bool ok=false;
         if (bitmap && bits) {
-            const auto row=static_cast<size_t>(width_)*4;
-            std::memcpy(bits,image.data()+(top ? 0 : h-height_)*row,height_*row);
+            std::memcpy(bits,frame_.data(),frame_.size());
             auto previous=SelectObject(dc,bitmap);
             if (previous && previous!=HGDI_ERROR) {
                 POINT origin{};
@@ -66,7 +70,11 @@ public:
     ToastLayer(const ToastLayer&)=delete;
     ToastLayer& operator=(const ToastLayer&)=delete;
     ~ToastLayer() { destroy(); }
-    void hide() { placement_.reset(); if (window_) ShowWindow(window_,SW_HIDE); }
+    void hide() {
+        placement_.reset();
+        if (window_) ShowWindow(window_,SW_HIDE);
+        display_.reset(window_);
+    }
     void invalidate() { dirty_=true; }
     void reset(JSContext* ctx) {
         destroy();
@@ -79,8 +87,13 @@ public:
         root_=JS_DupValue(ctx,root);
         dirty_=true;
     }
-    bool yieldToNative(HWND client,const Popovers& menus) {
-        return occlusion_.applyAtWindow(window_,client,menus);
+    bool yieldToNative(Popovers menus) {
+        if (!window_ || !IsWindowVisible(window_)) return true;
+        menus.focusedRow={};
+        if (!occlusion_.apply(window_,bounds_,menus)) return false;
+        display_.present(frame_.data(),bounds_,occlusion_.cutouts(),frameChanged_);
+        frameChanged_=false;
+        return true;
     }
     bool active() const { return !JS_IsUndefined(root_); }
     bool update(JSContext* ctx, HWND client, POINT origin, int w, int h, JSValue css, bool top) {
@@ -103,14 +116,28 @@ public:
             }
             height_=std::min(drawn,h);
             viewportHeight_=h;
+            // Both paths display exactly the same rows. Retain only the visible
+            // stack for menu changes, reconnection and movement without repaint.
+            if (height_==drawn) frame_=std::move(pixels);
+            else {
+                const auto row=static_cast<size_t>(width_)*4;
+                const auto first=pixels.data()+(top ? 0 : drawn-height_)*row;
+                frame_.assign(first,first+height_*row);
+            }
+            frameChanged_=true;
         }
         const int inset=std::min(40,h-height_);
         POINT target{origin.x+(w-width_)/2,origin.y+(top ? inset : h-inset-height_)};
-        if (!LayerMotion::rebase(client,origin,target) || (refresh && !upload(target,pixels,drawn,top)) ||
+        if (!LayerMotion::rebase(client,origin,target) || (refresh && !upload(target,top)) ||
             !placeLayer(window_,client,target,!refresh && placement_.moved(target),false,true)) {
             destroy();
             return false;
         }
+        const LONG left=target.x-origin.x, y=target.y-origin.y;
+        bounds_={left,y,left+width_,y+height_};
+        // Keep the passive fallback bitmap up to date. Only cloak it after
+        // the compositor has acknowledged its first frame.
+        display_.prepare(window_,client,frame_.size(),true,false);
         placement_.follow(window_,client,target,origin,{w,h},top ? LayerMotion::Edge::topCenter : LayerMotion::Edge::bottomCenter);
         return true;
     }

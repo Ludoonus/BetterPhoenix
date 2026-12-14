@@ -58,7 +58,10 @@ class ClientLayer {
         layer_=layer;
         client_=client;
         opened_=now;
-        return SetPropW(layer,layerKey,client) && SetPropW(layer,linkKey,reinterpret_cast<HANDLE>(nonce)) &&
+        // A toast already has its own ownership property. Adding layerKey would
+        // also register it as a keyboard and pointer target.
+        return (GetPropW(layer,toastKey)==client || SetPropW(layer,layerKey,client)) &&
+            SetPropW(layer,linkKey,reinterpret_cast<HANDLE>(nonce)) &&
             SetEvent(discover_.value);
     }
 public:
@@ -95,7 +98,10 @@ public:
         }
         if (!layer_ && eligible && now>=retry_) {
             retry_=now+2000;
-            try { if (!open(layer,client,bytes,now)) close(); }
+            try {
+                if (!open(layer,client,bytes,now)) close();
+                else retry_=0; // A new toast may replace a connected stack immediately.
+            }
             catch (...) { close(); }
         }
         if (layer_ && !active_ && transition && exchange_->live(now)) {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "visual_endpoint.hpp"
 
 namespace bp::test {
 inline HWND toastWindow(HWND client, bool top) {
@@ -31,7 +32,45 @@ inline int toastHeight(HWND client, bool top) {
     return box.bottom-box.top;
 }
 
+// Exercise the actual plugin renderer with a local receiver. The independent
+// two-process composition test verifies presentation, stacking and fallback.
+struct ToastReceiver {
+    compat::panel::display::Handle discover,changed,mapping;
+    std::unique_ptr<compat::panel::FrameExchange> reader;
+
+    bool listen(HWND client) {
+        const auto base=compat::panel::display::endpoint(client);
+        discover.reset(CreateEventW(nullptr,FALSE,FALSE,(base+L".discover").c_str()));
+        changed.reset(CreateEventW(nullptr,FALSE,FALSE,(base+L".frame").c_str()));
+        return discover && changed;
+    }
+    bool capture(HWND client,bool top) {
+        using namespace compat::panel;
+        const auto layer=toastWindow(client,top);
+        if (!layer || GetPropW(layer,display::layerKey)) return false;
+        const auto tag=reinterpret_cast<UINT_PTR>(GetPropW(layer,display::linkKey));
+        if (!tag) return false;
+        const auto name=display::address(client,layer,GetCurrentProcessId(),tag);
+        reader.reset();
+        mapping.reset(OpenFileMappingW(FILE_MAP_READ|FILE_MAP_WRITE,FALSE,name.c_str()));
+        if (!mapping) return false;
+        reader=std::make_unique<FrameExchange>(mapping.value,changed.value,display::capacity(unsigned(tag&3)),false);
+        VisualFrame frame{};
+        RECT box{};
+        POINT origin{};
+        if (reader->receive(frame)!=FrameExchange::Result::ready || !frame.pixels ||
+            !GetWindowRect(layer,&box) || !ClientToScreen(client,&origin) ||
+            frame.info.x!=box.left-origin.x || frame.info.y!=box.top-origin.y ||
+            frame.info.width!=unsigned(box.right-box.left) || frame.info.height!=unsigned(box.bottom-box.top)) return false;
+        const auto pixels=static_cast<const BYTE*>(frame.pixels);
+        for (size_t i=3;i<frame.bytes();i+=4) if (pixels[i]) return true;
+        return false;
+    }
+};
+
 inline bool betterDiscordToasts(HWND client, const fs::path& root) {
+    ToastReceiver feedback;
+    if (!feedback.listen(client)) return false;
     const auto file=root/L"Feedback.plugin.js";
     std::ofstream(file)<<R"JS(
         /** @name Feedback */
@@ -69,19 +108,33 @@ inline bool betterDiscordToasts(HWND client, const fs::path& root) {
         std::printf("FAIL toast expiry or CSS height=%d styled=%d\n",single,toastHeight(client,false));
         return false;
     }
+    if (!feedback.capture(client,false)) { std::puts("FAIL initial toast frame"); return false; }
+    compat::panel::VisualFrame unchanged{};
+    runtime.tick();
+    if (feedback.reader->receive(unchanged)!=compat::panel::FrameExchange::Result::empty) {
+        std::puts("FAIL toast republished on idle tick"); return false;
+    }
     ShowWindow(client,SW_HIDE);
     runtime.tick();
-    if (toastWindow(client,false)) return false;
+    if (toastWindow(client,false) || !feedback.reader->closed()) {
+        std::puts("FAIL toast connection survived hide"); return false;
+    }
     ShowWindow(client,SW_SHOWNOACTIVATE);
     runtime.tick();
     const auto window=toastWindow(client,false);
+    if (!feedback.capture(client,false)) { std::puts("FAIL toast frame after restore"); return false; }
     runtime.stop();
-    if (!window || IsWindow(window)) return false;
+    if (!window || IsWindow(window) || !feedback.reader->closed()) {
+        std::puts("FAIL toast window or connection survived worker stop"); return false;
+    }
+    std::puts("PASS BetterDiscord passive toast pixels, client coordinates, idle suppression and hide");
     std::puts("PASS BetterDiscord static and bound toast stacks, Quick CSS, panel input, hide and cleanup");
     return true;
 }
 
 inline bool originalFeedback(HWND client, const fs::path& root, const std::string& script) {
+    ToastReceiver feedback;
+    if (!feedback.listen(client)) return false;
     const auto file=root/L"feedback.vencord.js";
     std::ofstream(file,std::ios::binary)<<script;
     compat::JsCompatRuntime runtime(client,{},file);
@@ -102,13 +155,13 @@ inline bool originalFeedback(HWND client, const fs::path& root, const std::strin
     runtime.debugRun("topFeedback()");
     runtime.tick();
     if (toastHeight(client,true)<30 || toastHeight(client,false)!=57 || runtime.takeNotice()!=L"Ready" ||
-        !pumpPanel(runtime,450)) {
+        !feedback.capture(client,true) || !pumpPanel(runtime,450)) {
         std::printf("FAIL edge stacks top=%d bottom=%d %ls\n",toastHeight(client,true),toastHeight(client,false),
             runtime.lastError().c_str());
         return false;
     }
     runtime.tick();
-    if (toastWindow(client,true) || toastWindow(client,false)!=bottom) return false;
+    if (toastWindow(client,true) || !feedback.reader->closed() || toastWindow(client,false)!=bottom) return false;
 
     // Exercise the same upstream SVG through the main surface for pixel
     // readback. A solid disk must not pass if the even-odd hands disappeared.

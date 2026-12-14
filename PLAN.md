@@ -130,6 +130,8 @@ The [v0.1.18 inspector](docs/GETTING_STARTED.md#find-the-rule-behind-a-color) co
 
 ### M7 · Expand coverage by common capability
 
+The [toast display checks](docs/IMPLEMENTATION_STATUS.md#passive-notifications-in-the-development-build) cover a shared BetterDiscord and Vencord capability. Verify visible movement with a real Phoenix window next, including menu overlap and mixed-DPI dragging. Continue tracking list reflow and native voice ordering separately.
+
 The [Vencord catalogue](https://vencord.dev/plugins/) and [pinned research](docs/research/PARITY_CATALOG.md) provide a reproducible starting set. The CSV assigns 168 top-level entries, six core modules and 14 API dependencies to work. The latter 14 are infrastructure and must stay out of plugin completion percentages. Each row links to the inspected revision. The area and milestone are first-pass assignments. The three priority prototypes still need packaged verification.
 
 `entry_signals` records literal patterns in the pinned entry file for patch declarations, webpack imports, Flux, settings, styles, document access, menus or commands. The scan found `patches:` in 130 of 168 top-level entries. Comments, dynamic code and transitive imports can affect this heuristic. Inspect the actual behavior before assigning a port. Empty means no signal detected by this scan.

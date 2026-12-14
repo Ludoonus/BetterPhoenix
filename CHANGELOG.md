@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Draw BetterDiscord and Vencord toasts above plugin panels in the connected Phoenix window. Keep clicks on the underlying controls and restore the separate notification window during a disconnect.
+
 ## 0.1.26 — 2026-12-14
 
 - Respond to native account-area size changes and release overlapping plugin pixels and clicks while repositioning. [Release notes](docs/releases/v0.1.26.md)

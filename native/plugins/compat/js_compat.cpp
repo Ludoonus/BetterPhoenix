@@ -791,7 +791,7 @@ struct JsCompatRuntime::Impl {
         const auto client=anchor ? anchor->client() : nullptr;
         const auto areas=anchor ? anchor->popovers() : panel::Popovers{};
         for (auto& stack:toasts)
-            if (!stack.yieldToNative(client,areas)) stack.hide();
+            if (!stack.yieldToNative(areas)) stack.hide();
         if (!tooltip.yieldToNative(client,areas)) tooltip.close();
         if (!popup.yieldToNative(client,areas)) requestInputFrame();
     }
