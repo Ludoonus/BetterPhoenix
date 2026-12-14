@@ -52,3 +52,5 @@ An installed v0.1.20 preview with one worker and Phoenix 2.0.101321 ran for a 60
 The installed version predates the connected plugin compositor. This observation has no matched stock run and includes normal Discord activity. It cannot establish incremental renderer cost or predict the overhead of a later release.
 
 The new grouped probe subsequently collected 31 complete readings in a 30-second smoke test. The maximum collection span was 445 microseconds. A separate two-minute prototype run collected 121 aligned readings. Both showed unavailable GPU counters for the manager and worker. A deliberate attempt to label Phoenix as a manager produced a failure receipt without a result.
+
+A separate run used the manager from the public v0.1.28 ZIP in a fresh profile with no plugins. After 60 seconds of warm-up, 301 readings over 300.157 seconds gave 0.1301% of one core, median private memory of 2.52 MiB and median working set of 18.20 MiB. The handle count remained at 189. The process wrote zero bytes. The desktop had other activity. These figures describe the manager only and do not measure the incremental cost of the renderer.

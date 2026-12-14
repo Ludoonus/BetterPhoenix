@@ -5,6 +5,7 @@ import { connectNotices } from "./notices";
 import { connectServerList } from "./server-list";
 import { connectUserSettings } from "./user-settings";
 import { connectComposer } from "./composer";
+import { editorInsertion } from "./editor-insertion";
 import { registerCommand, clearCommands } from "./api-Commands";
 import { installMenus, registerMenus, clearPatches } from "./menu";
 import { editor } from "./api-Settings";
@@ -86,7 +87,8 @@ globalThis.module.exports = {
                     throw Error("Enable " + id + " first or import this plugin again to resolve dependencies.");
             }
             const mounts = declaredMounts(plugin);
-            if (plugin.patches?.length && !plugin.start && !mounts.size)
+            const editorComponent = editorInsertion(plugin);
+            if (plugin.patches?.length && !plugin.start && !mounts.size && !editorComponent)
                 throw new Error("No supported native mount for the requested webpack patches");
             const handlers = Object.entries(plugin.flux ?? {});
             for (const [type, handler] of handlers)
@@ -94,7 +96,7 @@ globalThis.module.exports = {
             for (const command of plugin.commands ?? []) registerCommand(command, plugin.name);
             registerMenus(plugin.contextMenus, disposers);
             connectNotices(host.notices, FluxDispatcher, disposers);
-            connectComposer(plugin, host, disposers);
+            connectComposer(plugin, host, disposers, editorComponent);
             const pending = plugin.start?.();
             started = true;
             if (pending && typeof pending.then === "function") await pending;

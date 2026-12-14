@@ -63,6 +63,8 @@ inline const char* inspectConfiguration(HWND client,const fs::path& script,const
 // No application profile, media session, client provider or account data.
 // Successful entry and lifecycle calls are not a functional compatibility test.
 inline int inspectOriginalRuntime(HWND client) {
+    std::string stage="source archive";
+    ULONGLONG began=GetTickCount64();
     try {
         const auto base=fs::current_path();
         PluginArchive archive(base/L"Vencord.zip");
@@ -73,7 +75,11 @@ inline int inspectOriginalRuntime(HWND client) {
         ShowWindow(client,SW_SHOWNOACTIVATE);
         for (const auto& entry:archive.entries()) {
             if (entry.betterDiscord || entry.label.find_first_of("\r\n\t")!=std::string::npos) return 2;
+            stage="compiling "+entry.label;
+            began=GetTickCount64();
             const auto output=vencord::compile(archive,entry);
+            stage="checking "+entry.label;
+            began=GetTickCount64();
             {
                 std::ofstream out(script,std::ios::binary);
                 out<<output.script;
@@ -117,11 +123,14 @@ inline int inspectOriginalRuntime(HWND client) {
             std::printf("%s\t%s\t%s\t%u\t%s\t%s\n",entry.label.c_str(),status.c_str(),settings.c_str(),commandCount,configuration,message.c_str());
             std::fflush(stdout);
         }
+        stage="cleaning up";
+        began=GetTickCount64();
         fs::remove(script);
         fs::remove(dir);
         return 0;
     } catch (const std::exception& e) {
-        std::fprintf(stderr,"Original entry audit failed: %s\n",e.what());
+        std::fprintf(stderr,"Original entry audit failed while %s after %llu ms: %s\n",
+            stage.c_str(),GetTickCount64()-began,e.what());
         return 1;
     }
 }

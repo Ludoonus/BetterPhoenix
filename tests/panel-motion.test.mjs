@@ -76,6 +76,39 @@ test('responsive grid keeps fractional widths, logical gaps and stable fallback 
   assert.deepEqual(boxes('repeat(9999, 1fr)'), [[5,0,300,24],[5,30,300,24],[5,60,300,24]]);
 });
 
+test('native selection requests distinguish ordinary fields, bound drafts and nontext controls', () => {
+  for (const [type, bind, expected] of [
+    ['text', false, 1], ['textarea', true, 2], ['text', true, 2],
+    ['number', true, 0], ['hotkey', true, 0]
+  ]) {
+    const node = { tagName: type === 'textarea' ? 'TEXTAREA' : 'INPUT', childNodes: [], isConnected: true,
+      props: { type, value: '12', maxLength: 10 }, style: { height: '32px', width: '200px' } };
+    const dialog = { tagName: 'DIV', childNodes: [node], contains: n => node === n };
+    node.parentNode = dialog;
+    const ranges = [], drafts = [];
+    const document = {
+      bpDialog: dialog, body: { tagName: 'BODY', childNodes: [] }, head: { childNodes: [] },
+      bpFieldSelection: (...args) => { ranges.push(args); return true; },
+      getSelection: () => ({ anchorNode: node }),
+      bpEditorPreview: { field: bind ? node : {}, update: text => { drafts.push(text); return true; } }
+    };
+    const panel = runInNewContext(source(layout), { document, window: { innerWidth: 800, innerHeight: 600 } },
+      { timeout: 1000 })(() => null);
+    panel.paint(320, false, '', 0, false, undefined, 180);
+    const request = panel.event(5, 5, 'click');
+    assert.equal(request[3], expected, type);
+    if (!expected) continue;
+    panel.event('abc', 1, 'selection', request[0], 2);
+    assert.deepEqual(ranges[0], [node, 1, 'b']);
+    assert.deepEqual(drafts, bind ? ['abc'] : []);
+    const length = drafts.length;
+    node.isConnected = false;
+    panel.event('unavailable', 0, 'selection', request[0], 3);
+    assert.equal(ranges.at(-1)[0], null);
+    assert.ok(drafts.slice(length).every(t => t === undefined));
+  }
+});
+
 test('settings input and picker results belong to one connected control in the current dialog', () => {
   for (const type of ['text', 'textarea', 'file']) {
     const changes = [];
@@ -96,7 +129,7 @@ test('settings input and picker results belong to one connected control in the c
       paint();
       const result = panel.event(5,5,'click');
       assert.ok(Array.isArray(result) && result[0] > 0,type);
-      assert.deepEqual(Array.from(result.slice(1)),type === 'file' ? [0,0,'.png'] : [20,type==='textarea' ? 1 : 0]);
+      assert.deepEqual(Array.from(result.slice(1)),type === 'file' ? [0,0,'.png'] : [20,type==='textarea' ? 1 : 0,1]);
       return result[0];
     };
     const value = type === 'file' ? ['selected.png'] : type === 'textarea' ? 'line 1\nline 2' : 'updated';
@@ -108,6 +141,7 @@ test('settings input and picker results belong to one connected control in the c
     assert.equal(commit(previous),false);
     const id = choose();
     assert.notEqual(id,previous);
+    assert.equal(panel.event('stale',0,'selection',previous), false);
     assert.equal(commit(previous),false);
     current.props.disabled = true;
     assert.equal(commit(id),false);
@@ -702,6 +736,32 @@ test('invalid channel references cannot expand unboundedly or turn into a differ
     const panel = create('div{' + vars + 'height:24px;background:rgb(var(--a) 10 20 30)}');
     assert.equal(panel.paint(0)[1].length, 0);
   }
+});
+
+test('absolute inline groups keep the requested padding-box edge after a width or text change', () => {
+  const current = { tagName: 'SPAN', textContent: '12', childNodes: [] };
+  const group = {
+    tagName: 'DIV', style: { position: 'absolute', right: '11px', bottom: '4px' },
+    childNodes: [current, { tagName: 'SPAN', nodeType: 3, textContent: '/' },
+      { tagName: 'STRONG', textContent: '999', childNodes: [] }]
+  };
+  const child = style => ({ tagName: 'DIV', style: { position: 'absolute', ...style }, textContent: 'Fixed' });
+  const root = { tagName: 'DIV', style: { height: '120px', padding: '12px', position: 'relative' },
+    childNodes: [group, child({ top: '5px', left: '4px', right: '8px' }),
+      child({ top: '30px', width: '90px', right: '3px' })] };
+  const document = { body: { tagName: 'BODY', childNodes: [root] }, head: { childNodes: [] } };
+  const measure = (text, width, size, mono, bold, intrinsic) => intrinsic ? text.length * 8 : undefined;
+  const panel = runInNewContext(source(layout), { document }, { timeout: 1000 })(undefined, measure);
+  const paint = width => Array.from(panel.paint(width, false, '', 0, false)[1], op =>
+    [op[1], op[2] + op[4], op[3], op[6]]);
+  const wide = paint(320);
+  assert.deepEqual(wide.slice(0, 3), [[261, 116, 16, '12'], [277, 116, 8, '/'], [285, 116, 24, '999']]);
+  assert.equal(wide[3][0], 4);
+  assert.equal(wide[3][2], 308);
+  assert.equal(wide[4][0], 227);
+  assert.equal(wide[4][2], 90);
+  current.textContent = '4';
+  assert.deepEqual(paint(180).slice(0, 3), [[129, 116, 8, '4'], [137, 116, 8, '/'], [145, 116, 24, '999']]);
 });
 
 test('nested inline labels share a line and wrap as a group', () => {

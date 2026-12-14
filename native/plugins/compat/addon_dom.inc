@@ -80,7 +80,7 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
         }
         list.push(listener);
         if (type === "mousemove") updateMove();
-        else if (type !== "beforeunload") document.interactive = true;
+        else if (type !== "beforeunload" && type !== "selectionchange") document.interactive = true;
     }
     function removeListener(target, type, fn, options) {
         const capture = type === "keydown" && (options === true || options?.capture);
@@ -94,7 +94,10 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
     }
 )DOM"
 #include "dom_geometry.inc"
+#include "field_selection.inc"
 R"DOM(    const element = {
+        get selectionStart() { const range = activeRange(); return range?.node === this ? range.start : null; },
+        get selectionEnd() { const range = activeRange(); return range?.node === this ? range.end : null; },
         getBoundingClientRect() { return rectOf(boxOf(this)); },
         getClientRects() {
             const box=boxOf(this);
@@ -208,7 +211,7 @@ R"DOM(    const element = {
         querySelectorAll(selector) { return search(this, selector, false); },
         dispatchEvent,
         addEventListener(type, fn, options) {
-            if (!["click","contextmenu","input","change","focus","blur","keydown","mouseenter","mouseleave",
+            if (!["click","contextmenu","input","change","focus","blur","select","keydown","mouseenter","mouseleave",
                   "dragstart","dragenter","dragleave","dragover","drop","dragend"].includes(type) || typeof fn !== "function") return;
             addListener(this, type, fn, options);
         },
@@ -238,7 +241,8 @@ R"DOM(    const element = {
     for (const target of [document, window]) {
         target.dispatchEvent = dispatchEvent;
         target.addEventListener = function(type, fn, options) {
-            if (type === "keydown" || type === "mousemove" || (type === "beforeunload" && target === window))
+            if (type === "keydown" || type === "mousemove" || type === "selectionchange" ||
+                (type === "beforeunload" && target === window))
                 addListener(target, type, fn, options);
         };
         target.removeEventListener = function(type, fn, options) {

@@ -367,8 +367,8 @@ R"panel(    function tree(node, parent, depth, budget) {
     // A run can be nested under inline wrappers (for example a link
     // containing a strong label and an icon). Measure those children as
     // a group. Unknown block or flex widths keep the normal sizing path.
-    function inlineWidth(item, available, depth=0) {
-        if (depth>6 || !inlineChild(item)) return -1;
+    function inlineWidth(item, available, depth=0, block=false) {
+        if (depth>6 || (!block && !inlineChild(item))) return -1;
         const {style:s,fs}=item;
         const horizontal=key=>pixels(s[key+"-left"],fs,available)+pixels(s[key+"-right"],fs,available);
         let width=pixels(s.width,fs,available,-1);
@@ -516,15 +516,27 @@ R"panel(    function tree(node, parent, depth, budget) {
         for(const c of children) if(c.style.position==="absolute") {
             const cs=c.style;
             const inset=(name,span)=>cs[name]==null || cs[name]==="auto" ? null : pixels(cs[name],c.fs,span);
-            const left=inset("left",inside),right=inset("right",inside);
+            // Absolute insets use the padding box, independent of any padding
+            // reserved for the parent's in-flow children.
+            const boxWidth=Math.max(0,w-(item.border?.x??0));
             const boxHeight=Math.max(0,h-(item.border?.y??0));
+            const left=inset("left",boxWidth),right=inset("right",boxWidth);
             const top=inset("top",boxHeight),bottom=inset("bottom",boxHeight);
-            const fillWidth=left!=null && right!=null && (!cs.width || cs.width==="auto");
+            const autoWidth=!cs.width || cs.width==="auto";
+            const fillWidth=left!=null && right!=null && autoWidth;
             const stretch=top!=null && bottom!=null ? Math.max(0,boxHeight-top-bottom) : undefined;
-            layout(c,fillWidth ? Math.max(0,inside-left-right) : inside,boxHeight,stretch);
-            c.x+=pl+(left ?? (right==null ? 0 : inside-c.outerW-right));
-            c.y+=pt+(top ?? (bottom==null ? 0 : boxHeight-c.outerH-bottom));
-            if (left==null && right!=null && !cs.width) c.align=2;
+            let extent=boxWidth;
+            if (fillWidth) extent=Math.max(0,boxWidth-left-right);
+            else if (autoWidth && wrappedHeight && (!cs.display || cs.display==="block" || inlineChild(c))) {
+                // An unconstrained text group takes the width of its inline
+                // runs. Aligning just the outer block leaves spans behind.
+                const available=Math.max(0,boxWidth-(left??0)-(right??0));
+                const measured=inlineWidth(c,available,0,true);
+                if (measured>=0) extent=measured;
+            }
+            layout(c,extent,boxHeight,stretch);
+            c.x+=(item.border?.sizes[3]??0)+(left ?? (right==null ? 0 : boxWidth-c.outerW-right));
+            c.y+=(item.border?.sizes[0]??0)+(top ?? (bottom==null ? 0 : boxHeight-c.outerH-bottom));
             if (cs.transform?.includes("translate(-50%")) {
                 c.x-=c.w/2;
                 c.y-=c.h/2;
@@ -949,6 +961,31 @@ R"panel(    function send(node,prop,value) {
         }
     }
     const isField=hit=>hit.role==="textbox" || hit.role==="hotkey" || hit.role==="file";
+    const canSelect = hit => {
+        if (!hit || hit.role!=="textbox" || hit.node!==document.activeElement ||
+            !hit.node.isConnected || !dialog?.contains(hit.node)) return false;
+        const p=hit.node.props||hit.node;
+        return !p.disabled && !p.readOnly && (hit.node.tagName==="TEXTAREA" ||
+            ["","text","search","url","tel"].includes(String(p.type??"").toLowerCase()));
+    };
+    function fieldSelection(id, start, text, draftEnd) {
+        const hit=id && hits.find(h=>h.id===id);
+        if (id && (!hit || hit.node!==document.activeElement)) return false;
+        const observed=!!(document.listeners?.selectionchange?.length || document.onselectionchange);
+        const preview=document.bpEditorPreview;
+        if (!canSelect(hit)) {
+            const restored=preview?.field===document.getSelection()?.anchorNode && preview?.update();
+            return (document.bpFieldSelection(null) && observed) || !!restored;
+        }
+        const node=hit.node;
+        const draft=draftEnd!==undefined;
+        const changed=draft && preview?.field===node && preview.update(text);
+        if (draft) text=text.slice(start,draftEnd);
+        if (!document.bpFieldSelection(node,start,text)) return !!changed;
+        if (text && canSelect(hit) && (node.props?.onSelect || node.onselect || node.listeners?.select?.length))
+            return send(node,"onSelect",{type:"select",target:node,currentTarget:node});
+        return observed || !!changed;
+    }
     function beginEdit(hit) {
         const {node}=hit;
         const props=node.props||node;
@@ -956,7 +993,8 @@ R"panel(    function send(node,prop,value) {
         focus(node);
         if (hit.y<0 || hit.y+hit.h>scroll.page) { revealFocus=true; return true; }
         if (hit.role==="file") return [hit.id,0,props.multiple?1:0,String(props.accept??"").slice(0,512)];
-        return [hit.id,Math.min(4096,Math.max(1,Number(props.maxLength)||4096)),node.tagName==="TEXTAREA"?1:0];
+        const selection=canSelect(hit) ? (document.bpEditorPreview?.field===node ? 2 : 1) : 0;
+        return [hit.id,Math.min(4096,Math.max(1,Number(props.maxLength)||4096)),node.tagName==="TEXTAREA"?1:0,selection];
     }
     function finishFiles(id,paths,failed) {
         const hit=hits.find(h=>h.id===id && h.role==="file");
@@ -1089,12 +1127,13 @@ R"panel(    function send(node,prop,value) {
         setHover(first?.path ?? hit.path);
         return true;
     }
-    function event(x,y,type,rangeId=0) {
+    function event(x,y,type,rangeId=0,draftEnd) {
         if (type.startsWith("key:")) return keyboard(type.slice(4),rangeId);
         if (type==="dragcancel") return finishDrag(x,y,false);
         if (!popupRoot && dialog!==document.bpDialog) return finishDrag(x,y,false);
         if (type==="dragstart" || type==="dragover" || type==="drop") return dragEventAt(x,y,type,rangeId);
         if (type==="files") return finishFiles(rangeId,x,y);
+        if (type==="selection") return fieldSelection(rangeId,y,x,draftEnd);
         if (type==="edit") return finishEdit(rangeId,x,y);
         if(rangeId) {
             const active=hits.find(h=>h.range===rangeId);

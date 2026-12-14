@@ -147,6 +147,12 @@ The [native dialog check](VENCORD_COMPAT.md#plugin-dialogs) showed a BetterDisco
 
 [ViewRaw's original action](VENCORD_COMPAT.md#example-from-the-original-viewraw-plugin) rendered the synthetic message, its JSON and both copy buttons. The test captured the plugin's outgoing text in memory. Live Discord message menus are still unavailable.
 
+### Native text selection
+
+The [shared text selection path](VENCORD_COMPAT.md#text-selection-and-editor-components) runs in plugin-owned text fields. Windows handles selection and the worker delivers the latest range on the next input frame. The [BetterDiscord settings test](../native/plugins/compat/bd_settings_tests.hpp) verifies event coalescing, a collapsed range, UTF-16 emoji after a newline, cancellation and listener removal. No change callback runs for selection alone.
+
+On December 14, the original CharacterCounter displayed `3/7/137` with three characters selected in a seven-character local draft. A second draft updated the count to `5/13/137` before committing. Escape restored `7/137`. The rendered element stayed 11 pixels from the right and 4 pixels from the bottom of its test container with and without a selection. The test catches a previous error where a group of inline spans took the full parent width and painted on the wrong edge. The [catalogue](research/VENCORD_RUNTIME.tsv) still records a failed start in the absence of a connected composer.
+
 ### BetterDiscord settings
 
 On 13 December 2026 a disposable Windows installation loaded the [original BetterDiscord Demo Plugin 0.1.0](LOCAL_PLUGINS.md#betterdiscord-settings-in-phoenix) on native Phoenix 2.0.101321 at 96 DPI. The live test enabled the file through the manager, dismissed the changelog, opened **Settings**, toggled its root switch, and read `grandOverride true` from the original callback in **View log**. Re-enabling skipped the first-run dialog. Disabling the worker with settings open removed the panel and backdrop. The source hash was identical after installation and shutdown.

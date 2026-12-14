@@ -138,6 +138,8 @@ The [Vencord catalogue](https://vencord.dev/plugins/) and [pinned research](docs
 
 The [worker results](docs/research/VENCORD_RUNTIME.tsv) measure 168 compilations, 167 loaded entries, 23 successful start and stop cycles, 13 settings surfaces and 10 command paths across four plugins. The manager shows these outcomes in the tested catalog. Keep the feature checklist independent of module loading and lifecycle counts.
 
+The [editor and selection checks](docs/IMPLEMENTATION_STATUS.md#native-text-selection) exercise the unmodified CharacterCounter component in a disposable Windows editor. Native chat composition, live channel ownership and message submission are still open for M7a.
+
 The [inactive editor check](docs/VENCORD_COMPAT.md#configure-without-activating) runs in its own worker. It found controls without a component error for 95 entries, including 82 that failed startup, and partial editors for three. Keep this separate from lifecycle and in-client results. Re-run the same archive after shared API changes. The [React ownership tests](docs/VENCORD_COMPAT.md#betterdiscord-react-utilities) use the real reconciler in the plugin worker. A native Discord control still needs its own verified role and event source.
 
 The [folder importer](docs/LOCAL_PLUGINS.md#bring-your-betterdiscord-folder) copies selections without enabling code or overwriting existing scripts. M7a now has [a shared local command provider](docs/VENCORD_COMPAT.md#local-commands). The original CustomCommands dialog and handlers work with a local draft. The next acceptance target is the real Phoenix composer. A manager-only picker and controlled input tests do not satisfy that gate.

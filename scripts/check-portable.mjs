@@ -326,6 +326,11 @@ try {
     if (!composer.stdout.includes('PASS original chat button native input keyboard multiline submit disabled cleanup reload'))
       throw Error('Unverified original composer lifecycle.');
     console.log(composer.stdout.trim());
+    const editorComponent = await execute(audit, ['--test-editor-component'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+    if (!editorComponent.stdout.includes('PASS original CharacterCounter native draft UTF-16 selection pixels supplied limit disconnect and cleanup'))
+      throw Error('Unverified original editor component lifecycle.');
+    console.log(editorComponent.stdout.trim());
     const search = await execute(audit, ['--test-search-menu'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
     if (!search.stdout.includes('PASS original ReplaceGoogleSearch default submenu keyboard mouse and captured URLs') ||
@@ -335,9 +340,11 @@ try {
     console.log(search.stdout.trim());
     if (capturePanel) {
       const evidence = await mkdtemp(path.join(base, 'dialog-frames-'));
-      const frame = await readFile(path.join(temporary, 'dialog.png'));
-      await writeFile(path.join(evidence, 'dialog.png'), frame, { flag: 'wx' });
-      console.log('Test dialog image in ' + evidence);
+      for (const name of ['dialog.png', 'editor-selection.png', 'editor-caret.png']) {
+        const frame = await readFile(path.join(temporary, name));
+        await writeFile(path.join(evidence, name), frame, { flag: 'wx' });
+      }
+      console.log('Test dialog and editor images in ' + evidence);
     }
   }
   if (args.includes('--settings-picker') && !args.includes('--settings-demo'))

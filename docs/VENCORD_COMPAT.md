@@ -151,6 +151,16 @@ Versions 0.1.7 and later load the repository’s own `@api/ChatButtons`, its sty
 
 The [native test](../native/plugins/compat/composer_tests.hpp) uses the original SilentMessageToggle installed from the pinned ZIP. A disposable composer supplies local drafts. The test checks SVG pixels, pointer and keyboard input, multiline text, automatic reset on the following submission, an existing prefix, a disabled composer, teardown and a fresh worker. The portable manager test checks the disconnected error and rollback separately. Neither test establishes visual parity with Discord’s real chat bar or sends a message.
 
+### Text selection and editor components
+
+In a BetterPhoenix dialog, `document.getSelection()`, `window.getSelection()` and `getSelection()` return the same live, read-only selection for the worker’s active text field. Read `toString()`, `isCollapsed`, `rangeCount`, `type`, the start and end nodes and their UTF-16 offsets. The active field also exposes `selectionStart` and `selectionEnd`. Windows line endings count as one newline. Changes emit `selectionchange` on the document and a nonempty selection also reaches the element’s `select` listener or React `onSelect`. Finishing or cancelling the edit clears the selection.
+
+The [editor adapter](../native/plugins/compat/vencord/editor-insertion.js) recognizes a component call with two named arguments bound to captures of `editorRef` and `textValue`. It forwards the provider’s values to the original exported method. Other captures, executable replacements and ambiguous declarations remain unsupported. This interface neither executes the patch text nor hides Discord upsells.
+
+The [composer connection](../native/plugins/compat/vencord/composer.js) supplies an empty extension container, channel identity, editor reference, focus state, character limit and text. An adapter can explicitly attach its **own** field for draft previews. Cancelling restores the previous value. The normal field change callback runs only on commit. The selection API cannot read another plugin’s inputs, Phoenix messages, the clipboard or arbitrary Windows controls. Programmatic selection changes and document-wide text ranges remain open.
+
+The [original CharacterCounter test](../native/plugins/compat/composer_tests.hpp) compiles the entry from the verified Vencord archive. In a disposable Windows dialog it checks multiline typing, selection, Escape, Tab, an updated limit, the rendered right and bottom insets, missing-provider behavior, unmounting and stale callbacks. This is an isolated editor test. The native Phoenix chat composer has no verified connection yet.
+
 ### Plugin databases
 
 Versions 0.1.7 and later expose a small [IndexedDB implementation](../native/plugins/compat/indexeddb.inc) in each QuickJS worker. Vencord ZIP imports follow `@api/DataStore` into the repository’s own `src/api/DataStore/index.ts`. This module needs the repository ZIP. BetterDiscord scripts can use `window.indexedDB` directly. Each plugin has its own database namespace in its existing SQLite-backed settings, separate from `localStorage` and `BdApi.Data`.

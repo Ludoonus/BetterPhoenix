@@ -326,8 +326,25 @@ struct JsCompatRuntime::Impl {
         }
         if (JS_ToBool(context,handled.v)) panelDirty=true;
     }
+    void processSelection() {
+        const auto range=editor.takeSelection();
+        if (!range || !dialogId || !JS_IsObject(panelLayout)) return;
+        panel::Value fn(context,JS_GetPropertyStr(context,panelLayout,"event"));
+        const auto utf8=wideToNarrow(range->text);
+        panel::Value text(context,JS_NewStringLen(context,utf8.data(),utf8.size()));
+        panel::Value type(context,JS_NewString(context,"selection"));
+        JSValue args[]{text.v,JS_NewUint32(context,range->start),type.v,JS_NewUint32(context,range->control),
+            range->draftEnd ? JS_NewUint32(context,*range->draftEnd) : JS_UNDEFINED};
+        panel::Value handled(context,JS_Call(context,fn.v,panelLayout,5,args));
+        if (JS_IsException(handled.v)) {
+            panel::Value error(context,JS_GetException(context));
+            return;
+        }
+        if (JS_ToBool(context,handled.v)) panelDirty=true;
+    }
     void processEdit() {
         const auto result=editor.take(overlay);
+        processSelection();
         if (!result.control || !dialogId || !JS_IsObject(panelLayout)) return;
         panel::Value fn(context,JS_GetPropertyStr(context,panelLayout,"event"));
         const auto utf8=wideToNarrow(result.value);

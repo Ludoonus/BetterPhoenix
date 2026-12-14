@@ -20,7 +20,7 @@ betterYoutubeEmbeds.desktop	pass	pass	pass	available	0	controls	-
 biggerStreamPreview	pass	failed	-	-	-	none	Could not start the plugin. Error: Phoenix menu unavailable: user-context. This plugin needs a Discord menu connection.
 blurNsfw	pass	pass	pass	available	0	controls	-
 callTimer	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-characterCounter	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
+characterCounter	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoenix composer connection. This plugin needs a supported message editor.
 clearURLs	pass	failed	-	-	-	none	Could not start the plugin. Error: No Phoenix composer connection. Chat buttons and message events are unavailable.
 clientTheme	pass	pass	pass	available	0	controls	-
 colorSighted	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches

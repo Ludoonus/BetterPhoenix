@@ -2,6 +2,7 @@
 #pragma once
 #include <commctrl.h>
 #include <functional>
+#include <optional>
 #include "panel_paint.hpp"
 
 namespace bp::compat::panel {
@@ -16,6 +17,7 @@ class InlineEdit {
     bool done_{}, apply_{};
     int tab_{};
     bool hotkey_{}, multiline_{};
+    bool watchSelection_{}, selectionDirty_{}, includeDraft_{};
     size_t limit_{};
     static std::wstring shortcut(HWND field) {
         const auto value=SendMessageW(field,HKM_GETHOTKEY,0,0);
@@ -83,7 +85,36 @@ class InlineEdit {
             self.window_=nullptr;
             break;
         }
-        return DefSubclassProc(w,msg,wp,lp);
+        const auto result=DefSubclassProc(w,msg,wp,lp);
+        if (self.window_==w && self.watchSelection_ && !self.done_ && !self.selectionDirty_) {
+            // Read at most once per queued input frame, after Windows has
+            // handled input, IME, paste, undo or a programmatic selection.
+            switch (msg) {
+            case WM_MOUSEMOVE: if (!(wp&MK_LBUTTON)) break; [[fallthrough]];
+            case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
+            case WM_KEYDOWN: case WM_CHAR: case WM_IME_COMPOSITION:
+            case WM_CUT: case WM_CLEAR: case WM_PASTE: case WM_UNDO:
+            case WM_SETTEXT: case EM_SETSEL: case EM_REPLACESEL: case EM_UNDO:
+                self.selectionDirty_=true;
+                self.wake_();
+                break;
+            }
+        }
+        return result;
+    }
+    std::wstring fieldText() const {
+        std::wstring text((multiline_ ? 2 : 1)*limit_+1,L'\0');
+        const auto n=GetWindowTextW(window_,text.data(),static_cast<int>(text.size()));
+        text.resize(static_cast<size_t>(n));
+        return text;
+    }
+    void normalize(std::wstring& text) const {
+        if (!multiline_) return;
+        std::erase(text,L'\r');
+        if (text.size()>limit_) {
+            text.resize(limit_);
+            if (IS_HIGH_SURROGATE(text.back())) text.pop_back();
+        }
     }
     const HitArea* find(const std::vector<HitArea>& areas) const {
         for (const auto& area:areas)
@@ -106,6 +137,8 @@ public:
     ~InlineEdit() { close(); }
     HWND window() const { return window_; }
     void close() {
+        if (watchSelection_) selectionDirty_=true;
+        watchSelection_=false;
         done_=true;
         if (window_) DestroyWindow(window_);
         if (font_) DeleteObject(font_);
@@ -145,6 +178,9 @@ public:
         if (!window_ || !SetWindowSubclass(window_,proc,1,reinterpret_cast<DWORD_PTR>(this)) ||
             !SetPropW(window_,L"BetterPhoenix.PopupOwner",owner)) { close(); return; }
         done_=false;
+        const auto mode=hotkey_ ? 0 : request.at(3).u32();
+        watchSelection_=mode!=0;
+        includeDraft_=mode==2;
         font_=CreateFontW(-static_cast<int>(std::round(15*scale)),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,
             DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
         if (font_) SendMessageW(window_,WM_SETFONT,reinterpret_cast<WPARAM>(font_),FALSE);
@@ -165,6 +201,33 @@ public:
             SetWindowPos(window_,nullptr,dest.left,dest.top,dest.right-dest.left,dest.bottom-dest.top,
                 SWP_NOZORDER|SWP_NOACTIVATE);
     }
+    struct Selection {
+        uint32_t control{},start{};
+        std::wstring text;
+        std::optional<uint32_t> draftEnd;
+    };
+    std::optional<Selection> takeSelection() {
+        if (!selectionDirty_) return std::nullopt;
+        selectionDirty_=false;
+        if (!watchSelection_ || !window_ || done_) return Selection{};
+        DWORD a{},b{};
+        SendMessageW(window_,EM_GETSEL,reinterpret_cast<WPARAM>(&a),reinterpret_cast<LPARAM>(&b));
+        auto text=fieldText();
+        if (b<a || b>text.size()) return Selection{};
+        // Windows reports UTF-16 offsets in the CRLF buffer. Adjust both
+        // endpoints before slicing so a newline outside the range counts too.
+        if (multiline_) {
+            const auto before=static_cast<DWORD>(std::count(text.begin(),text.begin()+a,L'\r'));
+            const auto inside=static_cast<DWORD>(std::count(text.begin()+a,text.begin()+b,L'\r'));
+            a-=before;
+            b-=before+inside;
+        }
+        normalize(text);
+        a=std::min(a,static_cast<DWORD>(text.size()));
+        b=std::min(b,static_cast<DWORD>(text.size()));
+        if (includeDraft_) return Selection{control_,a,std::move(text),b};
+        return Selection{control_,a,text.substr(a,b-a),std::nullopt};
+    }
     struct Result { uint32_t control{}; int tab{}; std::wstring value; WORD shortcut{}; };
     Result take(HWND owner) {
         Result out;
@@ -175,16 +238,8 @@ public:
             if (!text.empty()) out={control_,tab_,std::move(text),
                 static_cast<WORD>(SendMessageW(window_,HKM_GETHOTKEY,0,0))};
         } else if (apply_) {
-            std::wstring text((multiline_ ? 2 : 1)*limit_+1,L'\0');
-            const auto n=GetWindowTextW(window_,text.data(),static_cast<int>(text.size()));
-            text.resize(static_cast<size_t>(n));
-            if (multiline_) {
-                std::erase(text,L'\r');
-                if (text.size()>limit_) {
-                    text.resize(limit_);
-                    if (IS_HIGH_SURROGATE(text.back())) text.pop_back();
-                }
-            }
+            auto text=fieldText();
+            normalize(text);
             out={control_,tab_,std::move(text)};
         }
         close();

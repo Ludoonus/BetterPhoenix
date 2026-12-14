@@ -1,15 +1,65 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createElement } from "react";
 import { commit, createRendererRoot } from "./renderer";
+
+// Only a connected adapter may supply the editor, its text and a dedicated
+// child container. The renderer cannot search for or read a Discord field.
+function connectEditor(binding, provider, track) {
+    if (typeof provider.bindEditor !== "function")
+        throw Error("The connected composer cannot host editor components.");
+    let connected = true, root, render;
+    function clear() {
+        const previous = render;
+        delete document.bpEditorPreview;
+        root = render = undefined;
+        previous?.(null);
+    }
+    track(() => { connected = false; clear(); });
+    const release = provider.bindEditor(state => {
+        if (!connected) return;
+        const current = state?.editorRef?.current;
+        const limit = current?.props?.maxCharacterCount;
+        if (!state?.channel?.id || !state.container?.isConnected || !document.body.contains(state.container) ||
+            typeof state.textValue !== "string" || typeof current?.state?.focused !== "boolean" ||
+            !Number.isSafeInteger(limit) || limit <= 0) {
+            clear();
+            return;
+        }
+        if (state.container !== root) {
+            clear();
+            if (state.container.firstChild) throw Error("An empty editor extension container is required.");
+            root = state.container;
+            render = createRendererRoot(root);
+        }
+        const field = state.field;
+        let previous;
+        const update = (text = state.textValue) => {
+            if (!connected || state.container !== root || !root.isConnected || previous === text) return false;
+            previous = text;
+            render(createElement(binding.component, binding.props({ editorRef: state.editorRef, textValue: text })));
+            return true;
+        };
+        // Only a provider's explicitly attached worker-local field opts into
+        // live draft updates. Other inputs still deliver one committed edit.
+        if (field?.isConnected && document.body.contains(field)) document.bpEditorPreview = { field, update };
+        else delete document.bpEditorPreview;
+        update();
+    });
+    track(release);
+    track(() => { connected = false; });
+}
 
 // The provider owns the channel, input state and lifetime of the native
 // composer. A plugin must never attach to an arbitrary editable control.
-export function connectComposer(plugin, host, disposers) {
+export function connectComposer(plugin, host, disposers, editor) {
     const buttons = host.chatButtons;
     const events = host.messageEvents;
     const button = plugin.chatBarButton;
-    if (!button && !events && !plugin.onBeforeMessageSend && !plugin.onBeforeMessageEdit) return;
+    if (!button && !editor && !events && !plugin.onBeforeMessageSend && !plugin.onBeforeMessageEdit) return;
     const provider = globalThis.BetterPhoenixComposer;
-    if (!provider) throw Error("No Phoenix composer connection. Chat buttons and message events are unavailable.");
+    if (!provider) throw Error(editor
+        ? "No Phoenix composer connection. This plugin needs a supported message editor."
+        : "No Phoenix composer connection. Chat buttons and message events are unavailable.");
     function track(dispose) {
         if (typeof dispose !== "function") throw Error("Missing composer cleanup function");
         disposers.push(dispose);
@@ -37,6 +87,7 @@ export function connectComposer(plugin, host, disposers) {
             beforeSend: dispatch(events._handlePreSend), beforeEdit: dispatch(events._handlePreEdit)
         }));
     }
+    if (editor) connectEditor(editor, provider, track);
     if (!button) return;
     if (!buttons || typeof provider.bindChatBar !== "function" || typeof button.render !== "function")
         throw Error("Chat buttons require the original repository API and an active chat bar.");

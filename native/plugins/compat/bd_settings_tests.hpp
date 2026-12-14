@@ -399,6 +399,34 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
     if (!nickname || testEdit(runtime)!=nickname || runtime.keyboardPanel()!=formInput ||
         FAILED(DwmGetWindowAttribute(dialogImage(formInput),DWMWA_CLOAKED,&cloak,sizeof(cloak))) ||
         !(cloak&DWM_CLOAKED_APP)) return fail("editor changed during handoff");
+    // Use real EDIT messages. A selection must not commit the draft, expose
+    // another window or require rerendering from inside a window procedure.
+    if (!check(R"test((() => {
+        const field = document.activeElement;
+        const sel = document.getSelection();
+        globalThis.selectionLog = [];
+        globalThis.sel = sel;
+        globalThis.listener = () => selectionLog.push(document.getSelection()?.toString()?.length ?? 0);
+        document.addEventListener("selectionchange", listener);
+        field.addEventListener("select", () => selectionLog.push("select"), {once:true});
+        return sel === window.getSelection() && sel === getSelection() && sel.type === "Range" &&
+            sel.rangeCount === 1 && !sel.isCollapsed && sel.anchorNode === field && sel.focusNode === field &&
+            String(sel) === "initial" && field.selectionStart === 0 && field.selectionEnd === 7;
+    })())test")) return fail("field selection on activation");
+    SendMessageW(nickname,EM_SETSEL,1,3);
+    SendMessageW(nickname,EM_SETSEL,1,5);
+    if (!check("selectionLog.length===0")) return fail("selection reentrancy");
+    runtime.tick();
+    if (!check("String(sel)==='niti' && sel.anchorOffset===1 && sel.focusOffset===5 && "
+               "selectionLog.join(',')==='4,select' && document.activeElement.value==='initial'"))
+        return fail("coalesced field selection");
+    SendMessageW(nickname,EM_SETSEL,1,5);
+    runtime.tick();
+    if (!check("selectionLog.length===2")) return fail("duplicate selection");
+    SendMessageW(nickname,EM_SETSEL,4,4);
+    runtime.tick();
+    if (!check("sel.type==='Caret' && sel.isCollapsed && sel.rangeCount===1 && String(sel)==='' && "
+               "selectionLog.join(',')==='4,select,0'")) return fail("collapsed field selection");
     // Dragging moves the input window before the next JS turn. The EDIT
     // must keep its exact offset without running a single plugin callback.
     RECT formBox{},fieldBox{};
@@ -416,10 +444,32 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
     runtime.tick();
     if (testEdit(runtime)!=nickname || runtime.keyboardPanel()!=formInput || !formFrames.reader->closed() ||
         !typeSetting(runtime,L"Ada",VK_RETURN) || !check("events.at(-1)==='Ada'") ||
-        !activate("Notes") || !typeSetting(runtime,L"one\rtwo",VK_TAB) || !check("events.at(-1)==='one\\ntwo'") ||
+        !check("sel.type==='None' && sel.rangeCount===0 && !sel.anchorNode && String(sel)===''") ||
+        !activate("Notes")) return fail("native HTML settings");
+    const auto notes=testEdit(runtime);
+    if (!notes) return fail("textarea field");
+    // Win32 counts CRLF, plugins count LF, and both count UTF-16 code units.
+    if (!SetWindowTextW(notes,L"a\r\n\U0001F44Bbc")) return fail("textarea draft");
+    SendMessageW(notes,EM_SETSEL,3,6);
+    runtime.tick();
+    if (!check("String(sel)==='\\uD83D\\uDC4Bb' && sel.anchorOffset===2 && sel.focusOffset===5 && "
+               "document.activeElement.selectionStart===2 && document.activeElement.selectionEnd===5 && "
+               "document.activeElement.value==='First\\n<line>' && events.at(-1)==='Ada'"))
+        return fail("textarea selection units");
+    SendMessageW(notes,EM_SETSEL,0,3);
+    runtime.tick();
+    if (!check("String(sel)==='a\\n' && sel.focusOffset===2")) return fail("textarea selection newlines");
+    SendMessageW(notes,WM_KEYDOWN,VK_ESCAPE,0);
+    runtime.tick();
+    if (!check("!sel.rangeCount && sel.isCollapsed && !sel.focusNode && events.at(-1)==='Ada' && "
+               "document.querySelector('textarea').value==='First\\n<line>'")) return fail("cancel selection");
+    runtime.debugRun("document.removeEventListener('selectionchange',listener);globalThis.savedSize=selectionLog.length");
+    if (!activate("Notes") || !typeSetting(runtime,L"one\rtwo",VK_TAB) || !check("events.at(-1)==='one\\ntwo'") ||
+        !check("!sel.rangeCount && selectionLog.length===savedSize") ||
         !activate("Confirm") || !check("events.at(-1)==='form'")) return fail("native HTML settings");
     dialogKey(runtime,VK_ESCAPE);
     if (IsWindow(nickname) || dialogShade(client)) return fail("editor retirement");
+    std::puts("PASS native field selection coalesces events, maps UTF-16 newlines and clears on cancel");
     std::puts("PASS connected settings preserve the same native text editor through handoff and fallback");
     for (const auto* mode:{"mode='dynamic'","mode='invalid'","mode='broken'"}) {
         runtime.debugRun(mode);

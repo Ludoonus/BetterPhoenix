@@ -127,6 +127,7 @@ export function createPortal(child, container, key = null) {
 export function createRendererRoot(container) {
     // Inline styles and text layout still apply without a stylesheet or buttons.
     document.hasReactRoot = true;
+    document.commitSelection = commit;
     let failure;
     // React has already handled a caught error by committing the boundary's
     // fallback. Throwing it again here would tear down the entire modal.

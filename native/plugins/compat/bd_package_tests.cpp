@@ -221,13 +221,15 @@ int main(int argc, char** argv) try {
     const bool stressSettings=seconds || (argc==2 && std::strcmp(argv[1],"--stress-vencord-settings")==0);
     const bool settingViews=stressSettings || (argc==2 && std::strcmp(argv[1],"--test-vencord-settings")==0);
     const bool components=argc==2 && std::strcmp(argv[1],"--test-components")==0;
+    const bool editorComponent=argc==2 && std::strcmp(argv[1],"--test-editor-component")==0;
     const bool composer=argc==2 && std::strcmp(argv[1],"--test-composer")==0;
     const bool serverList=argc==2 && std::strcmp(argv[1],"--test-server-list")==0;
     const bool userSettings=argc==2 && std::strcmp(argv[1],"--test-user-settings")==0;
-    if (settingViews || components || composer || serverList || userSettings || (argc == 2 && std::strcmp(argv[1],"--test-search-menu")==0)) {
+    if (settingViews || components || composer || editorComponent || serverList || userSettings || (argc == 2 && std::strcmp(argv[1],"--test-search-menu")==0)) {
         const bool ok=settingViews ? bp::test::originalSettingViews(client,stressSettings,seconds) :
             userSettings ? bp::test::originalUserSettings(client) :
             serverList ? bp::test::originalServerList(client) :
+            editorComponent ? bp::test::originalEditor(client) :
             composer ? bp::test::originalChatButton(client) : components ? bp::test::originalComponents(client) :
             (bp::test::originalSearchMenu(client) && bp::test::originalMessageDialog(client));
         DestroyWindow(client);
