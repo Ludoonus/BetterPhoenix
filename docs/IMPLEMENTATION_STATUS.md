@@ -431,6 +431,8 @@ On December 14, a Windows x64 preview connected to a real Phoenix window. An unc
 
 In a separate motion run the test moved the window in five-pixel horizontal and three-pixel vertical steps, checked its position, waited for a compositor flush and compared the visible panel with the worker bitmap. **420 of 421 samples** matched at least 90% of the selected pixels. One sample missed during a short sequence around a source transition. The test restored the original window position. This is an engineering measurement on one desktop, with simulated moves and muted media. Physical drag latency, hit targets mid-drag, real Spotify playback and mixed-DPI transitions remain unverified.
 
+The extracted 0.1.25 candidate passed **384 of 384** samples, followed by **333 of 333** after leaving the renderer idle long enough to release its graphics device. Of those 717 samples, 676 were away from the starting position. At least 98% of the selected pixels matched in every sample. A further attempt stopped before sampling because the worker had already disconnected. The final standalone marker test reported 539 samples, none missing and a maximum gap of 0 px.
+
 The [connection test](VENCORD_COMPAT.md#client-owned-directcomposition-test) separately checks automatic fallback and reconnection on a test window. Native voice and channel layout remain unchanged.
 
 ### Original player with imported CSS
