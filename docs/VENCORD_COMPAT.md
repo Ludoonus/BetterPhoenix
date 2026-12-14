@@ -50,7 +50,7 @@ The Windows host exposes the Vencord production desktop build flags to every imp
 
 The worker loads ordinary shared stylesheets before plugin styles, so equal-specificity plugin rules win even when the entry point imports its CSS first. Managed stylesheets stay under plugin control.
 
-The panel renderer supports simple nested selectors beginning with `&`, including `&:hover` and `&:disabled`. It supplies overridable dark control colors. It lacks a full browser cascade, all Discord theme values and exact native layout parity.
+For nested styles, see [Quick CSS on plugin panels](#quick-css-on-plugin-panels). It supplies overridable dark control colors. It lacks a full browser cascade, all Discord theme values and exact native layout parity.
 
 The [resource manifest](../scripts/vencord-tools/assets.json) pins two script versions and a shared GIF by URL and SHA-256. The original [Vencord Oneko](../tests/fixtures/bd-package/ts-fixture/index.ts) and [BetterDiscord OnekoPlugin](../tests/fixtures/oneko-betterdiscord/) each fetch their requested version from the offline registry. Other URLs fail. Each wrapper runs its own startup and teardown logic.
 
@@ -349,9 +349,13 @@ Versions 0.1.8 and later use a [shared selector matcher](../native/plugins/compa
 
 **Versions 0.1.9 and later** also support `:first-child`, `:last-child`, `:only-child`, adjacent siblings (`+`) and subsequent siblings (`~`). For example, `.toolbar > button + button` matches a button immediately after another button in the same toolbar. Text nodes do not interrupt adjacency. The worker exposes `previousSibling`, `nextSibling`, `previousElementSibling` and `nextElementSibling` on addon nodes.
 
+**Version 0.1.22** adds `:checked`, `:has()`, `:nth-child()`, `:nth-last-child()` and the `first`, `last`, `only`, `nth` and `nth-last` variants of `-of-type`. Inside `:has()`, use descendants, direct children (`>`), adjacent siblings (`+`) or following siblings (`~`). For example, `.row:has(+ .selected)` targets the row just before the selected one. Positions count elements, ignoring text. They accept integers, `odd`, `even` and formulas such as `2n+1`.
+
+Plugin sheets and Quick CSS support up to six levels of nested style rules. Start a rule with `&` to extend its parent or with a combinator or selector to target another element. A grouped parent uses the strongest selector’s specificity. Declarations on either side of a nested rule retain their source order. Nested styles apply to plugin panels only. [Try it on a slider](GETTING_STARTED.md#style-a-plugin-slider).
+
 Eleven original selectors from EditUsers, PermissionsViewer and Shiki passed matching and nonmatching checks on representative element trees. The [native fixture](../native/plugins/compat/bd_package_tests.cpp) separately checks live node moves, text siblings and rendered pixels. These checks cover selector behavior only. They do not establish full plugin compatibility.
 
-Quick CSS limits each selector to 512 bytes and 32 parts. Both paths allow up to six nested selector functions. An unsupported branch inside a selector function rejects that selector, including exclusions. `:has()`, escaped identifiers and arbitrary Discord elements remain unsupported. A worker can query its own document only.
+Quick CSS limits each selector to 512 bytes and 32 parts. Both paths allow up to six nested selector functions. An unsupported branch inside a selector function rejects that selector, including exclusions. Nested `:has()`, `:nth-child(… of selector)`, escaped identifiers and arbitrary Discord elements remain unsupported. Relative matching limits traversal to bound the work on large trees, so a distant match may be skipped. A worker can query its own document only.
 
 The renderer supports text and background colors, font size, numeric weights from 100 to 900, dimensions, margins, padding, gap and corner radius.
 

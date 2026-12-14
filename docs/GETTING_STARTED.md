@@ -97,6 +97,24 @@ To try a complete local example, download [Lagoon.theme.css](../examples/Lagoon.
 
 You can define color channels once and reuse them in `rgb()`, `hsl()`, `oklab()` and `oklch()`. Plugin panels can also use transparency. If your theme has no explicit accent, the editor can use an opaque `--main-color`.
 
+### Style a plugin slider
+
+In v0.1.22 or later, open **Quick CSS** while SpotifyControls is visible. Paste this rule below your current CSS, then choose **Save and apply**.
+
+```css
+#app-mount .slider_Hh86-r {
+  &:has(> .bar_Hh86-r + .barFill_Hh86-r):has(input[type=range]) {
+    > .bar_Hh86-r:nth-of-type(1) {
+      height: 18px !important;
+      top: 1px !important;
+      background: #12d89f !important;
+    }
+  }
+}
+```
+
+Look for a thicker mint track on the player. Change `range` to `text` and save again. The rule should stop matching. Remove the snippet and save to restore your styles. This example uses [plugin panel selectors](VENCORD_COMPAT.md#quick-css-on-plugin-panels). It leaves Phoenix’s own volume sliders alone.
+
 ### Panel and border transparency
 
 In v0.1.12 and later, the **Panel opacity** slider sets an upper limit when a wallpaper is active. The theme can make individual panels more transparent. Without a wallpaper, BetterPhoenix blends translucent surfaces with your original **Appearance** colors. A border can use transparency in either case. Text and accents still need opaque colors.

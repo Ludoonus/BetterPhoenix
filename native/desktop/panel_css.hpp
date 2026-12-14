@@ -53,7 +53,36 @@ struct SelectorReader {
         if (space() && (eat('i') || eat('I') || eat('s') || eat('S'))) space();
         return eat(']');
     }
-    bool chain(unsigned depth) {
+    // Keep in sync with the worker's An+B grammar. Reject the entire
+    // branch on invalid input, including unsupported "of <selector>" lists.
+    bool nth() {
+        if (!eat('(')) return false;
+        space();
+        const auto digits=[&] {
+            const auto start=text.size();
+            while (!text.empty() && text.front()>='0' && text.front()<='9') text.remove_prefix(1);
+            return start-text.size();
+        };
+        if (text.find_first_of("oOeE")==0) {
+            const auto token=phoenix_theme::LowerAscii(std::string(word()));
+            if (token!="odd" && token!="even") return false;
+        } else {
+            if (!eat('+')) eat('-');
+            const auto count=digits();
+            if (count>6) return false;
+            if (eat('n') || eat('N')) {
+                space();
+                if (eat('+') || eat('-')) {
+                    space();
+                    const auto offset=digits();
+                    if (!offset || offset>6) return false;
+                }
+            } else if (!count) return false;
+        }
+        space();
+        return eat(')');
+    }
+    bool chain(unsigned depth, bool insideHas=false) {
         if (depth>6) return false;
         for (;;) {
             bool first=true;
@@ -63,14 +92,20 @@ struct SelectorReader {
                     if (!attribute()) return false;
                 } else if (eat(':')) {
                     const auto name=word();
-                    if (name=="is" || name=="where" || name=="not") {
-                        if (!eat('(')) return false;
+                    const bool relative=name=="has";
+                    if (relative || name=="is" || name=="where" || name=="not") {
+                        if ((relative && insideHas) || !eat('(')) return false;
                         do {
                             space();
-                            if (!chain(depth+1)) return false;
+                            if (relative && (eat('>') || eat('+') || eat('~'))) space();
+                            if (!chain(depth+1,insideHas || relative)) return false;
                         } while (eat(','));
                         if (!eat(')')) return false;
-                    } else if (name!="root" && name!="hover" && name!="disabled" && name!="focus" &&
+                    } else if (name=="nth-child" || name=="nth-last-child" ||
+                               name=="nth-of-type" || name=="nth-last-of-type") {
+                        if (!nth()) return false;
+                    } else if (name!="first-of-type" && name!="last-of-type" && name!="only-of-type" &&
+                               name!="root" && name!="hover" && name!="disabled" && name!="checked" && name!="focus" &&
                                name!="focus-visible" && name!="focus-within" && name!="first-child" &&
                                name!="last-child" && name!="only-child") return false;
                 } else if (eat('.') || eat('#')) {

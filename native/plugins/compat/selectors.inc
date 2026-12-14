@@ -130,44 +130,125 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false) {
         return result;
     }
 
-    function compile(text) {
+)selectors"
+R"selectors(    function sequence(expr) {
+        const text=expr.trim().toLowerCase();
+        if (text==="odd") return n=>n%2===1;
+        if (text==="even") return n=>n%2===0;
+        if (/^[+-]?\d{1,6}$/.test(text)) {
+            const value=Number(text);
+            return n=>n===value;
+        }
+        const m=/^([+-]?)(\d{0,6})n(?:\s*([+-])\s*(\d{1,6}))?$/.exec(text);
+        if (!m) return null;
+        const a=(m[1]==="-"?-1:1)*Number(m[2]||1);
+        const b=(m[3]==="-"?-1:1)*Number(m[4]||0);
+        return n=>a===0 ? n===b : (n-b)%a===0 && (n-b)/a>=0;
+    }
+
+    // Index element siblings once per parent, shared by every position
+    // selector in this paint or query. Text nodes never affect the count.
+    function position(node,pass,typed,last) {
+        const parent=node.parentNode;
+        if (!parent) return 1;
+        let group=pass?.order?.get(parent);
+        if (!group) {
+            const list=parent.childNodes;
+            if (!list || list.length>2048) return 0;
+            group={total:0,types:new Map(),items:new Map()};
+            for (const item of list) {
+                if (item.nodeType===3) continue;
+                const type=item.tagName;
+                const index=(group.types.get(type)||0)+1;
+                group.types.set(type,index);
+                group.items.set(item,[++group.total,index]);
+            }
+            if (pass) (pass.order ??= new WeakMap()).set(parent,group);
+        }
+        const entry=group.items.get(node);
+        if (!entry) return 0;
+        const index=entry[typed ? 1 : 0];
+        return last ? (typed ? group.types.get(node.tagName) : group.total)+1-index : index;
+    }
+
+    // Sibling searches in a single synchronous layout or query can share
+    // suffixes. Never reuse results across paints, separate queries or the
+    // simulated hover states used to construct native hit regions.
+    let frame;
+    function beginPass() { frame={}; }
+    function compile(text,queryPass) {
         if (!text || text.length>2048) return null;
         const tokens = text.match(/\[(?:"[^"\\]*"|'[^'\\]*'|[^\]"'\\])*\]|[.#:]?[\w-]+|\s+|./gs);
         if (!tokens || tokens.length>384) return null;
         const hovers=[];
         let pos=0, remaining=0, probe=null, probeState=false;
+        function following(pass,part,node,list,accepts) {
+            const groups=pass.siblings ??= new WeakMap();
+            let memo=groups.get(part);
+            if (!memo) groups.set(part,memo=new WeakMap());
+            const previous=memo.get(node);
+            if (previous?.answer!==undefined) return previous.answer;
+            const start=previous?.through ?? list.indexOf(node);
+            if (start<0) return false;
+            // All peers up to the next match have the same answer. If the
+            // search runs out of work, resume at the last proven nonmatch.
+            const run=previous ?? {through:start};
+            memo.set(node,run);
+            for (let i=start+1;i<list.length;i++) {
+                const next=list[i];
+                if (next.nodeType===3) remaining--;
+                else if (accepts(next) && remaining>=0) return run.answer=true;
+                if (remaining<0) return false;
+                const known=memo.get(next);
+                if (known?.answer!==undefined) return run.answer=known.answer;
+                run.through=known?.through ?? i;
+                memo.set(next,run);
+                i=run.through;
+            }
+            return run.answer=false;
+        }
+
         function space() {
             if (!/^\s/.test(tokens[pos])) return false;
             pos++;
             return true;
         }
-        function chain(depth) {
+        function chain(depth,insideHas=false,anchor=null,outer=null) {
             if (depth>6) return null;
             const parts=[];
             let score=0, relation=" ";
+            if (anchor && /^[>+~]$/.test(tokens[pos])) { relation=tokens[pos++]; space(); }
             do {
                 const checks=[];
+                let relations;
                 let wantsHover=false, nestedHover=false, key="";
                 const begin=pos;
                 while (pos<tokens.length && !/^[\s,>+~)]/.test(tokens[pos])) {
                     const token=tokens[pos++], name=token.slice(1);
-                    if (token===":is" || token===":where" || token===":not") {
-                        if (tokens[pos++]!=="(") return null;
+                    if (token===":has" || token===":is" || token===":where" || token===":not") {
+                        const relative=token===":has";
+                        if ((relative && insideHas) || tokens[pos++]!=="(") return null;
                         const branches=[];
+                        const slot=parts.length;
+                        const subject=node=>affects(node,slot);
                         let highest=0;
                         for (;;) {
                             space();
-                            const sub=chain(depth+1);
+                            const sub=chain(depth+1,insideHas || relative,relative ? subject : null,
+                                relative ? null : subject);
                             if (!sub) return null;
                             branches.push(sub);
-                            nestedHover ||= sub.subjectHover;
+                            if (!relative) nestedHover ||= sub.subjectHover;
                             highest=Math.max(highest,sub.score);
                             if (tokens[pos]!==",") break;
                             pos++;
                         }
                         if (tokens[pos++]!==")") return null;
                         if (token!==":where") score+=highest;
-                        checks.push(node=>branches.some(branch=>branch.match(node)) !== (token===":not"));
+                        if (relative) {
+                            // Reject cheap subject mismatches before walking any relatives.
+                            (relations ??= []).push(node=>branches.some(branch=>branch.forward(node)));
+                        } else checks.push(node=>branches.some(branch=>branch.match(node)) !== (token===":not"));
                     } else if (token[0]==="#") {
                         if (!name) return null;
                         key=token;
@@ -193,6 +274,24 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false) {
                         else if (name==="first-child") checks.push(node=>!elementSibling(node,-1));
                         else if (name==="last-child") checks.push(node=>!elementSibling(node,1));
                         else if (name==="only-child") checks.push(node=>!elementSibling(node,-1) && !elementSibling(node,1));
+                        else if (name==="nth-child" || name==="nth-last-child" ||
+                                 name==="nth-of-type" || name==="nth-last-of-type" ||
+                                 name==="first-of-type" || name==="last-of-type" || name==="only-of-type") {
+                            let accepts=n=>n===1;
+                            if (name.startsWith("nth-")) {
+                                if (tokens[pos++]!=="(") return null;
+                                const end=tokens.indexOf(")",pos);
+                                if (end<0 || !(accepts=sequence(tokens.slice(pos,end).join("")))) return null;
+                                pos=end+1;
+                            }
+                            const typed=name.endsWith("-of-type"), last=name.includes("last");
+                            checks.push(node=>{
+                                const pass=queryPass || frame;
+                                const n=position(node,pass,typed,last);
+                                if (!n) { remaining=-1; return false; }
+                                return accepts(n) && (name!=="only-of-type" || position(node,pass,true,true)===1);
+                            });
+                        }
                         else if (name==="root") checks.push(node=>node===root());
                         else if (name==="disabled") checks.push(node=>attribute(node,"disabled")!=null);
                         else if (name==="checked") checks.push(node=>!!(node.props?.checked??node.checked??node.props?.defaultChecked));
@@ -214,6 +313,7 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false) {
                     if (!node || node.nodeType===3) return false;
                     if (wantsHover && !(probe===node ? probeState : hovered(node))) return false;
                     for (const check of checks) if (!check(node)) return false;
+                    if (relations) for (const check of relations) if (!check(node)) return false;
                     return true;
                 };
                 parts.push({relation,test,key,subjectHover:wantsHover || nestedHover});
@@ -222,6 +322,69 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false) {
                 relation=/^[>+~]$/.test(tokens[pos]) ? tokens[pos++] : " ";
                 if (relation!==" ") space();
             } while (true);
+
+)selectors"
+R"selectors(            // A relative selector starts at the subject. Walk forward so a
+            // sibling or descendant cannot match through an unrelated ancestor.
+            function forward(node,index=0,level=0) {
+                if (remaining<0 || level>64) { remaining=-1; return false; }
+                const part=parts[index];
+                function accepts(next) {
+                    return --remaining>=0 && part.test(next) &&
+                        (index+1===parts.length || forward(next,index+1,level+1));
+                }
+                if (part.relation==="+" || part.relation==="~") {
+                    const list=node.parentNode?.childNodes;
+                    if (!list) return false;
+                    if (list.length>2048) { remaining=-1; return false; }
+                    const pass=queryPass || frame;
+                    if (!probe && pass && part.relation==="~") return following(pass,part,node,list,accepts);
+                    const start=list.indexOf(node);
+                    if (start<0) return false;
+                    for (let i=start+1;i<list.length && remaining>=0;i++) {
+                        if (list[i].nodeType===3) { remaining--; continue; }
+                        if (accepts(list[i])) return true;
+                        if (part.relation==="+") break;
+                    }
+                    return false;
+                }
+                const children=node.childNodes;
+                if (!children) return false;
+                for (let i=0;i<children.length && remaining>=0;i++) {
+                    const next=children[i];
+                    if (next.nodeType===3) { remaining--; continue; }
+                    if (accepts(next)) return true;
+                    if (part.relation===" " && next.childNodes?.length && forward(next,index,level+1))
+                        return true;
+                }
+                return false;
+            }
+
+            // A hover inside :has() belongs to the relative element. Only
+            // create a hit region if changing that hover could affect a
+            // matching subject, including through :not(), :is() and :where().
+            function affects(node,index) {
+                if (outer && index===parts.length-1) return outer(node);
+                probeState=true;
+                const on=match(node,index);
+                probeState=false;
+                return on!==match(node,index) && remaining>=0;
+            }
+            function reachesAnchor(node,index) {
+                if (--remaining<0) return false;
+                const relation=parts[index].relation;
+                const visit=prev=>index ? reachesAnchor(prev,index-1) : anchor(prev);
+                if (relation==="+") {
+                    const prev=elementSibling(node,-1);
+                    return !!prev && visit(prev);
+                }
+                if (relation==="~") return !!elementSibling(node,-1,n=>remaining<0 || visit(n));
+                for (let prev=node.parentNode;prev && remaining>=0;prev=prev.parentNode) {
+                    if (visit(prev)) return true;
+                    if (relation===">") break;
+                }
+                return false;
+            }
 
             // A closer ancestor may fail a child combinator while a more
             // distant ancestor succeeds. Bound retries across nested groups.
@@ -243,22 +406,23 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false) {
             }
             // A nested :hover belongs to the surrounding subject. A bare
             // :hover in .tile:is(:hover,.active) must not capture every node.
-            for (let i=0;i<parts.length-(depth ? 1 : 0);i++) {
+            for (let i=0;i<parts.length-(depth && !anchor ? 1 : 0);i++) {
                 if (!parts[i].subjectHover) continue;
                 const hoverTest=node=>{
                     probe=node;
                     try {
                         remaining=512;
+                        if (!anchor) return affects(node,i);
                         probeState=true;
-                        const on=match(node,i);
+                        const on=parts[i].test(node);
                         probeState=false;
-                        return on!==match(node,i) && remaining>=0;
+                        return on!==parts[i].test(node) && reachesAnchor(node,i) && remaining>=0;
                     } finally { probe=null; }
                 };
                 hoverTest.key=parts[i].key;
                 hovers.push(hoverTest);
             }
-            return {match,score,key:parts.at(-1).key,subjectHover:parts.at(-1).subjectHover};
+            return {match,forward,score,key:parts.at(-1).key,subjectHover:parts.at(-1).subjectHover};
         }
         const rule=chain(0);
         if (!rule || pos!==tokens.length) return null;
@@ -268,12 +432,13 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false) {
             return rule.match(node) && remaining>=0;
         }};
     }
-    function query(text) {
+    function query(text,oneSearch=false) {
         if (typeof text!=="string" || text.length>2048) return () => false;
-        const rules=list(text).map(compile);
+        const pass=oneSearch ? {} : null;
+        const rules=list(text).map(raw=>compile(raw,pass));
         if (rules.some(r=>!r)) return () => false;
         return node=>rules.some(rule=>rule.test(node));
     }
-    return {compile,list,query,attribute,index};
+    return {compile,list,query,attribute,index,beginPass};
 }
 )selectors"

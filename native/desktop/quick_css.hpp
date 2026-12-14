@@ -185,7 +185,32 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         result.panelCss+=rule;
     };
 
-    auto styleRule=[&](syntax::Reader& reader,const std::string& raw,size_t group) {
+    // Expand nested rules only for the plugin stylesheet. A selector list
+    // used as the parent contributes the specificity of its strongest arm.
+    // Limit expansion independently of the input and output sheet budgets.
+    auto nestedSelectors=[](const std::string& parent,unsigned count,std::string_view nested) {
+        if (parent.size()>512 || nested.size()>4096) return std::string{};
+        const auto scope=count>1 ? ":is("+parent+")" : parent;
+        std::string result;
+        bool valid=true;
+        syntax::selectors(nested,[&](std::string_view part) {
+            if (!valid || part.empty() || part.front()=='@') { valid=false; return; }
+            const bool anchored=part.front()=='&';
+            if (anchored) {
+                part.remove_prefix(1);
+                if (!part.empty() && part.find_first_of(panel::names)==0) { valid=false; return; }
+            }
+            const auto size=scope.size()+(anchored ? 0 : 1)+part.size();
+            if (size>512 || result.size()+size+1>4096) { valid=false; return; }
+            if (!result.empty()) result+=',';
+            result+=scope;
+            if (!anchored) result+=' ';
+            result+=part;
+        });
+        return valid ? result : std::string{};
+    };
+
+    auto styleRule=[&](auto&& self,syntax::Reader& reader,const std::string& raw,size_t group,unsigned nesting)->void {
         const auto opening=start;
         syntax::Scope match;
         std::string selectors,properties;
@@ -194,9 +219,9 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         bool panelEligible=target!=Target::paletteOnly;
         syntax::selectors(raw,[&](std::string_view part) {
             if (part.empty()) fail("Missing selector.");
-            if (!group) match.root=std::max(match.root,syntax::rootMatch(part,mode));
-            if (part=="body") match.body=2;
-            if (!group && !surfaceLimit) {
+            if (!nesting && !group) match.root=std::max(match.root,syntax::rootMatch(part,mode));
+            if (!nesting && part=="body") match.body=2;
+            if (!nesting && !group && !surfaceLimit) {
                 if (const auto candidate=surface::match(part,mode)) {
                     if (subjects.size()<32) subjects.push_back(*candidate);
                     else { gap(start,"surface selector limit"); surfaceLimit=true; }
@@ -207,7 +232,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 panelEligible=false;
                 return;
             }
-            linkRank=std::max(linkRank,navigation::specificity(part));
+            if (!nesting) linkRank=std::max(linkRank,navigation::specificity(part));
             if (!selectors.empty()) selectors+=',';
             selectors+=part=="html" ? ":root" : part;
             ++count;
@@ -217,14 +242,23 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         // of whether the plugin renderer understands pseudo-elements.
         const bool pseudo=raw.ends_with("::before") || raw.ends_with("::after");
         const auto subject=std::string_view(raw).substr(0,pseudo ? raw.rfind("::") : raw.size());
-        const bool layer=!group && target!=Target::paletteOnly && raw.size()<=512 &&
+        const bool layer=!nesting && !group && target!=Target::paletteOnly && raw.size()<=512 &&
             subject.find_first_of(",:")==subject.npos && panel::selector(subject);
         if (!panelEligible && !match.root && !match.body && !layer && subjects.empty()) {
             gap(start,raw);
             reader.skipBlock();
             return;
         }
-        const bool root=raw==":root" || raw=="html";
+        const bool root=!nesting && (raw==":root" || raw=="html");
+        auto flush=[&] {
+            if (properties.empty()) return;
+            if (!group) emitPanel(selectors,properties,count,root);
+            else {
+                if (pending.size()>=16384) fail("Too many conditional panel rules.");
+                pending.push_back({group,result.panelCss.size(),count,selectors+"{"+properties+"}\n"});
+            }
+            properties.clear();
+        };
         for (;;) {
             const auto item=reader.next();
             if (!item.end) {
@@ -233,8 +267,14 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             }
             start=item.line;
             if (item.end=='{') {
-                gap(start,trim(item.text));
-                reader.skipBlock();
+                const auto child=panelEligible && nesting<6 ? nestedSelectors(selectors,count,item.text) : std::string{};
+                if (child.empty()) {
+                    gap(start,trim(item.text));
+                    reader.skipBlock();
+                    continue;
+                }
+                flush();
+                self(self,reader,child,group,nesting+1);
                 continue;
             }
             const auto text=trim(item.text);
@@ -304,11 +344,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             }
             if (item.end=='}') break;
         }
-        if (!group) emitPanel(selectors,properties,count,root);
-        else if (!properties.empty()) {
-            if (pending.size()>=16384) fail("Too many conditional panel rules.");
-            pending.push_back({group,result.panelCss.size(),count,selectors+"{"+properties+"}\n"});
-        }
+        flush();
     };
     const auto rules=[&](auto&& self,syntax::Reader& reader,unsigned depth,size_t group)->void {
         const auto opening=start;
@@ -333,7 +369,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             if (trace) trace->rule(raw);
             if (raw.front()!='@') {
                 if (head.end!='{') fail("Expected a CSS rule.");
-                styleRule(reader,raw,group);
+                styleRule(styleRule,reader,raw,group,0);
                 continue;
             }
             const auto lower=phoenix_theme::LowerAscii(raw);

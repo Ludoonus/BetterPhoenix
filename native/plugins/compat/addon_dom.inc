@@ -30,7 +30,7 @@ R"DOM(    const create = document.createElement.bind(document);
 R"DOM(    const matcher=createSelectorEngine(()=>document.body,
         ()=>document.activeElement===document.body ? null : document.activeElement,
         node=>document.hoveredElements?.has(node));
-    function search(parent, selector, first, match = matcher.query(selector)) {
+    function search(parent, selector, first, match = matcher.query(selector,true)) {
         const result = [];
         const stack = [...parent.childNodes].reverse();
         for (let i=0; stack.length && i<2048; i++) {

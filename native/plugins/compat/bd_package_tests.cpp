@@ -1331,7 +1331,16 @@ int main(int argc, char** argv) try {
                     b.matches("b + + i") || b.matches(":not(.x ~ )") ||
                     el.querySelectorAll(".example ~ *").length !== 2)
                     throw Error("Element sibling selectors");
+                if (document.querySelector("body > #counter-root:has(> .example + b + i)")!==el ||
+                    !a.matches("b:nth-child(even):nth-last-child(2):only-of-type") ||
+                    el.querySelectorAll(":nth-child(2n + 1)").length!==2 ||
+                    tmp.closest(":has(> b)")!==el || !a.matches("b:has(+ i)") || !tmp.matches(":has(~ i)") ||
+                    b.matches(":has(+ *)") || tmp.matches(":not(:has(:has(.invalid)))"))
+                    throw Error("Relative selector anchor, branch or sibling");
                 el.insertBefore(b,tmp);
+                if (a.matches(":has(+ i)") || !b.matches(":has(+ div.example)") ||
+                    document.querySelectorAll("#counter-root:has(> .example + b + i)").length)
+                    throw Error("Stale relative selector after reorder");
                 if (!tmp.matches("i:first-child + div:not(:only-child)") ||
                     b.matches(".example ~ i") || b.previousElementSibling !== null)
                     throw Error("Stale sibling position");

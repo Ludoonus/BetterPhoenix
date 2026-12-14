@@ -901,6 +901,14 @@ void testQuickCss(const fs::path& root) {
         button:disabled {color:#123;}
         .toolbar > :first-child + button~:last-child {height:20px;}
         :is(.row + .row, .solo:only-child) {height:21px;}
+        .pane:has(> .item:checked, + .peer, ~ .list .row) {height:31px;}
+        .wrapper_UcGqzv:not([data-read-only=true]):has(input:focus,textarea:focus) {height:32px;}
+        .base_pog62O:has(> :is(.notice_Q02kKo, .notice_6g5Jai)) {height:33px;}
+        .bad:has() {height:993px;}
+        .bad:has(.ok, ) {height:992px;}
+        .bad:not(:has(> + .x)) {height:991px;}
+        .bad:has(.ok, :where(:has(.again))) {height:990px;}
+        .bad:has(~) {height:989px;}
         .bad + ~ .row {height:995px;}
         .bad:not(.row ~ ) {height:994px;}
         .bad:not(.item, :unsupported) {height:999px;}
@@ -908,13 +916,49 @@ void testQuickCss(const fs::path& root) {
         .bad[role != button] {height:997px;}
         .bad:where(.a > > .b) {height:996px;}
     )CSS");
-    require(selectors.panelSelectors==5 && selectors.skipped==6 &&
+    require(selectors.panelSelectors==8 && selectors.skipped==11 &&
+            selectors.panelCss.find(".pane:has(> .item:checked, + .peer, ~ .list .row)")!=selectors.panelCss.npos &&
+            selectors.panelCss.find(":has(input:focus,textarea:focus)")!=selectors.panelCss.npos &&
+            selectors.panelCss.find(":has(> :is(.notice_Q02kKo, .notice_6g5Jai))")!=selectors.panelCss.npos &&
             selectors.panelCss.find(":first-child + button~:last-child")!=selectors.panelCss.npos &&
             selectors.panelCss.find(".solo:only-child")!=selectors.panelCss.npos &&
             selectors.panelCss.find(".bad")==selectors.panelCss.npos &&
             selectors.panelCss.find("Open, menu")!=selectors.panelCss.npos &&
             selectors.panelCss.find(".x:not(.y)")!=selectors.panelCss.npos &&
             selectors.theme.colors==base.colors,"Panel selector lists, attributes and unsupported branches");
+    const auto positions=quick_css::compile(base,R"CSS(
+        .list:has(> div:not(.skip):nth-of-type(2)) {height:21px;}
+        .row:nth-child(2n + 1):nth-last-child(-n+4) {height:22px;}
+        :nth-last-of-type(ODD), :first-of-type, :last-of-type, :only-of-type {height:23px;}
+        .wrong:not(:nth-child()) {height:99px;}
+        .wrong:nth-child(2 n) {height:99px;}
+        .wrong:nth-of-type(n +) {height:99px;}
+        .wrong:nth-child(2n of .active) {height:99px;}
+        .wrong:nth-last-child(1000000) {height:99px;}
+    )CSS");
+    require(positions.panelSelectors==6 && positions.skipped==5 &&
+            positions.panelCss.find("2n + 1")!=positions.panelCss.npos &&
+            positions.panelCss.find(".wrong")==positions.panelCss.npos,"Element position formulas");
+    const auto nestedPanels=quick_css::compile(base,R"CSS(
+        .card {
+            height:10px;
+            & {height:11px;}
+            height:12px;
+            > .row { &:has(> button:nth-of-type(2)) {background:#0f0;} }
+            &:hover, &:focus { color:#aaa; }
+            &:unsupported, & .innocent {color:red;}
+            @unknown {.global {color:#fff;}}
+        }
+        .toolbar, #options { button {padding:2px;} }
+        .widget { :root { --accent:#ffffff; } }
+    )CSS");
+    const auto& folded=nestedPanels.panelCss;
+    require(folded.find(".card{height:10px;}\n.card{height:11px;}\n.card{height:12px;}")!=folded.npos &&
+            folded.find(".card > .row:has(> button:nth-of-type(2))")!=folded.npos &&
+            folded.find(".card:hover,.card:focus")!=folded.npos &&
+            folded.find(":is(.toolbar,#options) button")!=folded.npos &&
+            folded.find("innocent")==folded.npos && folded.find(".global")==folded.npos &&
+            nestedPanels.theme.colors==base.colors,"Nested selector scope, specificity and declaration order");
     const auto channels=R"CSS(
         :root {
             --channels: 20 80 240;

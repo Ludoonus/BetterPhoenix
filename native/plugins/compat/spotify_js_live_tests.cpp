@@ -600,8 +600,12 @@ int main(int argc, char** argv) {
         for (unsigned n=0;n<68;++n) moduleSheet+=".absent"+std::to_string(n)+"{color:red;}\n";
         moduleSheet+=R"CSS(
             @container area style(--custom: yes) {
-                #app-mount .slider_Hh86-r > .bar_Hh86-r {
-                    height:18px!important; top:1px!important; background:#12d89f!important;
+                #app-mount .slider_Hh86-r {
+                    &:has(> .bar_Hh86-r + .barFill_Hh86-r):has(input[type=range]) {
+                        > .bar_Hh86-r:nth-of-type(1) {
+                            height:18px!important; top:1px!important; background:#12d89f!important;
+                        }
+                    }
                 }
                 #app-mount .grabber_xyZ7Lk {visibility:hidden;}
             }
@@ -612,7 +616,12 @@ int main(int argc, char** argv) {
         runtime->tick();
         if (pixelCount(260,290,70,85,0x12d89f)<360 ||
             runtime->debugRun("document.querySelector('.bar_Hh86-r') === null")!="true")
-            return "scoped CSS module match or unexpected DOM mutation";
+            return "scoped relational CSS module match or unexpected DOM mutation";
+        auto missing=moduleSheet;
+        missing.replace(missing.find("input[type=range]"),17,"input[type=text]");
+        host.setPanelCss(bp::quick_css::compile(bp::preset(0),missing).panelCss);
+        runtime->tick();
+        if (pixelCount(260,290,70,85,0x12d89f)!=0) return "relative selector matched the wrong input type";
         host.setPanelCss(bp::quick_css::compile(bp::preset(0),moduleSheet+"body{--custom:no}").panelCss);
         runtime->tick();
         if (pixelCount(260,290,70,85,0x12d89f)!=0) return "disabled style query";

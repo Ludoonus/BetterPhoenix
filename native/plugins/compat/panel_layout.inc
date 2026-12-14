@@ -139,8 +139,8 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
             }
         }
         // Keep declarations before and after nested rules in source order.
-        // Only simple & nesting is supported. Do not flatten unknown at-rules
-        // into independent selectors that could affect another panel.
+        // Grouped parents contribute their strongest specificity. An unknown
+        // at-rule never promotes its descendants into the surrounding panel.
         const stack = [];
         let selectors = [], body = [], start = 0, expanded = 0;
         css = css.replace(/\/\*[\s\S]*?\*\//g,"");
@@ -161,16 +161,19 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
             if (stack.length>=16) throw Error("Panel CSS nesting is too deep");
             stack.push(selectors);
             const next=[];
-            for (const raw of matcher.list(part)) {
+            const nested=stack.length>1;
+            const scope=selectors.length>1 ? ":is("+selectors.join(",")+")" : selectors[0];
+            if (!nested || (scope && stack.length<=7)) for (const raw of matcher.list(part)) {
                 const child=raw.trim();
-                if (!child || child.startsWith("@")) continue;
-                const nested=stack.length>1;
-                if (nested && (!child.startsWith("&") || child.indexOf("&",1)>=0)) continue;
-                for (const parent of nested ? selectors : [""]) {
-                    const full=nested ? parent+child.slice(1) : child;
-                    if (++expanded>limit || full.length>2048) throw Error("Too many or oversized panel selectors");
-                    next.push(full);
+                if (!child || child.startsWith("@") || (nested && /^&[\w-]/.test(child))) {
+                    next.length=0;
+                    break;
                 }
+                const full=!nested ? child : child.startsWith("&") ? scope+child.slice(1) : scope+" "+child;
+                if (++expanded>limit || full.length>2048) throw Error("Too many or oversized panel selectors");
+                if (nested && !cache.has(full)) cache.set(full,matcher.compile(full));
+                if (nested && !cache.get(full)) { next.length=0; break; }
+                next.push(full);
             }
             selectors=next;
         }
@@ -766,6 +769,7 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         reduceMotion=reduced || popup || !!detached;
         hits=[];
         dropTargets=[];
+        matcher.beginPass();
         ++surface.revision;
         surface.dx=surface.dy=0;
         if(popup && popupRoot!==document.popup) { popupRoot=document.popup; menuPath=[]; setHover(undefined); }

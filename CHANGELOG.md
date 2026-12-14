@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.22 — 2026-12-13
+
+- Match relative and positional selectors, preserve nested style order and share sibling lookups within a render. [Release notes](docs/releases/v0.1.22.md)
+
+## 0.1.21 — 2026-12-13
+
+- Improve panel tracking during window moves, native audio menu access, keyboard focus and shared colors. [Release notes](docs/releases/v0.1.21.md)
+
+## 0.1.20 — 2026-12-13
+
+- Configure plugins while disabled and drag rules in original editors. [Release notes](docs/releases/v0.1.20.md)
+
+## 0.1.19 — 2026-12-13
+
+- Import add-ons in folders, run local commands and retain plugin-managed state. [Release notes](docs/releases/v0.1.19.md)
+
+## 0.1.18 — 2026-12-13
+
+- Load shared Vencord modules from the original archive, draw gradients and retry update receipt writes. [Release notes](docs/releases/v0.1.18.md)
+
 ## 0.1.17 — 2026-12-13
 
 - Open [original Vencord settings](docs/LOCAL_PLUGINS.md#vencord-settings-in-phoenix) from an enabled plugin. Existing source imports can use the verified offline cache without replacing their scripts.

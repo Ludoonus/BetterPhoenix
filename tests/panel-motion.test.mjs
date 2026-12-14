@@ -339,6 +339,187 @@ test('preparing a theme is atomic and addon restyles reuse it without leaking in
   assert.equal(ui.preparedCss,'');
 });
 
+test('relative selectors anchor each branch, keep specificity and read live state', () => {
+  let focus;
+  const engine=runInNewContext(source(matcher)+'\ncreateSelectorEngine')(()=>null,()=>focus,()=>false);
+  const node=(className,...childNodes)=>{
+    const n={className,childNodes,nodeType:1,tagName:'DIV'};
+    for (const child of childNodes) child.parentNode=n;
+    return n;
+  };
+  const text={nodeType:3}, icon=node('icon'), button=node('button',icon);
+  const row=node('row',node('wrong'),button), next=node('next',node('tail'));
+  const group=node('group',row,text,next,node('last'));
+  const matches=engine.query('.row:has(> .button > .icon):has(+ .next .tail)');
+  assert.ok(matches(row));
+  assert.ok(engine.query('.row:has(~ .last)')(row));
+  assert.ok(engine.query('.row:has(> .missing, .icon)')(row));
+  assert.ok(engine.query('.row:has(.wrong + .button)')(row));
+  assert.ok(!engine.query('.row:has(.group .icon)')(row),'ancestor outside row must not satisfy a branch');
+  assert.ok(!engine.query('.row:has(+ .last, > .icon)')(row));
+  assert.ok(engine.query('.row:not(:has(> .icon))')(row));
+  assert.equal(engine.compile('.row:has(.a, #id)').score,1024+1048576);
+  assert.equal(engine.compile('.row:where(:has(#id))').score,1024);
+  focus=icon;
+  assert.ok(engine.query('.group:has(> .row .icon:focus)')(group));
+  focus=null;
+  assert.ok(!engine.query('.group:has(:focus)')(group));
+  button.props={checked:true};
+  const checked=engine.query('.row:has(> .button:checked)');
+  assert.ok(checked(row));
+  button.props.checked=false;
+  assert.ok(!checked(row));
+  group.childNodes.splice(2,1);
+  assert.ok(!matches(row));
+  group.childNodes.push(next);
+  assert.ok(!matches(row));
+  assert.ok(engine.query('.row:has(~ .next > .tail)')(row));
+  icon.className='other';
+  assert.ok(!engine.query('.row:has(.icon)')(row));
+  for (const bad of [':has()',':has(>)',':has(+ ~ .x)',':has(.x,)',':has(:has(.x))',
+      ':has(:is(.x, :has(.y)))',':has(.x, ::before)',':has(.x, :unsupported)']) {
+    assert.equal(engine.compile(bad),null,bad);
+    assert.equal(engine.query('.row:not('+bad+')')(row),false,bad);
+  }
+  let reads=0;
+  const wide=node('wide',...Array.from({length:1500},()=>node('child')));
+  for (const item of wide.childNodes) Object.defineProperty(item,'className',{get(){ reads++; return 'child'; }});
+  assert.equal(engine.query('.wide:not(:has(.absent))')(wide),false,'do not invert an exhausted query');
+  assert.ok(reads>0 && reads<=512);
+  reads=0;
+  assert.equal(engine.query(':has(.absent).missing')(wide),false);
+  assert.equal(reads,0,'cheap subject rejection must happen before subtree traversal');
+});
+
+test('a relative hover only captures the matching dependent node and repaints the subject', () => {
+  const style='.panel{height:30px}.trigger{width:40px;height:20px}'+
+    '.panel:has(> .trigger:hover){height:48px}';
+  const ui=create(style,{className:'panel'},[{tagName:'DIV',nodeType:1,className:'trigger',childNodes:[]}]);
+  const initial=ui.paint(0);
+  assert.equal(initial[0],30);
+  assert.equal(initial[2].length,1);
+  assert.deepEqual(Array.from(initial[2][0].slice(0,4)),[0,0,40,20]);
+  ui.hover(true);
+  assert.equal(ui.paint(10)[0],48);
+  ui.hover(false);
+  assert.equal(ui.paint(20)[0],30);
+  const other=create(style,{className:'other'},[{tagName:'DIV',nodeType:1,className:'trigger',childNodes:[]}]);
+  assert.equal(other.paint(0)[2].length,0);
+  const engine=runInNewContext(source(matcher)+'\ncreateSelectorEngine')(()=>null,()=>null,()=>false);
+  const parentNode={childNodes:[]};
+  const row={className:'row',nodeType:1,parentNode};
+  const next={className:'next',nodeType:1,parentNode};
+  parentNode.childNodes=[row,{nodeType:3},next];
+  for (const s of ['.row:has(+ .next:hover)', '.row:not(:has(~ .next:hover))',
+      '.row:is(:has(+ .next:not(:hover)))']) {
+    const [hover]=engine.compile(s).hovers;
+    assert.equal(hover(next),true,s);
+    assert.equal(hover(row),false,s);
+    row.className='unrelated';
+    assert.equal(hover(next),false,s);
+    row.className='row';
+  }
+});
+
+test('nested plugin CSS preserves grouping, declaration order and relative child scope', () => {
+  const children=()=>[{tagName:'SPAN',nodeType:1,className:'title',childNodes:[]}];
+  const height=css=>create(css,{className:'card'},children()).paint(0)[0];
+  assert.equal(height('.card{height:20px;&{height:30px}height:35px}'),35);
+  assert.equal(height('.card, #unused { > .title{height:28px} } .card>.title{height:18px}'),28);
+  assert.equal(height('.card{.title{height:22px}}'),22);
+  assert.equal(height('.card:has(> .title:nth-child(1)){& > .title:only-of-type{height:34px}}'),34);
+  assert.equal(height('.title{height:15px}.other{.title{height:32px}}'),15);
+  assert.equal(height('.title{height:15px}@unknown scope{.title{height:32px}}'),15);
+  assert.equal(height('.title{height:15px}.card{&foo, .title{height:32px}}'),15);
+  assert.equal(height('.title{height:15px}.card{&:unsupported, .title{height:32px}}'),15);
+});
+
+test('element positions use live sibling order, ignoring text and respecting type and direction', () => {
+  const engine=runInNewContext(source(matcher)+'\ncreateSelectorEngine')(()=>null,()=>null,()=>false);
+  const parentNode={childNodes:[]};
+  const nodes=['DIV','SPAN','DIV','BUTTON','DIV','SPAN'].map(tagName=>({tagName,nodeType:1,parentNode}));
+  parentNode.childNodes=nodes.flatMap(n=>[{nodeType:3,parentNode},n]);
+  const indices=s=>nodes.flatMap((n,i)=>engine.query(s)(n)?[i+1]:[]);
+  assert.deepEqual(indices(':nth-child(odd)'),[1,3,5]);
+  assert.deepEqual(indices(':nth-last-child(EVEN)'),[1,3,5]);
+  assert.deepEqual(indices(':nth-child( 2n + 2 )'),[2,4,6]);
+  assert.deepEqual(indices(':nth-last-child(-n+3)'),[4,5,6]);
+  assert.deepEqual(indices('div:nth-of-type(+n-1)'),[1,3,5]);
+  assert.deepEqual(indices('div:nth-of-type(-2N + 3)'),[1,5]);
+  assert.deepEqual(indices(':nth-child(0n+2)'),[2]);
+  assert.deepEqual(indices(':nth-child(0)'),[]);
+  assert.deepEqual(indices(':nth-last-of-type(2)'),[2,3]);
+  assert.deepEqual(indices(':only-of-type'),[4]);
+  assert.deepEqual(indices(':first-of-type'),[1,2,4]);
+  assert.deepEqual(indices(':last-of-type'),[4,5,6]);
+  assert.deepEqual(indices(':not(:nth-child(n + 2))'),[1]);
+  const order=engine.compile('div:nth-child(3):nth-of-type(2)');
+  engine.beginPass();
+  assert.ok(order.test(nodes[2]));
+  assert.equal(engine.query(':has(> div:nth-of-type(3))')(parentNode),true);
+  parentNode.childNodes.splice(1,1);
+  engine.beginPass();
+  assert.equal(order.test(nodes[2]),false);
+  assert.equal(engine.query(':has(> div:nth-of-type(3))')(parentNode),false);
+  for (const formula of ['', '2 n','n-', 'n 1','n+-2','- 2','--3','n+1.2','2n of .x','1000000','1e3']) {
+    assert.equal(engine.compile(':not(:nth-child('+formula+'))'),null,formula);
+  }
+});
+
+test('following-sibling searches reuse work only within one synchronous pass', () => {
+  const engine=runInNewContext(source(matcher)+'\ncreateSelectorEngine')(()=>null,()=>null,()=>false);
+  const parentNode={childNodes:[]};
+  let reads=0, selected=-1;
+  const rows=Array.from({length:480},(_,i)=>({
+    nodeType:1,parentNode,get className(){reads++;return i===selected ? 'item chosen':'item';}
+  }));
+  parentNode.childNodes=rows.flatMap(n=>[n,{parentNode,nodeType:3}]).slice(0,455);
+  const items=parentNode.childNodes.filter(n=>n.nodeType===1);
+  const rule=engine.compile('.item:has(~ .chosen)');
+  for (const index of [-1,100,227,0]) {
+    selected=index;
+    reads=0;
+    engine.beginPass();
+    for (let i=0;i<items.length;i++) assert.equal(rule.test(items[i]),i<index);
+    assert.ok(reads<items.length*4,'one scan per group instead of one per item');
+    const find=engine.query('.item:not(:has(~ .chosen))',true);
+    for (let i=items.length-1;i>=0;i--) assert.equal(find(items[i]),i>=index);
+  }
+  parentNode.childNodes=rows;
+  reads=0;
+  selected=-1;
+  const find=engine.query('.item:has(~ .missing)',true);
+  assert.ok(rows.every(x=>!find(x)));
+  assert.ok(reads<rows.length*4);
+  selected=479;
+  assert.equal(engine.query('.item:has(~ .chosen)',true)(rows[0]),true);
+});
+
+test('common theme branches work on live focus, wrappers and children', () => {
+  let focused;
+  const engine=runInNewContext(source(matcher)+'\ncreateSelectorEngine')(()=>null,()=>focused,()=>false);
+  const make=(className,tagName='DIV',childNodes=[])=>{
+    const node={className,tagName,childNodes,nodeType:1};
+    for (const c of childNodes) c.parentNode=node;
+    return node;
+  };
+  const field=make('','INPUT'),wrapper=make('wrapper_UcGqzv','DIV',[field]);
+  const input=engine.query('.wrapper_UcGqzv:not([data-read-only=true]):has(input:focus,textarea:focus)');
+  assert.equal(input(wrapper),false);
+  focused=field;
+  assert.equal(input(wrapper),true);
+  wrapper['data-read-only']='true';
+  assert.equal(input(wrapper),false);
+  const footer=make('footer_oszuaw'),inner=make('','DIV',[footer]);
+  const panel=make('container_dvN-MP','DIV',[inner]);
+  const match=engine.query('.container_dvN-MP:has(> div > .footer_oszuaw)');
+  assert.equal(match(panel),true);
+  inner.childNodes=[];
+  assert.equal(match(panel),false);
+  assert.equal(engine.query('.base_pog62O:has(> :is(.notice_Q02kKo, .notice_6g5Jai))')(
+    make('base_pog62O','DIV',[make('notice_Q02kKo')])),true);
+});
+
 test('sibling selectors follow element order, hover and bounded backtracking', () => {
   let hover;
   const engine = runInNewContext(source(matcher) + '\ncreateSelectorEngine')(()=>null,()=>null,n=>n===hover);

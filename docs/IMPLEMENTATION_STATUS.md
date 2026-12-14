@@ -15,6 +15,20 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 - The [event tests](VENCORD_COMPAT.md#check-event-delivery-from-the-portable-zip) cover declared Vencord handlers and BetterDiscord dispatcher lookup against the same Windows media session. They establish the dispatcher and media source only.
 - Isolated tests exercise overlapping independent probes, stale output rejection, JS timers and lifecycle, package reloads, GPU readback, file transactions, native desktop controls and updater rollback. A green run establishes those behaviors only.
 
+### Plugin panel selectors
+
+In v0.1.22, the native [original player test](../native/plugins/compat/spotify_js_live_tests.cpp) applies nested CSS to an unmodified slider. It requires at least 360 mint pixels in the track sample and zero after substituting a nonmatching input type or disabling the container query. The [BetterDiscord fixture](../native/plugins/compat/bd_package_tests.cpp) checks live queries. [Try the slider rule](GETTING_STARTED.md#style-a-plugin-slider).
+
+The same three local stylesheets compiled with `theme-compiler.exe --panel` produced the following counts. These measure preserved selectors. A rule can still target an element Phoenix does not expose.
+
+| Stylesheet | v0.1.21 | v0.1.22 | Compiled bytes in v0.1.22 |
+| --- | ---: | ---: | ---: |
+| ClearVision main | 843 | 844 | 66,115 |
+| Frosted Glass | 465 | 480 | 40,724 |
+| Midnight | 137 | 146 | 9,091 |
+
+A Windows QuickJS probe measured one indexed matching pass over 64 five-element panels and 640 rules, changing one class each pass. After 40 warmups, 200 passes took 0.182 ms median for `.panel > .row > .active` and 0.370 ms for `.panel:has(> .row > .active)` (p95 0.190 and 0.388 ms). A separate 480-row miss for `.row:has(~ .absent)` took 1.302 ms median with sibling results shared within the pass. These timings exclude layout, painting and window movement.
+
 ### Settings without activation
 
 In v0.1.20, [Configure](LOCAL_PLUGINS.md#configure-a-disabled-plugin) opens an installed plugin’s own editor over the desktop manager. The [process test](../native/plugins/compat/bd_config_tests.hpp) records the entire lifecycle across two workers. Only evaluation and settings ran. Neither commands nor shortcuts were exposed. Windows desktop tests check that declining starts no worker, a TextReplace rule survives a fresh process, and the BetterDiscord demo switch changes without running its startup changelog. They compare the imported files before and after.
