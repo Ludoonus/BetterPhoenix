@@ -2,6 +2,7 @@
 
 ## 0.1.32 — 2026-12-14
 
+- Fix a [jump back to the previous screen position](docs/PERFORMANCE.md#a-late-frame-at-the-end-of-a-drag) when a frame finishes after you stop dragging. The same fix covers a move immediately after opening a plugin.
 - Retain the last verified panel position across long drags and handle changing control heights. Check [movement and layout](docs/PERFORMANCE.md#moving-panels-and-changing-controls) with the original player in a moving Windows test client.
 - Show each active color, its hex value and its source in [Appearance](docs/GETTING_STARTED.md#change-a-theme-color). Edit theme colors independently and restore one or all without changing the original files.
 - Accept three or six hex digits in the Windows picker. Keep RGB in sync, preserve Cancel and flag invalid input.

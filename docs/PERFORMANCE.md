@@ -120,6 +120,16 @@ A separate run of the revision that raises the sleeping observer thread's schedu
 
 These short tests isolate the movement thread. Total application CPU, power usage, animated plugin work and the cost of moving Phoenix itself require separate measurements. The [native cutoff test](../native/plugins/compat/layer_motion_tests.hpp) deliberately misses a notification, checks that the timer catches the move, and then verifies that duplicate events leave the timer stopped.
 
+### A late frame at the end of a drag
+
+A separate plugin window could move with Phoenix and then jump back when a frame finished uploading at the previous screen position. If the drag had already stopped, Windows had no reason to send another client movement event.
+
+The [shared movement observer](../native/plugins/compat/layer_follower.hpp) now takes the initial bounds before subscribing on its worker thread. It compares the bounds again after subscribing. During the existing 48 ms movement watch, it checks each visible bitmap against the latest published anchor even when client bounds stay the same. An unchanged client does not notify input windows. The correction reuses the current pixels. Without a Windows movement timer, the event-only fallback still depends on another move or worker update.
+
+The [native regression](../native/plugins/compat/layer_motion_tests.hpp) commits an old position after the layer has followed a real, separate test window. It runs immediately after startup and after 24 moves. It withholds further client moves, plugin ticks and input dispatch. A Windows x64 comparison on December 14 held the old coordinates for the entire 36 ms sample in 32 of 32 attempts on the previous code. The revised observer recovered all 32 within 1.68 ms. Another 24 cold launches and 24 mid-drag cases passed. The measurement covers window bounds. It excludes display timing.
+
+Five runs per build alternated the order of a two-layer test against a separate Windows test client. Each run moved the client 300 times. The measurement covers only the shared position observer. Both builds matched all 1,500 positions and recorded zero thread cycles during the five-second idle intervals before and after each run. Median CPU use during movement was 3.10% of one logical core before the change and 2.35% after it. Median cycle counts were 554 million and 548 million. Individual CPU readings varied substantially, so these results establish no speedup.
+
 ### Moving panels and changing controls
 
 The [original player test](../native/plugins/compat/spotify_js_live_tests.cpp) runs unmodified SpotifyControls with offline media. It moves a separate Windows test client for 3.6 seconds and expands and collapses the native controls underneath. The player must keep the same visible window, align in each phase and answer a hit test after the drag.

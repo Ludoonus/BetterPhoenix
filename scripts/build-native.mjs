@@ -99,6 +99,14 @@ async function writeJson(base, file, value) {
   await fs.writeFile(file, JSON.stringify(value, null, 2) + '\n', { encoding: 'utf8' });
 }
 
+function verifyDragRecovery(log) {
+  if (log.includes('PASS bounded movement observer event-only fallback') &&
+      log.includes('SKIP late drag commit without a movement timer')) return;
+  for (const phase of ['startup', 'settle'])
+    if (!log.includes(`PASS stale drag commit at ${phase} recovered without another client move or worker tick`))
+      throw Error(`An old plugin position survived the last client move at ${phase}.`);
+}
+
 async function build(config) {
   if (process.platform !== 'win32') throw new Error('Native builds require Windows x64 MSVC and a Windows SDK. No files were built.');
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('Node.js 22 or newer is required.');
@@ -381,6 +389,7 @@ async function build(config) {
         const live = await run('test-oneko-js-live-adapter', liveTests, [path.join(stage, 'oneko-js-live-workspace'), path.join(project, 'tests', 'fixtures', 'bd-package', 'ts-fixture', 'index.ts'), bdOneko], [0], 60000);
         if (!live.stdout.includes('PASS sprite composition channel pixels hide restore detach'))
           throw Error('Missing sprite frame channel lifecycle.');
+        verifyDragRecovery(live.stdout);
         if (!live.stdout.includes('PASS bounded movement observer'))
           throw Error('The movement observer did not retire its short polling interval.');
         if (!live.stdout.includes('PASS busy script input motion panel=24 menu=16 retired=8 uploads=0'))
@@ -481,6 +490,7 @@ async function build(config) {
         }
         const spotifyLive = await run('test-spotify-js-live-adapter', spotifyLiveTests, [path.join(stage, 'spotify-js-live-workspace')], [0], 60000);
         if (!spotifyLive.stdout.includes('PASS spotify-js-live original-tree css svg events retirement pixels native-input')) throw new Error('Spotify JS live adapter did not report PASS; inspect the retained log.');
+        verifyDragRecovery(spotifyLive.stdout);
         const motion = spotifyLive.stdout.split(/\r?\n/).filter(line => line.startsWith('PASS native movement original panel'));
         if (!spotifyLive.stdout.includes('PASS offline source fixture has no Windows media provider') ||
             !spotifyLive.stdout.includes('PASS external client moves=200 misses=0') ||

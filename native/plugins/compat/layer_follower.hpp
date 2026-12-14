@@ -93,8 +93,8 @@ class LayerFollower {
         LayerMovementWatch watch;
         ~Group() { if (quit) CloseHandle(quit); }
 
-        void move() {
-            location.fetch_add(1,std::memory_order_relaxed);
+        void move(bool clientMoved=true) {
+            if (clientMoved) location.fetch_add(1,std::memory_order_relaxed);
             // Do not hold the slot lock over any window manager call. A frame
             // published during the move wins over an old anchor.
             for (int attempt=0;attempt<2;++attempt) {
@@ -137,7 +137,9 @@ class LayerFollower {
                 if (object==OBJID_WINDOW && child==CHILDID_SELF &&
                     group.watch.sample(group.client,true)) group.move();
             })) return;
-            watch.start(client);
+            // Close the gap between capturing the initial bounds and subscribing.
+            // A move in that interval needs the same bounded checks as any drag.
+            watch.sample(client,true);
             if (watch.timer()) drag.listen(client,EVENT_SYSTEM_MOVESIZESTART,this,[](void* p,LONG,LONG) {
                 static_cast<Group*>(p)->watch.begin();
             });
@@ -147,7 +149,10 @@ class LayerFollower {
             for (;;) {
                 const auto wait=MsgWaitForMultipleObjectsEx(n,handles,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
                 if (watch.timer() && wait==WAIT_OBJECT_0+1) {
-                    if (watch.sample(client,false)) move();
+                    // A late upload can restore the previous screen position after
+                    // the last move. Verify only our published bitmap anchors during
+                    // the existing drag watch. No extra timer or input notification.
+                    move(watch.sample(client,false));
                     continue;
                 }
                 if (wait!=WAIT_OBJECT_0+n) return;
@@ -196,6 +201,7 @@ public:
                 if (!group->quit) return;
                 group->client=client;
                 group->pid=pid;
+                group->watch.start(client);
                 std::thread([group]{group->run();}).detach();
                 shared=current;
             }

@@ -607,6 +607,12 @@ One subsequent packaged run missed a seven-millisecond sample for the sprite. Th
 
 The revised observer requests above-normal scheduling for the position-only thread. The script and painting threads keep their usual scheduling. Three runs of this revision matched both deadlines on both clocks for all 288 scripted moves. The per-run p95 from client movement to joint alignment was 1.22–1.42 ms. The maximum was 1.75 ms. These are separate observations on one machine. They cannot establish the same timing on another installation.
 
+A v0.1.32 candidate later missed the joint seven-millisecond deadline on three of 480 moves. In one sample, the sprite had still not caught up 16 ms after Phoenix moved. The other 479 samples met both deadlines relative to Phoenix. In one of the request misses, Windows first reported the new Phoenix position after 15.27 ms and both layers then followed within 0.89 ms. The test restored the original window bounds in every run.
+
+A separate [late-frame regression](PERFORMANCE.md#a-late-frame-at-the-end-of-a-drag) exposed a case where a panel could return to an old position after the last window event. Version 0.1.32 adds a bounded correction for that case. The timing data alone cannot tell us whether it caused the first miss.
+
+Three live runs of the corrected build on Phoenix 2.0.101321 at 96 DPI measured both layers in place within 7 ms of the observed client movement on all 288 steps. The longest observed delay after Phoenix moved was under 3.08 ms. Measured from the request, 285 of 288 met 7 ms and all 288 met 16 ms. Two runs failed the strict 7 ms requirement. All three restored the starting bounds. These tests use scripted movement and a muted local Windows player.
+
 ### Plugin movement in Phoenix 2.0.101321
 
 On December 14, a Windows x64 preview connected to a real Phoenix window. An unchanged SpotifyControls import rendered a 317 × 156 panel using two muted Windows test players. In a stationary sample, all 3,327 opaque, bright plugin pixels matched the displayed pixels within four levels per RGB channel. The worker's old layered window was hidden and its input window stayed available. Pause, seek, resume, source persistence, retirement and explicit reconnect passed. The unselected player kept playing.

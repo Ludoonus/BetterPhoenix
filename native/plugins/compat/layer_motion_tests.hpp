@@ -453,6 +453,39 @@ inline bool boundedMovementWatch(HWND client) {
     return true;
 }
 
+// A frame sampled before the last drag notification can finish after the
+// observer has positioned the layer. Leave the worker blocked between that
+// stale commit and the readback. A subsequent client move cannot help.
+inline bool lateDuringDrag(HWND client,HWND layer,const char* phase) {
+    compat::panel::LayerMovementWatch support;
+    support.start(client);
+    if (!support.timer()) {
+        std::puts("SKIP late drag commit without a movement timer");
+        return true;
+    }
+    RECT clientBefore{},layerBefore{};
+    if (!GetWindowRect(client,&clientBefore) || !GetWindowRect(layer,&layerBefore)) return false;
+    constexpr int dx=47,dy=-19;
+    RECT expected=layerBefore;
+    OffsetRect(&expected,dx,dy);
+    const auto arrived=[&] {
+        const auto limit=GetTickCount64()+500;
+        do {
+            RECT r{};
+            if (GetWindowRect(layer,&r) && EqualRect(&r,&expected)) return true;
+            Sleep(1);
+        } while (GetTickCount64()<limit);
+        return false;
+    };
+    if (!SetWindowPos(client,nullptr,clientBefore.left+dx,clientBefore.top+dy,0,0,
+        SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE) || !arrived()) return false;
+    Sleep(5);
+    POINT stale{layerBefore.left,layerBefore.top};
+    if (!UpdateLayeredWindow(layer,nullptr,&stale,nullptr,nullptr,nullptr,0,nullptr,0) || !arrived()) return false;
+    std::printf("PASS stale drag commit at %s recovered without another client move or worker tick\n",phase);
+    return true;
+}
+
 inline bool externalMovement(compat::JsCompatRuntime* sprite=nullptr) {
     using Clock=std::chrono::steady_clock;
     MotionPeer peer;
@@ -467,6 +500,7 @@ inline bool externalMovement(compat::JsCompatRuntime* sprite=nullptr) {
     compat::panel::LayerMotion motion;
     if (!motion.follow(layer.window,peer.window,{-23990,-22380},{-24000,-23000},{760,790},
                        compat::panel::LayerMotion::Edge::bottom)) return false;
+    if (!lateDuringDrag(peer.window,layer.window,"startup")) return false;
     // Optionally exercise an actual loaded sprite alongside the bottom panel.
     // Only the client from this fixture is moved, never a real client.
     struct SpriteWindow { HWND client{},window{}; } active{peer.window};
@@ -484,6 +518,7 @@ inline bool externalMovement(compat::JsCompatRuntime* sprite=nullptr) {
     }
     const auto uploads=sprite ? sprite->framesRendered() : 0;
     if (!busyMovement(peer.window,layer.window,active.window,local)) return false;
+    if (!lateDuringDrag(peer.window,layer.window,"settle")) return false;
     if (sprite && !busyInputMotion(peer.window,*sprite)) return false;
     std::array<double,200> samples{};
     for (int i=0;i<static_cast<int>(samples.size());++i) {
