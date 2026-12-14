@@ -1,7 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { registerHostAliases } from '../scripts/vencord-aliases.mjs';
 import { catalogHeader, inventory } from '../scripts/lib/vencord-runtime-probe.mjs';
+
+test('host aliases preserve esbuild package metadata and leave other imports alone', () => {
+  const directory = path.resolve('native/plugins/compat/vencord');
+  let resolveAlias;
+  const canonical = { path: path.join(directory, 'components-ErrorBoundary.jsx'), sideEffects: false };
+  const calls = [];
+  registerHostAliases({
+    onResolve({ filter }, callback) {
+      resolveAlias = request => filter.test(request.path) ? callback(request) : undefined;
+    },
+    resolve(filename, options) {
+      calls.push({ filename, ...options });
+      return canonical;
+    }
+  }, directory);
+  assert.equal(resolveAlias({ path: '@components/ErrorBoundary', kind: 'import-statement' }), canonical);
+  assert.equal(resolveAlias({ path: '@webpack', kind: 'require-call' }), canonical);
+  assert.equal(resolveAlias({ path: '@unknown/Module' }), undefined);
+  assert.equal(resolveAlias({ path: './components-ErrorBoundary.jsx' }), undefined);
+  assert.deepEqual(calls, [
+    { filename: canonical.path, resolveDir: directory, kind: 'import-statement' },
+    { filename: path.join(directory, 'webpack.js'), resolveDir: directory, kind: 'require-call' }
+  ]);
+});
 
 test('worker inventory separates entry, activation, shutdown, active settings, commands and configuration', () => {
   const entries = new Set(['one', 'two', 'three', 'four']);

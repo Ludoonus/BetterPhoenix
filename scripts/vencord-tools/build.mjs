@@ -7,7 +7,7 @@ import { readFile, writeFile, readdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { toolHashes } from "./integrity.mjs";
 import { pluginIds } from "./catalog.mjs";
-import { aliases } from "../vencord-aliases.mjs";
+import { aliases, registerHostAliases } from "../vencord-aliases.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
@@ -69,8 +69,9 @@ for (const [file, source, globalName] of [
         plugins: [{name:"host-imports", setup(b) {
             b.onResolve({filter:/^betterphoenix:imports$/}, () => ({path:"imports", namespace:"host"}));
             b.onLoad({filter:/.*/,namespace:"host"}, () => ({contents:imports,resolveDir:shim}));
-            b.onResolve({filter:/^betterphoenix:entry$/}, () => ({path:path.join(here, "load.js")}));
-            b.onResolve({filter:/^@/}, ({path:key}) => aliases[key] ? { path:path.join(shim,aliases[key]) } : undefined);
+            b.onResolve({filter:/^betterphoenix:entry$/}, request =>
+                b.resolve(path.join(here,"load.js"), {resolveDir:here,kind:request.kind}));
+            registerHostAliases(b, shim);
         }}]
     });
     const compiled = result.outputFiles[0].text;

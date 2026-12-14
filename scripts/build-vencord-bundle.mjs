@@ -4,7 +4,7 @@
 // Dev-time only: esbuild, react and react-reconciler resolve from a dev scratch
 // install (path via --esbuild-root or $VENCORD_ESBUILD_ROOT). Nothing npm is
 // shipped in the distribution; the bundle output is checked in.
-import { aliases } from "./vencord-aliases.mjs";
+import { registerHostAliases } from "./vencord-aliases.mjs";
 import { pluginIds } from "./vencord-tools/catalog.mjs";
 import { runInNewContext } from "node:vm";
 import { readFile } from "node:fs/promises";
@@ -36,7 +36,6 @@ const entry = path.join(source, "index");
 const ids = await pluginIds();
 const compiler = {};
 runInNewContext(await readFile(path.join(project, "scripts/vencord-tools/compiler.min.js"), "utf8"), compiler);
-const alias = Object.fromEntries(Object.entries(aliases).map(([id, file]) => [id, path.join(shim, file)]));
 function shimPlugin() {
     return [
         {
@@ -68,12 +67,7 @@ function shimPlugin() {
             builder.onLoad({ filter: /.*/, namespace: "identity" }, args => ({
                 loader: "js", contents: "export default Object.freeze({ name: " + JSON.stringify(ids[args.path]) + " });"
             }));
-            builder.onResolve({ filter: /^@(api|utils|components|webpack|shared)\// }, a => {
-                const target = alias[a.path];
-                if (!target) return null;
-                return { path: target };
-            });
-            builder.onResolve({ filter: /^@webpack$/ }, a => ({ path: alias["@webpack"] }));
+            registerHostAliases(builder, shim);
             },
         },
     ];
