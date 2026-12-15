@@ -1913,9 +1913,18 @@ void verifyDocumentShortcut(const fs::path& exe) {
             require(model.loadShortcuts().empty(),"Declined shortcut persisted");
             answerPrompt(app,883,L"Allow Phoenix shortcut",L"Ctrl+Comma",IDYES);
         }
+        // Dialog dismissal resumes the owner. The save and selection
+        // refresh happen after MessageBox returns, even on the same thread.
+        wait(app,[&]{
+            const auto selected=send(list,CB_GETCURSEL);
+            return selected>0 && send(list,CB_GETITEMDATA,selected)==key &&
+                text(action)==L"Remove shortcut";
+        },pass ? "The document shortcut did not reappear after restart"
+               : "The approved document shortcut was not selected for removal");
         const auto saved=model.loadShortcuts();
-        require(saved.size()==1 && saved.contains(key) && saved.at(key).digest==model.shortcutSource(installed) &&
-            text(action)==L"Remove shortcut","Incorrect foreground grant on a source import");
+        require(saved.size()==1 && saved.contains(key) &&
+            saved.at(key).digest==model.shortcutSource(installed),
+            "Incorrect foreground grant on a source import");
         if (pass) {
             click(app,883);
             require(model.loadShortcuts().empty(),"Permission not revoked");
