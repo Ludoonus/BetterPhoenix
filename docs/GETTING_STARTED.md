@@ -350,7 +350,7 @@ The manager supports `[aria-current="page"]` with or without the `a` prefix, a w
 
 #### Style one edge
 
-In v0.1.38, replace the outline rule with the following example to put a narrow pink stripe on the left and a blue stripe on the right.
+In v0.1.39, replace the outline rule with the following example to put a narrow pink stripe on the left and a blue stripe on the right.
 
 ```css
 :root { --stripe: #f777a0; }
@@ -361,6 +361,17 @@ a[aria-current="page"] {
 ```
 
 Use `border` to set all four edges, or choose `border-top`, `border-right`, `border-bottom` or `border-left`. Each uses the same width, style and color options as the outline above. Set one side to `none` to clear just that edge. The decoration fits inside the existing link. The row size and mouse target stay the same. This works with the current-page selector only.
+
+#### Respond to hover or keyboard focus
+
+Try this with the current page link. Move the pointer over the link or use Tab to reach it. Phoenix must expose keyboard focus on the link for the second rule to match.
+
+```css
+a[aria-current="page"]:hover { border-left: 3px solid #f777a0; }
+a[aria-current="page"]:focus { outline: 2px solid #5380f5; }
+```
+
+Both states can match at once. The outline and borders leave the native click target unchanged. Hover requires a visible, unobstructed current page link directly under the pointer. Keyboard focus requires Phoenix to be in the foreground.
 
 ### Give plugin panels a shared palette
 
@@ -506,6 +517,19 @@ Open **Quick CSS**, paste the snippet below and choose **Save and apply**. With 
 Use **Details** to check the [matching selectors](#check-plugin-selectors). The width is the Phoenix client area. Each plugin view uses the same viewport. You can also match height, portrait or landscape orientation, the selected color scheme and the Windows reduced-motion preference.
 
 A conditional rule can change the layout of a plugin panel. It cannot resize Discord’s channel list, load a remote file, choose a new wallpaper or replace the global palette as you resize the window. See [responsive panels](VENCORD_COMPAT.md#responsive-panels) for syntax and limits.
+
+### Browse add-ons
+
+1. Open **Discover**. Choose **Browse BetterDiscord** to search plugins and themes, or **Browse Vencord** to [filter plugins by startup result](LOCAL_PLUGINS.md#browse-vencord).
+2. In BetterDiscord, type a name, author or description. Select **Plugins** or **Themes** to narrow the list. Check the filename, GitHub project and revision below the list.
+3. Choose **Download for review**. Check the author and name read from the file. Choose **Cancel** to return to the list or **Import 1** to keep your selection. New items start disabled.
+4. For a plugin, open **Plugins → Details** and review its access before enabling it. For a theme, choose **Enable** in **Themes**, then **Save and apply**. A theme with imports may also need [linked styles](#install-and-manage-themes).
+
+Opening Discover alone makes no catalog request. The BetterDiscord browser asks `api.betterdiscord.app` for the list. Download for review asks `raw.githubusercontent.com` for one file at the listed revision. Linked styles and wallpaper images require separate actions. A listing says what is available upstream. See [compatibility](COMPATIBILITY.md) before relying on an add-on.
+
+![BetterDiscord search and source review on the native Discover page](../assets/screenshots/betterdiscord.png)
+
+Use Ctrl+F to search. Press Down to focus the results and Enter in the list to review an item. Escape cancels an active request, clears a search or goes back. Use **Refresh** to update the list. To skip downloads, [import local files](#move-plugins-and-themes-from-betterdiscord).
 
 ### Move plugins and themes from BetterDiscord
 

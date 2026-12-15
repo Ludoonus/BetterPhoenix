@@ -1368,6 +1368,18 @@ void JsCompatRuntime::setAnimationClock(std::function<double()> now) {
     impl_->animationClock = std::move(now);
 }
 
+bool JsCompatRuntime::copySubmittedLayer(std::vector<uint8_t>& bgra,int& width,int& height) const {
+    const auto* layer=impl_;
+    if (!layer || !layer->pixels || !layer->framesRendered || layer->uploadDue ||
+        layer->layerWidth<=0 || layer->layerHeight<=0 || !overlayVisible() ||
+        GetWindowThreadProcessId(layer->overlay,nullptr)!=GetCurrentThreadId()) return false;
+    width=layer->layerWidth;
+    height=layer->layerHeight;
+    const auto* data=reinterpret_cast<const uint8_t*>(layer->pixels);
+    bgra.assign(data,data+static_cast<size_t>(width)*height*4);
+    return true;
+}
+
 bool JsCompatRuntime::animationPending() const {
     return impl_->animating || impl_->motionTimer || !impl_->frames.empty();
 }
@@ -2373,19 +2385,11 @@ R"JS(
 #include "stores.inc"
 #include "flux.inc"
 #include "webpack.inc"
+#include "local_fetch.inc"
 R"JS(
-    window.fetch = globalThis.fetch = async input => {
-        const url = String(input);
-        const blob = url.startsWith("data:") ? localWorkers().inlineBlob(url) : workerApi?.lookup(url);
-        const body = blob ? undefined : resource(url);
-        if (!blob && body === undefined) throw TypeError("This resource is unavailable offline.");
-        const read = async () => blob ? blob.text() : body;
-        const asBlob = () => blob ?? new Blob([body]);
-        return { ok: true, status: 200, url, text: read, json: async () => parse(await read()),
-            blob: async () => asBlob(), arrayBuffer: () => asBlob().arrayBuffer() };
-    };
     for (const target of [Api, Api.prototype]) {
         Object.defineProperties(target, {
+            Net: {value: net},
             React: {get: () => react().React},
             ReactDOM: {get: () => react().ReactDOM},
             ReactUtils: {get: () => react().ReactUtils},

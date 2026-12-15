@@ -18,6 +18,7 @@
 #include "plugin_details.hpp"
 #include "command_view.hpp"
 #include "addon_import.hpp"
+#include "betterdiscord_catalog.hpp"
 #include <shlobj.h>
 #include <wrl/client.h>
 #include "plugin_repository.hpp"
@@ -128,14 +129,16 @@ constexpr int kSyncPanels = 839;
 constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOptionsNext = 832, kOptionsOpen = 837, kCatalogFilter = 838;
 constexpr int kOptionAction = 840, kOptionText = 843, kOptionChoice = 846;
 constexpr int kCss = 820, kImportCss = 821, kClearCss = 822, kLinkedCss = 823, kCssMode = 824, kWallpaper = 834;
-constexpr unsigned kThemes=6;
-constexpr std::array<int,7> kNavigationOrder={0,1,kThemes,5,2,3,4};
+constexpr unsigned kThemes=6,kDiscover=7;
+constexpr int kStoreBrowse=910,kStoreVencord=911,kStoreSearch=912,kStoreKind=913;
+constexpr int kStoreList=914,kStoreReview=915,kStoreBack=916,kStoreRefresh=917;
+constexpr std::array<int,8> kNavigationOrder={0,1,kThemes,5,2,kDiscover,3,4};
 constexpr int kLayerAdd=850, kLayerUrl=851, kLayerLink=852, kLayerList=853, kLayerToggle=854;
 constexpr int kLayerUp=855, kLayerDown=856, kLayerRemove=857, kLayerUndo=858;
 using ThemeSource = std::shared_ptr<const bp::theme_library::Source>;
 constexpr std::array<const wchar_t*,4> kCssModes={L"dark",L"light",L"darker",L"midnight"};
 constexpr auto& kColorNames=bp::theme_report::colorNames;
-constexpr std::array<const wchar_t*, 7> kPageNames = { L"Appearance", L"Background", L"Plugins", L"Client", L"Updates", L"Quick CSS", L"Themes" };
+constexpr std::array<const wchar_t*, 8> kPageNames = { L"Appearance", L"Background", L"Plugins", L"Client", L"Updates", L"Quick CSS", L"Themes", L"Discover" };
 
 struct Options {
     bp::fs::path workspace;
@@ -247,6 +250,7 @@ Options parseOptions() {
                 else if (page == L"updates") result.page = 4;
                 else if (page == L"quick-css") result.page = 5;
                 else if (page == L"themes") result.page = kThemes;
+            else if (page == L"discover") result.page = kDiscover;
                 else throw std::runtime_error("Page must be appearance, background, plugins, client, updates, themes or quick-css.");
             } else if (option == L"--quit-after-ms" && i + 1 < count) {
                 std::size_t consumed = 0;
@@ -321,10 +325,11 @@ HICON makeIcon() {
     return icon;
 }
 
-enum class ResultKind { PluginSwitch, PluginData, ReadAddons, InstallAddons, Links, Repository, Configure, SettingViews, Image, Scan, Refresh, Save, PluginThemes, Export, Launch };
+enum class ResultKind { PluginSwitch, PluginData, ReadAddons, InstallAddons, Links, Repository, Store, StoreFile, Configure, SettingViews, Image, Scan, Refresh, Save, PluginThemes, Export, Launch };
 struct Result {
     ResultKind kind = ResultKind::Save;
     bp::repository::Catalog catalog;
+    bp::store::Catalog store;
     std::shared_ptr<bp::addon_import::Review> addons;
     std::optional<bp::theme_source::Sheet> folderTheme;
     std::vector<std::wstring> installErrors;
@@ -433,7 +438,7 @@ public:
             appliedPins_=css.mappedColors|theme_.overrideMask();
             appliedMode_=appearanceMode(theme_);
             installPanelAppearance(css);
-            outline_=css.currentLink.value_or(bp::navigation::Outline{});
+            outline_=css.currentLink.value_or(bp::navigation::LinkStyles{});
         } catch (const std::exception&) {
             // A bad externally edited sheet must not block startup. The editor
             // reports the error after the controls have been created.
@@ -537,6 +542,10 @@ public:
                     }
                 }
             }
+            if (page_==kDiscover && message.message==WM_KEYDOWN && !updateRestarting_ &&
+                message.hwnd==GetFocus() && GetKeyState(VK_MENU)>=0 &&
+                storeKey(message.hwnd,message.wParam,(GetKeyState(VK_CONTROL)&0x8000)!=0,
+                         (message.lParam & (1LL<<30))!=0)) continue;
             if (message.message==WM_KEYDOWN && !busy_ && !updateRestarting_) {
                 const auto key=message.wParam;
                 const bool ctrl=(GetKeyState(VK_CONTROL)&0x8000)!=0;
@@ -692,7 +701,7 @@ private:
     bp::plugin_client::Choice pluginClient_;
     bp::plugin_client::QuitWait quitWait_;
     bp::navigation::Layer navigation_;
-    bp::navigation::Outline outline_{};
+    bp::navigation::LinkStyles outline_{};
     bool navigating_{};
     ULONGLONG nextInventoryCheck_ = 0;
     std::wstring connectionText_;
@@ -709,6 +718,8 @@ private:
     std::unique_ptr<bp::PluginArchive> archive_;
     std::vector<bp::repository::Details> catalog_;
     bool browsing_=false;
+    bool storeControls_=false,storeOpen_=false,loadingStore_=false;
+    bp::store::Catalog store_;
     bool importControls_=false,installingAddons_=false,readingAddons_=false;
     unsigned importPage_=2;
     std::shared_ptr<bp::addon_import::Review> importReview_;
@@ -790,6 +801,7 @@ private:
         SendMessageW(control(kLayerList),LB_SETITEMHEIGHT,0,scale(47));
         SendMessageW(control(kReportList),LB_SETITEMHEIGHT,0,scale(36));
         if (importControls_) SendMessageW(control(kImportList),LB_SETITEMHEIGHT,0,scale(51));
+        sizeStore();
         if (commandControls_) sizeCommandChoices();
         SendMessageW(control(kPluginShortcut),CB_SETITEMHEIGHT,0,scale(28));
         SendMessageW(control(kPluginShortcut),CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),scale(29));
@@ -1063,6 +1075,7 @@ private:
         move(kImportFolder,width_-304,height_-60,122,36);
         show(kImportFolder,listing);
         layoutImport(left,content);
+        layoutStore(left,content);
         if (report_ && !themes && page_!=5) closeReport();
         move(kReport,width_-304,height_-60,122,36);
         SetWindowTextW(control(kReport),report_ ? L"Back" : L"Details");
@@ -1231,6 +1244,12 @@ private:
             if (id == kAutomaticUpdates || id == kCheckUpdates) enabled = !updateBusy_ && updatesLoaded_;
             if (id == kApplyUpdate) enabled = !updateBusy_ && !busy_ && updatesLoaded_ && pendingUpdate_.has_value() && !dirty_;
             if (id == kUpdateStatus) enabled = true;
+            if (id==kStoreBrowse || id==kStoreRefresh) {
+                const bool cancel=loadingStore_ && (storeOpen_==(id==kStoreRefresh));
+                if (cancel) enabled=!cancelLinks_.load();
+                caption(child,cancel ? L"Cancel" : id==kStoreBrowse ? L"Browse BetterDiscord" : L"Refresh");
+            }
+            if (id==kStoreReview) enabled=enabled && storeSelection();
             if (id==kPluginBrowse) {
                 if (browsing_) enabled=!cancelLinks_.load();
                 caption(child,browsing_ ? L"Cancel" : L"Browse Vencord");
@@ -1532,6 +1551,14 @@ private:
                 return;
             }
         }
+        if (result->kind==ResultKind::Store || result->kind==ResultKind::StoreFile) {
+            loadingStore_=false;
+            if (cancelLinks_.load() || page_!=kDiscover) {
+                setMessage(L"Cancelled. No add-ons were imported.");
+                refreshEnabled();
+                return;
+            }
+        }
         if (result->kind==ResultKind::Repository) {
             browsing_=false;
             if (cancelLinks_.load() || page_!=2) {
@@ -1577,6 +1604,17 @@ private:
             case ResultKind::PluginData:
                 setMessage(L"Verified data saved. Choose Enable to start the plugin."); break;
             case ResultKind::PluginSwitch: break; // Completed above, including transaction errors.
+            case ResultKind::Store: {
+                const auto* selected=storeSelection();
+                const auto id=selected ? selected->id : std::string{};
+                SendMessageW(control(kStoreList),LB_RESETCONTENT,0,0);
+                store_=std::move(result->store);
+                showStore(id);
+                break;
+            }
+            case ResultKind::StoreFile:
+                openImport(std::move(result->addons));
+                break;
             case ResultKind::ReadAddons:
                 if (result->folderTheme) previewCss(std::move(*result->folderTheme),result->toLibrary);
                 else openImport(std::move(result->addons));
@@ -2259,7 +2297,7 @@ private:
                 return;
             }
             installPanelAppearance(result);
-            outline_=result.currentLink.value_or(bp::navigation::Outline{});
+            outline_=result.currentLink.value_or(bp::navigation::LinkStyles{});
             syncNavigation();
             cssPalette_=result.theme.colors;
             cssColorMask_=result.mappedColors;
@@ -2539,6 +2577,7 @@ private:
     }
 #include "command_window.inc"
 #include "addon_import_window.inc"
+#include "betterdiscord_window.inc"
     void layoutOptions(int left, int content) {
         const bool open = page_ == 2 && !optionsId_.empty();
         move(kLogRefresh, left + content - 110, 120, 110, 36); show(kLogRefresh, open && viewingLog_);
@@ -3319,6 +3358,7 @@ private:
             readingAddons_=false;
             closeImport();
             if (browsing_ && id!=kNavFirst+2) cancelLinks_.store(true);
+            if (loadingStore_ && id!=kNavFirst+static_cast<int>(kDiscover)) cancelLinks_.store(true);
             closeOptions();
             if (archive_) { showArchive(nullptr); refreshPlugins(); setMessage(L""); }
             closeReport();
@@ -3338,6 +3378,7 @@ private:
             return;
         }
         if (updateRestarting_ && id != kOpenFiles) return;
+        if (id>=kStoreBrowse && id<=kStoreRefresh) { storeCommand(id,notification); return; }
         if (id==kImportFolder && !busy_ && !importReview_) { chooseAddonFolder(); return; }
         if (importReview_ && id!=kOpenFiles) {
             if (busy_) return;
@@ -3561,6 +3602,7 @@ private:
         const bool pressed = (item.itemState & ODS_SELECTED) != 0;
         const bool focused = (item.itemState & ODS_FOCUS) != 0;
         if (id==kImportList) { drawImport(item,pressed,focused); return; }
+        if (id==kStoreList) { drawStore(item,pressed,focused); return; }
         if (id==kReportList) {
             auto bounds=item.rcItem;
             fillRect(item.hDC,bounds,pressed ? RGB(65,47,53) : kControl);
@@ -3661,7 +3703,7 @@ private:
             if (focused) DrawFocusRect(item.hDC,&bounds);
             return;
         }
-        if (id==kCssMode || id==kMusicSource || id==kPluginShortcut || id==kCatalogFilter || id==kCommandList ||
+        if (id==kCssMode || id==kMusicSource || id==kPluginShortcut || id==kCatalogFilter || id==kStoreKind || id==kCommandList ||
             id==kCommandChoice || id==kCommandChoice+1) {
             const bool highlight=pressed && !(item.itemState & ODS_COMBOBOXEDIT);
             auto bounds=item.rcItem;
@@ -3678,8 +3720,9 @@ private:
             return;
         }
         const bool nav = id >= kNavFirst && id < kNavFirst + static_cast<int>(kPageNames.size());
-        const bool selectedNav = nav && static_cast<unsigned>(id - kNavFirst) == page_;
-        const bool primary = id == kImportCommit || id == kPluginCommands || id == kCommandRun || id == kArchiveAdd || id == kSave || id == kLaunch || id == kApplyUpdate ||
+        const auto currentPage=importReview_ ? importPage_ : page_;
+        const bool selectedNav = nav && static_cast<unsigned>(id - kNavFirst) == currentPage;
+        const bool primary = id==kStoreReview || id == kImportCommit || id == kPluginCommands || id == kCommandRun || id == kArchiveAdd || id == kSave || id == kLaunch || id == kApplyUpdate ||
             (id==kScan && needsPhoenixSetup());
         COLORREF fill = nav ? kSidebar : kControl;
         COLORREF border = nav ? kSidebar : kBorder;
@@ -3777,8 +3820,8 @@ private:
         text(dc, L"BetterPhoenix", rect(57, 31, 132, 28), strong_, kText);
         text(dc, L"DESKTOP", rect(26, 68, 158, 18), small_, kMuted);
         const int left = 230, content = std::max(600, width_ - 262);
-        text(dc, importReview_ ? L"Review add-ons" : report_ ? L"Theme details" : page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, 30, content - 215, 39), heading_, kText);
-        const std::array<const wchar_t*, 7> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", L"Edit overrides or import a copy. Use Themes to keep the original separate.", L"Enabled themes apply from top to bottom. Quick CSS comes last." };
+        text(dc, importReview_ ? L"Review add-ons" : report_ ? L"Theme details" : page_==kDiscover && storeOpen_ ? L"BetterDiscord" : page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, 30, content - 215, 39), heading_, kText);
+        const std::array<const wchar_t*, 8> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", L"Edit overrides or import a copy. Use Themes to keep the original separate.", L"Enabled themes apply from top to bottom. Quick CSS comes last.",storeOpen_ ? L"Community plugins and themes. Phoenix support varies by add-on." : L"Choose a source to browse. New imports start disabled." };
         if (importReview_) label(dc,L"Choose files to copy. Click a row or press Space to change your selection.",left,76,content);
         else if (report_) label(dc,report_->summary,left,76,content);
         else if (page_==2 && !catalog_.empty()) label(dc,
@@ -3821,6 +3864,8 @@ private:
             label(dc, std::to_wstring(static_cast<int>(std::lround(theme_.panelOpacity * 100))) + L"%", left + content - 73, 575, 73, 22, true, kAccent);
         } else if (importReview_) {
             paintImport(dc,left,content);
+        } else if (page_==kDiscover) {
+            paintStore(dc,left,content);
         } else if (page_ == 2 && archive_) {
             const bool empty = SendMessageW(control(kPluginList),LB_GETCOUNT,0,0)==0;
             const auto row=SendMessageW(control(kPluginList),LB_GETCURSEL,0,0);
@@ -4049,7 +4094,10 @@ private:
             }
             if (importReview_) closeImport();
             if (report_) { closeReport(); layout(); }
-            if (paths.size()>1) { reviewAddons(std::move(paths)); return 0; }
+            if (paths.size()>1 || (page_==kDiscover && (bp::bd::script(paths.front()) ||
+                !_wcsicmp(paths.front().extension().c_str(),L".css")))) {
+                reviewAddons(std::move(paths)); return 0;
+            }
             const auto& file=paths.front();
             const auto base=file.filename();
             std::error_code ec;
@@ -4183,7 +4231,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR commandLine, i
         } else {
             Options options = parseOptions();
             if (options.help) {
-                std::fwprintf(stdout, L"BetterPhoenix native desktop manager\nUsage: betterphoenix.exe [--workspace <folder>] [--page appearance|background|themes|plugins|client|updates|quick-css] [--install-plugin <absolute-path>] [--import-image <absolute-path>] [--import-css <absolute-path>] [--client-path <absolute-exe>] [--no-update-check] [--safe-mode] [--no-plugin-windows] [--quit-after-ms <100..3600000>]\nWithout --workspace, packaged apps use their adjacent data folder. --client-path selects a client without starting it. --safe-mode pauses plugin startup without changing saved switches. --no-plugin-windows hides plugin windows only. --no-update-check skips automatic checks. Check now remains available.\n");
+                std::fwprintf(stdout, L"BetterPhoenix native desktop manager\nUsage: betterphoenix.exe [--workspace <folder>] [--page appearance|background|themes|plugins|discover|client|updates|quick-css] [--install-plugin <absolute-path>] [--import-image <absolute-path>] [--import-css <absolute-path>] [--client-path <absolute-exe>] [--no-update-check] [--safe-mode] [--no-plugin-windows] [--quit-after-ms <100..3600000>]\nWithout --workspace, packaged apps use their adjacent data folder. --client-path selects a client without starting it. --safe-mode pauses plugin startup without changing saved switches. --no-plugin-windows hides plugin windows only. --no-update-check skips automatic checks. Check now remains available.\n");
                 result = 0;
             } else {
                 if (options.workspace.empty()) options.workspace = findWorkspace();

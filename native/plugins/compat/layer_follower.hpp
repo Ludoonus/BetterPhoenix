@@ -29,6 +29,28 @@ struct LayerAnchor {
     }
 };
 
+// A real drag can pause between moves. Stay responsive through a short
+// pause. After that, renew the slower checks only for the exact window
+// that is still in a Windows move or resize loop.
+class LayerMovementPace {
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point fastUntil_{},until_{};
+public:
+    void begin(Clock::time_point now) {
+        fastUntil_=now+std::chrono::milliseconds(24);
+        until_=now+std::chrono::milliseconds(128);
+    }
+    template<class StillMoving>
+    std::chrono::microseconds next(Clock::time_point now,StillMoving moving) {
+        using namespace std::chrono_literals;
+        if (now>=until_) {
+            if (!moving()) return 0us;
+            until_=now+96ms;
+        }
+        return now<fastUntil_ ? 500us : 2000us;
+    }
+};
+
 // WinEvents can arrive after the client has already moved. During a
 // drag, use a one-shot timer to catch the new bounds between events. The
 // observer thread owns this state. Late, duplicate events cannot extend a
@@ -37,13 +59,22 @@ class LayerMovementWatch {
     using Clock=std::chrono::steady_clock;
     HANDLE timer_{};
     RECT last_{};
-    Clock::time_point until_{};
+    LayerMovementPace pace_;
     bool armed_{};
-    void schedule() {
-        if (!timer_ || armed_ || Clock::now()>=until_) return;
+    void schedule(Clock::time_point now,HWND window) {
+        if (!timer_ || armed_) return;
+        const auto interval=pace_.next(now,[&]{return window && moving(window);});
+        if (!interval.count()) return;
         LARGE_INTEGER due{};
-        due.QuadPart=-10000; // one millisecond, relative
+        due.QuadPart=-10*interval.count(); // Relative 100 ns units.
         armed_=SetWaitableTimer(timer_,&due,0,nullptr,nullptr,FALSE)!=FALSE;
+    }
+    static bool moving(HWND window) {
+        GUITHREADINFO state{};
+        state.cbSize=sizeof(state);
+        const auto thread=GetWindowThreadProcessId(window,nullptr);
+        return thread && GetGUIThreadInfo(thread,&state) && (state.flags&GUI_INMOVESIZE) &&
+               state.hwndMoveSize==window;
     }
 public:
     LayerMovementWatch()=default;
@@ -58,8 +89,9 @@ public:
             TIMER_MODIFY_STATE|SYNCHRONIZE);
     }
     void begin() {
-        until_=Clock::now()+std::chrono::milliseconds(48);
-        schedule();
+        const auto now=Clock::now();
+        pace_.begin(now);
+        schedule(now,nullptr);
     }
     // A client-area change within a stationary frame still needs the
     // normal notification. A timer tick only acts on changed bounds.
@@ -73,7 +105,7 @@ public:
             begin();
             return true;
         }
-        if (!event) schedule();
+        if (!event) schedule(Clock::now(),window);
         return event;
     }
 };

@@ -28,18 +28,52 @@ struct Outline {
     }
 };
 
-// Map only selectors supported by the native role. A longer compound or an
-// ancestor requires more information than the current-page marker provides.
-inline unsigned specificity(std::string_view text) {
-    const bool link=text.starts_with("a[");
-    if (link) text.remove_prefix(1);
-    if (!text.starts_with('[') || !text.ends_with(']')) return 0;
-    const auto eq=text.find('=');
-    if (eq==text.npos || quick_css::syntax::strip(text.substr(1,eq-1))!="aria-current") return 0;
-    const auto value=quick_css::syntax::strip(text.substr(eq+1,text.size()-eq-2));
-    if (value!="page" && value!="\"page\"" && value!="'page'") return 0;
-    return link ? 101 : 100;
-}
+inline constexpr unsigned hoverFlag=1, focusFlag=2, stateCount=4;
+
+struct LinkStyles {
+    std::array<Outline,stateCount> states{};
+    const Outline& resolve(bool hover=false,bool focus=false) const {
+        return states[(hover?hoverFlag:0u) | (focus?focusFlag:0u)];
+    }
+    bool tracksHover() const {
+        return resolve()!=resolve(true) || resolve(false,true)!=resolve(true,true);
+    }
+    bool tracksFocus() const {
+        return resolve()!=resolve(false,true) || resolve(true)!=resolve(true,true);
+    }
+    bool active() const {
+        for (const auto& state:states) if (state.active()) return true;
+        return false;
+    }
+};
+
+// Compute specificity separately for each combination. In a selector list
+// only a selector that matches the current state contributes to its rank.
+struct LinkRanks {
+    std::array<unsigned,stateCount> values{};
+    void include(std::string_view text) {
+        const bool link=text.starts_with("a[");
+        if (link) text.remove_prefix(1);
+        if (!text.starts_with('[')) return;
+        const auto close=text.find(']');
+        const auto eq=text.find('=');
+        if (close==text.npos || eq==text.npos || eq>=close ||
+            quick_css::syntax::strip(text.substr(1,eq-1))!="aria-current") return;
+        const auto value=quick_css::syntax::strip(text.substr(eq+1,close-eq-1));
+        if (value!="page" && value!="\"page\"" && value!="'page'") return;
+        text.remove_prefix(close+1);
+        unsigned needs=0, rank=link?101:100;
+        while (!text.empty()) {
+            if (text.starts_with(":hover") && !(needs&hoverFlag)) needs|=hoverFlag;
+            else if (text.starts_with(":focus") && !(needs&focusFlag)) needs|=focusFlag;
+            else return;
+            text.remove_prefix(6);
+            rank+=100;
+        }
+        for (unsigned i=0;i<stateCount;++i)
+            if ((i&needs)==needs && rank>values[i]) values[i]=rank;
+    }
+};
 
 inline std::optional<Stroke> parse(std::string_view value) {
     if (value=="none" || value=="0") return Stroke{};

@@ -18,6 +18,7 @@
 #include <map>
 #include <optional>
 #include <sstream>
+#include <tuple>
 
 // Global colors and plugin styles have separate targets. Neither loads remote resources.
 namespace bp::quick_css {
@@ -46,7 +47,7 @@ struct Result {
     std::optional<linked_css::Link> wallpaper;
     std::string localImage,gradient;
     phoenix_wallpaper::Framing imageFrame;
-    std::optional<navigation::Outline> currentLink;
+    std::optional<navigation::LinkStyles> currentLink;
     wallpaper::Filters filters;
     bp::css::Color nativeColor(size_t slot) const {
         const auto rgb=theme.colors.at(slot);
@@ -166,7 +167,8 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     std::string rootCss;
     std::map<std::string,Variables> layers;
     const std::string imageKey="background-image";
-    Variables bodyVars, navigationRules;
+    Variables bodyVars;
+    std::array<Variables,navigation::stateCount> navigationRules;
     std::array<std::map<std::string,Variables>,static_cast<size_t>(surface::Element::count)> surfaces;
     size_t surfaceDeclarations=0;
     bool surfaceLimit=false;
@@ -249,7 +251,8 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         std::string propertyNames;
         syntax::Scope match;
         std::string selectors,properties;
-        unsigned count=0, linkRank=0;
+        unsigned count=0;
+        navigation::LinkRanks linkRanks;
         std::vector<surface::Match> subjects;
         bool panelEligible=target!=Target::paletteOnly;
         syntax::selectors(raw,[&](std::string_view part) {
@@ -267,7 +270,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 panelEligible=false;
                 return;
             }
-            if (!nesting && !mediaDepth) linkRank=std::max(linkRank,navigation::specificity(part));
+            if (!plugin && !nesting && !mediaDepth) linkRanks.include(part);
             if (!selectors.empty()) selectors+=',';
             selectors+=part=="html" ? ":root" : part;
             ++count;
@@ -393,10 +396,14 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 // A border may apply both to the selected native link and to
                 // a plugin-owned element. Forward it to the two targets independently.
                 bool onLink=false;
-                if (!group && panelEligible && linkRank) {
+                if (!group && panelEligible) {
                     const auto add=[&](const std::string& name) {
-                        assign(navigationRules,name,{value,start,important,false,linkRank,false,false,origin()});
-                        onLink=true;
+                        for (unsigned state=0;state<navigation::stateCount;++state) {
+                            const auto rank=linkRanks.values[state];
+                            if (!rank) continue;
+                            assign(navigationRules[state],name,{value,start,important,false,rank,false,false,origin()});
+                            onLink=true;
+                        }
                     };
                     if (key=="outline") add(key);
                     else if (key.starts_with("border")) {
@@ -593,21 +600,29 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             result.panelCss=std::move(merged);
         }
     }
-    for (const auto& [name,rule]:navigationRules) {
-        start=rule.line;
-        std::optional<navigation::Stroke> paint;
-        try {
-            paint=navigation::parse(resolve(rule.value,bodyVars,&vars));
-        } catch (const std::runtime_error&) { /* Report missing variables with the source line. */ }
-        if (!paint) { gap(rule.line,name,rule.origin); continue; }
-        if (!result.currentLink) result.currentLink.emplace();
-        auto& link=*result.currentLink;
-        if (name=="outline") {
-            link.width=paint->width;
-            link.color=paint->color;
-        } else {
-            for (size_t i=0;i<navigation::sideKeys.size();++i)
-                if (name==navigation::sideKeys[i]) link.edges[i]=*paint;
+    // Each declaration can win in up to four states. Keep its diagnostic
+    // anchored to its source once, even when multiple states share it.
+    std::set<std::tuple<unsigned,unsigned,std::string>> reportedEdges;
+    for (unsigned state=0;state<navigation::stateCount;++state) {
+        for (const auto& [name,rule]:navigationRules[state]) {
+            start=rule.line;
+            std::optional<navigation::Stroke> paint;
+            try {
+                paint=navigation::parse(resolve(rule.value,bodyVars,&vars));
+            } catch (const std::runtime_error&) { /* Report missing variables with the source line. */ }
+            if (!paint) {
+                if (reportedEdges.emplace(rule.origin,rule.line,name).second) gap(rule.line,name,rule.origin);
+                continue;
+            }
+            if (!result.currentLink) result.currentLink.emplace();
+            auto& link=result.currentLink->states[state];
+            if (name=="outline") {
+                link.width=paint->width;
+                link.color=paint->color;
+            } else {
+                for (size_t i=0;i<navigation::sideKeys.size();++i)
+                    if (name==navigation::sideKeys[i]) link.edges[i]=*paint;
+            }
         }
     }
     // Only project a single unambiguous use of the wallpaper variable.

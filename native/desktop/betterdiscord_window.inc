@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: Apache-2.0
+// Shared manager controls and worker queue. Discovery never starts an add-on.
+    void ensureStore() {
+        if (storeControls_) return;
+        button(L"Browse BetterDiscord",kStoreBrowse);
+        button(L"Browse Vencord",kStoreVencord);
+        const auto search=add(L"EDIT",L"",ES_AUTOHSCROLL,kStoreSearch,WS_EX_CLIENTEDGE);
+        SendMessageW(search,EM_SETLIMITTEXT,128,0);
+        SendMessageW(search,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"Search names, authors and descriptions"));
+        const auto filter=add(L"COMBOBOX",L"Type",CBS_DROPDOWNLIST | CBS_HASSTRINGS |
+            CBS_OWNERDRAWFIXED | WS_VSCROLL,kStoreKind);
+        for (auto name:{L"All add-ons",L"Plugins",L"Themes"})
+            SendMessageW(filter,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name));
+        SendMessageW(filter,CB_SETCURSEL,0,0);
+        add(L"LISTBOX",L"BetterDiscord add-ons",LBS_NOTIFY | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED |
+            LBS_NOINTEGRALHEIGHT | WS_VSCROLL,kStoreList,WS_EX_CLIENTEDGE);
+        button(L"Download for review",kStoreReview);
+        button(L"Back",kStoreBack);
+        button(L"Refresh",kStoreRefresh);
+        for (int id=kStoreBrowse;id<=kStoreRefresh;++id)
+            SendMessageW(control(id),WM_SETFONT,reinterpret_cast<WPARAM>(body_),TRUE);
+        storeControls_=true;
+        sizeStore();
+    }
+    void sizeStore() {
+        if (!storeControls_) return;
+        SendMessageW(control(kStoreList),LB_SETITEMHEIGHT,0,scale(52));
+        SendMessageW(control(kStoreKind),CB_SETITEMHEIGHT,0,scale(28));
+        SendMessageW(control(kStoreKind),CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),scale(29));
+    }
+    int storeActionsTop() const { return height_-134; }
+    void layoutStore(int left,int content) {
+        if (page_==kDiscover) ensureStore();
+        if (!storeControls_) return;
+        const bool landing=page_==kDiscover && !storeOpen_;
+        const bool listing=page_==kDiscover && storeOpen_;
+        move(kStoreBrowse,left+content-214,153,194,38);
+        move(kStoreVencord,left+content-214,277,194,38);
+        show(kStoreBrowse,landing);
+        show(kStoreVencord,landing);
+        move(kStoreSearch,left,122,content-196,36);
+        move(kStoreKind,left+content-184,122,184,180);
+        const int actions=storeActionsTop();
+        move(kStoreList,left,174,content,std::max(52,actions-270));
+        if (listing) {
+            // Use the actual client height after borders and DPI scaling.
+            // Fit whole rows instead of clipping the last description.
+            const auto list=control(kStoreList);
+            RECT area{};
+            if (GetClientRect(list,&area) && area.bottom>0) {
+                const int rows=std::max(1,static_cast<int>(area.bottom)/scale(52));
+                const int height=std::min(255,static_cast<int>(area.bottom)/rows);
+                if (SendMessageW(list,LB_GETITEMHEIGHT,0,0)!=height)
+                    SendMessageW(list,LB_SETITEMHEIGHT,0,height);
+            }
+        }
+        move(kStoreReview,left,actions,186,38);
+        move(kStoreBack,left+198,actions,96,38);
+        move(kStoreRefresh,left+content-110,actions,110,38);
+        for (int id=kStoreSearch;id<=kStoreRefresh;++id) show(id,listing);
+    }
+    const bp::store::Listing* storeEntry(LRESULT row) const {
+        if (row<0 || !storeControls_) return nullptr;
+        const auto index=SendMessageW(control(kStoreList),LB_GETITEMDATA,static_cast<WPARAM>(row),0);
+        if (index<0 || static_cast<size_t>(index)>=store_.entries.size()) return nullptr;
+        return &store_.entries[static_cast<size_t>(index)];
+    }
+    const bp::store::Listing* storeSelection() const {
+        return storeControls_ && storeOpen_ ? storeEntry(SendMessageW(control(kStoreList),LB_GETCURSEL,0,0)) : nullptr;
+    }
+    void filterStore(std::string_view keep={}) {
+        if (page_!=kDiscover || !storeOpen_) return;
+        const auto list=control(kStoreList);
+        const auto filter=SendMessageW(control(kStoreKind),CB_GETCURSEL,0,0);
+        wchar_t search[129]{};
+        GetWindowTextW(control(kStoreSearch),search,129);
+        const auto compact=searchName(search);
+        const auto matches=[&](const std::wstring& field) {
+            return !field.empty() && FindStringOrdinal(FIND_FROMSTART,field.c_str(),-1,search,-1,TRUE)>=0;
+        };
+        LRESULT selected=0;
+        SendMessageW(list,WM_SETREDRAW,FALSE,0);
+        SendMessageW(list,LB_RESETCONTENT,0,0);
+        for (size_t i=0;i<store_.entries.size();++i) {
+            const auto& item=store_.entries[i];
+            if ((filter==1 && item.theme) || (filter==2 && !item.theme)) continue;
+            if (*search && !matches(item.name) && !matches(item.author) && !matches(item.description) &&
+                !matches(item.file) && (compact.empty() || searchName(item.name).find(compact)==std::wstring::npos)) continue;
+            const auto value=item.name+(item.theme ? L"   ·   Theme" : L"   ·   Plugin")+
+                (item.author.empty()?L"":L"   ·   "+item.author)+L"   "+item.description;
+            const auto row=SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(value.c_str()));
+            if (item.id==keep) selected=row;
+            if (row<0 || SendMessageW(list,LB_SETITEMDATA,row,static_cast<LPARAM>(i))==LB_ERR) {
+                SendMessageW(list,LB_RESETCONTENT,0,0);
+                setMessage(L"Could not display the list. Try refreshing.",true);
+                break;
+            }
+        }
+        SendMessageW(list,LB_SETCURSEL,selected,0);
+        SendMessageW(list,WM_SETREDRAW,TRUE,0);
+        InvalidateRect(list,nullptr,TRUE);
+        refreshEnabled();
+        invalidate();
+    }
+    void showStore(std::string_view keep={}) {
+        storeOpen_=true;
+        layout();
+        filterStore(keep);
+        if (GetForegroundWindow()==hwnd_) SetFocus(control(kStoreSearch));
+        const auto skipped=store_.skipped;
+        setMessage(skipped ? std::to_wstring(skipped)+L" invalid or duplicate listings skipped." :
+            L"Review an add-on before importing it.");
+    }
+    void loadStore() {
+        if (busy_ || closing_ || updateRestarting_ || page_!=kDiscover) return;
+        cancelLinks_.store(false);
+        loadingStore_=true;
+        startJob(ResultKind::Store,L"Loading the BetterDiscord catalog...",[this](Result& result) {
+            bp::linked_css::Download fetch(cancelLinks_);
+            result.store=bp::store::parse(fetch(bp::store::endpoint,bp::store::maxListBytes));
+        });
+    }
+    void downloadListing() {
+        const auto* selected=storeSelection();
+        if (!selected || busy_ || closing_ || updateRestarting_ || page_!=kDiscover) return;
+        cancelLinks_.store(false);
+        loadingStore_=true;
+        startJob(ResultKind::StoreFile,L"Downloading the selected file from GitHub...",
+            [this,entry=*selected,layers=theme_.layers](Result& result) {
+                bp::linked_css::Download fetch(cancelLinks_);
+                auto review=bp::store::review(workspace_,entry,layers,
+                    [&](const auto& link,size_t limit){ return fetch(link,limit); });
+                result.addons=std::make_shared<bp::addon_import::Review>(std::move(review));
+            });
+    }
+    void storeCommand(int id,int notification) {
+        if (page_!=kDiscover || closing_ || !storeControls_) return;
+        if (loadingStore_) {
+            if (notification==BN_CLICKED && (id==(storeOpen_?kStoreRefresh:kStoreBrowse))) {
+                cancelLinks_.store(true);
+                setMessage(L"Cancelling download...");
+                refreshEnabled();
+            }
+            return;
+        }
+        if (busy_ || updateRestarting_) return;
+        if (!storeOpen_) {
+            if (notification!=BN_CLICKED) return;
+            if (id==kStoreBrowse) {
+                if (store_.entries.empty()) loadStore();
+                else showStore();
+            } else if (id==kStoreVencord) {
+                page_=2;
+                layout();
+                refreshPlugins();
+                browseRepository();
+            }
+            return;
+        }
+        if (id==kStoreBack && notification==BN_CLICKED) {
+            storeOpen_=false;
+            layout();
+            setMessage(L"");
+            if (GetForegroundWindow()==hwnd_) SetFocus(control(kStoreBrowse));
+        } else if (id==kStoreRefresh && notification==BN_CLICKED) loadStore();
+        else if (id==kStoreReview && notification==BN_CLICKED) downloadListing();
+        else if ((id==kStoreSearch && notification==EN_CHANGE) ||
+                 (id==kStoreKind && notification==CBN_SELCHANGE)) filterStore();
+        else if (id==kStoreList && notification==LBN_SELCHANGE) {
+            refreshEnabled();
+            invalidate();
+        }
+    }
+    bool storeKey(HWND focus,WPARAM key,bool ctrl,bool repeat) {
+        if (loadingStore_ && key==VK_ESCAPE && !ctrl) {
+            if (!repeat) storeCommand(storeOpen_?kStoreRefresh:kStoreBrowse,BN_CLICKED);
+            return true;
+        }
+        if (!storeOpen_ || busy_ || SendMessageW(control(kStoreKind),CB_GETDROPPEDSTATE,0,0)) return false;
+        const auto search=control(kStoreSearch),list=control(kStoreList);
+        if (ctrl && key=='F') {
+            SetFocus(search);
+            SendMessageW(search,EM_SETSEL,0,-1);
+        } else if (!ctrl && key==VK_ESCAPE) {
+            if (!repeat) {
+                if (GetWindowTextLengthW(search)) { SetWindowTextW(search,L""); SetFocus(search); }
+                else storeCommand(kStoreBack,BN_CLICKED);
+            }
+        } else if (!ctrl && key==VK_RETURN && focus==list) {
+            if (!repeat) downloadListing();
+        } else if (!ctrl && focus==search && (key==VK_DOWN || key==VK_RETURN)) {
+            if (storeSelection()) SetFocus(list);
+        } else return false;
+        return true;
+    }
+    void drawStore(const DRAWITEMSTRUCT& item,bool selected,bool focus) {
+        auto bounds=item.rcItem;
+        fillRect(item.hDC,bounds,selected ? RGB(62,46,52) : kControl);
+        if (item.itemID==static_cast<UINT>(-1)) return;
+        const auto* row=storeEntry(item.itemID);
+        if (!row) return;
+        auto name=bounds,detail=bounds,kind=bounds;
+        name.left+=scale(14);
+        name.right-=scale(100);
+        name.bottom=name.top+scale(29);
+        detail.left=name.left;
+        detail.right-=scale(14);
+        detail.top+=scale(23);
+        const int inset=std::max(0,static_cast<int>(bounds.bottom-bounds.top)-scale(52))/2;
+        OffsetRect(&name,0,inset);
+        detail.top+=inset;
+        kind.top+=inset;
+        kind.left=name.right;
+        kind.right=detail.right;
+        kind.bottom=name.bottom;
+        text(item.hDC,row->name+(row->author.empty()?L"":L"    ·    "+row->author),name,strong_,selected?kAccent:kText);
+        text(item.hDC,row->description,detail,small_,kMuted);
+        text(item.hDC,row->theme?L"Theme":L"Plugin",kind,small_,kLavender,
+            DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);
+        if (focus) DrawFocusRect(item.hDC,&bounds);
+    }
+    void paintStore(HDC dc,int left,int content) {
+        if (!storeOpen_) {
+            const auto card=[&](int y,const wchar_t* title,const wchar_t* line,const wchar_t* host) {
+                roundedRect(dc,rect(left,y,content,106),kCard,kBorder,scale(14));
+                label(dc,title,left+20,y+14,content-242,24,true,kText);
+                label(dc,line,left+20,y+42,content-242,22);
+                text(dc,host,rect(left+20,y+67,content-240,22),small_,kLavender);
+            };
+            card(120,L"BetterDiscord",L"Find original plugins and themes.",L"Catalog from api.betterdiscord.app");
+            card(244,L"Vencord",L"Browse plugins by compatibility.",L"Verified source from GitHub");
+            label(dc,L"Already have files?",left,386,content,26,true,kText);
+            label(dc,L"Drop a plugin, a theme or your BetterDiscord folder here to review it.",left,414,content);
+            return;
+        }
+        const int detailTop=storeActionsTop()-85;
+        const auto* item=storeSelection();
+        if (!item) {
+            label(dc,L"No matches. Try a different name or choose All add-ons.",left,detailTop,content);
+            return;
+        }
+        const auto count=std::to_wstring(SendMessageW(control(kStoreList),LB_GETCOUNT,0,0));
+        const auto version=item->version.empty()?std::wstring{}:L"   ·   v"+item->version;
+        label(dc,item->file+version,left,detailTop,content-132,24,true,kText);
+        text(dc,count+L" found",rect(left+content-130,detailTop,130,24),small_,kMuted,
+             DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);
+        const auto link=bp::store::source(*item);
+        if (link) {
+            const auto revision=link->path.find('/',link->path.find('/',1)+1);
+            const auto origin=link->path.substr(1,revision-1)+" @ "+link->path.substr(revision+1,10);
+            text(dc,L"GitHub   ·   "+bp::wide(origin),rect(left,detailTop+26,content,22),small_,kMuted);
+        }
+        text(dc,L"Only the selected file is downloaded. Imports start disabled.",
+             rect(left,detailTop+51,content,22),small_,kMuted);
+    }

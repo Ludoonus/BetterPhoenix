@@ -35,7 +35,9 @@ public:
         const bool image=target.resource==Resource::image;
         const bool repository=target.resource==Resource::repository;
         const bool dataFile=target.resource==Resource::jsonData;
-        const auto accept=dataFile ? L"Accept: application/json, text/plain;q=0.9\r\n" : repository ? L"Accept: application/zip\r\n" : image ? L"Accept: image/jpeg, image/png, image/webp\r\n" : L"Accept: text/css, text/plain;q=0.9\r\n";
+        const bool plugin=target.resource==Resource::plugin;
+        const auto accept=plugin ? L"Accept: text/plain, text/javascript;q=0.9, application/javascript;q=0.8\r\n" :
+            dataFile ? L"Accept: application/json, text/plain;q=0.9\r\n" : repository ? L"Accept: application/zip\r\n" : image ? L"Accept: image/jpeg, image/png, image/webp\r\n" : L"Accept: text/css, text/plain;q=0.9\r\n";
         const auto host=wide(target.host), path=wide(target.path);
         Handle server(WinHttpConnect(session.value,host.c_str(),INTERNET_DEFAULT_HTTPS_PORT,0));
         Handle request(WinHttpOpenRequest(server.value,L"GET",path.c_str(),nullptr,WINHTTP_NO_REFERER,
@@ -56,7 +58,11 @@ public:
         if (!WinHttpQueryHeaders(request.value,WINHTTP_QUERY_CONTENT_TYPE,WINHTTP_HEADER_NAME_BY_INDEX,type,&size,WINHTTP_NO_HEADER_INDEX))
             throw std::runtime_error(target.host+" did not identify the file type.");
         const auto mime=std::wstring(type).substr(0,std::wstring_view(type).find(';'));
-        if (dataFile) {
+        if (plugin) {
+            if (_wcsicmp(mime.c_str(),L"text/plain") && _wcsicmp(mime.c_str(),L"text/javascript") &&
+                _wcsicmp(mime.c_str(),L"application/javascript"))
+                throw std::runtime_error("The plugin source did not return JavaScript or plain text.");
+        } else if (dataFile) {
             if (_wcsicmp(mime.c_str(),L"application/json") && _wcsicmp(mime.c_str(),L"text/plain"))
                 throw std::runtime_error("The plugin data host did not return JSON or plain text.");
         } else if (repository) {
@@ -76,7 +82,8 @@ public:
             if (!WinHttpReadData(request.value,block,sizeof(block),&count))
                 throw std::runtime_error("Incomplete Download from "+target.host+".");
             if (!count) break;
-            if (count>remaining-data.size()) throw std::runtime_error(dataFile ?
+            if (count>remaining-data.size()) throw std::runtime_error(plugin ?
+                "Choose a plugin up to 8 MiB." : dataFile ?
                 "The plugin data file is larger than expected." : repository ?
                 "The Vencord source is larger than expected." : image ? "Use a background up to 20 MiB." : "Keep linked CSS within 512 KiB.");
             data.append(block,count);

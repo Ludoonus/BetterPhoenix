@@ -650,6 +650,12 @@ Starting in v0.1.28, the [dialog frame](../native/plugins/compat/dialog_frame.hp
 
 The manager’s own settings windows use normal Windows drawing. An active text field is still a native control. The move test checks its position synchronously and makes no claim about physical display latency.
 
+### Add-on discovery and review
+
+[Discover](GETTING_STARTED.md#browse-add-ons) opens without requesting a catalog. A Windows x64 test of the extracted v0.1.39 development ZIP opened the BetterDiscord browser, searched 221 scripts and 112 themes, cancelled the first load and a refresh, reviewed a file, cancelled and returned to the selected result. A duplicate could not be imported again. The test imported Toggle-Your-Stuff and ClearVision disabled. It also opened Vencord from the same page and imported SpotifyControls disabled. These counts describe the [upstream catalog](https://api.betterdiscord.app/v3/store/addons) on December 15. They do not measure working plugins.
+
+The [offline tests](../native/desktop/betterdiscord_catalog_tests.inc) use in-memory responses. They exercise malformed entries, duplicate IDs and URLs, pinned source paths, size limits, metadata from the file, disabled import review and separate approval for linked styles. A source can change between releases. The manager keeps imported bytes and does not automatically replace user scripts.
+
 ### Separate-window movement check
 
 The [opt-in movement probe](../native/probe/panel_motion_test.hpp) measures the fallback used when the renderer is disconnected. It creates a silent playback session and loads the same original player bundle as the other music tests. It checks window rectangles only. A camera or compositor capture is still needed to measure what reaches a display.
@@ -662,7 +668,7 @@ The same check can load a second script with its own GIF. Three runs using the o
 
 ### Fallback movement while dragging
 
-The [follower](../native/plugins/compat/layer_follower.hpp) watches the same client as the plugin. It still uses Windows location events. During a move, one worker can also check the client bounds between events with a high-resolution one-shot timer. It shares the observer across that worker's layers and requests a one-millisecond interval. The timer stops after 48 ms without a changed rectangle. Duplicate location events cannot keep it active. If Windows cannot create the timer the normal event path remains available.
+The [follower](../native/plugins/compat/layer_follower.hpp) watches the same client as the plugin. It still uses Windows location events. Each worker shares a [bounded observer](PERFORMANCE.md#pauses-during-a-drag) across its layers. It checks for a changed rectangle while the client moves, backs off through short pauses and stops once the drag settles. Duplicate location events cannot keep it active. If Windows cannot create the timer the normal event path remains available.
 
 An early paired probe checked only after the Windows move call returned. One run counted 93 of 96 moves at 7 ms and 94 of 96 at 16 ms. The slowest call took 31.93 ms, so that probe could miss an entire deadline. The [revised probe](../native/probe/panel_motion_test.hpp) samples independently while the call is in progress. It checks alignment from the request time and from the first observed client move. It also checks both layers remain aligned until the last sample. A request miss still fails the test.
 

@@ -131,6 +131,40 @@ inline bool same(const Source& a,const Source& b) {
     return a->url.empty() && b->url.empty() && same(a->fileName,b->fileName) &&
            a->original==b->original && a->local()==b->local();
 }
+inline void reviewScript(Item& row, const fs::path& workspace, PluginHost::ScriptSnapshot script,
+                         const std::vector<PluginInfo>& installed, const Review& rows) {
+    const auto plugin=PluginHost::inspectScript(script);
+    if (!plugin.available) { row.issue=plugin.status; return; }
+    row.name=plugin.name;
+    row.author=plugin.author;
+    row.version=plugin.version;
+    if (std::any_of(installed.begin(),installed.end(),[&](const auto& p){return same(p.id,plugin.id);}))
+        row.issue=L"Already installed";
+    else if (fs::exists(workspace/L"plugins"/script.filename)) row.issue=L"Filename in use";
+    else if (std::any_of(rows.begin(),rows.end(),[&](const auto& p){
+        return p.script.bytes && (same(p.name,plugin.id) || same(p.script.filename.native(),script.filename.native()));
+    })) row.issue=L"Duplicate in selection";
+    else row.script=std::move(script);
+}
+
+inline void reviewTheme(Item& row, Source source, const std::vector<ThemeLayer>& layers,
+                        const Review& rows, size_t& remaining) {
+    theme_library::validate({{source,false}});
+    row.name=source->title();
+    row.author=source->field("@author");
+    row.version=source->field("@version");
+    const auto size=source->original.size()+(source->flattened ? source->flattened->size() : 0);
+    if (size>remaining) throw std::runtime_error("Import up to 32 MiB at a time.");
+    if (std::any_of(layers.begin(),layers.end(),[&](const auto& t){return same(t.source,source);}))
+        row.issue=L"Already in Themes";
+    else if (std::any_of(rows.begin(),rows.end(),[&](const auto& p){return p.theme && same(p.theme,source);}))
+        row.issue=L"Duplicate in selection";
+    else {
+        remaining-=size;
+        row.theme=std::move(source);
+    }
+}
+
 inline Review inspect(const fs::path& workspace,const Paths& files,const std::vector<ThemeLayer>& layers) {
     PluginHost inventory(workspace);
     const auto installed=inventory.scan();
@@ -152,37 +186,10 @@ inline Review inspect(const fs::path& workspace,const Paths& files,const std::ve
                 if (!input.read(bytes.data(),static_cast<std::streamsize>(size)) || input.peek()!=EOF)
                     throw std::runtime_error("Could not read the full plugin. Try again.");
                 PluginHost::ScriptSnapshot script{path.filename(),std::make_shared<const std::string>(std::move(bytes))};
-                const auto plugin=PluginHost::inspectScript(script);
-                if (!plugin.available) { row.issue=plugin.status; continue; }
-                row.name=plugin.name;
-                row.author=plugin.author;
-                row.version=plugin.version;
-                if (std::any_of(installed.begin(),installed.end(),[&](const auto& p){return same(p.id,plugin.id);}))
-                    row.issue=L"Already installed";
-                else if (fs::exists(workspace/L"plugins"/script.filename)) row.issue=L"Filename in use";
-                else if (std::any_of(rows.begin(),rows.end(),[&](const auto& p){
-                    return p.script.bytes && (same(p.name,plugin.id) || same(p.script.filename.native(),script.filename.native()));
-                })) row.issue=L"Duplicate in selection";
-                else {
-                    remaining-=static_cast<size_t>(size);
-                    row.script=std::move(script);
-                }
+                reviewScript(row,workspace,std::move(script),installed,rows);
+                if (row.ready()) remaining-=static_cast<size_t>(size);
             } else if (!_wcsicmp(path.extension().c_str(),L".css")) {
-                auto source=theme_library::imported(theme_source::read(path));
-                theme_library::validate({{source,false}});
-                row.name=source->title();
-                row.author=source->field("@author");
-                row.version=source->field("@version");
-                const auto size=source->original.size()+(source->flattened ? source->flattened->size() : 0);
-                if (size>remaining) throw std::runtime_error("Import up to 32 MiB at a time.");
-                if (std::any_of(layers.begin(),layers.end(),[&](const auto& t){return same(t.source,source);}))
-                    row.issue=L"Already in Themes";
-                else if (std::any_of(rows.begin(),rows.end(),[&](const auto& p){return p.theme && same(p.theme,source);}))
-                    row.issue=L"Duplicate in selection";
-                else {
-                    remaining-=size;
-                    row.theme=std::move(source);
-                }
+                reviewTheme(row,theme_library::imported(theme_source::read(path)),layers,rows,remaining);
             } else row.issue=L"Open this file separately";
         } catch (const std::exception& error) { row.issue=wide(error.what()); }
     }

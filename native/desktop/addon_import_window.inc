@@ -116,6 +116,8 @@
         page_=importPage_;
         layout();
         if (page_==2) refreshPlugins();
+        if (page_==kDiscover && GetForegroundWindow()==hwnd_)
+            SetFocus(control(storeOpen_ ? kStoreList : kStoreBrowse));
         setMessage(L"");
     }
     void selectImports(int action) {

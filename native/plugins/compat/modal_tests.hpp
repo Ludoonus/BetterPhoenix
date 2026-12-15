@@ -53,16 +53,19 @@ inline bool centeredDialog(compat::JsCompatRuntime& runtime, HWND client, int wi
     }
     return true;
 }
-// Capture a worker's test-owned dialog surface. No desktop pixels are read.
-inline bool saveDialog(compat::JsCompatRuntime& runtime, RECT r, const fs::path& frame) {
-    std::vector<uint8_t> pixels;
-    int width{},height{};
-    if (!runtime.paintCompositorSurface(pixels,width,height) || width!=r.right || height!=r.bottom)
-        return false;
+inline bool saveFramePng(std::vector<uint8_t>& pixels,int width,int height,const fs::path& frame) {
+    if (width<=0 || height<=0 || pixels.size()!=static_cast<size_t>(width)*height*4) return false;
     CLSID encoder{};
     Gdiplus::Bitmap image(width,height,width*4,PixelFormat32bppPARGB,pixels.data());
     return !fs::exists(frame) && SUCCEEDED(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}",&encoder)) &&
         image.Save(frame.c_str(),&encoder,nullptr)==Gdiplus::Ok;
+}
+// Capture a worker's test-owned dialog surface. No desktop pixels are read.
+inline bool saveDialog(compat::JsCompatRuntime& runtime, RECT r, const fs::path& frame) {
+    std::vector<uint8_t> pixels;
+    int width{},height{};
+    return runtime.paintCompositorSurface(pixels,width,height) && width==r.right && height==r.bottom &&
+           saveFramePng(pixels,width,height,frame);
 }
 inline void dialogKey(compat::JsCompatRuntime& runtime, WPARAM key) {
     const auto panel=runtime.keyboardPanel();

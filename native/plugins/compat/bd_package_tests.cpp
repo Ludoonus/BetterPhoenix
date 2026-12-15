@@ -39,6 +39,7 @@
 #include "bd_log_tests.hpp"
 #include "bd_export_tests.hpp"
 #include "async_tests.hpp"
+#include "net_tests.hpp"
 #include "mutation_tests.hpp"
 #include "sprite_tests.hpp"
 #include "passive_view_tests.hpp"
@@ -290,7 +291,8 @@ int main(int argc, char** argv) try {
     if (!bp::test::spriteStyles(client,workspace)) {
         std::puts("FAIL CSS sprite style contract"); return 1;
     }
-    if (!bp::test::webWorkers(client,workspace) || !bp::test::workerReloads(client,workspace)) {
+    if (!bp::test::localFetch(client,workspace) || !bp::test::localFetchData(client,workspace) ||
+        !bp::test::webWorkers(client,workspace) || !bp::test::workerReloads(client,workspace)) {
         std::puts("FAIL background worker contract"); return 1;
     }
     if (!bp::test::pluginMutations(client,workspace)) {

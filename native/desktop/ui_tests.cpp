@@ -3069,6 +3069,21 @@ int wmain(int argc, wchar_t** argv) {
         require(GetWindowRect(app.window, &after) && EqualRect(&original, &after), "Refresh did not restore the window");
 
         require(IsWindowVisible(control(app, 120)) && !IsWindowVisible(control(app, 400)), "Appearance controls should be visible at startup");
+        // Discover is opt-in. Neither constructing the page nor returning
+        // from it should start a download or replace a pending edit.
+        for (int pass=0;pass<2;++pass) {
+            click(app,107);
+            require(IsWindowVisible(control(app,910)) && text(control(app,910))==L"Browse BetterDiscord" &&
+                IsWindowVisible(control(app,911)) && text(control(app,911))==L"Browse Vencord" &&
+                IsWindowEnabled(control(app,910)) && IsWindowEnabled(control(app,911)) &&
+                !IsWindowVisible(control(app,120)) && !IsWindowVisible(control(app,914)) &&
+                send(control(app,914),LB_GETCOUNT)==0 && send(control(app,913),CB_GETCOUNT)==3 &&
+                !IsWindowEnabled(control(app,915)),"Discover should stay offline until a source is selected");
+            click(app,100);
+            require(!IsWindowVisible(control(app,910)) && !IsWindowVisible(control(app,911)) &&
+                    IsWindowVisible(control(app,120)),"Discover controls leaked into Appearance");
+        }
+        std::puts("PASS Discover native offline landing sources and navigation");
         click(app, 131);
         const std::wstring name = L"UI smoke — 夜の部屋";
         send(control(app, 120), WM_SETTEXT, 0, reinterpret_cast<LPARAM>(name.c_str()));

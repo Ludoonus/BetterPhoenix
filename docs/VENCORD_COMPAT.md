@@ -556,7 +556,7 @@ Set [`object-position`](https://www.w3.org/TR/css-images-3/#the-object-position)
 
 ### Keep content inside a plugin panel
 
-In v0.1.38 the worker respects `overflow: hidden` and `overflow: clip` on plugin containers. Both crop descendants to the rectangular padding box. A nested container keeps the intersection of all its parents. The [original SpotifyControls stylesheet](../plugins/spotify-controls-js/upstream/spotifyStyles.css) uses this for its title block. The same rules work in imported CSS and **Quick CSS**. Use `overflow: visible` to undo an earlier clip.
+In v0.1.39 the worker respects `overflow: hidden` and `overflow: clip` on plugin containers. Both crop descendants to the rectangular padding box. A nested container keeps the intersection of all its parents. The [original SpotifyControls stylesheet](../plugins/spotify-controls-js/upstream/spotifyStyles.css) uses this for its title block. The same rules work in imported CSS and **Quick CSS**. Use `overflow: visible` to undo an earlier clip.
 
 The [shared layout](../native/plugins/compat/panel_clip.inc) uses the visible area for clicks, hover, keyboard focus, tooltips, drag targets and accessible control bounds. A cropped slider still uses its full track to calculate values. The [Windows tests](../native/plugins/compat/panel_clip_tests.hpp) compare pixels and click callbacks on both sides of a clip, restore the original tree and check nested opacity and a partially hidden slider.
 

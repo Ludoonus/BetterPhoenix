@@ -54,6 +54,10 @@ class Reader {
             SUCCEEDED(item->get_CachedIsOffscreen(&hidden)) && !hidden &&
             SUCCEEDED(item->get_CachedBoundingRectangle(&bounds)) && contained(view,bounds);
     }
+    static bool keyboardFocus(IUIAutomationElement* item) {
+        BOOL value{};
+        return SUCCEEDED(item->get_CachedHasKeyboardFocus(&value)) && value;
+    }
     static bool selected(IUIAutomationElement* item) {
         BSTR state{};
         if (FAILED(item->get_CachedAriaProperties(&state)) || !state) return false;
@@ -76,7 +80,7 @@ class Reader {
         return list;
     }
 public:
-    bool open() {
+    bool open(bool trackFocus=false) {
         VARIANT id{};
         id.vt=VT_I4;
         id.lVal=UIA_HyperlinkControlTypeId;
@@ -87,12 +91,13 @@ public:
         for (auto key:{UIA_AriaPropertiesPropertyId,UIA_IsOffscreenPropertyId,
                        UIA_ProcessIdPropertyId,UIA_BoundingRectanglePropertyId,UIA_ControlTypePropertyId})
             if (FAILED(cache_->AddProperty(key))) return false;
-        return true;
+        return !trackFocus || SUCCEEDED(cache_->AddProperty(UIA_HasKeyboardFocusPropertyId));
     }
 
     // Full discovery is limited to attachment or invalidation. Peer lookup
     // is used only by the independent visible-output check.
-    bool find(HWND client,DWORD pid,const RECT& view,RECT& bounds,RECT* peer=nullptr) {
+    bool find(HWND client,DWORD pid,const RECT& view,RECT& bounds,RECT* peer=nullptr,bool* focus=nullptr) {
+        if (focus) *focus=false;
         current_.Reset();
         Element root,found,list;
         Ptr<IUIAutomationElementArray> items;
@@ -114,6 +119,7 @@ public:
         }
         if (!found) return false;
         current_=found;
+        if (focus) *focus=keyboardFocus(found.Get());
         if (!peer) return true;
         for (int i=0;i<count;i++) {
             Element item;
@@ -130,7 +136,8 @@ public:
         return false;
     }
 
-    bool refresh(DWORD pid,const RECT& view,RECT& bounds,bool* retained=nullptr) {
+    bool refresh(DWORD pid,const RECT& view,RECT& bounds,bool* retained=nullptr,bool* focus=nullptr) {
+        if (focus) *focus=false;
         if (retained) *retained=false;
         Element item;
         CONTROLTYPEID type{};
@@ -140,6 +147,7 @@ public:
             // Scrolling can temporarily clip a still-current link. Recheck
             // only this element until it returns or its identity changes.
             if (retained) *retained=true;
+            if (focus) *focus=keyboardFocus(item.Get());
             return visible(item.Get(),pid,view,bounds) && listOf(item.Get(),bounds);
         }
         current_.Reset();

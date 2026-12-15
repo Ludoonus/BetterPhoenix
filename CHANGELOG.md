@@ -1,6 +1,15 @@
 # Changelog
 
-## 0.1.38 — 2026-12-15
+## 0.1.39 — 2026-12-15
+
+- Open [Discover](docs/GETTING_STARTED.md#browse-add-ons) to browse BetterDiscord plugins and themes or Vencord plugins. Review a single original file and import it disabled.
+- Use [hover and keyboard focus rules](docs/GETTING_STARTED.md#respond-to-hover-or-keyboard-focus) on the native current page link.
+- Read approved cached assets with [BdApi.Net.fetch](docs/LOCAL_PLUGINS.md#offline-fetch). Cloning and cancellation work without giving plugins general network access.
+- Check switch animations from submitted pixels. The theme test now reports the failing frame and phase.
+
+- Check placement through [pauses during a drag](docs/PERFORMANCE.md#pauses-during-a-drag). The position observer stops once the window settles.
+
+### Changes carried forward from local builds
 
 - Keep a verified player position while Phoenix reports slow menu changes. Preserve the existing expiry for unresponsive providers.
 - Add [Key listeners](docs/LOCAL_PLUGINS.md#vencord-keyboard-listeners) to the Vencord catalog. Allow a Vencord listener to request the main User Settings page from an approved shortcut.

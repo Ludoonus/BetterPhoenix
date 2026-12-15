@@ -100,6 +100,8 @@ async function writeJson(base, file, value) {
 }
 
 function verifyDragRecovery(log) {
+  if (!log.includes('PASS drag observer pauses resume throttling exact move loop renewal and retirement'))
+    throw Error('Missing drag pause and timer retirement checks.');
   if (log.includes('PASS bounded movement observer event-only fallback') &&
       log.includes('SKIP late drag commit without a movement timer')) return;
   for (const phase of ['startup', 'settle'])
@@ -578,6 +580,8 @@ async function build(config) {
             !bd.stdout.includes('PASS BdApi.Themes metadata, aliases, state, coalescing, worker refresh and stale requests') ||
             !bd.stdout.includes('PASS asynchronous BD and Vencord startup, rollback, retry and stop') ||
             !bd.stdout.includes('PASS BetterDiscord scripted frames timing cancellation visible progress hidden pause and idle return') ||
+            !bd.stdout.includes('PASS scoped and static BdApi.Net offline fetch, headers, clones, refusal, limits and cancellation') ||
+            !bd.stdout.includes('PASS cancelled and unknown URLs leave no data request, missing and invalid snapshots request approval') ||
             !bd.stdout.includes('PASS one-shot DOM insertion immediate existing parent removal and cancellation') ||
             !bd.stdout.includes('PASS shared markup fragments order click serialization and atomic limits') ||
             !bd.stdout.includes('PASS lazy grammars balanced syntax spans inert markup and React child transitions') ||
@@ -658,10 +662,12 @@ async function build(config) {
         '\nVencord source importer and shared plugin host\n' + tools + '\nminiz ZIP reader\n' + archive);
       if (config.test) {
         const tests = path.join(stage, 'desktop-core-tests.exe');
-        await run('compile-desktop-core-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-core-tests.obj'), path.join(desktopSource, 'core_tests.cpp'), ...desktopObjects.slice(0, 2), '/Fe' + tests, ...desktopLibs]);
+        await run('compile-desktop-core-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-core-tests.obj'), path.join(desktopSource, 'core_tests.cpp'), ...desktopObjects.slice(0, 2), ...desktopObjects.slice(4), '/Fe' + tests, ...desktopLibs]);
         const testWorkspace = await safeDirectory(stage, path.join(stage, 'desktop-test-workspace'));
         const result = await run('test-desktop-model-and-images', tests, [testWorkspace, path.join(project, 'tests', 'fixtures', 'theme-contract.json')], [0], 30000);
         if (!result.stdout.includes('PASS automation startup retries transient errors and stops on shutdown') ||
+            !result.stdout.includes('PASS BetterDiscord catalog pinned origins limits duplicates disabled review and linked CSS approval') ||
+            !result.stdout.includes('PASS current-page hover and keyboard focus specificity, grouped selectors, resets and isolation') ||
             !result.stdout.includes('PASS responsive Quick CSS nested rules, source order and desktop isolation') ||
         !result.stdout.includes('PASS Quick CSS flex alignment grid tracks and invalid layout containment') ||
         !result.stdout.includes('PASS native CSS alpha surfaces borders slider solid fallback export and reset') ||
@@ -719,6 +725,7 @@ async function build(config) {
         // Includes repeated app launches and profile restarts. The driver separately bounds each UI wait.
         const uiResult = await run('test-desktop-window-controls', uiTests, [path.join(stageDist, 'betterphoenix.exe'), uiWorkspace], [0], 90000);
         if (!uiResult.stdout.includes('PASS ZIP selection cancel original TSX CSS BetterDiscord source identity limits duplicates') ||
+            !uiResult.stdout.includes('PASS Discover native offline landing sources and navigation') ||
             !uiResult.stdout.includes('PASS theme ZIP mixed picker nested CSS limits image consent changed archive and offline restart') ||
             !uiResult.stdout.includes('PASS native active swatches picker cancel edit preset restart restore and unchanged sources') ||
             !uiResult.stdout.includes('PASS native restore menu cancel one role and all roles') ||

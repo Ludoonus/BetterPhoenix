@@ -435,6 +435,25 @@ inline bool busyInputMotion(HWND client,compat::JsCompatRuntime& runtime) {
 // Exercise the polling boundary on the offscreen process. Withhold its
 // location event, then replay duplicates after the last genuine change.
 inline bool boundedMovementWatch(HWND client) {
+    // Hold the observer clock still. No timer jitter or desktop input is
+    // required to exercise the boundary that used to drop a paused drag.
+    using namespace std::chrono_literals;
+    compat::panel::LayerMovementPace pace;
+    const auto start=std::chrono::steady_clock::now();
+    unsigned calls=0;
+    bool moving=true;
+    const auto interval=[&](auto elapsed) {
+        return pace.next(start+elapsed,[&]{++calls;return moving;});
+    };
+    pace.begin(start);
+    if (interval(0ms)!=500us || interval(23ms)!=500us || interval(24ms)!=2000us ||
+        interval(77ms)!=2000us || interval(127ms)!=2000us || calls!=0) return false;
+    if (interval(128ms)!=2000us || interval(223ms)!=2000us || calls!=1) return false;
+    moving=false;
+    if (interval(224ms)!=0us || calls!=2) return false;
+    pace.begin(start+300ms);
+    if (interval(301ms)!=500us || interval(428ms)!=0us || calls!=3) return false;
+    std::puts("PASS drag observer pauses resume throttling exact move loop renewal and retirement");
     compat::panel::LayerMovementWatch watch;
     watch.start(client);
     if (watch.armed() || !watch.sample(client,true) || watch.armed()) return false;

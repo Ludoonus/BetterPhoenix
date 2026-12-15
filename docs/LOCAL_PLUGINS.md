@@ -4,6 +4,14 @@ Use [BetterPhoenix v0.1.6 or newer for Windows](GETTING_STARTED.md) for these st
 
 Windows plugin panels follow the [open Phoenix window](GETTING_STARTED.md#start-a-plugin). You can start an addon before Discord. If you minimize or close the client, its overlays hide until a matching visible window returns.
 
+![Discover offers BetterDiscord and Vencord and accepts local add-ons](../assets/screenshots/discover.png)
+
+## Browse BetterDiscord
+
+Open **Discover → Browse BetterDiscord** to [find and review an add-on](GETTING_STARTED.md#browse-add-ons). The catalog lists community submissions. It does not certify native compatibility. The manager checks the listed GitHub revision and source filename, reads metadata and checks for duplicates before offering the import. It keeps the original source. Existing files are never replaced by a store download.
+
+A script that needs other files or a theme that imports a local stylesheet may require the [complete folder](#bring-your-betterdiscord-folder). Review the author's code and access needs before opening settings or enabling a plugin.
+
 ## Browse Vencord
 
 Available in v0.1.16 and later. On earlier versions, use [Install from a ZIP](#install-from-a-zip).
@@ -244,7 +252,7 @@ From v0.1.16, the preview responds while BetterPhoenix saves. You can switch aga
 
 **From the manager.** Select a running plugin in **Plugins** and press **F1–F24** or **Ctrl+Shift+letter**. Check **Ctrl** and **Shift** next to the letter in the plugin's own settings. The search box stays a text field.
 
-**From Phoenix in v0.1.38.** To use the same shortcut in Discord, keep BetterPhoenix running. This is optional and off by default.
+**From Phoenix in v0.1.39.** To use the same shortcut in Discord, keep BetterPhoenix running. This is optional and off by default.
 
 1. Enable a single-file BetterDiscord plugin or an imported Vencord plugin that listens for key events. Check which shortcut the plugin uses.
 2. Choose **Details**, select that same key and click **Allow in Phoenix**. Read the plugin name and key before you approve. Only one plugin can own a key.
@@ -254,7 +262,7 @@ Windows reserves the approved shortcuts only when the selected Phoenix window ha
 
 ### Vencord keyboard listeners
 
-In v0.1.38, **Plugins → Browse Vencord → Key listeners** shows entries that registered a key handler and removed it on shutdown. This result covers the listener. Check the action before enabling a plugin.
+In v0.1.39, **Plugins → Browse Vencord → Key listeners** shows entries that registered a key handler and removed it on shutdown. This result covers the listener. Check the action before enabling a plugin.
 
 ![The Key listeners filter in BetterPhoenix with WebKeybinds selected](../assets/screenshots/key-listeners.png)
 
@@ -401,11 +409,17 @@ Versions 0.1.8 and later expose the same helpers on `BdApi.Utils` and `new BdApi
 
 The helpers operate on plugin-provided values. Tree searches skip cycles. Settings merges copy own enumerable keys and skip `__proto__`. Timers use the worker tick. The [upstream utility API](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/utils.ts) also exposes module loading features that require a compatible module provider.
 
-Starting in v0.1.38, a plugin can use `BdApi.Utils.cache(factory)` to resolve an object once, read it through the returned function or its `get` property, and invalidate it with `reset()`. The cache distinguishes a stored `undefined` from a missing value. The companion `cache.proxy` resolves an object, function or class when used. Both support a positive integer call limit.
+Starting in v0.1.39, a plugin can use `BdApi.Utils.cache(factory)` to resolve an object once, read it through the returned function or its `get` property, and invalidate it with `reset()`. The cache distinguishes a stored `undefined` from a missing value. The companion `cache.proxy` resolves an object, function or class when used. Both support a positive integer call limit.
 
 A plugin can extend `BdApi.Utils.Store` to coordinate local views. Listeners subscribe through `addChangeListener`, unsubscribe through its return value or `removeChangeListener`, and run when the plugin calls `emitChange()`. These stores only see data the plugin provides. They do not grant access to Discord account state.
 
 Maintainers can run `node scripts/check-bd-utils.mjs --download` on Node 22.13 or newer. The [comparison](../scripts/check-bd-utils.mjs) downloads eight pinned TypeScript modules, verifies each SHA-256 before loading it and compares their output with the worker helpers.
+
+### Offline fetch
+
+The worker provides `BdApi.Net.fetch`, `new BdApi(name).Net.fetch` and global `fetch` for data and Blob URLs it supports, packaged resources and [approved cached data](#optional-rule-data). GET and HEAD are supported. A response provides status, headers, text, JSON, Blob, byte and ArrayBuffer reads. Clone a response before consuming it twice. An abort signal can cancel a queued read.
+
+Missing files, unknown URLs, altered cached data and requests with a body fail. Discover uses the manager's download path. Installing from it grants no network access to a plugin.
 
 ### Plugin documents and animation
 

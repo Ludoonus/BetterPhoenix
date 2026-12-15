@@ -7,6 +7,7 @@
 #include "plugin_palette.hpp"
 #include "theme_report.hpp"
 #include "linked_css.hpp"
+#include "betterdiscord_catalog.hpp"
 #include "theme_source.hpp"
 #include <cstring>
 #include <cstdio>
@@ -275,6 +276,8 @@ void testMixedImports(const fs::path& root) {
     require(calls.empty(),"Over-budget links started downloads");
     std::puts("PASS mixed CSS original imports approval CRLF cache media cascade and shared limits");
 }
+
+#include "betterdiscord_catalog_tests.inc"
 
 void testLinkedCss() {
     namespace links=bp::linked_css;
@@ -1174,11 +1177,12 @@ void testQuickCss(const fs::path& root) {
         :root {--marker:rgb(40 207 134);}
         @media (prefers-color-scheme: light) {a[aria-current=page]{outline:none;}}
     )CSS");
-    require(link.currentLink && link.currentLink->width==2 && link.currentLink->color==RGB(40,207,134) &&
+    require(link.currentLink && link.currentLink->resolve().width==2 && link.currentLink->resolve().color==RGB(40,207,134) &&
         !link.mapped && !link.skipped && link.theme.colors==base.colors,"Navigation link specificity and variable");
     const auto cleared=quick_css::compile(base,"a[aria-current=page]{outline:2px solid #fff;}[aria-current=page]{outline:none!important;}");
-    require(cleared.currentLink && !cleared.currentLink->width,"Important link reset");
-    for (auto bad:{"[aria-current=page]:hover","[aria-current*=page]","a[aria-current=page].other",
+    require(cleared.currentLink && !cleared.currentLink->resolve().width,"Important link reset");
+    for (auto bad:{"[aria-current=page]:hovering","[aria-current=page]:focus-visible","[aria-current=page]:hover:hover",
+                   "[aria-current=page] :hover","[aria-current=page]:focus-within","[aria-current*=page]","a[aria-current=page].other",
                    ".row a[aria-current=page]","[aria-current=true]","[aria-current=page],:unknown"}) {
         const auto css=std::string(":root{--accent:#eee;}")+bad+"{outline:2px solid #fff;}";
         require(!quick_css::compile(base,css).currentLink,"Unsupported current-page scope broadened");
@@ -1192,15 +1196,60 @@ void testQuickCss(const fs::path& root) {
         !navigation::contained({0,0,500,800},{5,5,5,6}),"Navigation state or viewport guard");
     std::puts("PASS current-page outline scope priority variables reset and viewport");
     {
+        const auto states=quick_css::compile(base,R"CSS(
+            :root { --mark: #417fec; }
+            [aria-current=page]:hover {outline: 2px solid var(--mark); border-left: none;}
+            a[aria-current="page"] {outline: 1px solid #234; border-left: 2px solid #abc;}
+            [aria-current='page']:focus {border-bottom: 3px solid #dec;}
+            [aria-current=page]:focus:hover {outline: none;}
+            [aria-current=page]:hover:focus {border-top: 4px solid #eee;}
+            a[aria-current=page] {border-left: 1px solid #112 !important;}
+        )CSS");
+        require(states.currentLink && states.currentLink->active() && states.currentLink->tracksHover() &&
+            states.currentLink->tracksFocus(),"Current link did not retain its dynamic states");
+        const auto& sheet=*states.currentLink;
+        require(sheet.resolve().width==1 && sheet.resolve(true).width==2 &&
+            sheet.resolve(true).color==RGB(65,127,236) && sheet.resolve(false,true).width==1 &&
+            !sheet.resolve(true,true).width && !sheet.resolve().edges[2].width &&
+            sheet.resolve(false,true).edges[2].width==3 && !sheet.resolve(true).edges[0].width &&
+            sheet.resolve(true,true).edges[0].width==4,"Current link state specificity or isolation");
+        for (const auto& state:sheet.states)
+            require(state.edges[3]==navigation::Stroke{1,RGB(17,17,34)},"Important border lost in a link state");
+        const auto conditional=quick_css::compile(base,"[aria-current=page]:hover{border-left:3px solid #def;}");
+        require(conditional.currentLink && !conditional.currentLink->resolve().active() &&
+            conditional.currentLink->resolve(true).active() && !conditional.currentLink->tracksFocus() &&
+            conditional.currentLink->active(),"Hover-only rule painted the idle state");
+        const auto list=quick_css::compile(base,R"CSS(
+            [aria-current=page],a[aria-current=page]:focus {outline: 4px solid #342;}
+            a[aria-current=page] {outline: 1px solid #abc;}
+        )CSS");
+        require(list.currentLink && list.currentLink->resolve().width==1 &&
+            list.currentLink->resolve(false,true).width==4 && !list.currentLink->tracksHover(),
+            "Selector list assigned focus specificity to an unfocused link");
+        const auto fixed=quick_css::compile(base,R"CSS(
+            [aria-current=page]:focus {outline: 5px solid #eee;}
+            a[aria-current=page]{outline: none !important;}
+        )CSS");
+        require(fixed.currentLink && !fixed.currentLink->active() && !fixed.currentLink->tracksFocus() &&
+            !fixed.currentLink->tracksHover(),"Reset left a focus-only observer running");
+        const std::string marker="a[aria-current=page]:hover{outline:2px solid #eee;}";
+        rejects([&]{quick_css::compile(base,marker,quick_css::Target::pluginPalette);},
+            "Private stylesheet with only unsupported native outline");
+        const auto privateRule=quick_css::compile(base,marker+":root{--accent-color:#93c;}",quick_css::Target::pluginPalette);
+        require(!privateRule.currentLink && privateRule.mapped==1 && privateRule.theme.colors[4]==RGB(153,51,204),
+            "Private palette edited navigation or lost its own accent");
+        std::puts("PASS current-page hover and keyboard focus specificity, grouped selectors, resets and isolation");
+    }
+    {
         const auto sides=quick_css::compile(base,R"CSS(
             :root { --edge: #3b87fe; }
             a[aria-current=page] { border-left: 3px solid var(--edge); border-top: 1px solid #234; }
             [aria-current=page] { border: 2px solid #abc; border-top: none !important; }
             a[aria-current=page] { border-bottom: 0; outline: none; }
         )CSS");
-        require(sides.currentLink && sides.currentLink->active() && !sides.currentLink->width &&
-            !sides.currentLink->edges[0].width && sides.currentLink->edges[1]==navigation::Stroke{2,RGB(170,187,204)} &&
-            !sides.currentLink->edges[2].width && sides.currentLink->edges[3]==navigation::Stroke{3,RGB(59,135,254)} &&
+        require(sides.currentLink && sides.currentLink->active() && !sides.currentLink->resolve().width &&
+            !sides.currentLink->resolve().edges[0].width && sides.currentLink->resolve().edges[1]==navigation::Stroke{2,RGB(170,187,204)} &&
+            !sides.currentLink->resolve().edges[2].width && sides.currentLink->resolve().edges[3]==navigation::Stroke{3,RGB(59,135,254)} &&
             sides.theme.colors==base.colors && !sides.mapped,"Independent native border shorthand or specificity");
         const auto reset=quick_css::compile(base,R"CSS(
             a[aria-current=page] { border-right: 4px solid #465; }
@@ -1209,9 +1258,9 @@ void testQuickCss(const fs::path& root) {
         require(reset.currentLink && !reset.currentLink->active(),"Border reset left a native layer");
         const auto invalidEdge=quick_css::compile(base,
             ":root{--accent:#345;}[aria-current=page]{border-left:2px solid #234; border-right:12px dashed #555;}");
-        require(invalidEdge.currentLink && invalidEdge.currentLink->edges[3].width==2 &&
-            !invalidEdge.currentLink->edges[1].width && invalidEdge.skipped,"Invalid side widened the supported border");
-        for (const auto* selector:{"a[aria-current=false]","a[aria-current=page]:hover",".list a[aria-current=page]",
+        require(invalidEdge.currentLink && invalidEdge.currentLink->resolve().edges[3].width==2 &&
+            !invalidEdge.currentLink->resolve().edges[1].width && invalidEdge.skipped,"Invalid side widened the supported border");
+        for (const auto* selector:{"a[aria-current=false]","a[aria-current=page]:hover:active",".list a[aria-current=page]",
                 "[aria-current=page]::before","[aria-current=page],:unknown"}) {
             const auto css=std::string(":root{--accent:#abc;}")+selector+"{border:2px solid #234;}";
             require(!quick_css::compile(base,css).currentLink,"Native border escaped the verified role");
@@ -2395,7 +2444,7 @@ int wmain(int argc, wchar_t** argv) {
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
         testContract(fs::path(argv[2]));
-        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testRegisteredSwitches(testRoot); testPaletteAlpha(testRoot); testGradients(); testQuickCss(testRoot); testThemeSharing(testRoot); testThemeLibrary(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot); testShortcutProfile(testRoot);
+        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testBetterDiscordCatalog(testRoot); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testRegisteredSwitches(testRoot); testPaletteAlpha(testRoot); testGradients(); testQuickCss(testRoot); testThemeSharing(testRoot); testThemeLibrary(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot); testShortcutProfile(testRoot);
         std::cout << "PASS: Native desktop core: " << checks << " checks passed (shared theme contract, WIC images, persistence, receipts, portable export).\n";
         // This unique task-owned directory is the only recursive cleanup target.
         const auto physical = fs::canonical(testRoot);

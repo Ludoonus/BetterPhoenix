@@ -124,6 +124,27 @@ A separate run of the revision that raises the sleeping observer thread's schedu
 
 These short tests isolate the movement thread. Total application CPU, power usage, animated plugin work and the cost of moving Phoenix itself require separate measurements. The [native cutoff test](../native/plugins/compat/layer_motion_tests.hpp) deliberately misses a notification, checks that the timer catches the move, and then verifies that duplicate events leave the timer stopped.
 
+### Pauses during a drag
+
+A paired live test kept the local v0.1.38 build out of releases. With the original player and a passive sprite, the first run met the seven-millisecond deadline at 96 of 96 positions. In the second run, Phoenix reached position 50 after 6.773 ms and the pair aligned after 10.948 ms. That run met the deadline at 95 of 96 positions. Both layers stayed aligned once they arrived. All 192 placements met the 16 ms deadline and followed within 7 ms of the observed client move. The test restored the original window. These are rectangle timings. They cannot establish display latency or identify what delayed that individual move.
+
+The separate-window fallback previously stopped checking 48 ms after the last change. A controlled two-process experiment delayed completion of a move and exposed a repeatable gap after short pauses. The [observer](../native/plugins/compat/layer_follower.hpp) now requests a 0.5 ms [one-shot timer](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw) for the first 24 ms after movement and 2 ms through 128 ms. Actual wake times depend on Windows. Only an active [move or resize loop](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-guithreadinfo) on the same window can extend the slow checks while stationary. The worker uses ordinary location events if the high-resolution timer is unavailable.
+
+On December 15, five alternating pairs of instrumented Windows builds moved two real offscreen bitmap windows from a separate process. The plugin thread could not pump messages. The owner window delayed handling its position change by the listed amount. Times start at the first observed change in the owner rectangle and end when both layers match. The table reports the median of each run’s p95 and the total moves over 7 ms.
+
+| Target spacing and delay | Earlier p95 | Revised p95 | Earlier misses | Revised misses |
+| --- | ---: | ---: | ---: | ---: |
+| 77 ms, 8 ms delay | 9.269 ms | 2.641 ms | 150 / 150 | 5 / 150 |
+| 16.67 ms, no delay | 0.664 ms | 0.665 ms | 0 / 1,200 | 0 / 1,200 |
+| 16.67 ms, 8 ms delay | 1.603 ms | 1.145 ms | 5 / 1,200 | 5 / 1,200 |
+| 6.90 ms, 4 ms delay | 1.608 ms | 1.132 ms | 0 / 1,900 | 0 / 1,900 |
+
+The revised observer can still miss the first move from rest when the initial notification is delayed. In the paused case the worst wait was 9.209 ms. Median observer CPU in the fastest test rose from 3.48% to 4.64% of one logical core. CPU readings in these short runs are coarse. All 40 runs recorded zero observer thread cycles in the half-second idle samples before and after movement. Other processes, rendering, plugin work and display timing are outside this measurement. Use the attached renderer to let the client compositor move the visuals.
+
+### Settings and idle resource checks on December 15
+
+The local v0.1.38 playback settings test ran for 3,600.041 seconds. All 100 fresh runtimes opened, hid, restored and dismissed their dialogs. Hidden panels submitted no frames. The process returned to 9 USER objects, 3 GDI objects and 228 handles after 85.038 seconds of shutdown work and idle time. It released all 18 accessibility objects. Another test failed after the 200 ms switch sample without recording which assertion failed. The [switch check](../native/plugins/compat/vencord_settings_tests.hpp) now reads the last submitted bitmap directly and names the failed phase. It passed 24 isolated runs and the three pinned theme checks in the subsequent development build.
+
 ### A late frame at the end of a drag
 
 A separate plugin window could move with Phoenix and then jump back when a frame finished uploading at the previous screen position. If the drag had already stopped, Windows had no reason to send another client movement event.

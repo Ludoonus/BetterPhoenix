@@ -147,6 +147,9 @@ public:
     unsigned long long tickCount() const;
     unsigned long long framesRendered() const;
     bool animationPending() const;
+    // Owner-thread diagnostics only. Copy the last submitted layer without
+    // running layout, advancing transitions or reading the user's display.
+    bool copySubmittedLayer(std::vector<uint8_t>& bgra,int& width,int& height) const;
     // Current value of one element style property (test/diagnostic access).
     std::wstring styleValue(const char* key) const;
     // True while the native layer exists and is shown on screen.

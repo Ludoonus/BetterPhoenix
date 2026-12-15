@@ -163,7 +163,7 @@ inline bool webWorkers(HWND client, const fs::path& workspace) {
     input.fill(0);
     const url = URL.createObjectURL(binary);
     const reply = await fetch(url);
-    assert(binary.type === "text/plain" && binary.size === 8 && await reply.text() === "ABC-\u{1F60A}", "Blob bytes");
+    assert(binary.type === "text/plain" && binary.size === 8 && await reply.clone().text() === "ABC-\u{1F60A}", "Blob bytes");
     const file = new File([binary],"example.txt",{type:"text/plain",lastModified:12345});
     const reader = new FileReader(), history = [];
     for (const event of ["loadstart","load","abort","loadend"])
@@ -195,7 +195,7 @@ inline bool webWorkers(HWND client, const fs::path& workspace) {
     assert(await image.decode().then(()=>false,()=>true),"Invalid image must fail");
     image.src="https://example.invalid/icon.png";
     assert(await image.decode().then(()=>false,()=>true),"No remote image load");
-    const buf = new Uint8Array(await reply.arrayBuffer());
+    const buf = new Uint8Array(await reply.clone().arrayBuffer());
     const d = new TextDecoder();
     assert(d.decode(buf.subarray(1, 6), {stream:true}) === "BC-" && d.decode(buf.subarray(6)) === "\u{1F60A}", "Decoder stream");
     assert(await (await reply.blob()).slice(0, -5).text() === "ABC", "Blob slice");
