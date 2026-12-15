@@ -52,9 +52,11 @@ npm run upgrade:check
 npm run upgrade:check -- --zip
 ```
 
-The [upgrade check](../scripts/check-upgrade.mjs) verifies the pinned file size and SHA-256 before extraction. It uses v0.1.4 by default. Both **--zip** and **--published-dist** use the previous public ZIP pinned in that script, currently v0.1.28. To use a previously downloaded copy offline, run `npm run upgrade:check -- --previous-zip "D:\Downloads\BetterPhoenix-windows-x64.zip"`. Add **--zip** when supplying the previous public ZIP. The same checks apply. The test opens temporary windows in a unique portable installation under `build/desktop/verification`.
+The [upgrade check](../scripts/check-upgrade.mjs) verifies the pinned file size and SHA-256 before extraction. It uses v0.1.4 by default. Both **--zip** and **--published-dist** use the most recent ZIP in the [pinned release list](../scripts/lib/upgrade-sources.mjs). To use a previously downloaded copy offline, run `npm run upgrade:check -- --previous-zip "D:\Downloads\BetterPhoenix-windows-x64.zip"`. Add **--zip** when supplying the previous public ZIP. The same checks apply. The test opens temporary windows in a unique portable installation under `build/desktop/verification`.
 
 The published app imports a photo, saves a named theme and turns off automatic checks. The test separately adds Quick CSS, an ordered library with a disabled cached theme, a disabled user package sharing the built-in Oneko ID, and a SQLite setting. These formats were added after v0.1.4. The current production staging code reads local candidate files through a test transport. The published helper must reject a changed byte, accept the restored file and apply the update through the published manager's **Restart to update** button.
+
+For an older installation, run `npm run upgrade:check -- --zip --from-version 0.1.20`. The same option works with **--published-dist** after publication. Only versions with a pinned size and checksum are accepted. The receipt name ends in **-from-0.1.20.json**, so you can compare the two upgrades without overwriting either result.
 
 Both ZIP checks use the published manager to import the original SpotifyControls source folder and run the WelcomeBack BetterDiscord example in a disposable profile. Before updating, the probe changes a Vencord setting and checks the BetterDiscord start count. After updating, both scripts must have the same file hashes, remain disabled until enabled, and recover the setting and start count. Plugin windows stay hidden during these checks.
 

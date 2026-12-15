@@ -2,6 +2,7 @@
 #pragma once
 
 #include <windows.h>
+#include "../live_palette.hpp"
 #include <shellapi.h>
 #include <windowsx.h>
 #include <filesystem>
@@ -10,7 +11,7 @@
 #include <string>
 
 namespace bp::desktop {
-inline constexpr wchar_t windowClass[] = L"BetterPhoenix.Desktop";
+inline constexpr auto& windowClass = live_palette::windowClass;
 inline constexpr UINT trayEvent = WM_APP + 4;
 inline constexpr UINT reopen = WM_APP + 5;
 inline constexpr UINT quitCommand = 0x1d00;
@@ -25,9 +26,7 @@ public:
     explicit Session(const std::filesystem::path& physical) {
         // physical is the normalized, resolved directory from Windows. Keep
         // the property name bounded even for paths longer than MAX_PATH.
-        unsigned long long hash = 14695981039346656037ull;
-        for (const auto c : physical.native()) hash = (hash ^ c) * 1099511628211ull;
-        key_ = L"BetterPhoenix.Profile." + std::to_wstring(hash);
+        key_ = live_palette::profileKey(physical);
         mutex_.reset(CreateMutexW(nullptr, FALSE, (L"Local\\" + key_).c_str()));
         if (!mutex_) throw std::runtime_error("Cannot open the BetterPhoenix workspace lock.");
     }
@@ -56,7 +55,11 @@ public:
         if (!SetPropW(window, key_.c_str(), reinterpret_cast<HANDLE>(static_cast<INT_PTR>(1))))
             throw std::runtime_error("Cannot register the BetterPhoenix workspace.");
     }
-    void detach(HWND window) const { RemovePropW(window, key_.c_str()); }
+    void notifyRenderer() const { live_palette::notify(key_); }
+    void detach(HWND window) const {
+        RemovePropW(window, key_.c_str());
+        notifyRenderer();
+    }
 };
 
 // The editor and plugins share the same message loop while the editor is

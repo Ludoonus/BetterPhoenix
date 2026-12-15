@@ -68,7 +68,7 @@ inline bool betterDiscordNotices(HWND client, const fs::path& workspace) {
     if (std::chrono::steady_clock::now()-start<std::chrono::milliseconds(420))
         return fail("premature removal");
     if (runtime.debugRun("actions.join()")!="saved,closed,expired" || runtime.overlayVisible() ||
-        runtime.debugRun("!document.body.firstChild && !document.head.firstChild")!="true") return fail("timeout");
+        runtime.debugRun("!document.body.firstChild && (document.head.childNodes.length===1 && document.head.firstChild.tagName==='LINK')")!="true") return fail("timeout");
     runtime.debugRun("BdApi.UI.showNotice('Close',{type:'error',onClose(){actions.push('dismissed')}})");
     if (!noticeFrame(runtime,client,RGB(237,66,69))) return fail("error pixels");
     if (!clickPanel(runtime,client,780,18)) return fail("close hit");
@@ -115,7 +115,7 @@ inline bool originalNotices(HWND client, const fs::path& root, const std::string
     std::puts("PASS original CustomIdle handler deduplication action and worker-local event");
     runtime.debugRun("showAgain()");
     if (!noticeFrame(runtime,client,RGB(250,168,26)) || !runtime.invokeLifecycle("stop") ||
-        runtime.debugRun("!document.body.firstChild && !document.head.firstChild")!="true") return false;
+        runtime.debugRun("!document.body.firstChild && document.head.childNodes.length===0")!="true") return false;
     runtime.stop();
     std::puts("PASS original Vencord Notices queue UUID callback dismissal keyboard and cleanup");
     return true;

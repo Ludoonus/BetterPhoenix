@@ -12,6 +12,7 @@ const css = [
     ".bp-dialog-subtitle{font-size:14px;line-height:20px;color:var(--interactive-icon-default)}",
     ".bp-dialog-close{width:30px;height:30px;border-radius:6px;font-size:22px;text-align:center;color:var(--interactive-icon-default)}",
     ".bp-dialog-close:hover{color:var(--interactive-icon-hover);background:var(--background-mod-strong)}",
+    ".bp-dialog-input{padding:0 22px 14px 22px}",
     ".bp-dialog-body{padding:0 22px 22px 22px}",
     ".bp-dialog-notice{padding:10px 12px;margin-bottom:12px;border-radius:6px;background:var(--background-mod-strong)}",
     ".bp-dialog-critical{background:#d83c3e38;color:#ffb4b6}",
@@ -64,7 +65,7 @@ function Action({ text, variant, onClick, disabled, loading, ...props }) {
         className={"bp-dialog-action" + tone + (inactive ? " bp-dialog-disabled" : "")}>{text}</button>;
 }
 
-export function Modal({ title, subtitle, actions, notice, onClose, children, hideCloseButton, ...props }) {
+export function Modal({ title, subtitle, input, actions, actionBarInput, notice, onClose, children, hideCloseButton, ...props }) {
     return <ModalRoot {...props}>
         <ModalHeader>
             <div>
@@ -73,14 +74,16 @@ export function Modal({ title, subtitle, actions, notice, onClose, children, hid
             </div>
             {!hideCloseButton && onClose && <ModalCloseButton onClick={onClose} />}
         </ModalHeader>
+        {input != null && <div className="bp-dialog-input">{input}</div>}
         <ModalContent>
             {notice?.message && <div role="alert" className={"bp-dialog-notice" + (notice.type === "critical" ? " bp-dialog-critical" : "")}>
                 {notice.message}
             </div>}
             {children}
         </ModalContent>
-        {!!actions?.length && <ModalFooter>
-            {actions.map((action, index) => action && <Action key={index} {...action} />)}
+        {(actionBarInput != null || !!actions?.length) && <ModalFooter>
+            {actionBarInput}
+            {actions?.map((action, index) => action && <Action key={index} {...action} />)}
         </ModalFooter>}
     </ModalRoot>;
 }

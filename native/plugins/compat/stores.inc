@@ -47,6 +47,19 @@ R"STORES(
         }
         const empty=Object.freeze(Object.create(null));
         const noChannels=Object.freeze({SELECTABLE:Object.freeze([]),VOCAL:Object.freeze([])});
+        // A disconnected worker has neither an identity nor cached profiles.
+        // Local Flux events never acquire access to the client's account.
+        serverStore("AuthenticationStore",{getId:()=>account?.current??null});
+        serverStore("UserStore",{
+            getCurrentUser:()=>account?.users.get(account.current),
+            getUser:id=>account?.users.get(id)
+        });
+        serverStore("UserProfileStore",{
+            getUserProfile:id=>typeof id==="string" && !id.includes(":")
+                ? account?.profiles.entries.get(id+":") : undefined,
+            getGuildMemberProfile:(id,guild)=>typeof id==="string" && !id.includes(":") &&
+                typeof guild==="string" && guild ? account?.profiles.entries.get(id+":"+guild)??null : null
+        });
         serverStore("GuildStore",{
             isReady:()=>!!account,
             getGuilds:()=>connected().guilds,
@@ -99,7 +112,8 @@ R"STORES(
         // preferences or synced gradient preset IDs are available here.
         const appearanceChange=Symbol();
         let themeState=Object.freeze({theme:"dark"}), background=null;
-        const themeListeners=new Set();
+        const signals=new Set();
+        let motionListeners=0;
         class ThemeStore {
             static displayName="ThemeStore";
             get theme() { return themeState.theme; }
@@ -110,32 +124,44 @@ R"STORES(
             getLinearGradient() { return background; }
         }
         register(ThemeStore.displayName, appearanceChange, new ThemeStore(), flags=>flags.palette, ()=>{
-            themeListeners.clear();
+            signals.clear();
+            if (motionListeners) motionWatch(false);
+            motionListeners=0;
             themeState=Object.freeze({theme:"dark"});
         });
         register(ClientThemesBackgroundStore.displayName, appearanceChange,
             new ClientThemesBackgroundStore(), flags=>flags.background, ()=>{background=null;});
 
         const scheme=()=>themeState.theme==="light" ? "light" : "dark";
+        function notifyMedia(changes) {
+            for (const notify of [...signals])
+                if ((notify.needs&changes) && signals.has(notify)) notify();
+        }
+        function motionWatch(active) {
+            if (typeof watchMotion==="function") watchMotion(active);
+        }
         if (typeof window!=="undefined" && typeof window.matchMedia==="function") {
             const nativeMedia=window.matchMedia;
             window.matchMedia=globalThis.matchMedia=query=>{
-                const media=String(query);
-                const test=media.length<=512 && /^\s*\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)\s*$/i.exec(media);
-                if (!test) return nativeMedia(media);
-                const expected=test[1].toLowerCase();
+                const media=String(query), test=compileMediaQuery(media);
+                const matches=()=>test.matches(window.innerWidth,window.innerHeight,scheme()==="light",
+                    !!(test.needs&mediaMotion) && nativeMedia("(prefers-reduced-motion:reduce)").matches);
                 const listeners=new Map();
-                let onchange=null;
+                let onchange=null, previous;
                 function subscribe() {
-                    if (!listeners.size && !onchange) { themeListeners.delete(notify); return; }
-                    if (!themeListeners.has(notify) && themeListeners.size>=256) throw RangeError("Too many media queries");
-                    themeListeners.add(notify);
+                    if (!listeners.size && !onchange) {
+                        if (signals.delete(notify) && (test.needs&mediaMotion) && --motionListeners===0)
+                            motionWatch(false);
+                        return;
+                    }
+                    if (signals.has(notify) || !test.needs) return;
+                    if (signals.size>=256) throw RangeError("Too many media queries");
+                    previous=matches();
+                    signals.add(notify);
+                    if ((test.needs&mediaMotion) && ++motionListeners===1) motionWatch(true);
                 }
-                const list={
+                const list=Object.assign(test.needs&mediaMotion ? nativeMedia(media) : {},{
                     media,
-                    get matches(){ return scheme()===expected; },
-                    get onchange(){ return onchange; },
-                    set onchange(fn){ onchange=typeof fn==="function" ? fn : null; subscribe(); },
                     addListener(fn) { this.addEventListener("change",fn); },
                     removeListener(fn) { this.removeEventListener("change",fn); },
                     addEventListener(type,fn,options) {
@@ -143,14 +169,31 @@ R"STORES(
                             (typeof fn!=="function" && typeof fn?.handleEvent!=="function")) return;
                         if (listeners.size>=256) throw RangeError("Too many media listeners");
                         listeners.set(fn,!!options?.once);
-                        subscribe();
+                        try { subscribe(); }
+                        catch (error) { listeners.delete(fn); throw error; }
                     },
                     removeEventListener(type,fn) {
                         if (type==="change") { listeners.delete(fn); subscribe(); }
                     }
-                };
+                });
+                Object.defineProperties(list,{
+                    matches:{get:matches,enumerable:true},
+                    onchange:{
+                        get:()=>onchange,
+                        set(fn) {
+                            const old=onchange;
+                            onchange=typeof fn==="function" ? fn : null;
+                            try { subscribe(); }
+                            catch (error) { onchange=old; throw error; }
+                        },
+                        enumerable:true
+                    }
+                });
                 function notify() {
-                    const event={type:"change",media,matches:list.matches,target:list,currentTarget:list};
+                    const current=matches();
+                    if (current===previous) return;
+                    previous=current;
+                    const event={type:"change",media,matches:current,target:list,currentTarget:list};
                     const call=fn=>{
                         try { typeof fn==="function" ? fn.call(list,event) : fn.handleEvent(event); }
                         catch (e) { console.error("Media query",String(e)); }
@@ -162,6 +205,7 @@ R"STORES(
                     }
                     if (onchange) call(onchange);
                 }
+                notify.needs=test.needs;
                 return list;
             };
         }
@@ -181,8 +225,7 @@ R"STORES(
                 for (const notify of reducers.get(appearanceChange))
                     notify({palette,background:changed});
             }
-            if (oldScheme!==scheme()) for (const notify of [...themeListeners])
-                if (themeListeners.has(notify)) notify();
+            if (oldScheme!==scheme()) notifyMedia(mediaScheme);
         }
 
         let focused = false;
@@ -237,6 +280,7 @@ R"STORES(
         return {
             entries: Object.freeze(entries),
             appearance,
+            viewport(resized,motion) { notifyMedia((resized ? mediaSize : 0) | (motion ? mediaMotion : 0)); },
             focus(value) { this.dispatch(focusChange, value); },
             dispatch(type, event) {
                 if (account || type==="CONNECTION_OPEN") dispatchList(type,event);

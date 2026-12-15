@@ -7,12 +7,13 @@
 
 namespace bp {
 
-// Part of the private worker protocol. Only the active CSS mode and resolved
+// Part of the private worker protocol. Only CSS mode identifiers and resolved
 // display colors are shared. Never include image paths or the user's CSS text
 // in the values visible to plugin code.
 struct PanelAppearance {
     enum Mode : std::uint32_t { dark, light, darker, midnight };
     Mode mode=dark;
+    Mode appliedMode=dark;
     static constexpr std::array<std::string_view,4> names{"dark","light","darker","midnight"};
     static constexpr std::array<std::string_view,8> keys{
         "rail","sidebar","chat","elevated","accent","border","text","muted"
@@ -28,7 +29,7 @@ struct PanelAppearance {
     std::uint8_t overrides{};
     bool operator==(const PanelAppearance&) const = default;
     bool valid() const {
-        if (mode>=names.size() || hasColors>1 || custom>255 || (!hasColors && custom) || gradient.back()!=0) return false;
+        if (mode>=names.size() || appliedMode>=names.size() || hasColors>1 || custom>255 || (!hasColors && custom) || gradient.back()!=0) return false;
         if (overrides & ~custom) return false;
         for (size_t i=0;i<colors.size();++i)
             if (colors[i]>0xffffff || ((overrides & (1u<<i)) && alpha[i]!=255)) return false;

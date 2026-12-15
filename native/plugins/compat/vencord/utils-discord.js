@@ -8,6 +8,15 @@ export function getTheme() {
     return theme === "light" ? Theme.Light : Theme.Dark;
 }
 
+// Return only a worker-local snapshot. An absent profile follows the
+// original asynchronous failure path and cannot trigger a network request.
+export async function fetchUserProfile(id) {
+    const store = globalThis.BdApi.Webpack.getStore("UserProfileStore");
+    const cached = store?.getUserProfile(id);
+    if (cached) return cached;
+    throw Error("A Discord profile is unavailable in this worker.");
+}
+
 export function sendMessage(...args) {
     return composer().sendMessage(...args);
 }

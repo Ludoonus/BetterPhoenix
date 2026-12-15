@@ -8,10 +8,29 @@
 #include "../src/config.hpp"
 #include "../src/heartbeat.hpp"
 #include "../src/theme_css.hpp"
+#include "../src/theme_palette.hpp"
 #include "../src/wallpaper_d3d.hpp"
 
 int wmain(int argc, wchar_t** argv) {
     auto fail = [](const char* message) { std::printf("FAIL: %s\n", message); return 1; };
+    {
+        auto saved=phoenix_theme::ParseThemeCss(":root{--bg-secondary:#112233;--accent-color:#e5cdef;}");
+        saved.bg_secondary.color.a=0.625f;
+        saved.background_image="preserve";
+        bp::live_palette::Colors layer{};
+        layer[1]=bp::live_palette::present|0x172019;
+        layer[4]=bp::live_palette::present;
+        const auto active=phoenix_theme::WithPluginColors(saved,layer);
+        float r=0,g=0,b=0;
+        phoenix_theme::HslaToRgb(active.bg_secondary.color,r,g,b);
+        if (std::abs(r*255-23)>.1f || std::abs(g*255-32)>.1f || std::abs(b*255-25)>.1f ||
+            active.bg_secondary.color.a!=0.625f || active.accent.color.l!=0.f ||
+            active.background_image!="preserve" || active.text_normal.set!=saved.text_normal.set)
+            return fail("Plugin palette color order, opacity or unrelated theme state");
+        const auto restored=phoenix_theme::WithPluginColors(saved,{});
+        if (restored.bg_secondary.color.l!=saved.bg_secondary.color.l ||
+            restored.accent.color.l==active.accent.color.l) return fail("Temporary palette teardown");
+    }
     phoenix_status::Heartbeat heartbeat;
     if (!heartbeat.due(0, 1, "parsed", "")) return fail("Publish the first status promptly");
     heartbeat.published(0, 1, "parsed", "");

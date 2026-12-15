@@ -235,6 +235,22 @@ void PluginHost::setPanelCss(const std::string& css, const PanelAppearance& appe
     }
 }
 
+bool PluginHost::takeStyleSource(const std::wstring& id,std::string& source) {
+    const auto* p=impl_->byId(id);
+    return p && p->running && p->jsRuntime &&
+        static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->takeStyleSource(source);
+}
+
+StylePalette PluginHost::pluginPalette(PanelAppearance::Mode mode,unsigned reserved) const {
+    StylePalette result;
+    result.mode=mode;
+    // Worker map order is stable across restarts. Removing a plugin
+    // immediately exposes the next lower layer, including the empty set.
+    for (const auto& [id,worker]:impl_->workers)
+        result.merge(worker->colors(mode),reserved);
+    return result;
+}
+
 void PluginHost::setThemeLibrary(const std::vector<compat::PluginRecord>& entries, uint32_t enabled) {
     auto& snapshot = impl_->snapshot.themes;
     snapshot = compat::ThemeSnapshot::build(entries, snapshot.revision + 1, enabled);

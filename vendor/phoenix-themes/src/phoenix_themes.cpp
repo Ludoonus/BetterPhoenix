@@ -16,6 +16,7 @@
 #include "config.hpp"
 #include "heartbeat.hpp"
 #include "theme_css.hpp"
+#include "theme_palette.hpp"
 #include "wallpaper_d3d.hpp"
 #include "d3d_theme_hook.hpp"
 #include "dcomp_theme_hook.hpp"
@@ -931,7 +932,27 @@ ULONGLONG GetFileStamp(const std::wstring& path) {
     return ul.QuadPart ^ (static_cast<ULONGLONG>(fad.nFileSizeLow) << 40);
 }
 
-void ApplyThemeAndWallpaper(const phoenix_themes::Config& cfg) {
+// Owned by the theme watcher. Color changes reuse the last successfully
+// loaded resources, do not touch the user's files and never replay an
+// action or resize the client.
+struct LiveTheme {
+    phoenix_theme::Theme saved;
+    float opacity{};
+    uint64_t generation{};
+    HWND window{};
+    bp::live_palette::Colors applied{};
+    void update(const bp::live_palette::Colors& colors) {
+        if (!generation || colors==applied) return;
+        applied=colors;
+        phoenix_d3d::SetActiveTheme(phoenix_theme::WithPluginColors(saved,applied),opacity,generation);
+        DWORD pid{};
+        if (window && GetWindowThreadProcessId(window,&pid) && pid==GetCurrentProcessId())
+            InvalidateRect(window,nullptr,FALSE);
+    }
+};
+
+void ApplyThemeAndWallpaper(const phoenix_themes::Config& cfg,LiveTheme& current,
+                            const bp::live_palette::Colors& colors) {
     phoenix_theme::Theme parsed;
     NativeStatus status;
     status.revision = cfg.betterphoenix_revision;
@@ -988,7 +1009,11 @@ void ApplyThemeAndWallpaper(const phoenix_themes::Config& cfg) {
     status.resourceGeneration = resource.generation;
     status.width = resource.width; status.height = resource.height;
     status.imageLoaded = status.imageRequested && resource.loaded;
-    phoenix_d3d::SetActiveTheme(parsed, wallpaperOpacity, status.generation);
+    current.saved=parsed;
+    current.generation=status.generation;
+    current.opacity=wallpaperOpacity;
+    current.applied=colors;
+    phoenix_d3d::SetActiveTheme(phoenix_theme::WithPluginColors(parsed,colors),wallpaperOpacity,status.generation);
     status.phase = "resources-ready";
     status.message = "Native resources ready; waiting for a visible frame (minimized or unsupported render paths do not acknowledge)";
     SetNativeStatus(status);
@@ -1002,6 +1027,9 @@ DWORD WINAPI WindowWatcherProc(LPVOID) {
 
     ULONGLONG lastStamp = 0;
     ULONGLONG lastThemeStamp = 0;
+    bp::live_palette::Reader colorReader(phoenix_themes::GetBaseDir());
+    ULONGLONG lastNotification{};
+    LiveTheme current;
     std::wstring lastThemeName;
     bool appliedThemeOnce = false;
     bool appliedWindowOnce = false;
@@ -1036,6 +1064,7 @@ DWORD WINAPI WindowWatcherProc(LPVOID) {
         ULONGLONG themeStamp = lastThemeName.empty() ? 0 : GetFileStamp(phoenix_themes::ResolveThemeFilePath(lastThemeName));
         const bool wallpaperChanged = GetFileStamp(g_requestedWallpaperPath) != g_requestedWallpaperStamp;
         const bool retryWallpaper = g_retryWallpaper && GetTickCount64() - g_lastWallpaperAttempt >= 1000;
+        const auto colors=colorReader.sample();
         bool configChanged = (!appliedThemeOnce || (stamp != 0 && stamp != lastStamp) || themeStamp != lastThemeStamp || wallpaperChanged || retryWallpaper);
 
         if (configChanged || !appliedWindowOnce) {
@@ -1068,11 +1097,12 @@ DWORD WINAPI WindowWatcherProc(LPVOID) {
                 ULONGLONG curThemeStamp = GetFileStamp(newThemePath);
                 lastThemeName = liveCfg.active_theme;
                 lastThemeStamp = curThemeStamp;
-                ApplyThemeAndWallpaper(liveCfg);
+                ApplyThemeAndWallpaper(liveCfg,current,colors);
                 appliedThemeOnce = true;
 
                 ApplyWindowCtx ctx{pid, liveCfg, nullptr, 0};
                 EnumWindows(ApplyToProcessWindow, reinterpret_cast<LPARAM>(&ctx));
+                current.window=ctx.primaryHwnd;
                 phoenix_d3d::SetPresentationWindow(ctx.primaryHwnd);
                 if (ctx.primaryHwnd) {
                     InvalidateRect(ctx.primaryHwnd, nullptr, FALSE);
@@ -1089,11 +1119,19 @@ DWORD WINAPI WindowWatcherProc(LPVOID) {
                 EnumWindows(ApplyToProcessWindow, reinterpret_cast<LPARAM>(&ctx));
                 // Configuration may load before Phoenix creates its HWND.
                 // Publish the window discovered on this retry to frame receipts.
+                current.window=ctx.primaryHwnd;
                 phoenix_d3d::SetPresentationWindow(ctx.primaryHwnd);
                 if (ctx.appliedCount > 0) appliedWindowOnce = true;
             }
         }
-        Sleep(350);
+        current.update(colors);
+        if (colorReader.waitForChange(350)) {
+            // Even a noisy sender cannot turn this file watcher into
+            // a busy loop. Normal plugin updates are already coalesced.
+            const auto elapsed=GetTickCount64()-lastNotification;
+            if (elapsed<32) Sleep(static_cast<DWORD>(32-elapsed));
+            lastNotification=GetTickCount64();
+        }
     }
     return 0;
 }

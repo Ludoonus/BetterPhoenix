@@ -20,16 +20,17 @@ const upstream = 'plugins/spotify-controls-js/upstream/';
 const player = await file(upstream + 'spotifyStyles.css');
 const controls = await file(upstream + 'hoverOnly.css');
 
-function create(css, props = {}, children = [], parseColor = () => assert.fail("unexpected native color"), measure) {
+function create(css, props = {}, children = [], parseColor = () => assert.fail("unexpected native color"), measure, picture) {
   const target = { tagName: 'DIV', ...props, childNodes: children };
   for (const child of children) child.parentNode = target;
   const body = { tagName: 'BODY', childNodes: [target] };
   target.parentNode = body;
   const document = { body, head: { childNodes: [{ tagName: 'STYLE', textContent: css }] } };
-  const renderer = runInNewContext(source(layout), { document, window: { innerWidth: 1200, innerHeight: 800 } }, { timeout: 1000 })(parseColor,measure);
+  const renderer = runInNewContext(source(layout), { document, window: { innerWidth: 1200, innerHeight: 800 } }, { timeout: 1000 })(parseColor,measure,undefined,picture);
   return {
     document,
     paint(time, reduced = false) { return renderer.paint(320, false, '', time, reduced); },
+    key(value) { return renderer.event(0,0,'key:'+value); },
     click(x,y) { return renderer.event(x,y,'click'); },
     move(x,y) { return renderer.event(x,y,'hover'); },
     hover(on, y = 15) { renderer.event(on ? 15 : -1, on ? y : -1, 'hover'); }
@@ -1349,4 +1350,213 @@ test('range previews honor markers, missing labels and disabled inputs without f
   delete props.renderValueHint;
   assert.equal(ui.paint(6)[2][0][12], 0);
   assert.equal(ui.move(106, 11), false);
+});
+
+test('tab groups keep one tab stop, preserve disabled items and respect the plugin key handler', () => {
+    const clicks = [];
+    const action = label => ({tagName:'BUTTON', isConnected:true, childNodes:[],
+        style:{height:'24px'},props:{'aria-label':label, onClick:()=>clicks.push(label)}});
+    const tabs = (names, vertical) => {
+        const bar = { tagName:'DIV', childNodes:names.map(action), isConnected:true,
+            props:{role:'tablist', 'aria-orientation':vertical?'vertical':'horizontal'} };
+        bar.childNodes.forEach((item,i)=>{
+            item.parentNode=bar;
+            Object.assign(item.props, {role:'tab', tabIndex:i===0?0:-1, 'aria-selected':i===0, disabled:i===1});
+        });
+        return bar;
+    };
+    const top=tabs(['First','Disabled','Last'],false), side=tabs(['One','Off','Three'],true);
+    const scene=create('',{},[top, side, action('Done')],()=>0);
+    const key=name=>scene.key(name);
+    const label=()=>scene.document.activeElement.props['aria-label'];
+    const hits=scene.paint(0)[2];
+    assert.deepEqual(Array.from(hits.filter(h=>h[7]==='tab'),h=>[h[6],h[8]]),
+        [['First','true'],['Last','false'],['One','true'],['Three','false']]);
+    key('Tab');
+    assert.equal(label(),'First');
+    top.childNodes[0].props.onKeyDown=e=>e.preventDefault();
+    key('ArrowRight');
+    assert.equal(label(),'First');
+    delete top.childNodes[0].props.onKeyDown;
+    key('ArrowRight');
+    assert.equal(label(),'Last');
+    key('Home');
+    assert.equal(label(),'First');
+    key('ArrowLeft');
+    assert.equal(label(),'Last');
+    key('Tab');
+    key('ArrowRight');
+    assert.equal(label(),'One');
+    key('ArrowDown');
+    assert.equal(label(),'Three');
+    key('Tab');
+    assert.equal(label(),'Done');
+    key('BackTab');
+    assert.equal(label(),'One');
+    key('End');
+    assert.equal(label(),'Three');
+    assert.deepEqual(clicks,['Last','Last','Three','Three']);
+});
+
+test('image positioning preserves percentages and edge offsets until object-fit is resolved', () => {
+    const image={tagName:'IMG',isConnected:true,childNodes:[],props:{src:'blob:null/pos'}};
+    const position=value=>{
+        const scene=create('img{width:100px;height:50px;object-fit:cover;object-position:'+value+'}',{},[image],()=>0,undefined,()=>[240,80]);
+        return scene.paint(0)[1].find(op=>op[0]===8)[10];
+    };
+    for (const [v,expected] of [
+        ['top',[.5,0,0,0]], ['30%',[.3,0,.5,0]], ['right center',[1,0,.5,0]],
+        ['bottom left',[0,0,1,0]], ['12px 30%',[0,12,.3,0]], ['-8px bottom',[0,-8,1,0]],
+        ['bottom 2px right 20%',[.8,0,1,-2]],['left 1rem top 15%',[0,16,.15,0]]
+    ]) assert.deepEqual(Array.from(position(v)),expected,v);
+    for (const v of ['top 4px','1px left','right left','left 5px top','center 30% center 0','1e10px'])
+        assert.equal(position(v),undefined,v);
+});
+
+test('only local image sources resolve, maintain aspect ratio and update on the next paint', () => {
+    const calls = [];
+    const image = {tagName:'IMG',isConnected:true,childNodes:[],props:{src:'blob:null/one'}};
+    const scene = create('img{width:120px;object-fit:contain}',{},[image],()=>0,undefined, (src,frame)=>{
+        calls.push([src,frame]);
+        return src==='blob:null/one' ? [240,80] : undefined;
+    });
+    const picture=()=>scene.paint(0)[1].find(op=>op[0]===8);
+    const first=picture();
+    assert.deepEqual([first[3],first[4],first[8]],[120,40,1]);
+    image.props.src = 'https://invalid.example/private.png';
+    assert.equal(picture(),undefined);
+    image.props.src = 'file:///private.png';
+    assert.equal(picture(),undefined);
+    image.props.src = 'data:image/png;base64,invalid';
+    assert.equal(picture(),undefined);
+    assert.deepEqual(calls.map(c=>c[0]),['blob:null/one','data:image/png;base64,invalid']);
+    assert.notEqual(calls[0][1],calls[1][1]);
+});
+
+test('sheet media rules follow the same mounted viewport without reparsing on every paint', () => {
+  let light = false;
+  const window = {innerWidth:960, innerHeight:650};
+  const target = {tagName:'DIV', className:'tile', childNodes:[]};
+  const body = {tagName:'BODY',childNodes:[target],classList:{contains:name=>name==='theme-light' && light}};
+  target.parentNode=body;
+  const style = {tagName:'STYLE', textContent:[
+    '.tile{height:12px}',
+    '@media print{.tile{height:700px}}',
+    '@media only screen and (min-width:60em){.tile{height:21px;',
+    '  @media (orientation:landscape){height:24px}',
+    '  @media (prefers-color-scheme:light){height:28px}}}',
+    '@media (height < 500px), (width:601px){.tile{height:35px}}',
+    '@media screen and (prefers-reduced-motion: reduce){.tile{height:40px}}',
+    '@supports(unknown){@media screen{.tile{height:888px}}}',
+    '@media not (unknown:bad){.tile{height:999px}}'
+  ].join('')};
+  const document={body,documentElement:body,head:{childNodes:[style]}};
+  const ui=runInNewContext(source(layout),{document,window},{timeout:1000})(()=>0);
+  const css='@media (max-width: 37.5rem){.tile{height:47px}}.other{height:3px}';
+  const paint=reduced=>ui.paint(320,false,css,0,!!reduced)[0];
+  const counts=()=>Array.from(new Uint16Array(ui.inspect(css)));
+  assert.equal(paint(),24);
+  assert.deepEqual(counts(),[0,0]);
+  light=true;
+  assert.equal(paint(),28);
+  light=false;
+  window.innerHeight=960;
+  assert.equal(paint(),21);
+  window.innerWidth=920;
+  assert.equal(paint(),12);
+  window.innerHeight=499;
+  assert.equal(paint(),35);
+  window.innerWidth=601;
+  window.innerHeight=900;
+  assert.equal(paint(),35);
+  assert.equal(paint(true),40);
+  window.innerWidth=600;
+  assert.equal(paint(true),47);
+  assert.deepEqual(counts(),[1,0]);
+  window.innerWidth=650;
+  assert.equal(paint(),12);
+  assert.deepEqual(counts(),[0,0]);
+  style.textContent='.tile{height:10px; @media screen{height:20px} height:30px}';
+  assert.equal(paint(),30);
+});
+
+test('unknown media conditions never unhide children or leak the following rule', () => {
+  const query=condition=>create('.card{height:10px}@media '+condition+'{.card{height:70px}}',
+    {className:'card'}).paint(0)[0];
+  for (const input of ['print','unknown','not (unsupported: 1)','screen and','screen and (width >= 400)',
+    '(min-width:10vw)','only (max-height: 400px)','(min-width: 0px) and (height: nope)','x'.repeat(513)])
+    assert.equal(query(input),10,input);
+  for (const input of ['screen','all','not print','unknown, (max-width: 1200px)',
+    '(MIN-HEIGHT:50rem) and (width>800px)','(prefers-reduced-motion: no-preference)'])
+    assert.equal(query(input),70,input);
+});
+
+test('individual conditional wrappers preserve the existing stylesheet selector budget', () => {
+  const css='@media (min-width:720px){.tile{height:27px}}'.repeat(512);
+  assert.equal(create(css, {className:'tile'}).paint(0)[0],27);
+  assert.throws(()=>create(css+'.tile{height:25px}',{className:'tile'}).paint(0),/Too many/);
+});
+
+function flexFixture(parent,styles) {
+  const pressed=[];
+  const children=styles.map((style,i)=>({
+    tagName:'BUTTON', isConnected:true, className:'c'+i,
+    props:{'aria-label':'cell '+i,onClick:()=>pressed.push(i)},childNodes:[]
+  }));
+  const css='.row{display:flex;'+parent+'}button{height:20px}'+styles.map((s,i)=>'.c'+i+'{'+s+'}').join('');
+  const scene=create(css,{className:'row'},children);
+  const result=scene.paint(0);
+  const bounds=Array.from(result[2].filter(h=>h[5]),h=>Array.from(h.slice(0,4)).map(n=>Math.round(n*100)/100));
+  return {height:result[0],bounds,pressed,click:scene.click};
+}
+
+test('weighted flex lines grow, shrink and redistribute space at min and max constraints', () => {
+  const row=flexFixture('width:320px;gap:10px',[
+    'flex:0 0 60px','flex:1','flex:2 1 0'
+  ]);
+  assert.deepEqual(row.bounds,[[0,0,60,20],[70,0,150,20],[160,0,320,20]]);
+  row.click(64,10);
+  row.click(148,9);
+  row.click(317,9);
+  assert.deepEqual(row.pressed,[1,2]);
+  const grow=flexFixture('width:160px',['flex:1;max-width:40px','flex:1']);
+  assert.deepEqual(grow.bounds,[[0,0,40,20],[40,0,160,20]]);
+  const shrink=flexFixture('width:185px;column-gap:5px',[
+    'width:55px;flex-shrink:0','flex:1 1 100px;min-width:80px','width:100px'
+  ]);
+  assert.deepEqual(shrink.bounds,[[0,0,55,20],[60,0,140,20],[145,0,185,20]]);
+  const mixed=flexFixture('width:210px;justify-content:center',[
+    'flex:0 0 25%;margin-right:5px','flex:1 0 40px;flex-grow:0'
+  ]);
+  assert.deepEqual(mixed.bounds,[[56.25,0,108.75,20],[113.75,0,153.75,20]]);
+});
+
+test('wrapped flex rows keep row gaps, individual alignment and mouse targets together', () => {
+  const row=flexFixture('width:130px;gap:6px 10px;flex-wrap:wrap;align-items:center;justify-content:space-between',
+    ['width:60px','width:60px;height:32px','width:55px;align-self:flex-end','width:42px;height:30px']);
+  assert.equal(row.height,68);
+  assert.deepEqual(row.bounds,[[0,6,60,26],[70,0,130,32],[0,48,55,68],[88,38,130,68]]);
+  row.click(2,40);
+  row.click(55,36);
+  row.click(64,12);
+  assert.deepEqual(row.pressed,[]);
+  row.click(2,60);
+  row.click(92,42);
+  assert.deepEqual(row.pressed,[2,3]);
+  const column=flexFixture('width:100px;height:100px;flex-direction:column;justify-content:space-between;align-items:end',
+    ['width:35px','width:20px;align-self:center']);
+  assert.deepEqual(column.bounds,[[65,0,100,20],[40,80,60,100]]);
+});
+
+test('nested auto-sized actions keep their measured text, both borders and column gap', () => {
+  const button=text=>({tagName:'BUTTON', isConnected:true, childNodes:[{nodeType:3,textContent:text,data:text}],
+    props:{'aria-label':text,onClick(){}}});
+  const group={tagName:'DIV',className:'actions',childNodes:[button('longer label'),button('OK')]};
+  for (const child of group.childNodes) child.parentNode=group;
+  const icon={tagName:'DIV',className:'icon',childNodes:[]};
+  const css='.row,.actions{display:flex;gap:8px}.icon{width:36px;flex-shrink:0}'+
+    'button{height:24px;padding:0 5px;border:1px solid #abc}';
+  const ui=create(css,{className:'row'},[icon,group],()=>0,(text,w,fs,m,b,intrinsic)=>intrinsic?text.length*8:18);
+  const boxes=Array.from(ui.paint(0)[2].filter(h=>h[5]),h=>[h[0],h[2]]);
+  assert.deepEqual(boxes,[[44,152],[160,188]]);
 });

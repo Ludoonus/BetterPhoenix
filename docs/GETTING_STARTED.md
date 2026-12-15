@@ -56,14 +56,28 @@ Open **Appearance** and select a swatch. The name under each color tells you whe
 | Source | What happens when you choose a color |
 | --- | --- |
 | Palette | You edit the starting palette. Selecting another preset replaces it. |
+| Plugin | You can override the active plugin color. Disabling the plugin removes its temporary colors. |
 | Theme or Quick CSS | Your choice becomes **Custom**. The CSS stays intact. |
 | Custom | You change your saved choice. It stays in place when you switch presets or reorder themes. |
 
 In the Windows picker, paste `#1752BF` or `#FA7` into **Hex color**. The leading `#` is optional. RGB and hex update together. Select **OK** to preview, then **Save and apply** to keep the change. **Cancel** leaves the swatch alone. Use [CSS transparency](#panel-and-border-transparency) for translucent colors. The picker sets an opaque color.
 
-**Restore colors** returns one custom color to the current theme, Quick CSS or starting palette. With several choices, select the color to restore or choose **Restore all colors**. Restoring a color also restores any transparency supplied by the current CSS.
+**Restore colors** returns one custom color to the current theme, Quick CSS, plugin or starting palette. With several choices, select the color to restore or choose **Restore all colors**. Restoring a color also restores any transparency supplied by the current CSS.
 
 If you see **CSS preview paused**, open **Themes** or **Quick CSS** and review the error or pending link. The swatches show the starting palette and any personal choices while the sheet is incomplete. An edit made during the pause stays **Custom** when the preview resumes.
+
+### Use an original plugin to change colors
+
+1. In **Plugins → Browse Vencord**, install **ClientTheme** from the pinned source. Check the plugin, then choose **Enable**.
+2. With Phoenix open and the plugin enabled, choose **Settings → Open in Phoenix**. Select the swatch beside **Theme Color**. Enter a hex value or use the sliders, then choose **Save color**.
+3. In **Appearance**, look for **Plugin** under the affected swatches. Colors marked **Custom**, **Quick CSS** or **Theme** keep their current values.
+4. Disable the plugin to restore your previous colors. You can also pick a swatch, choose your own color and use **Save and apply** to keep it.
+
+![Appearance showing a green sidebar from ClientTheme, a custom server rail and text from Quick CSS](../assets/screenshots/plugin-colors.png)
+
+To edit while the plugin is disabled, choose **Configure** and approve the prompt. The new color stays in plugin settings until you enable it. Changes you make on the **Appearance** page reach Phoenix only after **Save and apply**.
+
+Leave BetterPhoenix running in the tray. If you upgraded while Phoenix was open, reconnect once to load the updated renderer. [How plugin colors work](VENCORD_COMPAT.md#colors-from-enabled-plugins) explains which surfaces can change.
 
 ## Install and manage themes
 
@@ -435,6 +449,35 @@ To reveal the buttons only when the pointer is over the player, go to **Plugins 
 
 Plugin panels can also draw a single linear gradient as a background. Try replacing the panel background with `background: linear-gradient(115deg, #072a32, #245848 65%, #214238);`. See the [supported gradient syntax](VENCORD_COMPAT.md#panel-gradients).
 
+To round the cover and keep its top edge when cropped, use the following rule. For a square cover in a square box you’ll only see the corners change.
+
+```css
+#vc-spotify-album-image {
+    border-radius: 50%;
+    object-fit: cover;
+    object-position: center top;
+}
+```
+
+### Responsive plugin styles
+
+Open **Quick CSS**, paste the snippet below and choose **Save and apply**. With the original SpotifyControls player visible, make the Phoenix window narrower than 1,000 pixels. The background should change from blue to teal. Widen the window to switch back. Remove the snippet and save to restore your previous rules.
+
+```css
+#vc-spotify-player {
+    background-color: #233853;
+}
+@media (max-width: 1000px) {
+    #vc-spotify-player {
+        background-color: #154945;
+    }
+}
+```
+
+Use **Details** to check the [matching selectors](#check-plugin-selectors). The width is the Phoenix client area. Each plugin view uses the same viewport. You can also match height, portrait or landscape orientation, the selected color scheme and the Windows reduced-motion preference.
+
+A conditional rule can change the layout of a plugin panel. It cannot resize Discord’s channel list, load a remote file, choose a new wallpaper or replace the global palette as you resize the window. See [responsive panels](VENCORD_COMPAT.md#responsive-panels) for syntax and limits.
+
 ### Move plugins and themes from BetterDiscord
 
 Open **Plugins → Import folder** and choose your BetterDiscord folder. Alternatively, drop multiple `.plugin.js`, `.theme.css` or `.css` files onto the app. Review the check marks and choose **Import**. Existing files stay intact. New scripts and themes start disabled.
@@ -538,6 +581,18 @@ The normal Discord shortcut stays unchanged. The renderer can keep watching save
 A connection expires after five seconds without a valid heartbeat. Phoenix 2.0.101321 can keep the previous colors on screen even after loading new ones. On that build, **Save and apply** briefly changes the width of an eligible window by two pixels and restores it. If the colors stay unchanged, restore the window from maximized or snapped mode and resize it once. If the picture is hidden behind chat, lower panel opacity. See [test results and limits](IMPLEMENTATION_STATUS.md).
 
 To return to ordinary Discord, quit the themed instance and choose **Open Discord normally** on the Client page.
+
+## Start with plugins paused
+
+If the manager closes as it opens, hold **Shift** while launching **betterphoenix.exe**. Keep holding it until you see **Plugins paused**. If BetterPhoenix is already in the tray, right-click its icon and choose **Quit BetterPhoenix** first.
+
+1. On **Plugins**, select the plugin you installed or changed most recently.
+2. Choose **Disable**. Other plugins marked **Paused** keep their saved switches.
+3. Choose **Resume plugins**. Only the remaining enabled plugins start. You can resume without disabling anything if you opened safe mode by mistake.
+
+![Plugins paused in safe mode with Disable and Resume plugins available](../assets/screenshots/safe-mode.png)
+
+A second interrupted startup also triggers recovery on the next launch. Your theme, background, Quick CSS and plugin settings stay in place. See [startup troubleshooting](TROUBLESHOOTING.md#betterphoenix-closes-during-plugin-startup) for the command-line option and data-folder errors.
 
 ## Updates and your data
 

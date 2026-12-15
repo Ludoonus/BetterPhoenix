@@ -110,7 +110,7 @@ public:
     std::string repositoryCache(size_t limit) const;
     bool cacheRepository(const std::string& bytes) const;
     Theme load() const;
-    std::string save(const Theme& theme);
+    std::string save(const Theme& theme, unsigned* pinnedColors = nullptr);
     ImageInfo pasteImage() const;
     ImageInfo importImage(const fs::path& source, double blur = 0) const;
     ImageInfo imageInfo(const std::wstring& asset) const;

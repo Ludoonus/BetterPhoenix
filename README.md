@@ -52,17 +52,19 @@ BetterPhoenix runs original plugin code in separate QuickJS workers. New install
 | Pinned Vencord catalog | Result |
 | --- | ---: |
 | Compiled | 168 / 168 |
-| Loaded | 167 / 168 |
+| Loaded | 168 / 168 |
 | Started and stopped in isolation | 23 / 168 |
 | Settings editors with controls, tested separately | 97 / 168 |
 
 Startup and settings checks don’t establish that a plugin works inside Discord. [See each plugin’s result](docs/research/VENCORD_RUNTIME.tsv), [verified behavior](docs/IMPLEMENTATION_STATUS.md) and [compatibility goals](PLAN.md#what-counts-as-compatible).
 
-- [SpotifyControls](docs/LOCAL_PLUGINS.md#choose-a-music-source) uses the original component. Pause, seek and resume passed with a local Windows player. Real Spotify playback remains unverified. The panel can still cover channels or appear above voice controls [during a call](docs/VENCORD_COMPAT.md#placement-in-phoenix).
-- [Original settings](docs/LOCAL_PLUGINS.md#try-the-original-color-and-voice-editors) include ClientTheme’s color picker and VcNarrator’s voice list. [File prompts](docs/LOCAL_PLUGINS.md#share-files-with-a-plugin) tell you which plugin requested a file and what it will receive.
+- [SpotifyControls](docs/LOCAL_PLUGINS.md#choose-a-music-source) uses the original component. [A local Windows player](docs/IMPLEMENTATION_STATUS.md#playlist-controls) confirmed pause, seek, resume, next, both Previous actions, shuffle and repeat. Real Spotify playback remains unverified. The panel can still cover channels or appear above voice controls [during a call](docs/VENCORD_COMPAT.md#placement-in-phoenix).
+- [Original settings](docs/LOCAL_PLUGINS.md#try-the-original-color-and-voice-editors) include [ClientTheme’s color picker](docs/GETTING_STARTED.md#use-an-original-plugin-to-change-colors) and VcNarrator’s voice list. [File prompts](docs/LOCAL_PLUGINS.md#share-files-with-a-plugin) tell you which plugin requested a file and what it will receive.
 - [Local commands](docs/LOCAL_PLUGINS.md#run-a-plugin-command-locally) let you copy a result into a draft.
 - [Notices](docs/VENCORD_COMPAT.md#notices), [toasts](docs/VENCORD_COMPAT.md#toast-messages) and [in-app notifications](docs/VENCORD_COMPAT.md#in-app-notifications) support a subset of both plugin APIs.
 - Most Discord layout selectors and plugins that depend on unavailable Discord internals, including SpotifyCrack, remain unsupported.
+
+If a plugin prevents startup, hold **Shift** while opening BetterPhoenix. [Safe mode](docs/GETTING_STARTED.md#start-with-plugins-paused) lets you disable one plugin and resume the others.
 
 ## Development
 

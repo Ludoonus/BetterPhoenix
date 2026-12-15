@@ -2,6 +2,7 @@
 #pragma once
 #include "layer_motion.hpp"
 #include "visual_endpoint.hpp"
+#include "../../visible_order.hpp"
 
 #include <windows.h>
 #include <commctrl.h>
@@ -93,7 +94,7 @@ public:
             if (GetPropW(window,L"BetterPhoenix.DialogClient")!=client &&
                 !SetPropW(window,L"BetterPhoenix.DialogClient",client)) return false;
             RECT old{};
-            if (GetWindow(above,GW_HWNDNEXT)==window && IsWindowVisible(window) && GetWindowRect(window,&old) &&
+            if (window_order::directlyBehind(above,window) && GetWindowRect(window,&old) &&
                 old.left==origin.x && old.top==origin.y && old.right-old.left==width && old.bottom-old.top==height)
                 return true;
             if (!SetWindowPos(window,above,origin.x,origin.y,width,height,

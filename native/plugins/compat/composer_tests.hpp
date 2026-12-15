@@ -90,7 +90,7 @@ inline bool originalChatButton(HWND client) {
         runtime.debugRun("BetterPhoenixComposer.render(testChat,['native'])");
         runtime.tick();
         if (label()!="Enable Silent Message" || !runtime.invokeLifecycle("stop") ||
-            runtime.debugRun("!BetterPhoenixComposer.render && !BetterPhoenixComposer.events && !document.body.firstChild && !document.head.firstChild && VencordHost.chatButtons.ChatBarButtonMap.size===0")!="true") {
+            runtime.debugRun("!BetterPhoenixComposer.render && !BetterPhoenixComposer.events && !document.body.firstChild && document.head.childNodes.length===0 && VencordHost.chatButtons.ChatBarButtonMap.size===0")!="true") {
             std::puts("FAIL chat teardown"); return false;
         }
         runtime.stop();

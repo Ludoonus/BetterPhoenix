@@ -6,6 +6,7 @@
 #include "../music.hpp"
 #include "speech_win32.hpp"
 #include "../../css_palette.hpp"
+#include "../../css_neutral.hpp"
 #include <cstdio>
 #include "../../../vendor/quickjs-ng/quickjs.h"
 #include <algorithm>
@@ -506,6 +507,10 @@ struct JsCompatRuntime::Impl {
         auto& self = *reinterpret_cast<Impl*>(data);
         POINT point{static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp))};
         switch (msg) {
+        case WM_SETTINGCHANGE:
+            self.checkMotionAt=0;
+            self.panelDirty=true;
+            break;
         case WM_MOVE:
             // The native EDIT and hotkey fields are owned popups. Move
             // them with the input panel, even between plugin ticks.
@@ -1096,6 +1101,10 @@ struct JsCompatRuntime::Impl {
     JSValue userCss = JS_UNDEFINED;
     JSValue cleanup = JS_UNDEFINED;
     bool clientFocused = false;
+    int reportedWidth=800,reportedHeight=600;
+    bool watchMotion=false,observedMotion=false;
+    bool styleSourceDirty=false;
+    ULONGLONG checkMotionAt=0;
     JSValue lifecycle = JS_UNDEFINED;
     bool hasLifecycle = false;
     bool settingsOnly = false, requestedDialog = false;
@@ -1105,6 +1114,14 @@ struct JsCompatRuntime::Impl {
 JsCompatRuntime* JsCompatRuntime::fromContext(JSContext* ctx) {
     auto it = registry().byContext.find(ctx);
     return it == registry().byContext.end() ? nullptr : it->second;
+}
+
+// Hand the trusted layout its own plugin's private image resolver.
+// Non-plugin layout contexts have no URL namespace.
+JSValue panel::pictureLoader(JSContext* ctx) {
+    auto* owner=JsCompatRuntime::fromContext(ctx);
+    if (!owner || !JS_IsFunction(ctx,owner->impl()->cleanup)) return JS_UNDEFINED;
+    return JS_GetPropertyStr(ctx,owner->impl()->cleanup,"image");
 }
 
 // The OS occasionally pauses while resolving fonts. Only charge the
@@ -1142,6 +1159,8 @@ bool panel::prepareOverrides(JSContext* ctx, JSValue renderer, JSValue css) {
 void JsCompatRuntime::setPanelAppearance(const PanelAppearance& appearance) {
     auto* i=impl_;
     if (!appearance.valid() || i->appearance==appearance) return;
+    if (i->appearance.mode!=appearance.mode || i->appearance.appliedMode!=appearance.appliedMode)
+        i->styleSourceDirty=true;
     i->appearance=appearance;
     i->appearancePending=true;
     if (!i->started) return;
@@ -1316,6 +1335,20 @@ bool JsCompatRuntime::animationPending() const {
 
 bool JsCompatRuntime::prefersReducedMotion() const {
     return motionPreference_ ? motionPreference_() : panel::reducedMotion();
+}
+
+// Observe Windows animation changes only while a query is subscribed.
+// This is driven by existing worker turns, with no additional idle timer.
+static JSValue bpWatchMotion(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
+    auto* runtime=JsCompatRuntime::fromContext(ctx);
+    if (auto* state=runtime ? runtime->impl() : nullptr) {
+        state->watchMotion=argc>0 && JS_ToBool(ctx,argv[0])>0;
+        if (state->watchMotion) {
+            state->observedMotion=runtime->prefersReducedMotion();
+            state->checkMotionAt=GetTickCount64()+1000;
+        }
+    }
+    return JS_UNDEFINED;
 }
 
 static JSValue bpMatchMedia(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -1702,10 +1735,40 @@ static JSValue loadUrlApi(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     return JS_Eval(ctx, source.c_str(), source.size(), "<worker-url>", JS_EVAL_TYPE_GLOBAL);
 }
 
+static JSValue bpStylesChanged(JSContext* ctx,JSValueConst,int,JSValueConst*) {
+    if (auto* self=JsCompatRuntime::fromContext(ctx)) self->impl()->styleSourceDirty=true;
+    return JS_UNDEFINED;
+}
+
+// Consume at most one snapshot per heartbeat. A detached, inactive or
+// settings-only document can never project colors into the application.
+bool JsCompatRuntime::takeStyleSource(std::string& css) {
+    auto* i=impl_;
+    if (!i || !i->started || !i->context || i->settingsOnly || !i->styleSourceDirty ||
+        !JS_IsObject(i->tree) || i->interrupted) return false;
+    i->styleSourceDirty=false;
+    i->budget(20);
+    css.clear();
+    panel::Value source(i->context,JS_GetPropertyStr(i->context,i->tree,"styleSource"));
+    if (JS_IsFunction(i->context,source.v)) {
+        panel::Value text(i->context,JS_Call(i->context,source.v,i->tree,0,nullptr));
+        if (JS_IsString(text.v) && readString(i->context,text.v,css)) {
+            if (css.size()>65536 || css.find('\0')!=css.npos) css.clear();
+            return true;
+        }
+    }
+    if (JS_HasException(i->context)) JS_FreeValue(i->context,JS_GetException(i->context));
+    return true;
+}
+
 static JSValue localResource(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc != 1 || !JS_IsString(argv[0])) return JS_UNDEFINED;
     std::string url;
     if (!readString(ctx, argv[0], url)) return JS_EXCEPTION;
+    if (url==bp::css::neutral::address) {
+        const auto& sheet=bp::css::neutral::stylesheet();
+        return JS_NewStringLen(ctx,sheet.data(),sheet.size());
+    }
     const auto data = vencord::cachedText(url);
     return data.empty() ? JS_UNDEFINED : JS_NewStringLen(ctx, data.data(), data.size());
 }
@@ -1797,7 +1860,7 @@ R"JS(
 #include "worker_api.inc"
 #include "local_reader.inc"
 R"JS(
-    return { TextEncoder, TextDecoder, Blob, File, FileList, fileList, FileReader, Image, inlineBlob, Worker, AbortController, AbortSignal, createObjectURL, revokeObjectURL,
+    return { TextEncoder, TextDecoder, Blob, File, FileList, fileList, FileReader, Image, inlineBlob, panelImage, Worker, AbortController, AbortSignal, createObjectURL, revokeObjectURL,
         contents: blob => blobData.get(blob).slice().buffer,
         encoded: blob => blobData.get(blob)?.toBase64(),
         lookup: url => objectURLs.get(url), receiveWorker, disposeWorkers };
@@ -1910,7 +1973,8 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     pluginTree = JS_DupValue(ctx, dom);
     static const char source[] = R"JS(
 ((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls, loadServerList, pluginCatalog, themeAction, requestPlugin,
-  loadWorkerApi, loadIntl, loadCommands, localCommands, loadSpeech, requestFiles, loadSyntax) => {
+  loadWorkerApi, loadIntl, loadCommands, localCommands, loadSpeech, requestFiles, loadSyntax, watchMotion, sheetAddress, stylesChanged) => {
+    dom.installThemeSheet(sheetAddress,stylesChanged);
     const stringify = JSON.stringify, parse = JSON.parse;
     const scoped = (type, name, key) => type + stringify([String(name), String(key)]);
     const local = {
@@ -1922,6 +1986,22 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
         clear() { for (const key of keys()) put('L' + key); }
     };
     globalThis.localStorage = window.localStorage = local;
+
+    // Keep callback arguments in the worker's own JS heap. Cancelling
+    // or retiring a timer releases the closure with its callback.
+    ((after, every, apply, scope) => {
+        const task = (fn, args) => !args.length || typeof fn !== "function"
+            ? fn : () => apply(fn, scope, args);
+        window.setTimeout = scope.setTimeout = function setTimeout(fn, ms = 0, ...args) {
+            return after(task(fn, args), ms);
+        };
+        window.setInterval = scope.setInterval = function setInterval(fn, ms = 0, ...args) {
+            return every(task(fn, args), ms);
+        };
+        window.clearTimeout = scope.clearTimeout;
+        window.clearInterval = scope.clearInterval;
+        window.queueMicrotask = scope.queueMicrotask;
+    })(setTimeout, setInterval, Reflect.apply, globalThis);
 
     // Keep URL parsing out of startup for workers that never use it.
     // During feature detection the library must see the original empty realm.
@@ -2220,6 +2300,7 @@ R"JS(
         return renderer;
     };
 )JS"
+#include "media_queries.inc"
 #include "stores.inc"
 #include "flux.inc"
 #include "webpack.inc"
@@ -2255,6 +2336,7 @@ R"JS(
             workerApi?.disposeWorkers(); dataListeners.clear(); patches.clear(); flux.clear(); dom.dispose();
         }
     };
+    dispose.image = (url,frame) => localWorkers().panelImage(url,frame);
     dispose.worker = (id, type, data) => workerApi?.receiveWorker(id, type, data);
     dispose.media = flux.media;
     dispose.shortcut = dom.shortcut;
@@ -2273,6 +2355,17 @@ R"JS(
     dispose.speech = status => speechApi?.update(status);
     dispose.appearance = (theme,colors,gradient,tokens,overrides) => {
         const notify = () => stores.appearance(theme,colors,gradient,tokens,overrides);
+        if (renderer) renderer.ReactDOM.flushSync(notify);
+        else notify();
+    };
+    dispose.viewport = (resized,motion) => {
+        const notify = () => {
+            stores.viewport(resized,motion);
+            if (resized && (window.listeners?.resize?.length || window.onresize)) {
+                try { window.dispatchEvent(new window.Event("resize")); }
+                catch (error) { console.error("Window resize",String(error)); }
+            }
+        };
         if (renderer) renderer.ReactDOM.flushSync(notify);
         else notify();
     };
@@ -2305,7 +2398,10 @@ R"JS(
         JS_NewBool(ctx,localCommands),
         JS_NewCFunction(ctx,loadSpeechApi,"loadSpeech",0),
         JS_NewCFunction(ctx,requestFiles,"requestFiles",3),
-        JS_NewCFunction(ctx,loadSyntaxApi,"loadSyntax",0)
+        JS_NewCFunction(ctx,loadSyntaxApi,"loadSyntax",0),
+        JS_NewCFunction(ctx,bpWatchMotion,"watchMotion",1),
+        JS_NewStringLen(ctx,bp::css::neutral::address.data(),bp::css::neutral::address.size()),
+        JS_NewCFunction(ctx,bpStylesChanged,"stylesChanged",0)
     };
     JSValue result = JS_Call(ctx, factory, JS_UNDEFINED, static_cast<int>(std::size(args)), args);
     for (auto& arg : args) JS_FreeValue(ctx, arg);
@@ -2665,8 +2761,14 @@ bool JsCompatRuntime::start(Prepare prepare) {
     JSValue currentScript = JS_NewObject(i->context);
     JS_SetPropertyStr(i->context, currentScript, "dataset", JS_NewObject(i->context));
     JS_SetPropertyStr(i->context, doc, "currentScript", currentScript);
-    JS_SetPropertyStr(i->context, win, "innerWidth", JS_NewInt32(i->context, 800));
-    JS_SetPropertyStr(i->context, win, "innerHeight", JS_NewInt32(i->context, 600));
+    RECT initialView{};
+    if (i->clientWindow && GetClientRect(i->clientWindow,&initialView) &&
+        initialView.right>0 && initialView.bottom>0) {
+        i->reportedWidth=initialView.right;
+        i->reportedHeight=initialView.bottom;
+    }
+    JS_SetPropertyStr(i->context, win, "innerWidth", JS_NewInt32(i->context,i->reportedWidth));
+    JS_SetPropertyStr(i->context, win, "innerHeight", JS_NewInt32(i->context,i->reportedHeight));
     JSValue crypto = JS_NewObject(i->context);
     JS_SetPropertyStr(i->context, crypto, "randomUUID", JS_NewCFunction(i->context,randomUUID,"randomUUID",0));
     JS_SetPropertyStr(i->context, win, "crypto", JS_DupValue(i->context,crypto));
@@ -3441,6 +3543,32 @@ void JsCompatRuntime::tick() {
         JS_FreeValue(i->context, win);
     }
 
+    const bool resized=width!=i->reportedWidth || height!=i->reportedHeight;
+    bool motionChanged=false;
+    if (i->watchMotion && (motionPreference_ || GetTickCount64()>=i->checkMotionAt)) {
+        i->checkMotionAt=GetTickCount64()+1000;
+        const bool reduced=prefersReducedMotion();
+        motionChanged=i->observedMotion!=reduced;
+        i->observedMotion=reduced;
+    }
+    if (resized) {
+        i->reportedWidth=width;
+        i->reportedHeight=height;
+    }
+    if ((resized || motionChanged) && JS_IsFunction(i->context,i->cleanup)) {
+        i->budget(50);
+        panel::Value callback(i->context,JS_GetPropertyStr(i->context,i->cleanup,"viewport"));
+        JSValue args[]{JS_NewBool(i->context,resized),JS_NewBool(i->context,motionChanged)};
+        panel::Value result(i->context,JS_Call(i->context,callback.v,JS_UNDEFINED,2,args));
+        if (JS_IsException(result.v)) {
+            JS_FreeValue(i->context,JS_GetException(i->context));
+            lastError_=L"Plugin viewport notification failed.";
+            return;
+        }
+        drainJobs();
+        i->panelDirty=true;
+    }
+
     // BD fires document mousemove only while the cursor is inside the
     // viewport, with viewport-relative coordinates. Sampling the global
     // cursor every tick made the plugin chase the pointer off-window, so
@@ -3507,7 +3635,7 @@ void JsCompatRuntime::tick() {
             auto& stack=i->toasts[edge];
             if (!stack.active()) continue;
             i->budget(50);
-            if (!stack.update(i->context,client,origin,width,height,i->userCss,edge!=0)) {
+            if (!stack.update(i->context,client,origin,width,height,i->userCss,edge!=0,i->tickHwnd,kNativeLayout)) {
                 if (JS_HasException(i->context)) JS_FreeValue(i->context,JS_GetException(i->context));
                 stack.reset(i->context);
                 lastError_=L"Could not display the plugin toast.";
@@ -3868,7 +3996,15 @@ bool JsCompatRuntime::invokeLifecycle(const char* which) {
     i->panelDirty = true;
     JSValue fn = JS_GetPropertyStr(i->context, i->lifecycle, which);
     if (!JS_IsFunction(i->context, fn)) { JS_FreeValue(i->context, fn); return false; }
-    JSValue returned = JS_Call(i->context, fn, i->lifecycle, 0, nullptr);
+    JSValue returned = JS_UNDEFINED;
+    if (!std::strcmp(which, "start")) {
+        panel::Value attach(i->context, JS_GetPropertyStr(i->context, i->tree, "attachThemeSheet"));
+        returned = JS_Call(i->context, attach.v, i->tree, 0, nullptr);
+    }
+    if (!JS_IsException(returned)) {
+        JS_FreeValue(i->context, returned);
+        returned = JS_Call(i->context, fn, i->lifecycle, 0, nullptr);
+    }
     JS_FreeValue(i->context, fn);
     returned = i->settle(returned, lastError_);
     const bool failed = JS_IsException(returned);

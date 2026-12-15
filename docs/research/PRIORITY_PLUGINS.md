@@ -108,6 +108,8 @@ The [Windows session API](https://learn.microsoft.com/en-us/uwp/api/windows.medi
 
 Spotify's documented Web API [play](https://developer.spotify.com/documentation/web-api/reference/start-a-users-playback), [seek](https://developer.spotify.com/documentation/web-api/reference/seek-to-position-in-currently-playing-track) and [volume](https://developer.spotify.com/documentation/web-api/reference/set-volume-for-users-playback) endpoints require Premium and the playback-modification scope. Therefore a local profile flag is not a promise of successful Web API playback. If a later provider needs authorization, use a deliberate user connection flow; do not extract browser or Discord session credentials.
 
+The [Windows playlist test](../IMPLEMENTATION_STATUS.md#playlist-controls) covers parts of SCO-03, SCO-04, SCO-05 and SCO-08 with an isolated, muted player and the original component. With the restart option off, a mid-song press changed tracks. Real Spotify playback, device switching and competing applications still need independent checks.
+
 ### Acceptance gates
 
 | ID | Acceptance check |

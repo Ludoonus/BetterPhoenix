@@ -9,20 +9,21 @@ const files = await Promise.all(['stores.inc', 'server_stores.inc', 'flux.inc', 
 const extract = files => files
   .flatMap(text => [...text.matchAll(/R"(\w+)\(([\s\S]*?)\)\1"/g)].map(m => m[2])).join('\n');
 
-const code = extract([files[0], ...files.slice(2)]);
+const code = extract([await source('media_queries.inc'), files[0], ...files.slice(2)]);
 
 function worker(host) {
   const document = {};
   let loads = 0;
   const errors = [];
-  const window = { matchMedia: () => ({ native: true }) };
-  const { webpack, clear, appearance } = runInNewContext(code + '\n({ webpack, clear: flux.clear, appearance: stores.appearance })', {
-    window,
+  const watched=[];
+  const window = { reduced:false, matchMedia: () => ({ native:true, matches:window.reduced }) };
+  const { webpack, clear, appearance, viewport } = runInNewContext(code + '\n({ webpack, clear: flux.clear, appearance: stores.appearance, viewport: stores.viewport })', {
+    window, watchMotion: value=>watched.push(value),
     loadServerList() { ++loads; return runInNewContext(extract([files[1]]), {}, { timeout: 1000 }); },
     VencordHost: host, document, console: { error: (...args) => errors.push(args) }
   }, { timeout: 1000 });
   const dispatcher = webpack.getByKeys('dispatch', 'subscribe');
-  return { webpack, clear, appearance, window, document, errors, get loads() { return loads; }, emit: event => dispatcher.dispatch(event), ...webpack.Stores };
+  return { webpack, clear, appearance, viewport, watched, window, document, errors, get loads() { return loads; }, emit: event => dispatcher.dispatch(event), ...webpack.Stores };
 }
 
 function connection() {
@@ -265,4 +266,123 @@ test('callback edits use confirmed values, recover from rejection and retire que
   await assert.rejects(fourth, /closed/);
   assert.deepEqual(writes,[4,6,9,2]);
   assert.equal(worker.changes(),2);
+});
+
+test('combined viewport and motion queries emit transitions only and retire their subscriptions', () => {
+  const a=worker(), b=worker();
+  const w=a.window, changes=[];
+  w.innerWidth=1200;
+  w.innerHeight=800;
+  const query=w.matchMedia('screen and (min-width: 55em) and (prefers-reduced-motion: no-preference)');
+  const resizeOnly=w.matchMedia('(orientation: portrait)');
+  const add=e=>changes.push([e.type,e.matches,e.target===query]);
+  query.addEventListener('change',add);
+  query.addListener(add);
+  const other=w.matchMedia('(prefers-reduced-motion)');
+  other.addEventListener('change',()=>changes.push('motion'),{once:true});
+  resizeOnly.onchange=e=>changes.push(['orientation',e.matches]);
+  assert.deepEqual(a.watched,[true]);
+  assert.deepEqual(b.watched,[]);
+  assert.equal(query.matches,true);
+  w.innerWidth=1120;
+  a.viewport(true,false);
+  assert.deepEqual(changes,[]);
+  w.innerWidth=700;
+  a.viewport(true,false);
+  a.viewport(true,false);
+  assert.deepEqual(changes,[['change',false,true],['orientation',true]]);
+  w.reduced=true;
+  a.viewport(false,true);
+  assert.deepEqual(changes.at(-1),'motion');
+  w.innerWidth=950;
+  a.viewport(true,false);
+  assert.equal(query.matches,false);
+  assert.deepEqual(changes.at(-1),['orientation',false]);
+  w.reduced=false;
+  a.viewport(false,true);
+  assert.deepEqual(changes.at(-1),['change',true,true]);
+  assert.equal(changes.length,5);
+  query.removeListener(add);
+  assert.deepEqual(a.watched,[true,false]);
+  other.onchange=add;
+  a.clear();
+  assert.deepEqual(a.watched,[true,false,true,false]);
+  w.reduced=true;
+  w.innerWidth=200;
+  a.viewport(true,true);
+  assert.equal(changes.length,5);
+  assert.deepEqual(b.watched,[]);
+});
+
+test('worker profiles keep only local presentation data and never survive an account switch', () => {
+  const a = worker(), b = worker(), user = { id: '40', username: 'Artist', global_name: 'A', ignored: 'private' };
+  const profile = { userId: '40', bio: 'global', themeColors: [0x123456, 0x56789a], ignored: 'private' };
+  const member = { userId: '40', guildId: '1', bio: 'club', pronouns: 'she/her' };
+  const names = [], profiles = [];
+  assert.equal(a.webpack.getStore('UserProfileStore'), a.UserProfileStore);
+  assert.equal(a.AuthenticationStore.getId(), null);
+  assert.equal(a.UserStore.getCurrentUser(), undefined);
+  assert.equal(a.UserProfileStore.getUserProfile('40'), undefined);
+  assert.equal(a.UserProfileStore.getGuildMemberProfile('40', '1'), null);
+  a.UserStore.addChangeListener(() => names.push(a.UserStore.getCurrentUser()?.username));
+  a.UserProfileStore.addChangeListener(() => profiles.push(a.UserProfileStore.getUserProfile('40')?.bio));
+  a.emit({ ...connection(), user, users: [{ id:'44', username:'Guest' }], profiles: [profile, member] });
+  user.username = 'Changed after receipt';
+  profile.themeColors[0] = 0;
+  assert.equal(a.UserStore.getCurrentUser().username, 'Artist');
+  assert.equal(a.UserStore.getCurrentUser().globalName, 'A');
+  assert.equal(a.UserStore.getUser('44').username, 'Guest');
+  assert.equal(a.UserStore.getUser('45'), undefined);
+  assert.equal(a.UserStore.getUser('40').ignored, undefined);
+  assert.equal(a.AuthenticationStore.getId(), '40');
+  const read = a.UserProfileStore.getUserProfile('40');
+  assert.equal(read.ignored, undefined);
+  assert.equal(read.themeColors[0], 0x123456);
+  assert.ok(Object.isFrozen(read) && Object.isFrozen(read.themeColors));
+  assert.equal(a.UserProfileStore.getGuildMemberProfile('40', '1').pronouns, 'she/her');
+  assert.equal(a.UserProfileStore.getGuildMemberProfile('40', '2'), null);
+  assert.equal(b.UserStore.getCurrentUser(), undefined);
+  assert.equal(b.UserProfileStore.getUserProfile('40'), undefined);
+  a.emit({ type:'USER_UPDATE', user:{ id:'40', username:'New' } });
+  assert.equal(a.UserStore.getCurrentUser().username, 'New');
+  assert.equal(a.UserStore.getCurrentUser().globalName, 'A');
+  a.emit({ type:'USER_PROFILE_FETCH_SUCCESS', user:{ id:'40' }, user_profile:{ bio:'updated', theme_colors:[2,3] } });
+  assert.equal(a.UserProfileStore.getUserProfile('40').bio, 'updated');
+  assert.equal(a.UserProfileStore.getGuildMemberProfile('40', '1').bio, 'club');
+  a.emit({ ...connection(), user:{ id:'50', username:'Other' } });
+  assert.equal(a.UserProfileStore.getUserProfile('40'), undefined);
+  assert.equal(a.UserStore.getUser('40'), undefined);
+  assert.equal(a.AuthenticationStore.getId(), '50');
+  a.emit({ type:'LOGOUT' });
+  assert.equal(a.AuthenticationStore.getId(), null);
+  assert.deepEqual(names, ['Artist','New','Other',undefined]);
+  assert.deepEqual(profiles, ['global','updated',undefined,undefined]);
+});
+
+test('invalid local profile data cannot mutate a good snapshot or expose an earlier account', () => {
+  const host = worker();
+  const valid = () => ({ ...connection(), user:{ id:'40', username:'Example' }, profiles:[{ userId:'40', bio:'first' }] });
+  host.emit(valid());
+  host.emit({ type:'USER_PROFILE_FETCH_SUCCESS', user:{ id:'40' },
+    user_profile:{ bio:'rejected', theme_colors:[0, 0x1000000] } });
+  assert.equal(host.errors.length, 1);
+  assert.match(host.errors[0].join(' '), /USER_PROFILE_FETCH_SUCCESS.*profile colors/);
+  assert.equal(host.UserProfileStore.getUserProfile('40').bio, 'first');
+  for (const entry of [
+    { profiles:Array.from({ length:33 }, (_, i) => ({userId:String(i+1), bio:'a'.repeat(4096)})) },
+    { user:{ id:'not-an-id' } }, { users:new Array(513).fill({id:'44'}) },
+    { profiles:[{userId:'40'}, {userId:'40'}] }, { profiles:[{userId:'40', bio:'a'.repeat(4097)}] }
+  ]) {
+    host.emit(valid());
+    const before = host.errors.length;
+    host.emit({ ...valid(), ...entry });
+    assert.equal(host.errors.length, before + 1);
+    assert.equal(host.errors.at(-1)[0], 'Flux CONNECTION_OPEN');
+    assert.equal(host.AuthenticationStore.getId(), null);
+    assert.equal(host.UserProfileStore.getUserProfile('40'), undefined);
+  }
+  host.emit(valid());
+  host.clear();
+  assert.equal(host.AuthenticationStore.getId(), null);
+  assert.equal(host.UserStore.getUser('40'), undefined);
 });

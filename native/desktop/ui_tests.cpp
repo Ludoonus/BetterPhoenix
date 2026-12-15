@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "navigation_target.hpp"
 #include "desktop_session.hpp"
+#include "plugin_recovery.hpp"
 #include "core.hpp"
 #include "theme_source.hpp"
 #include "theme_library.hpp"
@@ -14,6 +15,7 @@
 #include "plugin_repository.hpp"
 #include "updates.hpp"
 #include "../probe/media_fixture.hpp"
+#include "../visible_order.hpp"
 #include <commctrl.h>
 #include <oleacc.h>
 #include <wrl/client.h>
@@ -177,12 +179,13 @@ void answerPrompt(OwnedApp& app, int button, const wchar_t* title, const wchar_t
     send(GetDlgItem(dialog, answer), BM_CLICK);
     wait(app, [&] { return !IsWindow(dialog) && IsWindowEnabled(app.window); }, "Confirmation did not close");
 }
-enum class PluginWindows { Isolated, Automatic, MissingSelection };
+enum class PluginWindows { Isolated, Automatic, MissingSelection, Safe };
 ULONGLONG launch(OwnedApp& app, const fs::path& executable, const fs::path& workspace = {}, const fs::path& image = {}, const fs::path& plugin = {},
                  PluginWindows mode=PluginWindows::Isolated, const fs::path& themeSource={}, bool library=false) {
     require(!app.process, "Close the previous owned desktop process before relaunching");
     auto command = quote(executable.wstring()) + L" --no-update-check --quit-after-ms 25000";
-    if (mode==PluginWindows::Isolated) command+=L" --no-plugin-windows";
+    if (mode==PluginWindows::Isolated || mode==PluginWindows::Safe) command+=L" --no-plugin-windows";
+    if (mode==PluginWindows::Safe) command+=L" --safe-mode";
     if (mode==PluginWindows::MissingSelection)
         command+=L" --client-path "+quote((executable.parent_path()/L"missing/Discord.exe").wstring());
     if (!workspace.empty()) command += L" --workspace " + quote(workspace.wstring());
@@ -207,7 +210,8 @@ ULONGLONG launch(OwnedApp& app, const fs::path& executable, const fs::path& work
     // Save can be enabled partway through the same refresh that updates
     // Plugins. Wait for the portable startup page itself before using it.
     if (workspace.empty() && mode!=PluginWindows::MissingSelection) wait(app, [&] {
-        return IsWindowVisible(control(app, 810)) && (IsWindowEnabled(control(app, 811)) || IsWindowVisible(control(app,826))) &&
+        return IsWindowVisible(control(app, 810)) && (IsWindowEnabled(control(app,811)) ||
+            IsWindowVisible(control(app,826)) || IsWindowVisible(control(app,879))) &&
                send(control(app, 810), LB_GETCOUNT) > 0;
     }, "The portable Plugins page did not become ready");
     return GetTickCount64() - started;
@@ -332,7 +336,7 @@ void makeBmp(const fs::path& path) {
 struct LayerProbe {
     DWORD worker;
     HWND client;
-    HWND sprite{}, player{}, notice{}, toast{}, dialog{}, shade{};
+    HWND sprite{}, player{}, notice{}, toast{}, dialog{}, shade{}, stackedToast{};
     unsigned count{};
     int dialogWidth=440;
 };
@@ -353,9 +357,12 @@ BOOL CALLBACK findLayer(HWND window, LPARAM value) {
         if (GetPropW(window,L"BetterPhoenix.ToastClient")==probe.client &&
             (GetWindowLongPtrW(window,GWL_EXSTYLE)&required)==required &&
             GetClientRect(probe.client,&view) && ClientToScreen(probe.client,&start) &&
-            GetWindowRect(window,&frame) && frame.bottom==start.y+view.bottom-40 &&
+            GetWindowRect(window,&frame) && frame.top>=start.y && frame.bottom<=start.y+view.bottom-40 &&
             frame.bottom-frame.top>=30 && frame.left>=start.x && frame.right<=start.x+view.right &&
-            frame.left==start.x+(view.right-(frame.right-frame.left))/2) probe.toast=window;
+            frame.left==start.x+(view.right-(frame.right-frame.left))/2) {
+            if (frame.bottom==start.y+view.bottom-40) probe.toast=window;
+            else probe.stackedToast=window;
+        }
         return TRUE;
     }
     ++probe.count;
@@ -1077,6 +1084,171 @@ void verifyPluginZip(const fs::path& executable, const fs::path& workspace, cons
 }
 
 #include "repository_tests.inc"
+#include "recovery_tests.inc"
+
+// Real manager, genuinely isolated workers, and the same client-side color
+// reader as a connected renderer. No Discord client or user profile needed.
+void verifyPluginPalette(const fs::path& exe) {
+    const auto dir=exe.parent_path(),data=dir/L"data",base=data/L".local",home=base/L"native";
+    require(dir.filename().wstring().starts_with(L"portable-palette-") && fs::canonical(dir)==dir &&
+        fs::is_regular_file(dir/L"portable.flag") && fs::is_regular_file(dir/L"Vencord.zip") &&
+        fs::create_directory(data),"Expected a brand new portable palette workspace");
+    Model model(data);
+    auto theme=preset(0);
+    theme.cssMode=L"dark";
+    theme.quickCss=":root { --text-default: #fefefe; }";
+    theme.colorOverrides[7]=RGB(10,20,30);
+    model.save(theme);
+    const auto persisted=[&] {
+        return std::array{pluginBytes(base/L"theme.json"),pluginBytes(base/L"quick.css"),
+            pluginBytes(home/L"config.json"),pluginBytes(home/L"themes/betterphoenix.theme.css")};
+    };
+    const auto saved=persisted();
+    live_palette::Reader reader(home),other(dir/L".local/native");
+    const auto key=live_palette::keyForHome(home);
+    require(!key.empty() && live_palette::notify(key) && live_palette::notify(key) &&
+        reader.waitForChange(0) && !reader.waitForChange(0) && !other.waitForChange(0),
+        "Palette signals must coalesce and stay in the right profile");
+    const live_palette::Colors empty{};
+    OwnedApp app;
+    launch(app,exe,{},{},dir/L"Vencord.zip");
+    chooseFromZip(app,L"clientTheme");
+    require(workers(app,exe).empty() && text(control(app,811))==L"Enable" && reader.sample()==empty,
+        "A disabled theme plugin changed the live palette");
+    const auto verify=[&] {
+        wait(app,[&] {
+            const auto layer=reader.sample();
+            return layer[1]==(live_palette::present|0x313338u) && layer[0] && layer[2] && layer[3];
+        },"The original theme did not reach the profile color reader");
+        const auto layer=reader.sample();
+        require(!layer[7] && !layer[4] && !layer[5] && !layer[6] && other.sample()==empty &&
+            workers(app,exe).size()==1 && saved==persisted(),
+            "The plugin overrode a pinned slot, escaped its profile or changed a saved file");
+    };
+    const auto enabling=std::chrono::steady_clock::now();
+    click(app,811);
+    require(reader.waitForChange(2500) && !other.waitForChange(0),"No wake on plugin activation");
+    const auto elapsed=[](const auto& began) {
+        return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();
+    };
+    const auto activationMs=elapsed(enabling);
+    verify();
+    close(app);
+    require(reader.waitForChange(500) && reader.sample()==empty,"Transient colors survived the manager window");
+    // A custom BetterDiscord fixture contributes a separate slot and
+    // changes it after startup. Plugin windows are off, so use a worker
+    // message instead of a visual timer. The visible panel suite covers
+    // delayed styles across hide and restore.
+    const auto custom=data/L"plugins/PaletteSample.plugin.js";
+    std::ofstream sample(custom,std::ios::binary);
+    sample<<R"JS(/**
+ * @name PaletteSample
+ * @author BetterPhoenix
+ * @version 1.0.0
+ * @description Portable test of active styles.
+ */
+const { DOM }=new BdApi("PaletteSample");
+module.exports=class PaletteSample {
+    start() {
+        DOM.addStyle(":root{--brand-500:#123456}");
+        const src=new Blob(["onmessage=e=>postMessage(e.data)"], {type:"text/javascript"});
+        const url=URL.createObjectURL(src);
+        this.job=new Worker(url);
+        URL.revokeObjectURL(url);
+        this.job.onmessage=e=>DOM.addStyle(":root{--brand-500:"+e.data+";--text-default:#bad}.theme-light{--brand-500:#abcdef}");
+        this.job.postMessage("#16cdbe");
+    }
+    stop() {
+        this.job.terminate();
+        DOM.removeStyle();
+    }
+};
+)JS";
+    sample.close();
+    require(static_cast<bool>(sample),"Could not create BetterDiscord test fixture");
+    launch(app,exe);
+    verify();
+    click(app,100);
+    const auto swatch=[&](const wchar_t* expected) {
+        wait(app,[&]{return text(control(app,201))==expected;},"Wrong sidebar swatch or source");
+    };
+    swatch(L"Sidebar, #313338, Plugin");
+    require(text(control(app,206))==L"Text, #FEFEFE, Quick CSS" &&
+        text(control(app,207))==L"Muted text, #0A141E, Custom","Palette source priority");
+    pickColor(app,201,RGB(49,51,56),RGB(2,34,67));
+    swatch(L"Sidebar, #022243, Custom");
+    require(reader.sample()[1]==(live_palette::present|0x313338u) && persisted()==saved,
+        "A draft color changed the applied native palette");
+    selectRestore(app,VK_DOWN);
+    swatch(L"Sidebar, #313338, Plugin");
+    click(app,102);
+    const auto choose=[&](const wchar_t* name) {
+        send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(name));
+        require(send(control(app,810),LB_GETCOUNT)==1,"Expected one matching plugin");
+    };
+    choose(L"PaletteSample");
+    require(text(control(app,811))==L"Enable","New custom plugin was already running");
+    click(app,811);
+    const auto changed=live_palette::present|0x16cdbeu;
+    wait(app,[&]{
+        const auto layer=reader.sample();
+        return layer[1]==(live_palette::present|0x313338u) && layer[4]==changed && !layer[6] &&
+            workers(app,exe).size()==2;
+    },"Second worker's updated color was missing or displaced the first");
+    choose(L"ClientTheme");
+    require(send(control(app,810),LB_GETCOUNT)==1 && text(control(app,811))==L"Disable",
+        "Original theme plugin did not restart");
+    click(app,811);
+    live_palette::Colors accent{};
+    accent[4]=changed;
+    wait(app,[&] { return workers(app,exe).size()==1 && reader.sample()==accent; },
+        "Disabling the original theme did not isolate the custom plugin");
+    choose(L"PaletteSample");
+    click(app,811);
+    wait(app,[&] { return workers(app,exe).empty() && reader.sample()==empty; },
+        "Disabling the last plugin did not restore the palette");
+    std::puts("PASS BetterDiscord style updates, shared palette, swatch override and independent removal");
+    close(app);
+    require(persisted()==saved,"An active style leaked into saved theme files");
+    // Follow a mode-specific rule through preview, Save and a pinned
+    // swatch. A user draft must not change an already connected client.
+    launch(app,exe);
+    choose(L"PaletteSample");
+    click(app,811);
+    wait(app,[&]{return reader.sample()==accent;},"Expected saved dark accent");
+    (void)reader.waitForChange(0);
+    click(app,105);
+    const auto mode=control(app,824);
+    send(mode,CB_SETCURSEL,1);
+    send(app.window,WM_COMMAND,MAKEWPARAM(824,CBN_SELCHANGE),reinterpret_cast<LPARAM>(mode));
+    click(app,100);
+    wait(app,[&]{return text(control(app,204))==L"Accent, #ABCDEF, Plugin";},
+        "The plugin did not preview the light rule");
+    require(reader.sample()==accent && persisted()==saved && !reader.waitForChange(0),
+        "Draft CSS mode changed the renderer");
+    const auto saving=std::chrono::steady_clock::now();
+    click(app,500);
+    require(reader.waitForChange(2500),"Saving CSS mode did not wake the renderer");
+    const auto saveMs=elapsed(saving);
+    wait(app,[&]{return IsWindowEnabled(control(app,500)) && model.load().cssMode==L"light";},
+        "The window woke the renderer before committing the light mode");
+    noFalseReceipt(app);
+    accent[4]=live_palette::present|0xabcdefu;
+    wait(app,[&]{return reader.sample()==accent;},"A saved mode did not reach the renderer");
+    pickColor(app,204,RGB(171,205,239),RGB(83,90,97));
+    require(reader.sample()==accent && !reader.waitForChange(0),"Unsaved override removed a live color");
+    save(app,model,[](const Theme& value){return value.colorOverrides[4]==RGB(83,90,97);});
+    require(reader.waitForChange(500),"Saving an override did not wake the renderer");
+    wait(app,[&]{return reader.sample()==empty;},"Saved override did not protect its slot");
+    std::printf("PASS native profile wakeup enable_ms=%.3f save_ms=%.3f\n",activationMs,saveMs);
+    click(app,102);
+    choose(L"PaletteSample");
+    click(app,811);
+    wait(app,[&]{return workers(app,exe).empty();},"Palette worker remained after disable");
+    close(app);
+    std::puts("PASS draft and applied palette isolation, saved mode and committed override");
+    std::puts("PASS original ClientTheme worker colors profile isolation Quick CSS priority restart and exact restore");
+}
 
 void verifyVencordZip(const fs::path& exe) {
     const auto folder=exe.parent_path(), plugins=folder/L"data/plugins";
@@ -1827,7 +1999,7 @@ void verifyLiveSettings(const fs::path& exe) {
         wait(app,[&]{
             auto sample=layer();
             panel=sample.dialog;
-            return sample.count==1 && panel && sample.shade && GetWindow(panel,GW_HWNDNEXT)==sample.shade;
+            return sample.count==1 && panel && sample.shade && bp::window_order::directlyBehind(panel,sample.shade);
         },"No centered original plugin dialog on Phoenix");
         return panel;
     };
@@ -2010,7 +2182,7 @@ void verifyLiveTimingPage(const fs::path& exe) {
             panel=sample.dialog;
             RECT box{};
             if (!panel || !sample.shade || sample.count!=1 || !GetWindowRect(panel,&box) ||
-                GetWindow(panel,GW_HWNDNEXT)!=sample.shade) return false;
+                !bp::window_order::directlyBehind(panel,sample.shade)) return false;
             height=box.bottom-box.top;
             // A loading placeholder and a caught render error cannot satisfy
             // this gate. Check the complete section on first open and reopen.
@@ -2074,7 +2246,7 @@ void verifyLiveVencordSettings(const fs::path& exe,bool legacy=false) {
     wait(app,[&]{
         const auto sample=layer();
         panel=sample.dialog;
-        return panel && sample.shade && sample.count==1 && GetWindow(panel,GW_HWNDNEXT)==sample.shade &&
+        return panel && sample.shade && sample.count==1 && bp::window_order::directlyBehind(panel,sample.shade) &&
             text(control(app,700))==L"Settings opened in Phoenix.";
     },"No centered Vencord settings dialog on Phoenix");
     auto [reader,child]=findDialogControl(panel,L"Hover Controls");
@@ -2292,7 +2464,7 @@ void verifyLivePlugins(const fs::path& exe) {
         dialog=sample.dialog;
         shade=sample.shade;
         return dialog && shade && !sample.notice && sample.count==1 &&
-            GetWindow(dialog,GW_HWNDNEXT)==shade && choice.target.current()==client;
+            bp::window_order::directlyBehind(dialog,shade) && choice.target.current()==client;
     },"Missing centered plugin dialog and backdrop");
     require(GetClientRect(dialog,&area)!=FALSE && layer(pid).dialog==dialog,"Lost the dialog layer");
     const auto action=MAKELPARAM(3*area.right/4,area.bottom-MulDiv(32,GetDpiForWindow(client),96));
@@ -2313,6 +2485,59 @@ void verifyLivePlugins(const fs::path& exe) {
     wait(app,[&]{return workers(app,exe).empty();},"Notice worker survived disable");
     click(app,816);
     close(app);
+    // Exercise the manager and two separate worker processes. These
+    // throwaway plugins publish only passive feedback. Send no client input.
+    const auto stageToast=[&](const char* name) {
+        const auto path=folder/(std::string(name)+".plugin.js");
+        std::ofstream(path)<<"/** @name "<<name<<" */\n"
+            "module.exports={start(){ BdApi.UI.showToast('BetterPhoenix layout test',"
+            "{type:'info',timeout:30000}); },stop(){}};\n";
+        launch(app,exe,{},{},path,PluginWindows::Automatic);
+        ready();
+        require(workers(app,exe).empty(),"Import started a feedback worker");
+    };
+    const auto selectToast=[&](const wchar_t* name,const wchar_t* action) {
+        send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(name));
+        require(send(control(app,810),LB_GETCOUNT)==1 && text(control(app,811))==action,
+                "Unexpected feedback plugin state");
+        click(app,811);
+    };
+    stageToast("StackFirst");
+    close(app);
+    stageToast("StackSecond");
+    selectToast(L"StackFirst",L"Enable");
+    auto firstWorker=workers(app,exe);
+    require(firstWorker.size()==1,"Expected one feedback worker");
+    const auto firstPid=GetProcessId(firstWorker.front().get());
+    HWND firstToast{};
+    wait(app,[&] {
+        firstToast=layer(firstPid).toast;
+        return firstToast && choice.target.current()==client;
+    },"Missing first feedback layer");
+    selectToast(L"StackSecond",L"Enable");
+    auto pair=workers(app,exe);
+    require(pair.size()==2,"Expected two separate feedback workers");
+    const auto secondPid=GetProcessId(pair[GetProcessId(pair[0].get())==firstPid ? 1 : 0].get());
+    require(secondPid && secondPid!=firstPid,"Feedback worker identity conflict");
+    HWND secondToast{};
+    wait(app,[&] {
+        secondToast=layer(secondPid).stackedToast;
+        RECT one{},two{};
+        return secondToast && layer(firstPid).toast==firstToast && choice.target.current()==client &&
+            GetWindowRect(firstToast,&one) && GetWindowRect(secondToast,&two) &&
+            one.top-two.bottom==10 && one.left==two.left && one.right==two.right;
+    },"Independent feedback workers overlapped");
+    selectToast(L"StackFirst",L"Disable");
+    wait(app,[&] {
+        return !IsWindow(firstToast) && workers(app,exe).size()==1 && layer(secondPid).toast==secondToast;
+    },"Remaining feedback layer failed to reclaim its edge");
+    click(app,816);
+    selectToast(L"StackSecond",L"Disable");
+    wait(app,[&] {return !IsWindow(secondToast) && workers(app,exe).empty();},
+        "Feedback layer survived worker shutdown");
+    click(app,816);
+    close(app);
+    std::puts("PASS live Phoenix separate toast workers, ten-pixel gap, reclaimed edge and cleanup");
     verifyConnectCancel(exe,choice.target);
     std::puts("PASS live separate visual status, restart, disable, dismissal and idle recovery");
     std::puts("PASS live Phoenix BetterDiscord toast after dismissal, placement, click-through and expiry");
@@ -2360,6 +2585,8 @@ int wmain(int argc, wchar_t** argv) {
         if (inputWorkspace==L"--theme-url") { verifyOriginalUrl(executable); return 0; }
         if (inputWorkspace==L"--theme-zip") { verifyOriginalTheme(executable); return 0; }
         if (inputWorkspace==L"--browse-vencord") { verifyRepositoryDownload(executable); return 0; }
+        if (inputWorkspace==L"--vencord-palette") { verifyPluginPalette(executable); return 0; }
+        if (inputWorkspace==L"--plugin-recovery") { verifyRecovery(executable); return 0; }
         if (inputWorkspace==L"--vencord-zip") { verifyVencordZip(executable); return 0; }
         if (inputWorkspace==L"--live-theme-shortcut") { verifyCurrentLink(executable,true); return 0; }
         if (inputWorkspace==L"--live-navigation") { verifyCurrentLink(executable); return 0; }

@@ -17,7 +17,8 @@ BetterPhoenix is a **Windows desktop preview**. Its Windows desktop app runs nat
 | Eight palette colors | Per-color sources, reversible custom choices and shared plugin variables | The picker sets opaque colors. [CSS supports transparency](GETTING_STARTED.md#panel-and-border-transparency). Phoenix can group elements that share a color or geometry. |
 | Local wallpaper | Full desktop WIC decode; normalized PNG; source-name/dimension metadata; preview | Fit, Fill, drag, Ctrl + arrows and 100–400% zoom. Placement travels in the native configuration. |
 | [Theme wallpaper](GETTING_STARTED.md#use-a-theme-background) | Import a supported image from Quick CSS for offline use | Linked stylesheets and remote images require separate approval. Some CSS layouts cannot be reproduced. |
-| [Plugin notices](VENCORD_COMPAT.md#notices) | Text, buttons, dismissal and timeouts in a native panel | Panels from separate plugins may overlap. Animation and exact visual parity are unverified. |
+| [Plugin notices](VENCORD_COMPAT.md#notices) | Text, buttons, dismissal and timeouts in a native panel | Standalone notices stack down from the top. Explicitly positioned content can still overlap them. |
+| [Toast messages](VENCORD_COMPAT.md#toast-messages) | Separate plugins share the top and bottom edges and reclaim space on exit. | Messages that cannot fit stay hidden while their timeout runs. Entry and exit animations are unavailable. |
 | Background opacity | 0–1 inclusive, including explicit zero | Visual coverage across all client surfaces is incomplete |
 | Panel opacity | Uniform configured alpha cap on matched panels; 0–1 inclusive | Intrinsically translucent quads retain their lower alpha; full-window structural backdrop stays transparent over wallpaper |
 | Corner scale | 0–2 inclusive | Scales eligible existing radii; does not round square/excluded large-radius elements |

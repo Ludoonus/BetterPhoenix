@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+// Advance the first entry after verifying the public ZIP. Pin every source
+// by size and digest, even if the user supplies a previously downloaded copy.
+const zipSources = [
+  ['0.1.31', 2611354, '6213532b9f940fcf2ef09936c66b4e58a98c20b8d7298101b889b801a87f2c54'],
+  ['0.1.20', 2448403, '36b271b1a573b2566b3b401fc77173fe1fc689e3f5dcb597818d84c0909f6813']
+];
+const legacy = ['0.1.4', 1616444, 'c495122805831d66c550bebc23528d1ca710916459779812f7b3f8bf760e8c2c'];
+
+export function upgradeSource({ zip = false, live = false, from } = {}) {
+  const sources = zip || live ? zipSources : [legacy];
+  const selected = from === undefined ? sources[0] : sources.find(([version]) => version === from);
+  if (!selected) {
+    const allowed = sources.map(([version]) => version).join(', ');
+    throw Error('Use --from-version with an exact pinned version for this mode (' + allowed + '). ' +
+      'For a ZIP upgrade add --zip or --published-dist.');
+  }
+  const [previous, archiveSize, archiveDigest] = selected;
+  const prefix = live ? 'published-' : zip ? 'zip-' : '';
+  // Keep the usual filenames for automation. Extra rehearsals must never
+  // overwrite the evidence required for the previous public release.
+  const suffix = from === undefined ? '' : '-from-' + previous;
+  return { previous, archiveSize, archiveDigest, receipt: prefix + 'upgrade-receipt' + suffix + '.json' };
+}

@@ -76,6 +76,20 @@ From v0.1.12, closing the editor keeps active plugins and the current-page outli
 
 To exit, right-click the icon and choose **Quit BetterPhoenix**. You can also reopen the editor, press **Alt+Space** and choose **Quit BetterPhoenix**. Quit before copying your profile or replacing files manually.
 
+## BetterPhoenix closes during plugin startup
+
+Quit any copy still running in the notification area. Hold **Shift** while you open the app, or run this command from its extracted folder in PowerShell.
+
+~~~powershell
+.\betterphoenix.exe --safe-mode
+~~~
+
+**Plugins paused** means the manager skipped plugin startup. Select a suspect plugin and choose **Disable**, then **Resume plugins**. Keep the plugin disabled if the problem returns. A disabled plugin can still have a working settings editor when you leave safe mode.
+
+Two interrupted plugin starts trigger the same recovery screen. A normal quit or ten seconds with a responsive manager clears the startup record. Closing a recovery session without resuming keeps the automatic pause in place while enabled plugins remain.
+
+If **Resume plugins** reports a data-folder error, check write access and free space. Back up **data** before changing anything. The manager refuses to overwrite an unexpected file at `data/.local/plugin-startup.bph`. Keep your plugin settings in `data/.local/plugins.sqlite3`. The developer switch `--no-plugin-windows` hides windows and still allows scripts to run.
+
 ## A plugin imports but stays disabled
 
 A plugin can load its source and still need a connection the client lacks. **No Phoenix user settings connection** means the plugin cannot read or change real account preferences. A plugin that needs Discord’s internal reply actions also cannot run yet. [BetterDiscord entry points](LOCAL_PLUGINS.md#betterdiscord-entry-points) describes what the worker can load.

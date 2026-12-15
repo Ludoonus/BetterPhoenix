@@ -236,10 +236,30 @@ function Swatches({ colors, current, disabled, accept }) {
 
 // The shared Discord component returns a number. A nested editor keeps draft
 // input private until the user saves, including when opened over another modal.
+// JSX labels can wrap their text in several components. Read the supplied
+// children only. Calling a component here would run its hooks twice.
+function colorLabel(label) {
+    let text = "", budget = 64;
+    function visit(node, depth) {
+        if (--budget < 0 || depth > 6 || text.length >= 128) return;
+        if (typeof node === "string" || typeof node === "number") {
+            text += String(node).slice(0, 128 - text.length);
+        } else if (Array.isArray(node)) {
+            for (let i = 0; i < node.length && budget > 0; ++i) visit(node[i], depth + 1);
+        } else if (React.isValidElement(node)) {
+            const props = node.props;
+            if (props["aria-hidden"] === true || props["aria-hidden"] === "true") return;
+            visit(props["aria-label"] || props.children, depth + 1);
+        }
+    }
+    visit(label, 0);
+    return text.replace(/\s+/g, " ").trim();
+}
+
 export function ColorPicker({ color, label, className = "", suggestedColors, disabled, onChange, ...props }) {
     useStyle();
     const ink = hex(color) ?? "#000000";
-    const name = props["aria-label"] || (typeof label === "string" ? label : "Choose color");
+    const name = props["aria-label"] || colorLabel(label) || "Choose color";
     function choose() {
         if (disabled) return;
         openModal(function Editor({ onClose }) {

@@ -70,7 +70,11 @@ R"JS(
         objectURLs.set(url, blob);
         return url;
     }
-    function revokeObjectURL(url) { objectURLs.delete(String(url)); }
+    function revokeObjectURL(url) {
+        const key=String(url);
+        objectURLs.delete(key);
+        pictures.delete(key);
+    }
 
     class Worker {
         #id;
@@ -100,5 +104,6 @@ R"JS(
         for (const id of workers.keys()) stopWorker(id);
         workers.clear();
         objectURLs.clear();
+        pictures.clear();
     }
 )JS"

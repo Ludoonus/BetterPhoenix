@@ -13,7 +13,7 @@ HWND configurationPanel(DWORD pid,HWND owner) {
     sample.dialogWidth=560;
     require(EnumWindows(findLayer,reinterpret_cast<LPARAM>(&sample)),"Lost the local settings dialog");
     return sample.count==1 && sample.shade && sample.dialog &&
-        GetWindow(sample.dialog,GW_HWNDNEXT)==sample.shade ? sample.dialog : nullptr;
+        bp::window_order::directlyBehind(sample.dialog,sample.shade) ? sample.dialog : nullptr;
 }
 
 void verifyConfiguration(const fs::path& exe) {

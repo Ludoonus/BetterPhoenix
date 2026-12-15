@@ -167,7 +167,7 @@ inline bool originalComponents(HWND client) {
             std::printf("FAIL component keyboard or disabled state %s\n",label().c_str()); return false;
         }
         if (!runtime.invokeLifecycle("stop") ||
-            runtime.debugRun("!document.head.firstChild && !document.querySelector('.vc-btn-base')")!="true") return false;
+            runtime.debugRun("document.head.childNodes.length===0 && !document.querySelector('.vc-btn-base')")!="true") return false;
         runtime.stop();
         std::puts("PASS original repository components TSX CSS nested hover mouse keyboard disabled isolation teardown");
         return true;

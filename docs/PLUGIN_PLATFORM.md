@@ -135,7 +135,7 @@ Native apply acknowledgement proves a host operation reached its stated stage. N
 
 Provide an SDK reference, starter addon, native hello-world example, Oneko/media samples, schema validation, capability inspector and plugin-scoped structured logs. Logs describe addon state/errors by default and do not dump message contents or credentials.
 
-Safe mode starts the ordinary client with addons disabled. A user can disable one addon, inspect its error, restore settings or roll back a package. Hook compatibility problems do not require editing the installed Discord executable or overriding account access.
+[Manager safe mode](GETTING_STARTED.md#start-with-plugins-paused) suppresses startup without changing enabled switches. The [startup guard](../native/desktop/plugin_recovery.hpp) belongs to the manager that owns the current workspace. It counts interrupted starts, stays dormant for profiles without enabled plugins and uses the regular status timer to retire its record. Automatic recovery pauses all plugins after two interruptions. Individual worker timeouts still use the normal disable path. Plugin version rollback and per-plugin crash reports remain open.
 
 ## First custom-addon acceptance test
 

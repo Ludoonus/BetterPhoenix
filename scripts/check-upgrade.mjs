@@ -3,6 +3,7 @@
 // through the previous manager's automatic startup check.
 import assert from 'node:assert/strict';
 import { waitForUpgrade } from './lib/upgrade-progress.mjs';
+import { upgradeSource } from './lib/upgrade-sources.mjs';
 import { bundledPlugins } from './lib/bundled-plugins.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, statfs, writeFile } from 'node:fs/promises';
@@ -15,6 +16,7 @@ if (process.platform !== 'win32') throw Error('The upgrade rehearsal needs a Win
 const { values } = parseArgs({ options: {
   'test-dir': { type: 'string', default: 'build/desktop' },
   'previous-zip': { type: 'string' },
+  'from-version': { type: 'string' },
   'published-dist': { type: 'string' },
   zip: { type: 'boolean' }
 } });
@@ -28,10 +30,9 @@ assert.equal(await realpath(probe), probe, 'Build the desktop tests first.');
 // by the old app. A local rebuild may differ from the release runner.
 const live = values['published-dist'] !== undefined;
 const zipMode = live || values.zip;
-// Exercise each update format with an intact published manager and helper.
-const [previous, archiveSize, archiveDigest] = zipMode
-  ? ['0.1.31', 2611354, '6213532b9f940fcf2ef09936c66b4e58a98c20b8d7298101b889b801a87f2c54']
-  : ['0.1.4', 1616444, 'c495122805831d66c550bebc23528d1ca710916459779812f7b3f8bf760e8c2c'];
+const { previous, archiveSize, archiveDigest, receipt: receiptName } = upgradeSource({
+  zip: values.zip, live, from: values['from-version']
+});
 if (live && !values['published-dist'].trim()) throw Error('Pass the extracted official ZIP folder.');
 const candidate = await verifyDistribution(values['published-dist'] ?? path.join(build, 'dist'));
 const base = await outputDirectory(path.join(build, 'verification'));
@@ -317,7 +318,7 @@ try {
     ...(zipMode ? { originalVencordImportReused: true, originalSettingVerified: true, betterDiscordStartCount: 2 } : {}),
     cleanupVerified: true, runnerRetired: true, unrelatedFilePreserved: true
   };
-  await writeOwned(await outputDirectory(path.join(build, 'releases')), live ? 'published-upgrade-receipt.json' : zipMode ? 'zip-upgrade-receipt.json' : 'upgrade-receipt.json',
+  await writeOwned(await outputDirectory(path.join(build, 'releases')), receiptName,
     JSON.stringify(evidence, null, 2) + '\n');
   success = true;
   if (live) console.log('PASS automatic GitHub staging and verified restart from the published desktop');

@@ -38,6 +38,12 @@ public:
             else if (entry=="application/json") next=L"*.json";
             else if (entry=="image/png") next=L"*.png";
             else if (entry=="image/jpeg") next=L"*.jpg;*.jpeg";
+            else if (entry=="image/gif") next=L"*.gif";
+            else if (entry=="image/webp") next=L"*.webp";
+            else if (entry=="image/bmp") next=L"*.bmp";
+            else if (entry=="image/avif") next=L"*.avif";
+            else if (entry=="image/x-icon") next=L"*.ico";
+            else if (entry=="image/svg+xml") next=L"*.svg";
             else if (entry.starts_with('.') && entry.size()>1 && entry.size()<=20 &&
                 entry.substr(1).find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")==entry.npos) {
                 next=L"*";

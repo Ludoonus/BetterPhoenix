@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "navigation_layer.hpp"
 #include "desktop_session.hpp"
+#include "plugin_recovery.hpp"
 #include "core.hpp"
 #include "client_refresh.hpp"
 #include "client_wait.hpp"
 #include "quick_css.hpp"
+#include "plugin_palette.hpp"
 #include "theme_report.hpp"
 #include "color_picker.hpp"
 #include "theme_source.hpp"
@@ -110,7 +112,7 @@ constexpr int kApplyUpdate = 802;
 constexpr int kUpdateStatus = 803;
 constexpr int kPluginList = 810;
 constexpr int kArchiveAdd = 826, kArchiveBack = 827;
-constexpr int kPluginToggle = 811;
+constexpr int kPluginToggle = 811, kResumePlugins = 879;
 constexpr int kPluginAdd = 812, kPluginSearch = 813, kPluginReload = 814, kPluginFolder = 815;
 constexpr int kPluginRemove = 816, kPluginUndo = 817;
 constexpr int kPluginLog = 828, kLogText = 829, kLogRefresh = 833;
@@ -138,6 +140,7 @@ struct Options {
     unsigned quitAfterMs = 0;
     bool noUpdateCheck = false;
     bool noPluginWindows = false;
+    bool safeMode = false;
     bool help = false;
 };
 
@@ -208,6 +211,7 @@ Options parseOptions() {
             if (option == L"--help" || option == L"-h") result.help = true;
             else if (option == L"--no-update-check") result.noUpdateCheck = true;
             else if (option == L"--no-plugin-windows") result.noPluginWindows = true;
+            else if (option == L"--safe-mode") result.safeMode = true;
             else if (option == L"--workspace" && i + 1 < count) result.workspace = bp::fs::absolute(values[++i]);
             else if (option == L"--install-plugin" && i + 1 < count) {
                 result.installPlugin = values[++i];
@@ -328,6 +332,7 @@ struct Result {
     std::optional<phoenix_wallpaper::Framing> importedFrame;
     std::vector<bp::ClientInfo> clients;
     bp::Theme savedTheme;
+    unsigned pinnedColors{};
     bp::fs::path output;
     std::string revision;
     std::wstring message;
@@ -370,6 +375,14 @@ struct UpdateResult {
     std::wstring error;
 };
 
+bp::PanelAppearance::Mode appearanceMode(const bp::Theme& theme) {
+    const auto mode=bp::utf8(theme.cssMode);
+    const auto& names=bp::PanelAppearance::names;
+    const auto it=std::find(names.begin(),names.end(),mode);
+    return it==names.end() ? bp::PanelAppearance::dark :
+        static_cast<bp::PanelAppearance::Mode>(it-names.begin());
+}
+
 bp::PanelAppearance panelAppearance(const bp::quick_css::Result& sheet, const std::string& gradient) {
     const auto& theme=sheet.theme;
     bp::PanelAppearance result;
@@ -379,10 +392,7 @@ bp::PanelAppearance panelAppearance(const bp::quick_css::Result& sheet, const st
     if (gradient.size()<result.gradient.size()) std::copy(gradient.begin(),gradient.end(),result.gradient.begin());
     // The compiler already selected a scheme and resolved variables into the
     // native palette. Pass RGB values in slot order, independent of COLORREF.
-    const auto mode=bp::utf8(theme.cssMode);
-    const auto& names=bp::PanelAppearance::names;
-    auto it=std::find(names.begin(),names.end(),mode);
-    if (it!=names.end()) result.mode=static_cast<bp::PanelAppearance::Mode>(it-names.begin());
+    result.mode=appearanceMode(theme);
     static_assert(std::tuple_size_v<decltype(result.colors)> == std::tuple_size_v<decltype(theme.colors)>);
     for (size_t i=0;i<theme.colors.size();++i) {
         const auto c=theme.colors[i];
@@ -410,14 +420,19 @@ public:
         bp::startup::mark(bp::startup::Phase::discovery);
         try {
             const auto css=bp::quick_css::compileProfile(theme_);
-            plugins_.setPanelCss(css.panelCss,panelAppearance(css,theme_.wallpaperGradient));
+            appliedPins_=css.mappedColors|theme_.overrideMask();
+            appliedMode_=appearanceMode(theme_);
+            installPanelAppearance(css);
             outline_=css.currentLink.value_or(bp::navigation::Outline{});
         } catch (const std::exception&) {
             // A bad externally edited sheet must not block startup. The editor
             // reports the error after the controls have been created.
         }
         publishThemes();
-        plugins_.startEnabled();
+        const bool enabled=std::any_of(pluginList_.begin(),pluginList_.end(),
+            [](const auto& plugin){return plugin.available && plugin.enabled;});
+        if (recovery_.begin(workspace_,options_.safeMode,enabled)) plugins_.startEnabled();
+        else page_=2;
         bp::startup::mark(bp::startup::Phase::launch);
     }
     ~App() {
@@ -454,6 +469,8 @@ public:
         if (!hwnd_) throw std::runtime_error("Cannot create the desktop window.");
         bp::startup::mark(bp::startup::Phase::controls);
         session_.attach(hwnd_);
+        recovery_.ready(GetTickCount64());
+        syncPluginColors();
         if (const auto menu = GetSystemMenu(hwnd_, FALSE)) {
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(menu, MF_STRING, bp::desktop::quitCommand, L"&Quit BetterPhoenix");
@@ -474,6 +491,10 @@ public:
         openStartupImports();
         MSG message{};
         while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+            if (!message.hwnd && message.message==bp::addon::Channel::paletteChanged) {
+                if (!closing_) syncPluginColors();
+                continue;
+            }
             if (message.message == WM_KEYDOWN && canPan() && (GetKeyState(VK_CONTROL) & 0x8000) &&
                 message.wParam >= VK_LEFT && message.wParam <= VK_DOWN) {
                 const int step = scale(8);
@@ -610,6 +631,7 @@ public:
             }
             if (!IsDialogMessageW(hwnd_, &message)) { TranslateMessage(&message); DispatchMessageW(&message); }
         }
+        recovery_.finish();
         return static_cast<int>(message.wParam);
     }
 
@@ -620,6 +642,12 @@ private:
     bp::Model model_;
     bp::updates::Manager updates_;
     bp::PluginHost plugins_;
+    bp::desktop::PluginRecovery recovery_;
+    bp::PanelAppearance baseAppearance_;
+    bp::PanelAppearance::Mode appliedMode_=bp::PanelAppearance::dark;
+    unsigned pinnedColors_{}, appliedPins_{};
+    bp::StylePalette pluginColors_;
+    std::optional<bp::live_palette::Colors> publishedColors_{bp::live_palette::Colors{}};
     std::vector<bp::PluginInfo> pluginList_;
     ULONGLONG shortcutUntil_=0;
     bool viewingLog_ = false, canOpenOptions_ = false, optionsNeedSource_ = false;
@@ -809,6 +837,7 @@ private:
         button(L"Cancel", kArchiveBack);
         button(L"View log", kPluginLog);
         button(L"Reload", kPluginReload);
+        button(L"Resume plugins", kResumePlugins);
         button(L"Remove", kPluginRemove);
         button(L"Undo remove", kPluginUndo);
         add(L"LISTBOX", L"Installed plugins", LBS_NOTIFY | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | WS_VSCROLL, kPluginList);
@@ -970,11 +999,14 @@ private:
         move(kPluginFolder,left+content-116,122,116,36); show(kPluginFolder,listing);
         move(kPluginList, left, 174, content, 294); show(kPluginList, plugins);
         move(kPluginToggle, left, 490, 94, 38); show(kPluginToggle, listing);
-        move(kPluginSettings, left + 102, 490, 92, 38); show(kPluginSettings, listing);
-        move(kPluginLog, left + 202, 490, 90, 38); show(kPluginLog, listing);
-        move(kPluginReload, left + 300, 490, 82, 38); show(kPluginReload, listing);
-        move(kPluginRemove, left + 390, 490, 88, 38); show(kPluginRemove, listing);
-        move(kPluginUndo, left + 486, 490, 114, 38); show(kPluginUndo, listing);
+        const bool paused=recovery_.paused();
+        move(kResumePlugins,left+102,490,158,38); show(kResumePlugins,listing && paused);
+        move(kPluginSettings,left+102,490,92,38); show(kPluginSettings,listing && !paused);
+        move(kPluginLog,left+202,490,90,38); show(kPluginLog,listing && !paused);
+        move(kPluginReload,left+300,490,82,38); show(kPluginReload,listing && !paused);
+        const int removeAt=left+(paused ? 268 : 390);
+        move(kPluginRemove,removeAt,490,88,38); show(kPluginRemove,listing);
+        move(kPluginUndo,removeAt+96,490,114,38); show(kPluginUndo,listing);
         move(kMusicSource, left + 106, 536, content - 274, 222);
         move(kPluginFocus, left + content - 154, 536, 154, 34);
         move(kReviewPlugin,left,574,158,31);
@@ -1154,6 +1186,13 @@ private:
                 if (id == kPluginRemove) enabled = enabled && plugin && plugin->removable();
                 if (id == kPluginToggle) SetWindowTextW(child, plugin && plugin->enabled ? L"Disable" : L"Enable");
             }
+            if (recovery_.paused()) {
+                if (id==kPluginSettings || id==kPluginReload) enabled=false;
+                if (id==kPluginToggle) {
+                    const auto* item=selectedPlugin();
+                    enabled=enabled && item && item->enabled;
+                }
+            } else if (id==kResumePlugins) enabled=false;
             if (updateRestarting_ && !permanent && id != kUpdateStatus) enabled = false;
             EnableWindow(child, enabled);
         }
@@ -1260,7 +1299,8 @@ private:
         }
         std::wstring state=page_==5 || page_==kThemes ? L"Native theme off" : L"Theme off";
         if (page_==2) {
-            if (options_.noPluginWindows) state=L"Overlays off";
+            if (recovery_.paused()) state=L"Plugins paused";
+            else if (options_.noPluginWindows) state=L"Overlays off";
             else if (!scanned_) state=L"Looking for Phoenix";
             else if (pluginClient_.ambiguous) state=L"Choose a client";
             else if (visuals==bp::VisualState::attached) state=L"Attached to Phoenix";
@@ -1277,6 +1317,12 @@ private:
         }
     }
     const wchar_t* pluginDescription() const {
+        using Reason=bp::desktop::PluginRecovery::Reason;
+        if (recovery_.reason()==Reason::interrupted)
+            return L"Two starts were interrupted. Disable the problem plugin, then resume.";
+        if (recovery_.reason()==Reason::storage)
+            return L"Check that the data folder is writable, then try Resume plugins.";
+        if (recovery_.paused()) return L"Safe mode. You can disable a plugin before resuming the others.";
         if (options_.noPluginWindows) return L"Plugin windows are off for this session.";
         if (pluginClient_.ambiguous) return L"Several clients are open. Pick one in Client → Advanced.";
         if (pluginVisuals_==bp::VisualState::separate || pluginVisuals_==bp::VisualState::mixed)
@@ -1376,6 +1422,13 @@ private:
         if (result->kind==ResultKind::Links) {
             loadingLinks_=false;
             if (cancelLinks_.load()) result->error=L"Download cancelled. Your CSS is unchanged.";
+        }
+        // A save can succeed before a launch fails. Only a committed
+        // revision may change which colors plugins can supply to Phoenix.
+        if (!result->revision.empty()) {
+            appliedPins_=result->pinnedColors;
+            appliedMode_=appearanceMode(result->savedTheme);
+            syncPluginColors(nullptr,true);
         }
         if (result->kind == ResultKind::Launch) refreshUntil_ = 0;
         if (result->kind == ResultKind::Image && !scanned_)
@@ -1731,7 +1784,7 @@ private:
     void savePluginLayers(bp::Theme snapshot) {
         startJob(ResultKind::PluginThemes,L"Preview updated. Saving themes...",
             [this,snapshot=std::move(snapshot)](Result& result) mutable {
-                result.revision=model_.save(snapshot);
+                result.revision=model_.save(snapshot,&result.pinnedColors);
                 result.savedTheme=std::move(snapshot);
             });
     }
@@ -2014,6 +2067,37 @@ private:
             return false;
         }
     }
+    // Explicit colors from a theme, Quick CSS or a user override win.
+    // Only the transient display layer changes when a plugin is toggled.
+    void installPanelAppearance(const bp::quick_css::Result& sheet) {
+        baseAppearance_=panelAppearance(sheet,theme_.wallpaperGradient);
+        pinnedColors_=sheet.mappedColors|baseAppearance_.overrides;
+        syncPluginColors(&sheet.panelCss);
+    }
+    void syncPluginColors(const std::string* sheet=nullptr,bool saved=false) {
+        const auto next=plugins_.pluginPalette(baseAppearance_.mode,pinnedColors_);
+        if (sheet || next!=pluginColors_ || baseAppearance_.appliedMode!=appliedMode_) {
+            baseAppearance_.appliedMode=appliedMode_;
+            plugins_.setPanelCss(sheet ? *sheet : plugins_.panelCss(),next.overlay(baseAppearance_));
+            pluginColors_=next;
+            if (!sheet && hwnd_ && control(kColorFirst)) {
+                refreshColorControls();
+                if (page_==0 || page_==5) invalidate();
+            }
+        }
+        if (!hwnd_) return;
+        const auto applied=appliedMode_==baseAppearance_.mode && appliedPins_==pinnedColors_
+            ? next : plugins_.pluginPalette(appliedMode_,appliedPins_);
+        bp::live_palette::Colors display{};
+        for (size_t i=0;i<display.size();++i)
+            if (applied.mask&(1u<<i)) display[i]=bp::live_palette::present|applied.rgb[i];
+        if (!publishedColors_ || display!=*publishedColors_) {
+            if (bp::live_palette::publish(hwnd_,display)) publishedColors_=display;
+            else publishedColors_.reset(); // The previous layer may have been cleared. Retry.
+        } else if (!saved) return;
+        session_.notifyRenderer();
+    }
+
     void showCssSummary() {
         KillTimer(hwnd_,kCssTimer);
         if (report_) buildReport();
@@ -2045,7 +2129,7 @@ private:
                 invalidate();
                 return;
             }
-            plugins_.setPanelCss(result.panelCss,panelAppearance(result,theme_.wallpaperGradient));
+            installPanelAppearance(result);
             outline_=result.currentLink.value_or(bp::navigation::Outline{});
             syncNavigation();
             cssPalette_=result.theme.colors;
@@ -2366,7 +2450,7 @@ private:
     }
     void configurePlugin(bp::PluginInfo plugin) {
         if (busy_ || closing_ || updateRestarting_ || options_.noPluginWindows ||
-            !plugin.canConfigure() || !optionsId_.empty()) return;
+            recovery_.paused() || !plugin.canConfigure() || !optionsId_.empty()) return;
         const auto name=plugin.name.empty() ? plugin.id : plugin.name;
         const auto message=L"Open settings for "+name+L"?\n\nThis runs code from "+
             plugin.entryFile.filename().wstring()+
@@ -2688,6 +2772,11 @@ private:
         const auto index = static_cast<size_t>(SendMessageW(list, LB_GETITEMDATA, row, 0));
         return index < pluginList_.size() ? &pluginList_[index] : nullptr;
     }
+    std::wstring pluginState(const bp::PluginInfo& plugin) const {
+        if (plugin.running) return L"Running";
+        if (recovery_.paused() && plugin.enabled) return L"Paused";
+        return plugin.status;
+    }
     static std::wstring pluginType(const bp::PluginInfo& plugin) {
         std::wstring kind = plugin.singleFile && plugin.entryFile.filename().wstring().ends_with(L".vencord.js")
             ? L"Vencord" : plugin.folderPackage ? L"JS folder" : plugin.runtime == L"js" ? L"JS" :
@@ -2700,6 +2789,7 @@ private:
         if (archive_) { refreshArchive(); return; }
         if (const auto* current = selectedPlugin(); current && preferred.empty()) preferred = current->id;
         if (rescan) pluginList_ = plugins_.scan();
+        syncPluginColors();
         wchar_t filter[129]{};
         GetWindowTextW(control(kPluginSearch), filter, 129);
         const HWND list = control(kPluginList);
@@ -2713,7 +2803,7 @@ private:
             const auto type = pluginType(plugin);
             const auto version = plugin.version.empty() ? L"" : L"   v" + plugin.version;
             const std::wstring line = L"  " + item + version + L"   ·   " + type + L"   ·   " +
-                (plugin.running ? L"Running" : plugin.status);
+                pluginState(plugin);
             const auto row = SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(line.c_str()));
             if (row < 0) continue;
             SendMessageW(list, LB_SETITEMDATA, row, static_cast<LPARAM>(index));
@@ -2725,6 +2815,7 @@ private:
     void changePlugin(const bp::PluginInfo& plugin,bool reload,const std::wstring& owner={},
                       const bp::compat::PluginRequest* request=nullptr) {
         const bool enable=!plugin.enabled;
+        if (recovery_.paused() && (enable || reload)) return;
         const auto id=plugin.id;
         const auto name=plugin.name;
         const auto changes=reload ? bp::PluginPlan{} : plugins_.plan(id,enable);
@@ -2768,6 +2859,22 @@ private:
         if (ok) setMessage((reload ? L"Reloaded " : enable ? L"Enabled " : L"Disabled ")+name+L".");
         else setMessage(plugins_.status(id),true);
         refreshPlugins(owner.empty() ? id : owner);
+    }
+    void resumePlugins() {
+        if (!recovery_.paused() || busy_ || closing_ || updateRestarting_ ||
+            page_!=2 || archive_ || importReview_ || !optionsId_.empty()) return;
+        if (!recovery_.resume(workspace_)) {
+            setMessage(L"Could not record plugin startup. Check the data folder and try again.",true);
+            return;
+        }
+        plugins_.scan();
+        plugins_.startEnabled();
+        recovery_.ready(GetTickCount64());
+        refreshPlugins();
+        updateNativeStatus();
+        layout();
+        SetFocus(control(kPluginList));
+        setMessage(plugins_.hasRunning() ? L"Plugins resumed." : L"No plugins are running.");
     }
     void togglePlugin(bool reload=false) {
         const auto* plugin=selectedPlugin();
@@ -2857,7 +2964,7 @@ private:
         wchar_t value[161]{}; GetWindowTextW(control(kThemeName), value, static_cast<int>(std::size(value)));
         theme_.name = value;
         const auto snapshot = theme_;
-        startJob(ResultKind::Save, L"Saving your theme...", [this, snapshot](Result& result) { result.revision = model_.save(snapshot); result.savedTheme = snapshot; });
+        startJob(ResultKind::Save, L"Saving your theme...", [this, snapshot](Result& result) { result.revision = model_.save(snapshot,&result.pinnedColors); result.savedTheme = snapshot; });
     }
     void exportTheme() {
         if (!readCssEditor()) return;
@@ -2917,7 +3024,7 @@ private:
         const auto snapshot = theme_;
         startJob(ResultKind::Launch, dryRun ? L"Validating the selected files..." : L"Starting the selected Phoenix client...", [this, executable, snapshot, dryRun, afterQuit](Result& result) {
             if (afterQuit) bp::requireStoppedClient(model_.inspectClients(),executable);
-            if (!dryRun) { result.revision = model_.save(snapshot); result.savedTheme = snapshot; }
+            if (!dryRun) { result.revision = model_.save(snapshot,&result.pinnedColors); result.savedTheme = snapshot; }
             model_.launchClient(executable, dryRun);
             result.message = dryRun ? L"File validation passed. No Discord process was started or modified." : L"Waiting for Phoenix to connect...";
         });
@@ -3162,7 +3269,8 @@ private:
             else open(folder);
             break;
         }
-        case kPluginReload: togglePlugin(true); break;
+        case kResumePlugins: resumePlugins(); break;
+            case kPluginReload: togglePlugin(true); break;
         case kPluginRemove: removeScript(); break;
         case kPluginUndo: if (!removedScript_.empty()) installScript(removedScript_); break;
         case kPluginToggle: togglePlugin(); break;
@@ -3251,7 +3359,7 @@ private:
                 if (!plugin.version.empty()) name+=L"   v"+plugin.version;
                 detail=pluginType(plugin);
                 detail+=L"   ·   ";
-                detail+=plugin.running?L"Running":plugin.status;
+                detail+=pluginState(plugin);
             }
             auto left=bounds, right=bounds;
             left.left+=scale(16);
@@ -3318,7 +3426,7 @@ private:
             };
             text(item.hDC,kColorNames[index],line(7),small_,foreground);
             text(item.hDC,colorCode(index),line(24),small_,disabled ? foreground : kMuted);
-            const auto sourceColor=theme_.colorOverrides[index] ? kAccent : (cssColorMask_ & (1u<<index)) ? kLavender : kMuted;
+            const auto sourceColor=theme_.colorOverrides[index] ? kAccent : ((cssColorMask_|pluginColors_.mask) & (1u<<index)) ? kLavender : kMuted;
             text(item.hDC,colorSource(index),line(41),small_,disabled ? foreground : sourceColor);
         } else {
             bounds.left += scale(nav ? 18 : 8); bounds.right -= scale(8);
@@ -3410,6 +3518,7 @@ private:
             label(dc,cssPalette_ ? L"Active colors" : L"CSS preview paused",left+20,197,content-188,22,true,kText);
             label(dc,!cssPalette_ ? L"Check Themes or Quick CSS. Your edits here will take priority." :
                 theme_.overrideMask() ? L"Custom colors take priority. Restore colors to follow your theme." :
+                pluginColors_.mask ? L"Choose a plugin color to set your own. Restore it to follow the plugin." :
                 cssColorMask_ ? L"Choose a theme or Quick CSS color to set a personal color." :
                 L"Choose a color to edit your starting palette.",left+20,388,content-40,22);
             roundedRect(dc, rect(left, 444, content, 132), kCard, kBorder, scale(14));
@@ -3447,14 +3556,15 @@ private:
             else if (!viewingLog_) paintOptions(dc, left, content);
         } else if (page_ == 2) {
             const bool empty = SendMessageW(control(kPluginList), LB_GETCOUNT, 0, 0) == 0;
-            if (!musicOwner_.empty()) label(dc, L"Music source", left, 542, 102, 24, true, kText);
+            if (recovery_.paused()) label(dc,L"Only plugins marked Paused will start when you resume.",left,542,content,24);
+            else if (!musicOwner_.empty()) label(dc, L"Music source", left, 542, 102, 24, true, kText);
             else if (const auto* p=selectedPlugin(); p && p->running && plugins_.shortcut(p->id))
                 label(dc,L"Use F1–F24 or Ctrl+Shift+letter in this list.",left,542,content-164,24);
             else label(dc, empty ? L"No matches. Clear the search or add a plugin."
                             : L"Drop files, a ZIP or your BetterDiscord folder here.", left, 542, content - 164, 24);
             if (IsWindowVisible(control(kReviewPlugin)))
                 label(dc,L"This plugin wants to change an installed plugin.",left+172,578,content-172,24);
-            else label(dc, L"Close to tray while plugins run. Native DLLs have full app access.", left, 570, content, 24);
+            else if (!recovery_.paused()) label(dc, L"Close to tray while plugins run. Native DLLs have full app access.", left, 570, content, 24);
         } else if (page_ == 3) {
             roundedRect(dc, rect(left, 118, content, 178), kCard, kBorder, scale(14));
             std::wstring title = !scanned_ && selectedClient_.empty() ? L"Looking for Phoenix..." :
@@ -3501,7 +3611,7 @@ private:
             if (cssPalette_) {
                 for (int i=0;i<8;++i) {
                     const int x=left+i*(content+8)/8, end=left+(i+1)*(content+8)/8-8;
-                    roundedRect(dc,rect(x,height_-173,end-x,20),(*cssPalette_)[i],kBorder,scale(6));
+                    roundedRect(dc,rect(x,height_-173,end-x,20),activeColor(i),kBorder,scale(6));
                     text(dc,kColorNames[i],rect(x,height_-151,end-x,20),small_,kMuted);
                 }
             }
@@ -3693,10 +3803,12 @@ private:
                 return 0;
             }
             if (wparam == kStatusTimer) {
+                recovery_.tick(GetTickCount64());
                 updateNativeStatus(); checkConnect(); maybeCheckUpdates();
                 if (configuration_ && !configuration_->healthy(hwnd_))
                     endConfiguration(L"The settings editor stopped responding. The plugin is still off.");
                 auto warning = plugins_.stopTimedOut();
+                syncPluginColors();
                 applyThemeRequests();
                 if (page_==2) { refreshPanelAction(); syncCommands(); }
                 if (!warning.empty()) { if (!configuration_ && !optionsId_.empty() && !plugins_.hasSettings(optionsId_)) { closeOptions(); layout(); } if (page_ == 2) refreshPlugins(); setMessage(std::move(warning), true); }
@@ -3720,6 +3832,7 @@ private:
             if (worker_.joinable()) worker_.join(); DestroyWindow(hwnd_); return 0;
         case WM_DESTROY: {
             configuration_.reset();
+            bp::live_palette::clear(hwnd_);
             session_.detach(hwnd_);
             tray_.remove();
             KillTimer(hwnd_,kNavigationTimer);
@@ -3766,17 +3879,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR commandLine, i
         if (commandLine && wcsncmp(commandLine, workerPrefix, std::size(workerPrefix) - 1) == 0) {
             wchar_t* end{};
             const auto handle = _wcstoui64(commandLine + std::size(workerPrefix) - 1, &end, 10);
-            result = handle && end && !*end ? bp::addon::runWorker(reinterpret_cast<HANDLE>(handle)) : 2;
+            result = handle && end && !*end ? bp::addon::runWorker(reinterpret_cast<HANDLE>(handle),bp::desktop::compilePluginPalette) : 2;
         } else {
             Options options = parseOptions();
             if (options.help) {
-                std::fwprintf(stdout, L"BetterPhoenix native desktop manager\nUsage: betterphoenix.exe [--workspace <folder>] [--page appearance|background|themes|plugins|client|updates|quick-css] [--install-plugin <absolute-path>] [--import-image <absolute-path>] [--import-css <absolute-path>] [--client-path <absolute-exe>] [--no-update-check] [--no-plugin-windows] [--quit-after-ms <100..3600000>]\nWithout --workspace, packaged apps use their adjacent data folder. --client-path selects a client without starting it. --no-plugin-windows disables plugin overlays for this run. --no-update-check skips automatic checks. Check now remains available.\n");
+                std::fwprintf(stdout, L"BetterPhoenix native desktop manager\nUsage: betterphoenix.exe [--workspace <folder>] [--page appearance|background|themes|plugins|client|updates|quick-css] [--install-plugin <absolute-path>] [--import-image <absolute-path>] [--import-css <absolute-path>] [--client-path <absolute-exe>] [--no-update-check] [--safe-mode] [--no-plugin-windows] [--quit-after-ms <100..3600000>]\nWithout --workspace, packaged apps use their adjacent data folder. --client-path selects a client without starting it. --safe-mode pauses plugin startup without changing saved switches. --no-plugin-windows hides plugin windows only. --no-update-check skips automatic checks. Check now remains available.\n");
                 result = 0;
             } else {
                 if (options.workspace.empty()) options.workspace = findWorkspace();
+                if (GetAsyncKeyState(VK_SHIFT)<0) options.safeMode=true;
                 bp::desktop::Session session(physicalDirectory(options.workspace));
                 const bool hasRequest = !options.importImage.empty() || !options.installPlugin.empty() ||
-                    !options.importCss.empty() || !options.clientPath.empty();
+                    !options.importCss.empty() || !options.clientPath.empty() || options.safeMode;
                 if (session.acquire(hasRequest)) {
                     bp::startup::mark(bp::startup::Phase::workspace);
                     App app(options.workspace, options, session);

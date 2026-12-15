@@ -143,6 +143,8 @@ In v0.1.17, [Settings → Open in Phoenix](LOCAL_PLUGINS.md#vencord-settings-in-
 
 For older source imports and standalone folders, the manager offers to load the controls from its [verified copy of Vencord](LOCAL_PLUGINS.md#browse-vencord). If required, it downloads the pinned archive on that click. The [worker](../native/plugins/compat/source_import.hpp) checks the cached archive independently before compiling the editor modules in memory. The installed plugin is never recompiled or edited by this path.
 
+If a lazily loaded Discord component is unavailable inside a settings section, its place displays a short message. Other controls keep their original callbacks. The same error outside settings still interrupts rendering. A missing account connection leaves the plugin inactive. A partial editor stays marked `partial` even if every visible button works.
+
 The [dialog](../native/plugins/compat/vencord/plugin-settings.jsx) supports original settings information, custom component sections, switches, selects, strings, multiline text, numeric fields, BigInt and marker sliders. Components receive the active plugin’s settings and callbacks. The original editor handles validation. Hiding, disabling or detaching a control prevents a stale edit from changing its value. Shared native drawing handles common row-major CSS grids, mixed inline text, switch indicators and nested dialogs. CSS coverage and font metrics remain partial.
 
 The Windows checks drive the complete SpotifyControls, ReplaceGoogleSearch, FixSpotifyEmbeds, TextReplace and CustomCommands packages. Some tests supply local menu, draft or command handlers. Only the [live checks](IMPLEMENTATION_STATUS.md#original-vencord-settings) establish what works in the Phoenix window.
@@ -168,6 +170,27 @@ To check an hour of settings use, follow [Verify the repository ZIP](#verify-the
 Versions 0.1.8 and later keep each `.css?managed` import separate by its module path. A plugin can enable, disable, toggle or query a stylesheet through [@api/Styles](../native/plugins/compat/vencord/api-Styles.js). Class substitutions can update immediately or wait for an explicit compilation. The worker also supports [dynamic style tags and class names](../native/plugins/compat/vencord/utils-css.js). Stopping the worker removes its styles.
 
 The [package test](../native/plugins/compat/bd_package_tests.cpp) toggles two identical files independently. The [original SpotifyControls test](../native/plugins/compat/spotify_js_live_tests.cpp) switches its own hover setting and checks panel size and pixels. These styles apply within a plugin’s own native panel. Selectors targeting Discord’s web document still need corresponding native surfaces.
+
+### Colors from enabled plugins
+
+The original [ClientTheme](https://github.com/Vendicated/Vencord/tree/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/clientTheme) reads a host stylesheet and calculates a light and dark color ramp. The plugin owns its picker, math and generated CSS. The worker exposes one local `link[rel="stylesheet"]` at `betterphoenix:styles/tokens.css`. Fetching it returns a fixed [token sheet](../native/css_neutral.hpp) containing no private theme or account data. No browser or network access is involved.
+
+The desktop compiler recognizes these numbered `--neutral-N` colors and `--neutral-N-hsl` channels. A semantic variable such as `--background-base-lower` takes priority over its raw neutral token. The mapping uses numeric roles from the [public Discord stylesheet](https://discord.com/assets/952007.c35e970d024cff5f.css), SHA-256 `c4393f9c5ccc546ca127ee885a022bf634986ded4b3da6c7f8dce4e9e51bf652`. This is a small selection of host colors. The sheet omits layout, resources and the rest of the color scale.
+
+| Mode | Server rail | Sidebar | Chat | Cards | Text | Muted |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Dark | 73 | 69 | 66 | 64 | 4 | 23 |
+| Light | 4 | 2 | 2 | 1 | 72 | 41 |
+| Darker | 92 | 86 | 82 | 79 | 5 | 29 |
+| Midnight | 100 | 100 | 100 | 96 | 12 | 35 |
+
+The [worker](../native/plugins/worker.hpp) collects changes to enabled inline styles from the plugin’s private document. The [palette compiler](../native/desktop/plugin_palette.hpp) accepts explicit, opaque global color variables in supported root rules. This includes BetterDiscord `BdApi.DOM.addStyle` and Vencord managed styles. The worker limits combined style text to 64 KiB. Missing, invalid or oversized input can withdraw a color. Plugin selectors, URLs, account details, wallpaper files and arbitrary style text never travel through the [palette message](../native/plugins/style_palette.hpp).
+
+Workers contribute colors only while enabled. The manager merges them in plugin ID order, with later IDs winning ties. Personal colors, Quick CSS and enabled theme layers take precedence. The manager shares the result through [properties on its own workspace window](../native/live_palette.hpp). The [renderer](../vendor/phoenix-themes/src/theme_palette.hpp) reads these on its existing theme check. It preserves surface alpha, framing and the loaded wallpaper. Disabling a plugin reveals the next color underneath it. Closing the manager withdraws every temporary plugin color.
+
+The manager can preview a different color mode while the renderer keeps the last saved mode and overrides. When a plugin updates its colors, the worker wakes the manager. The manager signals the renderer through a workspace-specific Windows event. No extra thread or file write is needed to carry a color change. The regular status and theme checks cover missed signals and older builds.
+
+This feature handles occasional palette edits. It cannot animate the entire Discord window or expose arbitrary client elements to CSS.
 
 ### Plugin logging
 
@@ -288,7 +311,7 @@ Starting with v0.1.27, a connected renderer draws both toast stacks above its pl
 
 - [BetterDiscord's toast API](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/stores/toasts.ts) accepts `BdApi.UI.showToast(text, options)` and the bound equivalent. The host reads `type`, `icon` and `timeout`. The default duration is three seconds. There is no global BetterDiscord notification preference, so `forceShow` has no additional effect.
 - Vencord plugins can import [`showToast` from `@webpack/common`](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/packages/discord-types/src/toasts.d.ts). The adapter accepts `text`, `variant`, `position`, `duration`, `icon` and `iconColor`. Custom icon components use the native React renderer.
-- Quick CSS can target `#bd-toasts`, `.bd-toast` and type selectors such as `.bd-toast.toast-success`. The worker keeps up to five messages per edge and limits each message to 512 UTF-8 bytes and one minute. Separate workers can overlap. Native symbols and fonts can differ from Discord's. Entry and exit animations are not implemented.
+- Quick CSS can target `#bd-toasts`, `.bd-toast` and type selectors such as `.bd-toast.toast-success`. The worker keeps up to five messages per edge and limits each message to 512 UTF-8 bytes and one minute. The [native layout](../native/plugins/compat/account_stack.hpp) places the first visible stack 40 pixels from the chosen edge when space permits. Independent workers share that edge with a 10 pixel gap. Older stacks keep their place when the client gets smaller. A stack that cannot fit stays hidden while its timeout runs and can reappear if space returns. The [Windows test](../native/plugins/compat/toast_tests.hpp) checks both edges, cached movement, height changes and cleanup. Native symbols and fonts can differ from Discord's. Entry and exit animations are not implemented.
 
 The [portable component check](../scripts/lib/vencord-component-probe.mjs) invokes the original [ViewRaw](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/viewRaw/index.tsx) right-click callback on an empty local message. It checks the plugin's own warning, positioning, styling and cleanup. The [raw-data dialog](#example-from-the-original-viewraw-plugin) runs on a synthetic message. The real message popover is still unavailable.
 
@@ -497,6 +520,26 @@ Older BetterDiscord themes can style newer plugin components and the reverse. A 
 
 The [BetterDiscord checks](../native/plugins/compat/bd_package_tests.cpp) compare painted pixels for every pair in both directions. The [original player checks](../native/plugins/compat/spotify_js_live_tests.cpp) cover inherited control colors, explicit overrides and removal. Selector support still depends on which elements the plugin exposes.
 
+### Responsive panels
+
+The [query parser](../native/plugins/compat/media_queries.inc) serves both plugin stylesheets and `window.matchMedia`. A [Windows regression test](../native/plugins/compat/media_query_tests.hpp) compares callback counts and rendered pixels after a move, a resize, a motion change and listener removal.
+
+- Test viewport width and height with `min-`, `max-` or a comparison such as `(width < 900px)`. Use `px`, `em`, `rem` or unitless zero. The base size for media-query font units is 16 pixels.
+- Use `orientation`, `prefers-color-scheme` and `prefers-reduced-motion`. Combine conditions with `and`, commas or nested groups. Queries are limited to 512 characters. Unknown conditions stay inactive.
+- Subscribe with `addEventListener("change", fn)`, `onchange` or `addListener(fn)`. A notification requires a change in the result. A position-only move leaves the viewport unchanged. A size change also delivers a window `resize` event. Windows motion subscriptions use existing worker turns and stop sampling when the last listener leaves.
+- [Quick CSS](GETTING_STARTED.md#responsive-plugin-styles) validates each condition before forwarding panel rules. The existing static light and dark rules still apply to theme imports and palette projection. New viewport and motion rules only affect plugin-owned content. They do not enable conditional imports.
+- [Horizontal flex rows](../native/plugins/compat/panel_flex.inc) support explicit grow, shrink and basis values, line wrapping, gaps and alignment. Flex columns support alignment and distribution. [Grid columns](../native/plugins/compat/panel_grid.inc) accept up to 32 tracks, including fixed and fractional widths, basic intrinsic sizes, one level of `repeat()` and a length-to-fraction `minmax()`. Reverse flex flow, column wrapping, named grid lines and explicit grid placement remain unsupported.
+
+### Local image previews and dialog tabs
+
+The shared Vencord host exposes `TabBar`, `TabBar.Item`, `Modal.input` and `Modal.actionBarInput`. Tab groups have one sequential focus stop. Left and Right change horizontal tabs, Up and Down change vertical tabs, and Home and End select the first and last available tabs. A disabled item cannot be selected. Windows accessibility clients receive the tab role and selected state.
+
+An isolated [original-source test](../native/plugins/compat/vencord_settings_tests.hpp) invokes the EditUsers menu callback with a synthetic user, changes tabs and selects a generated PNG through a test-owned Windows picker. It checks the actual preview pixels and dialog dismissal. A Windows accessibility reader verifies the labels, positions and selected state of all four tabs after each change. **A real Phoenix user menu is still required to use EditUsers on Discord profiles.** The test does not read or change an account.
+
+The [local picture loader](../native/plugins/compat/local_reader.inc) accepts worker-owned blob URLs and bounded base64 data images. The [native decoder](../native/plugins/compat/web_images.hpp) accepts at most 4 MiB of encoded bytes, 4,096 pixels per edge and 4,194,304 pixels total. Inline data URLs have a separate 524,288-character limit. It renders the first frame with alpha, antialiased corners and `object-fit` values `fill`, `contain`, `cover`, `none` or `scale-down`. Up to eight previews are cached per worker, downsampled to a maximum edge of 512 pixels. Layout uses the original dimensions. Revoking the URL or closing the worker releases its cache entry. Filesystem paths and remote URLs are never opened by the image renderer.
+
+Set [`object-position`](https://www.w3.org/TR/css-images-3/#the-object-position) to choose the visible crop of a local image or a media cover. The default is centered. The [layout](../native/plugins/compat/panel_layout.inc) supports corner keywords, percentages, lengths in px, em or rem, and paired edge offsets such as `bottom 2px right 4px`. Percentages apply to the space left after fitting. The [pixel tests](../native/plugins/compat/panel_image_tests.hpp) check left and right crops, bottom alignment, rounded edges, offsets and an image moved completely outside its box.
+
 ### Panel gradients
 
 A supported `background` or `background-image` declaration can draw one `linear-gradient()` on a native plugin element. The [parser](../native/css_gradient.hpp) accepts CSS angles, sides or corners, alpha colors, resolved variables, percentages and two positions on one stop. It accepts up to 16 stops after expansion and a value of up to 512 bytes. Pixel positions, color hints, repeating gradients and multiple layers remain unsupported.
@@ -540,7 +583,9 @@ The native tests change a CSS variable and verify both the hover fill and the vi
 
 For source imports, the [shared host](../native/plugins/compat/vencord/bootstrap.js) keeps the request pending until Windows answers. A missing session, unsupported operation, stale target or declined request rejects the promise. A successful transport response means the player accepted the operation. Playback events supply the actual position and state. Volume also requires a matching Windows media session and readback from the same mixer instance.
 
-The portable media check verifies the original component’s pause, two seeks and resume against a muted player owned by the test. The source import test supplies delayed success and failure responses for shuffle and volume. Those simulated responses do not establish support in a live Spotify session. Historical self-contained test bundles retain their embedded adapters.
+The portable media check uses a muted Windows player. It verifies the original component’s pause, two seeks and resume. A [three-track playlist](../native/probe/playlist_controls.inc) verifies Next, both actions of Previous, shuffle and all three repeat modes. The check reads Windows playback state, verifies the component’s rendered state and compares the button pixels after hover ends. It also changes the original Previous preference, checks that a mid-song press changes tracks and verifies that an old seek cannot target a new track. A separate source import test supplies delayed success and failure responses for shuffle and volume. Live Spotify playback remains unverified.
+
+After a successful seek, the [timeline](../native/plugins/paused_timeline.hpp) advances from the accepted position while playing and stays there while paused. A new provider timestamp, reported position, playback state, track, session or duration supersedes the estimate. A rejected seek never changes the estimate. Historical self-contained test bundles retain their embedded adapters.
 
 The [shared panel](../native/plugins/compat/panel_layout.inc) dispatches keydown to the focused element before applying button, range and Tab defaults. Plugins can cancel those defaults with `preventDefault()`. The adapter exposes `document.activeElement`, focus and blur handlers, and the `:focus`, `:focus-visible` and `:focus-within` selectors. The [Windows accessibility provider](../native/plugins/compat/panel_access.hpp) exposes names, roles, values and bounds from the same layout used for mouse input. Queued actions identify a specific node and expire if that node disappears.
 

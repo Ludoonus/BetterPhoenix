@@ -39,6 +39,107 @@ struct ToastReceiver : FrameReceiver {
     }
 };
 
+// Independent documents, one client. Use the actual Windows layer bounds and
+// the shared frame receiver so the fallback and attached paths must agree.
+inline bool stackedToasts(HWND client,const fs::path& root) {
+    const auto fail=[](const char* stage) {
+        std::printf("FAIL shared toast layout %s\n",stage);
+        return false;
+    };
+    RECT original{};
+    if (!GetWindowRect(client,&original)) return false;
+    struct Restore {
+        HWND client;
+        RECT frame;
+        ~Restore() {
+            SetWindowPos(client,nullptr,frame.left,frame.top,frame.right-frame.left,frame.bottom-frame.top,
+                         SWP_NOACTIVATE|SWP_NOZORDER);
+        }
+    } restore{client,original};
+    FrameReceiver feedback;
+    if (!feedback.listen(client)) return fail("receiver");
+    const auto file=root/L"ToastStacks.plugin.js";
+    std::ofstream(file)<<R"JS(
+        /** @name ToastStacks */
+        module.exports={start(){
+            BdApi.UI.showToast("Above",{position:"top",timeout:30000});
+            BdApi.UI.showToast("Below",{timeout:30000});
+        }};
+    )JS";
+    compat::JsCompatRuntime a(client,{},file),b(client,{},file);
+    const auto open=[&](auto& worker,const char* css) {
+        worker.enableNativePanel();
+        if (!worker.start() || !worker.invokeLifecycle("start")) return false;
+        worker.setPanelCss(css);
+        worker.tick();
+        return true;
+    };
+    const auto layers=[&] {
+        struct Items { HWND client; std::vector<HWND> windows; } items{client,{}};
+        EnumThreadWindows(GetCurrentThreadId(),[](HWND w,LPARAM data)->BOOL {
+            auto& list=*reinterpret_cast<Items*>(data);
+            if (IsWindowVisible(w) && GetPropW(w,L"BetterPhoenix.ToastClient")==list.client)
+                list.windows.push_back(w);
+            return TRUE;
+        },reinterpret_cast<LPARAM>(&items));
+        std::sort(items.windows.begin(),items.windows.end(),[](HWND x,HWND y) {
+            RECT one{},two{};
+            GetWindowRect(x,&one);
+            GetWindowRect(y,&two);
+            return one.top<two.top;
+        });
+        return items.windows;
+    };
+    const auto aligned=[&](std::initializer_list<std::pair<int,int>> expected) {
+        auto group=layers();
+        RECT area{};
+        POINT origin{};
+        if (group.size()!=expected.size() || !GetClientRect(client,&area) || !ClientToScreen(client,&origin)) return false;
+        size_t i{};
+        for (const auto& [y,h]:expected) {
+            const auto w=group[i++];
+            RECT box{};
+            constexpr auto required=WS_EX_TRANSPARENT|WS_EX_NOACTIVATE|WS_EX_LAYERED;
+            if (!GetWindowRect(w,&box) || (GetWindowLongPtrW(w,GWL_EXSTYLE)&required)!=required ||
+                GetPropW(w,L"BetterPhoenix.LayerClient") || box.left+box.right!=2*origin.x+area.right ||
+                box.top-origin.y!=y || box.bottom-box.top!=h) return false;
+        }
+        return true;
+    };
+    const auto resize=[&](int h) {
+        if (!SetWindowPos(client,nullptr,original.left+19,original.top-7,800,h,SWP_NOACTIVATE|SWP_NOZORDER)) return false;
+        a.tick();
+        b.tick();
+        return true;
+    };
+    ShowWindow(client,SW_SHOWNOACTIVATE);
+    if (!open(a,".bd-toast{height:56px}") || !aligned({{40,56},{504,56}})) return fail("first");
+    if (!open(b,".bd-toast{height:64px}") || !aligned({{40,56},{106,64},{430,64},{504,56}}))
+        return fail("second");
+    const auto all=layers();
+    if (!feedback.capture(client,all[1])) return fail("initial frame");
+    // Reposition just the client. No need to publish another bitmap.
+    if (!resize(600) || !aligned({{40,56},{106,64},{430,64},{504,56}})) return fail("move");
+    compat::panel::VisualFrame compare{};
+    if (feedback.reader->receive(compare)!=compat::panel::FrameExchange::Result::empty)
+        return fail("idle upload");
+    // Only three stacks fit. A queued stack must not cover the other edge.
+    if (!resize(280) || !aligned({{40,56},{110,64},{184,56}})) return fail("opposite edge");
+    if (!resize(600) || !aligned({{40,56},{106,64},{430,64},{504,56}})) return fail("restore");
+    a.setPanelCss(".bd-toast{height:72px}");
+    a.tick();
+    b.tick();
+    if (!aligned({{40,72},{122,64},{414,64},{488,72}}) || !feedback.capture(client,all[1]))
+        return fail("resize first");
+    a.stop();
+    b.tick();
+    if (!aligned({{40,64},{496,64}}) || !feedback.capture(client,all[1])) return fail("retire");
+    b.stop();
+    if (!layers().empty() || !feedback.reader->closed()) return fail("cleanup");
+    std::puts("PASS independent toast workers reserve and reclaim both edges, fit, movement, frames and teardown");
+    return true;
+}
+
 inline bool betterDiscordToasts(HWND client, const fs::path& root) {
     ToastReceiver feedback;
     if (!feedback.listen(client)) return false;

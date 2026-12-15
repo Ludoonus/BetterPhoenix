@@ -41,7 +41,9 @@ For older imports you may see **Open editor**. That action can load the matching
 
 In v0.1.21 or later, use **Plugins → Browse Vencord → Edit while off** to install an entry. Choose **Configure** and review the file before allowing its code to run.
 
-- In **ClientTheme**, open the swatch next to **Theme Color**. Choose a suggested color, type a hex value or adjust red, green and blue. **Cancel** discards the draft. **Save color** sends the numeric color to the original plugin. Reopen the editor to check its saved value. This exercises the plugin’s settings and CSS callback. Use **Appearance** or **Quick CSS** to change the Phoenix palette.
+- In **ClientTheme**, open the swatch next to **Theme Color**. Choose a suggested color, type a hex value or adjust red, green and blue. **Cancel** discards the draft. **Save color** sends the numeric color to the original plugin. Reopen the editor to check its saved value. If you enable the plugin, [supported colors](GETTING_STARTED.md#use-an-original-plugin-to-change-colors) appear in **Appearance**. Settings-only changes stay local until activation.
+- In **FakeProfileThemes**, open **Primary** or **Accent**. Select **Save color** for each, then **Copy 3y3** to let the plugin copy the encoded colors. The profile preview needs a Discord component that is unavailable in Phoenix. BetterPhoenix does not edit your bio.
+- **CustomRPC** can show local options, including **Enable Presence** and **Select a profile**. The account settings section and live presence updates are unavailable.
 - In **VcNarrator**, open **Voice** and choose an installed Windows voice. Type in **Search options** to narrow the list. If the computer has no voices, the original plugin reports an empty list. Opening settings by itself produces no audio. Live narration and its account-dependent samples still need Discord user, guild and voice state.
 
 A plugin you enable can speak through Windows. Only enable code you trust. The local speech adapter processes plain text with installed voices. It does not record audio. Stopping a plugin discards its speech queue and closes its player.
@@ -136,6 +138,8 @@ The importer compiles local static imports once and stores a compiled `vc-<name>
 **Waiting for playback** means the chosen source has no unique Windows session. Start playback or close duplicate sessions for that app. Some players, including some Spotify installations, never publish a Windows media session. BetterPhoenix cannot control those installations through this provider. You can explicitly select a supported browser session for web playback. A browser can change its active tab, so check the track before using the controls.
 
 BetterPhoenix remembers your choice separately for each installed plugin. If playback disappears, it waits for the same app. Select **Spotify (automatic)** to reset. Read-only plugins still cannot control playback. Windows supplies local metadata and supported transport controls. Volume currently needs the automatic Spotify mixer, and sharing needs Spotify identifiers that Windows does not provide.
+
+With the original defaults, **Previous** restarts the current track after three seconds of playback. Press it again near the start to go to the previous track. Turn off the restart option in the plugin’s settings to go back immediately. **Repeat** cycles through the queue, the current track and off. Look for the small **1** inside the repeat icon. See [which controls were checked](IMPLEMENTATION_STATUS.md#playlist-controls) with a local player.
 
 ### Check the panel position
 
@@ -301,7 +305,7 @@ The example stores one local deadline and schedules one timeout. Disabling it re
 
 The source you selected stays untouched. Editing the source outside BetterPhoenix has no effect on an installed copy. To replace an installed version, remove it and add the revised folder. Keep the plugin ID stable to retain settings.
 
-`Running` means the script started. Local clock and Oneko draw click-through layers over the visible client. They cannot add interactive Discord controls. Multiple text panels can overlap. If a package interferes with startup, quit the manager and move that package out of the plugins folder.
+`Running` means the script started. Local clock and Oneko draw click-through layers over the visible client. They cannot add interactive Discord controls. Panels without an explicit position stack automatically. Fixed-position content may overlap other panels. If a plugin interferes with startup, use [safe mode](GETTING_STARTED.md#start-with-plugins-paused) to disable it.
 
 ## Create your own folder package
 
@@ -321,8 +325,8 @@ A `plugin.json` package declares its own relative JavaScript entry. A `manifest.
 | API | Current behavior |
 | --- | --- |
 | `document.createElement`, `document.body` | A small native tree with append, insert and remove. It cannot query Discord's UI. |
-| `textContent`, `style.background`, `style.height` | Text rows rendered into a 320-pixel-wide surface. The current painter stacks rows vertically. |
-| `setInterval`, `setTimeout` and their clear functions | A shared 100 ms tick per plugin. Hosted ticks pause when the client is unavailable, minimized or hidden. |
+| `textContent`, `style.background`, `style.height` | Native text and backgrounds. A document panel defaults to stacked rows. Styles can use the supported [flex and grid rules](VENCORD_COMPAT.md#responsive-panels). |
+| `setInterval`, `setTimeout` and their clear functions | Use globals or `window` methods. Additional arguments follow the delay and keep their identity. Callbacks must be functions. A shared 100 ms tick per plugin pauses while the hosted client is unavailable, minimized or hidden. |
 | `requestAnimationFrame`, `cancelAnimationFrame` | One-shot callbacks on host ticks. Multiple callbacks can run in order, and each is cancellable. |
 | `localStorage`, `window.localStorage` | Persistent strings with `getItem`, `setItem`, `removeItem`, `key`, `length` and `clear`. |
 | `BdApi.Data` | Use `save(name, key, value)`, `load(name, key)` and `delete(name, key)` for JSON values. With `new BdApi(name).Data`, omit the name argument. |
@@ -346,9 +350,13 @@ A `plugin.json` package declares its own relative JavaScript entry. A `manifest.
 
 Versions 0.1.8 and later expose the same helpers on `BdApi.Utils` and `new BdApi(name).Utils`. The [native worker tests](../native/plugins/compat/bd_utils_tests.hpp) cover `findInTree`, `getNestedValue`, `className`, `escapeHTML`, `extend`, `debounce`, `mapObject` and `semverCompare`. A positive comparison means the second version is newer.
 
-The helpers operate on plugin-provided values. Tree searches skip cycles. Settings merges copy own enumerable keys and skip `__proto__`. Timers use the worker tick. The [upstream utility API](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/utils.ts) also has cache, store and module loading helpers that remain unavailable.
+The helpers operate on plugin-provided values. Tree searches skip cycles. Settings merges copy own enumerable keys and skip `__proto__`. Timers use the worker tick. The [upstream utility API](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/utils.ts) also exposes module loading features that require a compatible module provider.
 
-Maintainers can run `node scripts/check-bd-utils.mjs --download` on Node 22.13 or newer. The [comparison](../scripts/check-bd-utils.mjs) downloads six pinned TypeScript modules, verifies each SHA-256 before loading it and compares their output with the worker helpers.
+Starting in v0.1.33, a plugin can use `BdApi.Utils.cache(factory)` to resolve an object once, read it through the returned function or its `get` property, and invalidate it with `reset()`. The cache distinguishes a stored `undefined` from a missing value. The companion `cache.proxy` resolves an object, function or class when used. Both support a positive integer call limit.
+
+A plugin can extend `BdApi.Utils.Store` to coordinate local views. Listeners subscribe through `addChangeListener`, unsubscribe through its return value or `removeChangeListener`, and run when the plugin calls `emitChange()`. These stores only see data the plugin provides. They do not grant access to Discord account state.
+
+Maintainers can run `node scripts/check-bd-utils.mjs --download` on Node 22.13 or newer. The [comparison](../scripts/check-bd-utils.mjs) downloads eight pinned TypeScript modules, verifies each SHA-256 before loading it and compares their output with the worker helpers.
 
 ## Plugin events
 
@@ -397,6 +405,8 @@ A BetterDiscord addon can call `BdApi.Plugins.isEnabled("Example")`. A Vencord a
 An exact ID takes precedence over a filename. The result follows the manager switch. A plugin can check during module initialization, even if the other worker is still starting. A running worker receives changes on its next update. Unknown and disabled IDs return `false`. The shared list holds up to 64 KiB of UTF-8 keys. This API supplies no other plugin’s code, settings or instance. The manager handles [linked plugins](#linked-plugins). The lookup API cannot start another plugin.
 
 ## Settings and recovery
+
+Hold **Shift** when opening BetterPhoenix or pass `--safe-mode` to [start with plugins paused](GETTING_STARTED.md#start-with-plugins-paused). The manager still lists installed files and lets you disable them. Startup, reload and configuration stay paused until you choose **Resume plugins** or start a normal session.
 
 Each plugin has its own storage keyed by ID. BetterDiscord files use `@name`. Vencord sources use the literal `name` in `definePlugin`. Data and activation switches live in `data/.local/plugins.sqlite3` beside the portable app. With `--workspace`, look in `.local` under that folder. Quit BetterPhoenix before copying the profile. The manager ignores enable flags shipped in third-party `state.json` files. Enable previously installed third-party packages once after upgrading. Legacy DLL settings files need manual migration.
 

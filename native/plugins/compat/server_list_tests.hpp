@@ -99,7 +99,7 @@ inline bool originalServerList(HWND client) {
         if (worker.debugRun("document.body.childNodes.length===1")!="true" || !surface(after,indicator?2:1))
             return fail("reconnect");
         if (!worker.invokeLifecycle("stop") ||
-            worker.debugRun("emitList({type:'LOGOUT'});openList();!document.body.firstChild && !document.head.firstChild && !VencordHost.serverList.renderAll(0).length")!="true")
+            worker.debugRun("emitList({type:'LOGOUT'});openList();!document.body.firstChild && document.head.childNodes.length===0 && !VencordHost.serverList.renderAll(0).length")!="true")
             return fail("teardown");
         worker.stop();
     }

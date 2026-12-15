@@ -206,6 +206,7 @@ inline JSValue wrappedHeight(JSContext* ctx, JSValueConst, int argc, JSValueCons
     return JS_NewFloat64(ctx,std::ceil(measured.Height+1));
 }
 
+JSValue pictureLoader(JSContext* ctx);
 inline JSValue createLayout(JSContext* ctx,const char* name) {
     Value factory(ctx,JS_Eval(ctx,layout,sizeof(layout)-1,name,JS_EVAL_TYPE_GLOBAL));
     if (JS_IsException(factory.v)) return JS_EXCEPTION;
@@ -215,8 +216,10 @@ inline JSValue createLayout(JSContext* ctx,const char* name) {
     if (JS_IsException(measure.v)) return JS_EXCEPTION;
     Value family(ctx,JS_NewCFunction(ctx,fontFamily,"fontFamily",1));
     if (JS_IsException(family.v)) return JS_EXCEPTION;
-    JSValue args[]{convert.v,measure.v,family.v};
-    return JS_Call(ctx,factory.v,JS_UNDEFINED,3,args);
+    Value image(ctx,pictureLoader(ctx));
+    if (JS_IsException(image.v)) return JS_EXCEPTION;
+    JSValue args[]{convert.v,measure.v,family.v,image.v};
+    return JS_Call(ctx,factory.v,JS_UNDEFINED,4,args);
 }
 
 // SVG path data. Unsupported commands discard the path instead of drawing
@@ -413,6 +416,81 @@ inline void fillGradient(Gdiplus::Graphics& g,const Gdiplus::RectF& rect,float r
     g.FillPath(&brush,&shape);
 }
 
+inline void imageBox(Gdiplus::Graphics& g,const Gdiplus::RectF& box,const Value& op,
+                     Gdiplus::Bitmap& image,float naturalWidth,float naturalHeight) {
+    using namespace Gdiplus;
+    if (!(naturalWidth>0 && naturalHeight>0)) return;
+    const auto state=g.Save();
+    const float radius=op.number(6);
+    // Use intrinsic CSS pixels for sizing, even if the cache uses a smaller
+    // bitmap. Crop the source rectangle to avoid a very large destination.
+    float width=box.Width,height=box.Height;
+    const auto fit=op.at(8).u32();
+    if (fit>=1 && fit<=4) {
+        const auto x=box.Width/naturalWidth,y=box.Height/naturalHeight;
+        const auto contain=std::min(x,y);
+        const auto ratio=fit==1 ? contain : fit==2 ? std::max(x,y) :
+            fit==3 ? 1.f : std::min(1.f,contain);
+        width=ratio*naturalWidth;
+        height=ratio*naturalHeight;
+    }
+    if (width>0 && height>0) {
+        // Align the object in its content box. A negative remainder crops
+        // the source. Positive space is intentionally left transparent.
+        auto position=op.at(10);
+        const bool aligned=JS_IsArray(position.v);
+        const float x=box.X+(box.Width-width)*(aligned ? position.number(0) : .5f)+(aligned ? position.number(1) : 0);
+        const float y=box.Y+(box.Height-height)*(aligned ? position.number(2) : .5f)+(aligned ? position.number(3) : 0);
+        RectF to(x,y,width,height);
+        if (!to.Intersect(box)) { g.Restore(state); return; }
+        const float iw=static_cast<float>(image.GetWidth()),ih=static_cast<float>(image.GetHeight());
+        const float sw=iw*(to.Width/width),sh=ih*(to.Height/height);
+        ImageAttributes attr;
+        attr.SetWrapMode(WrapModeTileFlipXY);
+        const float brightness=std::clamp(op.number(7),0.f,8.f);
+        if (brightness!=1.f) {
+            ColorMatrix matrix{};
+            for (int i=0;i<5;++i) matrix.m[i][i]=i<3 ? brightness : 1.f;
+            attr.SetColorMatrix(&matrix);
+        }
+        if (radius>0) {
+            // Region clips have hard, one-bit edges. Sample the image as a
+            // texture inside the same antialiased CSS path used by fills.
+            // Clip only the rectangular letterbox so the brush cannot tile.
+            TextureBrush texture(&image,RectF(0,0,iw,ih),&attr);
+            Matrix mapping(width/iw,0,0,height/ih,x,y);
+            GraphicsPath shape;
+            rounded(shape,box,radius);
+            g.SetPixelOffsetMode(PixelOffsetModeHalf);
+            const bool filled=x<=box.X && y<=box.Y && x+width>=box.GetRight() && y+height>=box.GetBottom();
+            if (texture.GetLastStatus()==Ok && texture.SetTransform(&mapping)==Ok &&
+                (filled || g.SetClip(to,CombineModeIntersect)==Ok) && g.FillPath(&texture,&shape)==Ok) {
+                g.Restore(state);
+                return;
+            }
+            if (g.SetClip(&shape,CombineModeIntersect)!=Ok) { g.Restore(state); return; }
+        }
+        g.DrawImage(&image,to,iw*((to.X-x)/width),ih*((to.Y-y)/height),sw,sh,UnitPixel,&attr);
+    }
+    g.Restore(state);
+}
+
+inline void localPicture(Gdiplus::Graphics& g,const Gdiplus::RectF& box,const Value& op) {
+    auto data=op.at(9);
+    if (!JS_IsArray(data.v)) return;
+    const auto width=data.at(2).u32(),height=data.at(3).u32();
+    if (!width || !height || width>512 || height>512) return;
+    auto pixels=data.at(4);
+    if (!JS_IsArrayBuffer(pixels.v)) return;
+    size_t length{};
+    auto* bytes=JS_GetArrayBuffer(pixels.c,&length,pixels.v);
+    if (!bytes || length!=4u*width*height) return;
+    Gdiplus::Bitmap image(static_cast<INT>(width),static_cast<INT>(height),
+        static_cast<INT>(4u*width),PixelFormat32bppPARGB,bytes);
+    if (image.GetLastStatus()==Gdiplus::Ok)
+        imageBox(g,box,op,image,data.number(0),data.number(1));
+}
+
 inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cover, uint32_t kind) {
     using namespace Gdiplus;
     const RectF rect(op.number(1), op.number(2), op.number(3), op.number(4));
@@ -508,23 +586,12 @@ inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cove
         }
         g.Restore(state);
     } else if (kind == 3 && cover) {
-        const auto state = g.Save();
-        GraphicsPath clip;
-        rounded(clip, rect, op.number(6));
-        g.SetClip(&clip);
-        constexpr int size = music::Cover::size;
-        Bitmap image(size, size, size*4, PixelFormat32bppRGB,
+        constexpr int size=music::Cover::size;
+        Bitmap image(size,size,size*4,PixelFormat32bppRGB,
             reinterpret_cast<BYTE*>(const_cast<uint32_t*>(cover->pixels.data())));
-        ImageAttributes attr;
-        attr.SetWrapMode(WrapModeTileFlipXY);
-        const float brightness = std::clamp(op.number(7), 0.f, 8.f);
-        if (brightness != 1.f) {
-            ColorMatrix matrix{};
-            for (int i=0; i<5; ++i) matrix.m[i][i] = i<3 ? brightness : 1.f;
-            attr.SetColorMatrix(&matrix);
-        }
-        g.DrawImage(&image, rect, 0.f, 0.f, static_cast<float>(size), static_cast<float>(size), UnitPixel, &attr);
-        g.Restore(state);
+        imageBox(g,rect,op,image,static_cast<float>(size),static_cast<float>(size));
+    } else if (kind==8) {
+        localPicture(g,rect,op);
     }
 }
 

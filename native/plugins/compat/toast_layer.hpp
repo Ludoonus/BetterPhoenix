@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "layer_motion.hpp"
+#include "account_stack.hpp"
 #include "../visual_state.hpp"
 #include "client_layer.hpp"
 #include "panel_occlusion.hpp"
@@ -16,6 +17,7 @@ class ToastLayer {
     JSValue root_=JS_UNDEFINED, renderer_=JS_UNDEFINED;
     int width_{}, height_{}, viewportHeight_{};
     LayerMotion placement_;
+    PanelStack slots_;
     LayerOcclusion occlusion_;
     display::ClientLayer display_;
     RECT bounds_{};
@@ -33,13 +35,16 @@ class ToastLayer {
         window_=nullptr;
     }
 
-    bool upload(POINT target, bool top) {
+    bool ensureWindow(bool top) {
         if (!window_) {
             window_=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TRANSPARENT,
                 L"STATIC",top ? L"BetterPhoenix.Toast.Top" : L"BetterPhoenix.Toast.Bottom",
                 WS_POPUP|WS_DISABLED,0,0,0,0,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
             if (!window_) return false;
         }
+        return true;
+    }
+    bool upload(POINT target) {
         HDC dc=CreateCompatibleDC(nullptr);
         if (!dc) return false;
         BITMAPINFO info{};
@@ -71,9 +76,10 @@ public:
     ToastLayer(const ToastLayer&)=delete;
     ToastLayer& operator=(const ToastLayer&)=delete;
     ~ToastLayer() { destroy(); }
-    void hide() {
+    void hide(bool keepOrder=false) {
+        if (!keepOrder) slots_.reset();
         placement_.reset();
-        if (window_) ShowWindow(window_,SW_HIDE);
+        if (window_ && IsWindowVisible(window_)) ShowWindow(window_,SW_HIDE);
         display_.reset(window_);
     }
     void invalidate() { dirty_=true; }
@@ -100,7 +106,8 @@ public:
         return visibleLayer(window_,client,display::toastKey,display_.active());
     }
     bool active() const { return !JS_IsUndefined(root_); }
-    bool update(JSContext* ctx, HWND client, POINT origin, int w, int h, JSValue css, bool top) {
+    bool update(JSContext* ctx, HWND client, POINT origin, int w, int h, JSValue css, bool top,
+                HWND notify, UINT layoutMessage) {
         if (!JS_IsObject(root_)) { reset(ctx); return true; }
         if (w<48 || h<48) { hide(); return true; }
         const int available=std::min(480,w-16);
@@ -130,10 +137,19 @@ public:
             }
             frameChanged_=true;
         }
-        const int inset=std::min(40,h-height_);
-        POINT target{origin.x+(w-width_)/2,origin.y+(top ? inset : h-inset-height_)};
-        if (!LayerMotion::rebase(client,origin,target) || (refresh && !upload(target,top)) ||
-            !placeLayer(window_,client,target,!refresh && placement_.moved(target),false,true)) {
+        if (!ensureWindow(top)) return false;
+        const LONG inset=std::min<LONG>(PanelStack::toastInset,h-height_);
+        RECT lane{0,0,w,h-inset};
+        const auto edge=top ? PanelStack::Slot::toastTop : PanelStack::Slot::toastBottom;
+        if (!slots_.reserve(window_,client,notify,layoutMessage,height_,lane,edge)) {
+            // The first stacks keep their place when space is tight. Cache
+            // this one until it fits again or the plugin's timeout expires.
+            hide(true);
+            return true;
+        }
+        POINT target{origin.x+(w-width_)/2,origin.y+(top ? lane.top+inset : lane.bottom-height_)};
+        if (!LayerMotion::rebase(client,origin,target) || (frameChanged_ && !upload(target)) ||
+            !placeLayer(window_,client,target,!frameChanged_ && placement_.moved(target),false,true)) {
             destroy();
             return false;
         }
@@ -143,6 +159,7 @@ public:
         // the compositor has acknowledged its first frame.
         display_.prepare(window_,client,frame_.size(),true,false);
         placement_.follow(window_,client,target,origin,{w,h},top ? LayerMotion::Edge::topCenter : LayerMotion::Edge::bottomCenter);
+        slots_.presented();
         return true;
     }
 };

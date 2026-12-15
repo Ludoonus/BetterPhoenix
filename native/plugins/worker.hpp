@@ -16,8 +16,11 @@ namespace bp::addon {
 // identity before launch and updates the client window only on status changes.
 // This is fault containment, not a sandbox for arbitrary native code.
 struct Channel {
-    static constexpr DWORD version=19;
-    DWORD protocol, settingsOnly;
+    static constexpr DWORD version=20;
+    // A thread wakeup carries no data. The manager reads only validated
+    // bounded records. Its normal status check recovers any lost wake.
+    static constexpr UINT paletteChanged=WM_APP+74;
+    DWORD protocol, settingsOnly, managerThread;
     enum Dialog : LONG { Waiting, Open, Closed };
     volatile LONG dialog;
     wchar_t id[257], entry[1024], error[512], notice[513];
@@ -57,6 +60,25 @@ struct Channel {
     // A single writer and a single reader. A newer preview may replace an
     // unread one. Neither process waits on a suspended or exiting peer.
     enum : LONG { idle, writing, readyCss, reading };
+    // Worker -> manager. The producer never blocks the UI, and an
+    // untrusted worker cannot select the destination of a write.
+    volatile LONG paletteState;
+    StyleLayers palette;
+    bool publishPalette(const StyleLayers& value) {
+        if (!value.valid() || settingsOnly) return false;
+        const bool notify=InterlockedCompareExchange(&paletteState,writing,idle)==idle;
+        if (!notify && InterlockedCompareExchange(&paletteState,writing,readyCss)!=readyCss) return false;
+        palette=value;
+        InterlockedExchange(&paletteState,readyCss);
+        if (notify && managerThread) PostThreadMessageW(managerThread,paletteChanged,0,0);
+        return true;
+    }
+    void receivePalette(StyleLayers& last) {
+        if (paletteState!=readyCss || InterlockedCompareExchange(&paletteState,reading,readyCss)!=readyCss) return;
+        const auto next=palette;
+        InterlockedExchange(&paletteState,idle);
+        last=next.valid() && !settingsOnly ? next : StyleLayers{};
+    }
     volatile LONG cssState;
     char css[maxPanelCssBytes+1];
     PanelAppearance appearance;
@@ -221,6 +243,7 @@ class Worker {
     MusicSources lastSources_;
     struct StyleUpdate { std::string css; PanelAppearance appearance; };
     std::optional<StyleUpdate> pendingCss_;
+    StyleLayers lastColors_;
     std::optional<PluginRegistrySnapshot> pendingRegistry_;
     HANDLE job_ = nullptr, process_ = nullptr;
     DWORD thread_ = 0;
@@ -251,6 +274,7 @@ public:
                 0, sizeof(Channel), nullptr))) return false;
         auto& channel = *mapping_.data;
         channel.protocol = Channel::version;
+        channel.managerThread=GetCurrentThreadId();
         channel.settingsOnly = settingsOnly;
         if (settingsOnly && !p.canConfigure()) return false;
         if (!channel.publishRegistry(registry)) {
@@ -363,6 +387,11 @@ public:
         return static_cast<Channel::Dialog>(InterlockedCompareExchange(&mapping_.data->dialog,0,0));
     }
 
+    StylePalette colors(PanelAppearance::Mode mode) {
+        if (!mapping_.data || mapping_.data->settingsOnly) return {};
+        mapping_.data->receivePalette(lastColors_);
+        return lastColors_.forMode(mode);
+    }
     LONG commandRevision() const {
         return InterlockedCompareExchange(&mapping_.data->commandRevision,0,0);
     }
@@ -400,7 +429,10 @@ public:
     }
 
     void setPanelCss(const std::string& css,const PanelAppearance& appearance={}) {
-        if (mapping_.data->publishCss(css,appearance)) pendingCss_.reset();
+        if (mapping_.data->publishCss(css,appearance)) {
+            pendingCss_.reset();
+            PostThreadMessageW(thread_,WM_NULL,0,0);
+        }
         else pendingCss_=StyleUpdate{css,appearance};
     }
     void setRegistry(const PluginRegistrySnapshot& snapshot) {
@@ -427,7 +459,7 @@ public:
     }
 };
 
-inline int runWorker(HANDLE handle) {
+inline int runWorker(HANDLE handle, PaletteCompiler compilePalette) {
     Mapping mapping;
     if (!mapping.attach(handle)) return 2;
     auto& c = *mapping.data;
@@ -461,7 +493,30 @@ inline int runWorker(HANDLE handle) {
         c.receiveCss(host);
         if (configuring && !selected->canConfigure()) return fail(L"Plugin changed. Refresh the plugin list.");
         if (!(configuring ? host.startSettings(id) : host.start(id))) return fail(host.status(id));
+        std::optional<StyleLayers> pendingColors, delivered;
+        ULONGLONG nextStyles{};
+        const auto publishColors=[&] {
+            if (configuring || !compilePalette) return;
+            std::string css;
+            if (host.takeStyleSource(id,css)) {
+                const auto& appearance=host.panelAppearance();
+                StyleLayers next;
+                next.preview=compilePalette(css,appearance.mode);
+                if (appearance.mode!=appearance.appliedMode)
+                    next.applied=compilePalette(css,appearance.appliedMode);
+                // Bound rapid dynamic sheets. Repeated writes of the same
+                // resolved colors do not wake the manager or renderer.
+                if (delivered && *delivered==next) pendingColors.reset();
+                else pendingColors=next;
+                nextStyles=GetTickCount64()+80;
+            }
+            if (pendingColors && c.publishPalette(*pendingColors)) {
+                delivered=*pendingColors;
+                pendingColors.reset();
+            }
+        };
         if (!configuring) c.sendChanges(host);
+        publishColors();
         c.hasSettings = host.hasSettings(id);
         c.shortcuts = !configuring && host.shortcut(id);
         if (media) { c.sourceQuery = 1; c.updateSources(host,id); }
@@ -472,6 +527,7 @@ inline int runWorker(HANDLE handle) {
         ULONGLONG nextVisualCheck{};
         while (!InterlockedCompareExchange(&c.stopping, 0, 0) && GetMessageW(&message, nullptr, 0, 0) > 0) {
             c.receiveRegistry(host);
+            c.receiveCss(host);
             TranslateMessage(&message);
             const auto handled=DispatchMessageW(&message);
             if (!configuring && message.message==compat::panel::display::firstFrameMessage && handled) {
@@ -485,8 +541,10 @@ inline int runWorker(HANDLE handle) {
                 c.sendChanges(host);
                 c.shortcutKeys.complete();
             }
-            if (message.message != WM_TIMER) continue;
+            if (message.message!=WM_TIMER && message.message!=WM_NULL) continue;
             const auto now=GetTickCount64();
+            if (!configuring && now>=nextStyles) publishColors();
+            if (message.message!=WM_TIMER) continue;
             InterlockedExchange64(&c.lastTick,now);
             // Use the existing heartbeat. Never wake a hidden or idle worker
             // to report a frame or query JavaScript from the manager.
@@ -496,7 +554,6 @@ inline int runWorker(HANDLE handle) {
                 c.visuals.publish(client,host.visuals(client));
             }
             if (!host.stopTimedOut().empty()) return 3;
-            c.receiveCss(host);
             if (media) c.updateSources(host,id);
             const HWND panel=host.keyboardPanel(id);
             InterlockedExchange(&c.panel,HandleToLong(panel));

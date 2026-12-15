@@ -8,6 +8,7 @@
 #include "../plugins/plugin_api.hpp"
 #include "compat/addon_catalog.hpp"
 #include "panel_appearance.hpp"
+#include "style_palette.hpp"
 #include "panel_inspection.hpp"
 #include "visual_state.hpp"
 #include <filesystem>
@@ -93,6 +94,8 @@ public:
     const PluginRegistrySnapshot& registrySnapshot() const;
     const std::string& panelCss() const;
     const PanelAppearance& panelAppearance() const;
+    bool takeStyleSource(const std::wstring& id,std::string& source);
+    StylePalette pluginPalette(PanelAppearance::Mode mode,unsigned reserved) const;
     // Stops one plugin by id; idempotent.
     void stop(const std::wstring& id);
     void startEnabled();

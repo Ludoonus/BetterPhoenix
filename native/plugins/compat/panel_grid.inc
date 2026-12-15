@@ -53,7 +53,7 @@ R"grid(
     function naturalWidth(cell,width,shortest,depth=0) {
         const {node,style,fs,children}=cell;
         const px=name=>pixels(style[name],fs,width);
-        const padding=px("padding-left")+px("padding-right");
+        const padding=px("padding-left")+px("padding-right")+(cell.border?.x??0);
         const margin=px("margin-left")+px("margin-right");
         if (style.width && !style.width.includes("%")) {
             const fixed=pixels(style.width,fs,width,-1);
@@ -65,9 +65,11 @@ R"grid(
             const run=shortest ? text.split(/\s+/).reduce((a,b)=>a.length>=b.length?a:b,"") : text;
             content=wrappedHeight && wrap(cell,run,width,true) || run.length*fs*.58;
         } else if (depth<6) {
-            const row=style.display==="flex" && style["flex-direction"]!=="column";
+            const row=(style.display==="flex" || style.display==="inline-flex") && style["flex-direction"]!=="column";
+            let count=0;
             for (const child of children) {
                 if (child.style.position==="absolute") continue;
+                if (row && count++) content+=px("column-gap");
                 const size=naturalWidth(child,width,shortest,depth+1);
                 content=row ? content+size : Math.max(content,size);
             }

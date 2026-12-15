@@ -93,6 +93,10 @@ The first change schedules a paint as soon as plugin startup succeeds. The secon
 
 The original observer could miss a short-lived visual when a worker exited between two host checks. Those incomplete runs are excluded. All rows use the corrected observer and the same teardown check.
 
+### Playback position after seeking
+
+In one Windows x64 test, 3.58 seconds after an accepted restart the selected player reported 3,561 ms while the provider still showed 69,451 ms. The next Windows timeline sample arrived about six seconds after the restart. [PlaybackTimeline](../native/plugins/paused_timeline.hpp) now uses the accepted position and the existing monotonic clock until a fresh sample or playback change arrives. This adds no polling timer. Ten new [playlist runs](IMPLEMENTATION_STATUS.md#playlist-controls) checked the actual player position and both Previous actions. The initial delay describes a single local player.
+
 ### Range preview timing
 
 A native probe sent 100 alternating pointer entries and exits across a paused component’s timeline. Each entry or exit ended when the worker reported its updated panel frame. The three builds ran five times apiece in alternating order with the compiler idle. Each cell is the median of the five run statistics in milliseconds.
@@ -129,6 +133,40 @@ The [shared movement observer](../native/plugins/compat/layer_follower.hpp) now 
 The [native regression](../native/plugins/compat/layer_motion_tests.hpp) commits an old position after the layer has followed a real, separate test window. It runs immediately after startup and after 24 moves. It withholds further client moves, plugin ticks and input dispatch. A Windows x64 comparison on December 14 held the old coordinates for the entire 36 ms sample in 32 of 32 attempts on the previous code. The revised observer recovered all 32 within 1.68 ms. Another 24 cold launches and 24 mid-drag cases passed. The measurement covers window bounds. It excludes display timing.
 
 Five runs per build alternated the order of a two-layer test against a separate Windows test client. Each run moved the client 300 times. The measurement covers only the shared position observer. Both builds matched all 1,500 positions and recorded zero thread cycles during the five-second idle intervals before and after each run. Median CPU use during movement was 3.10% of one logical core before the change and 2.35% after it. Median cycle counts were 554 million and 548 million. Individual CPU readings varied substantially, so these results establish no speedup.
+
+### Player and sprite during a Phoenix drag
+
+Six runs of the [portable movement check](VENCORD_COMPAT.md#placement-in-phoenix) used the locally packaged v0.1.32 build at commit `8654a236` on Phoenix 2.0.101321 at 96 DPI. Each run moved the real window 96 times. The observer measured when the original player and the click-through sprite were both aligned. A timer started at the move request includes time that Windows and Phoenix take to move the client itself.
+
+| Clock starts when | Both aligned within 7 ms | Both aligned within 16 ms | Longest wait |
+| --- | ---: | ---: | ---: |
+| The test requests a move | 574 / 576 | 576 / 576 | 11.727 ms |
+| The observer sees the client move | 576 / 576 | 576 / 576 | 2.101 ms |
+
+Four runs passed every deadline. Two failed the 7 ms request deadline once each. Phoenix first reached its position at 10.697 ms and 8.056 ms in those samples. The plugins aligned 1.030 ms and 0.699 ms later. The checks use window coordinates. They cannot tell when a display presented those pixels or guarantee that a physical drag looks synchronized on another computer.
+
+### Movement under sustained CPU load
+
+A seventh 96-step run used the same ZIP while other applications kept the machine busy. The observer saw both plugins aligned within 7 ms of **93 requests** and within 16 ms of **95 requests**. The three late requests took 25.966, 11.641 and 9.404 ms. Phoenix itself first moved at 24.587, 10.150 and 7.839 ms. Both plugins aligned within 3.604 ms of all 96 observed client moves. This run **failed** the release check.
+
+To measure the cost of the window move separately, the test stopped its extra panels and moved the same client five times per observer mode, with 96 steps each. The installed manager and worker were still running. These figures measure the duration of the Windows `SetWindowPos` call. They do not measure display latency.
+
+| Observation method | Calls over 7 ms | Calls over 16 ms | Longest call |
+| --- | ---: | ---: | ---: |
+| Continuous position checks | 20 / 480 | 11 / 480 | 44.522 ms |
+| Paced position checks | 18 / 480 | 5 / 480 | 27.904 ms |
+| No position checks | 17 / 480 | 4 / 480 | 27.873 ms |
+
+The delays persisted without position checks. These controls cannot separate the cost of Windows scheduling, Phoenix and the already running plugins. A quiet run uses the same deadlines and requires two consecutive passes. It does not supersede the high-load results.
+
+With the compiler and test apps stopped, nine consecutive ten-second samples of Windows CPU usage ranged from 26.3% to 27.9%. The original 25% scheduling cutoff was below that whole range. The next pair required three successive ten-second intervals at or below 30%, a spread of at most three percentage points, at least 4 GiB of free memory and an idle desktop. Those intervals measured 28.0%, 27.0% and 26.7%. The movement deadlines stayed unchanged.
+
+| v0.1.32 trial | Requests within 7 ms | Requests within 16 ms | Aligned within 7 ms of Phoenix | Longest delay after Phoenix |
+| --- | ---: | ---: | ---: | ---: |
+| First | 96 / 96 | 96 / 96 | 96 / 96 | 2.923 ms |
+| Second | 95 / 96 | 96 / 96 | 96 / 96 | 1.579 ms |
+
+On the final step of the second trial, Phoenix arrived at 10.620 ms and both panels aligned at 11.304 ms. The test restored the original window position. The request missed its deadline, so v0.1.32 was withheld.
 
 ### Moving panels and changing controls
 

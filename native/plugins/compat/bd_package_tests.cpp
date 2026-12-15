@@ -10,6 +10,8 @@
 #include "panel_flow_tests.hpp"
 #include "panel_font_tests.hpp"
 #include "panel_svg_tests.hpp"
+#include "panel_image_tests.hpp"
+#include "media_query_tests.hpp"
 #include "runtime_heap_tests.hpp"
 #include "turn_budget.hpp"
 #include "../package_files.hpp"
@@ -300,7 +302,7 @@ int main(int argc, char** argv) try {
     if (!bp::test::betterDiscordUtils(client,workspace)) {
         std::puts("FAIL BetterDiscord utilities"); return 1;
     }
-    if (!bp::test::betterDiscordToasts(client,workspace)) {
+    if (!bp::test::betterDiscordToasts(client,workspace) || !bp::test::stackedToasts(client,workspace)) {
         std::puts("FAIL BetterDiscord toast UI"); return 1;
     }
     if (!bp::test::betterDiscordDialogs(client,workspace)) {
@@ -334,6 +336,18 @@ int main(int argc, char** argv) try {
         })())JS") != "true") { std::puts("FAIL UTF-8 TextEncoder"); return 1; }
         std::puts("PASS BetterDiscord TextEncoder Unicode, malformed input and partial output");
         const auto urlResult = probe.debugRun(R"JS((() => {
+            if (location!==document.location || location!==window.location || String(location)!=="about:blank" ||
+                document.URL!==location.href || document.documentURI!==document.URL ||
+                document.baseURI!==location.href || location.origin!=="null") return "address";
+            const local=new URL(location.href);
+            for (const field of ["href","origin","protocol","host","hostname","pathname","port","search","hash"])
+                if (local[field]!==location[field]) return "location "+field;
+            for (const change of [()=>{location.href="about:blank#x";},()=>{window.location="about:blank#y";},
+                ()=>location.assign("about:blank#z"),()=>location.replace("about:blank"),()=>location.reload()]) {
+                let denied=false;
+                try { change(); } catch (error) { denied=error.message.includes("navigation"); }
+                if (!denied || location.href!==document.URL) return "unexpected navigation";
+            }
             const entries = new window.URLSearchParams([["tag","a b"],["tag","a+b"]]);
             if (entries.getAll("tag").join("|") !== "a b|a+b" ||
                 String(entries) !== "tag=a+b&tag=a%2Bb") return "duplicates";
@@ -365,6 +379,43 @@ int main(int argc, char** argv) try {
         pumpFor(std::chrono::milliseconds(350));
         if (probe.debugRun("timerResult")!="1") { std::puts("FAIL elapsed timer"); return 1; }
         std::puts("PASS elapsed timer independent of input frames");
+        // Timer callbacks must see the original values, including mutable
+        // objects. Cancellation uses one ID space across both entry points.
+        const auto scheduled = probe.debugRun(R"JS((() => {
+            const ref = { count: 0 }, token = Symbol("timer");
+            globalThis.timerOrder = [];
+            setTimeout(function(value, marker, unused, nil) {
+                timerOrder.push(this === globalThis && arguments.length === 4 &&
+                    value === ref && value.count === 1 && marker === token &&
+                    unused === undefined && nil === null ? "once" : "lost");
+            }, 0, ref, token, undefined, null);
+            const repeat = window.setInterval(function(value, marker) {
+                window.clearTimeout(repeat);
+                timerOrder.push(value === ref && marker === token ? "every" : "lost");
+            }, 0, ref, token);
+            const skip = window.setTimeout(v => timerOrder.push(v), 0, "cancelled");
+            clearInterval(skip);
+            ref.count++;
+            window.queueMicrotask(() => timerOrder.push("micro"));
+            for (const schedule of [setTimeout, window.setInterval]) {
+                try { schedule("timerOrder = []", 0, ref); return "accepted code"; }
+                catch (e) { if (!(e instanceof TypeError)) return "wrong exception"; }
+            }
+            return !timerOrder.length && window.setTimeout === setTimeout &&
+                window.clearInterval === clearInterval ? "ok" : "invalid aliases";
+        })())JS");
+        if (scheduled != "ok") {
+            std::printf("FAIL timer setup %.120s\n", scheduled.c_str());
+            return 1;
+        }
+        probe.tick();
+        probe.tick();
+        const auto completed = probe.debugRun("timerOrder.join(',')");
+        if (completed != "micro,once,every") {
+            std::printf("FAIL timer arguments %.120s\n", completed.c_str());
+            return 1;
+        }
+        std::puts("PASS worker timers retain arguments, microtask order and cross-cancellation");
         if (probe.takeNotice() != L"Ready") return 1;
         if (probe.debugRun(R"JS((() => {
             const a = new BdApi("First").Logger, b = new BdApi("Second").Logger;
@@ -775,9 +826,37 @@ int main(int argc, char** argv) try {
         if (!script || script->debugRun("localValue") != "42" ||
             script->debugRun("typeof BetterPhoenixMedia") != "undefined") return 1;
         if (script->debugRun("document.head.childNodes.some(n=>n.textContent==='[--item]{color:red}')") != "true" ||
-            script->debugRun("VencordHost.clearStyles(); !document.head.firstChild") != "true") {
+            script->debugRun("VencordHost.clearStyles(); (document.head.childNodes.length===1 && document.head.firstChild.tagName==='LINK')") != "true") {
             std::puts("FAIL managed stylesheet teardown");
             return 1;
+        }
+        {
+            std::string source;
+            if (!script->takeStyleSource(source) || !source.empty() || script->takeStyleSource(source))
+                return 1;
+            if (script->debugRun(R"JS((()=>{
+                const links=document.querySelectorAll('link[rel="stylesheet"]');
+                if (links.length!==1 || links[0].href!=="betterphoenix:styles/tokens.css") return false;
+                globalThis.demoStyle=document.createElement("style");
+                demoStyle.textContent=":root { --bg-primary: #012345; }";
+                document.head.append(demoStyle);
+                const custom=document.createElement("div");
+            custom.data={owner:custom};
+            if (!Object.hasOwn(custom,"data") || custom.data.owner!==custom ||
+                !Object.hasOwn(demoStyle.firstChild,"data")) return false;
+            demoStyle.firstChild.data=":root { --bg-primary: #112233; }";
+                return true;
+            })())JS")!="true" || !script->takeStyleSource(source) ||
+                source!=":root { --bg-primary: #112233; }" || script->takeStyleSource(source)) {
+                std::puts("FAIL native style readback"); return 1;
+            }
+            if (script->debugRun("demoStyle.disabled=true; true")!="true" ||
+                !script->takeStyleSource(source) || !source.empty()) return 1;
+            if (script->debugRun("demoStyle.disabled=false; demoStyle.textContent='a'.repeat(65537); true")!="true" ||
+                !script->takeStyleSource(source) || !source.empty()) return 1;
+            if (script->debugRun("demoStyle.remove(); true")!="true" ||
+                !script->takeStyleSource(source) || !source.empty() || script->takeStyleSource(source)) return 1;
+            std::puts("PASS native style sheet link, change coalescing, disabled styles, size bound and removal");
         }
         std::puts("PASS Vencord managed CSS independent identity class changes toggles dynamic tags and teardown");
         for (unsigned frame=0;frame<10;++frame) script->tick();
@@ -872,14 +951,15 @@ int main(int argc, char** argv) try {
                 }};
                 globalThis.inspect = () => {
                     pulse();
-                    return [counters.commands, counters.events, counters.stops, document.body.childNodes.length].join();
+                    return [counters.commands, counters.events, counters.stops, document.body.childNodes.length,
+                        document.head.childNodes.filter(n=>n.tagName==="LINK").length].join();
                 };
                 true
             )JS") != "true" || retry.invokeLifecycle("start") ||
             retry.lastError().find(L"Panel unavailable") == std::wstring::npos ||
-            retry.debugRun("globalThis.ready=true; inspect()") != "0,0,1,0" ||
-            !retry.invokeLifecycle("start") || retry.debugRun("inspect()") != "1,1,1,1" ||
-            !retry.invokeLifecycle("stop") || retry.debugRun("inspect()") != "0,1,2,0") {
+            retry.debugRun("globalThis.ready=true; inspect()") != "0,0,1,0,0" ||
+            !retry.invokeLifecycle("start") || retry.debugRun("inspect()") != "1,1,1,1,1" ||
+            !retry.invokeLifecycle("stop") || retry.debugRun("inspect()") != "0,1,2,0,0") {
             std::printf("FAIL command mount rollback %ls\n", retry.lastError().c_str()); return 1;
         }
     }
@@ -1462,7 +1542,7 @@ int main(int argc, char** argv) try {
         };
         const auto state = [&] {
             return probe.debugRun("[document.querySelector('.counter')?.textContent,document.querySelector('.portal')?.textContent,"
-                "document.head.childNodes.length,cleanups,typeof VencordHost,globalThis.offline].join('|')");
+                "document.head.childNodes.filter(node=>node.tagName==='STYLE').length,cleanups,typeof VencordHost,globalThis.offline].join('|')");
         };
         if (probe.debugRun("!!document.querySelector('button[data-count=0][aria-pressed=false]:not(.active)')")!="true" ||
             state()!="Count 0|0|1|0|undefined|true" || !pixels(0x56) ||
@@ -1676,7 +1756,9 @@ int main(int argc, char** argv) try {
         }
         if (!bp::test::panelFonts(client,probe)) { std::puts("FAIL native font test"); return 1; }
         if (!bp::test::panelVectorPaint(client,probe)) return 1;
-    // An independent BetterDiscord root uses the same native SVG renderer.
+        if (!bp::test::localImages(probe)) { std::puts("FAIL shared local images"); return 1; }
+        if (!bp::test::responsivePanel(client,probe)) return 1;
+        // An independent BetterDiscord root uses the same native SVG renderer.
         if (probe.debugRun(R"JS(
             const hostIcon = document.createElement("div");
             document.body.insertBefore(hostIcon,document.body.firstChild);
@@ -1707,9 +1789,11 @@ int main(int argc, char** argv) try {
         std::puts("PASS BetterDiscord SVG variable scale and monochrome stroke mask");
         if (probe.debugRun("unmount();unmount();cleanups")!="1" ||
             probe.debugRun("document.querySelector('.portal') === null")!="true" ||
-            !probe.invokeLifecycle("stop") || !probe.invokeLifecycle("start") ||
+            !probe.invokeLifecycle("stop") || probe.debugRun("document.head.childNodes.length")!="0" ||
+            !probe.invokeLifecycle("start") ||
+            probe.debugRun("document.head.childNodes.filter(n=>n.tagName==='LINK').length")!="1" ||
             !probe.invokeLifecycle("stop") ||
-            probe.debugRun("cleanups===1 && !document.head.firstChild && !document.querySelector('.counter') && !document.querySelector('.portal')")!="true") {
+            probe.debugRun("cleanups===1 && document.head.childNodes.length===0 && !document.querySelector('.counter') && !document.querySelector('.portal')")!="true") {
             std::puts("FAIL React cleanup or update"); return 1;
         }
         probe.stop();
@@ -1923,6 +2007,26 @@ int main(int argc, char** argv) try {
         if (!bp::test::pumpPanel(probe,100) || probe.debugRun("hiddenFrames")!="1")
             { std::puts("FAIL script frame resume"); return 1; }
         std::puts("PASS BetterDiscord scripted frames timing cancellation visible progress hidden pause and idle return");
+        // Timer callbacks stay suspended with a hidden client. A resumed
+        // callback must invalidate the live sheet exactly once.
+        std::string timerSheet;
+        (void)probe.takeStyleSource(timerSheet);
+        if (probe.debugRun(R"JS((()=>{
+            const { DOM }=new BdApi("DebounceStyle");
+            DOM.addStyle(":root{--brand-500:#123456}");
+            setTimeout(()=>DOM.addStyle(":root{--brand-500:#16cdbe}"),150);
+            return true;
+        })())JS")!="true" || !probe.takeStyleSource(timerSheet) ||
+            timerSheet.find("#123456")==timerSheet.npos) return 1;
+        ShowWindow(client,SW_HIDE);
+        if (!bp::test::pumpPanel(probe,280) || probe.takeStyleSource(timerSheet))
+            { std::puts("FAIL style timeout advanced while hidden"); return 1; }
+        ShowWindow(client,SW_SHOWNOACTIVATE);
+        probe.tick();
+        if (!probe.takeStyleSource(timerSheet) || timerSheet.find("#16cdbe")==timerSheet.npos ||
+            timerSheet.find("#123456")!=timerSheet.npos || probe.takeStyleSource(timerSheet))
+            { std::puts("FAIL resumed style timeout"); return 1; }
+        std::puts("PASS BetterDiscord delayed styles pause when hidden and update once on resume");
         probe.stop();
         ShowWindow(client,SW_HIDE);
         std::puts("PASS BetterDiscord CSS grouped opacity reversal preferences idle timer cleanup");

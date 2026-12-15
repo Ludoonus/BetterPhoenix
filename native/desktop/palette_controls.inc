@@ -6,11 +6,17 @@
     std::array<unsigned,8> colorAlpha_{255,255,255,255,255,255,255,255};
 
     COLORREF activeColor(size_t index) const {
+        if (const auto own=theme_.colorOverrides.at(index)) return *own;
+        if (pluginColors_.mask & (1u<<index)) {
+            const auto value=pluginColors_.rgb.at(index);
+            return RGB(value>>16,value>>8,value);
+        }
         if (cssPalette_) return cssPalette_->at(index);
-        return theme_.colorOverrides.at(index).value_or(theme_.colors.at(index));
+        return theme_.colors.at(index);
     }
     const wchar_t* colorSource(size_t index) const {
         if (theme_.colorOverrides.at(index)) return L"Custom";
+        if (pluginColors_.mask & (1u<<index)) return L"Plugin";
         if (!(cssColorMask_ & (1u<<index))) return L"Palette";
         return colorSheets_[index] ? L"Theme" : L"Quick CSS";
     }
@@ -39,7 +45,7 @@
         if (!next || (*next==previous && colorAlpha_[index]==255)) return;
         // An unfinished draft must not turn a personal choice into an
         // invisible base-palette edit when the stylesheet recovers.
-        if (!cssPalette_ || theme_.colorOverrides[index] || (cssColorMask_ & (1u<<index)))
+        if (!cssPalette_ || theme_.colorOverrides[index] || ((cssColorMask_|pluginColors_.mask) & (1u<<index)))
             theme_.colorOverrides[index]=*next;
         else theme_.colors[index]=*next;
         changed();

@@ -1,6 +1,6 @@
 # BetterPhoenix compatibility coverage record
 
-The native manager runs a limited set of JavaScript packages in QuickJS-NG. It can load the bundled Oneko script and [local packages](LOCAL_PLUGINS.md). The host uses passive Windows layers for sprites and text panels. The separate D3D11 test channel remains available for probes. Renderer tests check D3D11 output in isolation. The [live verification record](IMPLEMENTATION_STATUS.md) distinguishes that evidence from visible behavior in Phoenix.
+BetterPhoenix hosts original plugin code in separate QuickJS-NG workers. [Local packages](LOCAL_PLUGINS.md) can create panels, settings, dialogs and menus. The [live verification record](IMPLEMENTATION_STATUS.md) distinguishes the results of isolated tests from effects verified on the native Phoenix window.
 
 The [SpotifyControls fixture](VENCORD_COMPAT.md) renders the original React component and CSS through the shared native layer. [Placement and playback tests](IMPLEMENTATION_STATUS.md) covered one Phoenix build and a silent Windows player. Exact visual parity, an allocated sidebar slot, full pointer interaction and Spotify integration remain unverified. SpotifyCrack is unsupported.
 
@@ -12,7 +12,9 @@ the DOM painter contract, and the verification gates.
 | Contract | Binding | Notes |
 | --- | --- | --- |
 | `window.requestAnimationFrame` | message-queue timer, 100ms | multiple one-shot, cancellable requests |
-| `window.matchMedia` | Evaluates simple `prefers-reduced-motion` queries against the Windows animation setting | Snapshot only. No change events or general media queries. |
+| `window.matchMedia` and `resize` | [Viewport, scheme and motion queries](VENCORD_COMPAT.md#responsive-panels), change listeners and cleanup | Plugin document viewport only. |
+| `location` and `document.URL` | Local document address `about:blank` | Read-only. No Discord URLs or browser navigation. |
+| [Images and tabs](VENCORD_COMPAT.md#local-image-previews-and-dialog-tabs) | Bounded local previews, object fitting, accessible tab groups and modal inputs | First image frame only. No remote image requests. |
 | `window.innerWidth/innerHeight` | client window rect | refreshed each tick |
 | `document.createElement` | host element record | `style`, `isConnected`, `tagName` |
 | `element.style.{left,top,backgroundPosition}` | sprite surface from the original GIF sheet | 32px cells, CSS background-position semantics |
@@ -43,6 +45,7 @@ the DOM painter contract, and the verification gates.
 | `Vencord`, `require` | getter throws actionable TypeError | explicit rejection, never silent no-op |
 | [Plugin events](LOCAL_PLUGINS.md#plugin-events) | Vencord `flux` declarations and dispatcher lookup in both APIs | Ordered local delivery and Windows media updates. No Discord channel, message or voice provider. |
 | [Linked plugins](LOCAL_PLUGINS.md#linked-plugins) | Literal Vencord dependencies and JavaScript folder manifests | Worker tests cover transitive order, missing IDs, cycles, restart and rollback. The desktop test accepts and declines linked changes. |
+| [Global plugin colors](VENCORD_COMPAT.md#colors-from-enabled-plugins) | Opaque named colors from active worker styles, including neutral HSL tokens | A local settings editor alone cannot change the running theme. The manager, worker and renderer must support the palette message. |
 | Vencord source import | Local TS, TSX, JS, JSX and CSS with static dependencies | Original Oneko and SpotifyControls entry points run in native tests. Raw TS files still require import. |
 
 ## Native Quick CSS
@@ -54,12 +57,16 @@ The native editor reads local UTF-8 CSS and applies supported palette variables 
 ## Not supported (explicit gaps, not silently omitted)
 
 - Full `BdApi` and Vencord coverage. The [supported APIs](LOCAL_PLUGINS.md) include plugin-owned React trees and menus. Discord internal modules, native menu patches, general webpack search and access to another plugin’s instance remain unavailable.
-- Arbitrary browser selectors, layout, stylesheet URL imports and file watching.
+- Arbitrary browser selectors, layout and file watching. [Reviewed linked CSS](GETTING_STARTED.md#install-and-manage-themes) supports a subset of HTTPS imports.
 - Dynamic imports, arbitrary node_modules dependencies, out-of-folder dependencies and general TypeScript project configuration.
 - Complete browser DOM and network access. The source host serves a small offline cache of pinned resources.
-- Live media query listeners and CSS `@media` rules. [Panel transitions](VENCORD_COMPAT.md#panel-motion-and-visual-effects) honor the Windows animation setting directly.
+- Arbitrary CSS media features and browser-only display modes. [Supported conditions](VENCORD_COMPAT.md#responsive-panels) are shared with native panel styles.
 
-## Oneko
+## Original plugin checks
+
+The [test record](IMPLEMENTATION_STATUS.md#what-works-in-the-current-checkout) distinguishes startup from working controls. The [Vencord catalog](research/VENCORD_RUNTIME.tsv) records these results for each pinned entry. A settings editor can still be usable while the underlying Discord feature is unavailable.
+
+[Enabled styles](VENCORD_COMPAT.md#colors-from-enabled-plugins) can set supported native colors. The ZIP test uses the original ClientTheme entry beside an independent BetterDiscord plugin. It checks temporary colors, Quick CSS priority, mode changes, settings, restart and disabling each plugin. The [player test](VENCORD_COMPAT.md#placement-in-phoenix) exercises a separate media and layout path with a local Windows player.
 
 The built-in Oneko package and the original Vencord wrapper use different upstream script revisions. The wrapper requests the [pinned engine](../scripts/vencord-tools/oneko-c4ee663.js) and uses the same GIF as the built-in package. [Resource hashes](../scripts/vencord-tools/assets.json) identify the exact cache entries. The native C++ transcription remains a differential test fixture.
 

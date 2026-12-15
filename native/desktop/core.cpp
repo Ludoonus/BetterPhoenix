@@ -661,7 +661,7 @@ Theme Model::load() const {
     if (fs::exists(library)) base.layers=parseLibrary(readBytes(library,libraryLimit));
     return base;
 }
-std::string Model::save(const Theme& theme) {
+std::string Model::save(const Theme& theme,unsigned* pinnedColors) {
     validateTheme(theme);
     const auto effective = quick_css::compileProfile(theme);
     std::wstring wallpaper;
@@ -675,6 +675,7 @@ std::string Model::save(const Theme& theme) {
         { root_ / L".local" / L"theme.json", serializeTheme(theme) },
         { native / L"config.json", configJson(effective.theme, wallpaper, revision) }
     });
+    if (pinnedColors) *pinnedColors=effective.mappedColors|theme.overrideMask();
     return revision;
 }
 ImageInfo Model::importImage(const fs::path& source, double blur) const { return importImageAsset(root_, source, blur); }

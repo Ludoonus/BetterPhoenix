@@ -5,6 +5,26 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { waitForUpgrade } from '../scripts/lib/upgrade-progress.mjs';
+import { upgradeSource } from '../scripts/lib/upgrade-sources.mjs';
+
+test('pinned upgrade sources keep live, local and older ZIP evidence separate', () => {
+  assert.equal(upgradeSource().previous, '0.1.4');
+  assert.equal(upgradeSource().receipt, 'upgrade-receipt.json');
+  const last = upgradeSource({ zip: true });
+  assert.equal(last.receipt, 'zip-upgrade-receipt.json');
+  assert.equal(upgradeSource({ live: true }).previous, last.previous);
+  assert.equal(upgradeSource({ live: true }).receipt, 'published-upgrade-receipt.json');
+  for (const live of [false, true]) {
+    const source = upgradeSource({ live, zip: !live, from: '0.1.20' });
+    assert.equal(source.previous, '0.1.20');
+    assert.equal(source.archiveSize, 2448403);
+    assert.equal(source.archiveDigest, '36b271b1a573b2566b3b401fc77173fe1fc689e3f5dcb597818d84c0909f6813');
+    assert.equal(source.receipt, (live ? 'published' : 'zip') + '-upgrade-receipt-from-0.1.20.json');
+    for (const from of ['0.1.4', 'latest', 'v0.1.20', '0.1.20/path', '', '0.1.20\n'])
+      assert.throws(() => upgradeSource({ live, zip: !live, from }), /exact pinned version/);
+  }
+  assert.throws(() => upgradeSource({ from: '0.1.20' }), /exact pinned version/);
+});
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'bp-upgrade-progress-'));

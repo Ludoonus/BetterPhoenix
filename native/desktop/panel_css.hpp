@@ -150,6 +150,22 @@ inline bool length(std::string_view v) {
     return unit=="px" || unit=="em" || unit=="rem" || unit=="%" || (unit.empty() && !n);
 }
 
+// A single keyword or length, an axis pair, or two edge-offset pairs.
+// Three values belong to background-position, not object-position.
+inline bool objectPosition(const std::string& text) {
+    std::istringstream input(text);
+    std::string a,b,c,d,extra;
+    const auto x=[](const std::string& t){ return t=="left" || t=="right"; };
+    const auto y=[](const std::string& t){ return t=="top" || t=="bottom"; };
+    if (!(input>>a)) return false;
+    if (!(input>>b)) return x(a) || y(a) || a=="center" || length(a);
+    if (!(input>>c))
+        return ((x(a) || a=="center" || length(a)) && (y(b) || b=="center" || length(b))) ||
+            ((y(a) || a=="center") && (x(b) || b=="center"));
+    return (input>>d) && !(input>>extra) && length(b) && length(d) &&
+        ((x(a) && y(c)) || (y(a) && x(c)));
+}
+
 // Validate only numeric channel tokens and var() references here. Channel
 // count, units and alpha are checked again after per-element substitution.
 inline bool channels(std::string_view s, unsigned depth=0) {
@@ -253,6 +269,84 @@ inline bool decimal(std::string_view text, double maximum) {
     const auto end=text.data()+text.size();
     const auto parsed=std::from_chars(text.data(),end,value);
     return parsed.ec==std::errc{} && parsed.ptr==end && value<=maximum;
+}
+
+// Syntax accepted by panel_flex.inc. The numeric limits also apply to
+// longhands, before any stylesheet enters a worker.
+inline bool flexValue(const std::string& text) {
+    if (text=="initial" || text=="auto" || text=="none") return true;
+    std::istringstream input(text);
+    std::string part;
+    if (!(input>>part)) return false;
+    for (int n=0;n<2 && decimal(part,1000);++n)
+        if (!(input>>part)) return true;
+    return (part=="auto" || (!part.starts_with('-') && length(part))) && !(input>>part);
+}
+
+// The renderer accepts a single level of repeat() with at most 32
+// expanded tracks. Named lines and arbitrary functions stay unsupported.
+inline bool panelGrid(std::string_view list,bool repeat=true,unsigned* size=nullptr) {
+    const auto trim=[](std::string_view v) {
+        constexpr auto blank=" \n\r\t\f";
+        const auto start=v.find_first_not_of(blank);
+        return start==v.npos ? std::string_view{} : v.substr(start,v.find_last_not_of(blank)-start+1);
+    };
+    const auto unit=[](std::string_view v) {
+        return v=="0" || (!v.empty() && v.front()>='0' && v.front()<='9' &&
+            v.find_first_not_of("0123456789.%pxrem")==v.npos && length(v) &&
+            (v.ends_with("px") || v.ends_with('%') || v.ends_with("em")));
+    };
+    const auto fraction=[](std::string_view v) {
+        if (!v.ends_with("fr") || v.starts_with('.')) return false;
+        v.remove_suffix(2);
+        double value{};
+        return decimal(v,1000) && std::from_chars(v.data(),v.data()+v.size(),value).ec==std::errc{} && value>=.001;
+    };
+    unsigned count=0;
+    for (list=trim(list);!list.empty();list=trim(list)) {
+        unsigned level=0;
+        size_t stop=0;
+        for (;stop<list.size();++stop) {
+            const char c=list[stop];
+            if (c=='(' && ++level>2) return false;
+            if (c==')') { if (!level) return false; --level; }
+            if (!level && std::string_view(" \n\r\t\f").find(c)!=list.npos) break;
+        }
+        if (level || !stop) return false;
+        const auto part=list.substr(0,stop);
+        list.remove_prefix(stop);
+        if (part.starts_with("repeat(") && part.ends_with(')') && repeat) {
+            const auto body=part.substr(7,part.size()-8);
+            const auto comma=body.find(',');
+            if (comma==body.npos) return false;
+            const auto n=trim(body.substr(0,comma)), group=trim(body.substr(comma+1));
+            unsigned nested=0;
+            if (!panelGrid(group,false,&nested)) return false;
+            if (n=="auto-fit" || n=="auto-fill") {
+                if (count || !trim(list).empty() || nested!=1 || !group.starts_with("minmax(")) return false;
+                const auto min=trim(group.substr(7,group.find(',')-7));
+                return min.find_first_of("123456789")!=min.npos;
+            }
+            if (n.empty()) return false;
+            unsigned times{};
+            const auto last=n.data()+n.size();
+            const auto result=std::from_chars(n.data(),last,times);
+            if (result.ec!=std::errc{} || result.ptr!=last || !times || times>32) return false;
+            count+=times*nested;
+        } else {
+            if (part.starts_with("minmax(") && part.ends_with(')')) {
+                const auto body=part.substr(7,part.size()-8);
+                const auto comma=body.find(',');
+                if (comma==body.npos || !unit(trim(body.substr(0,comma))) ||
+                    !fraction(trim(body.substr(comma+1)))) return false;
+            } else if (!unit(part) && !fraction(part) && part!="min-content" &&
+                part!="max-content" && part!="auto") return false;
+            ++count;
+        }
+        if (count>32) return false;
+    }
+    if (size) *size=count;
+    return count>0;
 }
 
 inline bool ratio(std::string_view text, double maximum) {
@@ -403,6 +497,35 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     if (key=="stroke-linecap") return text=="butt" || text=="round" || text=="square" ? text : "";
     if (key=="stroke-linejoin") return text=="miter" || text=="round" || text=="bevel" ? text : "";
     if (key=="fill-rule") return text=="nonzero" || text=="evenodd" ? text : "";
+    if (key=="display") return text=="block" || text=="inline-block" || text=="inline" ||
+        text=="flex" || text=="inline-flex" || text=="grid" || text=="inline-grid" || text=="none" ? text : "";
+    if (key=="flex-direction") return text=="row" || text=="column" ? text : "";
+    if (key=="flex-wrap") return text=="wrap" || text=="nowrap" ? text : "";
+    if (key=="flex") return flexValue(text) ? text : "";
+    if (key=="flex-grow" || key=="flex-shrink") return decimal(text,1000) ? text : "";
+    if (key=="grid-template-columns") return panelGrid(text) ? text : "";
+    if (key=="align-self" || key=="align-items" || key=="align-content" || key=="justify-content") {
+        if (text=="center" || text=="start" || text=="flex-start" || text=="end" || text=="flex-end") return text;
+        if (key=="align-self" && text=="auto") return text;
+        if (key!="justify-content" && text=="stretch") return text;
+        return (key=="justify-content" || key=="align-content") &&
+            (text=="space-between" || text=="space-evenly" || text=="space-around") ? text : "";
+    }
+    if (key=="flex-basis" || key=="min-width" || key=="max-width" || key=="min-height" ||
+        key=="max-height" || key=="row-gap" || key=="column-gap")
+        return (key=="flex-basis" && text=="auto") || (!text.starts_with('-') && length(text)) ? text : "";
+    if ((key=="gap" || key=="margin-inline" || key=="margin-block" ||
+         key=="padding-inline" || key=="padding-block") && !text.starts_with("var(")) {
+        std::istringstream values(text);
+        std::string token;
+        unsigned count=0;
+        while (values>>token)
+            if (++count>2 || !length(token) || (!key.starts_with("margin") && token.starts_with('-'))) return {};
+        return count ? text : "";
+    }
+    if (key=="object-position") return objectPosition(text) ? text : "";
+    if (key=="object-fit") return text=="fill" || text=="cover" || text=="contain" ||
+        text=="none" || text=="scale-down" ? text : "";
     if (key=="text-align") return text=="center" || text=="right" || text=="left" ? text : "";
     if (key=="text-transform") return text=="uppercase" || text=="lowercase" || text=="none" ? text : "";
     if (key=="text-wrap" || key=="text-wrap-mode") return text=="wrap" || text=="nowrap" ? text : "";

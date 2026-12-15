@@ -6,19 +6,24 @@
 namespace bp::compat::panel {
 // Each worker owns its windows. Account panels grow up from the account
 // row. Notices and unpositioned documents each flow down from their own
-// origin. Explicit CSS positioning, dialogs and sprites do not participate.
+// origin. Toasts stay centered on their requested edge. Explicit CSS
+// positioning, dialogs and sprites do not participate.
 // The first visible panel owns the first slot regardless of focus or z-order.
 class PanelStack {
 public:
-    enum class Slot { account, notice, document };
+    enum class Slot { account, notice, document, toastTop, toastBottom };
+    static constexpr LONG toastInset=40, toastGap=10;
 private:
     Slot slot_=Slot::account;
     static constexpr auto extentKey=L"BetterPhoenix.PanelExtent";
-    const wchar_t* key() const {
-        if (slot_==Slot::notice) return L"BetterPhoenix.NoticeOrder";
-        if (slot_==Slot::document) return L"BetterPhoenix.DocumentOrder";
+    static const wchar_t* key(Slot type) {
+        if (type==Slot::toastTop) return L"BetterPhoenix.ToastTopOrder";
+        if (type==Slot::toastBottom) return L"BetterPhoenix.ToastBottomOrder";
+        if (type==Slot::notice) return L"BetterPhoenix.NoticeOrder";
+        if (type==Slot::document) return L"BetterPhoenix.DocumentOrder";
         return L"BetterPhoenix.AccountOrder";
     }
+    const wchar_t* key() const { return key(slot_); }
     HWND layer_{},client_{},predecessor_{},notify_{};
     UINT message_{};
     LONG previousHeight_{};
@@ -87,7 +92,10 @@ public:
         WindowEvent::geometryChanged(layer_);
     }
     bool reserve(HWND window,HWND client,HWND notify,UINT message,LONG height,RECT& anchor,Slot slot=Slot::account) {
-        const auto room=slot==Slot::account ? anchor.top : anchor.bottom-anchor.top;
+        auto room=slot==Slot::account ? anchor.top : anchor.bottom-anchor.top;
+        const bool toast=slot==Slot::toastTop || slot==Slot::toastBottom;
+        const auto otherEdge=slot==Slot::toastTop ? Slot::toastBottom : Slot::toastTop;
+        bool shared=false;
         if (!window || !client || height<=0 || height>2048 || room<height) return false;
         if (layer_!=window || client_!=client || slot_!=slot) {
             reset();
@@ -110,12 +118,23 @@ public:
         for (unsigned i=0;peer && i<64;++i,peer=GetWindow(peer,GW_HWNDPREV)) {
             if (peer==window) continue;
             if (!belongsToClient(peer,client)) break;
-            const auto stamp=order(peer);
+            auto stamp=order(peer);
+            const bool opposite=toast && !stamp;
+            if (opposite) stamp=reinterpret_cast<ULONG_PTR>(GetPropW(peer,key(otherEdge)));
             if (!stamp || !earlier(peer,stamp,window,mine) || !IsWindowVisible(peer)) continue;
             RECT frame{};
             if (!GetWindowRect(peer,&frame) || frame.bottom<=frame.top) continue;
             if (frame.bottom-frame.top>2048) return false;
-            offset+=frame.bottom-frame.top;
+            const auto space=frame.bottom-frame.top+(toast ? toastGap : 0);
+            if (opposite) {
+                // Earlier rows on the far edge also own their space. Do
+                // not push a new stack through them on a short window.
+                if (!shared) room-=toastInset;
+                shared=true;
+                room-=space;
+                continue;
+            }
+            offset+=space;
             if (!nearest || earlier(nearest,last,peer,stamp)) { nearest=peer; last=stamp; }
         }
         if (offset>room-height) return false;
@@ -125,7 +144,8 @@ public:
             changed_=true;
         }
         watch(nearest);
-        OffsetRect(&anchor,0,slot==Slot::account ? -offset : offset);
+        const bool upwards=slot==Slot::account || slot==Slot::toastBottom;
+        OffsetRect(&anchor,0,upwards ? -offset : offset);
         return true;
     }
 };

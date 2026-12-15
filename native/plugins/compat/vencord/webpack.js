@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The same registry backs both plugin APIs. Vencord also checks one level
 // of named exports by default and returns null for a missing module.
-import { LazyComponent } from "./utils-lazyReact";
+import { ComponentUnavailable, LazyComponent } from "./utils-lazyReact";
 
 const registry = globalThis.BdApi.Webpack;
 // Framework imports are registered synchronously before the first source module.
@@ -188,7 +188,7 @@ export function findComponentByCode(...tokens) {
 export function findComponentLazy(filter) {
     return LazyComponent(() => {
         const component = find(filter);
-        if (!component) throw Error("The requested component is unavailable in this plugin worker.");
+        if (!component) throw new ComponentUnavailable("The requested component is unavailable in this plugin worker.");
         return component;
     });
 }
@@ -200,7 +200,7 @@ export function findComponentByCodeLazy(...tokens) {
 export function findExportedComponentLazy(...names) {
     return LazyComponent(() => {
         const component = findByProps(...names)?.[names[0]];
-        if (!component) throw Error("Unavailable component export: " + names[0]);
+        if (!component) throw new ComponentUnavailable("Unavailable component export: " + names[0]);
         return component;
     });
 }

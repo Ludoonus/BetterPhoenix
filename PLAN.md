@@ -126,6 +126,8 @@ The [startup comparison](docs/PERFORMANCE.md#first-frame-comparison) covers inde
 
 ### M6 · SpotifyControls, SpotifyCrack and sharing
 
+The [Windows playlist check](docs/IMPLEMENTATION_STATUS.md#playlist-controls) exercises the original transport controls on a muted player. Direct Spotify and call scenarios still need verification.
+
 1. **Shared provider.** Model player identity, metadata, artwork, device, transport capabilities, timeline, volume, repeat and shuffle separately. [Local measurements](docs/research/SC_A_FINDINGS.md) found active Spotify audio but no Windows media session. Reprobe on a new build. Treat window titles as approximate metadata. Global media keys cannot establish Spotify-specific control. Test with two media apps open.
 2. **[SpotifyControls](https://vencord.dev/plugins/SpotifyControls/).** Route real provider events to the original plugin store. Render the original account-panel component and imported CSS through the shared runtime. Bind play, pause, next, previous, seek, volume, shuffle, repeat, links and device actions only when supported. Use user-authorized provider integration for richer device features. Keep authorization inside the broker. Verify the resulting state at the player and in Phoenix. Test stopped music, no device, unavailable actions, offline and session changes. Add share commands when canonical track links are available.
 3. **[SpotifyCrack](https://vencord.dev/plugins/SpotifyCrack/).** Track voice auto-pause, idle activity and Listen Along independently. Establish baseline behavior with the plugin off, then test the relevant conditions with it enabled and off again using consenting test participants and eligible accounts. A short playback sample cannot prove the voice case. Map each supported local behavior to a verified native capability. Keep service eligibility separate. Record unavailable or service-controlled behavior explicitly. A discarded webpack patch cannot count as success.
@@ -150,7 +152,7 @@ The [Vencord catalogue](https://vencord.dev/plugins/) and [pinned research](docs
 
 `entry_signals` records literal patterns in the pinned entry file for patch declarations, webpack imports, Flux, settings, styles, document access, menus or commands. The scan found `patches:` in 130 of 168 top-level entries. Comments, dynamic code and transitive imports can affect this heuristic. Inspect the actual behavior before assigning a port. Empty means no signal detected by this scan.
 
-The [worker results](docs/research/VENCORD_RUNTIME.tsv) measure 168 compilations, 167 loaded entries, 23 successful start and stop cycles, 14 settings surfaces and 10 command paths across four plugins. The manager shows these outcomes in the tested catalog. Keep the feature checklist independent of module loading and lifecycle counts.
+The [worker results](docs/research/VENCORD_RUNTIME.tsv) measure 168 compilations, 168 loaded entries, 23 successful start and stop cycles, 14 settings surfaces and 10 command paths across four plugins. The manager shows these outcomes in the tested catalog. Keep the feature checklist independent of module loading and lifecycle counts.
 
 The [custom settings page check](docs/IMPLEMENTATION_STATUS.md#custom-settings-pages) opens the original StartupTimings page with measured BetterPhoenix events. Discord startup events, shortcut removal and idle behavior remain separate M7g checks.
 

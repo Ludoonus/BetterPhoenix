@@ -528,11 +528,14 @@ async function build(config) {
           path.join(stage, 'dist', 'betterphoenix.exe'), path.join(project, 'examples', 'click-counter'),
           path.join(project, 'tests', 'fixtures', 'flux'), path.join(project, 'examples', 'FocusTimer.plugin.js')], [0], 60000);
         if (!bd.stdout.includes('PASS')) throw new Error('BD package discovery gate did not report PASS; inspect the retained log.');
-        if (!bd.stdout.includes('PASS source-graph independent local-only duplicate rejection cached-modules') ||
+        if (!bd.stdout.includes('PASS independent toast workers reserve and reclaim both edges, fit, movement, frames and teardown') ||
+            !bd.stdout.includes('PASS worker timers retain arguments, microtask order and cross-cancellation') ||
+            !bd.stdout.includes('PASS source-graph independent local-only duplicate rejection cached-modules') ||
             !bd.stdout.includes('PASS folder modules cache cycles JSON CSS disabled local copy limits reload archive undo') ||
             !bd.stdout.includes('PASS folder example original CSS pixels click notice persisted count cleanup') ||
             !bd.stdout.includes('PASS independent locale formatting, display names, date styles and invalid inputs') ||
             !bd.stdout.includes('PASS independent timestamp parser, absolute labels, shared relative timer and disposal') ||
+            !bd.stdout.includes('PASS BetterDiscord cache lazy objects and Store hook subscription update and unmount') ||
             !bd.stdout.includes('PASS BetterDiscord utilities tree settings classes live aliases and debounce') ||
             !bd.stdout.includes('PASS BetterDiscord logger burst limits, severity isolation, recovery and skipped conversions') ||
             !bd.stdout.includes('PASS BetterDiscord passive toast pixels, client coordinates, idle suppression and hide') ||
@@ -593,6 +596,9 @@ async function build(config) {
             !bd.stdout.includes('PASS independent BetterDiscord menu group disabled toggle callbacks hide stop') ||
             !bd.stdout.includes('PASS BetterDiscord original source scope metadata classes factories default exports static lifecycle rollback') ||
             !bd.stdout.includes('PASS native SVG paint inherited stroke scale fill rule opacity labels and removal') ||
+            !bd.stdout.includes('PASS dialog order ignores a hidden neighbor and rejects a visible neighbor') ||
+            !bd.stdout.includes('PASS local image pixels object URL revoke data URI aspect ratio clipping alpha and removal') ||
+            !bd.stdout.includes('PASS responsive panel shared CSS and media events resize move motion and cleanup') ||
             !bd.stdout.includes('PASS native plugin fonts named families fallback italic measurement and click reflow') ||
             !bd.stdout.includes('PASS BetterDiscord placeholder cascade native text entry and removal with resolved font') ||
             !bd.stdout.includes('PASS native date and time controls local leap day seconds invalid values clearing and retirement') ||
@@ -647,7 +653,9 @@ async function build(config) {
         const testWorkspace = await safeDirectory(stage, path.join(stage, 'desktop-test-workspace'));
         const result = await run('test-desktop-model-and-images', tests, [testWorkspace, path.join(project, 'tests', 'fixtures', 'theme-contract.json')], [0], 30000);
         if (!result.stdout.includes('PASS automation startup retries transient errors and stops on shutdown') ||
-            !result.stdout.includes('PASS native CSS alpha surfaces borders slider solid fallback export and reset') ||
+            !result.stdout.includes('PASS responsive Quick CSS nested rules, source order and desktop isolation') ||
+        !result.stdout.includes('PASS Quick CSS flex alignment grid tracks and invalid layout containment') ||
+        !result.stdout.includes('PASS native CSS alpha surfaces borders slider solid fallback export and reset') ||
             !result.stdout.includes('PASS native CSS cascade theme modes container inheritance alpha and renderer colors') ||
             !result.stdout.includes('PASS native keyword registrations defaults inheritance layer order invalid input and query isolation') ||
             !result.stdout.includes('PASS linked CSS explicit hosts relative cache limits denial and offline palette') ||

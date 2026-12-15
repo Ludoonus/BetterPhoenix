@@ -15,6 +15,27 @@ The goal is plug-and-play support for original BetterDiscord and Vencord addons 
 - The [event tests](VENCORD_COMPAT.md#check-event-delivery-from-the-portable-zip) cover declared Vencord handlers and BetterDiscord dispatcher lookup against the same Windows media session. They establish the dispatcher and media source only.
 - Isolated tests exercise overlapping independent probes, stale output rejection, JS timers and lifecycle, package reloads, GPU readback, file transactions, native desktop controls and updater rollback. A green run establishes those behaviors only.
 
+### Notification placement
+
+Two independent plugin documents displayed simultaneous top and bottom toasts. The [native test](../native/plugins/compat/toast_tests.hpp) reads the passive window rectangles and the published frame bounds. At 800 × 600, four stacks fit with a 10 pixel gap between workers. At 800 × 280, the newest top stack yielded to the existing bottom rows. Expanding the client restored the same stack. Increasing the first worker’s toast height from 56 to 72 pixels moved the second one. Closing the first worker let the second return to both original edges. A window move produced no extra frame upload. These are test-owned windows.
+
+### Enabled plugin colors
+
+Two [native tests](../native/plugins/compat/vencord_settings_tests.hpp) use the unmodified ClientTheme entry from the pinned Vencord ZIP. The first cancels one choice and saves another while the plugin stays disabled. Its worker publishes no active colors. The second starts the plugin with that saved value and edits the original picker again while the same worker stays alive. The [theme compiler](../native/desktop/theme_compiler.cpp) produced these results on Windows at 96 DPI.
+
+| Color | Saved choice | After editing the enabled plugin |
+| --- | --- | --- |
+| Server rail | `#121813` | `#16100F` |
+| Sidebar | `#172019` | `#1E1514` |
+| Chat | `#1B251D` | `#231918` |
+| Cards | `#1D2920` | `#271B1A` |
+| Text | `#D3E0D6` | `#DFD1CF` |
+| Muted text | `#83A68B` | `#A8817C` |
+
+The accent and border stayed unchanged. A [separate portable test](../native/desktop/ui_tests.cpp) starts the imported plugin beside a BetterDiscord script. It reads the same temporary values as the renderer. Quick CSS and personal overrides win, a mode preview leaves the applied color alone, disabling each worker restores its underlying colors and a different workspace sees no plugin colors. Updating the plugin layer leaves saved theme, Quick CSS, native CSS and configuration bytes unchanged.
+
+The [manager screenshot](../assets/screenshots/plugin-colors.png) shows the first saved choice with a personal rail and Quick CSS text. These checks cover the original callback, native editor, compiler and cross-process color delivery. They do not measure when a physical display shows the result or establish a pixel match across every Discord surface.
+
 ### Inspecting selectors in open panels
 
 **Quick CSS → Details** and **Themes → Details** request a one-time count from each running script worker. The [worker exchange](../native/plugins/panel_inspection.hpp) is separate from the settings, command and log requests. Each reply identifies a particular request and compiled stylesheet. It contains one bounded count per selector and no element names, field contents or plugin text. The manager checks the revision, length and every count before adding a panel to the report. It stops waiting after one second. A missing or stale reply never becomes evidence of zero matches.
@@ -44,6 +65,8 @@ A Windows QuickJS probe measured one indexed matching pass over 64 five-element 
 In v0.1.20, [Configure](LOCAL_PLUGINS.md#configure-a-disabled-plugin) opens an installed plugin’s own editor over the desktop manager. The [process test](../native/plugins/compat/bd_config_tests.hpp) records the entire lifecycle across two workers. Only evaluation and settings ran. Neither commands nor shortcuts were exposed. Windows desktop tests check that declining starts no worker, a TextReplace rule survives a fresh process, and the BetterDiscord demo switch changes without running its startup changelog. They compare the imported files before and after.
 
 The [inactive editor check](VENCORD_COMPAT.md#configure-without-activating) opened **97 editors with controls** and two partial editors from the pinned Vencord archive. Of the 97, **84 failed the independent startup check**. CustomRPC and FakeProfileThemes still have incomplete settings.
+
+The [original settings tests](../native/plugins/compat/vencord_settings_tests.hpp) select both colors in FakeProfileThemes. They check Cancel, Save and the original copy handler using a private clipboard substitute. CustomRPC displays its local presence toggle and profile selector. Neither plugin starts. The tests also check that the slider handle reaches both ends, and that switching away from EditUsers and back returns keyboard focus to the selected tab.
 
 In v0.1.30, the original EditUsers editor imports and exports a generated avatar and banner backup. The test confirms the same JSON after a fresh worker opens, including after failed replacements. The original ShikiCodeblocks preview shows 13 numbered rows. A native regression check caught truncated glyphs even when all the original text nodes were present. Both [settings checks](VENCORD_COMPAT.md#local-files-and-code-previews) run without a live Discord connection. The user context menu and message highlighter remain unavailable.
 
@@ -77,7 +100,7 @@ Across 100 fresh SpotifyControls runtimes in one test process after five warmups
 
 ### Results before installation
 
-**v0.1.18** adds [offline results in Browse Vencord](LOCAL_PLUGINS.md#browse-vencord) and a [theme report](GETTING_STARTED.md#find-the-rule-behind-a-color). The catalog is generated from the measured inventory of the verified archive and is read only by the manager. It does not change installation or plugin code. The importer now resolves more shared modules, including lazy utilities, enum exports and circular API imports. Loading improved from 153 to 167 entries. The remaining evaluation failure is `webPWA.browser`, which expects a browser location. The start and stop total is unchanged.
+**v0.1.18** adds [offline results in Browse Vencord](LOCAL_PLUGINS.md#browse-vencord) and a [theme report](GETTING_STARTED.md#find-the-rule-behind-a-color). The catalog is generated from the measured inventory of the verified archive and is read only by the manager. It does not change installation or plugin code. The importer now resolves more shared modules, including lazy utilities, enum exports and circular API imports. Loading improved from 153 to 167 entries. At that release, WebPWA still needed a document address to evaluate. The [current tests](#original-vencord-settings) separate module evaluation from startup.
 
 The theme report is built on demand using the compiler’s own cascade. It tracks the source of a winning declaration and up to 48 skipped items. The [model tests](../native/desktop/core_tests.cpp) cover importance, imported sheets, ordering, disabling, invalid syntax and sampled gradients. The [Windows tests](../native/desktop/ui_tests.cpp) select an imported theme and jump to a wrapped Unicode declaration without altering Quick CSS.
 
@@ -98,10 +121,13 @@ The [runtime inventory](research/VENCORD_RUNTIME.tsv) uses the [same source snap
 | Test | Result | What it measures |
 | --- | ---: | --- |
 | Compile source | 168 / 168 | The original entry and its resolved modules passed the importer. |
-| Evaluate entry | 167 / 168 | The worker loaded the module. |
+| Evaluate entry | 168 / 168 | The worker loaded the module. |
 | Start and stop | 23 / 168 | Both lifecycle callbacks returned successfully. |
-| Settings available | 13 / 168 | The running worker offered a settings panel. |
+| Settings available | 14 / 168 | The running worker offered a settings panel. |
 | Commands available | 4 / 168 | Four workers registered ten local command paths. |
+| Configure before activation | 97 / 168 | The isolated editor rendered controls. Two more editors rendered partially. |
+
+The native worker now supplies a read-only document address. The original WebPWA entry evaluates, then fails at startup because a required subscription is unavailable. A local worker has no browser navigation or web app installation service.
 
 These checks do not establish that a plugin can affect Discord. An entry may register a callback for an event that Phoenix never delivers. Conversely, a working plugin can need a provider unavailable in this isolated test. The manager never runs this inventory when it opens the catalog.
 
@@ -435,6 +461,16 @@ The [opt-in placement test](VENCORD_COMPAT.md#placement-in-phoenix) checks the i
 The [folder package tests](../native/plugins/compat/bd_package_tests.cpp) cover cached and circular CommonJS imports, JSON and CSS files, isolated copies, duplicates, settings, removal and recovery. The portable UI test starts a worker with a nested entry, checks its notice, removes it and restores the disabled folder with a user-added file. Dependencies resolve when requested. Importing source alone gives no compatibility credit.
 
 ## Original plugin evidence
+
+### Playlist controls
+
+The Windows x64 [playlist test](../native/probe/playlist_controls.inc) imports the original SpotifyControls source through the desktop manager. The test runs the installed component in a native worker fixture against a muted three-track Windows playlist. Starting on track two, it clicks Next, seeks past three seconds and clicks Previous twice. Windows must restart track three and then switch to track two. The test checks the track title in the rendered component and reads the actual player position.
+
+Ten fresh processes each completed twelve commands. The test rejected a seek from a retired track, switched off the restart option, verified that Previous changed tracks mid-song and restored the original setting. The test checked shuffle on and off, then repeat queue, track and off against both the player and the plugin. It compared just the button pixels with the pointer outside the panel, including the visible distinction between the two repeat modes. Both buttons returned to the original pixels. After playback ended the panel disappeared. Stopping the plugin left the document body and head empty. These frames come from the worker surface. They do not establish live Spotify support or Phoenix placement.
+
+| Shuffle on | Repeat one track |
+| --- | --- |
+| ![Original player with shuffle enabled](../assets/screenshots/player-shuffle.png) | ![Original player showing the repeat-one marker](../assets/screenshots/player-repeat.png) |
 
 ### Player colors and pointer exit
 

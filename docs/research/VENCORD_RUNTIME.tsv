@@ -13,7 +13,7 @@ betterGifPicker	pass	failed	-	-	-	none	Could not start the plugin. Error: No sup
 betterRoleContext	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoenix user settings connection. Account settings are unavailable.
 betterRoleDot	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 betterSearch	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-betterSessions	pass	failed	-	-	-	controls	Could not start the plugin. TypeError: cannot read property 'getCurrentUser' of undefined
+betterSessions	pass	failed	-	-	-	controls	Could not start the plugin. TypeError: cannot read property 'id' of undefined
 betterSettings	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 betterUploadButton	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 betterYoutubeEmbeds.desktop	pass	pass	pass	available	0	controls	-
@@ -162,7 +162,7 @@ voiceMessages	pass	failed	-	-	-	controls	Could not start the plugin. Error: No s
 volumeBooster	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 webContextMenus.web	pass	pass	pass	available	0	controls	-
 webKeybinds.web	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoenix keyboard connection. Client-wide shortcuts are unavailable.
-webPWA.browser	failed	-	-	-	-	-	Original source failed to evaluate: ReferenceError: location is not defined
+webPWA.browser	pass	failed	-	-	-	none	Could not start the plugin. TypeError: cannot read property 'addChangeListener' of undefined
 webScreenShare.browser	pass	failed	-	-	-	no-visible-fields	Could not start the plugin. Error: No Phoenix user settings connection. Account settings are unavailable.
 webScreenShareFixes.web	pass	pass	pass	available	0	controls	-
 whoReacted	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches

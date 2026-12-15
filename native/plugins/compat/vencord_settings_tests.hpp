@@ -504,6 +504,205 @@ inline bool originalCodePreview(HWND client,const fs::path& root,const fs::path&
     return true;
 }
 
+// The original entry owns the menu action, dialog, tab state and image view.
+// Only the event data comes from this test. No user or network access is needed.
+inline bool originalPartialSettings(HWND client,const fs::path& root,const fs::path& source,bool colors) {
+    compat::JsCompatRuntime runtime(client,{},source);
+    runtime.setPanelDpiResolver([](HWND){return 96u;});
+    runtime.enableSettingsOnly();
+    const auto fail=[&](const char* step) {
+        std::printf("FAIL partial settings %s %ls %ls\n",step,runtime.error().c_str(),runtime.lastError().c_str());
+        return false;
+    };
+    if (!runtime.loadStorage(root,colors?L"profile-colors":L"local-rpc") || !runtime.start())
+        return fail("worker");
+    // Do not access the desktop clipboard. Observe the unchanged plugin's
+    // output and its callbacks inside this single settings-only worker.
+    if (runtime.debugRun(R"JS((()=>{
+        globalThis.copies=[];
+        const capture=text=>{ copies.push(text); return true; };
+        BetterPhoenixUI.copy=capture;
+        return BetterPhoenixUI.copy===capture;
+    })())JS")!="true") return fail("local copy sink");
+    RECT bounds{};
+    const auto visible=[&] {
+        return pumpPanel(runtime,50) && centeredDialog(runtime,client,560,bounds);
+    };
+    if (runtime.editSettings("dialog").find("\"dialog\":true")==std::string::npos || !visible() ||
+        runtime.debugRun("document.querySelectorAll('.vc-plugins-setting-error').length")!="1" ||
+        !saveDialog(runtime,bounds,root/(colors?L"theme-profile.png":L"rpc-account.png")))
+        return fail("optional section");
+    const auto press=[&](const wchar_t* name) {
+        SettingControl item;
+        if (!findSetting(runtime,name,item)) return false;
+        const auto b=item.box;
+        return clickPanel(runtime,client,(b.left+b.right)/2,(b.top+b.bottom)/2) && pumpPanel(runtime,40);
+    };
+    if (colors) {
+        if (!press(L"Copy 3y3") || !press(L"Primary") || !visible() ||
+            !saveDialog(runtime,bounds,root/L"theme-colors.png")) return fail("primary");
+        // Sample above the 3 px track so a filled track cannot stand in
+        // for the thumb. Check that both ends remain inside the hit area.
+        const auto thumb=[&](bool end) {
+            SettingControl red;
+            std::vector<uint8_t> pixels;
+            int w{},h{};
+            if (!findSetting(runtime,L"Red",red) || red.role!=ROLE_SYSTEM_SLIDER ||
+                !runtime.paintCompositorSurface(pixels,w,h)) return false;
+            const auto b=red.box;
+            if (b.left<0 || b.right>w || b.top<0 || b.bottom>h ||
+                b.right-b.left<30 || b.bottom-b.top<12) return false;
+            const auto bright=[&](long x) {
+                const auto i=static_cast<size_t>(((b.top+b.bottom)/2-4)*w+x)*4;
+                return pixels.at(i)>220 && pixels.at(i+1)>220 && pixels.at(i+2)>220 && pixels.at(i+3)>245;
+            };
+            return bright(b.left+6)!=end && bright(b.right-7)==end;
+        };
+        if (!thumb(false) || !focusSetting(runtime,"Red")) return fail("minimum thumb");
+        dialogKey(runtime,VK_END);
+        if (!pumpPanel(runtime,45) || !thumb(true)) return fail("maximum thumb");
+        dialogKey(runtime,VK_HOME);
+        if (!pumpPanel(runtime,45) || !thumb(false)) return fail("restored thumb");
+        const auto change=[&](const wchar_t* text,const wchar_t* action) {
+            if (!focusSetting(runtime,"Hex color")) return false;
+            dialogKey(runtime,VK_RETURN);
+            return typeSetting(runtime,text,VK_TAB) && press(action) && visible() && press(L"Copy 3y3");
+        };
+        if (!change(L"#225588",L"Cancel") || !press(L"Primary") || !change(L"#225588",L"Save color") ||
+            !press(L"Accent") || !change(L"#468123",L"Save color")) return fail("color input");
+        if (runtime.debugRun(R"JS(copies.length===4 && copies.every(text=>typeof text==="string" && text.length>0)
+            && copies[0]===copies[1] && copies[1]!==copies[2] && copies[2]!==copies[3])JS")!="true")
+            return fail("original encoder");
+    } else {
+        SettingControl option;
+        if (!findSetting(runtime,L"Enable Presence",option) || option.role!=ROLE_SYSTEM_CHECKBUTTON)
+            return fail("presence control");
+        if (!findSetting(runtime,L"Select a profile",option)) return fail("profile selector");
+    }
+    dialogKey(runtime,VK_ESCAPE);
+    if (runtime.overlayVisible() || dialogShade(client) || runtime.settingsDialogOpen()) return fail("dismiss");
+    runtime.stop();
+    std::puts(colors?"PASS original FakeProfileThemes labeled color inputs cancel save and local copy beside missing preview":
+                     "PASS original CustomRPC local settings remain visible without a Discord account connection");
+    return true;
+}
+
+inline bool originalProfileDialog(HWND client,const fs::path& root,const fs::path& source,bool picker) {
+    compat::JsCompatRuntime runtime(client,{},source);
+    runtime.setPanelDpiResolver([](HWND){return 96u;});
+    runtime.enableNativePanel();
+    const auto fail=[&](const char* step) {
+        std::printf("FAIL profile dialog %s %ls %ls %.260s\n",step,runtime.error().c_str(),
+            runtime.lastError().c_str(),runtime.debugRun(R"JS(JSON.stringify([
+                document.activeElement?.textContent?.slice(0,25),
+                document.bpDialog?.textContent?.slice(0,160),
+                Array.from(document.bpDialog?.querySelectorAll('[role="tab"]')??[],t=>t.props?.["aria-selected"])
+            ]))JS").c_str());
+        return false;
+    };
+    if (!runtime.loadStorage(root,L"profile-dialog") || !runtime.start()) return fail("load");
+    const auto result=runtime.debugRun(R"JS((()=>{
+        const items=[];
+        Vencord.Plugins.plugins.EditUsers.contextMenus["user-context"](items, {
+            user:{id:"10000000000000000", username:"Example", getAvatarURL:()=>undefined}
+        });
+        if (items.length!==1 || items[0].props.label!=="Edit User") return false;
+        items[0].props.action();
+        return true;
+    })())JS");
+    if (result!="true" || !pumpPanel(runtime,60)) return fail("menu");
+    RECT r{};
+    if (!centeredDialog(runtime,client,720,r) || runtime.debugRun(R"JS((()=>{
+        const form=document.bpDialog;
+        const tabs=form.querySelectorAll('[role="tab"]');
+        return form.querySelector(".bp-dialog-title")?.textContent==="Edit User Example" &&
+            Array.from(tabs,t=>t.textContent).join(",")==="Display Name,Avatar,Banner,Profile" &&
+            tabs[0].props["aria-selected"] && !!form.querySelector("input");
+    })())JS")!="true") return fail("initial");
+    const auto tabsSelected=[&](int selected) {
+        constexpr const wchar_t* names[]={L"Display Name",L"Avatar",L"Banner",L"Profile"};
+        for (int i=0;i<4;++i) {
+            SettingControl tab;
+            if (!findSetting(runtime,names[i],tab) || tab.role!=ROLE_SYSTEM_PAGETAB ||
+                !(tab.state&STATE_SYSTEM_SELECTABLE) || !!(tab.state&STATE_SYSTEM_SELECTED)!=(selected==i) ||
+                (tab.state&STATE_SYSTEM_OFFSCREEN) || IsRectEmpty(&tab.box)) return false;
+        }
+        return true;
+    };
+    if (!tabsSelected(0)) return fail("accessible name tab");
+    if (!saveDialog(runtime,r,root/L"profile-name.png")) return fail("name capture");
+    for (int n=0;n<8 && runtime.debugRun("document.activeElement?.props?.role")!="tab";++n)
+        dialogKey(runtime,VK_TAB);
+    if (runtime.debugRun("document.activeElement?.textContent")!="Display Name") return fail("tab stop");
+    dialogKey(runtime,VK_RIGHT);
+    if (!pumpPanel(runtime,45) || runtime.debugRun(R"JS(document.activeElement?.textContent==="Avatar" &&
+        document.activeElement.props["aria-selected"] && document.bpDialog.textContent.includes("Choose Image"))JS")!="true")
+        return fail("avatar tab");
+    if (!tabsSelected(1)) return fail("accessible avatar tab");
+    const auto panel=runtime.keyboardPanel();
+    if (!panel) return fail("active dialog");
+    SendMessageW(panel,WM_KILLFOCUS,0,0);
+    runtime.tick();
+    if (runtime.debugRun("document.activeElement===document.body")!="true" || !tabsSelected(1))
+        return fail("tab deactivation");
+    SendMessageW(panel,WM_SETFOCUS,0,0);
+    runtime.tick();
+    if (runtime.debugRun("document.activeElement?.textContent")!="Avatar" || !tabsSelected(1))
+        return fail("tab reactivation");
+    if (!centeredDialog(runtime,client,720,r) || !saveDialog(runtime,r,root/L"profile-avatar.png"))
+        return fail("avatar capture");
+    if (picker) {
+        // Use the standard consent dialog with a uniquely colored test PNG.
+        const auto sample=root/L"profile preview.png";
+        CLSID encoder{};
+        constexpr uint32_t accent=0xff12835b;
+        uint32_t pattern[32*16];
+        std::fill_n(pattern,32*16,accent);
+        Gdiplus::Bitmap image(32,16,32*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(pattern));
+        if (FAILED(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}",&encoder)) ||
+            image.Save(sample.c_str(),&encoder,nullptr)!=Gdiplus::Ok) return fail("write sample");
+        for (int n=0;n<12 && runtime.debugRun("document.activeElement?.textContent")!="Choose Image";++n)
+            dialogKey(runtime,VK_TAB);
+        if (runtime.debugRun("document.activeElement?.textContent")!="Choose Image" ||
+            !chooseTestFile(runtime,L"BetterPhoenix — Share file contents with profile-dialog",sample) ||
+            !pumpPanel(runtime,50) ||
+            runtime.debugRun("document.bpDialog.querySelector('img')?.props?.src?.startsWith('blob:null/')")!="true")
+            return fail("choose preview");
+        if (!centeredDialog(runtime,client,720,r) || !saveDialog(runtime,r,root/L"profile-preview.png"))
+            return fail("preview capture");
+        std::vector<uint8_t> pixels;
+        int width{},height{},colored{};
+        if (!runtime.paintCompositorSurface(pixels,width,height)) return fail("paint");
+        for (size_t i=0;i+4<=pixels.size();i+=4) {
+            uint32_t color{};
+            std::memcpy(&color,pixels.data()+i,4);
+            if (color==accent) ++colored;
+        }
+        if (colored<300) return fail("preview pixels");
+        std::puts("PASS original profile file picker painted selected local image in native dialog");
+        for (int n=0;n<16 && runtime.debugRun("document.activeElement?.props?.role")!="tab";++n)
+            dialogKey(runtime,VK_TAB);
+    }
+    dialogKey(runtime,VK_RIGHT);
+    if (!pumpPanel(runtime,30) || runtime.debugRun(R"JS(document.activeElement?.textContent==="Banner" &&
+        document.bpDialog.textContent.includes("Banner Image"))JS")!="true") return fail("banner tab");
+    if (!tabsSelected(2)) return fail("accessible banner tab");
+    dialogKey(runtime,VK_END);
+    if (!pumpPanel(runtime,35) || runtime.debugRun(R"JS(document.activeElement?.textContent==="Profile" &&
+        document.bpDialog.textContent.includes("Pronouns") && document.bpDialog.textContent.includes("Message Tag"))JS")!="true")
+        return fail("profile tab");
+    if (!tabsSelected(3)) return fail("accessible profile tab");
+    if (!centeredDialog(runtime,client,720,r) || !saveDialog(runtime,r,root/L"profile-details.png"))
+        return fail("profile capture");
+    dialogKey(runtime,VK_HOME);
+    if (!pumpPanel(runtime,35) || runtime.debugRun("document.activeElement?.textContent")!="Display Name" ||
+        !tabsSelected(0)) return fail("home");
+    dialogKey(runtime,VK_ESCAPE);
+    if (runtime.overlayVisible() || dialogShade(client)) return fail("dismiss");
+    std::puts("PASS original EditUsers user menu action, native tab focus and avatar pane");
+    return true;
+}
+
 inline bool originalBackup(HWND client,const fs::path& root,const fs::path& source,bool picker) {
     const auto fail=[](const char* step) {
         std::printf("FAIL original file input %s\n",step);
@@ -748,8 +947,11 @@ inline bool originalSettingViews(HWND client,bool stress=false,unsigned seconds=
         const auto player=compile("spotifyControls");
         ShowWindow(client,SW_SHOWNOACTIVATE);
         if (stress) return stressSettingViews(client,player,seconds);
-    if (themed) return themedSettings(client,root,player);
-        if (!originalBackup(client,root,compile("editUsers"),picker) ||
+        if (themed) return themedSettings(client,root,player);
+        if (!originalPartialSettings(client,root,compile("fakeProfileThemes"),true) ||
+            !originalPartialSettings(client,root,compile("customRPC"),false)) return false;
+        const auto profiles=compile("editUsers");
+        if (!originalProfileDialog(client,root,profiles,picker) || !originalBackup(client,root,profiles,picker) ||
             !originalCodePreview(client,root,compile("shikiCodeblocks.desktop"))) return false;
         for (int cycle=0; cycle<2; ++cycle) {
             compat::JsCompatRuntime runtime(client,{},player);
@@ -915,11 +1117,68 @@ inline bool originalSettingViews(HWND client,bool stress=false,unsigned seconds=
                     runtime.debugRun("document.head.textContent.includes('--theme-h:')")!="true")
                     return fail("original color handler");
             }
+            std::string inactiveStyles;
+            if (runtime.takeStyleSource(inactiveStyles)) return fail("settings changed the active client");
             dialogKey(runtime,VK_ESCAPE);
             if (runtime.overlayVisible() || dialogShade(client)) return fail("color cleanup");
             runtime.stop();
         }
         std::puts("PASS original ClientTheme palette native picker cancel save callback CSS variables and restart");
+        {
+            compat::JsCompatRuntime active(client,{},colors);
+            active.setPanelDpiResolver([](HWND){return 96u;});
+            active.enableNativePanel();
+            active.setClientWindowResolver([client] {return client;});
+            std::string styles;
+            if (!active.loadStorage(root,L"color-checks") || !active.start() ||
+                !active.invokeLifecycle("start") || !pumpPanel(active,40)) {
+                std::printf("FAIL original theme worker %ls %ls\n",active.error().c_str(),active.lastError().c_str());
+                return fail("original theme start");
+            }
+            if (!active.takeStyleSource(styles)) return fail("missing theme source");
+            if (active.takeStyleSource(styles)) return fail("duplicate theme source");
+            if (styles.find("--neutral-69-hsl:")==styles.npos ||
+                styles.find("--neutral-2-hsl:")==styles.npos || styles.find("--theme-l:")==styles.npos)
+            {
+                std::printf("FAIL original stylesheet length=%zu root=%d dark=%d light=%d, nodes %.210s\n",
+                    styles.size(),styles.find("--theme-l:")!=styles.npos,
+                    styles.find("--neutral-69-hsl:")!=styles.npos,styles.find("--neutral-2-hsl:")!=styles.npos,
+                    active.debugRun("JSON.stringify(document.head.childNodes.map(n=>[n.tagName,n.textContent.length]))").c_str());
+                return fail("original global theme source");
+            }
+            std::ofstream out(root/L"original-theme.css",std::ios::binary);
+            out<<styles;
+            out.close();
+            if (!out) return fail("global theme proof");
+            // Exercise the enabled instance as well. A saved setting must
+            // publish a new sheet without closing or restarting its worker.
+            const auto original=styles;
+            RECT dialog{};
+            const auto press=[&](const wchar_t* label) {
+                SettingControl item;
+                return findSetting(active,label,item) &&
+                    clickPanel(active,client,(item.box.left+item.box.right)/2,(item.box.top+item.box.bottom)/2);
+            };
+            if (active.editSettings("dialog").find("\"dialog\":true")==std::string::npos ||
+                !centeredDialog(active,client,560,dialog) ||
+                !press(L"Choose color") || !press(L"#1e1514") || !press(L"Save color") ||
+                !pumpPanel(active,60) || !active.flushStorage(true) ||
+                active.debugRun("Vencord.Plugins.plugins.ClientTheme.settings.store.color")!="1e1514")
+                return fail("live plugin color edit");
+            dialogKey(active,VK_ESCAPE);
+            if (active.overlayVisible() || dialogShade(client) || !active.takeStyleSource(styles) ||
+                styles==original || styles.find("--neutral-69-hsl:")==styles.npos)
+                return fail("live plugin color was not published");
+            std::ofstream changed(root/L"updated-theme.css",std::ios::binary);
+            changed<<styles;
+            changed.close();
+            if (!changed) return fail("updated theme proof");
+            std::puts("PASS active ClientTheme edit publishes a new original stylesheet without restarting");
+            if (!active.invokeLifecycle("stop") || !active.takeStyleSource(styles) || !styles.empty())
+                return fail("global theme cleanup");
+            active.stop();
+            std::puts("PASS original ClientTheme generates dark and light overrides from the local host stylesheet");
+        }
         const auto filters=compile("consoleJanitor");
         for (int pass=0;pass<2;++pass) {
             compat::JsCompatRuntime runtime(client,{},filters);

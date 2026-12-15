@@ -152,6 +152,7 @@ public:
         const auto& item=s->items[child.lVal-1];
         if (item.role=="switch" || item.role=="checkbox") return number(p,ROLE_SYSTEM_CHECKBUTTON);
         if (item.role=="radio") return number(p,ROLE_SYSTEM_RADIOBUTTON);
+        if (item.role=="tab") return number(p,ROLE_SYSTEM_PAGETAB);
         if (item.role=="textbox") return number(p,ROLE_SYSTEM_TEXT);
         if (item.role=="hotkey") return number(p,ROLE_SYSTEM_HOTKEYFIELD);
         return number(p,item.rangeId?ROLE_SYSTEM_SLIDER:item.role=="link"?ROLE_SYSTEM_LINK:ROLE_SYSTEM_PUSHBUTTON);
@@ -167,6 +168,9 @@ public:
             if (item.role=="switch" || item.role=="checkbox" || item.role=="radio") {
                 if (item.value==L"true") flags|=STATE_SYSTEM_CHECKED;
                 if (item.value==L"mixed") flags|=STATE_SYSTEM_MIXED;
+            } else if (item.role=="tab") {
+                flags|=STATE_SYSTEM_SELECTABLE;
+                if (item.value==L"true") flags|=STATE_SYSTEM_SELECTED;
             } else if (item.role=="disclosure")
                 flags|=item.value==L"true" ? STATE_SYSTEM_EXPANDED : STATE_SYSTEM_COLLAPSED;
         }

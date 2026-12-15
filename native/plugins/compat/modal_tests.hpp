@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "frame_receiver_test.hpp"
+#include "../../visible_order.hpp"
 #include <cstring>
 #include <objbase.h>
 #include <dwmapi.h>
@@ -38,7 +39,7 @@ inline bool centeredDialog(compat::JsCompatRuntime& runtime, HWND client, int wi
         screen.left!=origin.x+(view.right-size.right)/2 || screen.top!=origin.y+(view.bottom-size.bottom)/2 ||
         background.left!=origin.x || background.top!=origin.y ||
         background.right-origin.x!=view.right || background.bottom-origin.y!=view.bottom ||
-        GetWindow(panel,GW_HWNDNEXT)!=shade) {
+        !window_order::directlyBehind(panel,shade)) {
         const auto neighbor=GetWindow(panel,GW_HWNDNEXT);
         DWORD nearPid{};
         const auto tid=GetWindowThreadProcessId(neighbor,&nearPid);
@@ -119,9 +120,28 @@ inline bool betterDiscordDialogs(HWND client, const fs::path& workspace) {
     const auto predecessor=GetWindow(client,GW_HWNDPREV);
     if (!peer || !SetPropW(peer,L"BetterPhoenix.ToastClient",client) ||
         !SetWindowPos(peer,predecessor?predecessor:HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW)) return false;
-    const bool stacked=centeredDialog(runtime,client,440,r) && GetWindow(dialogShade(client),GW_HWNDNEXT)==peer;
+    const bool stacked=centeredDialog(runtime,client,440,r) && window_order::directlyBehind(dialogShade(client),peer);
     RemovePropW(peer,L"BetterPhoenix.ToastClient");
     DestroyWindow(peer);
+    {
+        const auto panel=runtime.keyboardPanel(), shade=dialogShade(client);
+        // Put a real hidden tool window in the gap. Making the very same
+        // window visible must invalidate the order, then hiding it recovers.
+        const auto gap=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,L"Static",L"",WS_POPUP,
+            -30000,-30000,40,40,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        const auto place=[&](UINT flags) {
+            return gap && SetWindowPos(gap,panel,0,0,0,0,
+                SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|flags);
+        };
+        const bool checked=stacked && panel && shade && place(SWP_HIDEWINDOW) &&
+            GetWindow(panel,GW_HWNDNEXT)==gap && window_order::directlyBehind(panel,shade) &&
+            place(SWP_SHOWWINDOW) && window_order::directlyBehind(panel,gap) &&
+            !window_order::directlyBehind(panel,shade) && place(SWP_HIDEWINDOW) &&
+            window_order::directlyBehind(panel,shade) && !window_order::directlyBehind(panel,gap);
+        if (gap) DestroyWindow(gap);
+        if (!checked) return state("hidden and visible neighbor");
+        std::puts("PASS dialog order ignores a hidden neighbor and rejects a visible neighbor");
+    }
     if (!stacked ||
         runtime.debugRun("document.body.childNodes.length===1 && document.querySelector('#child').textContent==='Details 0'")!="true")
         return state("initial dialog");
@@ -227,7 +247,7 @@ inline bool betterDiscordDialogs(HWND client, const fs::path& workspace) {
     if (runtime.overlayVisible() || dialogShade(client)) return state("hidden");
     ShowWindow(client,SW_SHOWNOACTIVATE);
     if (!centeredDialog(runtime,client,440,r) || !runtime.invokeLifecycle("stop") ||
-        runtime.debugRun("!document.bpDialog && !document.body.firstChild && !document.head.firstChild && events.length===10")!="true")
+        runtime.debugRun("!document.bpDialog && !document.body.firstChild && document.head.childNodes.length===0 && events.length===10")!="true")
         return state("shutdown");
     runtime.stop();
     if (dialogShade(client) || panelFor(client)) return false;
@@ -276,7 +296,7 @@ inline bool originalModalApi(HWND client, const fs::path& root, const std::strin
     runtime.debugRun("dialogTest.open(); dialogTest.load()");
     if (!runtime.invokeLifecycle("stop")) return false;
     runtime.tick();
-    if (!expect("dialogTest.closed===3 && !document.bpDialog && !document.body.firstChild && !document.head.firstChild"))
+    if (!expect("dialogTest.closed===3 && !document.bpDialog && !document.body.firstChild && document.head.childNodes.length===0"))
         return false;
     runtime.stop();
     std::puts("PASS original Vencord modal utility legacy exports keys lazy cancellation callbacks and stop");

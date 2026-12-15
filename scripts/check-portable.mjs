@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import { root, distribution, outputDirectory, sha256, verifyDistribution } from './lib/release.mjs';
 import { bundledPlugins } from './lib/bundled-plugins.mjs';
+import { compileFile } from './lib/theme-compiler.mjs';
 import { checkComponents } from './lib/vencord-component-probe.mjs';
 import { settingsProbe } from './lib/vencord-settings-probe.mjs';
 import { checkRuntime, runtimeSource } from './lib/vencord-runtime-probe.mjs';
@@ -89,6 +90,7 @@ try {
         !live.stdout.includes('PASS live client wait button cancellation navigation and close without restarting Discord') ||
         !live.stdout.includes('PASS live tray reopen keyboard session and sprite continuity') ||
         !live.stdout.includes('PASS live Phoenix BetterDiscord toast after dismissal, placement, click-through and expiry') ||
+        !live.stdout.includes('PASS live Phoenix separate toast workers, ten-pixel gap, reclaimed edge and cleanup') ||
         !live.stdout.includes('PASS live Phoenix BetterDiscord centered React dialog backdrop confirmation and teardown') ||
         !live.stdout.includes('PASS live Phoenix BetterDiscord notice width placement native action dismissal cleanup') ||
         !live.stdout.includes('PASS live Phoenix automatic plugin window Oneko bounds click-through rescan manual selection restart cleanup'))
@@ -150,7 +152,7 @@ try {
     const manager = path.join(folder, 'betterphoenix.exe');
     await writeFile(manager, await readFile(path.join(temporary, 'betterphoenix.exe')), { flag: 'wx' });
     await writeFile(path.join(folder, 'portable.flag'), '', { flag: 'wx' });
-    await writeFile(path.join(folder, input), content, { flag: 'wx' });
+    if (input) await writeFile(path.join(folder, input), content, { flag: 'wx' });
     return { folder, manager };
   };
   const install = (source, manager = path.join(temporary, 'betterphoenix.exe')) => execute(manager,
@@ -167,6 +169,25 @@ try {
     const ui = path.resolve(project, option('--test-dir', 'build/desktop'), 'desktop-ui-tests.exe');
     if (await realpath(ui) !== ui || !ui.startsWith(path.join(project, 'build') + path.sep))
       throw Error('Expected the desktop UI probe from this build.');
+    {
+      const { folder, manager } = await isolated('recovery');
+      const result = await execute(ui, [manager, '--plugin-recovery'],
+        { cwd: folder, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
+      if (!result.stdout.includes('PASS plugin safe mode, two interrupted starts, disable while paused, resume, clean exit and stale-file protection'))
+        throw Error('The extracted manager did not complete the plugin recovery check.');
+      console.log(result.stdout.trim());
+    }
+    {
+      const { folder, manager } = await isolated('palette', 'Vencord.zip', repository);
+      const result = await execute(ui, [manager, '--vencord-palette'],
+        { cwd: folder, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+      if (!result.stdout.includes('PASS BetterDiscord style updates, shared palette, swatch override and independent removal') ||
+          !result.stdout.includes('PASS draft and applied palette isolation, saved mode and committed override') ||
+          !result.stdout.includes('PASS native profile wakeup enable_ms=') ||
+          !result.stdout.includes('PASS original ClientTheme worker colors profile isolation Quick CSS priority restart and exact restore'))
+        throw Error('The active plugin palette could not be verified in a fresh profile.');
+      console.log(result.stdout.trim());
+    }
     const audit = path.join(path.dirname(ui), 'bd-package-tests.exe');
     if (await realpath(audit) !== audit) throw Error('Expected the native package probe from this build.');
     if (browseVencord) {
@@ -251,11 +272,17 @@ try {
     for (const marker of [
       ...(verifyFileDialogs ? ['PASS original file buttons consent cancel image validation size rollback save and reload'] : []),
       'PASS original EditUsers settings render and dismissal without an active user menu',
+      'PASS original EditUsers user menu action, native tab focus and avatar pane',
+      ...(verifyFileDialogs ? ['PASS original profile file picker painted selected local image in native dialog'] : []),
       'PASS original code preview escaped text numbered rows native syntax colors and dismissal',
       'PASS original Vencord setting components lazy UI checkbox label keyboard persistent reload cleanup',
       'PASS original Vencord text selection and slider editors native keyboard live values cleanup',
       'PASS shared search filters pages and delivers original typed option values',
       'PASS original VcNarrator voice section uses the local list without speaking',
+      'PASS original FakeProfileThemes labeled color inputs cancel save and local copy beside missing preview',
+      'PASS original CustomRPC local settings remain visible without a Discord account connection',
+      'PASS original ClientTheme generates dark and light overrides from the local host stylesheet',
+      'PASS active ClientTheme edit publishes a new original stylesheet without restarting',
       'PASS original ClientTheme palette native picker cancel save callback CSS variables and restart',
       'PASS original ConsoleJanitor nested checkbox labels, native state and restart',
       'PASS original SendTimestamps native date input cancel leap day previews draft insertion and cleanup',
@@ -269,13 +296,28 @@ try {
     ]) if (!views.stdout.includes(marker)) throw Error('Missing native settings result ' + marker);
     console.log(views.stdout.trim());
     const viewDir = path.join(temporary, 'vencord-views');
+    {
+      // Require the original settings callback to change native output.
+      // An editor that saves its state without applying CSS is a failure.
+      const compiler = path.join(path.dirname(ui), 'theme-compiler.exe');
+      if (await realpath(compiler) !== compiler) throw Error('Expected the local theme compiler.');
+      const readColors = file => compileFile(compiler, path.join(viewDir, file)).theme.colors;
+      const before = readColors('original-theme.css'), after = readColors('updated-theme.css');
+      if (before.sidebar !== '#172019' || after.sidebar !== '#1e1514' ||
+          ['rail', 'chat', 'elevated', 'text', 'muted'].some(key => before[key] === after[key]) ||
+          before.accent !== after.accent || before.border !== after.border)
+        throw Error('The original picker did not produce the expected native color changes.');
+      console.log('PASS original color picker applies six native colors and preserves the other two');
+    }
     if (capturePanel) {
       const evidence = await mkdtemp(path.join(base, 'vencord-settings-'));
       for (const frame of ['player-settings', 'player-settings-enabled', 'search-settings', 'volume-settings',
         'filter-settings', 'filter-restored', 'time-examples', 'image-controls', 'code-preview',
+        'theme-profile', 'theme-colors', 'rpc-account',
         'color-settings', 'color-picker', 'color-restored', 'voice-settings',
         'rule-settings', 'rule-inactive', 'rule-expanded', 'rule-preview', 'rule-dragging', 'rule-reordered',
-        'tag-create', 'tag-invalid', 'tag-filled', 'tag-list']) {
+        'tag-create', 'tag-invalid', 'tag-filled', 'tag-list',
+        'profile-name', 'profile-avatar', 'profile-details', ...(verifyFileDialogs ? ['profile-preview'] : [])]) {
         const image = await readFile(path.join(viewDir, frame + '.png'));
         await writeFile(path.join(evidence, frame + '.png'), image, { flag: 'wx' });
       }
@@ -624,6 +666,19 @@ try {
         !live.stdout.includes('PASS captured seek drag readback 30000 to 90000') ||
         !live.stdout.includes('PASS music-live original-component owned-silent-session'))
       throw Error('Incomplete live media and listener results.');
+    if (args.includes('--live-media')) {
+      const play = await execute(probe, ['--playlist', player],
+        { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
+      for (const marker of [
+        'PASS playing seeks advance from the accepted position until fresh player data',
+        'PASS original next, previous restart and previous track with Windows queue readback',
+        'PASS original shuffle on/off and repeat context/track/off, Windows readback and rendered control state',
+        'PASS native playlist buttons change pixels and restore their initial appearance',
+        'PASS previous preference off changes tracks mid-song and stale seek rejected',
+        'PASS playlist session and original controls retired'
+      ]) if (!play.stdout.includes(marker)) throw Error('Incomplete live playlist result ' + marker);
+      console.log(play.stdout.trim());
+    }
     if (!(await readFile(player)).equals(Buffer.from(imported)))
       throw Error('Panel interaction changed the installed plugin.');
     console.log(live.stdout.trim());

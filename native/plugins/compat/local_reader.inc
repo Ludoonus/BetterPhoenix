@@ -13,6 +13,36 @@ R"FILE(
         if (!match) throw TypeError("Expected a base64 data URL");
         return new Blob([Uint8Array.fromBase64(url.slice(comma+1))],{type:match[1]||"text/plain"});
     }
+    // The private cache is shared by this plugin's panels, menus and
+    // notices. A displayed frame can keep at most eight 512 px bitmaps.
+    // An object URL is usable only while its owning worker still holds it.
+    const pictures = new Map();
+    function panelImage(url, frame) {
+        if (typeof url !== "string") return;
+        const local = url.startsWith("blob:null/");
+        if (local ? !objectURLs.has(url) :
+            url.length > 524288 || !/^data:image\/(?:png|jpeg|gif|bmp|webp);base64,/i.test(url)) return;
+        const cached = pictures.get(url);
+        if (cached) {
+            cached.frame = frame;
+            return cached.image;
+        }
+        if (pictures.size >= 8) {
+            for (const [key, value] of pictures) if (value.frame !== frame) {
+                pictures.delete(key);
+                break;
+            }
+            if (pictures.size >= 8) return;
+        }
+        let image;
+        try {
+            const blob = local ? objectURLs.get(url) : inlineBlob(url);
+            image = decodeImage(blobData.get(blob).buffer, true);
+        } catch { /* Retain failed decodes too, until the source changes. */ }
+        pictures.set(url, { frame, image });
+        return image;
+    }
+
     class FileReader {
         #emit = events(this);
         #request = 0;

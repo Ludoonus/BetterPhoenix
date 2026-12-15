@@ -27,7 +27,7 @@ inline streams::InMemoryRandomAccessStream memory(const std::vector<uint8_t>& by
     return stream;
 }
 
-inline winrt::Windows::Media::Playback::MediaPlayer mutedPlayer() {
+inline winrt::Windows::Media::Playback::MediaPlayer mutedPlayer(bool playlist=false) {
     using namespace winrt::Windows;
     using namespace Media::Playback;
     const auto id = testPlayerId(GetCurrentProcessId());
@@ -43,22 +43,33 @@ inline winrt::Windows::Media::Playback::MediaPlayer mutedPlayer() {
     std::memcpy(&wav[36], "data", 4); put(40, length);
     MediaPlayer fixture;
     fixture.IsMuted(true);
-    MediaPlaybackItem item(Media::Core::MediaSource::CreateFromStream(memory(wav), L"audio/wav"));
-    auto details = item.GetDisplayProperties();
-    details.Type(Media::MediaPlaybackType::Music);
-    details.MusicProperties().Title(L"BetterPhoenix silent test");
-    details.MusicProperties().Artist(L"Local fixture");
-    details.MusicProperties().AlbumTitle(L"Offline album");
-    // A 2 x 2, 24-bit solid-color BMP. Keep the fixture entirely in memory.
-    std::vector<uint8_t> bitmap(70);
-    bitmap[0] = 'B'; bitmap[1] = 'M'; bitmap[2] = 70; bitmap[10] = 54; bitmap[14] = 40;
-    bitmap[18] = 2; bitmap[22] = 2; bitmap[26] = 1; bitmap[28] = 24;
-    for (int offset : {54, 57, 62, 65}) {
-        bitmap[offset] = 31; bitmap[offset + 1] = 87; bitmap[offset + 2] = 242;
-    }
-    details.Thumbnail(streams::RandomAccessStreamReference::CreateFromStream(memory(bitmap)));
-    item.ApplyDisplayProperties(details);
-    fixture.Source(item);
+    const auto makeItem=[&](const wchar_t* title) {
+        MediaPlaybackItem item(Media::Core::MediaSource::CreateFromStream(memory(wav), L"audio/wav"));
+        auto details = item.GetDisplayProperties();
+        details.Type(Media::MediaPlaybackType::Music);
+        details.MusicProperties().Title(title);
+        details.MusicProperties().Artist(L"Local fixture");
+        details.MusicProperties().AlbumTitle(L"Offline album");
+        // A 2 x 2, 24-bit solid-color BMP. Keep the fixture entirely in memory.
+        std::vector<uint8_t> bitmap(70);
+        bitmap[0] = 'B'; bitmap[1] = 'M'; bitmap[2] = 70; bitmap[10] = 54; bitmap[14] = 40;
+        bitmap[18] = 2; bitmap[22] = 2; bitmap[26] = 1; bitmap[28] = 24;
+        for (int offset : {54, 57, 62, 65}) {
+            bitmap[offset] = 31; bitmap[offset + 1] = 87; bitmap[offset + 2] = 242;
+        }
+        details.Thumbnail(streams::RandomAccessStreamReference::CreateFromStream(memory(bitmap)));
+        item.ApplyDisplayProperties(details);
+        return item;
+    };
+    auto item=makeItem(L"BetterPhoenix silent test");
+    if (playlist) {
+        MediaPlaybackList queue;
+        queue.Items().Append(makeItem(L"Earlier local track"));
+        queue.Items().Append(item);
+        queue.Items().Append(makeItem(L"Next local track"));
+        queue.StartingItem(item);
+        fixture.Source(queue);
+    } else fixture.Source(item);
     return fixture;
 }
 } // namespace bp::test

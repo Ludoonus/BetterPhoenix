@@ -6,9 +6,9 @@ import { parse } from "./markup";
 import { useStateFromStores } from "./hooks";
 import { Modal, openModal, closeModal, openModalLazy, closeAllModals, modalComponents } from "./modals";
 import { components as Menu } from "./menu";
-import { Checkbox, SearchableSelect, Select, TextArea, TextInput } from "./inputs";
+import { Checkbox, SearchableSelect, Select, TabBar, TextArea, TextInput } from "./inputs";
 import { ColorPicker } from "./bd-settings";
-export { React, Checkbox, SearchableSelect, Select, TextArea, TextInput, ColorPicker };
+export { React, Checkbox, SearchableSelect, Select, TabBar, TextArea, TextInput, ColorPicker };
 export const {
     useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState
 } = React;
@@ -21,7 +21,20 @@ export function showToast({ text, variant, position, duration, icon, iconColor }
         position, timeout: duration, icon, iconColor
     });
 }
+// A user can be visible before any profile has been loaded. Never request
+// a profile or manufacture one when the host has no matching snapshot.
+export const DisplayProfileUtils = {
+    getDisplayProfile(userId, guildId) {
+        const store = globalThis.BdApi.Webpack.getStore("UserProfileStore");
+        return (guildId == null ? null : store?.getGuildMemberProfile?.(userId, guildId))
+            ?? store?.getUserProfile?.(userId) ?? null;
+    }
+};
+
 export const UserSettingsProtoStore = globalThis.BdApi.Webpack.getStore("UserSettingsProtoStore");
+export const AuthenticationStore = globalThis.BdApi.Webpack.getStore("AuthenticationStore");
+export const UserStore = globalThis.BdApi.Webpack.getStore("UserStore");
+export const UserProfileStore = globalThis.BdApi.Webpack.getStore("UserProfileStore");
 export const GuildStore = globalThis.BdApi.Webpack.getStore("GuildStore");
 export const RelationshipStore = globalThis.BdApi.Webpack.getStore("RelationshipStore");
 export const PresenceStore = globalThis.BdApi.Webpack.getStore("PresenceStore");
@@ -155,7 +168,8 @@ modules.set("parser", Parser);
 modules.set("flux", Flux);
 modules.set("context-menu", ContextMenuApi);
 modules.set("menu-components", Menu);
-modules.set("common", { showToast, Clickable, Tooltip, Slider, ColorPicker, Checkbox, SearchableSelect, Select, TextArea, TextInput, useStateFromStores });
+modules.set("profile-utils", DisplayProfileUtils);
+modules.set("common", { showToast, Clickable, Tooltip, Slider, ColorPicker, Checkbox, SearchableSelect, Select, TabBar, TextArea, TextInput, useStateFromStores });
 modules.set("button-classes", {
     button: "bp-button", buttonWrapper: "bp-button-wrapper", notificationDot: "bp-notification-dot"
 });

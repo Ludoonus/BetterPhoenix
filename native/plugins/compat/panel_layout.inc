@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Evaluated once per styled document. Only the runtime holds this closure.
-R"panel(((nativeColor,wrappedHeight,nativeFamily) => {
+R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage) => {
     let defaults = {
         "--background-base-low": "#242429", "--background-base-lower": "#1c1c1f", "--brand-500": "#5865f2",
         "--text-strong": "#f2f3f5", "--text-default": "#dbdee1",
@@ -131,6 +131,7 @@ R"panel(    function declarations(entries) {
             const result=/!important$/i.test(value) ? important : normal;
             value=value.replace(/\s*!important$/i,"");
             if (name.startsWith("border") && setBorder(result,name,value)) continue;
+            if (name==="flex" && !value.includes("var(")) { flexDeclaration(result,value); continue; }
             // white-space and text-wrap set the same wrapping longhand.
             // Resolve their order before inheritance, including !important.
             if (name==="white-space" || name==="text-wrap") {
@@ -161,8 +162,10 @@ R"panel(    function declarations(entries) {
         return {normal, important:Reflect.ownKeys(important).length ? important : null};
     }
 )panel"
+#include "media_queries.inc"
 #include "selectors.inc"
 #include "panel_grid.inc"
+#include "panel_flex.inc"
 R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>hover?.includes(node),true);
     // Pseudo-elements participate in the stylesheet cascade only. Match the
     // originating field with the normal selector engine, without creating a
@@ -186,14 +189,14 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
                 if (result.length >= limit) throw Error("Too many panel selectors");
                 if (!cache.has(raw)) cache.set(raw,styleRule(raw));
                 const rule=cache.get(raw);
-                if (rule) result.push({...rule,props});
+                if (rule) result.push({...rule,props,media});
             }
         }
         // Keep declarations before and after nested rules in source order.
         // Grouped parents contribute their strongest specificity. An unknown
         // at-rule never promotes its descendants into the surrounding panel.
-        const stack = [];
-        let selectors = [], body = [], start = 0, expanded = 0;
+        const stack = [], roots=new Map();
+        let selectors = [], body = [], start = 0, expanded = 0, media=null, depth=0, tests=0;
         css = css.replace(/\/\*[\s\S]*?\*\//g,"");
         const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[{};]/g;
         for (const token of css.matchAll(tokens)) {
@@ -206,15 +209,30 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
             emit(selectors,body);
             body=[];
             if (ch==="}") {
-                selectors=stack.pop() ?? [];
+                ({selectors, media, depth}=stack.pop() ?? {selectors:[],media:null,depth:0});
                 continue;
             }
             if (stack.length>=16) throw Error("Panel CSS nesting is too deep");
-            stack.push(selectors);
+            stack.push({selectors,media,depth});
+            if (/^@media(?:\s|\()/i.test(part)) {
+                // Desktop compilation preserves order by wrapping individual
+                // rules. Do not charge the same condition as a selector.
+                const outer=media, groups=outer ? (outer.children??=new Map()) : roots;
+                if (!groups.has(part)) {
+                    if (++tests>limit) throw Error("Too many panel conditions");
+                    const query=compileMediaQuery(part.slice(6).trim());
+                    groups.set(part,outer ? {
+                        needs:outer.needs|query.needs,
+                        matches:(w,h,light,r)=>outer.matches(w,h,light,r) && query.matches(w,h,light,r)
+                    } : query);
+                }
+                media=groups.get(part);
+                continue;
+            }
             const next=[];
-            const nested=stack.length>1;
+            const nested=depth++>0;
             const scope=selectors.length>1 ? ":is("+selectors.join(",")+")" : selectors[0];
-            if (!nested || (scope && stack.length<=7)) for (const raw of matcher.list(part)) {
+            if (!nested || (scope && depth<=7)) for (const raw of matcher.list(part)) {
                 const child=raw.trim();
                 if (!child || child.startsWith("@") || (nested && /^&[\w-]/.test(child))) {
                     next.length=0;
@@ -430,11 +448,37 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         return dialog && (node.tagName==="INPUT" || node.tagName==="TEXTAREA") &&
             field.placeholder && !String(field.value??node.value??field.defaultValue??"");
     }
+    let imageFrame;
+    const imageFit=["fill","contain","cover","none","scale-down"];
+    // Percentages use the space left over after object-fit (negative for
+    // a crop). The renderer knows the intrinsic dimensions of media covers.
+    function imagePosition(raw,fs) {
+        if (!raw || raw.length>512) return;
+        const parts=raw.trim().toLowerCase().split(/\s+/);
+        const x=v=>v==="left" || v==="right", y=v=>v==="top" || v==="bottom";
+        const offset=v=>/^(?:0|-?(?:\d+\.?\d*|\.\d+)(?:%|px|em|rem))$/.test(v) && Math.abs(parseFloat(v))<=4096;
+        const pair=(v,reverse=false)=>{
+            const anchor=reverse ? 1 : 0, dir=reverse ? -1 : 1;
+            return v.endsWith("%") ? [anchor+dir*parseFloat(v)/100,0] : [anchor,dir*pixels(v,fs,0)];
+        };
+        let [a,b,c,d]=parts;
+        if (parts.length===4) {
+            if (y(a) && x(c)) [a,b,c,d]=[c,d,a,b];
+            if (x(a) && y(c) && offset(b) && offset(d)) return [...pair(b,a==="right"),...pair(d,c==="bottom")];
+            return;
+        }
+        if (parts.length>2) return;
+        b??="center";
+        if ((a==="center" || y(a)) && (b==="center" || x(b))) [a,b]=[b,a];
+        if (!(x(a) || a==="center" || offset(a)) || !(y(b) || b==="center" || offset(b))) return;
+        const axis=v=>v==="center" ? [.5,0] : x(v) || y(v) ? [+(v==="right" || v==="bottom"),0] : pair(v);
+        return [...axis(a),...axis(b)];
+    }
     function tree(node, parent, depth, budget) {
         if (depth>48 || --budget.nodes<0) throw Error("Panel tree limit");
         if (hiddenNode(node)) return;
         const style = Object.create(parent?.vars ?? defaults);
-        if (node.tagName==="SVG") for (const dim of ["width","height"]) {
+        if (node.tagName==="SVG" || node.tagName==="IMG") for (const dim of ["width","height"]) {
             if (node.props?.[dim]!=null) style[dim]=String(node.props[dim]);
         }
         if (node.props?.opacity!=null && ["SVG","PATH","G","RECT","CIRCLE"].includes(node.tagName))
@@ -468,6 +512,7 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         }
         const item = {node,style,vars,tag:node.tagName,props:node.props||node,children:[],order:-budget.nodes,
             pointer:style["pointer-events"] ?? parent?.pointer,
+            accent:style["accent-color"] ?? parent?.accent,
             wrapMode:style["text-wrap-mode"] ?? parent?.wrapMode,
             hidden:style.visibility==="hidden" || (style.visibility!=="visible" && parent?.hidden),
             inert:parent?.inert || !!(node.props||node).inert,
@@ -479,6 +524,13 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         if (hint) item.hint=hintText(item,hint,hintPriority);
         applyMotion(item,parent);
         item.border=borders(item);
+        if (item.tag==="IMG" && !item.hidden) {
+            const src=item.props.src ?? node.src;
+            if (src==="betterphoenix:media/cover") item.cover=true;
+            else if (localImage && typeof src==="string" && /^(?:blob:null\/|data:image\/)/i.test(src)) {
+                item.image=localImage(src,imageFrame??={});
+            }
+        }
         // A label such as {count} followed by a literal is a single text
         // run. Keep the DOM intact for queries and React reconciliation.
         if (node.childNodes?.length && node.childNodes.every(c=>c.nodeType===3)) {
@@ -612,9 +664,16 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         }
         let h=px(s.height,height,stretch??0);
         let w=cellWidth ?? px(s.width,width,img&&h ? h : width-ml-mr);
-        if (img && !h) h=w;
+        if (item.image) {
+            const [nw,nh]=item.image;
+            const intrinsic=h ? Math.max(0,h-pt-pb)*nw/nh : nw;
+            if (cellWidth==null && (s.width==null || s.width==="auto"))
+                w=Math.min(width-ml-mr,intrinsic+pl+pr);
+        } else if (img && !h) h=w;
         w=Math.max(0,px(s["min-width"]),Math.min(w,px(s["max-width"],width,Infinity)));
         if (item.border) w=Math.max(w,pl+pr);
+        if (item.image && !h && (s.height==null || s.height==="auto"))
+            h=Math.max(0,w-pl-pr)*item.image[1]/item.image[0]+pt+pb;
         // Intrinsic sizing for a flex row of labels and fixed-width icons.
         if (row && s.width==="fit-content" && children.length && wrappedHeight) {
             let natural=pl+pr+gap*(children.length-1);
@@ -649,6 +708,10 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
                         pixels(cs["padding-"+side],c.fs,inside)+pixels(style["margin-"+side],child.fs,inside),0);
                 }
             }
+            if (c.image) {
+                const fixedHeight=pixels(cs.height,c.fs,h,-1);
+                return fixedHeight<0 ? Math.min(inside,c.image[0]) : fixedHeight*c.image[0]/c.image[1];
+            }
             if (c.tag==="IMG"||c.tag==="SVG") return pixels(cs.height,c.fs,h,-1);
             return -1;
         });
@@ -657,14 +720,9 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         const auto=fixed.filter(x=>x<0).length;
         let offset=0, stepGap=gap;
         if (row && !auto && flow.length) {
-            const count=flow.length;
-            switch (s["justify-content"]) {
-            case "end": case "flex-end": offset=space; break;
-            case "center": offset=space/2; break;
-            case "space-between": if (count>1) stepGap+=space/(count-1); break;
-            case "space-around": stepGap+=space/count; offset=space/(2*count); break;
-            case "space-evenly": offset=space/(count+1); stepGap+=offset; break;
-            }
+            const spacePair=distributeSpace(s["justify-content"],space,flow.length);
+            offset=spacePair[0];
+            stepGap+=spacePair[1];
         }
         const lineHeight=text && /(?:px|rem|em|%)$/.test(s["line-height"]) ? px(s["line-height"],fs) : 0;
         let used=text ? lineHeight||Math.ceil((item.hint?.fs??fs)*1.3) : range ? 24 : 0;
@@ -685,7 +743,9 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         const wrapInline=row && !flex && !item.columns && item.wrapMode!=="nowrap";
         let lineTop=0;
         const gridHeight=grid ? gridLayout(item,flow,inside,h,pl,pt) : undefined;
-        if (gridHeight!=null) used=gridHeight;
+        const lines=flex && row ? flexRows(item,flow,fixed,inside,h,pl,gap) : undefined;
+        if (lines) used=lines.used;
+        else if (gridHeight!=null) used=gridHeight;
         else if (!img) for (let i=0;i<flow.length;i++) {
             const c=flow[i];
             // Percentage widths use the containing block as their basis,
@@ -697,7 +757,10 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
                 lineTop=used;
                 offset=0;
             }
-            c.x+=pl+(row ? offset : s["align-items"]==="center" ? (inside-c.outerW)/2 : 0);
+            const self=c.style["align-self"];
+            const align=self && self!=="auto" ? self : s["align-items"];
+            c.x+=pl+(row ? offset : align==="center" ? (inside-c.outerW)/2 :
+                (align==="flex-end" || align==="end") ? inside-c.outerW : 0);
             c.y+=pt+(row?lineTop:offset);
             if (row) {
                 used=Math.max(used,lineTop+c.outerH);
@@ -713,8 +776,12 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         if (item.border) h=Math.max(h,pt+pb);
         if(gridHeight==null && !row && flow.length && flow.at(-1).style["margin-top"]==="auto")
             flow.at(-1).y+=Math.max(0,h-pt-pb-used);
-        if(row && s["align-items"]==="center") for(const c of flow)
-            c.y+=(h-pt-pb-c.outerH)/2;
+        if (lines) lines.place(pt,h-pt-pb);
+        else if (row) for (const c of flow) alignRow(c,s,h-pt-pb);
+        else if (flex && flow.length && flow.at(-1).style["margin-top"]!=="auto") {
+            const [start,extra]=distributeSpace(s["justify-content"],h-pt-pb-used,flow.length);
+            if (start || extra) for (const [index,c] of flow.entries()) c.y+=start+index*extra;
+        }
         for(const c of children) if(c.style.position==="absolute") {
             const cs=c.style;
             const inset=(name,span)=>cs[name]==null || cs[name]==="auto" ? null : pixels(cs[name],c.fs,span);
@@ -744,7 +811,7 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
                 c.align=1;
             }
         }
-        if (text && (pl||pt||pr||pb)) item.content=[pl,pt,inside,Math.max(0,h-pt-pb)];
+        if ((text||item.image||item.cover) && (pl||pt||pr||pb)) item.content=[pl,pt,inside,Math.max(0,h-pt-pb)];
         const shift=item.shift;
         let dx=shift ? Math.max(-4096,Math.min(4096,shift[0]+shift[1]*w)) : 0;
         let dy=shift ? Math.max(-4096,Math.min(4096,shift[2]+shift[3]*h)) : 0;
@@ -807,7 +874,8 @@ R"panel(    function orderedChildren({children,style}) {
         const context=!!(props.onContextMenu||node.oncontextmenu||node.listeners?.contextmenu?.length);
         const tab=Number(props.tabIndex??0);
         const enabled=!props.disabled && String(props["aria-disabled"])!=="true";
-        const focusable=!popupRoot && enabled && tab>=0 &&
+        const tabList=props.role==="tab" && ancestors.find(n=>(n.props||n).role==="tablist");
+        const focusable=!popupRoot && enabled && (tab>=0 || tabList) &&
             (action||context||tag==="BUTTON"||props.tabIndex!=null) &&
             !path.some(n => { const p=n.props||n; return p.inert || String(p["aria-hidden"])==="true"; });
         const hint=!popupRoot && (props.title!=null || props.onMouseEnter || props.onMouseLeave ||
@@ -831,15 +899,16 @@ R"panel(    function orderedChildren({children,style}) {
             const check=inputCheck || props.role==="switch" || props.role==="checkbox" || props.role==="radio";
             const expanded=props["aria-expanded"]!=null;
             const role=item.file ? "file" : field ? (props.type==="hotkey" || node.bpKeyInput ? "hotkey" : "textbox") :
-                item.range ? "slider" : inputCheck ? "checkbox" : check ? props.role :
+                item.range ? "slider" : inputCheck ? "checkbox" : check ? props.role : props.role==="tab" ? "tab" :
                 props.role==="link" || tag==="A" ? "link" : expanded ? "disclosure" : "button";
             const value=field ? item.field??"" : item.range ? String(props["aria-valuetext"]??props.value??props.min??0).slice(0,128)
                 : check ? String(inputCheck ? !!(props.checked??node.checked??props.defaultChecked) : props["aria-checked"]??false).slice(0,8)
+                : props.role==="tab" ? String(props["aria-selected"]??false).slice(0,5)
                 : expanded ? String(props["aria-expanded"]).slice(0,5) : "";
             const label=id ? (item.dateKind ?
                 String(props["aria-label"]||props.title||legend?.text||dateLabels[item.dateKind]).slice(0,256) :
                 controlName(item)||legend?.text||"") : "";
-            const hit={x,y,w,h,node,path,column,order:item.order,branch:item.branch,submenu:item.submenu,action:enabled&&action,context:enabled&&context,tab,id,role,value,
+            const hit={x,y,w,h,node,path,column,order:item.order,branch:item.branch,submenu:item.submenu,action:enabled&&action,context:enabled&&context,tab,tabList,id,role,value,
                 dragId,
                 hand:enabled && (action || dragSource || s.cursor==="pointer"),label,inputCheck,range:enabled&&item.range?controlIds.get(node):0};
             if (hit.range && !popupRoot && typeof props.renderValueHint==="function") {
@@ -862,16 +931,29 @@ R"panel(    function orderedChildren({children,style}) {
                 [x+w*(1-scale)/2,y+h*(1-scale)/2,w*scale,h*scale] : rect;
             svg(item,bounds,ops);
         } else if (tag==="IMG") {
-            if(props.src==="betterphoenix:media/cover") ops.push([3,...rect,0,radius,item.brightness]);
+            if (item.cover || item.image) {
+                const [dx,dy,width,height]=item.content ?? [0,0,w,h];
+                const inner=Math.max(0,radius-Math.min(dx,dy));
+                const fit=Math.max(0,imageFit.indexOf(s["object-fit"]));
+                ops.push([item.cover?3:8,x+dx,y+dy,width,height,0,inner,item.brightness,fit,item.image,
+                    imagePosition(s["object-position"],fs)]);
+            }
         } else if (item.range && s.appearance!=="none") {
             const min=Number(props.min??0),max=Number(props.max??100);
-            const fraction=Math.min(1,Math.max(0,(Number(props.value??min)-min)/(max-min||1)));
+            // A native range needs a visible thumb at both limits. Sliders
+            // with a plugin-owned track opt out with appearance: none.
+            const value=Number(props.value??min);
+            const fraction=max>min && Number.isFinite(value) ?
+                Math.min(1,Math.max(0,(value-min)/(max-min))) : 0;
             const bar=y+h/2-1.5;
+            const active=color(item.accent) ?? color(item.vars["--interactive-icon-active"]) ?? color("#f2f3f5");
             ops.push([0,x,bar,w,3,color("#ffffff33"),1.5]);
-            if (fraction>0) ops.push([0,x,bar,w*fraction,3,color(item.vars["--interactive-icon-active"]),1.5]);
-            if (popupRoot) {
-                const pos=Math.max(0,Math.min(w-10,w*fraction-5));
-                ops.push([0,x+pos,bar-5,10,13,color("#ffffff"),4]);
+            if (fraction>0) ops.push([0,x,bar,w*fraction,3,active,1.5]);
+            const tw=Math.min(w,popupRoot?10:14),th=Math.min(h,popupRoot?13:14);
+            if (tw>0 && th>0) {
+                const pos=Math.min(w-tw,Math.max(0,w*fraction-tw/2));
+                ops.push([0,x+pos,y+(h-th)/2,tw,th,popupRoot?color("#ffffff"):active,
+                    popupRoot?4:Math.min(tw,th)/2]);
             }
         } else {
             if (text) {
@@ -960,6 +1042,40 @@ R"panel(    function orderedChildren({children,style}) {
     // The host can prepare an approved sheet before starting the frame.
     // Keep selector closures local to this renderer (hover, focus, root).
     let preparedCss="", preparedRules=[];
+    let compiled=[], conditions=[], mediaNeeds=0, mediaW,mediaH,mediaLight,mediaReduced;
+    function useRules(css,overrides,reduced) {
+        const changed=css!==sheet || overrides!==userSheet;
+        if (changed) {
+            prepare(overrides);
+            compiled=parse(css).concat(preparedRules).sort((a,b)=>a.score-b.score);
+            const seen=new Set();
+            for (const rule of compiled) if (rule.media) seen.add(rule.media);
+            conditions=Array.from(seen);
+            mediaNeeds=0;
+            for (const condition of conditions) mediaNeeds|=condition.needs;
+            sheet=css;
+            userSheet=overrides;
+        }
+        if (!changed && !mediaNeeds) return;
+        const size=mediaNeeds&mediaSize, motion=mediaNeeds&mediaMotion, theme=mediaNeeds&mediaScheme;
+        const light=!!theme && !!document.documentElement?.classList?.contains("theme-light");
+        if (!changed && !(size && (mediaW!==window.innerWidth || mediaH!==window.innerHeight)) &&
+            !(motion && mediaReduced!==reduced) && !(theme && mediaLight!==light)) return;
+        if (size) { mediaW=window.innerWidth; mediaH=window.innerHeight; }
+        mediaLight=light;
+        mediaReduced=reduced;
+        let update=changed;
+        for (const condition of conditions) {
+            const active=condition.matches(mediaW,mediaH,light,reduced);
+            if (condition.active!==active) update=true;
+            condition.active=active;
+        }
+        if (!update) return;
+        const sorted=conditions.length ? compiled.filter(r=>!r.media || r.media.active) : compiled;
+        rules=matcher.index(sorted);
+        colors.clear();
+        hoverSelectors=matcher.index([...new Set(sorted.flatMap(r=>r.hovers))]);
+    }
     function prepare(css) {
         if (css===preparedCss) return;
         const next=css ? parse(css,1024) : [];
@@ -972,6 +1088,7 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         measures=0;
         lookups=0;
         frameTime=now;
+        imageFrame=undefined;
         moving=false;
         reduceMotion=reduced || popup || !!detached;
         hits=[];
@@ -982,15 +1099,7 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         if(popup && popupRoot!==document.popup) { popupRoot=document.popup; menuPath=[]; setHover(undefined); }
         const css=(detached?detached.baseCss:popup?menuCss:"")+document.head.childNodes.filter(n=>n.tagName==="STYLE").map(n=>n.textContent).join("\n");
         if(css.length>131072) throw Error("Stylesheet too large");
-        if(css!==sheet || overrides!==userSheet) {
-            prepare(overrides);
-            const sorted=parse(css).concat(preparedRules).sort((a,b)=>a.score-b.score);
-            rules=matcher.index(sorted);
-            colors.clear();
-            userSheet=overrides;
-            hoverSelectors=matcher.index([...new Set(sorted.flatMap(r=>r.hovers))]);
-            sheet=css;
-        }
+        useRules(css,overrides,reduced);
         const next=(!popup && !detached) ? document.bpDialog : undefined;
         if (next!==dialog) {
             if (scroll) scroll.focus=focused;
@@ -1277,16 +1386,36 @@ R"panel(    function send(node,prop,value) {
         if (node) send(node,"onFocus",{type:"focus",target:node,currentTarget:node,relatedTarget:previous});
         return true;
     }
-    function keyboard(key,id) {
-        if (key==="blur") return focus(null);
+)panel"
+R"panel(    function keyboard(key,id) {
+        if (key==="blur") {
+            // Windows may deactivate the dialog while its owner is still
+            // visible. Keep a control id, never a detached component.
+            if (scroll && focused) scroll.returnId=controlIds.get(focused);
+            return focus(null);
+        }
         if (dialog) {
             if (dialog!==document.bpDialog) return false;
             if (key==="Escape") { dialog.dismiss(); return true; }
             if (scrollKey(key)) return true;
         }
-        const choices=hits.filter(h=>h.id && h.node.isConnected && !(h.node.props||h.node).disabled)
-            .sort((a,b)=>(a.tab||Infinity)-(b.tab||Infinity) || a.order-b.order);
-        const hit=choices.find(h=>id ? h.id===id : h.node===focused);
+        // Keep every enabled tab addressable by accessibility clients. Only one
+        // tab per group participates in sequential keyboard focus.
+        const controls=hits.filter(h=>h.id && h.node.isConnected && !(h.node.props||h.node).disabled);
+        const hit=controls.find(h=>id ? h.id===id : h.node===focused);
+        const groups=new Map();
+        for (const h of controls) if (h.tabList) {
+            let group=groups.get(h.tabList);
+            if (!group) groups.set(h.tabList,group=[]);
+            group.push(h);
+        }
+        const stops=new Set();
+        for (const group of groups.values()) {
+            group.sort((a,b)=>a.order-b.order);
+            stops.add(group.find(h=>h.value==="true") || group.find(h=>h.tab>=0) || group[0]);
+        }
+        const choices=controls.filter(h=>!h.tabList || stops.has(h))
+            .sort((a,b)=>(a.tab>0?a.tab:Infinity)-(b.tab>0?b.tab:Infinity) || a.order-b.order);
         if (id && !hit) return false;
         if (dialog && hit && (key==="Enter" || key===" " || key==="ContextMenu") &&
             (hit.y<0 || hit.y+hit.h>scroll.page)) {
@@ -1297,7 +1426,14 @@ R"panel(    function send(node,prop,value) {
             return true;
         }
         if (!choices.length) return focus(null);
-        if (key==="focus") return focus((hit||choices[0]).node);
+        if (key==="focus") {
+            // Explicit accessibility focus wins. Only restore a control
+            // that still participates in this dialog's current tab order.
+            const previous=scroll?.returnId;
+            if (scroll) scroll.returnId=0;
+            const resume=previous && choices.find(h=>h.id===previous);
+            return focus((hit||resume||choices[0]).node);
+        }
         const node=hit?.node;
         const backwards=key==="BackTab";
         const e={type:"keydown",key:backwards?"Tab":key,shiftKey:backwards,target:node,currentTarget:node,
@@ -1306,8 +1442,23 @@ R"panel(    function send(node,prop,value) {
             send(node,"onKeyDown",e);
             if (e.defaultPrevented || !node.isConnected || (node.props||node).disabled) return true;
         }
+        if (hit?.tabList && !id) {
+            const group=groups.get(hit.tabList), list=hit.tabList.props||hit.tabList;
+            const vertical=list["aria-orientation"]==="vertical";
+            const previous=vertical ? "ArrowUp" : "ArrowLeft", next=vertical ? "ArrowDown" : "ArrowRight";
+            if (key===previous || key===next || key==="Home" || key==="End") {
+                const index=key==="Home" ? 0 : key==="End" ? group.length-1 :
+                    (group.indexOf(hit)+(key===previous?-1:1)+group.length)%group.length;
+                const target=group[index], node=target.node;
+                focus(node);
+                if (node.isConnected && target.action && !(node.props||node).disabled && target.value!=="true")
+                    send(node,"onClick",{...e,type:"click",target:node,currentTarget:node,button:0,detail:0,
+                        clientX:target.x+target.w/2,clientY:target.y+target.h/2});
+                return true;
+            }
+        }
         if (key==="Tab" || backwards) {
-            const at=choices.indexOf(hit);
+            const at=hit?.tabList ? choices.findIndex(h=>h.tabList===hit.tabList) : choices.indexOf(hit);
             const next=!backwards ? at+1 : at<=0 ? choices.length-1 : at-1;
             return focus(choices[next%choices.length].node);
         }
@@ -1396,6 +1547,7 @@ R"panel(    function send(node,prop,value) {
         const {node}=hit;
         const context=type==="context";
         if (hit.branch && (type==="enter" || type==="click")) return enterBranch(hit);
+        if (!context && type==="click" && hit.tabList) focus(node);
         if (!context && type==="click" && isField(hit)) return beginEdit(hit);
         if(!context && hit.range) return type!=="enter" && moveRange(hit,x,type);
         if(type==="drag") return false;
@@ -1414,7 +1566,7 @@ R"panel(    // Reuse the compiled user rules on demand. Count selector matches i
             styleRoot!==(document.bpDialog || document.body) || !preparedRules.length) return null;
         const counts=new Uint16Array(preparedRules.length);
         const ids=new Map(preparedRules.map((rule,n)=>[rule,n]));
-        const candidates=matcher.index(preparedRules);
+        const candidates=matcher.index(preparedRules.filter(r=>!r.media || r.media.active));
         matcher.beginPass();
         // This extra pass is optional. Refuse a partial total rather than
         // spending a worker turn on a large, entirely unindexed product.

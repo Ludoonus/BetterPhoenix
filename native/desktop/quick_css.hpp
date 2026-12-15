@@ -2,6 +2,7 @@
 #pragma once
 #include "core.hpp"
 #include "../css_palette.hpp"
+#include "../css_neutral.hpp"
 #include "css_media.hpp"
 #include "panel_css.hpp"
 #include "navigation_css.hpp"
@@ -134,8 +135,10 @@ inline std::string resolve(const std::string& value, const Variables& vars,const
     return expand(expand,value,0,vars);
 }
 
-enum class Target { desktop, paletteOnly, linkedPreview };
+enum class Target { desktop, paletteOnly, linkedPreview, pluginPalette };
 inline Result compile(const Theme& base, const std::string& source, Target target=Target::desktop, bool profile=false, Trace* trace=nullptr) {
+    const bool plugin=target==Target::pluginPalette;
+    if (plugin) target=Target::paletteOnly;
     if (trace) *trace=Trace{};
     unsigned activeSheet=0;
     const auto origin=[&] { return trace ? trace->active : 0u; };
@@ -182,9 +185,25 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         if (value.important!=old.important ? value.important : value.rank>=old.rank)
             it->second=std::move(value);
     };
+    // Runtime media rules apply to plugin-owned views. Keep them out of
+    // all static native projections, even when the selector is :root.
+    std::string mediaPrefix;
+    unsigned mediaDepth=0;
+    auto underMedia=[&](std::string_view raw,auto&& visit) {
+        if (target==Target::paletteOnly || mediaDepth>=8) return false;
+        const auto query=css_media::panelCondition(raw);
+        if (query.empty()) return false;
+        const auto previous=mediaPrefix.size();
+        mediaPrefix+="@media "+query+"{";
+        ++mediaDepth;
+        visit();
+        --mediaDepth;
+        mediaPrefix.resize(previous);
+        return true;
+    };
     auto emitPanel=[&](const std::string& selectors,const std::string& properties,unsigned count,bool root) {
         if (properties.empty()) return;
-        const auto rule=selectors+"{"+properties+"}\n";
+        const auto rule=mediaPrefix+selectors+"{"+properties+"}"+std::string(mediaDepth,'}')+"\n";
         if (root) {
             if (++roots>128 || rootCss.size()+rule.size()>maxPanelRootBytes)
                 fail("Use up to 128 root rules and 64 KiB of compiled root styles.");
@@ -235,9 +254,9 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         bool panelEligible=target!=Target::paletteOnly;
         syntax::selectors(raw,[&](std::string_view part) {
             if (part.empty()) fail("Missing selector.");
-            if (!nesting && !group) match.root=std::max(match.root,syntax::rootMatch(part,mode));
-            if (!nesting && part=="body") match.body=2;
-            if (!nesting && !group && !surfaceLimit) {
+            if (!nesting && !group && !mediaDepth) match.root=std::max(match.root,syntax::rootMatch(part,mode));
+            if (!nesting && !mediaDepth && part=="body") match.body=2;
+            if (!plugin && !nesting && !group && !mediaDepth && !surfaceLimit) {
                 if (const auto candidate=surface::match(part,mode)) {
                     if (subjects.size()<32) subjects.push_back(*candidate);
                     else { gap(start,"surface selector limit"); surfaceLimit=true; }
@@ -248,7 +267,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 panelEligible=false;
                 return;
             }
-            if (!nesting) linkRank=std::max(linkRank,navigation::specificity(part));
+            if (!nesting && !mediaDepth) linkRank=std::max(linkRank,navigation::specificity(part));
             if (!selectors.empty()) selectors+=',';
             selectors+=part=="html" ? ":root" : part;
             ++count;
@@ -258,14 +277,14 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         // of whether the plugin renderer understands pseudo-elements.
         const bool pseudo=raw.ends_with("::before") || raw.ends_with("::after");
         const auto subject=std::string_view(raw).substr(0,pseudo ? raw.rfind("::") : raw.size());
-        const bool layer=!nesting && !group && target!=Target::paletteOnly && raw.size()<=512 &&
+        const bool layer=!nesting && !group && !mediaDepth && target!=Target::paletteOnly && raw.size()<=512 &&
             subject.find_first_of(",:")==subject.npos && panel::selector(subject);
         if (!panelEligible && !match.root && !match.body && !layer && subjects.empty()) {
             gap(start,raw);
             reader.skipBlock();
             return;
         }
-        const bool root=!nesting && (raw==":root" || raw=="html");
+        const bool root=!nesting && !mediaDepth && (raw==":root" || raw=="html");
         auto flush=[&] {
             if (properties.empty()) return;
             if (trace && !result.panelLimited && !trace->panelTruncated) {
@@ -290,6 +309,20 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             }
             start=item.line;
             if (item.end=='{') {
+                if (panelEligible && nesting<6 && !group) {
+                    const auto nested=phoenix_theme::LowerAscii(trim(item.text));
+                    if (nested.starts_with("@media") && nested.size()>6 &&
+                        std::string_view(" (\t\r\n\f").find(nested[6])!=std::string_view::npos) {
+                        flush();
+                        if (!underMedia(std::string_view(nested).substr(6),[&] {
+                            self(self,reader,selectors,group,nesting+1);
+                        })) {
+                            gap(start,nested);
+                            reader.skipBlock();
+                        }
+                        continue;
+                    }
+                }
                 const auto child=panelEligible && nesting<6 ? nestedSelectors(selectors,count,item.text) : std::string{};
                 if (child.empty()) {
                     gap(start,trim(item.text));
@@ -419,8 +452,11 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                     else reader.skipBlock();
                     continue;
                 }
+                if (!group && underMedia(std::string_view(lower).substr(6),[&] {
+                    self(self,reader,depth+1,group);
+                })) continue;
             }
-            if (!group && name=="@property") {
+            if (!group && !mediaDepth && name=="@property") {
                 const auto key=trim(raw.substr(name.size()));
                 auto registration=syntax::readProperty(reader,start);
                 if (!panel::variable(key) || key.size()>128 || !registration) gap(start,raw);
@@ -430,7 +466,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 }
                 continue;
             }
-            if (!group && name=="@container") {
+            if (!group && !mediaDepth && name=="@container") {
                 const auto q=syntax::query(raw);
                 if (panel::variable(q.property)) {
                     if (queries.size()>256) fail("Too many container queries.");
@@ -760,23 +796,23 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         ++result.mapped;
     };
     for (size_t slot=0;slot<std::size(aliases);++slot) {
-        bool mapped=false;
-        for (const auto* key:aliases[slot]) {
+        const auto mapToken=[&](const std::string& key,bool channels=false) {
             const bool onBody=bodyVars.contains(key);
             const auto& scope=onBody ? bodyVars : vars;
             const auto it=scope.find(key);
-            if (it==scope.end()) continue;
+            if (it==scope.end()) return false;
             const auto& declaration=it->second;
             start=declaration.line;
-            const bool optional=std::string_view(key)=="--main-color";
+            const bool optional=key=="--main-color";
             std::string value;
             try { value=resolve(declaration.value,scope,onBody ? &vars : nullptr); }
             catch (const std::runtime_error& e) {
-                if (declaration.scoped) { gap(start,key,declaration.origin); continue; }
-                if (optional) continue;
+                if (plugin || declaration.scoped) { gap(start,key,declaration.origin); return false; }
+                if (optional) return false;
                 fail(e.what(),declaration.origin);
             }
-            const auto color=bp::css::parse(value);
+            const auto color=bp::css::parse(channels ? "hsl("+value+")" : value);
+            if (plugin && (!color || !color->opaque)) return false;
             const bool surface=slot<4;
             const bool supportsAlpha=surface || slot==5;
             if (!color || (!color->opaque && !supportsAlpha)) {
@@ -785,19 +821,26 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 if (declaration.scoped) {
                     if (color) ++result.translucent;
                     gap(start,key,declaration.origin);
-                    continue;
+                    return false;
                 }
-                if (optional || (color && std::string_view(key)=="--foreground")) continue;
-                fail(std::string(key)+" needs an opaque color (hex, RGB, HSL, OKLab, OKLCH or color-mix).",declaration.origin);
+                if (optional || (color && key=="--foreground")) return false;
+                fail(key+" needs an opaque color (hex, RGB, HSL, OKLab, OKLCH or color-mix).",declaration.origin);
             }
             declaration.consumed=true;
             apply(slot,*color);
             result.colorSheets[slot]=declaration.sheet;
             if (trace) trace->colors[slot]={declaration.origin,declaration.line,key,1};
-            mapped=true;
-            break;
+            return true;
+        };
+        bool mapped=false;
+        for (const auto* key:aliases[slot]) if (mapToken(key)) { mapped=true; break; }
+        // A semantic variable takes precedence over the raw palette ramp.
+        // An absent ramp entry leaves this slot available to surface rules.
+        if (!mapped) if (const auto n=bp::css::neutral::number(base.cssMode,slot)) {
+            const auto key="--neutral-"+std::to_string(n);
+            mapped=mapToken(key) || mapToken(key+"-hsl",true);
         }
-        if (slot>4 || mapped) continue;
+        if (plugin || slot>4 || mapped) continue;
         auto color=projected(slot==4 ? surface::Element::primaryButton : static_cast<surface::Element>(slot),slot);
         if (slot==2) {
             if (const auto inner=projected(surface::Element::chatContent,slot))

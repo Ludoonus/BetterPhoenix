@@ -123,10 +123,28 @@ inline bool chooseTestFile(compat::JsCompatRuntime& runtime, std::wstring_view p
         },reinterpret_cast<LPARAM>(&edit));
         return !!edit;
     })) { std::puts("FAIL test-owned picker was not ready"); return false; }
+    // A shell dialog may expose its edit child during initialization. Wait
+    // for its actual enabled button and a stable input pair before acting.
+    HWND submit=nullptr;
+    ULONGLONG readyAt{};
+    if (!until([&] {
+        const auto button=GetDlgItem(dialog,IDOK);
+        if (!button || !IsWindowEnabled(dialog) || !IsWindowVisible(button) ||
+            !IsWindowEnabled(button) || !IsChild(dialog,edit) || !IsWindowEnabled(edit) ||
+            GetWindow(dialog,GW_OWNER)!=owner) {
+            readyAt=0;
+            return false;
+        }
+        if (button!=submit || !readyAt) {
+            submit=button;
+            readyAt=GetTickCount64();
+        }
+        return GetTickCount64()-readyAt>=100;
+    })) { std::puts("FAIL test-owned picker controls were not ready"); return false; }
     if (!path.empty()) {
-        if (!path.is_absolute() || !SetWindowTextW(edit,path.c_str())) return false;
-        PostMessageW(dialog,WM_COMMAND,IDOK,0);
-    } else PostMessageW(dialog,WM_CLOSE,0,0);
+        if (!path.is_absolute() || !SetWindowTextW(edit,path.c_str()) ||
+            !IsChild(dialog,submit) || !PostMessageW(submit,BM_CLICK,0,0)) return false;
+    } else if (!PostMessageW(dialog,WM_CLOSE,0,0)) return false;
     if (!until([&] { return !IsWindow(dialog) && !runtime.fileDialogOpen(); })) {
         std::puts("FAIL test-owned picker did not complete");
         return false;
@@ -379,7 +397,7 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
     if (!activate("Details") || findSetting(runtime,L"Extra",control) || !check("events.at(-1)==='drawer:advanced:false'"))
         return fail("drawer");
     dialogKey(runtime,VK_ESCAPE);
-    if (dialogShade(client) || !check("!document.head.firstChild")) return fail("styles");
+    if (dialogShade(client) || !check("(document.head.childNodes.length===1 && document.head.firstChild.tagName==='LINK')")) return fail("styles");
     runtime.debugRun("mode='throw'");
     if (runtime.editSettings({}).find("Example rejected")==std::string::npos ||
         !check("count===2 && !document.bpDialog")) return fail("throwing panel");
@@ -535,7 +553,7 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
     for (const auto* mode:{"mode='dynamic'","mode='invalid'","mode='broken'"}) {
         runtime.debugRun(mode);
         if (runtime.editSettings({}).find("\"dialog\":true")!=std::string::npos ||
-            !check("!document.bpDialog && !document.head.firstChild && events.at(-1)==='form'"))
+            !check("!document.bpDialog && (document.head.childNodes.length===1 && document.head.firstChild.tagName==='LINK') && events.at(-1)==='form'"))
             return fail("unsupported HTML setting");
     }
     runtime.debugRun("mode='custom'");

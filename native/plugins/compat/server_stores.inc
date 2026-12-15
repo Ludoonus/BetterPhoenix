@@ -19,6 +19,61 @@ R"SERVERLIST(
         else throw TypeError("Invalid presence");
         if (map.size>4096) throw RangeError("Too many presences");
     }
+    // A provider or the worker's own test fixture can supply display data.
+    // Only copy presentation fields. Never retain the source account object.
+    function text(value, limit) {
+        if (value==null) return null;
+        if (typeof value!=="string" || value.length>limit) throw TypeError("Invalid profile text");
+        return value;
+    }
+    function displayUser(raw, previous) {
+        const id=snowflake(raw.id);
+        const username=raw.username===undefined ? previous?.username : text(raw.username,128);
+        const name=raw.globalName!==undefined ? raw.globalName : raw.global_name;
+        const globalName=name===undefined ? previous?.globalName : text(name,128);
+        const bot=raw.bot===undefined ? previous?.bot : !!raw.bot;
+        return Object.freeze({id,username,globalName,bot});
+    }
+    function displayProfile(id, guildId, data) {
+        const userId=snowflake(id);
+        if (guildId!=null) snowflake(guildId);
+        const colors=data.themeColors ?? data.theme_colors;
+        let themeColors=null;
+        if (colors!=null) {
+            const valid=n=>Number.isInteger(n) && n>=0 && n<=0xffffff;
+            if (!Array.isArray(colors) || colors.length!==2 || !valid(colors[0]) || !valid(colors[1]))
+                throw TypeError("Invalid profile colors");
+            themeColors=Object.freeze([colors[0],colors[1]]);
+        }
+        return Object.freeze({userId,guildId:guildId??null,themeColors,
+            bio:text(data.bio,4096),pronouns:text(data.pronouns,128)});
+    }
+    function putProfile(cache, profile, replace) {
+        const key=profile.userId+":"+(profile.guildId??"");
+        const old=cache.entries.get(key);
+        if (!replace && old) throw TypeError("Duplicate profile");
+        const chars=cache.chars+(profile.bio?.length??0)-(old?.bio?.length??0);
+        if (chars>131072 || (!old && cache.entries.size>=256)) throw RangeError("Too many profiles");
+        cache.entries.set(key,profile);
+        cache.chars=chars;
+    }
+    function displayData(event) {
+        const users=new Map(), profiles={entries:new Map(),chars:0};
+        for (const user of list(event.users??[],512)) {
+            const value=displayUser(user);
+            if (users.has(value.id)) throw TypeError("Duplicate user");
+            users.set(value.id,value);
+        }
+        let current=null;
+        if (event.user!=null) {
+            const value=displayUser(event.user);
+            current=value.id;
+            users.set(current,value);
+        }
+        for (const item of list(event.profiles??[],256))
+            putProfile(profiles,displayProfile(item.userId,item.guildId,item),false);
+        return {users,profiles,current};
+    }
     function friendIds(types) {
         return Object.freeze(Array.from(types.keys()).filter(id=>types.get(id)===1));
     }
@@ -64,10 +119,25 @@ R"SERVERLIST(
             const id=snowflake(item.id);
             if (last.has(id)) read.set(id,snowflake(item.last_message_id??"0"));
         }
-        return {guilds:Object.freeze(guilds),count:event.guilds.length,channels,threads,last,read,
+        return {...displayData(event),guilds:Object.freeze(guilds),count:event.guilds.length,channels,threads,last,read,
             requests,types,friends:friendIds(types),presence};
     }
     function reduce(account,type,event) {
+        if (type==="USER_UPDATE") {
+            const id=snowflake(event.user.id), previous=account.users.get(id);
+            if (!previous && account.users.size>=513) throw RangeError("Too many users");
+            const user=displayUser(event.user,previous);
+            account.users.set(id,user);
+            return new Set(["UserStore"]);
+        }
+        if (type==="USER_PROFILE_FETCH_SUCCESS" || type==="GUILD_MEMBER_PROFILE_UPDATE") {
+            const member=type==="GUILD_MEMBER_PROFILE_UPDATE";
+            const data=member ? event.guildMemberProfile : event.user_profile;
+            const id=event.user?.id ?? event.userId;
+            const row=displayProfile(id,member ? snowflake(event.guildId) : null,data);
+            putProfile(account.profiles,row,true);
+            return new Set(["UserProfileStore"]);
+        }
         if (type==="PRESENCE_UPDATES") {
             const next=new Map(account.presence);
             for (const item of list(event.updates)) setPresence(next,item);

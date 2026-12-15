@@ -214,7 +214,7 @@ inline bool originalThemeShortcut(HWND client) {
             if (IsWindow(field) || !runtime.flushStorage()) return fail("shortcut entry");
             if (!saveDialog(runtime,r,folder/L"shortcut.png")) return fail("frame");
             dialogKey(runtime,VK_ESCAPE);
-            if (dialogShade(client) || runtime.debugRun("!!document.head.firstChild")!="false") return fail("cleanup");
+            if (dialogShade(client) || runtime.debugRun("!(document.head.childNodes.length===1 && document.head.firstChild.tagName==='LINK')")!="false") return fail("cleanup");
         }
         if (!runtime.shortcut(VK_F7) || !runtime.shortcut(MAKEWORD(VK_F8,HOTKEYF_SHIFT)) ||
             !themes.take().empty()) return fail("wrong combination");

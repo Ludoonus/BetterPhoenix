@@ -83,8 +83,8 @@ std::wstring label(const winrt::hstring& text) {
     return value;
 }
 
-void playback(const Session& player, State& s, detail::PausedTimeline& paused) {
-    int64_t stamp{};
+void playback(const Session& player, State& s, detail::PlaybackTimeline& tracker) {
+    int64_t stamp{}, age{};
     s.capabilities &= 1u << static_cast<unsigned>(Action::volume);
     s.sampledMs = GetTickCount64();
     s.position = s.duration = 0;
@@ -95,7 +95,7 @@ void playback(const Session& player, State& s, detail::PausedTimeline& paused) {
     const auto status = info.PlaybackStatus();
     s.playing = status == Status::Playing;
     const auto controls = info.Controls();
-    if (!controls || status == Status::Closed) { paused = {}; return; }
+    if (!controls || status == Status::Closed) { tracker = {}; return; }
     const auto allow = [&](Action a, bool enabled) {
         if (enabled) s.capabilities |= 1u << static_cast<unsigned>(a);
     };
@@ -119,13 +119,14 @@ void playback(const Session& player, State& s, detail::PausedTimeline& paused) {
             s.position = std::clamp<int64_t>(time.Position().count() / 10000, 0, s.duration);
             stamp = time.LastUpdatedTime().time_since_epoch().count();
             if (s.playing && stamp > 0) {
-                const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(winrt::clock::now() - time.LastUpdatedTime()).count();
-                if (age > 0 && age < s.duration) s.position = std::min(s.duration, s.position + age);
+                age = std::chrono::duration_cast<std::chrono::milliseconds>(winrt::clock::now() - time.LastUpdatedTime()).count();
             }
             allow(Action::seek, s.duration > 0 && controls.IsPlaybackPositionEnabled());
         }
     }
-    s.position = paused.observe(status == Status::Paused, stamp, s.duration, s.position);
+    using Phase=detail::PlaybackTimeline::Phase;
+    const auto phase=s.playing ? Phase::playing : status==Status::Paused ? Phase::paused : Phase::stopped;
+    s.position=tracker.observe(phase,stamp,s.duration,s.position,s.sampledMs,age);
 }
 
 bool send(const Session& session, const Command& command, const State& now) {
@@ -225,7 +226,7 @@ struct Player::Impl {
         Session::TimelinePropertiesChanged_revoker timeline;
         Session::MediaPropertiesChanged_revoker properties;
         State current;
-        detail::PausedTimeline paused;
+        detail::PlaybackTimeline tracker;
         std::wstring mixerId;
         for (;;) {
             std::unique_lock guard(queue->lock);
@@ -302,9 +303,9 @@ struct Player::Impl {
                         continue;
                     }
                 }
-                if (rebound || metadata) paused = {};
+                if (rebound || metadata) tracker = {};
                 if (!player) continue;
-                playback(player, current, paused);
+                playback(player, current, tracker);
                 if (command && !mixerAction) {
                     const bool stale = rebound || superseded(selected) || command->revision != displayed.revision || current.source != displayed.source ||
                         current.playing != displayed.playing || current.shuffle != displayed.shuffle ||
@@ -313,8 +314,8 @@ struct Player::Impl {
                     else {
                         accepted = send(player, *command, current);
                         current.message = accepted ? L"" : L"The player declined this action.";
-                        if (accepted && command->action == Action::seek) paused.acceptedSeek(command->value);
-                        playback(player, current, paused);
+                        if (accepted && command->action == Action::seek) tracker.acceptedSeek(command->value,GetTickCount64());
+                        playback(player, current, tracker);
                     }
                 } else current.message.clear();
                 if (metadata) {
@@ -333,7 +334,7 @@ struct Player::Impl {
             } catch (...) {
                 status.revoke(); timeline.revoke(); properties.revoke();
                 player = nullptr;
-                paused = {};
+                tracker = {};
                 current = {};
                 current.selected = selected;
                 current.message = L"Player unavailable. Select a player again or refresh.";

@@ -162,24 +162,46 @@ void offline() {
     check(s.elapsed() == 59000, "Paused clock");
     s.playing = true;
     check(s.elapsed() == 60000, "Time past end");
-    bp::music::detail::PausedTimeline timeline;
-    check(timeline.observe(true,10,120000,321)==321, "Initial paused position");
+    bp::music::detail::PlaybackTimeline timeline;
+    using Phase=bp::music::detail::PlaybackTimeline::Phase;
+    check(timeline.observe(Phase::paused,10,120000,321)==321, "Initial paused position");
     timeline.acceptedSeek(60000);
-    check(timeline.observe(true,10,120000,321)==60000, "Stale paused position replaced an accepted seek");
+    check(timeline.observe(Phase::paused,10,120000,321)==60000, "Stale paused position replaced an accepted seek");
     timeline.acceptedSeek(90000);
-    check(timeline.observe(true,10,120000,321)==90000, "Repeated paused seek");
-    check(timeline.observe(true,10,120000,89999)==89999, "External position must win");
+    check(timeline.observe(Phase::paused,10,120000,321)==90000, "Repeated paused seek");
+    check(timeline.observe(Phase::paused,10,120000,89999)==89999, "External position must win");
     timeline.acceptedSeek(0);
-    check(timeline.observe(true,11,120000,89999)==89999, "Fresh timeline must win");
+    check(timeline.observe(Phase::paused,11,120000,89999)==89999, "Fresh timeline must win");
     timeline.acceptedSeek(75000);
-    check(timeline.observe(true,11,110000,89999)==89999, "Duration change must win");
+    check(timeline.observe(Phase::paused,11,110000,89999)==89999, "Duration change must win");
     timeline.acceptedSeek(75000);
-    check(timeline.observe(false,11,110000,89999)==89999 &&
-        timeline.observe(true,11,110000,89999)==89999, "Resume must retire the seek");
+    check(timeline.observe(Phase::playing,11,110000,89999)==89999 &&
+        timeline.observe(Phase::paused,11,110000,89999)==89999, "Resume must retire the seek");
     timeline.acceptedSeek(75000);
     timeline = {};
-    check(timeline.observe(true,11,110000,89999)==89999, "New track must retire the seek");
+    check(timeline.observe(Phase::paused,11,110000,89999)==89999, "New track must retire the seek");
     std::puts("PASS accepted paused seeks retire on fresh data, resume or track change");
+    check(timeline.observe(Phase::playing,100,120000,4000,1500,500)==4500,"Playing timeline age");
+    timeline.acceptedSeek(60000,1600);
+    check(timeline.observe(Phase::playing,100,120000,4000,1800,800)==60200,
+        "Accepted seek lost to unchanged playing sample");
+    timeline.acceptedSeek(0,2100);
+    check(timeline.observe(Phase::playing,100,120000,4000,2275,1275)==175,
+        "Restart did not reset the advancing clock");
+    check(timeline.observe(Phase::playing,101,120000,300,2400,40)==340,
+        "Fresh timestamp must retire provisional position");
+    timeline.acceptedSeek(110000,2500);
+    check(timeline.observe(Phase::playing,101,120000,350,2600,30)==380,
+        "A new raw position with unchanged timestamp must win");
+    timeline.acceptedSeek(119999,2700);
+    check(timeline.observe(Phase::playing,101,120000,350,3000,430)==120000,
+        "Provisional time escaped track bounds");
+    check(timeline.observe(Phase::paused,101,120000,350,3001)==350,
+        "Pause did not retire an active seek");
+    timeline.acceptedSeek(90000,3002);
+    check(timeline.observe(Phase::stopped,101,120000,0,3003)==0 &&
+        timeline.observe(Phase::playing,101,120000,350,3004)==350,"Stopped seek leaked into next play");
+    std::puts("PASS playing seeks advance from the accepted position until fresh player data");
     std::puts("PASS music-selection no-fallback duplicate-rejection capabilities clock");
 }
 
@@ -307,7 +329,7 @@ void checkStack(HWND client,const std::filesystem::path& bundle,const std::share
     std::puts("PASS Phoenix original components reserve distinct space, expand, collapse and reclaim the vacant slot");
 }
 
-enum class Target { fixture, panel, stack, menu, list, motion };
+enum class Target { fixture, playlist, panel, stack, menu, list, motion };
 
 // Test the layer owned by this process. WindowFromPoint provides an
 // independent check of which window would receive the next real click.
@@ -563,17 +585,29 @@ void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_pt
         target.pid, GetDpiForWindow(window), width, height, row.left, row.top, row.right, row.bottom);
 }
 
+void verifyPlayerCleanup(bp::compat::JsCompatRuntime& runtime) {
+    if (runtime.debugRun("document.body.childNodes.length === 0 && document.head.childNodes.length === 0")=="true") return;
+    const auto left=runtime.debugRun(R"JS(JSON.stringify([document.body,document.head].map(root =>
+        [root.childNodes.length,root.childNodes.slice(0,5).map(n=>n.tagName)])))JS");
+    std::printf("FAIL remaining player elements [body,head] %.160s\n",left.c_str());
+    check(false,"Leaked nodes or styles");
+}
+
+#include "playlist_controls.inc"
+
 void live(const std::filesystem::path& bundle, const std::vector<std::filesystem::path>& observerFiles,
           const std::filesystem::path& capture = {}, Target targetKind = Target::fixture,
           const std::filesystem::path& panelSheet = {}) {
     using namespace Media::Playback;
     using Playback = MediaPlaybackState;
     const auto id = bp::test::testPlayerId(GetCurrentProcessId());
-    auto fixture = bp::test::mutedPlayer();
+    const bool playlist=targetKind==Target::playlist;
+    if (playlist) check(bundle.filename().wstring().ends_with(L".vencord.js"),"Use the source import for the playlist");
+    auto fixture = bp::test::mutedPlayer(playlist);
     auto service = std::make_shared<Player>(nullptr);
     auto& provider = *service;
     provider.select(id);
-    if (targetKind!=Target::fixture) {
+    if (targetKind!=Target::fixture && !playlist) {
         fixture.Play();
         awaitMutedSession(provider, id, false);
         checkPhoenixPanel(bundle, service, fixture, capture, targetKind,observerFiles);
@@ -650,6 +684,17 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
             nodes().some(n => n.props?.src === "betterphoenix:media/cover")
     )JS") == "true", "Original component metadata and pause");
     check(bp::test::checkPlayerFrame(runtime, true, true), "Native cover, title, artist, album, track and SVG pixels");
+    if (playlist) {
+        playlistControls(window,runtime,provider,fixture,id,capture);
+        fixture.Close();
+        until([&]{return provider.state().source.empty();},"Playlist session did not retire");
+        runtime.tick();
+        check(!bp::test::panelFor(window) && runtime.invokeLifecycle("stop"),"Playlist panel did not stop");
+        verifyPlayerCleanup(runtime);
+        runtime.stop();
+        std::puts("PASS playlist session and original controls retired");
+        return;
+    }
     const auto surface = [&](const wchar_t* name, int minimum=156, int maximum=156) {
         std::vector<uint8_t> pixels;
         int width{},height{};
@@ -890,7 +935,7 @@ void live(const std::filesystem::path& bundle, const std::vector<std::filesystem
     for (const auto& listener : observers) check(listener->invokeLifecycle("stop"), "Observer stop");
     if (observers.size() == 2) std::puts("PASS Flux live Windows play pause retirement denied-control both formats");
     check(runtime.invokeLifecycle("stop"), "Original plugin cleanup");
-    check(runtime.debugRun("document.body.childNodes.length === 0 && document.head.childNodes.length === 0") == "true", "Leaked nodes or styles");
+    verifyPlayerCleanup(runtime);
     std::puts("PASS music-live original-component owned-silent-session metadata cover pause seek play retirement cleanup pixels native-input");
 }
 }
@@ -917,6 +962,10 @@ int wmain(int argc, wchar_t** argv) {
             check(bp::test::focus::check(),"Native account focus provider integration");
         }
         offline();
+        if ((argc==3 || argc==4) && std::wstring(argv[1])==L"--playlist") {
+            live(argv[2],{},argc==4 ? std::filesystem::canonical(argv[3]) : std::filesystem::path{},Target::playlist);
+            return 0;
+        }
         if ((argc == 3 || argc == 4) && std::wstring(argv[1]) == L"--phoenix-panel") {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             live(argv[2], {}, argc == 4 ? std::filesystem::canonical(argv[3]) : std::filesystem::path{}, Target::panel);

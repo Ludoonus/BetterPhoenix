@@ -4,6 +4,7 @@
 #include "core.hpp"
 #include "plugin_client.hpp"
 #include "quick_css.hpp"
+#include "plugin_palette.hpp"
 #include "theme_report.hpp"
 #include "linked_css.hpp"
 #include "theme_source.hpp"
@@ -608,6 +609,74 @@ void testCssCascade(const fs::path& root) {
         @supports (color: red) { body { --accent-color: #bad; } }
         .unsupported[data-test="};,"] { content: "}"; }
     )CSS";
+    {
+        const auto layer=desktop::compilePluginPalette(
+            ":root{--bg-primary:#102030; --text-normal:#bbaacc; --neutral-69-hsl:120 100% 50%;"
+            "--bg-tertiary:#4568;} .theme-light{--accent:#aabbcc;} .card{--bg-elevated:#123;}",
+            PanelAppearance::dark);
+        require(layer.valid() && layer.mask==0x46 && layer.rgb[1]==0x00ff00 &&
+            layer.rgb[2]==0x102030 && layer.rgb[6]==0xbbaacc,"Global plugin style projection");
+        StylePalette selected;
+        selected.merge(layer,0x40);
+        require(selected.mask==6 && !selected.rgb[6],"Plugin overrode a pinned color");
+        const auto other=desktop::compilePluginPalette(":root{--bg-primary:#eadada;}",PanelAppearance::light);
+        const StyleLayers split{layer,other};
+        require(split.valid() && split.forMode(PanelAppearance::dark)==layer &&
+            split.forMode(PanelAppearance::light)==other && !split.forMode(PanelAppearance::darker).mask,
+            "Draft mode displaced the saved palette");
+        auto invalidMode=PanelAppearance{};
+        invalidMode.appliedMode=static_cast<PanelAppearance::Mode>(PanelAppearance::names.size());
+        require(!invalidMode.valid(),"Invalid saved CSS mode accepted");
+        selected.merge(other);
+        require(selected.rgb[2]==0x102030,"Plugin crossed appearance modes");
+        auto invalid=layer;
+        invalid.rgb[2]=0xffaabbcc;
+        selected.merge(invalid);
+        require(!invalid.valid() && selected.rgb[2]==0x102030,"Invalid channel color accepted");
+        PanelAppearance baseColors;
+        baseColors.hasColors=1;
+        baseColors.custom=baseColors.overrides=4;
+        baseColors.colors[2]=0x010203;
+        const auto result=selected.overlay(baseColors);
+        require(result.colors[1]==0x00ff00 && result.colors[2]==0x010203 && !baseColors.colors[1],
+            "A worker palette corrupted the base or reserved colors");
+        require(!desktop::compilePluginPalette(":root{--bg-primary:var(--missing)}",PanelAppearance::dark).mask &&
+            !desktop::compilePluginPalette(std::string(65537,'x'),PanelAppearance::dark).mask &&
+            !desktop::compilePluginPalette(".chat_ab1234{background:#445566}",PanelAppearance::dark).mask,
+            "Plugin styles must be bounded explicit root tokens");
+    }
+    {
+        auto neutralBase=base;
+        // Different surface roles intentionally share a ramp entry in
+        // light and midnight modes. A direct semantic color still wins.
+        const auto tokens=R"CSS(
+            :root {
+                --light:40%;
+                --neutral-69-hsl:120 100% calc(var(--light) + 10%);
+                --neutral-73:#074412; --neutral-66:#112233;
+                --neutral-2-hsl:240 100% 50%;
+                --neutral-100:#131313; --neutral-86:#993366;
+                --background-base-low:#102030;
+            }
+        )CSS";
+        for (const auto& [mode,expectedSidebar]:std::array<std::pair<const wchar_t*,COLORREF>,4>{{
+                {L"dark",RGB(0,255,0)}, {L"light",RGB(0,0,255)},
+                {L"darker",RGB(153,51,102)}, {L"midnight",RGB(19,19,19)}
+            }}) {
+            neutralBase.cssMode=mode;
+            const auto projected=quick_css::compile(neutralBase,tokens,quick_css::Target::paletteOnly);
+            require(projected.theme.colors[1]==expectedSidebar && projected.theme.colors[2]==RGB(16,32,48) &&
+                (projected.mappedColors&6u)==6u && !(projected.mappedColors&0xf0u),
+                "Neutral design tokens lost their semantic surface or priority");
+        }
+        const auto& sheetText=css::neutral::stylesheet();
+        require(sheetText.size()<4096,"Unbounded built-in theme stylesheet");
+        for (const auto& mode:css::neutral::modes) {
+            neutralBase.cssMode=mode.id;
+            const auto sheetTokens=quick_css::compile(neutralBase,sheetText,quick_css::Target::paletteOnly);
+            require(sheetTokens.mappedColors==0xcfu,"Host sheet does not define every neutral surface");
+        }
+    }
     const auto computed=quick_css::compile(base,sheet);
     const std::array<COLORREF,8> expected={RGB(17,34,51),RGB(34,51,68),RGB(51,68,85),RGB(68,85,102),
         RGB(85,102,119),RGB(10,20,30),RGB(102,119,136),RGB(119,136,153)};
@@ -988,6 +1057,80 @@ void testQuickCss(const fs::path& root) {
     fs::create_directory(dir);
     Model model(dir);
     Theme base = preset(1);
+    for (const auto* v:{"center","top","30%","-6px","right center","bottom left","12px 30%","-8px bottom",
+        "bottom 2px right 20%","left 1rem top 15%"}) {
+        const std::string style=std::string("object-fit:cover;object-position:")+v+";";
+        const auto images=quick_css::compile(base,".profile img{"+style+"}");
+        require(!images.skipped && images.panelCss.find(style)!=std::string::npos,
+            "Missing image sizing or position from Quick CSS");
+    }
+    for (const auto* v:{"top 4px","1px left","right left","left 5px top","center 30% center 0","1e10px"})
+        rejects([&]{ quick_css::compile(base,".profile img{object-position:"+std::string(v)+"}"); },
+            "Invalid object position reached the worker");
+    const auto panels=quick_css::compile(base,R"CSS(
+        .controls { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px 10px; }
+        .action { flex:1 1 0; align-self:flex-end; min-width:56px; padding-inline:4px 6px }
+        .gallery { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); row-gap:10px }
+    )CSS");
+    require(!panels.skipped && !panels.mapped && panels.panelSelectors==3 &&
+        panels.panelCss.find("flex:1 1 0;")!=std::string::npos &&
+        panels.panelCss.find("grid-template-columns:repeat(3, minmax(0, 1fr));")!=std::string::npos,
+        "Valid panel layout declarations were dropped");
+    for (const auto* tracks:{"1fr 1fr","repeat(2, 1fr min-content)","repeat(auto-fit,minmax(12rem, 1fr))",
+        "repeat(auto-fill, minmax(64px,1fr))","150px repeat(4,1fr) max-content","auto"})
+        require(quick_css::panel::panelGrid(tracks),"Supported grid track was dropped");
+    for (const auto* bad:{"repeat(33,1fr)","repeat(0,1fr)","repeat(17, 1fr 1fr)","repeat(,1fr)",
+        "repeat(4,repeat(2,1fr))","repeat(auto-fit,minmax(0,1fr))","minmax(0,auto)","url(bogus)","1fr / 1fr"})
+        require(!quick_css::panel::panelGrid(bad),"Unsupported or unbounded track list accepted");
+    for (const auto* part:{"flex:1 2 3 4","flex-shrink:-1","flex-grow:1001","gap:1px 2px 3px","display:unsafe",
+        "align-items:space-between","flex-wrap:wrap-reverse","padding-block:-2px","grid-template-columns:repeat(90, 1fr)"})
+        rejects([&]{ quick_css::compile(base,".tile{"+std::string(part)+"}"); },
+            "Malformed layout declaration reached a panel");
+    std::puts("PASS Quick CSS flex alignment grid tracks and invalid layout containment");
+    const auto responsive=quick_css::compile(base,R"CSS(
+        .controls{height:22px}
+        @media only screen and (max-width: 60rem) {
+            .controls{height:32px}
+            :root {--accent: #123456!important}
+            @media (prefers-reduced-motion: reduce) { .controls{height:35px} }
+        }
+        .controls{
+            color:#aaa;
+            @media (orientation: portrait) { color:#bbb }
+            color:#ccc;
+        }
+    )CSS");
+    const auto& responsiveCss=responsive.panelCss;
+    require(!responsive.mapped && !responsive.skipped && responsive.theme.colors==base.colors &&
+        responsive.panelSelectors==7 && !responsive.panelLimited &&
+        responsiveCss==".controls{height:22px;}\n"
+            "@media only screen and (max-width: 60rem){.controls{height:32px;}}\n"
+            "@media only screen and (max-width: 60rem){:root{--accent:#123456!important;}}\n"
+            "@media only screen and (max-width: 60rem){@media (prefers-reduced-motion: reduce){.controls{height:35px;}}}\n"
+            ".controls{color:#aaaaaa;}\n"
+            "@media (orientation: portrait){.controls{color:#bbbbbb;}}\n"
+            ".controls{color:#cccccc;}\n","Responsive panel CSS order and static palette");
+    const auto scoped=quick_css::compile(base,R"CSS(
+        @media (width < 800px) {
+            body { background-image: url("never.jpg"); }
+            [aria-current=page]{ outline:2px solid #fff; }
+        }
+        @media (unrecognized: custom) { .controls{height:80px} }
+        @media (max-width: 30vw) { .controls{height:70px} }
+        .controls{height:40px}
+    )CSS");
+    require(!scoped.wallpaper && !scoped.currentLink && scoped.skipped>=3 &&
+        scoped.panelCss.find("never.jpg")==std::string::npos && scoped.panelCss.find("80px")==std::string::npos &&
+        scoped.panelCss.find("70px")==std::string::npos && scoped.panelCss.find(".controls{height:40px;}")!=std::string::npos,
+        "Unsupported media escaped into a panel or desktop property");
+    for (const auto* query:{"(min-height: 25em)", "(width>=480px) and (height < 960px)",
+        "screen and (prefers-reduced-motion)", "(orientation: portrait), (max-width:40rem)"})
+        require(!css_media::panelCondition(query).empty() && css_media::parse(query)==css_media::Scheme::unsupported,
+            "Panel conditions cannot authorize theme downloads");
+    for (const auto* query:{"(min-height: 20)", "(min-width>0)", "not (width: -15px)", "(width:3em){}",
+        "(width:3px),", "(orientation:horizontal)", "(width: calc(30px))", "(width:100px) and "})
+        require(css_media::panelCondition(query).empty(),"Unsafe or invalid panel condition");
+    std::puts("PASS responsive Quick CSS nested rules, source order and desktop isolation");
     const auto link=quick_css::compile(base,R"CSS(
         a[aria-current="page"] {outline: 2px solid var(--marker)}
         [aria-current = 'page'] {outline: 1px solid #ffffff;}

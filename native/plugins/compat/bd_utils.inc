@@ -3,6 +3,88 @@ R"JS(
     // Utilities operate on the caller's own values. No renderer or store
     // needs to be initialized for a plugin to prepare its configuration.
     const utils = (() => {
+        // Plugins own their state. Subclasses decide when initialization is
+        // appropriate and may share the unsubscribe function between views.
+        class Store {
+            #changes = new Set();
+            initialize() {}
+            addChangeListener(fn) {
+                this.#changes.add(fn);
+                return () => this.removeChangeListener(fn);
+            }
+            removeChangeListener(fn) { this.#changes.delete(fn); }
+            emitChange() { this.#changes.forEach(fn => fn()); }
+        }
+
+        function cache(factory) {
+            const empty = Symbol();
+            let item = empty, reads = 0, max = Infinity;
+            function clear() { reads = 0; item = empty; }
+            function read() {
+                // The read that crosses the threshold starts a fresh entry.
+                if (++reads > max) clear();
+                if (item === empty) item = factory();
+                return item;
+            }
+            read.hasValue = () => item !== empty;
+            read.reset = clear;
+            Object.defineProperties(read, {
+                CALL_LIMIT: {
+                    enumerable: true, configurable: true, get: () => max,
+                    set(next) {
+                        if (next !== Infinity && (!Number.isInteger(next) || next < 1))
+                            throw Error("Expected a positive integer call limit");
+                        max = next;
+                        clear();
+                    }
+                },
+                get: {enumerable: true, configurable: true, get: read}
+            });
+            return read;
+        }
+
+        // Resolve only on first use. Forward method receivers and construction
+        // as well as ordinary reads so a lazy reference can be passed to React.
+        cache.proxy = (factory, asObject = false, max = Infinity) => {
+            const entry = cache(factory);
+            entry.CALL_LIMIT = max;
+            const marker = Symbol.for("betterdiscord.cache.proxy");
+            const origin = asObject ? {} : function() {};
+            origin[marker] = entry;
+            function resolve() {
+                const existing = entry.hasValue();
+                const value = entry();
+                if (!existing || value instanceof Object) return value;
+                entry.reset();
+                return entry();
+            }
+            return new Proxy(origin, {
+                get(_, key, receiver) {
+                    if (key === marker) return entry;
+                    const value = resolve();
+                    if (key === "prototype") return value.prototype ?? Function.prototype;
+                    return Reflect.get(value, key, receiver);
+                },
+                ownKeys() {
+                    const names = Reflect.ownKeys(resolve());
+                    if (!asObject && names.indexOf("prototype") < 0) names.push("prototype");
+                    return names;
+                },
+                apply: (_, receiver, args) => Reflect.apply(resolve(), receiver, args),
+                construct: (_, args, ctor) => Reflect.construct(resolve(), args, ctor),
+                set: (_, key, value, receiver) => Reflect.set(resolve(), key, value, receiver),
+                defineProperty: (_, key, desc) => Reflect.defineProperty(resolve(), key, desc),
+                getOwnPropertyDescriptor: (_, key) => Reflect.getOwnPropertyDescriptor(resolve(), key),
+                deleteProperty: (_, key) => Reflect.deleteProperty(resolve(), key),
+                has: (_, key) => Reflect.has(resolve(), key),
+                getPrototypeOf: () => Reflect.getPrototypeOf(resolve()),
+                setPrototypeOf: (_, proto) => Reflect.setPrototypeOf(resolve(), proto),
+                isExtensible: () => Reflect.isExtensible(resolve()),
+                preventExtensions: () => Reflect.preventExtensions(resolve())
+            });
+        };
+        Object.freeze(cache);
+
         function findInTree(root, filter, {walkable, ignore = []} = {}) {
             const path = new Set();
             function visit(value) {
@@ -108,7 +190,7 @@ R"JS(
             return order(a.core, b.core) || Number(!a.pre.length) - Number(!b.pre.length) || order(a.pre, b.pre);
         }
         return Object.freeze({
-            className, findInTree, mapObject, extend, semverCompare,
+            Store, cache, className, findInTree, mapObject, extend, semverCompare,
             getNestedValue(value, path) {
                 if (path) for (const part of path.split(".")) value = value && value[part];
                 return value;

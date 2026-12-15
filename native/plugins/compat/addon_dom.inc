@@ -5,7 +5,31 @@ R"DOM((function(document, window) {
 #include "dom_events.inc"
 R"DOM(    const create = document.createElement.bind(document);
     const nodes = new WeakSet();
-    let fileClick;
+    let fileClick, invalidateStyle, themeAddress, themeSheet;
+    const textData=Symbol("text data");
+    function changed(parent,node) {
+        if ((parent===document.head && node.tagName==="STYLE") ||
+            (parent?.tagName==="STYLE" && parent.parentNode===document.head)) invalidateStyle?.();
+    }
+    function createElement(tag) {
+        const node=adopt(create(tag));
+        if (node.tagName==="STYLE") {
+            for (const key of ["disabled","media","type"]) {
+                let value=key==="disabled"?false:"";
+                Object.defineProperty(node,key,{
+                    configurable:true, enumerable:true,
+                    get() { return value; },
+                    set(next) {
+                        next=key==="disabled" ? !!next : String(next);
+                        if (value===next) return;
+                        value=next;
+                        if (node.parentNode===document.head) invalidateStyle?.();
+                    }
+                });
+            }
+        }
+        return node;
+    }
     const classes = new WeakMap();
     const rendererVersion=Symbol.for("betterphoenix.renderer.version");
     const scalarText=Symbol("legacy scalar text");
@@ -81,7 +105,7 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
         }
         list.push(listener);
         if (type === "mousemove") updateMove();
-        else if (type !== "beforeunload" && type !== "selectionchange") document.interactive = true;
+        else if (type !== "beforeunload" && type !== "selectionchange" && type !== "resize") document.interactive = true;
     }
     function removeListener(target, type, fn, options) {
         const capture = type === "keydown" && (options === true || options?.capture);
@@ -194,6 +218,7 @@ R"DOM(    const element = {
             const index = before === null ? this.childNodes.length : this.childNodes.indexOf(before);
             this.childNodes.splice(index, 0, child);
             child.parentNode = this;
+            changed(this,child);
             notifyChange(additions,this,child);
             return child;
         },
@@ -205,6 +230,7 @@ R"DOM(    const element = {
             if (index < 0) throw Error("Node is not a child");
             this.childNodes.splice(index, 1);
             child.parentNode = null;
+            changed(this,child);
             notifyChange(removals,this,child);
             return child;
         },
@@ -248,26 +274,54 @@ R"DOM(    const element = {
     adopt(document.head);
     adopt(document.body);
     document.documentElement=document.body;
-    document.createElement = tag => adopt(create(tag));
+    document.createElement = createElement;
     document.createDocumentFragment = () => adopt({
         ownerDocument:document, nodeType:11, nodeName:"#document-fragment", childNodes:[], parentNode:null
     });
+    // Only text nodes own character data. A plugin may use a normal
+    // element's data property for an arbitrary object.
+    const characterData={
+        enumerable:true, configurable:true,
+        get() { return this[textData]; },
+        set(value) {
+            this[textData]=String(value);
+            if (this.parentNode?.tagName==="STYLE") changed(this.parentNode,this);
+        }
+    };
     document.createTextNode = text => {
         const node = document.createElement("span");
         node.nodeType = 3;
         node.nodeName = "#text";
-        node.data = String(text);
+        Object.defineProperty(node,"data",characterData);
+        node.data = text;
         return node;
     };
     const root = {childNodes:[document.head,document.body]};
     document.querySelector = selector => search(root,selector,true);
     document.querySelectorAll = selector => search(root,selector,false);
     window.document = document;
+    // Each local plugin document has its own opaque origin. URL inspection
+    // must not reveal any client page, profile, or path on disk.
+    const address = "about:blank";
+    const navigate = () => { throw Error("Native plugin documents do not support navigation"); };
+    const location = Object.freeze({
+        get href() { return address; }, set href(value) { navigate(); },
+        origin: "null", protocol: "about:", host: "", hostname: "", port: "",
+        pathname: "blank", search: "", hash: "",
+        assign: navigate, replace: navigate, reload: navigate,
+        toString() { return address; },
+        [Symbol.toStringTag]: "Location"
+    });
+    for (const scope of new Set([window, globalThis, document])) {
+        Object.defineProperty(scope, "location", { enumerable:true, get:()=>location, set:navigate });
+    }
+    for (const key of ["URL", "documentURI", "baseURI"])
+        Object.defineProperty(document, key, { enumerable:true, value:address });
     for (const target of [document, window]) {
         target.dispatchEvent = dispatchEvent;
         target.addEventListener = function(type, fn, options) {
             if (type === "keydown" || type === "mousemove" || type === "selectionchange" ||
-                (type === "beforeunload" && target === window))
+                ((type === "beforeunload" || type === "resize") && target === window))
                 addListener(target, type, fn, options);
         };
         target.removeEventListener = function(type, fn, options) {
@@ -340,6 +394,39 @@ R"DOM(    const styles = new Map();
     }
     return {
         scope, createTooltip, shortcut,
+        installThemeSheet(address, changed) {
+            themeAddress=address;
+            invalidateStyle=changed;
+            this.attachThemeSheet();
+        },
+        // Module evaluation and each activation need one host stylesheet.
+        // The same worker may be started again after a stop or failed start.
+        attachThemeSheet() {
+            if (themeSheet?.parentNode===document.head) return;
+            const link=document.createElement("link");
+            link.rel="stylesheet";
+            link.type="text/css";
+            link.href=themeAddress;
+            document.head.prepend(link);
+            themeSheet=link;
+        },
+        // Only the enabled worker compiles its own style text. Never send
+        // raw CSS or arbitrary document contents across the process boundary.
+        styleSource() {
+            const parts=[];
+            let remaining=65536;
+            for (const node of document.head.childNodes) {
+                if (node.tagName!=="STYLE" || node.disabled || node.parentNode!==document.head) continue;
+                if (node.media && !/^(all|screen)$/i.test(node.media.trim())) continue;
+                if (node.type && node.type!=="text/css") continue;
+                const text=node.textContent;
+                if (!text || typeof text!=="string") continue;
+                remaining-=text.length+1;
+                if (remaining<0) return "";
+                parts.push(text);
+            }
+            return parts.join("\n");
+        },
         installFileClick(callback) { fileClick=callback; },
         unload() {
             if (window.listeners?.beforeunload?.length || window.onbeforeunload)
@@ -396,6 +483,8 @@ R"DOM(    const styles = new Map();
         dispose() {
             additions.clear();
             removals.clear();
+            themeSheet?.remove();
+            themeSheet=undefined;
             activeTip?.hide();
             for (const tag of styles.values()) tag.remove();
             styles.clear();
