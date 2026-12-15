@@ -24,7 +24,7 @@ export function sendMessage(...args) {
 // that can send messages does not supply a connected text editor.
 export function insertTextIntoChatInputBox(text) {
     if (typeof text !== "string") throw TypeError("Expected draft text");
-    const editor = globalThis.BetterPhoenixComposer;
+    const editor = globalThis.BetterPhoenixComposer ?? host.localDraft;
     if (typeof editor?.insertText !== "function")
         throw Error("No Phoenix composer connection for draft insertion.");
     return editor.insertText(text);

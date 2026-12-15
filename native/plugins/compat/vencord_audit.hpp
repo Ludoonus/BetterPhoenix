@@ -86,7 +86,7 @@ inline int inspectOriginalRuntime(HWND client) {
                 out.close();
                 if (!out) return 1;
             }
-            bool registered=false;
+            bool registered=false,localDraft=false;
             unsigned commandCount=0;
             compat::JsCompatRuntime runtime(client,{},script);
             runtime.setCommandWindow([&](bool visible){registered=visible;});
@@ -107,9 +107,12 @@ inline int inspectOriginalRuntime(HWND client) {
                     if (registered) {
                         commands::Screen picker;
                         if (!picker.receive(runtime.commandView({})).empty() || picker.commands.empty()) return 1;
-                        commandCount=static_cast<unsigned>(picker.commands.size());
+                        for (const auto& choice:picker.commands) {
+                            if (choice.localDraft) localDraft=true;
+                            else ++commandCount;
+                        }
                     }
-                    if (runtime.invokeLifecycle("stop") && !registered) status="completed";
+                    if (runtime.invokeLifecycle("stop") && !registered) status=localDraft?"draft":"completed";
                     else { status="stop"; reason=registered ? L"Command registry still active after shutdown" : runtime.lastError(); }
                 }
             }

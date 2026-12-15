@@ -7,12 +7,15 @@
 #include "theme_library.hpp"
 #include "addon_import.hpp"
 #include <shlobj.h>
+#include <winsqlite/winsqlite3.h>
+#pragma comment(lib,"winsqlite3.lib")
 #include <ColorDlg.h>
 #pragma comment(lib,"shell32.lib")
 #include "quick_css.hpp"
 #include "client_refresh.hpp"
 #include "client_wait.hpp"
 #include "plugin_repository.hpp"
+#include "../plugins/compat/public_data.hpp"
 #include "updates.hpp"
 #include "../probe/media_fixture.hpp"
 #include "../visible_order.hpp"
@@ -305,6 +308,13 @@ void click(const OwnedApp& app, int id) {
     const auto window = control(app, id);
     if (!IsWindowEnabled(window)) throw std::runtime_error("Disabled control " + std::to_string(id) + ": " + utf8(text(control(app, 700))));
     send(window, BM_CLICK);
+    if (id==811) {
+        const auto deadline=GetTickCount64()+5000;
+        while (text(window)==L"Saving...") {
+            if (GetTickCount64()>=deadline) throw std::runtime_error("Plugin change did not finish");
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
 }
 void noFalseReceipt(const OwnedApp& app) {
     const auto footer = text(control(app, 700)), connection = text(control(app, 701));
@@ -992,6 +1002,26 @@ module.exports={
     const auto ready=[&]{return shown(872) && IsWindowEnabled(control(app,872));};
     put(813,L"DeskCommands");
     require(send(control(app,810),LB_GETCOUNT)==1 && !shown(863),"Unexpected commands before activation");
+    // Hold a real write transaction in this test profile. The manager must
+    // keep pumping messages, reject another switch and roll back on timeout.
+    {
+        sqlite3* handle{};
+        const auto opened=sqlite3_open16((root/L".local/plugins.sqlite3").c_str(),&handle);
+        std::unique_ptr<sqlite3,decltype(&sqlite3_close)> db(handle,sqlite3_close);
+        require(opened==SQLITE_OK && sqlite3_exec(db.get(),"BEGIN IMMEDIATE",nullptr,nullptr,nullptr)==SQLITE_OK,
+            "Could not hold the disposable plugin settings lock");
+        send(control(app,811),BM_CLICK);
+        require(text(control(app,811))==L"Saving..." && !IsWindowEnabled(control(app,811)),
+            "The manager waited for disk before returning from Enable");
+        send(app.window,WM_NULL);
+        wait(app,[&]{return text(control(app,811))==L"Enable" && IsWindowEnabled(control(app,811)) &&
+            workers(app,exe).empty() && !shown(863);},"An interrupted switch left commands active");
+        require(text(control(app,700)).find(L"restored")!=std::wstring::npos,
+            "A failed write must show that the previous settings survived");
+        require(sqlite3_exec(db.get(),"ROLLBACK",nullptr,nullptr,nullptr)==SQLITE_OK,
+            "Could not release the test write transaction");
+        std::puts("PASS plugin switch responds under SQLite contention and restores the previous state");
+    }
     click(app,811);
     wait(app,[&]{return shown(863);},"Enabled command plugin did not advertise commands");
     click(app,863);
@@ -1126,12 +1156,13 @@ void verifyPluginPalette(const fs::path& exe) {
             "The plugin overrode a pinned slot, escaped its profile or changed a saved file");
     };
     const auto enabling=std::chrono::steady_clock::now();
-    click(app,811);
+    send(control(app,811),BM_CLICK);
     require(reader.waitForChange(2500) && !other.waitForChange(0),"No wake on plugin activation");
     const auto elapsed=[](const auto& began) {
         return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();
     };
     const auto activationMs=elapsed(enabling);
+    wait(app,[&]{return text(control(app,811))==L"Disable";},"Plugin activation was not committed");
     verify();
     close(app);
     require(reader.waitForChange(500) && reader.sample()==empty,"Transient colors survived the manager window");
@@ -1305,6 +1336,49 @@ module.exports = class ClockObserver {
     std::puts("PASS original relative time preference reached another worker and retired without restarting it");
 }
 
+void checkDraft(OwnedApp& app,const fs::path& exe) {
+    click(app,811);
+    wait(app,[&]{return IsWindowVisible(control(app,863)) && text(control(app,811))==L"Disable" &&
+        workers(app,exe).size()==1;},"A local draft provider needs the command picker");
+    click(app,863);
+    wait(app,[&]{return IsWindowEnabled(control(app,872)) && IsWindowVisible(control(app,872)) &&
+        send(control(app,865),CB_GETCOUNT)==1 && text(control(app,865))==L"Local draft" &&
+        text(control(app,872))==L"Open draft";},"Local draft action unavailable");
+    require(!IsWindowVisible(control(app,870)) && !IsWindowVisible(control(app,871)),
+        "A fresh draft cannot expose a previous command result");
+    click(app,830);
+    click(app,811);
+    wait(app,[&]{return workers(app,exe).empty() && !IsWindowVisible(control(app,863)) &&
+        text(control(app,811))==L"Enable";},"Disabled draft retained a command");
+}
+
+// This opt-in network test must use a new, isolated portable profile. A
+// pre-existing rules file or plugin cannot satisfy the approval check.
+void verifyRuleDownload(const fs::path& exe) {
+    const auto folder=exe.parent_path(),root=folder/L"data";
+    require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
+        fs::is_regular_file(folder/L"portable.flag") && fs::is_regular_file(folder/L"Vencord.zip") &&
+        !fs::exists(root),"Use a fresh portable test folder");
+    const auto* item=bp::data_files::find("https://raw.githubusercontent.com/ClearURLs/Rules/master/data.min.json");
+    require(item && fs::create_directory(root) && Model(root).cacheRepository(pluginBytes(folder/L"Vencord.zip")),
+        "Expected the pinned repository and public data entry");
+    OwnedApp app;
+    launch(app,exe,{},{},folder/L"Vencord.zip");
+    chooseFromZip(app,L"clearURLs");
+    const auto file=bp::data_files::path(root,*item);
+    require(!fs::exists(file) && workers(app,exe).empty(),"An import must not download data or start a worker");
+    answerPrompt(app,811,L"Download plugin data?",L"raw.githubusercontent.com",IDYES);
+    wait(app,[&]{return IsWindowEnabled(control(app,811)) && text(control(app,811))==L"Enable" &&
+        text(control(app,700)).find(L"Verified data saved")!=std::wstring::npos;},
+        "The public data download did not finish and return to Enable",30000);
+    const auto downloaded=bp::data_files::load(root,*item);
+    require(!downloaded.empty() && workers(app,exe).empty(),"A download must verify its data and leave the plugin off");
+    checkDraft(app,exe);
+    close(app);
+    require(bp::data_files::load(root,*item)==downloaded,"The verified data changed after disabling the plugin");
+    std::puts("PASS approved public data download, verified cache, explicit activation and cleanup");
+}
+
 void verifyVencordZip(const fs::path& exe) {
     const auto folder=exe.parent_path(), plugins=folder/L"data/plugins";
     const auto file=plugins/L"vc-SpotifyControls.vencord.js";
@@ -1387,11 +1461,7 @@ void verifyVencordZip(const fs::path& exe) {
     require(chat.find("@api/ChatButtons.tsx")!=std::string::npos && chat.find("@api/ChatButton.css")!=std::string::npos &&
         chat.find("@api/MessageEvents.ts")!=std::string::npos && workers(app,exe).empty() && text(control(app,811))==L"Enable",
         "Original chat button must include its own upstream registry, CSS and listeners and install disabled");
-    click(app,811);
-    wait(app,[&]{return text(control(app,700)).find(L"No Phoenix composer connection")!=std::wstring::npos;},
-         "Missing composer must be visible to the user");
-    require(text(control(app,811))==L"Enable" && workers(app,exe).empty(),
-        "Failed chat activation left an active worker");
+    checkDraft(app,exe);
     close(app);
     for (const auto* query : {L"serverListIndicators", L"readAllNotificationsButton"}) {
         launch(app,exe,{},{},folder/L"Vencord.zip");
@@ -1475,15 +1545,45 @@ void verifyVencordZip(const fs::path& exe) {
     const auto rules=pluginBytes(ruleFile);
     require(rules.find("@api/MessageEvents.ts")!=std::string::npos && workers(app,exe).empty() &&
         text(control(app,811))==L"Enable","Expected the disabled original message plugin and event bus");
-    click(app,811);
-    wait(app,[&]{return text(control(app,700)).find(L"No Phoenix composer connection")!=std::wstring::npos;},
-         "The message listener requires a composer");
-    require(text(control(app,811))==L"Enable" && workers(app,exe).empty() &&
-        original==pluginBytes(file) && rules==pluginBytes(ruleFile),"Unconnected message listener changed plugin state");
+    checkDraft(app,exe);
+    require(original==pluginBytes(file) && rules==pluginBytes(ruleFile),"A draft changed plugin source");
     click(app,816);
     require(!fs::exists(ruleFile),"Rule test cleanup failed");
     close(app);
-    std::puts("PASS original TextReplace import and unavailable Phoenix composer rollback");
+    std::puts("PASS original TextReplace and SilentMessageToggle local draft access and independent removal");
+    launch(app,exe,{},{},folder/L"Vencord.zip");
+    chooseFromZip(app,L"clearURLs");
+    const auto* dataset=bp::data_files::find("https://raw.githubusercontent.com/ClearURLs/Rules/master/data.min.json");
+    const auto dataRoot=folder/L"data";
+    require(dataset && bp::data_files::load(dataRoot,*dataset).empty(),"Expected a clean plugin data cache");
+    const auto requestData=[&] {
+        answerPrompt(app,811,L"Download plugin data?",L"raw.githubusercontent.com",IDNO);
+        wait(app,[&]{return workers(app,exe).empty() && text(control(app,811))==L"Enable" &&
+            text(control(app,700)).find(L"skipped")!=std::wstring::npos;},"Declining optional data did not restore the disabled state");
+    };
+    requestData();
+    const auto cache=bp::data_files::path(dataRoot,*dataset);
+    require(!fs::exists(cache),"The declined request created a file");
+    Model storage(dataRoot);
+    const std::string bogus(dataset->bytes,'!');
+    bool rejected=false;
+    try { storage.cachePluginData(dataset->address,bogus); }
+    catch (const std::exception&) { rejected=true; }
+    require(rejected && !fs::exists(cache),"An incorrect data digest reached the cache");
+    fs::create_directories(cache.parent_path());
+    std::ofstream(cache,std::ios::binary)<<bogus;
+    requestData();
+    require(bp::data_files::load(dataRoot,*dataset).empty(),"Served an unverified local data file");
+    if (fs::is_regular_file(folder/L"approved.json")) {
+        const auto bytes=bp::package::readFile(folder/L"approved.json",dataset->bytes);
+        storage.cachePluginData(dataset->address,bytes);
+        require(bp::data_files::load(dataRoot,*dataset)==bytes,"Data cache round trip");
+        checkDraft(app,exe);
+        std::puts("PASS original ClearURLs reads reviewed JSON and registers a local draft offline");
+    } else require(fs::remove(cache),"Remove corrupt data fixture");
+    click(app,816);
+    close(app);
+    std::puts("PASS optional data prompt defaults to No, rejects corruption and keeps activation off");
     launch(app,exe,{},{},folder/L"Vencord.zip");
     chooseFromZip(app,L"viewRaw");
     require(fs::is_regular_file(plugins/L"vc-ViewRaw.vencord.js") && text(control(app,811))==L"Enable" &&
@@ -2654,7 +2754,8 @@ int wmain(int argc, wchar_t** argv) {
         if (inputWorkspace==L"--browse-vencord") { verifyRepositoryDownload(executable); return 0; }
         if (inputWorkspace==L"--vencord-palette") { verifyPluginPalette(executable); return 0; }
         if (inputWorkspace==L"--plugin-recovery") { verifyRecovery(executable); return 0; }
-        if (inputWorkspace==L"--vencord-zip") { verifyVencordZip(executable); return 0; }
+        if (inputWorkspace==L"--fetch-draft-data") { verifyRuleDownload(executable); return 0; }
+    if (inputWorkspace==L"--vencord-zip") { verifyVencordZip(executable); return 0; }
         if (inputWorkspace==L"--live-theme-shortcut") { verifyCurrentLink(executable,true); return 0; }
         if (inputWorkspace==L"--live-navigation") { verifyCurrentLink(executable); return 0; }
         if (inputWorkspace==L"--live-plugins") { verifyLivePlugins(executable); return 0; }

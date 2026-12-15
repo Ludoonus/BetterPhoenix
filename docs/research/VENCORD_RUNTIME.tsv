@@ -20,8 +20,8 @@ betterYoutubeEmbeds.desktop	pass	pass	pass	available	0	controls	-
 biggerStreamPreview	pass	failed	-	-	-	none	Could not start the plugin. Error: Phoenix menu unavailable: user-context. This plugin needs a Discord menu connection.
 blurNsfw	pass	pass	pass	available	0	controls	-
 callTimer	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-characterCounter	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoenix composer connection. This plugin needs a supported message editor.
-clearURLs	pass	failed	-	-	-	none	Could not start the plugin. Error: No Phoenix composer connection. Chat buttons and message events are unavailable.
+characterCounter	pass	draft	pass	available	0	controls	-
+clearURLs	pass	failed	-	-	-	none	Could not start the plugin. TypeError: This resource is unavailable offline.
 clientTheme	pass	pass	pass	available	0	controls	-
 colorSighted	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 consoleJanitor	pass	pass	pass	available	0	controls	-
@@ -40,7 +40,7 @@ directFileDownload.desktop	pass	failed	-	-	-	none	Could not start the plugin. Er
 disableCallIdle	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 dontRoundMyTimestamps	pass	pass	pass	none	0	none	-
 editUsers	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: user-context. This plugin needs a Discord menu connection.
-experiments	pass	failed	-	-	-	error	Could not start the plugin. Error: No supported native mount for the requested webpack patches
+experiments	pass	failed	-	-	-	no-controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 expressionManager	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 f8break	pass	pass	pass	none	0	none	-
 fakeNitro	pass	failed	-	-	-	controls	Could not start the plugin. Error: Enable MessageEventsAPI first or import this plugin again to resolve dependencies.
@@ -119,7 +119,7 @@ reverseImageSearch	pass	failed	-	-	-	none	Could not start the plugin. Error: No 
 reviewDB	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: guild-header-popout. This plugin needs a Discord menu connection.
 roleColorEverywhere	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 secretRingTone	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-sendTimestamps	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoenix composer connection. Chat buttons and message events are unavailable.
+sendTimestamps	pass	draft	pass	available	0	controls	-
 serverInfo	pass	failed	-	-	-	none	Could not start the plugin. Error: Enable DynamicImageModalAPI first or import this plugin again to resolve dependencies.
 serverListIndicators	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoenix server list connection. Server list extensions are unavailable.
 shikiCodeblocks.desktop	pass	failed	-	-	-	controls	Could not start the plugin. TypeError: This resource is unavailable offline.
@@ -129,7 +129,7 @@ showHiddenChannels	pass	failed	-	-	-	controls	Could not start the plugin. Error:
 showHiddenThings	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 showMeYourName	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 showTimeoutDuration	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-silentMessageToggle	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoenix composer connection. Chat buttons and message events are unavailable.
+silentMessageToggle	pass	draft	pass	available	0	controls	-
 silentTyping	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 sortFriendRequests	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 spotifyControls	pass	pass	pass	available	0	controls	-
@@ -139,7 +139,7 @@ startupTimings	pass	pass	pass	available	0	none	-
 stickerPaste	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 streamerModeOnStream	pass	pass	pass	none	0	none	-
 superReactionTweaks	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-textReplace	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoenix composer connection. Chat buttons and message events are unavailable.
+textReplace	pass	draft	pass	available	0	controls	-
 themeAttributes	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 translate	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: message. This plugin needs a Discord menu connection.
 typingIndicator	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches

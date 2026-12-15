@@ -6,9 +6,9 @@ R"MARKUP(
         const tags = new Set(("div p section header footer aside h1 h2 h3 h4 h5 h6 ol ul li " +
             "pre table thead tbody tfoot tr td th label button span b strong i em code u s small kbd").split(" "));
         const names = {amp:"&", lt:"<", gt:">", quot:'"', apos:"'", nbsp:"\u00a0"};
-        const decode = text => text.replace(/&(amp|lt|gt|quot|apos|nbsp|#(?:[0-9]{1,7}|[xX][0-9a-fA-F]{1,6}));/g, (_, name) => {
-            if (name[0] !== "#") return names[name];
-            const value = Number("0" + name.slice(1));
+        const decode = text => text.replace(/&(?:(amp|lt|gt|quot|apos|nbsp);|#([0-9]+|[xX][0-9a-fA-F]+);?)/g, (_, name, code) => {
+            if (name) return names[name];
+            const value = Number("0" + code);
             return value > 0 && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff)
                 ? String.fromCodePoint(value) : "\ufffd";
         });

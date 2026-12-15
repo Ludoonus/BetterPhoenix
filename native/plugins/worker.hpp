@@ -16,11 +16,11 @@ namespace bp::addon {
 // identity before launch and updates the client window only on status changes.
 // This is fault containment, not a sandbox for arbitrary native code.
 struct Channel {
-    static constexpr DWORD version=20;
+    static constexpr DWORD version=21;
     // A thread wakeup carries no data. The manager reads only validated
     // bounded records. Its normal status check recovers any lost wake.
     static constexpr UINT paletteChanged=WM_APP+74;
-    DWORD protocol, settingsOnly, managerThread;
+    DWORD protocol, settingsOnly, managerThread, requestedData;
     enum Dialog : LONG { Waiting, Open, Closed };
     volatile LONG dialog;
     wchar_t id[257], entry[1024], error[512], notice[513];
@@ -327,6 +327,7 @@ public:
             if (WaitForSingleObject(process_, 8) != WAIT_TIMEOUT) break;
         const LONG ready = InterlockedCompareExchange(&channel.ready, 0, 0);
         if (ready != 1) {
+            if (ready==-1) p.requestedData=channel.requestedData;
             p.status = ready == -1 && channel.error[0] ? std::wstring(channel.error, wcsnlen_s(channel.error, std::size(channel.error)))
                                         : L"The plugin stopped during startup or took too long.";
             return false;
@@ -493,7 +494,10 @@ inline int runWorker(HANDLE handle, PaletteCompiler compilePalette) {
         c.receiveRegistry(host);
         c.receiveCss(host);
         if (configuring && !selected->canConfigure()) return fail(L"Plugin changed. Refresh the plugin list.");
-        if (!(configuring ? host.startSettings(id) : host.start(id))) return fail(host.status(id));
+        if (!(configuring ? host.startSettings(id) : host.start(id))) {
+            c.requestedData=host.requestedData(id);
+            return fail(host.status(id));
+        }
         std::optional<StyleLayers> pendingColors, delivered;
         ULONGLONG nextStyles{};
         const auto publishColors=[&] {

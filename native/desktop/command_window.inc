@@ -157,6 +157,7 @@
             setMessage(L"No commands match that search.");
             layout(); return;
         }
+        SetWindowTextW(control(kCommandRun),view.commands[index].localDraft?L"Open draft":L"Run locally");
         requestOptions(view.choose(index));
     }
     void filterCommands(const std::wstring& preferred={}) {

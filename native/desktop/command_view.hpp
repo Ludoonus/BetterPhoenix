@@ -11,6 +11,7 @@
 namespace bp::commands {
 struct Choice {
     std::wstring id,name,owner;
+    bool localDraft=false;
 };
 struct Field {
     std::wstring name,hint,input;
@@ -80,7 +81,7 @@ struct Screen {
             for (unsigned i=0;i<list.Size();++i) {
                 const auto item=list.GetObjectAt(i);
                 commands.push_back({value(item.GetNamedString(L"id"),64),value(item.GetNamedString(L"name"),196),
-                    value(item.GetNamedString(L"owner"),64)});
+                    value(item.GetNamedString(L"owner"),64),item.GetNamedBoolean(L"localDraft",false)});
             }
         } else if (pending==Request::select) {
             const auto args=obj.GetNamedArray(L"fields");

@@ -13,17 +13,17 @@ export function inventory(output, entries) {
     if (!line) continue;
     const [folder, result, settings, commands, configuration, reason, ...rest] = line.split('\t');
     if (!entries.has(folder) || rows.has(folder) || rest.length || reason === undefined ||
-        !['entry', 'start', 'stop', 'completed'].includes(result) ||
+        !['entry', 'start', 'stop', 'completed', 'draft'].includes(result) ||
         !['none', 'available', 'no-visible-fields', 'error'].includes(settings) ||
         !['none', 'controls', 'partial', 'no-controls', 'no-visible-fields', 'needs-source', 'error'].includes(configuration) ||
         (result === 'entry' && configuration !== 'none') ||
         !/^(?:0|[1-9]\d{0,2})$/.test(commands) || Number(commands) > 256 ||
-        (result === 'completed') !== (reason === '') ||
+        (['completed', 'draft'].includes(result)) !== (reason === '') ||
         (['entry', 'start'].includes(result) && (settings !== 'none' || commands !== '0')))
       throw Error('Invalid runtime result for ' + folder);
     const entry = result !== 'entry';
-    const start = result === 'completed' || result === 'stop';
-    const stop = result === 'completed';
+    const stop = result === 'completed' || result === 'draft';
+    const start = stop || result === 'stop';
     if (entry) loaded++;
     if (start) started++;
     if (stop) completed++;
@@ -32,7 +32,7 @@ export function inventory(output, entries) {
     if (configuration === 'controls') configurable++;
     if (configuration === 'partial') partial++;
     const outcome = ok => ok ? 'pass' : 'failed';
-    rows.set(folder, [folder, outcome(entry), entry ? outcome(start) : '-', start ? outcome(stop) : '-',
+    rows.set(folder, [folder, outcome(entry), result === 'draft' ? 'draft' : entry ? outcome(start) : '-', start ? outcome(stop) : '-',
       start ? settings : '-', start ? commands : '-', entry ? configuration : '-', reason.trim() || '-'].join('\t'));
   }
   if (rows.size !== entries.size) throw Error('Missing runtime rows.');
@@ -76,10 +76,10 @@ export function catalogHeader(compiler, runtime) {
   const probe = [];
   for (const line of runtime.trimEnd().split(/\r?\n/).slice(1)) {
     const [folder, entry, start, stop, settings, commands, configuration, reason] = line.split('\t');
-    const result = entry === 'failed' ? 'entry' : start === 'failed' ? 'start' : stop === 'failed' ? 'stop' : 'completed';
+    const result = entry === 'failed' ? 'entry' : start === 'failed' ? 'start' : stop === 'failed' ? 'stop' : start === 'draft' ? 'draft' : 'completed';
     probe.push([folder, result, settings === '-' ? 'none' : settings,
       commands === '-' ? '0' : commands, configuration === '-' ? 'none' : configuration, reason === '-' ? '' : reason].join('\t'));
-    const status = result === 'completed' ? 'passed' : blockedAt(result, reason);
+    const status = result === 'completed' ? 'passed' : result === 'draft' ? 'draft' : blockedAt(result, reason);
     const editor = configuration === 'controls' ? 'controls' : configuration === 'partial' ? 'partial' : 'none';
     rows.push('    {"' + folder + '", Status::' + status + ', ' + (settings === 'available') + ', ' +
       (commands === '-' ? '0' : commands) + ', Editor::' + editor + '},');

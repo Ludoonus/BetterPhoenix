@@ -83,10 +83,13 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false) {
     }
 
     function attribute(node, key) {
+        if (key==="style" && Symbol.for("betterphoenix.cssText") in node)
+            return node[Symbol.for("betterphoenix.cssText")];
         if (key === "class" || key === "id") {
             const field = key === "class" ? "className" : "id";
             // The React renderer sets empty properties even for omitted attributes.
-            const value = node.props ? node[field] || node.props[field] : node[field];
+            const value = node.props ? node[field] || node.props[field] :
+                Object.hasOwn(node,field) ? node[field] : null;
             return value == null ? null : String(value);
         }
         const values = node.props && Object.hasOwn(node.props,key) ? node.props : node;

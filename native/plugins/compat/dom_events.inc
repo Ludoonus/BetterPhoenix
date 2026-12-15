@@ -14,6 +14,14 @@ R"events(
         stopPropagation() { this.cancelBubble = true; }
         stopImmediatePropagation() { this.immediate = this.cancelBubble = true; }
     }
+    class TransitionEvent extends Event {
+        constructor(type, options = {}) {
+            super(type,options);
+            this.propertyName=String(options.propertyName ?? "");
+            this.elapsedTime=Number(options.elapsedTime ?? 0);
+            this.pseudoElement=String(options.pseudoElement ?? "");
+        }
+    }
     class KeyboardEvent extends Event {
         constructor(type, options = {}) {
             super(type, options);
@@ -27,8 +35,8 @@ R"events(
             this.repeat = !!options.repeat;
         }
     }
-    Object.assign(window, {Event, KeyboardEvent});
-    Object.assign(globalThis, {Event, KeyboardEvent});
+    Object.assign(window, {Event, KeyboardEvent, TransitionEvent});
+    Object.assign(globalThis, {Event, KeyboardEvent, TransitionEvent});
     function dispatchEvent(event) {
         if (!(event instanceof Event) || !event.type || event.currentTarget)
             throw TypeError("Expected a new event");

@@ -18,12 +18,21 @@ R"DOM(    // Coordinates are local to the native plugin surface, in CSS pixels.
         }
     }
     globalThis.DOMRect=window.DOMRect=DOMRect;
-    Object.defineProperty(document,Symbol.for("betterphoenix.box"),{value(node,surface,x,y,w,h) {
+    Object.defineProperty(document,Symbol.for("betterphoenix.box"),{value(node,surface,x,y,w,h,item,background) {
         let box=measured.get(node);
         if (!box) measured.set(node,box={});
         box.surface=surface;
         box.revision=surface.revision;
         box.x=x; box.y=y; box.w=w; box.h=h;
+        // Keep resolved declarations and scalars only. Retaining the item
+        // would keep its descendant layout tree alive after this frame.
+        box.style=item?.style;
+        box.vars=item?.vars;
+        box.fs=item?.fs;
+        box.weight=item?.weight;
+        box.fg=item?.fg;
+        box.hidden=item?.hidden;
+        box.background=background;
     }});
     function boxOf(node) {
         const box=measured.get(node);

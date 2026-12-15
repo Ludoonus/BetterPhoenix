@@ -56,6 +56,122 @@ void pumpFor(std::chrono::milliseconds duration) {
 
 LRESULT CALLBACK dummyProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) { return DefWindowProcW(hwnd, message, wparam, lparam); }
 
+// A caller supplies one reviewed .plugin.js to the extracted desktop app.
+// Discover it by file ownership. No wrapper name, DOM id or asset URL is
+// required by this test. Use a test window and no system media session.
+bool checkInstalledSprite(const bp::fs::path& workspace, HWND client) {
+    bp::PluginHost host(workspace,client,bp::PluginHost::MediaMode::manual);
+    host.setClientWindowResolver([client] { return client; });
+    host.setMotionPreference([] { return false; });
+    std::wstring id;
+    for (const auto& p : host.scan()) {
+        if (!p.singleFile || p.entryFile.parent_path()!=workspace/L"plugins") continue;
+        if (!id.empty() || !p.available || p.running || p.enabled || p.spriteFile.empty() ||
+            !bp::fs::is_regular_file(p.spriteFile)) return false;
+        id=p.id;
+    }
+    if (id.empty()) return false;
+    for (int pass=0;pass!=3;++pass) {
+        if (!host.setEnabled(id,true)) return false;
+        bp::compat::JsCompatRuntime* runtime=nullptr;
+        for (const auto& p : host.scan())
+            if (p.id==id && p.running) runtime=static_cast<bp::compat::JsCompatRuntime*>(p.jsRuntime);
+        if (!runtime) return false;
+        pumpFor(std::chrono::milliseconds(550));
+        std::vector<uint8_t> pixels;
+        int w{},h{};
+        if (!runtime->overlayVisible() || !runtime->framesRendered() ||
+            !runtime->paintCompositorSurface(pixels,w,h) || w<=0 || w>2048 || h<=0 || h>2048 ||
+            pixels.size()!=size_t(w)*h*4 || !runtime->lastError().empty()) return false;
+        size_t opaque{};
+        for (size_t offset=3;offset<pixels.size();offset+=4) if (pixels[offset]) ++opaque;
+        if (!opaque || opaque==size_t(w)*h) return false;
+        std::printf("sprite cycle=%d size=%dx%d nonzero_alpha=%zu\n",pass+1,w,h,opaque);
+        if (!runtime->invokeLifecycle("stop")) return false;
+        runtime->tick();
+        if (runtime->overlayVisible() || runtime->paintCompositorSurface(pixels,w,h)) return false;
+        runtime->stop(); // Already invoked the script's stop callback above.
+        if (!host.setEnabled(id,false)) return false;
+        bool retired=false;
+        for (const auto& p : host.scan()) if (p.id==id) retired=!p.enabled && !p.running && !p.jsRuntime;
+        if (!retired) return false;
+    }
+    std::puts("PASS installed BetterDiscord sprite, three starts, transparent pixels and cleanup");
+    return true;
+}
+
+// A passive, animated .plugin.js installed by the extracted app.
+// Use a visible offscreen client. Show and hide it through Win32 so the
+// script decides which timers to start, stop or resume.
+bool checkInstalledDecoration(const bp::fs::path& workspace,HWND client) {
+    using namespace std::chrono;
+    if (!SetWindowPos(client,nullptr,-30000,-30000,800,360,SWP_NOZORDER|SWP_NOACTIVATE)) return false;
+    bp::PluginHost host(workspace,client,bp::PluginHost::MediaMode::manual);
+    host.setClientWindowResolver([client] { return client; });
+    host.setMotionPreference([] { return false; });
+    std::wstring id;
+    for (const auto& p:host.scan()) {
+        if (!p.singleFile || p.entryFile.parent_path()!=workspace/L"plugins") continue;
+        if (!id.empty() || !p.available || p.running || p.enabled || !p.spriteFile.empty()) return false;
+        id=p.id;
+    }
+    if (id.empty() || !host.setEnabled(id,true)) return false;
+    bp::compat::JsCompatRuntime* runtime=nullptr;
+    for (const auto& p:host.scan())
+        if (p.id==id && p.running) runtime=static_cast<bp::compat::JsCompatRuntime*>(p.jsRuntime);
+    if (!runtime) return false;
+    const auto status=[&](const char* step) {
+        std::printf("decoration %s frames=%llu visible=%d moving=%d interrupted=%d error=%ls tree=%.320s\n",
+            step,runtime->framesRendered(),runtime->overlayVisible(),runtime->animationPending(),
+            runtime->timedOut(),runtime->lastError().c_str(),
+            runtime->debugRun("JSON.stringify([document.visibilityState,document.interactive||false,"
+                "document.body.childElementCount,document.body.querySelectorAll('*').length])").c_str());
+    };
+    const auto show=[&](bool visible) {
+        ShowWindow(client,visible ? SW_SHOWNOACTIVATE : SW_HIDE);
+        runtime->tick();
+        return runtime->debugRun("document.visibilityState")== (visible ? "visible" : "hidden");
+    };
+    if (!show(false) || !show(true)) { status("initial"); return false; }
+    const auto start=steady_clock::now();
+    const auto cpu=processCpuMs();
+    unsigned painted=0;
+    std::vector<uint8_t> pixels;
+    int w{},h{};
+    for (int pass=0;pass<20;++pass) {
+        pumpFor(milliseconds(240));
+        if (runtime->timedOut() || !runtime->lastError().empty()) { status("script"); return false; }
+        if (!runtime->overlayVisible() || !runtime->paintCompositorSurface(pixels,w,h)) continue;
+        if (w<=0 || h<=0 || w>800 || h>360 || pixels.size()!=size_t(w)*h*4) return false;
+        size_t ink=0;
+        for (size_t i=3;i<pixels.size();i+=4) if (pixels[i]) ++ink;
+        if (ink && ink<size_t(w)*h) ++painted;
+    }
+    const auto elapsed=duration_cast<milliseconds>(steady_clock::now()-start).count();
+    std::printf("decoration samples=%u duration_ms=%lld cpu_ms=%llu working_set_kb=%llu\n",
+        painted,static_cast<long long>(elapsed),processCpuMs()-cpu,workingSetKb());
+    status("active");
+    if (painted<5 || runtime->framesRendered()<10 || !runtime->animationPending() ||
+        runtime->debugRun("!document.interactive")!="true" || !show(false)) return false;
+    const auto stopped=runtime->framesRendered();
+    pumpFor(milliseconds(550));
+    if (runtime->overlayVisible() || runtime->framesRendered()!=stopped || !show(true)) return false;
+    pumpFor(milliseconds(700));
+    status("resumed");
+    if (!runtime->overlayVisible() || runtime->framesRendered()<=stopped || !runtime->invokeLifecycle("stop")) return false;
+    runtime->tick();
+    status("stopped");
+    if (runtime->overlayVisible() || runtime->animationPending() ||
+        runtime->paintCompositorSurface(pixels,w,h)) return false;
+    runtime->stop();
+    if (!host.setEnabled(id,false)) return false;
+    for (const auto& p:host.scan()) if (p.id==id && !p.enabled && !p.running && !p.jsRuntime) {
+        std::puts("PASS installed BetterDiscord decoration, visible pixels, native hide, resume and cleanup");
+        return true;
+    }
+    return false;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -85,6 +201,19 @@ int main(int argc, char** argv) {
     // the cat lives inside the client window), so the gate's client must be
     // shown; place it off-screen so the test never flashes on the desktop.
     ShowWindow(client, SW_SHOWNOACTIVATE);
+    const bool decoration=argc==2 && std::string_view(argv[1])=="--installed-decoration";
+    if (decoration || (argc==2 && std::string_view(argv[1])=="--installed-sprite")) {
+        bool ok=false;
+        try {
+            const auto data=bp::fs::current_path()/L"data";
+            ok=decoration ? checkInstalledDecoration(data,client) : checkInstalledSprite(data,client);
+        }
+        catch (const std::exception& error) { std::printf("Visual check: %s\n",error.what()); }
+        DestroyWindow(client);
+        CoUninitialize();
+        if (!ok) std::puts("FAIL installed visual: check the approved assets and plugin lifecycle");
+        return ok ? 0 : 1;
+    }
 
     // ---- Failed-start cleanup: missing source must fail with an error and
     // ---- leave nothing registered for dispatch.

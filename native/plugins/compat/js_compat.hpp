@@ -76,6 +76,7 @@ public:
     std::string editSettings(const std::string& request, const vencord::SettingViews* views = nullptr);
     std::wstring takeNotice();
     const std::wstring& lastError() const { return lastError_; }
+    uint32_t requestedData() const;
     // console.* lines emitted by the plugin source, in order.
     const std::deque<std::string>& pluginLog() const;
 
@@ -126,7 +127,7 @@ public:
     // Explicit channel for isolated renderer probes.
     void setSurfaceName(std::string name);
     // Rasterizes the current plugin DOM tree into `out` (BGRA straight alpha).
-    bool paintCompositorSurface(std::vector<uint8_t>& out, int& width, int& height);
+    bool paintCompositorSurface(std::vector<uint8_t>& out, int& width, int& height,bool clockOnly=false);
     // Publishes the painted tree to the configured surface dir when set.
     void publishCompositorSurface();
     // Optional resolver for the live client window (host supplies it).

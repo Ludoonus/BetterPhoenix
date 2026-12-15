@@ -13,7 +13,7 @@ Available in v0.1.16 and later. On earlier versions, use [Install from a ZIP](#i
 3. Choose **Install plugin** to import just that entry and its dependencies. The original plugin stays disabled until you review it and choose **Enable**. For the player, start playback and [choose a music source](#choose-a-music-source). For Oneko, disable any other copy first.
 4. **Back** returns to your library. **Ctrl+F** focuses search. **Enter** or **↓** moves to a list of matches. **Enter** on a selected row or a unique search installs it. **Esc** clears the search, then goes back.
 
-Use the list beside search to narrow the results before installing. **Startup passed** means the original plugin started and stopped in an isolated worker. **Settings found** narrows that list to entries that offered a settings panel. **Commands found** lists plugins with local commands in the tested build. **Blocked** shows entries that failed to load, start or stop. Select an entry for the first known reason.
+Use the list beside search to narrow the results. **Startup passed** shows plugins that started and stopped in isolation. **Local drafts** shows entries that work in a separate [draft window](#use-a-local-draft). **Active settings** includes both groups when they offer a settings panel. **Commands found** lists plugins with registered local commands. **Startup blocked** shows entries that failed to load, start or stop. Select one for the first known reason.
 
 These results come from the [tested Vencord ZIP](research/VENCORD_RUNTIME.tsv). No plugin runs when you filter or search. An offline test has no live Discord events or media session, so a pass cannot promise in-client behavior and a failure may depend on the available providers. You can still install any entry. Separately imported files do not inherit a result from a matching name.
 
@@ -82,6 +82,33 @@ Use **Plugins → Import folder** in v0.1.19 or later. Choose your BetterDiscord
 ![The native BetterPhoenix importer showing four selected add-ons and one duplicate](../assets/screenshots/review-addons.png)
 
 The review accepts up to 128 items and 32 MiB of source at a time. The [theme library limits](GETTING_STARTED.md#install-and-manage-themes) also apply. A plugin may need Discord internals that Phoenix does not provide. Successful import confirms that the files were copied. Test the feature before relying on it.
+
+## Use a local draft
+
+Open Phoenix and wait for **Plugins ready** in BetterPhoenix. You can try a plugin’s own buttons, fields and message rules in a separate draft. Only the selected plugin receives what you type there. Use a plugin you trust. It can run its own code and keep its own data.
+
+1. Open **Plugins → Browse Vencord** and choose **Local drafts**.
+2. Choose **TextReplace → Install plugin**. With the plugin off, choose **Configure**, add a rule that replaces **hello** with **hi** and close the editor.
+3. Choose **Enable**, then **Commands**. Select the draft action and choose **Open draft**.
+4. Type **hello**, press Tab to finish editing, then choose **Preview changes**. Compare the result with your original. Choose **Copy result** to put the result on the clipboard.
+5. Paste it yourself in the field you want. Close the draft with **Esc**. Reopening starts with an empty field.
+
+![TextReplace preserves the original two lines and changes only the first word in the result](../assets/screenshots/local-draft.png)
+
+| Plugin | What to try |
+| --- | --- |
+| CharacterCounter | Select part of a multiline draft and check the count. |
+| SendTimestamps | Select text, choose **Insert Timestamp**, set a date and choose **Insert**. The timestamp replaces your selection. |
+| SilentMessageToggle | Turn on the silent button, then preview twice to see the one-use prefix reset. |
+| TextReplace | Configure a replacement, then compare the original and the preview. |
+
+This window has no connection to Discord’s message history or live composer. It cannot submit, intercept, edit or delete messages. Each worker runs its own draft. A plugin that requires a real chat connection can still fail to start. Reimport older packages from the current catalog to pick up the updated shared host.
+
+### Optional rule data
+
+Search **All plugins** for **ClearURLs**. The offline catalog reports a missing resource. When you choose **Enable** on a new installation, the manager can offer to download the [reviewed rules file](https://github.com/ClearURLs/Rules/blob/dd46755c39562a13725c5b226cf41e47720b545b/data.min.json). Choose **No** to leave the plugin off. If you choose **Yes**, wait for the download and choose **Enable** again. Then open a draft. Try a link containing both `keep=ok` and `utm_source=sample` and choose **Preview changes**.
+
+The manager checks the file size and SHA-256 against its [data catalog](../native/plugins/compat/resource_catalog.inc). A verified copy stays under **data/.local/plugin-data** for offline use. Neither the plugin code nor the typed link goes into this download request. The rules are a separate upstream download. If validation fails, leave the plugin off and check for a BetterPhoenix update.
 
 ## Run a plugin command locally
 
@@ -352,11 +379,25 @@ Versions 0.1.8 and later expose the same helpers on `BdApi.Utils` and `new BdApi
 
 The helpers operate on plugin-provided values. Tree searches skip cycles. Settings merges copy own enumerable keys and skip `__proto__`. Timers use the worker tick. The [upstream utility API](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/utils.ts) also exposes module loading features that require a compatible module provider.
 
-Starting in v0.1.34, a plugin can use `BdApi.Utils.cache(factory)` to resolve an object once, read it through the returned function or its `get` property, and invalidate it with `reset()`. The cache distinguishes a stored `undefined` from a missing value. The companion `cache.proxy` resolves an object, function or class when used. Both support a positive integer call limit.
+Starting in v0.1.35, a plugin can use `BdApi.Utils.cache(factory)` to resolve an object once, read it through the returned function or its `get` property, and invalidate it with `reset()`. The cache distinguishes a stored `undefined` from a missing value. The companion `cache.proxy` resolves an object, function or class when used. Both support a positive integer call limit.
 
 A plugin can extend `BdApi.Utils.Store` to coordinate local views. Listeners subscribe through `addChangeListener`, unsubscribe through its return value or `removeChangeListener`, and run when the plugin calls `emitChange()`. These stores only see data the plugin provides. They do not grant access to Discord account state.
 
 Maintainers can run `node scripts/check-bd-utils.mjs --download` on Node 22.13 or newer. The [comparison](../scripts/check-bd-utils.mjs) downloads eight pinned TypeScript modules, verifies each SHA-256 before loading it and compares their output with the worker helpers.
+
+### Plugin documents and animation
+
+Plugin code can check its own document’s focus and visibility, observe focus, blur and visibility changes, and read supported computed styles for measured elements. A worker only sees its own tree. The window state follows the client and its keyboard panel. Minimizing or hiding the client suspends visual updates.
+
+The native renderer supports a fixed, click-through layer made of absolutely positioned elements. Short decorative text can translate, fade and rotate while the original script receives transition completion or cancellation events. Animated client areas still have a 2,048-pixel limit per surface dimension. Complex transforms, arbitrary browser layout, web navigation and network imports remain limited.
+
+To reproduce the visual-plugin checks, first build and package the desktop app. Review the original [BetterDiscord sprite](https://github.com/VWilk/Oneko_BetterDiscord/blob/b118ec4f3caf32a5db1e6c29da933e58aa53f331/oneko.plugin.js) and [Snowfall](https://github.com/Inve1951/BetterDiscordStuff/blob/71dfee1db3fdf9431468329a172c6972f2a882eb/plugins/Snowfall.plugin.js) scripts. Save trusted copies locally with their original filenames. The command below executes their code in separate temporary profiles and checks the original and installed bytes before and after testing.
+
+~~~powershell
+node scripts/check-portable.mjs --bd-sprite .\oneko.plugin.js --bd-decoration .\Snowfall.plugin.js
+~~~
+
+The sprite test checks three activation cycles and transparent pixels. The decoration test uses a small offscreen Windows client, checks changing pixels, hides and restores the client, then checks teardown. Neither source is bundled by this test. See [animation measurements](PERFORMANCE.md#animated-plugin-documents) for the scope and limitations.
 
 ### Watch a plugin document
 

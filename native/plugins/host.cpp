@@ -156,6 +156,12 @@ struct PluginHost::Impl {
     fs::path workspace;
     const MediaMode mediaMode;
     std::list<PluginInfo> plugins;
+    struct PendingSwitch {
+        PluginInfo* root;
+        bool enabled;
+        std::vector<PluginInfo*> changed,started,order;
+    };
+    std::optional<PendingSwitch> pending;
     fs::path workerApp;
     std::string panelCss;
     uint64_t inspection{};
@@ -302,6 +308,7 @@ void PluginHost::isolateScripts(const fs::path& executable) { impl_->workerApp =
 PluginHost::~PluginHost() { stopAll(); delete impl_; }
 
 std::vector<PluginInfo> PluginHost::scan() {
+    if (switching()) return {impl_->plugins.begin(),impl_->plugins.end()};
     std::list<PluginInfo> discovered;
     std::error_code ec;
     std::vector<fs::directory_entry> entries;
@@ -640,6 +647,7 @@ bool PluginHost::startSettings(const std::wstring& id) { return loadModule(id,tr
 bool PluginHost::loadModule(const std::wstring& id, bool settingsOnly) {
     auto* p = impl_->byId(id);
     if (!p || !p->available) return false;
+    p->requestedData=0;
     if (settingsOnly && (!impl_->workerApp.empty() || !p->canConfigure())) return false;
     if (p->running) return true;
     // An isolated worker scans the installed copies again before evaluation.
@@ -676,6 +684,7 @@ bool PluginHost::loadModule(const std::wstring& id, bool settingsOnly) {
         // partial redraws cannot reliably retire a stale text row or sprite.
         if (p->spriteFile.empty() && (p->capabilities & BPH_CAP_OVERLAY)) runtime->enableNativePanel();
         if (!runtime->loadStorage(impl_->workspace, p->id) || !runtime->start()) {
+            p->requestedData=runtime->requestedData();
             p->status = runtime->error(); delete runtime; return false;
         }
         if (!impl_->panelCss.empty()) runtime->setPanelCss(impl_->panelCss);
@@ -708,6 +717,7 @@ bool PluginHost::loadModule(const std::wstring& id, bool settingsOnly) {
         p->running = true;
         // BetterDiscord contract: module.exports.start() after evaluation.
         if (!settingsOnly && runtime->hasLifecycle() && !runtime->invokeLifecycle("start")) {
+            p->requestedData=runtime->requestedData();
             p->status = runtime->lastError();
             runtime->stop();
             delete runtime;
@@ -806,6 +816,7 @@ void PluginHost::stop(const std::wstring& id) {
 }
 
 std::wstring PluginHost::stopTimedOut() {
+    if (switching()) return {};
     const HWND client = impl_->workers.empty() ? nullptr : clientWindow();
     for (auto& plugin : impl_->plugins) {
         if (const auto it = impl_->workers.find(plugin.id); it != impl_->workers.end()) {
@@ -902,62 +913,86 @@ PluginPlan PluginHost::plan(const std::wstring& id, bool enable) const {
     return result;
 }
 
-bool PluginHost::setEnabled(const std::wstring& id, bool enabled, const std::vector<std::wstring>& approved) {
-    auto* root = impl_->byId(id);
-    if (!root || !root->available) return false;
-    const auto changes = plan(id, enabled);
-    if (!changes.error.empty() || changes.also != approved) {
-        if (!changes.error.empty()) root->status = changes.error;
-        else if (!changes.also.empty()) root->status = (enabled ? L"Enable " : L"Disable ") + changes.also.front() + L" first.";
-        else root->status = L"Plugin requirements changed. Try again.";
-        return false;
+bool PluginHost::switching() const { return impl_->pending.has_value(); }
+
+PluginHost::SaveSwitch PluginHost::prepareSwitch(const std::wstring& id, bool enabled,
+                                                 const std::vector<std::wstring>& approved) {
+    if (switching()) return {};
+    auto* root=impl_->byId(id);
+    if (!root || !root->available) return {};
+    auto changes=plan(id,enabled);
+    if (!changes.error.empty() || changes.also!=approved) {
+        if (!changes.error.empty()) root->status=changes.error;
+        else if (!changes.also.empty()) root->status=(enabled ? L"Enable " : L"Disable ")+changes.also.front()+L" first.";
+        else root->status=L"Plugin requirements changed. Try again.";
+        return {};
     }
 
-    std::vector<PluginInfo*> changed, started;
+    // scan() keeps this inventory stable until commit or rollback. The
+    // storage thread receives only paths and keys, never manager pointers.
+    Impl::PendingSwitch next{root,enabled,{},{},{}};
     std::vector<std::wstring> owners;
-    for (const auto& key : changes.order) {
-        auto* p = impl_->byId(key);
-        if (p->enabled == enabled) continue;
-        changed.push_back(p);
-        owners.push_back(switchOwner(*p, impl_->workspace));
+    next.started.reserve(changes.order.size());
+    for (const auto& key:changes.order) {
+        auto* plugin=impl_->byId(key);
+        next.order.push_back(plugin);
+        if (plugin->enabled==enabled) continue;
+        next.changed.push_back(plugin);
+        owners.push_back(switchOwner(*plugin,impl_->workspace));
     }
-    // Give new workers the same configuration at module initialization.
-    // Existing workers receive it only after every start and the DB commit.
-    const auto rollback = [&](std::wstring reason) {
-        for (auto it = started.rbegin(); it != started.rend(); ++it) stop((*it)->id);
-        for (auto* p : changed) p->enabled = !enabled;
-        impl_->refreshRegistry();
-        root->status = std::move(reason);
-        return false;
+    SaveSwitch persist=[workspace=impl_->workspace,owners=std::move(owners),enabled] {
+        if (!owners.empty()) addon::Store(workspace).setSwitches(owners,enabled);
     };
-    if (enabled) {
-        for (auto* p : changed) p->enabled = true;
-        impl_->refreshRegistry(false);
-        if (impl_->snapshot.keys.size() > sizeof(addon::Channel::registry))
-            return rollback(L"Enabled plugin names exceed the 64 KiB worker limit.");
-        for (const auto& key : changes.order) {
-            auto* p = impl_->byId(key);
-            if (p->running) continue;
-            try {
-                if (!start(key)) return rollback(p == root ? p->status : L"Could not start " + key + L". " + p->status);
-            } catch (const std::exception&) {
-                stop(key);
-                return rollback(L"Could not start " + key + L". Check its installed files.");
-            }
-            started.push_back(p);
+    auto& work=impl_->pending.emplace(std::move(next));
+    if (!enabled) return persist;
+
+    const auto fail=[&](std::wstring reason) -> SaveSwitch {
+        finishSwitch(false);
+        root->status=std::move(reason);
+        return {};
+    };
+    // Initialize the new workers together, but publish the new enabled
+    // registry to existing workers only after the entire group is durable.
+    for (auto* plugin:work.changed) plugin->enabled=true;
+    impl_->refreshRegistry(false);
+    if (impl_->snapshot.keys.size()>sizeof(addon::Channel::registry))
+        return fail(L"Enabled plugin names exceed the 64 KiB worker limit.");
+    for (auto* plugin:work.order) {
+        if (plugin->running) continue;
+        try {
+            if (!start(plugin->id))
+                return fail(plugin==root ? plugin->status : L"Could not start "+plugin->id+L". "+plugin->status);
+        } catch (const std::exception&) {
+            stop(plugin->id);
+            return fail(L"Could not start "+plugin->id+L". Check its installed files.");
         }
+        work.started.push_back(plugin);
     }
-    try {
-        if (!owners.empty()) addon::Store(impl_->workspace).setSwitches(owners, enabled);
-    } catch (...) {
-        return rollback(L"Could not save changes in the portable data folder.");
+    return persist;
+}
+
+bool PluginHost::finishSwitch(bool committed) {
+    if (!impl_->pending) return false;
+    const auto& work=*impl_->pending;
+    if (!committed) {
+        for (auto it=work.started.rbegin();it!=work.started.rend();++it) stop((*it)->id);
+        for (auto* plugin:work.changed) plugin->enabled=!work.enabled;
+        work.root->status=L"Could not save changes in the portable data folder.";
+    } else if (!work.enabled) {
+        for (auto* plugin:work.order) stop(plugin->id);
+        for (auto* plugin:work.changed) plugin->enabled=false;
     }
-    if (!enabled) {
-        for (const auto& key : changes.order) stop(key);
-        for (auto* p : changed) p->enabled = false;
-    }
+    impl_->pending.reset();
     impl_->refreshRegistry();
-    return true;
+    return committed;
+}
+
+bool PluginHost::setEnabled(const std::wstring& id, bool enabled, const std::vector<std::wstring>& approved) {
+    auto save=prepareSwitch(id,enabled,approved);
+    if (!save) return false;
+    try { save(); }
+    catch (...) { return finishSwitch(false); }
+    return finishSwitch(true);
 }
 
 HWND PluginHost::clientWindow() const {
@@ -997,12 +1032,18 @@ std::wstring PluginHost::takeNotice() {
     return {};
 }
 
+uint32_t PluginHost::requestedData(const std::wstring& id) const {
+    const auto* plugin=impl_->byId(id);
+    return plugin ? plugin->requestedData : 0;
+}
+
 std::wstring PluginHost::status(const std::wstring& id) const {
     auto* p = impl_->byId(id);
     return p ? p->status : L"Package is no longer installed.";
 }
 
 bool PluginHost::reload(const std::wstring& id) {
+    if (switching()) return false;
     auto* p = impl_->byId(id);
     if (!p || !p->enabled || !p->available) return false;
     const auto dependents = plan(id, false).also;
@@ -1023,6 +1064,7 @@ bool PluginHost::reload(const std::wstring& id) {
 }
 
 fs::path PluginHost::archiveScript(const std::wstring& id) {
+    if (switching()) throw std::runtime_error("Wait for the current plugin change to finish.");
     auto* p = impl_->byId(id);
     if (!p || !p->removable()) throw std::runtime_error("Select an installed JavaScript plugin.");
     const auto dependents = plan(id, false).also;
@@ -1095,6 +1137,7 @@ std::vector<std::wstring> PluginHost::installReviewed(const std::vector<ScriptSn
 
 std::wstring PluginHost::installInput(const fs::path& source, bool undoRemoval, PluginArchive* archive, size_t index,
                                       const ScriptSnapshot* snapshot, std::vector<PluginInfo>* inventory) {
+    if (switching()) throw std::runtime_error("Wait for the current plugin change to finish.");
     const auto* item = archive ? &archive->entries().at(index) : nullptr;
     if (item && item->theme) throw std::runtime_error("Open themes in Quick CSS.");
     vencord::Output compiled;

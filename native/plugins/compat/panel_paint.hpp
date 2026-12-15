@@ -491,16 +491,16 @@ inline void localPicture(Gdiplus::Graphics& g,const Gdiplus::RectF& box,const Va
         imageBox(g,box,op,image,data.number(0),data.number(1));
 }
 
-inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cover, uint32_t kind) {
+inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cover, uint32_t kind,bool drawMask=false) {
     using namespace Gdiplus;
-    const RectF rect(op.number(1), op.number(2), op.number(3), op.number(4));
+    const RectF rect(drawMask ? 1.f : op.number(1),drawMask ? 1.f : op.number(2),op.number(3),op.number(4));
     if (!(rect.Width > 0 && rect.Height > 0)) return;
     if (kind==7) { fillBorder(g,rect,op); return; }
     if (kind==6) {
         if (const auto fill=bp::css::gradient(op.at(7).text())) fillGradient(g,rect,op.number(6),*fill);
         return;
     }
-    SolidBrush brush(Color(op.at(5).u32()));
+    SolidBrush brush(Color(drawMask ? 0xffffffffu : op.at(5).u32()));
     if (kind == 0) {
         GraphicsPath path;
         // GDI+ defaults to pixel centers on the integer grid. CSS box
@@ -526,7 +526,16 @@ inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cove
         format.SetLineAlignment(StringAlignmentCenter);
         format.SetAlignment(static_cast<StringAlignment>(std::min(2u, op.at(10).u32())));
         format.SetTrimming(StringTrimmingEllipsisCharacter);
-        g.DrawString(text.data(), count, font, rect, &format, &brush);
+        const auto degrees=drawMask ? 0.f : op.number(15);
+        if (!degrees) {
+            g.DrawString(text.data(),count,font,rect,&format,&brush);
+        } else {
+            const auto state=g.Save();
+            const auto x=rect.X+rect.Width/2, y=rect.Y+rect.Height/2;
+            if (g.TranslateTransform(x,y)==Ok && g.RotateTransform(degrees)==Ok && g.TranslateTransform(-x,-y)==Ok)
+                g.DrawString(text.data(),count,font,rect,&format,&brush);
+            g.Restore(state);
+        }
     } else if (kind == 2) {
         const float w = op.number(9), h = op.number(10);
         if (w < 1 || h < 1) return;
@@ -633,20 +642,27 @@ inline bool reducedMotion() {
 
 bool prepareOverrides(JSContext* ctx, JSValue renderer, JSValue css);
 
+#include "panel_glyph_masks.hpp"
+
 struct FrameTiming {
     double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
     bool reduced=reducedMotion();
+    std::unique_ptr<GlyphMasks>* glyphs{};
+    bool clockOnly=false;
 };
 
 inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::Cover* cover,
                   std::vector<uint8_t>& out, int& width, int& height, std::vector<HitArea>& regions, JSValue userCss, bool popup = false, bool* animating = nullptr, Hint* hint = nullptr, POINT* placement = nullptr, JSValue detached = JS_UNDEFINED, float scale = 1.f, int maxHeight = 2048, FrameTiming timing = {}) {
+    // An empty or rejected frame can retire a previously animated tree.
+    // Never keep a stale animation request alive on an early return.
+    if (animating) *animating=false;
     if (!graphicsReady() || !(scale >= 1 && scale <= 5) || available < 1 || available > 2048) return false;
     if (JS_IsString(userCss) && !prepareOverrides(ctx,renderer,userCss)) return false;
     Value paintFn(ctx, JS_GetPropertyStr(ctx, renderer, "paint"));
     JSValue args[]{JS_NewFloat64(ctx, available / static_cast<double>(scale)), JS_NewBool(ctx, popup), userCss,
         JS_NewFloat64(ctx, timing.ms), JS_NewBool(ctx, timing.reduced), detached,
-        JS_NewFloat64(ctx, std::clamp(maxHeight, 1, 2048) / static_cast<double>(scale))};
-    Value frame(ctx, JS_Call(ctx, paintFn.v, renderer, 7, args));
+        JS_NewFloat64(ctx, std::clamp(maxHeight, 1, 2048) / static_cast<double>(scale)),JS_NewBool(ctx,timing.clockOnly)};
+    Value frame(ctx, JS_Call(ctx, paintFn.v, renderer, 8, args));
     if (JS_IsException(frame.v)) return false;
     // Layout and plugin events stay in CSS pixels. Rasterize vectors and text
     // at native resolution, keeping the exact measured width even at 125%.
@@ -670,6 +686,13 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
     width = available;
     height = h;
     out.assign(static_cast<size_t>(width) * h * 4, 0);
+    bool cached=false;
+    if (timing.glyphs && scale==1 && frame.at(7).u32()) {
+        auto& masks=*timing.glyphs;
+        if (!masks) masks=std::make_unique<GlyphMasks>();
+        cached=masks->paint(ops,count,out.data(),width,h);
+        if (!cached) std::fill(out.begin(),out.end(),BYTE{0});
+    }
     Gdiplus::Bitmap canvas(width, height, width*4, PixelFormat32bppPARGB, out.data());
     Gdiplus::Graphics g(&canvas);
     if (g.GetLastStatus() != Gdiplus::Ok) return false;
@@ -684,7 +707,7 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
     const size_t stride=static_cast<size_t>(width)*4;
     std::vector<Group> groups;
     size_t budget = 16 * 1024 * 1024;
-    for (uint32_t i = 0; i < count; i++) {
+    for (uint32_t i = 0; !cached && i < count; i++) {
         const auto op = ops.at(i);
         const auto kind = op.at(0).u32();
         if (kind == 4) {

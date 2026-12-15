@@ -22,7 +22,7 @@ R"motion(
     function duration(text) {
         const m=/^(-?(?:\d+\.?\d*|\.\d+))(ms|s)$/.exec(text);
         if(!m) return null;
-        return Math.min(10000,Math.max(-10000,Number(m[1])*(m[2]==="ms"?1:1000)));
+        return Math.min(60000,Math.max(-60000,Number(m[1])*(m[2]==="ms"?1:1000)));
     }
     function timing(style) {
         const list = key => style[key]?.split(/\s*,\s*/,16);
@@ -56,12 +56,21 @@ R"motion(
     }
     // Keep percentages separate until layout knows the final border box.
     // Measuring a flex or grid cell twice must not restart a transition.
-    const identity=[0,0,0,0];
+    const identity=[0,0,0,0,0];
     function translation(value,fs) {
         if(!value || value==="none") return identity;
+        const shift=[0,0,0,0,0];
+        const rotate=/(?:^|\s+)rotate\(\s*([+-]?(?:\d+\.?\d*|\.\d+))(deg|turn|rad|grad)?\s*\)\s*$/i.exec(value);
+        if(rotate) {
+            const n=Number(rotate[1]);
+            if(!Number.isFinite(n) || Math.abs(n)>36000 || (!rotate[2] && n)) return null;
+            const unit=rotate[2]?.toLowerCase();
+            shift[4]=n*(unit==="turn"?360:unit==="rad"?180/Math.PI:unit==="grad" ? .9 : 1);
+            value=value.slice(0,rotate.index).trim();
+            if(!value) return shift;
+        }
         const match=/^translate([XY]?)\(\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:px|em|rem|vw|vh|%)?)(?:\s*,\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:px|em|rem|vw|vh|%)?))?\s*\)$/i.exec(value);
         if(!match || match[1] && match[3]) return null;
-        const shift=[0,0,0,0];
         const length=(v,axis)=>{
             if(v.endsWith("%")) shift[axis+1]=pixels(v,fs,100)/100;
             else shift[axis]=pixels(v,fs,0);
@@ -88,9 +97,29 @@ R"motion(
         const t=Math.max(0,Math.min(1,(frameTime-track.start)/track.time));
         return progress(t,track.curve);
     }
-    function interpolate(state, key, target, mix=scalar) {
+    const attachment=globalThis.document?.[Symbol.for("betterphoenix.attachment")];
+    // Resolve at the end of the JS turn. Event handlers can detach or
+    // recycle a whole subtree, so never call them in the middle of paint.
+    function finishTransition(node,state,key,track,replaced=false) {
+        if (!track?.time || !state.attachment) return;
+        const token=state.attachment;
+        const elapsed=Math.max(0,frameTime-track.start);
+        const cancelled=replaced && elapsed<track.time;
+        const type=cancelled?"transitioncancel":"transitionend";
+        const elapsedTime=(cancelled ? elapsed : track.time)/1000;
+        Promise.resolve().then(()=>{
+            if (!node.isConnected || token!==attachment(node)) return;
+            node.dispatchEvent(new TransitionEvent(type,{propertyName:key,elapsedTime,bubbles:true}));
+        }).catch(error=>console.error(type,String(error)));
+    }
+    function discardTransitions(node,state) {
+        if (!state) return;
+        for (const key of Object.keys(state.spec)) finishTransition(node,state,key,state[key],true);
+    }
+    function interpolate(node,state, key, target, mix=scalar) {
         const spec=state.spec[key];
         if(!(spec?.time>0) || target===null) {
+            finishTransition(node,state,key,state[key],true);
             if(target===null) state[key]=undefined;
             else if(state[key]?.time || !same(state[key]?.to,target)) state[key]={to:target};
             return target;
@@ -101,6 +130,7 @@ R"motion(
             return target;
         }
         if(!same(track.to,target)) {
+            finishTransition(node,state,key,track,true);
             const t=track.time ? phase(track) : 1;
             const from=track.time ? mix(track.from,track.to,t) : track.to;
             // Use the elapsed fraction for reversals. Packed colors and
@@ -114,7 +144,8 @@ R"motion(
                 start:frameTime+spec.delay*(spec.delay<0 ? factor : 1),time:spec.time*factor};
         }
         if(!track.time) return target;
-        if(frameTime>=track.start+track.time) {
+        if(reduceMotion || frameTime>=track.start+track.time) {
+            finishTransition(node,state,key,track);
             state[key]={to:target};
             return target;
         }
@@ -127,44 +158,51 @@ R"motion(
     }
     function applyMotion(item,parent) {
         const {node,style:s,fs}=item;
-        if(s.transform) item.shift=translation(s.transform,fs);
+        if(s.transform) {
+            const shift=translation(s.transform,fs);
+            // Until input regions can rotate, keep interactive boxes and
+            // their paint in the same unrotated coordinate system.
+            item.shift=shift?.[4] && item.pointer!=="none" ? null : shift;
+        }
         if(parent?.colorMoving && (!s.color || /^(?:inherit|unset|currentcolor)$/i.test(s.color))) item.colorMoving=true;
         const opacity=s.opacity?.endsWith("%") ? parseFloat(s.opacity)/100 : Number(s.opacity);
         item.opacity=Number.isFinite(opacity) ? Math.max(0,Math.min(1,opacity)) : 1;
         const light=/^brightness\((\d*\.?\d+)(%)?\)$/.exec(s.filter);
         item.brightness=light ? Math.min(8,Number(light[1])/(light[2]?100:1)) : 1;
-        if(reduceMotion || (!s.transition && !s["transition-duration"])) {
+        if(!s.transition && !s["transition-duration"]) {
+            discardTransitions(node,motion.get(node));
             motion.delete(node);
             return;
         }
         const signature=[s.transition,s["transition-duration"],s["transition-property"],
             s["transition-timing-function"],s["transition-delay"]].join("|");
         let state=motion.get(node);
-        if(!state) motion.set(node,state={});
+        const token=attachment?.(node);
+        if(!state || state.attachment!==token) motion.set(node,state={attachment:token});
         if(state.signature!==signature) {
             state.signature=signature;
             state.spec=timing(s);
         }
         const size=/^(?:\d*\.?\d+)(?:px|em|rem)?$/.test(s.height) ? pixels(s.height,fs,0) : null;
-        const h=interpolate(state,"height",size);
+        const h=interpolate(node,state,"height",size);
         if(h!==null && h!==size) s.height=h+"px";
-        item.opacity=interpolate(state,"opacity",item.opacity);
-        item.brightness=interpolate(state,"filter",item.brightness);
+        item.opacity=interpolate(node,state,"opacity",item.opacity);
+        item.brightness=interpolate(node,state,"filter",item.brightness);
         if(state.spec.transform || state.transform || item.shift)
-            item.shift=interpolate(state,"transform",s.transform ? item.shift : identity,move);
+            item.shift=interpolate(node,state,"transform",s.transform ? item.shift : identity,move);
         if(state.spec.color || state.color) {
             // An inherited foreground is already the parent's current
             // sample. Interpolating it again leaves descendants behind.
             const target=item.fg;
             if(item.colorMoving) state.color=undefined;
-            else item.fg=interpolate(state,"color",target,mixArgb);
+            else item.fg=interpolate(node,state,"color",target,mixArgb);
             item.colorMoving=item.colorMoving || item.fg!==target;
         }
         const background=s["background-color"];
         if(state.spec["background-color"] || state["background-color"]) {
             const ink=surfaceColor(background,item.fg) ?? null;
             if(item.colorMoving && /^currentcolor$/i.test(background)) state["background-color"]=undefined;
-            else item.background=interpolate(state,"background-color",ink,mixArgb);
+            else item.background=interpolate(node,state,"background-color",ink,mixArgb);
         }
         // Inherited paint follows its owner. Never write a child's sample
         // through the prototype shared by adjacent SVG paths.
@@ -173,8 +211,40 @@ R"motion(
             if(!state.spec[key] && !state[key]) continue;
             const raw=Object.hasOwn(item.vector,key) && item.vector[key];
             const target=raw && raw!=="none" && !/^currentcolor$/i.test(raw) ? color(raw) ?? null : null;
-            const ink=interpolate(state,key,target,mixArgb);
+            const ink=interpolate(node,state,key,target,mixArgb);
             if(ink!==null) item.vector[key]=ink;
         }
+    }
+    // Reuse measured geometry only on a clock tick with no script,
+    // viewport, input or style changes. A normal layout replaces the
+    // retained tree. Hit regions are always laid out from scratch.
+    let passiveFrame;
+    const shifted=(values,axis,span)=>values
+        ? Math.max(-4096,Math.min(4096,values[axis]+values[axis+1]*span)) : 0;
+    function retainPassive(root) {
+        if (motion.has(root.node) || root.children.length>512) return;
+        const tracks=[];
+        for (const item of root.children) {
+            if (item.children.length || item.image || item.cover || item.vector || !item.text) return;
+            const state=motion.get(item.node);
+            if (!state) continue;
+            for (const key of Object.keys(state.spec))
+                if (key!=="opacity" && key!=="transform" && state[key]?.time) return;
+            tracks.push({item,state,x:item.x-shifted(item.shift,0,item.w),y:item.y-shifted(item.shift,2,item.h)});
+        }
+        if (tracks.length) passiveFrame={root,tracks,width:window.innerWidth,height:window.innerHeight};
+    }
+    function advancePassive() {
+        if (!passiveFrame || passiveFrame.width!==window.innerWidth || passiveFrame.height!==window.innerHeight) return;
+        for (const {item,state,x,y} of passiveFrame.tracks) {
+            const node=item.node;
+            if (state.opacity) item.opacity=interpolate(node,state,"opacity",state.opacity.to);
+            if (state.transform) {
+                item.shift=interpolate(node,state,"transform",state.transform.to,move);
+                item.x=x+shifted(item.shift,0,item.w);
+                item.y=y+shifted(item.shift,2,item.h);
+            }
+        }
+        return passiveFrame.root;
     }
 )motion"

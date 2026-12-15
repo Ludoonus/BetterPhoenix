@@ -69,7 +69,7 @@ R"grid(
             let count=0;
             for (const child of children) {
                 if (child.style.position==="absolute") continue;
-                if (row && count++) content+=px("column-gap");
+                if (row && count++) content+=pixels(style["column-gap"]??style.gap,fs,width);
                 const size=naturalWidth(child,width,shortest,depth+1);
                 content=row ? content+size : Math.max(content,size);
             }

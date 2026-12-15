@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createElement } from "react";
 import { commit, createRendererRoot } from "./renderer";
+import { createLocalDraft } from "./local-draft";
 
 // Only a connected adapter may supply the editor, its text and a dedicated
 // child container. The renderer cannot search for or read a Discord field.
@@ -56,7 +57,13 @@ export function connectComposer(plugin, host, disposers, editor) {
     const events = host.messageEvents;
     const button = plugin.chatBarButton;
     if (!button && !editor && !events && !plugin.onBeforeMessageSend && !plugin.onBeforeMessageEdit) return;
-    const provider = globalThis.BetterPhoenixComposer;
+    let provider = globalThis.BetterPhoenixComposer;
+    const local = !provider && (editor || plugin.onBeforeMessageSend || (events && button)) &&
+        typeof globalThis.BetterPhoenixCommands?.registerDraft === "function";
+    if (local) {
+        provider = createLocalDraft(host);
+        track(provider.dispose);
+    }
     if (!provider) throw Error(editor
         ? "No Phoenix composer connection. This plugin needs a supported message editor."
         : "No Phoenix composer connection. Chat buttons and message events are unavailable.");
@@ -98,8 +105,10 @@ export function connectComposer(plugin, host, disposers, editor) {
     buttons.addChatBarButton(plugin.name, button.render, button.icon);
     track(() => buttons.removeChatBarButton(plugin.name));
     const root = document.createElement("div");
-    root.slot = "chatBar";
-    document.body.appendChild(root);
+    if (!local) {
+        root.slot = "chatBar";
+        document.body.appendChild(root);
+    }
     const render = createRendererRoot(root);
     track(() => {
         try { render(null); }
@@ -116,7 +125,7 @@ export function connectComposer(plugin, host, disposers, editor) {
         const row = existing.slice();
         buttons._injectButtons(row, props);
         render(row.slice(0, row.length - existing.length));
-    });
+    }, root);
     track(release);
     track(() => { connected = false; });
 }

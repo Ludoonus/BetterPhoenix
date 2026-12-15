@@ -152,7 +152,7 @@ The [Vencord catalogue](https://vencord.dev/plugins/) and [pinned research](docs
 
 `entry_signals` records literal patterns in the pinned entry file for patch declarations, webpack imports, Flux, settings, styles, document access, menus or commands. The scan found `patches:` in 130 of 168 top-level entries. Comments, dynamic code and transitive imports can affect this heuristic. Inspect the actual behavior before assigning a port. Empty means no signal detected by this scan.
 
-The [worker results](docs/research/VENCORD_RUNTIME.tsv) measure 168 compilations, 168 loaded entries, 24 successful start and stop cycles, 14 settings surfaces and 10 command paths across four plugins. The manager shows these outcomes in the tested catalog. Keep the feature checklist independent of module loading and lifecycle counts.
+The [worker results](docs/research/VENCORD_RUNTIME.tsv) measure 168 compilations, 168 loaded entries, 24 successful ordinary start and stop cycles, four additional local draft cycles, 18 running settings surfaces and 10 command paths across four plugins. The manager shows these outcomes in the tested catalog. Keep the feature checklist independent of module loading and lifecycle counts.
 
 The [custom settings page check](docs/IMPLEMENTATION_STATUS.md#custom-settings-pages) opens the original StartupTimings page with measured BetterPhoenix events. Discord startup events, shortcut removal and idle behavior remain separate M7g checks.
 
@@ -160,7 +160,7 @@ The [editor and selection checks](docs/IMPLEMENTATION_STATUS.md#native-text-sele
 
 The [inactive editor check](docs/VENCORD_COMPAT.md#configure-without-activating) runs in its own worker. It found controls without a component error for 97 entries, including 84 that failed startup, and partial editors for two. Keep this separate from lifecycle and in-client results. Re-run the same archive after shared API changes. The [React ownership tests](docs/VENCORD_COMPAT.md#betterdiscord-react-utilities) use the real reconciler in the plugin worker. A native Discord control still needs its own verified role and event source.
 
-The [folder importer](docs/LOCAL_PLUGINS.md#bring-your-betterdiscord-folder) copies selections without enabling code or overwriting existing scripts. M7a now has [a shared local command provider](docs/VENCORD_COMPAT.md#local-commands). The original CustomCommands dialog and handlers work with a local draft. The next acceptance target is the real Phoenix composer. A manager-only picker and controlled input tests do not satisfy that gate.
+The [folder importer](docs/LOCAL_PLUGINS.md#bring-your-betterdiscord-folder) copies selections without enabling code or overwriting existing scripts. M7a now has [a shared local command provider](docs/VENCORD_COMPAT.md#local-commands). The original CustomCommands dialog and handlers work with a local draft. [Separate drafts](docs/LOCAL_PLUGINS.md#use-a-local-draft) also exercise four original message plugins and a fifth with user-approved rule data. The next acceptance target is the real Phoenix composer. A manager-only picker and controlled input tests do not satisfy that gate.
 
 | Wave | First shared capability | Representative acceptance case |
 | --- | --- | --- |

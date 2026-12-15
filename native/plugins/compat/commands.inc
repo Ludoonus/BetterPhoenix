@@ -4,7 +4,7 @@
 R"JS(
 ((connected, presence) => {
     "use strict";
-    const commands = new Map(), callers = new Map();
+    const commands = new Map(), callers = new Map(), drafts = new WeakSet();
     const types = Object.freeze({
         CommandTypes: Object.freeze({CHAT_INPUT:1, USER:2, MESSAGE:3}),
         InputTypes: Object.freeze({BUILT_IN:0, TEXT:1, SEARCH:2, BOT:3, PLACEHOLDER:4}),
@@ -37,6 +37,14 @@ R"JS(
             if (selection?.key === key) selection = undefined;
             presence(commands.size > 0);
         };
+    }
+
+    // A host action shares the command picker without impersonating a
+    // plugin command. Only a local worker with a connected picker can open it.
+    function registerDraft(execute) {
+        const draft = { name:"draft", description:"Edit a local draft. Nothing is sent to Discord.", execute };
+        drafts.add(draft);
+        return register(draft, "BetterPhoenix");
     }
 
     function unregister(owner, id, expected) {
@@ -103,7 +111,7 @@ R"JS(
                 options.forEach((o, i) => collect(key, command, owner, [...path, o], o, id + "." + i));
                 return;
             }
-            const name = "/" + [command, ...path].map(o => clean(o.name, 64)).join(" ");
+            const name = drafts.has(command) ? "Local draft" : "/" + [command, ...path].map(o => clean(o.name, 64)).join(" ");
             list.push({id, key, owner, name, command, node, path, options});
         }
         for (const [key, {command, owner}] of commands)
@@ -207,6 +215,7 @@ R"JS(
 
     const composer = Object.freeze({
         register,
+        registerDraft: connected ? registerDraft : undefined,
         getPendingReply: () => undefined,
         getSendMessageOptionsForReply: () => ({}),
         sendMessage: (id, data) => output(id, data, true),
@@ -245,7 +254,9 @@ R"JS(
     async function view(text) {
         try {
             if (!text) {
-                return json({commands:entries().map(({id, name, owner}) => ({id, name, owner}))});
+                return json({commands:entries().map(({id, name, owner, command}) => ({
+                    id, name, owner, localDraft:drafts.has(command) || undefined
+                }))});
             }
             const request = parse(text);
             if (request.revision !== undefined) return json(await invoke(request));

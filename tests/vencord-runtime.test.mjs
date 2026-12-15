@@ -96,3 +96,15 @@ test('desktop catalog is tied to the original archive, strictly typed and safe t
   assert.throws(() => catalogHeader(compiler, table.replace('alpha', 'alpha"')));
   assert.throws(() => catalogHeader(compiler, table.replace('pass\tpass\tpass','pass\tpass\t-')));
 });
+
+test('local drafts keep their own status without claiming a command or a live composer', () => {
+  const entries = new Set(['writer', 'other']);
+  const log = 'writer\tdraft\tnone\t0\tcontrols\t\nother\tcompleted\tnone\t1\tnone\t\n';
+  const report = inventory(log, entries);
+  const compiler = "folder\tcompiler\tfirst_error\nwriter\tcompiled\nother\tcompiled\n";
+  assert.match(catalogHeader(compiler, report.table), /"writer", Status::draft, false, 0, Editor::controls/);
+  assert.equal(report.completed, 2);
+  assert.equal(report.commandPlugins, 1);
+  assert.match(report.table, /writer\tpass\tdraft\tpass\tnone\t0\tcontrols\t-/);
+  assert.throws(() => inventory(log.replace('controls\t\n', 'controls\terror\n'), entries));
+});

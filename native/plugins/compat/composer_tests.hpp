@@ -214,4 +214,148 @@ inline bool originalEditor(HWND client) {
     std::puts("PASS original CharacterCounter native draft UTF-16 selection pixels supplied limit disconnect and cleanup");
     return true;
 }
+
+// Read the same source archive as the desktop importer. The worker gets
+// the command window, with no composer fixture and no connected account.
+inline bool originalLocalDrafts(HWND client) {
+    const auto root=fs::current_path();
+    if (!root.filename().wstring().starts_with(L"portable-") || !fs::is_regular_file(root/L"portable.flag"))
+        return false;
+    ShowWindow(client,SW_SHOWNOACTIVATE);
+    try {
+        PluginArchive archive(root/L"Vencord.zip");
+        const bool dataReady=fs::is_regular_file(root/L"approved.json");
+        unsigned covered=0;
+        for (const auto& entry:archive.entries()) {
+            const auto& name=entry.label;
+            const bool silent=name=="silentMessageToggle", rules=name=="textReplace",
+                       count=name=="characterCounter", picker=name=="sendTimestamps";
+            const bool clean=dataReady && name=="clearURLs";
+            if (!silent && !rules && !count && !picker && !clean) continue;
+            const auto path=root/("local-"+name+".vencord.js");
+            if (fs::exists(path)) return false;
+            {
+                const auto source=vencord::compile(archive,entry);
+                std::ofstream stream(path,std::ios::binary);
+                stream<<source.script;
+                stream.close();
+                if (!stream) return false;
+            }
+            bool registered=false;
+            compat::JsCompatRuntime runtime(client,{},path);
+            runtime.setPanelDpiResolver([](HWND){return 96u;});
+            runtime.setCommandWindow([&](bool has){registered=has;});
+            runtime.enableNativePanel();
+            commands::Screen commands;
+            const auto fail=[&](const char* part) {
+                RECT mark{};
+                if (centeredDialog(runtime,client,560,mark))
+                    saveDialog(runtime,mark,root/("issue-"+name+".png"));
+                std::printf("Controls %.1100s\n",runtime.debugRun(R"JS(
+                    JSON.stringify([document.activeElement?.tagName,document.bpDialog?.querySelector("textarea")?.value,
+                        ...[...document.bpDialog?.querySelectorAll("*")||[]].filter(node=>node.props?.onClick || node.props?.["aria-label"]).map(node=>{
+                            const {x,y,width,height}=node.getBoundingClientRect();
+                            return [node.tagName,node.props["aria-label"],node.className,x,y,width,height];
+                        })])
+                )JS").c_str());
+                std::printf("FAIL local draft %s %s %ls %ls %.230s\n",name.c_str(),part,
+                    runtime.error().c_str(),runtime.lastError().c_str(),
+                    runtime.debugRun("String(document.bpDialog?.textContent)").c_str());
+                return false;
+            };
+            const auto call=[&](const std::string& request) {
+                const auto message=commands.receive(runtime.commandView(request));
+                if (!message.empty()) std::printf("FAIL local action %ls\n",message.c_str());
+                return message.empty();
+            };
+            if (clean && !runtime.loadStorage(root/L"data",L"approved-data-draft")) return fail("offline data");
+            if (!runtime.start() || !runtime.invokeLifecycle("start") || !registered ||
+                !call({}) || commands.commands.size()!=1 || !commands.commands.front().localDraft ||
+                !call(commands.choose(0)) || !commands.fields.empty() ||
+                runtime.debugRun("!document.bpDialog && !globalThis.BetterPhoenixComposer")!="true")
+                return fail("registration");
+            const auto open=[&] {
+                if (!call(commands.run()) || !commands.dialog || !commands.text.empty()) return false;
+                RECT rect{};
+                return pumpPanel(runtime,50) && centeredDialog(runtime,client,560,rect) &&
+                    runtime.debugRun("document.bpDialog.querySelector('textarea')?.value===''")=="true";
+            };
+            if (!open()) return fail("open");
+            const auto click=[&](const wchar_t* text) {
+                SettingControl item;
+                if (!findSetting(runtime,text,item)) return false;
+                const auto& box=item.box;
+                return clickPanel(runtime,client,(box.left+box.right)/2,(box.top+box.bottom)/2) && pumpPanel(runtime,40);
+            };
+            if (!focusSetting(runtime,"Local draft")) return fail("focus");
+            dialogKey(runtime,VK_RETURN);
+            auto input=testEdit(runtime);
+            if (!input || !SetWindowTextW(input,L"hello\r\nworld")) return fail("input");
+            SendMessageW(input,EM_SETSEL,0,5);
+            runtime.tick();
+            if (count && runtime.debugRun("document.bpDialog.textContent.replace(/\\s/g,'').includes('5/11/2000')")!="true")
+                return fail("live selection");
+            SendMessageW(input,WM_KEYDOWN,VK_TAB,0);
+            if (!pumpPanel(runtime,45) || IsWindow(input) ||
+                runtime.debugRun("document.bpDialog.querySelector('textarea').value==='hello\\nworld'")!="true")
+                return fail("commit");
+            if (rules) {
+                if (runtime.debugRun(R"JS(
+                    Vencord.Plugins.plugins.TextReplace.settings.store.stringRules=[{find:"hello",replace:"hi"}];
+                    true
+                )JS")!="true") return fail("set rule");
+            }
+            if (silent && !click(L"Enable Silent Message")) return fail("button");
+            if (picker) {
+                if (!click(L"Insert Timestamp")) return fail("timestamp button");
+                if (!click(L"Date and time")) return fail("nested date field");
+                auto field=testEdit(runtime,DATETIMEPICK_CLASSW);
+                SYSTEMTIME local{2028,2,0,29,17,36,0,0};
+                if (!field || !SendMessageW(field,DTM_SETSYSTEMTIME,GDT_VALID,reinterpret_cast<LPARAM>(&local)))
+                    return fail("native date");
+                SendMessageW(field,WM_KEYDOWN,VK_RETURN,0);
+                if (!pumpPanel(runtime,40) || !click(L"Insert") ||
+                    runtime.debugRun(R"JS(/^<t:\d+(?::\w)?> \nworld$/.test(document.bpDialog.querySelector('textarea')?.value))JS")!="true")
+                    return fail("replace selected text");
+            }
+            if (clean) {
+                if (!focusSetting(runtime,"Local draft")) return fail("URL focus");
+                dialogKey(runtime,VK_RETURN);
+                if (!typeSetting(runtime,L"https://example.org/page?keep=ok&utm_source=sample",VK_TAB) ||
+                    !pumpPanel(runtime,35) || !click(L"Preview changes")) return fail("URL preview");
+                if (runtime.debugRun("document.bpDialog.querySelectorAll('textarea')[1]?.props.value")!=
+                        "https://example.org/page?keep=ok" ||
+                    runtime.debugRun("document.bpDialog.querySelector('textarea').value.endsWith('utm_source=sample')")!="true")
+                    return fail("original URL rule or unchanged source field");
+            }
+            if (silent || rules) {
+                if (!click(L"Preview changes")) return fail("preview");
+                const auto result=runtime.debugRun("document.bpDialog.querySelectorAll('textarea')[1]?.props.value");
+                if (result!=(silent?"@silent hello\nworld":"hi\nworld") ||
+                    runtime.debugRun("document.bpDialog.querySelector('textarea').value==='hello\\nworld'")!="true")
+                    return fail("original transformation");
+                if (silent && (!click(L"Preview changes") ||
+                    runtime.debugRun("document.bpDialog.querySelectorAll('textarea')[1]?.props.value")!="hello\nworld"))
+                    return fail("one-shot reset");
+            }
+            RECT rect{};
+            if (!centeredDialog(runtime,client,560,rect) ||
+                !saveDialog(runtime,rect,root/("draft-"+name+".png"))) return fail("capture");
+            dialogKey(runtime,VK_ESCAPE);
+            if (runtime.debugRun("!document.bpDialog && !document.bpEditorPreview")!="true" || !open())
+                return fail("discard or reopen");
+            if (!runtime.invokeLifecycle("stop") || registered ||
+                runtime.debugRun("!VencordHost.localDraft && !document.bpDialog && !document.bpEditorPreview && !document.body.firstChild")!="true")
+                return fail("disable with dialog open");
+            runtime.stop();
+            if (!fs::remove(path)) return false;
+            ++covered;
+            std::printf("PASS original local draft %s input, discard, reopen and disable\n",name.c_str());
+        }
+        return covered==(dataReady ? 5u : 4u);
+    } catch (const std::exception& error) {
+        std::printf("FAIL local draft %s\n",error.what());
+        return false;
+    }
+}
 } // namespace bp::test

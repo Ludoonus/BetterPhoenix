@@ -19,6 +19,10 @@ function option(name, fallback) {
   if (!args[at + 1] || args[at + 1].startsWith('--')) throw new Error(name + ' requires a value.');
   return args[at + 1];
 }
+const fetchData = args.includes('--fetch-draft-data');
+if (fetchData && !args.includes('--vencord-zip')) throw Error('Use --fetch-draft-data with the pinned --vencord-zip.');
+const approvedData = option('--draft-data');
+if (approvedData && !args.includes('--vencord-zip')) throw Error('Use --draft-data with the pinned --vencord-zip.');
 const browseVencord = args.includes('--browse-vencord');
 if (browseVencord && !args.includes('--vencord-zip')) throw Error('Use --browse-vencord with the pinned --vencord-zip.');
 const soakRuntime = args.includes('--soak-runtime');
@@ -159,6 +163,36 @@ try {
   const install = (source, manager = path.join(temporary, 'betterphoenix.exe')) => execute(manager,
     ['--install-plugin', source, '--no-update-check', '--no-plugin-windows', '--quit-after-ms', '1100'],
     { cwd: base, env: { ...environment, NODE_PATH: '', PATH: path.dirname(tar) }, windowsHide: true, timeout: 15000 });
+  // Opt-in local source only. The caller reviews and supplies the add-on.
+  // Preserve the original bytes and let the extracted manager import them.
+  for (const kind of ['sprite','decoration']) {
+    const flag='--bd-'+kind;
+    if (!args.includes(flag)) continue;
+    const input = path.resolve(project, option(flag));
+    const info = await lstat(input);
+    if (!info.isFile() || info.isSymbolicLink() || !input.toLowerCase().endsWith('.plugin.js') ||
+        !info.size || info.size > 8 * 1024 * 1024)
+      throw Error('Choose a reviewed local BetterDiscord visual plugin up to 8 MiB.');
+    const original = await readFile(input);
+    const { folder, manager } = await isolated('original-'+kind);
+    const source = path.join(folder, path.basename(input));
+    await writeFile(source, original, { flag: 'wx' });
+    await install(source, manager);
+    const copy = path.join(folder, 'data', 'plugins', path.basename(input));
+    if (!(await readFile(copy)).equals(original)) throw Error('The visual plugin changed during import.');
+    const probe = path.resolve(project, option('--test-dir', 'build/desktop'), 'oneko-js-live-tests.exe');
+    if (await realpath(probe) !== probe) throw Error('Expected the native visual probe from this build.');
+    const test = await execute(probe, ['--installed-'+kind],
+      { cwd: folder, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+    const marker = kind === 'sprite'
+      ? 'PASS installed BetterDiscord sprite, three starts, transparent pixels and cleanup'
+      : 'PASS installed BetterDiscord decoration, visible pixels, native hide, resume and cleanup';
+    if (!test.stdout.includes(marker) ||
+        !(await readFile(copy)).equals(original) || !(await readFile(input)).equals(original))
+      throw Error('The installed visual check did not complete with the original source.');
+    console.log('Original BetterDiscord '+kind+' SHA-256 ' + sha256(original));
+    console.log(test.stdout.trim());
+  }
   await install(path.join(project, 'plugins', 'spotify-controls-js', 'upstream'));
   const player = path.join(data, 'plugins', 'vc-SpotifyControls.vencord.js');
   let imported = await readFile(player, 'utf8');
@@ -167,6 +201,13 @@ try {
     if (sha256(repository) !== runtimeSource)
       throw Error('Expected the pinned Vencord source archive. See docs/VENCORD_COMPAT.md.');
     await writeFile(path.join(temporary, 'Vencord.zip'), repository, { flag: 'wx' });
+    if (approvedData) {
+      const source = path.resolve(approvedData), info = await lstat(source);
+      if (!info.isFile() || info.nlink !== 1 || info.size > 1024 * 1024 || await realpath(source) !== source)
+        throw Error('Supply an ordinary JSON data file under 1 MiB.');
+      // The desktop verifies the exact reviewed size and digest before serving any bytes.
+      await writeFile(path.join(temporary, 'approved.json'), await readFile(source), { flag: 'wx' });
+    }
     const ui = path.resolve(project, option('--test-dir', 'build/desktop'), 'desktop-ui-tests.exe');
     if (await realpath(ui) !== ui || !ui.startsWith(path.join(project, 'build') + path.sep))
       throw Error('Expected the desktop UI probe from this build.');
@@ -192,6 +233,15 @@ try {
     }
     const audit = path.join(path.dirname(ui), 'bd-package-tests.exe');
     if (await realpath(audit) !== audit) throw Error('Expected the native package probe from this build.');
+    if (fetchData) {
+      const { folder, manager } = await isolated('online-data', 'Vencord.zip', repository);
+      const result = await execute(ui, [manager, '--fetch-draft-data'], {
+        cwd: folder, env: environment, windowsHide: true, timeout: 60000, maxBuffer: 65536
+      });
+      if (!result.stdout.includes('PASS approved public data download, verified cache, explicit activation and cleanup'))
+        throw Error('Online data test did not complete.');
+      console.log(result.stdout.trim());
+    }
     if (browseVencord) {
       const { folder: browse, manager: executable } = await isolated('catalog', 'Vencord.zip', repository);
       const result = await execute(ui, [executable, '--browse-vencord'], {
@@ -362,7 +412,9 @@ try {
         !result.stdout.includes('PASS original user settings ZIP import and unavailable connection rollback') ||
         !result.stdout.includes('PASS original ViewRaw ZIP disabled import') ||
         !result.stdout.includes('PASS original ReplaceGoogleSearch import and unavailable Phoenix menu rollback') ||
-        !result.stdout.includes('PASS original TextReplace import and unavailable Phoenix composer rollback') ||
+        !result.stdout.includes('PASS original TextReplace and SilentMessageToggle local draft access and independent removal') ||
+        !result.stdout.includes('PASS optional data prompt defaults to No, rejects corruption and keeps activation off') ||
+        (approvedData && !result.stdout.includes('PASS original ClearURLs reads reviewed JSON and registers a local draft offline')) ||
         !result.stdout.includes('PASS nested settings add delete push splice rerender reload') ||
         !result.stdout.includes('PASS Vencord repository ZIP 168 entries original SpotifyControls shared components disabled Oneko lifecycle'))
       throw Error('Unexpected plugin after the repository ZIP import.');
@@ -425,6 +477,10 @@ try {
       { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
     if (!composer.stdout.includes('PASS original chat button native input keyboard multiline submit disabled cleanup reload'))
       throw Error('Unverified original composer lifecycle.');
+    for (const name of ['silentMessageToggle', 'characterCounter', 'textReplace', 'sendTimestamps', ...(approvedData ? ['clearURLs'] : [])]) {
+      if (!composer.stdout.includes('PASS original local draft ' + name + ' input, discard, reopen and disable'))
+        throw Error('Unverified local draft interaction for ' + name);
+    }
     console.log(composer.stdout.trim());
     const timingPage = await execute(audit, ['--test-timing-page'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
@@ -445,7 +501,9 @@ try {
     console.log(search.stdout.trim());
     if (capturePanel) {
       const evidence = await mkdtemp(path.join(base, 'dialog-frames-'));
-      for (const name of ['dialog.png', 'editor-selection.png', 'editor-caret.png', 'timing.png']) {
+      for (const name of ['dialog.png', 'editor-selection.png', 'editor-caret.png', 'timing.png',
+        'draft-characterCounter.png', 'draft-textReplace.png', 'draft-sendTimestamps.png', 'draft-silentMessageToggle.png',
+        ...(approvedData ? ['draft-clearURLs.png'] : [])]) {
         const frame = await readFile(path.join(temporary, name));
         await writeFile(path.join(evidence, name), frame, { flag: 'wx' });
       }

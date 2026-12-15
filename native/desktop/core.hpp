@@ -109,6 +109,7 @@ public:
     void prepareBundledPlugins() const;
     std::string repositoryCache(size_t limit) const;
     bool cacheRepository(const std::string& bytes) const;
+    void cachePluginData(std::string_view address,const std::string& bytes) const;
     Theme load() const;
     std::string save(const Theme& theme, unsigned* pinnedColors = nullptr);
     ImageInfo pasteImage() const;

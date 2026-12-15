@@ -9,7 +9,7 @@
 namespace bp::linked_css {
 using theme_source::maxBytes;
 using theme_source::detail::word;
-enum class Resource { css, image, repository };
+enum class Resource { css, image, repository, jsonData };
 struct Link {
     std::string host, path;
     Resource resource=Resource::css;
@@ -19,8 +19,8 @@ struct Link {
 // Keep the authority displayed for consent identical to the DNS name handed
 // to WinHTTP. Only unambiguous HTTPS paths on the default port qualify.
 inline std::optional<Link> link(std::string_view name,const Link* parent=nullptr,Resource resource=Resource::css) {
-    // Source archives have a compiled URL and hash. Stylesheets cannot request one.
-    if (resource==Resource::repository || name.empty() || name.size()>2048) return {};
+    // Source and data files have compiled URLs and hashes. Stylesheets cannot request them.
+    if (resource==Resource::repository || resource==Resource::jsonData || name.empty() || name.size()>2048) return {};
     std::string host, path;
     if (word(name,"https://")) {
         name.remove_prefix(8);

@@ -36,6 +36,7 @@
 #include <cmath>
 #include <icu.h>
 #include "vencord_runtime.hpp"
+#include "public_data.hpp"
 #include "account_anchor.hpp"
 #include "account_stack.hpp"
 #include "layer_motion.hpp"
@@ -231,9 +232,10 @@ struct JsCompatRuntime::Impl {
     RECT slotBounds{};
     panel::LayerMotion::Edge slotEdge=panel::LayerMotion::Edge::origin;
     sprite::Frame lastSprite{};
+    std::unique_ptr<panel::GlyphMasks> glyphs;
 
     int layerWidth = 0, layerHeight = 0;
-    bool panelDirty = true;
+    bool panelDirty = true, motionDue=false;
     bool uploadDue = false;
     bool animating = false, motionTimer = false;
     void setMotionTimer(bool active) {
@@ -281,6 +283,7 @@ struct JsCompatRuntime::Impl {
     bool userAction = false;
 
     std::shared_ptr<panel::Controls> controls;
+    HWND accessibilityWindow{};
     struct Key { const char* type; uint32_t control; };
     std::vector<Key> keys;
     bool keyboard = false;
@@ -518,8 +521,10 @@ struct JsCompatRuntime::Impl {
                 self.editor.place(w,self.hitRegions);
             break;
         case WM_GETOBJECT:
-            if (static_cast<LONG>(lp)==OBJID_CLIENT && self.controls && !self.controls->items.empty())
+            if (static_cast<LONG>(lp)==OBJID_CLIENT && self.controls && !self.controls->items.empty()) {
+                self.accessibilityWindow=w;
                 return panel::AccessiblePanel::result(wp,self.controls);
+            }
             break;
         case panel::accessAction:
             if (self.controls && IsWindowVisible(w) && wp && (!lp || GetFocus()==w))
@@ -681,6 +686,14 @@ struct JsCompatRuntime::Impl {
             self.hoverChanged = true;
             self.requestInputFrame();
             return 0;
+        case WM_DESTROY:
+            // UI Automation can bridge an MSAA client even after it has
+            // released its IAccessible. Retire only this window’s mapping.
+            if (self.accessibilityWindow==w) {
+                self.accessibilityWindow=nullptr;
+                UiaReturnRawElementProvider(w,0,0,nullptr);
+            }
+            break;
         case WM_NCDESTROY:
             RemoveWindowSubclass(w, panelProc, id);
             break;
@@ -1051,6 +1064,7 @@ struct JsCompatRuntime::Impl {
     unsigned long long nextTimerId = 1;
     addon::Values storage, saved;
     std::filesystem::path workspace;
+    uint32_t requestedData=0;
     std::wstring owner, notice;
     bool dirty = false, accepted = false;
     ULONGLONG nextFlush = 0;
@@ -1100,7 +1114,8 @@ struct JsCompatRuntime::Impl {
     bool publishAppearance();
     JSValue userCss = JS_UNDEFINED;
     JSValue cleanup = JS_UNDEFINED;
-    bool clientFocused = false;
+    bool clientFocused=false,clientVisible=false;
+    bool publishWindow(HWND client,bool visible);
     int reportedWidth=800,reportedHeight=600;
     bool watchMotion=false,observedMotion=false;
     bool styleSourceDirty=false;
@@ -1170,6 +1185,30 @@ void JsCompatRuntime::setPanelAppearance(const PanelAppearance& appearance) {
     i->panelDirty=true;
     for (auto& stack:i->toasts) stack.invalidate();
     i->requestInputFrame();
+}
+
+static bool visibleClient(HWND client) {
+    if (!client || !IsWindow(client) || !IsWindowVisible(client) || IsIconic(client)) return false;
+    DWORD cloaked{};
+    return FAILED(DwmGetWindowAttribute(client,DWMWA_CLOAKED,&cloaked,sizeof(cloaked))) || !cloaked;
+}
+
+bool JsCompatRuntime::Impl::publishWindow(HWND client,bool visible) {
+    const auto foreground=visible ? GetForegroundWindow() : nullptr;
+    const bool focused=foreground && (foreground==client || foreground==overlay || foreground==editor.window());
+    if ((visible==clientVisible && focused==clientFocused) || !JS_IsFunction(context,cleanup)) return true;
+    budget(50);
+    panel::Value callback(context,JS_GetPropertyStr(context,cleanup,"windowState"));
+    JSValue args[]{JS_NewBool(context,visible),JS_NewBool(context,focused)};
+    panel::Value result(context,JS_Call(context,callback.v,JS_UNDEFINED,2,args));
+    if (JS_IsException(result.v)) {
+        JS_FreeValue(context,JS_GetException(context));
+        return false;
+    }
+    clientFocused=focused;
+    clientVisible=visible;
+    panelDirty=true;
+    return true;
 }
 
 bool JsCompatRuntime::Impl::publishAppearance() {
@@ -1416,7 +1455,6 @@ static JSValue bpCreateRealElement(JSContext* ctx, JSValueConst doc, const char*
     JS_SetPropertyStr(ctx, element, "nodeType", JS_NewInt32(ctx, 1));
     JS_SetPropertyStr(ctx, element, "tagName", JS_NewString(ctx, tag));
     JS_SetPropertyStr(ctx, element, "nodeName", JS_NewString(ctx, tag));
-    JS_SetPropertyStr(ctx, element, "style", JS_NewObject(ctx));
     JS_SetPropertyStr(ctx, element, "dataset", JS_NewObject(ctx));
     JS_SetPropertyStr(ctx, element, "childNodes", JS_NewArray(ctx));
     JS_SetPropertyStr(ctx, element, "parentNode", JS_NULL);
@@ -1786,6 +1824,15 @@ static JSValue localResource(JSContext* ctx, JSValueConst, int argc, JSValueCons
     if (url==bp::css::neutral::address) {
         const auto& sheet=bp::css::neutral::stylesheet();
         return JS_NewStringLen(ctx,sheet.data(),sheet.size());
+    }
+    if (const auto* item=data_files::find(url)) {
+        auto* runtime=JsCompatRuntime::fromContext(ctx);
+        if (runtime && !runtime->impl()->workspace.empty()) {
+            const auto bytes=data_files::load(runtime->impl()->workspace,*item);
+            if (!bytes.empty()) return JS_NewStringLen(ctx,bytes.data(),bytes.size());
+            runtime->impl()->requestedData=static_cast<uint32_t>(item-data_files::catalog)+1;
+            return JS_ThrowTypeError(ctx,"Offline data required: %s",item->name.data());
+        }
     }
     const auto data = vencord::cachedText(url);
     return data.empty() ? JS_UNDEFINED : JS_NewStringLen(ctx, data.data(), data.size());
@@ -2390,9 +2437,13 @@ R"JS(
         if (renderer) renderer.ReactDOM.flushSync(notify);
         else notify();
     };
-    dispose.focus = focused => {
-        if (renderer) renderer.ReactDOM.flushSync(() => stores.focus(focused));
-        else stores.focus(focused);
+    dispose.windowState = (visible,focused) => {
+        const notify = () => {
+            stores.focus(focused);
+            dom.updateWindow(visible,focused);
+        };
+        if (renderer) renderer.ReactDOM.flushSync(notify);
+        else notify();
     };
     return dispose;
 })
@@ -2506,7 +2557,8 @@ LRESULT CALLBACK tickWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM l
             if (message == WM_TIMER && wparam == kInputTimer && !state->dragTimer) return 0;
             if (message == WM_TIMER && wparam == kMotionTimer) {
                 if (!state->motionTimer) return 0;
-                state->panelDirty = true;
+                if (state->animating && !state->acceptsInput) state->motionDue=true;
+                else state->panelDirty=true;
             }
             self->tick();
             const auto now = GetTickCount64();
@@ -2799,6 +2851,8 @@ bool JsCompatRuntime::start(Prepare prepare) {
     JS_SetPropertyStr(i->context, i->global, "document", doc);
     constexpr char lookup[] = R"JS(
         document.getElementById = function(id) {
+            id = String(id);
+            if (!id) return null;
             const stack = [document.body, document.head];
             for (let n=0; stack.length && n<2048; n++) {
                 const node = stack.pop();
@@ -2873,7 +2927,10 @@ bool JsCompatRuntime::start(Prepare prepare) {
     JS_SetPropertyStr(i->context,desktop,"open",
         JS_NewCFunctionMagic(i->context,desktopAction,"open",1,JS_CFUNC_generic_magic,1));
     JS_SetPropertyStr(i->context,i->global,"BetterPhoenixUI",desktop);
-    if (!installPluginApi(i->context, i->cleanup, i->tree,canRegisterCommands()) || !i->publishAppearance()) {
+    const HWND initialClient=resolver_ ? resolver_() : i->clientWindow;
+    i->clientFocused=i->clientVisible=false;
+    if (!installPluginApi(i->context, i->cleanup, i->tree,canRegisterCommands()) ||
+        !i->publishAppearance() || !i->publishWindow(initialClient,visibleClient(initialClient))) {
         error_ = L"Unable to initialize the plugin API.";
         stop();
         return false;
@@ -3083,7 +3140,7 @@ std::wstring jsToW(std::string_view sv) {
 
 // Walks body.childNodes and rasterizes into `out` (BGRA, straight alpha).
 // Returns false when the tree is empty or cannot be measured.
-bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& width, int& height) {
+bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& width, int& height,bool clockOnly) {
     auto* i = impl_;
     if (!i || !i->context) return false;
     i->surfaceX = i->surfaceY = 20;
@@ -3122,7 +3179,7 @@ bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& wid
         i->budget(50);
         const bool painted = JS_IsObject(i->panelLayout) &&
             panel::paint(i->context, i->panelLayout, i->availableWidth, i->snapshot.cover.get(), out, width, height, i->hitRegions, i->userCss, false, &i->animating, &i->hint, &i->cssPosition, JS_UNDEFINED, i->panelScale,
-                         i->dialogId ? i->viewportHeight-32 : 2048, {i->frameClock(), prefersReducedMotion()});
+                         i->dialogId ? i->viewportHeight-32 : 2048, {i->frameClock(),prefersReducedMotion(),&i->glyphs,clockOnly});
         if (JS_HasException(i->context)) {
             panel::Value error(i->context, JS_GetException(i->context));
             const char* message = JS_ToCString(i->context, error.v);
@@ -3475,21 +3532,10 @@ void JsCompatRuntime::tick() {
             return;
         }
     }
-    // Only expose whether this client or its keyboard panel has focus.
-    const auto foreground = GetForegroundWindow();
-    const bool focused = client && foreground && (foreground == client || foreground == i->overlay || foreground==i->editor.window());
-    if (i->clientFocused != focused && JS_IsFunction(i->context, i->cleanup)) {
-        i->budget(50);
-        panel::Value callback(i->context, JS_GetPropertyStr(i->context, i->cleanup, "focus"));
-        JSValue arg = JS_NewBool(i->context, focused);
-        panel::Value result(i->context, JS_Call(i->context, callback.v, JS_UNDEFINED, 1, &arg));
-        if (JS_IsException(result.v)) {
-            JS_FreeValue(i->context, JS_GetException(i->context));
-            lastError_ = L"Window focus listener failed.";
-            return;
-        }
-        i->clientFocused = focused;
-        i->panelDirty = true;
+    const bool visible=visibleClient(client);
+    if (!i->publishWindow(client,visible)) {
+        lastError_=L"Window state listener failed.";
+        return;
     }
     const auto drainJobs = [&] {
         // Drain microtasks (React 19 uses queueMicrotask for scheduling)
@@ -3517,9 +3563,7 @@ void JsCompatRuntime::tick() {
     // sample global pointer coordinates while a client is unavailable.
     if (nativePanel_ || (resolver_ && !i->surfaceDir.empty()) || i->overlay ||
         (!i->sheet.empty() && i->surfaceDir.empty())) {
-        DWORD cloaked = 0;
-        if (!client || !IsWindow(client) || !IsWindowVisible(client) || IsIconic(client) ||
-            (SUCCEEDED(DwmGetWindowAttribute(client, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)) {
+        if (!visible) {
             for (auto& stack:i->toasts) stack.hide();
             i->anchor.reset();
             i->hideLayer();
@@ -3749,13 +3793,16 @@ void JsCompatRuntime::tick() {
         // Without executed JS or a resize the previous bitmap is still current.
         // Movement and visibility changes only reposition the native window.
         bool changed = false;
-        if (i->panelDirty || i->viewportWidth != width || i->viewportHeight != height) {
+        const bool resizedPanel=i->viewportWidth!=width || i->viewportHeight!=height;
+        if (i->panelDirty || resizedPanel || i->motionDue) {
+            const bool clockOnly=i->motionDue && !i->panelDirty && !resizedPanel;
+            i->motionDue=false;
             i->panelDirty = false;
             i->viewportWidth = width;
             i->viewportHeight = height;
             std::vector<uint8_t> next;
             int w = 0, h = 0;
-            if (!paintCompositorSurface(next, w, h) || w <= 0 || h <= 0 || w > width || h > height ||
+            if (!paintCompositorSurface(next,w,h,clockOnly) || w <= 0 || h <= 0 || w > width || h > height ||
                 next.size() != static_cast<size_t>(w) * h * 4) {
                 i->setMotionTimer(false);
                 i->clearLayer();
@@ -3939,6 +3986,7 @@ void JsCompatRuntime::enableSettingsOnly() {
     impl_->settingsOnly=true;
     enableNativePanel();
 }
+uint32_t JsCompatRuntime::requestedData() const { return impl_ ? impl_->requestedData : 0; }
 bool JsCompatRuntime::settingsOnly() const { return impl_->settingsOnly; }
 bool JsCompatRuntime::fileDialogOpen() const { return impl_->files.active(); }
 bool JsCompatRuntime::settingsDialogOpen() const { return impl_->dialogId!=0; }
@@ -4065,6 +4113,8 @@ std::uint64_t JsCompatRuntime::speechBytesProduced() const { return impl_->speec
 
 void JsCompatRuntime::stop() {
     auto* i = impl_;
+    i->motionDue=false;
+    i->glyphs.reset();
     i->speechClosed=true;
     i->speech.reset();
     if (i->context) JS_FreeValue(i->context, i->mediaReply);

@@ -30,10 +30,14 @@ module.exports = class {
             for (const r of records) if (r instanceof MutationRecord)
                 observed.push(r.type + ":" + r.oldValue);
         });
-        subscription.observe(document, {subtree:true, attributeFilter:["role"], attributeOldValue:true,
+        subscription.observe(document, {subtree:true, attributeFilter:["role","class","id"], attributeOldValue:true,
             characterDataOldValue:true});
         document.body.appendChild(card);
         card.setAttribute("role","note");
+        card.className="primary";
+        card.id="status";
+        card.classList.replace("primary","selected");
+        if (card.classList.toggle("selected",true)!==true || card.classList.item(0)!=="selected") throw Error("class tokens");
         card.setAttribute("skip","n");
         card.remove();
         card.removeAttribute("role");
@@ -43,12 +47,20 @@ module.exports = class {
         card.firstChild.data = "detached";
         await Promise.resolve();
         if (events.join() !== "SECTION,removed" ||
-            observed.join() !== "attributes:null,attributes:note,characterData:before")
+            observed.join() !== "attributes:null,attributes:null,attributes:null,attributes:primary,attributes:note,characterData:before")
             throw Error("observer order or subtree lifetime: " + events + " / " + observed);
         subscription.disconnect();
         const retained = new MutationObserver(() => ++stale);
         retained.observe(document.body, {childList:true});
         if (stale) throw Error("surviving registration");
+        const wrap = document.createElement("section");
+        wrap.innerHTML = '<b class="first">0</b>';
+        const found = wrap.getElementsByClassName("first");
+        wrap.firstElementChild.insertAdjacentHTML("afterend", "<i>1</i>");
+        const clone = found[0].cloneNode(true);
+        wrap.lastElementChild.replaceWith("2",clone);
+        if (found.length!==2 || found[1]!==clone || wrap.textContent!=="020" ||
+            clone.getRootNode()!==wrap || clone.parentElement!==wrap) throw Error("live child views");
     }
     stop() {
         document.body.append("stop");

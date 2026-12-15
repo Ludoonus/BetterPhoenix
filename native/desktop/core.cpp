@@ -2,6 +2,7 @@
 #include "core.hpp"
 #include "quick_css.hpp"
 #include "../plugins/compat/repository_pin.hpp"
+#include "../plugins/compat/public_data.hpp"
 #include "builtin_catalog.hpp"
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -626,6 +627,18 @@ bool Model::cacheRepository(const std::string& bytes) const {
     } catch (const std::exception&) {
         return false; // The checked in-memory copy is still usable.
     }
+}
+
+void Model::cachePluginData(std::string_view address,const std::string& bytes) const {
+    const auto* item=data_files::find(address);
+    if (!item || !data_files::verified(*item,bytes))
+        throw std::runtime_error("The data file did not match the reviewed version. Nothing was saved.");
+    const auto file=data_files::path(root_,*item);
+    if (checkedPath(root_,file)!=file)
+        throw std::runtime_error("Choose an ordinary local data directory.");
+    atomicWrite(root_,file,bytes);
+    if (data_files::load(root_,*item)!=bytes)
+        throw std::runtime_error("The data file could not be verified after saving.");
 }
 
 void Model::prepareBundledPlugins() const {

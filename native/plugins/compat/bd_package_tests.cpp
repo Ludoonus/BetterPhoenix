@@ -263,7 +263,7 @@ int main(int argc, char** argv) try {
             serverList ? bp::test::originalServerList(client) :
             timingPage ? bp::test::originalTimingPage(client) :
             editorComponent ? bp::test::originalEditor(client) :
-            composer ? bp::test::originalChatButton(client) : components ? bp::test::originalComponents(client) :
+            composer ? (bp::test::originalChatButton(client) && bp::test::originalLocalDrafts(client)) : components ? bp::test::originalComponents(client) :
             (bp::test::originalSearchMenu(client) && bp::test::originalMessageDialog(client));
         DestroyWindow(client);
         CoUninitialize();
@@ -1313,6 +1313,12 @@ int main(int argc, char** argv) try {
                 globalApi.Common.React !== React || globalApi.Common.FluxDispatcher !== FluxDispatcher ||
                 globalApi.filters !== filters || typeof globalApi.Common.React.PureComponent !== "function")
                 throw Error("Vencord namespaces created a second module graph");
+            const keys = findByPropsLazy("key", "combo");
+            const classes = Webpack.findCssClasses("key", "combo");
+            if (keys.key !== "bp-keycap" || keys.combo !== "bp-key-combo" ||
+                classes.key !== keys.key || classes.combo !== keys.combo ||
+                Webpack.findByProps("key", "missing-combo-field"))
+                throw Error("Keyboard styles should resolve from one CSS module");
             const ui = findByPropsLazy("createElement", "useState");
             const [dispatcher, library] = findBulk(filters.byProps("subscribe", "dispatch"), filters.byProps("useMemo"));
             if (dispatcher !== FluxDispatcher || library !== React || ui.createElement !== React.createElement || ui.worker)
@@ -1702,6 +1708,28 @@ int main(int argc, char** argv) try {
                 0xff4488cc,0xff4488cc,0xff4488cc) ||
             !colorPixel(R"JS(BdApi.DOM.removeStyle("paint"))JS",0xffaabbcc)) return 1;
         std::puts("PASS BetterDiscord linear gradients CSS variables direction alpha hard stops shorthand reset and removal pixels");
+        // Exercise the actual JS declaration API, measured style and output
+        // pixel independently. A style read must not force another layout.
+        if (!colorPixel(R"JS((()=>{
+            const node=document.querySelector("#counter-root .counter");
+            if (!node || document.getElementById("")) return;
+            globalThis.testCounterStyle = getComputedStyle(node);
+            node.style.setProperty("--Accent", "#6b3388");
+            node.style.setProperty("background-color", "var(--Accent)", "important");
+        })())JS",0xff6b3388)) return 1;
+        if (probe.debugRun(R"JS(testCounterStyle.backgroundColor==="rgb(107, 51, 136)" &&
+                testCounterStyle.getPropertyValue("--Accent")==="#6b3388" &&
+                testCounterStyle.height==="38px")JS")!="true") {
+            std::puts("FAIL computed counter declarations");
+            return 1;
+        }
+        if (!colorPixel(R"JS((()=>{
+            const style=document.querySelector("#counter-root .counter").style;
+            style.removeProperty("background-color");
+            style.removeProperty("--Accent");
+        })())JS",0xffaabbcc) || probe.debugRun(R"JS(
+            testCounterStyle.backgroundColor==="rgb(170, 187, 204)")JS")!="true") return 1;
+        std::puts("PASS original inline CSS declarations, variable cascade, native computed style, pixels and removal");
         {
             // A decorated auto-sized container must move an existing button,
             // shrink its hit box and push its following sibling down. The

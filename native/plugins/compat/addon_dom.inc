@@ -7,7 +7,19 @@ R"DOM(    const create = document.createElement.bind(document);
     const nodes = new WeakSet();
     let fileClick, invalidateStyle, themeAddress, themeSheet;
     const textData=Symbol("text data");
+    let collectionVersion=0;
+    // A detached element can be reused in the very next animation frame.
+    // Give each connected lifetime its own transition state without keeping
+    // old elements alive or exposing internal objects on their attributes.
+    const attachments=new WeakMap();
+    document[Symbol.for("betterphoenix.attachment")]=node=>{
+        let token=attachments.get(node);
+        if (!token) attachments.set(node,token={});
+        return token;
+    };
     function changed(parent,node) {
+        attachments.delete(node);
+        ++collectionVersion;
         if ((parent===document.head && node.tagName==="STYLE") ||
             (parent?.tagName==="STYLE" && parent.parentNode===document.head)) invalidateStyle?.();
     }
@@ -33,20 +45,58 @@ R"DOM(    const create = document.createElement.bind(document);
     const classes = new WeakMap();
     const rendererVersion=Symbol.for("betterphoenix.renderer.version");
     const scalarText=Symbol("legacy scalar text");
-    const tokens = node => String(node.className || "").split(/\s+/).filter(Boolean);
+    const tokens = node => String(node.className || "").split(/[\t\n\f\r ]+/).filter(Boolean);
     const words = node => new Set(tokens(node));
+    function checkedToken(value) {
+        const name=String(value);
+        if (!name) throw SyntaxError("A class token is required");
+        if (/[\t\n\f\r ]/.test(name)) {
+            const e=Error("A class token cannot contain whitespace");
+            e.name="InvalidCharacterError";
+            throw e;
+        }
+        return name;
+    }
     function classList(node) {
-        const save = set => { node.setAttribute("class", [...set].join(" ")); };
+        const save = set => {
+            if (set.size || node.hasAttribute("class")) node.setAttribute("class", [...set].join(" "));
+        };
         return {
-            add(...items) { save(new Set([...tokens(node), ...items])); },
-            contains(name) { return words(node).has(name); },
-            remove(...items) { const set = words(node); for (const item of items) set.delete(item); save(set); },
-            toggle(name, force) {
-                const set = words(node);
-                const on = force === undefined ? !set.has(name) : !!force;
-                if (on) set.add(name); else set.delete(name);
+            get length() { return words(node).size; },
+            get value() { return node.className; },
+            set value(text) { node.className=text; },
+            toString() { return this.value; },
+            item(index) { return [...words(node)][Number(index)>>>0] ?? null; },
+            contains(name) { return words(node).has(String(name)); },
+            add(...items) { save(new Set([...tokens(node), ...items.map(checkedToken)])); },
+            remove(...items) {
+                const set=words(node);
+                for (const name of items.map(checkedToken)) set.delete(name);
                 save(set);
+            },
+            replace(previous, next) {
+                const from=checkedToken(previous), to=checkedToken(next), set=words(node);
+                if (!set.has(from)) return false;
+                save(new Set([...set].map(name => name===from ? to : name)));
+                return true;
+            },
+            toggle(name, force) {
+                name=checkedToken(name);
+                const set=words(node), found=set.has(name);
+                const on=force===undefined ? !found : !!force;
+                if (on!==found) {
+                    if (on) set.add(name); else set.delete(name);
+                    save(set);
+                }
                 return on;
+            },
+            keys() { return [...words(node)].keys(); },
+            values() { return words(node).values(); },
+            entries() { return [...words(node)].entries(); },
+            [Symbol.iterator]() { return this.values(); },
+            forEach(callback, context) {
+                if (typeof callback!=="function") throw TypeError("Expected callback");
+                for (const [i,token] of this.entries()) callback.call(context,token,i,this);
             }
         };
     }
@@ -105,7 +155,8 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
         }
         list.push(listener);
         if (type === "mousemove") updateMove();
-        else if (type !== "beforeunload" && type !== "selectionchange" && type !== "resize") document.interactive = true;
+        else if (!["beforeunload","selectionchange","resize","visibilitychange","transitionend","transitioncancel"].includes(type) &&
+            !(target===window && (type==="focus" || type==="blur"))) document.interactive = true;
     }
     function removeListener(target, type, fn, options) {
         const capture = type === "keydown" && (options === true || options?.capture);
@@ -180,10 +231,6 @@ R"DOM(    // A fragment, a text replacement and a multi-node append each represe
         get offsetHeight() { return Math.round(boxOf(this)?.h??0); },
         get clientWidth() { return this===document.body ? window.innerWidth : this.offsetWidth; },
         get clientHeight() { return this===document.body ? window.innerHeight : this.offsetHeight; },
-        set title(value) {
-            document.interactive = true;
-            Object.defineProperty(this,"title",{value:String(value),writable:true,enumerable:true,configurable:true});
-        },
         get textContent() {
             if (this.nodeType===3) return this.data;
             const children=this.childNodes;
@@ -285,10 +332,7 @@ R"DOM(    // A fragment, a text replacement and a multi-node append each represe
             return child;
         },
         replaceChildren(...items) {
-            if (!mutations.active) {
-                while (this.firstChild) this.removeChild(this.firstChild);
-                this.append(...items);
-            } else changeChildren(this, items, null, true);
+            changeChildren(this, items, null, true);
         },
         replaceChild(next, old) {
             if (!nodes.has(next) || !nodes.has(old)) throw TypeError("Expected child nodes");
@@ -296,18 +340,38 @@ R"DOM(    // A fragment, a text replacement and a multi-node append each represe
             return old;
         },
         remove() { this.parentNode?.removeChild(this); },
-        setAttribute(key, value) {
+)DOM"
+R"DOM(        setAttribute(key, value) {
             key = String(key);
-            const old = mutations.active ? matcher.attribute(this, key) : null;
-            this[key === "class" ? "className" : key] = String(value);
+            const binding=reflected.get(key);
+            if (key==="style") { assignInline(this,String(value)); return; }
+            if (binding) { this[binding.field]=value; return; }
+            const old = mutations.active ? matcher.attribute(this,key) : null;
+            this[key]=String(value);
             if (mutations.active) mutations.attributes(this, key, old);
         },
-        getAttribute(key) { return matcher.attribute(this,key); },
+        getAttribute(key) { return matcher.attribute(this,String(key)); },
         hasAttribute(key) { return this.getAttribute(key)!==null; },
+        toggleAttribute(key, force) {
+            key=String(key);
+            const found=this.hasAttribute(key);
+            const on=force===undefined ? !found : !!force;
+            if (found!==on) {
+                if (on) this.setAttribute(key,"");
+                else this.removeAttribute(key);
+            }
+            return on;
+        },
         removeAttribute(key) {
             key = String(key);
             const old = mutations.active ? matcher.attribute(this, key) : null;
-            delete this[key === "class" ? "className" : key];
+            const binding=reflected.get(key);
+            if (key==="style") { inlineChange(this,null); return; }
+            if (binding) {
+                delete this[binding.slot];
+                delete this[binding.field];
+                ++collectionVersion;
+            } else delete this[key];
             if (old !== null) mutations.attributes(this, key, old);
         },
         matches(selector) { return matcher.query(selector)(this); },
@@ -327,15 +391,44 @@ R"DOM(    // A fragment, a text replacement and a multi-node append each represe
         dispatchEvent,
         addEventListener(type, fn, options) {
             if (!["click","contextmenu","input","change","cancel","focus","blur","select","keydown","mouseenter","mouseleave",
-                  "dragstart","dragenter","dragleave","dragover","drop","dragend"].includes(type) || typeof fn !== "function") return;
+                  "dragstart","dragenter","dragleave","dragover","drop","dragend","transitionend","transitioncancel"].includes(type) || typeof fn !== "function") return;
             addListener(this, type, fn, options);
         },
         removeEventListener(type, fn, options) {
             removeListener(this, type, fn, options);
         }
     };
-    function adopt(node) {
+    // Share one pair of accessors per reflected attribute. Preserve own
+    // property presence for older React bundles without allocating a new
+    // closure for every element. Both APIs enter the same setter exactly once.
+    const reflected = new Map();
+    for (const [name,field] of [["class","className"],["id","id"],["title","title"]]) {
+        const slot=Symbol(name);
+        const descriptor={
+            configurable:true, enumerable:true,
+            get() { return this[slot] ?? ""; },
+            set(value) {
+                const next=String(value);
+                const old=this[slot] ?? null;
+                if (old===null) Object.defineProperty(this,field,descriptor);
+                if (name==="title" && next.trim()) document.interactive=true;
+                this[slot]=next;
+                if (old!==next && name!=="title") ++collectionVersion;
+                if (mutations.active) mutations.attributes(this,name,old);
+            }
+        };
+        reflected.set(name,{field,slot});
+        Object.defineProperty(element,field,descriptor);
+    }
+)DOM"
+#include "dom_styles.inc"
+R"DOM(    function adopt(node) {
         nodes.add(node);
+        if (Object.hasOwn(node,"style")) {
+            const previous=node.style;
+            delete node.style;
+            if (previous && Object.keys(previous).length) assignInline(node,previous);
+        }
         return Object.setPrototypeOf(node, element);
     }
     adopt(document.head);
@@ -366,8 +459,31 @@ R"DOM(    // A fragment, a text replacement and a multi-node append each represe
         return node;
     };
     const root = {childNodes:[document.head,document.body]};
-    document.querySelector = selector => search(root,selector,true);
+)DOM"
+#include "dom_traversal.inc"
+R"DOM(    document.querySelector = selector => search(root,selector,true);
     document.querySelectorAll = selector => search(root,selector,false);
+    let visible=false, focused=false;
+    Object.defineProperties(document, {
+        hidden:{enumerable:true,get:()=>!visible},
+        visibilityState:{enumerable:true,get:()=>visible ? "visible" : "hidden"},
+        hasFocus:{value:()=>focused}
+    });
+    // Only the native host knows which client owns this tree. Never expose
+    // the foreground window, other processes or the user's desktop.
+    function updateWindow(shown, active) {
+        const next=!!shown, focus=next && !!active;
+        const visibilityChanged=visible!==next, focusChanged=focused!==focus;
+        visible=next;
+        focused=focus;
+        function send(target,type,bubbles=false) {
+            try { target.dispatchEvent(new Event(type,{bubbles})); }
+            catch (error) { console.error(type,String(error)); }
+        }
+        if (focusChanged && !focus) send(window,"blur");
+        if (visibilityChanged) send(document,"visibilitychange",true);
+        if (focusChanged && focus) send(window,"focus");
+    }
     window.document = document;
     // Each local plugin document has its own opaque origin. URL inspection
     // must not reveal any client page, profile, or path on disk.
@@ -390,7 +506,8 @@ R"DOM(    // A fragment, a text replacement and a multi-node append each represe
         target.dispatchEvent = dispatchEvent;
         target.addEventListener = function(type, fn, options) {
             if (type === "keydown" || type === "mousemove" || type === "selectionchange" ||
-                ((type === "beforeunload" || type === "resize") && target === window))
+                type === "visibilitychange" || type === "transitionend" || type === "transitioncancel" ||
+                (target === window && ["beforeunload","resize","focus","blur"].includes(type)))
                 addListener(target, type, fn, options);
         };
         target.removeEventListener = function(type, fn, options) {
@@ -462,7 +579,7 @@ R"DOM(    const styles = new Map();
         };
     }
     return {
-        scope, createTooltip, shortcut,
+        scope, createTooltip, shortcut, updateWindow,
         activate(plugin) { this.attachThemeSheet(); mutations.attach(plugin); },
         deactivate() { mutations.stop(); },
         installThemeSheet(address, changed) {
@@ -504,8 +621,11 @@ R"DOM(    const styles = new Map();
                 window.dispatchEvent(new Event("beforeunload"));
         },
         get spriteStyle() {
-            return search(document.body, null, true, node => !!(node.style?.backgroundPosition ||
-                node.style?.backgroundPositionX || node.style?.backgroundPositionY || node.style?.backgroundImage))?.style;
+            return search(document.body, null, true, node => {
+                const style=node[inlineKey];
+                return style && !!(style.backgroundPosition || style.backgroundPositionX ||
+                    style.backgroundPositionY || style.backgroundImage);
+            })?.style;
         },
         spriteLayout(sw, sh, vw, vh) {
             const style = this.spriteStyle;

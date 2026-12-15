@@ -1560,3 +1560,30 @@ test('nested auto-sized actions keep their measured text, both borders and colum
   const boxes=Array.from(ui.paint(0)[2].filter(h=>h[5]),h=>[h[0],h[2]]);
   assert.deepEqual(boxes,[[44,152],[160,188]]);
 });
+
+test('inline flex fits keycaps, ignores whitespace gaps and leaves the next word on the line', () => {
+  const text = textContent => ({nodeType:3, textContent, childNodes:[]});
+  const key = (textContent, tagName='KBD') => ({tagName, className:'bp-keycap', textContent, childNodes:[]});
+  const chord = {tagName:'DIV',className:'bp-key-combo',childNodes: [
+    key('Ctrl'), text(' '), key('Shift','SPAN'), text('  '), key('R'), text(' ')
+  ]};
+  for (const child of chord.childNodes) child.parentNode = chord;
+  const measure = (text, width, size, mono, bold, intrinsic) => intrinsic ? text.length * 8 : 16;
+  const paint = css => create(css, {tagName:'P'}, [text('Run '),chord,text(' now')], undefined,measure).paint(0);
+  const labels = css => Array.from(paint(css)[1]).filter(op=>op[0]===1).map(op=>[op[6],op[1],op[3]]);
+  assert.deepEqual(labels(''), [['Run ',0,32],['Ctrl',37,32],['Shift',83,40],['R',137,8],[' now',150,32]]);
+  assert.deepEqual(labels('.bp-key-combo{gap:0}.bp-keycap{padding:0}'),
+    [['Run ',0,32],['Ctrl',32,32],['Shift',64,40],['R',104,8],[' now',112,32]]);
+  const [,ops] = paint('p{width:144px}');
+  const at = name => ops.find(op=>op[0]===1 && op[6]===name);
+  assert.ok(at('Ctrl')[2] > at('Run ')[2]);
+  assert.equal(at('Ctrl')[2], at('R')[2]);
+  assert.ok(at(' now')[2] > at('Shift')[2]);
+});
+
+test('missing and blank title properties leave passive panels click-through', () => {
+  const row = title => create('div{height:40px}', {title}).paint(0)[2];
+  for (const label of [undefined,null,'','  ']) assert.equal(row(label).length,0);
+  assert.equal(row('Details').length,1);
+  assert.equal(create('div{height:40px}',{title:'',onMouseEnter(){}}).paint(0)[2].length,1);
+});

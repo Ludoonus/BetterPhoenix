@@ -181,6 +181,25 @@ On step 44 in the second run, the observer first saw Phoenix at the requested po
 
 In the one-hour run, 100 fresh JavaScript runtimes opened, hid and restored the settings panel without frames while hidden. The initial and final counts were 225 and 220 process handles, 10 USER objects and 3 GDI objects. All 102 accessibility objects were released.
 
+### Held v0.1.34 candidate
+
+The one-hour run started with nine USER objects. After the 100th settings dialog and the full 150-second cleanup interval, Windows still reported ten. All 104 accessibility objects had been released. Process handles fell from 223 to 220, GDI objects stayed at three and private bytes fell from 7,651,328 to 6,791,168. We withheld this build. Windows counts can outlast a cross-process accessibility query. The resource check still requires a return to baseline.
+
+The worker now retires the per-window UI Automation mapping during destruction of an accessible panel. A 12-minute diagnostic opened, hid, restored and dismissed the original player settings 100 times. USER objects stayed at or below nine, GDI objects stayed at three, all 12 accessibility objects were released and handles fell from 233 to 224. A short diagnostic alone cannot establish a one-hour result.
+
+The same held build also showed a long delay in the plugin switch path. In a traced case, saving the switch took 502 ms of a 564 ms action. The new manager keeps the disk transaction off its window thread and reports a save error without committing the requested switch. An early progress message measures responsiveness only. Completion and the first visible plugin frame are separate events.
+
+### Animated plugin documents
+
+Two offscreen Windows x64 diagnostics used independently imported copies of the same [unmodified animation](https://github.com/Inve1951/BetterDiscordStuff/blob/71dfee1db3fdf9431468329a172c6972f2a882eb/plugins/Snowfall.plugin.js) at 1,280 × 720. The drawing test runs six five-second message-pump intervals. The interval ends once queued Windows work finishes, so an overloaded pump can run longer. The test process includes the JS worker, the native painter and the test client. The workload varies with the plugin’s own randomized timing, text sizes and movement.
+
+| Diagnostic | Elapsed | CPU time | Average of one logical core | Submitted frames |
+| --- | ---: | ---: | ---: | ---: |
+| Initial implementation | 38.468 s | 30.360 s | 78.9% | 1,304 |
+| Cached text and layout, timing probes enabled | 30.109 s | 6.546 s | 21.7% | 1,237 |
+
+The measured improvements came from reusing natural text widths across positions, retaining geometry for clock-only updates and caching the alpha masks of short text. A worker can keep up to 48 masks, each at most 98 × 98 bytes. Longer text, complex subtrees and ineligible surfaces use the general renderer. Hiding the test client stopped frame submissions. Stopping the plugin cleared the tree and animation request. These are engineering samples from different randomized runs. They exclude Discord and physical display latency and cannot establish the paired performance targets in the [plan](../PLAN.md#performance-gates-for-every-milestone).
+
 ### Moving panels and changing controls
 
 The [original player test](../native/plugins/compat/spotify_js_live_tests.cpp) runs unmodified SpotifyControls with offline media. It moves a separate Windows test client for 3.6 seconds and expands and collapses the native controls underneath. The player must keep the same visible window, align in each phase and answer a hit test after the drag.

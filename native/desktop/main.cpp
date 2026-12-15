@@ -19,6 +19,7 @@
 #include <shlobj.h>
 #include <wrl/client.h>
 #include "plugin_repository.hpp"
+#include "../plugins/compat/public_data.hpp"
 #include <fstream>
 #include <sstream>
 #include "updates.hpp"
@@ -316,7 +317,7 @@ HICON makeIcon() {
     return icon;
 }
 
-enum class ResultKind { ReadAddons, InstallAddons, Links, Repository, Configure, SettingViews, Image, Scan, Refresh, Save, PluginThemes, Export, Launch };
+enum class ResultKind { PluginSwitch, PluginData, ReadAddons, InstallAddons, Links, Repository, Configure, SettingViews, Image, Scan, Refresh, Save, PluginThemes, Export, Launch };
 struct Result {
     ResultKind kind = ResultKind::Save;
     bp::repository::Catalog catalog;
@@ -716,6 +717,7 @@ private:
     std::optional<std::vector<bp::ThemeLayer>> undoThemes_;
     std::optional<std::vector<bp::ThemeLayer>> durableLayers_;
     bool closeAfterThemes_=false;
+    bool closeAfterSwitch_=false;
     std::wstring musicOwner_;
     bool musicDirty_ = false;
     bp::MusicSources musicSources_;
@@ -1027,7 +1029,7 @@ private:
         const bool catalog=plugins && !catalog_.empty();
         move(kPluginSearch, left, 122, archive_ ? content-(catalog?218:0) : content-424, 36);
         show(kPluginSearch,plugins);
-        move(kCatalogFilter,left+content-208,122,208,252);
+        move(kCatalogFilter,left+content-208,122,208,284);
         show(kCatalogFilter,catalog);
         move(kArchiveAdd, left, 490, 146, 38); show(kArchiveAdd, plugins && archive_);
         move(kArchiveBack, left + 158, 490, 104, 38); show(kArchiveBack, plugins && archive_);
@@ -1223,7 +1225,8 @@ private:
                 const auto* plugin = selectedPlugin();
                 enabled = enabled && plugin && plugin->available && (id != kPluginReload || plugin->enabled);
                 if (id == kPluginRemove) enabled = enabled && plugin && plugin->removable();
-                if (id == kPluginToggle) SetWindowTextW(child, plugin && plugin->enabled ? L"Disable" : L"Enable");
+                if (id == kPluginToggle) SetWindowTextW(child, plugins_.switching() ? L"Saving..." :
+                    plugin && plugin->enabled ? L"Disable" : L"Enable");
             }
             if (recovery_.paused()) {
                 if (id==kPluginSettings || id==kPluginReload) enabled=false;
@@ -1426,6 +1429,19 @@ private:
     void complete(std::unique_ptr<Result> result) {
         if (worker_.joinable()) worker_.join();
         busy_ = false;
+        if (result->kind==ResultKind::PluginSwitch) {
+            const bool committed=plugins_.finishSwitch(result->error.empty());
+            refreshPlugins(result->optionsOwner);
+            syncPluginColors();
+            refreshEnabled();
+            if (committed) setMessage(result->message);
+            else setMessage(L"Could not save the plugin change. Your previous settings were restored.",true);
+            if (closeAfterSwitch_) {
+                closeAfterSwitch_=false;
+                PostMessageW(hwnd_,WM_CLOSE,0,0);
+            }
+            return;
+        }
         if (loadingWallpaper_) {
             loadingWallpaper_=false;
             if (cancelLinks_.load()) result->error=L"Download cancelled. Your background is unchanged.";
@@ -1492,6 +1508,9 @@ private:
         }
         try {
             switch (result->kind) {
+            case ResultKind::PluginData:
+                setMessage(L"Verified data saved. Choose Enable to start the plugin."); break;
+            case ResultKind::PluginSwitch: break; // Completed above, including transaction errors.
             case ResultKind::ReadAddons:
                 if (result->folderTheme) previewCss(std::move(*result->folderTheme),result->toLibrary);
                 else openImport(std::move(result->addons));
@@ -2750,7 +2769,7 @@ private:
         SendMessageW(filter,CB_RESETCONTENT,0,0);
         if (!catalog_.empty()) {
             const wchar_t* titles[]={L"All plugins",L"Startup passed",L"Active settings",L"Commands found",L"Startup blocked",
-                L"Edit while off",L"Partial editors"};
+                L"Edit while off",L"Partial editors",L"Local drafts"};
             for (unsigned i=0;i<std::size(titles);++i) {
                 const auto count=std::count_if(catalog_.begin(),catalog_.end(),
                     [i](const auto& info) { return info.assessment.matches(i); });
@@ -2919,6 +2938,32 @@ private:
         SendMessageW(list, LB_SETCURSEL, chosen, 0);
         refreshEnabled(); invalidate();
     }
+    void offerPluginData(uint32_t request) {
+        // Workers can only identify an entry in this build's data catalog.
+        // They never supply prompt text, a download destination or a host.
+        if (!request || request>std::size(bp::data_files::catalog) || busy_ || closing_) return;
+        const auto item=bp::data_files::catalog[request-1];
+        const auto name=bp::wide(std::string(item.name));
+        const auto message=L"This plugin needs "+name+L" ("+std::to_wstring((item.bytes+1023)/1024)+
+            L" KiB). Download a verified copy from "+bp::wide(std::string(item.host))+
+            L"?\n\nThe manager will keep it in your portable data folder for offline use. "
+            L"Your draft stays on this computer. The plugin stays off until you enable it.";
+        if (MessageBoxW(hwnd_,message.c_str(),L"Download plugin data?",
+                MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES) {
+            setMessage(L"Download skipped. The plugin is off.");
+            return;
+        }
+        if (busy_ || closing_ || updateRestarting_) return;
+        cancelLinks_.store(false);
+        startJob(ResultKind::PluginData,L"Downloading plugin data...",[this,item](Result&) {
+            bp::linked_css::Download fetch(cancelLinks_);
+            const bp::linked_css::Link source{std::string(item.host),std::string(item.path),
+                bp::linked_css::Resource::jsonData};
+            auto bytes=fetch(source,item.bytes);
+            if (cancelLinks_.load()) throw std::runtime_error("Download cancelled. The plugin is off.");
+            model_.cachePluginData(item.address,bytes);
+        });
+    }
     void changePlugin(const bp::PluginInfo& plugin,bool reload,const std::wstring& owner={},
                       const bp::compat::PluginRequest* request=nullptr) {
         const bool enable=!plugin.enabled;
@@ -2962,10 +3007,40 @@ private:
                 return;
             }
         }
-        const bool ok=reload ? plugins_.reload(id) : plugins_.setEnabled(id,enable,changes.also);
-        if (ok) setMessage((reload ? L"Reloaded " : enable ? L"Enabled " : L"Disabled ")+name+L".");
-        else setMessage(plugins_.status(id),true);
-        refreshPlugins(owner.empty() ? id : owner);
+        const auto preferred=owner.empty() ? id : owner;
+        if (reload) {
+            if (plugins_.reload(id)) setMessage(L"Reloaded "+name+L".");
+            else setMessage(plugins_.status(id),true);
+            refreshPlugins(preferred);
+            return;
+        }
+        if (busy_ || closing_ || updateRestarting_ || plugins_.switching()) return;
+        auto persist=plugins_.prepareSwitch(id,enable,changes.also);
+        if (!persist) {
+            const auto data=enable && !request && owner.empty() ? plugins_.requestedData(id) : 0;
+            setMessage(plugins_.status(id),true);
+            refreshPlugins(preferred);
+            if (data) offerPluginData(data);
+            return;
+        }
+        // The UI owns all plugin state. The job writes one transaction and
+        // returns the outcome. Keep responding to input and repaint while
+        // Windows flushes it, including on slow external drives.
+        try {
+            startJob(ResultKind::PluginSwitch,L"Saving plugin changes...",
+                [save=std::move(persist),preferred,name,enable](Result& result) {
+                    result.optionsOwner=preferred;
+                    result.message=(enable ? L"Enabled " : L"Disabled ")+name+L".";
+                    save();
+                });
+        } catch (...) {
+            busy_=false;
+            plugins_.finishSwitch(false);
+            setMessage(L"Could not start saving the plugin change.",true);
+            refreshPlugins(preferred);
+            return;
+        }
+        if (enable) syncPluginColors();
     }
     void resumePlugins() {
         if (!recovery_.paused() || busy_ || closing_ || updateRestarting_ ||
@@ -3943,6 +4018,7 @@ private:
             return 0;
         case WM_CLOSE:
             cancelConnect();
+            if (plugins_.switching()) { closeAfterSwitch_=true; return 0; }
             if (installingAddons_) { setMessage(L"Finishing the import..."); return 0; }
             if (durableLayers_) {
                 closeAfterThemes_=true;

@@ -22,7 +22,7 @@ export function useSettings(paths) {
         notificationSettings().use();
         return Settings;
     }
-    const settings = globalThis.BetterPhoenixComposer?.settings;
+    const settings = (globalThis.BetterPhoenixComposer ?? globalThis.VencordHost?.localDraft)?.settings;
     if (!settings) throw Error("Connected composer settings are unavailable");
     return settings;
 }

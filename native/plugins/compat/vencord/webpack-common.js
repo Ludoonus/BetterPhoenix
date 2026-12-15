@@ -164,6 +164,7 @@ if (typeof globalThis.__bpApplicationStart === "function") {
     delete globalThis.__bpApplicationStart;
 }
 modules.set("modals", { Modal, openModal, closeModal, openModalLazy, closeAllModals, ...modalComponents });
+modules.set("keyboard-classes", { key: "bp-keycap", combo: "bp-key-combo" });
 modules.set("code-classes", { markup: "bp-markup", codeContainer: "bp-code-block" });
 modules.set("parser", Parser);
 modules.set("flux", Flux);

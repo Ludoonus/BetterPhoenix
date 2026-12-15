@@ -122,10 +122,15 @@ The [runtime inventory](research/VENCORD_RUNTIME.tsv) uses the [same source snap
 | --- | ---: | --- |
 | Compile source | 168 / 168 | The original entry and its resolved modules passed the importer. |
 | Evaluate entry | 168 / 168 | The worker loaded the module. |
-| Start and stop | 24 / 168 | Both lifecycle callbacks returned successfully. |
-| Settings available | 14 / 168 | The running worker offered a settings panel. |
+| Start and stop | 24 / 168 | Both lifecycle callbacks returned successfully without the draft provider. |
+| Local draft | 4 / 168 | Four additional entries started and stopped with the separate draft provider. |
+| Settings available | 18 / 168 | The running worker offered a settings panel, including the four draft workers. |
 | Commands available | 4 / 168 | Four workers registered ten local command paths. |
 | Configure before activation | 97 / 168 | The isolated editor rendered controls. Two more editors rendered partially. |
+
+The [draft walkthrough](LOCAL_PLUGINS.md#use-a-local-draft) covers CharacterCounter, SendTimestamps, SilentMessageToggle and TextReplace. In a separate profile with a verified rules file, the original ClearURLs also removed a tracking parameter while preserving a second parameter and the original input. It remains a failed start in the offline inventory. Live message delivery, chat input and account operations remain outside this test.
+
+The [BetterDiscord visual checks](LOCAL_PLUGINS.md#plugin-documents-and-animation) use independently supplied, byte-preserved scripts. They verify visible pixels and cleanup. The [performance report](PERFORMANCE.md#animated-plugin-documents) covers the same decoration on an offscreen test client.
 
 The native worker now supplies a read-only document address. The original WebPWA entry evaluates, then fails at startup because a required subscription is unavailable. A local worker has no browser navigation or web app installation service.
 

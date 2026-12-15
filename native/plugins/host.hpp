@@ -51,6 +51,7 @@ struct PluginInfo {
     bool removable() const { return available && (singleFile || folderPackage); }
     bool canConfigure() const { return available && singleFile && runtime==L"js" && !enabled && !running; }
     uint32_t capabilities = 0;
+    uint32_t requestedData = 0; // Zero, or a catalog index from a failed start.
     fs::path directory;      // <workspace>/plugins/<id>
     fs::path entryFile;      // DLL or original JS source
     std::wstring runtime;    // empty = native DLL; L"js" = shared compat runtime
@@ -136,6 +137,7 @@ public:
     void adoptWorkerRegistry(const PluginRegistrySnapshot& snapshot);
     void isolateScripts(const fs::path& executable);
     std::wstring status(const std::wstring& id) const;
+    uint32_t requestedData(const std::wstring& id) const;
     std::wstring installScript(const fs::path& source, bool undoRemoval = false);
     // The review and install steps use the same immutable file bytes.
     struct ScriptSnapshot {
@@ -156,7 +158,15 @@ public:
     void setMotionPreference(std::function<bool()> reduced) { motionPreference_ = std::move(reduced); }
     bool getSetting(const std::wstring& id, const std::wstring& key, std::wstring& out) const;
     bool setSetting(const std::wstring& id, const std::wstring& key, const std::wstring& value);
-    // Persists the enabled flag and starts/stops the plugin immediately.
+    // Keep window and worker ownership on the calling thread. Only the
+    // returned persistence operation may run on a background thread.
+    // A nonempty operation must be paired with finishSwitch on the caller.
+    using SaveSwitch = std::function<void()>;
+    SaveSwitch prepareSwitch(const std::wstring& id, bool enabled, const std::vector<std::wstring>& approved);
+    bool finishSwitch(bool committed);
+    bool switching() const;
+
+    // Startup and worker recovery use the synchronous form.
     PluginPlan plan(const std::wstring& id, bool enable) const;
     bool setEnabled(const std::wstring& id, bool enabled, const std::vector<std::wstring>& approved = {});
 
