@@ -19,7 +19,7 @@ struct Field {
     int type{};
     bool required{};
 };
-enum class Request { list, select, run };
+enum class Request { list, select, run, openDraft };
 struct Screen {
     Request pending=Request::list;
     std::vector<Choice> commands;

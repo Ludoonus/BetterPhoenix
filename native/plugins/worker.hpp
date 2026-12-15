@@ -373,10 +373,14 @@ public:
     bool hasRequest() const { return mapping_.data->hasRequest(); }
     std::optional<compat::PluginRequest> takeRequest() { return mapping_.data->takeRequest(); }
     bool pendingShortcut() const { return mapping_.data->shortcutKeys.pending(); }
-    bool shortcut(WORD word) const {
+    bool shortcut(WORD word) {
         auto& c=*mapping_.data;
         if (!c.shortcuts) return false;
         if (!word) return true;
+        if (pendingRegistry_) {
+            if (!c.publishRegistry(*pendingRegistry_)) return false;
+            pendingRegistry_.reset();
+        }
         if (WaitForSingleObject(process_,0)!=WAIT_TIMEOUT || !c.shortcutKeys.enqueue(word)) return false;
         // Wake an idle plugin without increasing its timer frequency. The
         // request itself stays in the private channel for this worker.
@@ -479,11 +483,14 @@ inline int runWorker(HANDLE handle, PaletteCompiler compilePalette) {
         PluginHost host(workspace);
         host.setClientWindowResolver([&] { return c.resolve(); });
         if (!configuring) host.setPluginRequests([&](const compat::PluginRequest& request) { return c.propose(request); });
-        if (!configuring) host.setCommandWindow([&c,generation=0u](bool visible) mutable {
+        if (!configuring) host.setCommandWindow([&c,generation=0u](bool visible,bool draftOnly) mutable {
             // Changes, including replacement under the same name, notify the
             // desktop without querying the JS realm during its idle timer.
             generation=(generation%0x7fffffffu)+1;
-            InterlockedExchange(&c.commandRevision,visible?static_cast<LONG>(generation):0);
+            // Publish the route and revision in one atomic store. A negative
+            // revision means that the only action is a local draft.
+            const auto revision=static_cast<LONG>(generation);
+            InterlockedExchange(&c.commandRevision,!visible ? 0 : draftOnly ? -revision : revision);
         });
         const auto plugins = host.scan();
         const auto selected = std::find_if(plugins.begin(), plugins.end(), [&](const PluginInfo& p) {
@@ -542,6 +549,9 @@ inline int runWorker(HANDLE handle, PaletteCompiler compilePalette) {
             for (LONG count=0; !configuring && count<ShortcutQueue::capacity; ++count) {
                 const auto key=c.shortcutKeys.front();
                 if (!key || InterlockedCompareExchange(&c.stopping,0,0)) break;
+                // The transaction can finish while DispatchMessage is running.
+                // Apply its snapshot before the callback reads enabled plugins.
+                c.receiveRegistry(host);
                 if (!host.shortcut(id,key)) c.publish(L"The plugin could not handle this shortcut.");
                 c.sendChanges(host);
                 c.shortcutKeys.complete();

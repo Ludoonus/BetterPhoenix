@@ -123,12 +123,14 @@ The [runtime inventory](research/VENCORD_RUNTIME.tsv) uses the [same source snap
 | Compile source | 168 / 168 | The original entry and its resolved modules passed the importer. |
 | Evaluate entry | 168 / 168 | The worker loaded the module. |
 | Start and stop | 24 / 168 | Both lifecycle callbacks returned successfully without the draft provider. |
-| Local draft | 4 / 168 | Four additional entries started and stopped with the separate draft provider. |
-| Settings available | 18 / 168 | The running worker offered a settings panel, including the four draft workers. |
+| Local draft | 6 / 168 | Six additional entries registered a draft action and stopped cleanly. |
+| Settings available | 18 / 168 | Four of the six draft entries and 14 other running entries offered settings. |
 | Commands available | 4 / 168 | Four workers registered ten local command paths. |
 | Configure before activation | 97 / 168 | The isolated editor rendered controls. Two more editors rendered partially. |
 
-The [draft walkthrough](LOCAL_PLUGINS.md#use-a-local-draft) covers CharacterCounter, SendTimestamps, SilentMessageToggle and TextReplace. In a separate profile with a verified rules file, the original ClearURLs also removed a tracking parameter while preserving a second parameter and the original input. It remains a failed start in the offline inventory. Live message delivery, chat input and account operations remain outside this test.
+The [draft walkthrough](LOCAL_PLUGINS.md#use-a-local-draft) covers CharacterCounter, PreviewMessage, SendTimestamps, SilentMessageToggle, TextReplace and Unindent. In a separate profile with a verified rules file, ClearURLs removed a tracking parameter while preserving a second parameter and the original input. Its offline start remains blocked.
+
+On December 15 the Windows manager imported PreviewMessage from the pinned repository. One click on **Open draft** brought up the worker’s form on Phoenix. The original eye button displayed a response to sample text. The test closed and reopened the form, then disabled the worker with the form open. A separate pixel check verified both lines of a multiline reply. A stale callback could not write to a new dialog. Unindent’s original callbacks produced the same corrected code block for a proposed message and a proposed edit. Its Discord display patches remain unavailable. None of these tests read a conversation or submitted text to Discord.
 
 The [BetterDiscord visual checks](LOCAL_PLUGINS.md#plugin-documents-and-animation) use independently supplied, byte-preserved scripts. They verify visible pixels and cleanup. The [performance report](PERFORMANCE.md#animated-plugin-documents) covers the same decoration on an offscreen test client.
 

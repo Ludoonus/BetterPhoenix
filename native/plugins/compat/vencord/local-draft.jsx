@@ -3,6 +3,8 @@ import React from "react";
 import { Modal, openModal, closeModal } from "./modals";
 import { commit } from "./renderer";
 import { TextArea } from "./inputs";
+import { parse } from "./markup";
+import { FluxDispatcher } from "@webpack/common";
 
 const limit = 2000;
 const inputStyle = {
@@ -12,7 +14,28 @@ const inputStyle = {
 // The local command window is an explicit editing surface. Its field and
 // selection live only inside one addon's worker, for the lifetime of one
 // dialog. No channel lookup, transport, persistence or clipboard reads.
-export function createLocalDraft(host) {
+export function createLocalDraft(host, { partial, edit, send }) {
+    let session = 0, nextReply = 0;
+    function notify(row) {
+        FluxDispatcher.dispatch({ type:"DRAFT_CHANGE", channelId:row.channel.id, draftType:0 });
+    }
+    function owns(channelId) {
+        return !!current?.field?.isConnected && current.channel.id === channelId;
+    }
+    function getDraft(channelId, type) {
+        return type === 0 && owns(channelId) ? current.text : "";
+    }
+    function sendBotMessage(channelId, message) {
+        if (!owns(channelId)) throw Error("This local draft has closed.");
+        const { content, attachments, embeds } = message ?? {};
+        if (typeof content !== "string" || !content || content.length > 4096 || attachments?.length || embeds?.length)
+            throw Error("The local draft can display text replies only.");
+        const row = current;
+        const reply = { channel_id:channelId, id:"local-reply-" + ++nextReply, content, local:true };
+        row.reply = content;
+        row.redraw();
+        return reply;
+    }
     const bindings = {};
     let current;
     function bind(name, callback) {
@@ -33,9 +56,11 @@ export function createLocalDraft(host) {
     function change(row, text) {
         if (current !== row || row.text === text) return;
         row.text = text;
+        row.reply = undefined;
         ++row.revision;
         row.result = row.error = undefined;
         row.pending = false;
+        notify(row);
         row.redraw();
         display(row);
     }
@@ -49,7 +74,7 @@ export function createLocalDraft(host) {
         row.caret = { text:next, start:start + value.length, end:start + value.length };
         change(row, next);
     }
-    async function preview(row) {
+    async function preview(row, asEdit = false) {
         if (current !== row || row.pending) return;
         const message = { content:row.text };
         const revision = ++row.revision;
@@ -58,7 +83,10 @@ export function createLocalDraft(host) {
         row.redraw();
         let result, error;
         try {
-            if (await bindings.events.beforeSend(row.channel.id, message, {}, {}))
+            const cancelled = asEdit
+                ? await bindings.events.beforeEdit(row.channel.id, "local-edit", message)
+                : await bindings.events.beforeSend(row.channel.id, message, {}, {});
+            if (cancelled)
                 error = "The plugin cancelled this draft.";
             else if (typeof message.content !== "string" || message.content.length > 4096)
                 error = "The plugin returned an invalid or oversized draft.";
@@ -81,13 +109,18 @@ export function createLocalDraft(host) {
         const output = transform ? row.result : row.text;
         // Pass the same actions as the footer. Upstream prepends its own controls to this row.
         const actions = row.actions = [];
-        if (transform) actions.push({ text:row.pending ? "Previewing…" : "Preview changes",
+        if (transform && edit) actions.push({ text:"Preview edit",
+            variant:send ? "secondary" : undefined, disabled:row.pending, onClick:() => preview(row, true) });
+        if (transform && (!edit || send)) actions.push({ text:row.pending ? "Previewing…" : "Preview changes",
             disabled:row.pending, onClick:() => preview(row) });
         actions.push({ text:transform ? "Copy result" : "Copy draft", disabled:!output,
             variant:transform ? "secondary" : undefined,
             onClick:() => { if (row === current && output) host.copyWithToast(output, "Copied"); } });
         const refresh = () => display(row);
-        return <Modal title="Local draft" subtitle="Only this plugin sees your draft. Nothing is sent to Discord."
+        const subtitle = partial
+            ? "Local text only. This cannot change how Discord displays messages."
+            : "Only this plugin sees your draft. Nothing is sent to Discord.";
+        return <Modal title="Local draft" subtitle={subtitle}
             actions={actions} onClose={onClose} notice={row.error && {type:"critical", message:row.error}}>
             <TextArea aria-label="Local draft" ref={node => { row.field = node; }} value={row.text}
                 placeholder="Write a message…" maxLength={limit} style={inputStyle}
@@ -96,6 +129,11 @@ export function createLocalDraft(host) {
                 style={{width:"100%",height:30,position:"relative"}} />}
             {bindings.buttons && <div ref={node => { row.buttons = node; }}
                 style={{display:"flex",alignItems:"center",height:36}} />}
+            {row.reply !== undefined && <div role="article" aria-label="Local reply"
+                style={{ marginTop:12, padding:12, whiteSpace:"pre-wrap", lineHeight:"20px",
+                    backgroundColor:"var(--background-base-low)" }}>
+                {parse(row.reply)}
+            </div>}
             {row.result !== undefined && <div style={{marginTop:12}}>
                 <p>{row.text === row.result ? "No changes" : "Result"}</p>
                 <TextArea aria-label="Preview result" readOnly value={row.result} style={inputStyle} />
@@ -106,7 +144,8 @@ export function createLocalDraft(host) {
         if (current !== row) return;
         current = undefined;
         row.text = "";
-        row.result = row.caret = undefined;
+        row.result = row.caret = row.reply = undefined;
+        notify(row);
         if (document.bpEditorPreview?.owner === row) delete document.bpEditorPreview;
         try { bindings.editor?.(); }
         finally {
@@ -117,7 +156,8 @@ export function createLocalDraft(host) {
     function open(_, { channel }) {
         if (current) throw Error("A local draft is already open.");
         const row = current = {
-            channel, text:"", revision:0,
+            // A late callback from a closed dialog must never reach its replacement.
+            channel:{ ...channel, id:channel.id + "-" + ++session }, text:"", revision:0,
             editorRef:{ current:{ props:{maxCharacterCount:limit}, state:{focused:false} } }
         };
         try {
@@ -151,7 +191,7 @@ export function createLocalDraft(host) {
             const stop = bind("buttons", render);
             return () => { stop(); delete bindings.root; };
         },
-        insertText,
+        insertText, owns, getDraft, sendBotMessage,
         dispose() {
             try { if (current) closeModal(current.key); }
             finally {

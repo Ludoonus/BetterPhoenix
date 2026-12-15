@@ -24,6 +24,12 @@ R"JS(
     const clean = (value, size) => String(value ?? "").replace(/[\0-\x1f\x7f]/g, " ").slice(0, size);
     let serial = 0, selection, active;
 
+    // Only a host-registered action can advertise a direct draft. A plugin
+    // command named "draft" and mixed lists always require the command picker.
+    function draftOnly() {
+        return commands.size === 1 && drafts.has(commands.values().next().value.command);
+    }
+
     function register(command, owner) {
         if (!connected) throw Error("Open this plugin in BetterPhoenix to run local commands.");
         if (!command || typeof command.execute !== "function" || typeof command.name !== "string" ||
@@ -31,11 +37,11 @@ R"JS(
         if (commands.size >= 128) throw RangeError("A plugin can register at most 128 commands.");
         const key = ++serial;
         commands.set(key, { command, owner: clean(owner, 64) });
-        presence(true);
+        presence(true, draftOnly());
         return () => {
             if (!commands.delete(key)) return;
             if (selection?.key === key) selection = undefined;
-            presence(commands.size > 0);
+            presence(commands.size > 0, draftOnly());
         };
     }
 
@@ -259,6 +265,11 @@ R"JS(
                 }))});
             }
             const request = parse(text);
+            if (request.openDraft === true) {
+                if (!draftOnly()) throw Error("The available actions changed. Choose a command again.");
+                const info = describe(entries()[0]);
+                return json(await invoke({ revision:info.revision, values:[] }));
+            }
             if (request.revision !== undefined) return json(await invoke(request));
             selection = undefined;
             const entry = entries().find(item => item.id === request.id);
@@ -273,7 +284,7 @@ R"JS(
         cancel() { active = undefined; },
         dispose() {
             selection = active = undefined;
-            if (commands.size) presence(false);
+            if (commands.size) presence(false, false);
             commands.clear(); callers.clear();
         }
     };

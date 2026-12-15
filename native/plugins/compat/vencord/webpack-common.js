@@ -35,6 +35,7 @@ export const DisplayProfileUtils = {
 export const UserSettingsProtoStore = globalThis.BdApi.Webpack.getStore("UserSettingsProtoStore");
 export const AuthenticationStore = globalThis.BdApi.Webpack.getStore("AuthenticationStore");
 export const UserStore = globalThis.BdApi.Webpack.getStore("UserStore");
+export const DraftStore = globalThis.BdApi.Webpack.getStore("DraftStore");
 export const UserProfileStore = globalThis.BdApi.Webpack.getStore("UserProfileStore");
 export const GuildStore = globalThis.BdApi.Webpack.getStore("GuildStore");
 export const RelationshipStore = globalThis.BdApi.Webpack.getStore("RelationshipStore");

@@ -59,12 +59,12 @@ public:
     void setPanelCss(const std::string& css);
     void setPanelAppearance(const PanelAppearance& appearance);
     bool shortcut(WORD word=0);
-    void setCommandWindow(std::function<void(bool)> notify) { commandWindow_=std::move(notify); }
+    void setCommandWindow(std::function<void(bool,bool)> notify) { commandWindow_=std::move(notify); }
     // A module may register at evaluation time. Keep those registrations in
     // its own realm without publishing a picker or allowing a command request.
     bool canRegisterCommands() const { return settingsOnly() || static_cast<bool>(commandWindow_); }
     bool hasCommandWindow() const { return !settingsOnly() && static_cast<bool>(commandWindow_); }
-    void notifyCommands(bool visible) { if (hasCommandWindow()) commandWindow_(visible); }
+    void notifyCommands(bool visible,bool draftOnly) { if (hasCommandWindow()) commandWindow_(visible,draftOnly); }
     std::string commandView(const std::string& request);
     bool hasSettings();
     void enableSettingsOnly();
@@ -161,7 +161,7 @@ private:
     void deliverMedia();
     ThemeCatalog* themes_ = nullptr;
     PluginRequests requests_;
-    std::function<void(bool)> commandWindow_;
+    std::function<void(bool,bool)> commandWindow_;
     const PluginCatalog* catalog_ = nullptr;
     std::function<bool(const std::string&)> lookup_;
     Impl* impl_ = nullptr;

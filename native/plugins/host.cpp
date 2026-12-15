@@ -173,7 +173,7 @@ struct PluginHost::Impl {
     compat::PluginCatalog catalog;
     compat::ThemeCatalog themes;
     compat::PluginRequests requests;
-    std::function<void(bool)> commandWindow;
+    std::function<void(bool,bool)> commandWindow;
     bool workerRegistry = false;
 
     void refreshCatalog() {
@@ -520,7 +520,7 @@ bool PluginHost::shortcut(const std::wstring& id, WORD word) {
     return p && p->jsRuntime && static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->shortcut(word);
 }
 
-void PluginHost::setCommandWindow(std::function<void(bool)> notify) {
+void PluginHost::setCommandWindow(std::function<void(bool,bool)> notify) {
     impl_->commandWindow=std::move(notify);
 }
 

@@ -1,6 +1,17 @@
 # Changelog
 
-## 0.1.32 — 2026-12-14
+## 0.1.36 — 2026-12-15
+
+- Open a [local draft](docs/LOCAL_PLUGINS.md#use-a-local-draft) directly from the Plugins page. Use PreviewMessage’s original eye button or compare Unindent’s send and edit transformations. Keep the picker for plugins with multiple commands.
+- Give draft-aware plugins a scoped text store and a way to display local replies. Clear the draft when the dialog closes. Reject replies meant for a previous dialog.
+- Keep the plugin list responsive during saves. A shortcut waits for the saved registry and is cancelled if the change fails. Show plugin startup feedback after the save.
+- Improve placement during long drags and when a late frame arrives. Keep the original player’s artwork, controls, timing and color changes in the shared native renderer. See the [measurements](docs/PERFORMANCE.md).
+- Support BetterDiscord document animation, computed styles, native selection and local observers. Share settings, version checks and theme colors between supported plugins.
+- Update the [runtime report](docs/research/VENCORD_RUNTIME.tsv) with six local draft entries. The 24 ordinary startup results and 97 independent settings editors are unchanged.
+
+Versions 0.1.32 through 0.1.35 were local test builds. The last public update before this version was 0.1.31.
+
+## 0.1.32 — 2026-12-14 · Local candidate
 
 - Fix a [jump back to the previous screen position](docs/PERFORMANCE.md#a-late-frame-at-the-end-of-a-drag) when a frame finishes after you stop dragging. The same fix covers a move immediately after opening a plugin.
 - Retain the last verified panel position across long drags and handle changing control heights. Check [movement and layout](docs/PERFORMANCE.md#moving-panels-and-changing-controls) with the original player in a moving Windows test client.

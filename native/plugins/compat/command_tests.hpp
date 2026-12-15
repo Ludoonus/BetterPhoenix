@@ -48,9 +48,11 @@ inline bool localCommandApi(HWND client,const fs::path& workspace) {
     for (int n=0;n<2;++n) {
         bool shown=false;
         compat::JsCompatRuntime runtime(client,{},script);
-        runtime.setCommandWindow([&](bool visible){shown=visible;});
+        runtime.setCommandWindow([&](bool visible,bool){shown=visible;});
         if (!runtime.loadStorage(workspace,L"command-test") || !runtime.start() ||
             !runtime.invokeLifecycle("start") || !shown) return fail("activation");
+        if (runtime.commandView(R"({"openDraft":true})").find("available actions changed")==std::string::npos)
+            return fail("draft action on a regular command list");
         commands::Screen picker;
         const auto result=[&](const std::string& request) {return picker.receive(runtime.commandView(request));};
         if (!result({}).empty() || picker.commands.size()!=6 || picker.commands[0].name!=L"/greet" ||

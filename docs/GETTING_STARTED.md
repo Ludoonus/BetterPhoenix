@@ -335,7 +335,7 @@ The manager supports `[aria-current="page"]` with or without the `a` prefix, a w
 
 #### Style one edge
 
-In v0.1.35, replace the outline rule with the following example to put a narrow pink stripe on the left and a blue stripe on the right.
+In v0.1.36, replace the outline rule with the following example to put a narrow pink stripe on the left and a blue stripe on the right.
 
 ```css
 :root { --stripe: #f777a0; }
@@ -508,7 +508,7 @@ For a quick visual check, enable the bundled Oneko and move the pointer inside P
 
 **Try a message plugin**
 
-Choose **Browse Vencord → Local drafts**, install **SendTimestamps**, then choose **Enable → Commands → Open draft**. Type a line, select the words you want to replace and press Tab. Choose **Insert Timestamp**, set the date and choose **Insert**. Use **Copy draft** if you want to paste the result into Discord. See [local drafts](LOCAL_PLUGINS.md#use-a-local-draft) for text replacement, character counts and optional URL rules.
+Choose **Browse Vencord → Local drafts**, install **SendTimestamps**, then choose **Enable → Open draft**. Type a line, select the words you want to replace and press Tab. Choose **Insert Timestamp**, set the date and choose **Insert**. Use **Copy draft** if you want to paste the result into Discord. See [local drafts](LOCAL_PLUGINS.md#use-a-local-draft) for text replacement, character counts and optional URL rules.
 
 **Try a command**
 

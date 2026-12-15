@@ -397,6 +397,8 @@ try {
         { cwd: folder, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
       if (!commands.stdout.includes('PASS live original CustomCommands create modal, dynamic fields, local draft, delete and worker cleanup'))
         throw Error('Original command registration or local draft verification failed.');
+      if (!commands.stdout.includes('PASS direct local draft open, original preview action, close, reopen and worker retirement'))
+        throw Error('Draft button and original reply could not be verified.');
       console.log(commands.stdout.trim());
     }
     const input = path.join(temporary, 'settings-test');
@@ -477,7 +479,7 @@ try {
       { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
     if (!composer.stdout.includes('PASS original chat button native input keyboard multiline submit disabled cleanup reload'))
       throw Error('Unverified original composer lifecycle.');
-    for (const name of ['silentMessageToggle', 'characterCounter', 'textReplace', 'sendTimestamps', ...(approvedData ? ['clearURLs'] : [])]) {
+    for (const name of ['silentMessageToggle', 'characterCounter', 'textReplace', 'sendTimestamps', 'previewMessage', 'unindent', ...(approvedData ? ['clearURLs'] : [])]) {
       if (!composer.stdout.includes('PASS original local draft ' + name + ' input, discard, reopen and disable'))
         throw Error('Unverified local draft interaction for ' + name);
     }
@@ -503,6 +505,7 @@ try {
       const evidence = await mkdtemp(path.join(base, 'dialog-frames-'));
       for (const name of ['dialog.png', 'editor-selection.png', 'editor-caret.png', 'timing.png',
         'draft-characterCounter.png', 'draft-textReplace.png', 'draft-sendTimestamps.png', 'draft-silentMessageToggle.png',
+        'draft-previewMessage.png', 'draft-unindent.png',
         ...(approvedData ? ['draft-clearURLs.png'] : [])]) {
         const frame = await readFile(path.join(temporary, name));
         await writeFile(path.join(evidence, name), frame, { flag: 'wx' });
@@ -551,6 +554,7 @@ try {
       if (!live.stdout.includes('PASS paired theme changes keep final state') ||
           !live.stdout.includes('PASS original plugin preview before save, rollback, focus and unchanged theme file') ||
           !live.stdout.includes('PASS original plugin shortcut decline enable disable and worker isolation') ||
+          !live.stdout.includes('PASS focused shortcut waits for plugin commit and is cancelled on rollback') ||
           !live.stdout.includes('PASS live original theme shortcut native form, save, restart, outline, peer isolation and file identity') ||
           !(await readFile(installed)).equals(bytes)) throw Error('Live theme shortcut failed.');
       console.log(live.stdout.trim());

@@ -189,6 +189,12 @@ The worker now retires the per-window UI Automation mapping during destruction o
 
 The same held build also showed a long delay in the plugin switch path. In a traced case, saving the switch took 502 ms of a 564 ms action. The new manager keeps the disk transaction off its window thread and reports a save error without committing the requested switch. An early progress message measures responsiveness only. Completion and the first visible plugin frame are separate events.
 
+### Held v0.1.35 candidate
+
+The portable keyboard test found a gap after approving a plugin change. Its worker could start while the list was disabled and the change was still being saved. A held SQLite transaction reproduced the focus failure. Another test forced the status timer to run in the same interval and reproduced a missing startup notification.
+
+In five fresh portable profiles on December 15, the corrected build kept the list focused. It delayed the shortcut until the enabled-plugin list was committed and discarded the key on rollback. The original BetterDiscord shortcut plugin also passed paired theme changes and restart. For 15 changes, previews took 31–78 ms and the complete response took 31–421 ms. These measurements include app scheduling and disk waits. They do not measure compositor frame time.
+
 ### Animated plugin documents
 
 Two offscreen Windows x64 diagnostics used independently imported copies of the same [unmodified animation](https://github.com/Inve1951/BetterDiscordStuff/blob/71dfee1db3fdf9431468329a172c6972f2a882eb/plugins/Snowfall.plugin.js) at 1,280 × 720. The drawing test runs six five-second message-pump intervals. The interval ends once queued Windows work finishes, so an overloaded pump can run longer. The test process includes the JS worker, the native painter and the test client. The workload varies with the plugin’s own randomized timing, text sizes and movement.

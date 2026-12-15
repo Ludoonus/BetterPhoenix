@@ -4,7 +4,7 @@ import { clearModals } from "./modals";
 import { connectNotices } from "./notices";
 import { connectServerList } from "./server-list";
 import { connectUserSettings } from "./user-settings";
-import { connectComposer } from "./composer";
+import { canOpenDraft, connectComposer } from "./composer";
 import { editorInsertion } from "./editor-insertion";
 import { registerCommand, clearCommands } from "./api-Commands";
 import { installMenus, registerMenus, clearPatches } from "./menu";
@@ -91,7 +91,11 @@ globalThis.module.exports = {
             }
             const mounts = declaredMounts(plugin);
             const editorComponent = editorInsertion(plugin);
-            if (plugin.patches?.length && !plugin.start && !mounts.size && !editorComponent)
+            // A declared before-send/edit callback is independent of display patches.
+            // Expose that action only in an explicit local draft with a scope warning.
+            const missingMount = !!(plugin.patches?.length && !plugin.start && !mounts.size && !editorComponent);
+            if (missingMount && (!(plugin.onBeforeMessageSend || plugin.onBeforeMessageEdit) ||
+                !canOpenDraft(plugin, host, editorComponent)))
                 throw new Error("No supported native mount for the requested webpack patches");
             const handlers = Object.entries(plugin.flux ?? {});
             for (const [type, handler] of handlers)
@@ -99,7 +103,7 @@ globalThis.module.exports = {
             for (const command of plugin.commands ?? []) registerCommand(command, plugin.name);
             registerMenus(plugin.contextMenus, disposers);
             connectNotices(host.notices, FluxDispatcher, disposers);
-            connectComposer(plugin, host, disposers, editorComponent);
+            connectComposer(plugin, host, disposers, editorComponent, missingMount);
             const pending = plugin.start?.();
             started = true;
             if (pending && typeof pending.then === "function") await pending;

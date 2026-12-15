@@ -1948,7 +1948,8 @@ R"JS(
 
 static JSValue commandPresence(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
     auto* self=JsCompatRuntime::fromContext(ctx);
-    if (self && argc==1 && JS_IsBool(argv[0])) self->notifyCommands(JS_ToBool(ctx,argv[0])==1);
+        if (self && argc==2 && JS_IsBool(argv[0]) && JS_IsBool(argv[1]))
+            self->notifyCommands(JS_ToBool(ctx,argv[0])==1,JS_ToBool(ctx,argv[1])==1);
     return JS_UNDEFINED;
 }
 static JSValue speechCall(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
@@ -2023,7 +2024,7 @@ static JSValue loadCommandApi(JSContext* ctx,JSValueConst,int,JSValueConst*) {
     if (JS_IsException(factory.v)) return JS_EXCEPTION;
     const auto* self=JsCompatRuntime::fromContext(ctx);
     JSValue args[] = { JS_NewBool(ctx,self && self->canRegisterCommands()),
-        JS_NewCFunction(ctx,commandPresence,"presence",1) };
+        JS_NewCFunction(ctx,commandPresence,"presence",2) };
     auto result=JS_Call(ctx,factory.v,JS_UNDEFINED,2,args);
     for (auto arg:args) JS_FreeValue(ctx,arg);
     return result;

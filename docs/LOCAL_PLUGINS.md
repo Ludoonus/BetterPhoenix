@@ -89,7 +89,7 @@ Open Phoenix and wait for **Plugins ready** in BetterPhoenix. You can try a plug
 
 1. Open **Plugins → Browse Vencord** and choose **Local drafts**.
 2. Choose **TextReplace → Install plugin**. With the plugin off, choose **Configure**, add a rule that replaces **hello** with **hi** and close the editor.
-3. Choose **Enable**, then **Commands**. Select the draft action and choose **Open draft**.
+3. Choose **Enable → Open draft**. If a plugin has other commands, choose **Commands**, select **Local draft** and choose **Open draft**.
 4. Type **hello**, press Tab to finish editing, then choose **Preview changes**. Compare the result with your original. Choose **Copy result** to put the result on the clipboard.
 5. Paste it yourself in the field you want. Close the draft with **Esc**. Reopening starts with an empty field.
 
@@ -98,11 +98,13 @@ Open Phoenix and wait for **Plugins ready** in BetterPhoenix. You can try a plug
 | Plugin | What to try |
 | --- | --- |
 | CharacterCounter | Select part of a multiline draft and check the count. |
+| PreviewMessage | Type two lines, press Tab, then choose the eye button to preview your text. The button appears when the draft has content. |
 | SendTimestamps | Select text, choose **Insert Timestamp**, set a date and choose **Insert**. The timestamp replaces your selection. |
 | SilentMessageToggle | Turn on the silent button, then preview twice to see the one-use prefix reset. |
 | TextReplace | Configure a replacement, then compare the original and the preview. |
+| Unindent | Paste a fenced code block with indented lines. Try **Preview changes** and **Preview edit**. The plugin removes shared indentation and keeps the relative spacing. |
 
-This window has no connection to Discord’s message history or live composer. It cannot submit, intercept, edit or delete messages. Each worker runs its own draft. A plugin that requires a real chat connection can still fail to start. Reimport older packages from the current catalog to pick up the updated shared host.
+Previews support text, code and timestamps. Attachments, Discord’s complete message formatting and changes to messages displayed in Discord remain unavailable. This window has no connection to Discord’s message history or live composer. It cannot submit, intercept, edit or delete messages. Each worker runs its own draft. A plugin that requires a real chat connection can still fail to start. Reimport older packages from the current catalog to pick up the updated shared host.
 
 ### Optional rule data
 
@@ -379,7 +381,7 @@ Versions 0.1.8 and later expose the same helpers on `BdApi.Utils` and `new BdApi
 
 The helpers operate on plugin-provided values. Tree searches skip cycles. Settings merges copy own enumerable keys and skip `__proto__`. Timers use the worker tick. The [upstream utility API](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/utils.ts) also exposes module loading features that require a compatible module provider.
 
-Starting in v0.1.35, a plugin can use `BdApi.Utils.cache(factory)` to resolve an object once, read it through the returned function or its `get` property, and invalidate it with `reset()`. The cache distinguishes a stored `undefined` from a missing value. The companion `cache.proxy` resolves an object, function or class when used. Both support a positive integer call limit.
+Starting in v0.1.36, a plugin can use `BdApi.Utils.cache(factory)` to resolve an object once, read it through the returned function or its `get` property, and invalidate it with `reset()`. The cache distinguishes a stored `undefined` from a missing value. The companion `cache.proxy` resolves an object, function or class when used. Both support a positive integer call limit.
 
 A plugin can extend `BdApi.Utils.Store` to coordinate local views. Listeners subscribe through `addChangeListener`, unsubscribe through its return value or `removeChangeListener`, and run when the plugin calls `emitChange()`. These stores only see data the plugin provides. They do not grant access to Discord account state.
 

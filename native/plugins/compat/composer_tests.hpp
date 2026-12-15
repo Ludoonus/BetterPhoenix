@@ -215,6 +215,35 @@ inline bool originalEditor(HWND client) {
     return true;
 }
 
+// Count the actual glyph rows in the reply, separately from DOM text.
+// A one-line clip used to report both lines to the accessibility tree.
+inline bool replyLinesVisible(compat::JsCompatRuntime& runtime) {
+    const auto raw=runtime.debugRun(R"JS(
+        (() => {
+            const rect=document.bpDialog.querySelector('[role="article"]').getBoundingClientRect();
+            return [rect.x,rect.y,rect.width,rect.height].map(Math.round).join(" ");
+        })()
+    )JS");
+    int x{},y{},width{},height{},w{},h{};
+    std::vector<uint8_t> bytes;
+    if (sscanf_s(raw.c_str(),"%d %d %d %d",&x,&y,&width,&height)!=4 ||
+        !runtime.paintCompositorSurface(bytes,w,h) || x<0 || y<0 || width<20 || height<10 ||
+        width>w-x || height>h-y || bytes.size()!=size_t(w)*h*4) return false;
+    int lines=0,last=-4;
+    for (int row=y;row<y+height;++row) {
+        unsigned ink=0;
+        for (int col=x+4;col<x+width-4;++col) {
+            const auto* b=bytes.data()+4*(size_t(row)*w+col);
+            if (b[0]>110 && b[1]>110 && b[2]>110 && b[3]>=192) ++ink;
+        }
+        if (ink<3) continue;
+        if (row-last>=4) ++lines;
+        last=row;
+    }
+    if (lines!=2) std::printf("Expected two rendered lines, found %d in %s\n",lines,raw.c_str());
+    return lines==2;
+}
+
 // Read the same source archive as the desktop importer. The worker gets
 // the command window, with no composer fixture and no connected account.
 inline bool originalLocalDrafts(HWND client) {
@@ -231,7 +260,8 @@ inline bool originalLocalDrafts(HWND client) {
             const bool silent=name=="silentMessageToggle", rules=name=="textReplace",
                        count=name=="characterCounter", picker=name=="sendTimestamps";
             const bool clean=dataReady && name=="clearURLs";
-            if (!silent && !rules && !count && !picker && !clean) continue;
+            const bool preview=name=="previewMessage", indent=name=="unindent";
+            if (!silent && !rules && !count && !picker && !clean && !preview && !indent) continue;
             const auto path=root/("local-"+name+".vencord.js");
             if (fs::exists(path)) return false;
             {
@@ -241,10 +271,10 @@ inline bool originalLocalDrafts(HWND client) {
                 stream.close();
                 if (!stream) return false;
             }
-            bool registered=false;
+            bool registered=false,direct=false;
             compat::JsCompatRuntime runtime(client,{},path);
             runtime.setPanelDpiResolver([](HWND){return 96u;});
-            runtime.setCommandWindow([&](bool has){registered=has;});
+            runtime.setCommandWindow([&](bool has,bool draftOnly){registered=has;direct=draftOnly;});
             runtime.enableNativePanel();
             commands::Screen commands;
             const auto fail=[&](const char* part) {
@@ -270,7 +300,7 @@ inline bool originalLocalDrafts(HWND client) {
             };
             if (clean && !runtime.loadStorage(root/L"data",L"approved-data-draft")) return fail("offline data");
             if (!runtime.start() || !runtime.invokeLifecycle("start") || !registered ||
-                !call({}) || commands.commands.size()!=1 || !commands.commands.front().localDraft ||
+                !direct || !call({}) || commands.commands.size()!=1 || !commands.commands.front().localDraft ||
                 !call(commands.choose(0)) || !commands.fields.empty() ||
                 runtime.debugRun("!document.bpDialog && !globalThis.BetterPhoenixComposer")!="true")
                 return fail("registration");
@@ -287,6 +317,18 @@ inline bool originalLocalDrafts(HWND client) {
                 const auto& box=item.box;
                 return clickPanel(runtime,client,(box.left+box.right)/2,(box.top+box.bottom)/2) && pumpPanel(runtime,40);
             };
+            if (preview) {
+                SettingControl hidden;
+                if (findSetting(runtime,L"Preview Message",hidden)) return fail("visible on empty draft");
+                if (runtime.debugRun(R"JS(
+                    globalThis.seenDraft=[];
+                    BdApi.Webpack.getByKeys("dispatch","subscribe").subscribe("DRAFT_CHANGE", e => {
+                        const store=BdApi.Webpack.getStore("DraftStore");
+                        seenDraft.push([e.channelId,store.getDraft(e.channelId,e.draftType)]);
+                    });
+                    true
+                )JS")!="true") return fail("draft listener");
+            }
             if (!focusSetting(runtime,"Local draft")) return fail("focus");
             dialogKey(runtime,VK_RETURN);
             auto input=testEdit(runtime);
@@ -328,6 +370,32 @@ inline bool originalLocalDrafts(HWND client) {
                     runtime.debugRun("document.bpDialog.querySelector('textarea').value.endsWith('utm_source=sample')")!="true")
                     return fail("original URL rule or unchanged source field");
             }
+            if (preview) {
+                if (!click(L"Preview Message") || runtime.debugRun(R"JS(
+                    document.bpDialog.querySelector('[role="article"]')?.textContent
+                )JS")!="hello\nworld") return fail("message preview");
+                if (!replyLinesVisible(runtime)) return fail("two rendered preview lines");
+                if (runtime.debugRun(R"JS(
+                    (() => {
+                        const store=BdApi.Webpack.getStore("DraftStore");
+                        const [id, text]=seenDraft.at(-1);
+                        return !!id && text==="hello\nworld" && store.getDraft(id,0)===text &&
+                            !store.getDraft("unrelated",0) && !store.getDraft(id,1);
+                    })()
+                )JS")!="true") return fail("draft scope");
+            }
+            if (indent) {
+                if (!focusSetting(runtime,"Local draft")) return fail("code focus");
+                dialogKey(runtime,VK_RETURN);
+                if (!typeSetting(runtime,L"```cpp\n    int x = 3;\n      return x;\n```",VK_TAB) || !pumpPanel(runtime,40))
+                    return fail("code input");
+                for (const auto* action : { L"Preview changes", L"Preview edit" }) {
+                    if (!click(action) || runtime.debugRun("document.bpDialog.querySelectorAll('textarea')[1]?.props.value")!=
+                        "```cpp\nint x = 3;\n  return x;\n```" ||
+                        runtime.debugRun("document.bpDialog.querySelector('textarea').value")!=
+                        "```cpp\n    int x = 3;\n      return x;\n```") return fail("before send/edit");
+                }
+            }
             if (silent || rules) {
                 if (!click(L"Preview changes")) return fail("preview");
                 const auto result=runtime.debugRun("document.bpDialog.querySelectorAll('textarea')[1]?.props.value");
@@ -344,7 +412,16 @@ inline bool originalLocalDrafts(HWND client) {
             dialogKey(runtime,VK_ESCAPE);
             if (runtime.debugRun("!document.bpDialog && !document.bpEditorPreview")!="true" || !open())
                 return fail("discard or reopen");
-            if (!runtime.invokeLifecycle("stop") || registered ||
+            if (preview && runtime.debugRun(R"JS(
+                (() => {
+                    const [id, text]=seenDraft.at(-1);
+                    const next=VencordHost.localDraft;
+                    if (text || next.owns(id) || BdApi.Webpack.getStore("DraftStore").getDraft(id,0)) return false;
+                    try { next.sendBotMessage(id,{content:"late"}); return false; }
+                    catch { return !document.bpDialog.querySelector('[role="article"]'); }
+                })()
+            )JS")!="true") return fail("stale local reply");
+            if (!runtime.invokeLifecycle("stop") || registered || direct ||
                 runtime.debugRun("!VencordHost.localDraft && !document.bpDialog && !document.bpEditorPreview && !document.body.firstChild")!="true")
                 return fail("disable with dialog open");
             runtime.stop();
@@ -352,7 +429,7 @@ inline bool originalLocalDrafts(HWND client) {
             ++covered;
             std::printf("PASS original local draft %s input, discard, reopen and disable\n",name.c_str());
         }
-        return covered==(dataReady ? 5u : 4u);
+        return covered==(dataReady ? 7u : 6u);
     } catch (const std::exception& error) {
         std::printf("FAIL local draft %s\n",error.what());
         return false;

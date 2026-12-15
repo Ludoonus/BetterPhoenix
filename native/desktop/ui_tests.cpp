@@ -1910,9 +1910,11 @@ module.exports={start(){},stop(){}};
                     "Plugin list did not take focus");
         };
         if (!pass) {
-            const auto request=[&](int answer,size_t before,size_t after) {
+            const auto shortcut=[&] {
                 focusList();
                 require(PostMessageW(list,WM_KEYDOWN,VK_F9,1)!=FALSE,"Shortcut was not queued");
+            };
+            const auto review=[&](int answer,size_t before,size_t after) {
                 wait(app,[&]{return IsWindowVisible(control(app,835)) && IsWindowEnabled(control(app,835));},
                     "No request from original plugin");
                 require(workers(app,exe).size()==before,"Unapproved plugin change");
@@ -1920,9 +1922,30 @@ module.exports={start(){},stop(){}};
                 wait(app,[&]{return workers(app,exe).size()==after && !IsWindowVisible(control(app,835));},
                     "Wrong number of plugin workers after review");
             };
-            request(IDNO,1,1);
-            request(IDYES,1,2);
-            request(IDYES,2,1);
+            shortcut();
+            review(IDNO,1,1);
+            // Force a second key between approval and the durable registry update.
+            // If the write rolls back, that key must never reach the old snapshot.
+            for (const bool rollback : { true,false }) {
+                auto db=lockPluginSettings(profile);
+                shortcut();
+                review(IDYES,1,2);
+                require(text(control(app,811))==L"Saving..." && !IsWindowEnabled(control(app,811)),
+                    "Expected a pending plugin switch after approval");
+                shortcut();
+                wait(app,[&]{return text(control(app,700)).starts_with(L"Shortcut queued");},
+                    "Shortcut did not stay with the focused plugin while saving");
+                require(!IsWindowVisible(control(app,835)), "A shortcut ran before the registry was durable");
+                if (rollback) {
+                    wait(app,[&]{return IsWindowEnabled(control(app,811)) && workers(app,exe).size()==1;},
+                        "Failed to restore worker after shortcut rollback");
+                    require(!IsWindowVisible(control(app,835)) && text(control(app,700)).find(L"restored")!=std::wstring::npos,
+                        "Rollback ran a queued shortcut or erased its error");
+                }
+                unlockPluginSettings(db.get());
+            }
+            review(IDYES,2,1);
+            std::puts("PASS focused shortcut waits for plugin commit and is cancelled on rollback");
             std::puts("PASS original plugin shortcut decline enable disable and worker isolation");
         }
         const auto previewing=[&](bool enabled) {
@@ -2260,6 +2283,7 @@ void verifyLiveCommands(const fs::path& exe) {
     click(app,811);
     const auto open=[&] {
         wait(app,[&]{return IsWindowVisible(control(app,863));},"Command window unavailable");
+        require(text(control(app,863))==L"Commands","An ordinary command list advertised a draft");
         click(app,863);
         wait(app,[&]{return IsWindowVisible(control(app,872)) && IsWindowEnabled(control(app,872));},"No runnable commands");
     };
@@ -2318,6 +2342,66 @@ void verifyLiveCommands(const fs::path& exe) {
     close(app);
     require(pluginBytes(source)==original && repository::verified(pluginBytes(archive)),"Original source changed");
     std::puts("PASS live original CustomCommands create modal, dynamic fields, local draft, delete and worker cleanup");
+
+    // Install from the same pinned repository. A draft-only worker must
+    // open its existing form in one action without choosing a slash command.
+    const auto draftFile=data/L"plugins/vc-PreviewMessage.vencord.js";
+    require(!fs::exists(draftFile),"Expected a fresh draft profile");
+    launch(app,exe,{},{},archive,PluginWindows::Automatic);
+    wait(app,[&]{return IsWindowVisible(control(app,826));},"Missing archive for the draft action");
+    chooseFromZip(app,L"previewMessage");
+    const auto draftOriginal=pluginBytes(draftFile);
+    wait(app,[&]{return text(control(app,701))==L"Plugins ready";},"No native client for local drafts");
+    require(text(control(app,811))==L"Enable" && !IsWindowVisible(control(app,863)) &&
+        workers(app,exe).empty(),"A disabled plugin offered a draft");
+    click(app,811);
+    const HWND action=control(app,863);
+    wait(app,[&]{return IsWindowVisible(action) && IsWindowEnabled(action) && text(action)==L"Open draft";},
+        "Expected one direct draft action");
+    auto draftWorkers=workers(app,exe);
+    require(draftWorkers.size()==1,"Expected one draft worker");
+    const auto draftPid=GetProcessId(draftWorkers.front().get());
+    const auto draftLayer=[&] {
+        LayerProbe sample{draftPid,client};
+        sample.dialogWidth=560;
+        require(choice.target.current()==client && EnumWindows(findLayer,reinterpret_cast<LPARAM>(&sample)),
+            "Lost the native draft target");
+        return sample.dialog;
+    };
+    for (int cycle=0;cycle<2;++cycle) {
+        require(!draftLayer(),"Opening Plugins must not start a draft");
+        click(app,863);
+        HWND draft{};
+        wait(app,[&]{return (draft=draftLayer()) && IsWindowVisible(action) && IsWindowEnabled(action);},
+            "The direct action did not open its local form");
+        require(!IsWindowVisible(control(app,865)) && !IsWindowVisible(control(app,872)),
+            "A draft-only plugin also opened a command picker");
+        const auto activate=[&](const wchar_t* label) {
+            require(draftLayer()==draft,"Only the owned draft can receive test actions");
+            auto [reader,child]=findDialogControl(draft,label);
+            require(reader->accDoDefaultAction(child)==S_OK,"Could not activate a local draft control");
+        };
+        if (!cycle) {
+            RECT initial{};
+            require(GetClientRect(draft,&initial),"Missing initial draft bounds");
+            activate(L"Local draft");
+            typeOwnedField(app,draftPid,draft,L"Sample for a local preview");
+            activate(L"Preview Message");
+            wait(app,[&]{
+                RECT next{};
+                return draftLayer()==draft && GetClientRect(draft,&next) && next.bottom>initial.bottom;
+            },"Original preview callback produced no visible response");
+            activate(L"Close");
+            wait(app,[&]{return !draftLayer();},"The draft did not close");
+        } else {
+            click(app,811);
+            wait(app,[&]{return workers(app,exe).empty() && !IsWindowVisible(action) && !draftLayer();},
+                "Disabling the plugin left a draft open");
+        }
+    }
+    close(app);
+    require(pluginBytes(draftFile)==draftOriginal && repository::verified(pluginBytes(archive)),"A local preview changed its source");
+    std::puts("PASS direct local draft open, original preview action, close, reopen and worker retirement");
 }
 
 void verifyLiveTimingPage(const fs::path& exe) {

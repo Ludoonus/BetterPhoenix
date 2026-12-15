@@ -10,7 +10,18 @@
 
     void openCommands() {
         const auto* plugin=selectedPlugin();
-        if (!plugin || !plugin->running || !plugins_.hasCommands(plugin->id) || !optionsId_.empty()) return;
+        if (!plugin || !plugin->running || !optionsId_.empty()) return;
+        const auto revision=plugins_.commandRevision(plugin->id);
+        const bool direct=revision<0 && !options_.noPluginWindows;
+        if (!revision || direct!=draftAction_) {
+            refreshPanelAction();
+            setMessage(L"The available actions changed. Choose again.");
+            return;
+        }
+        if (direct && !pluginClient_.target.current()) {
+            setMessage(L"Open Discord Phoenix, then choose Open draft.",true);
+            return;
+        }
         if (!commandControls_) {
             const auto start=controls_.size();
             const auto search=add(L"EDIT",L"",ES_AUTOHSCROLL,kCommandSearch,WS_EX_CLIENTEDGE);
@@ -34,8 +45,11 @@
         optionsId_=plugin->id;
         optionsName_=plugin->name.empty() ? plugin->id : plugin->name;
         commandScreen_.emplace();
-        commandRevision_=plugins_.commandRevision(optionsId_);
-        requestOptions({});
+        commandRevision_=revision;
+        if (direct) {
+            commandScreen_->pending=bp::commands::Request::openDraft;
+            requestOptions(R"({"openDraft":true})");
+        } else requestOptions({});
     }
 
     void resetCommands() {
@@ -58,7 +72,7 @@
     void layoutCommands(int left,int content) {
         move(kPluginCommands,width_-170,height_-60,138,36);
         if (!commandControls_) return;
-        const bool open=commandScreen_.has_value();
+        const bool open=commandScreen_ && commandScreen_->pending!=bp::commands::Request::openDraft;
         move(kCommandSearch,left+145,120,172,36);
         move(kCommandList,left+327,120,content-327,270);
         move(kCommandRun,width_-170,height_-60,138,36);
@@ -196,12 +210,32 @@
         }
     }
 
+    void followPluginDialog() {
+        if (const auto client=pluginClient_.target.current()) {
+            // Only follow the command if the manager still has focus.
+            if (GetForegroundWindow()==hwnd_) {
+                if (IsIconic(client)) ShowWindowAsync(client,SW_RESTORE);
+                SetForegroundWindow(client);
+            }
+            setMessage(L"Continue in the plugin’s window in Phoenix.");
+        } else setMessage(L"Open Phoenix to see this plugin’s form.",true);
+    }
+
     void showCommandReply(const std::string& response) {
         auto& view=*commandScreen_;
         using bp::commands::Request;
         std::vector<bp::commands::Choice> previous;
         if (view.pending==Request::list) previous=std::move(view.commands);
         const auto error=view.receive(response);
+        if (view.pending==Request::openDraft) {
+            const bool dialog=view.dialog;
+            closeOptions();
+            layout();
+            if (!error.empty()) setMessage(error,true);
+            else if (!dialog) setMessage(L"The plugin could not open a draft. Try again.",true);
+            else followPluginDialog();
+            return;
+        }
         if (pendingFilter_ && view.pending==Request::select) { filterCommands(); return; }
         if (!error.empty()) { setMessage(error,true); layout(); return; }
         if (view.pending==Request::list) {
@@ -236,16 +270,8 @@
                 display+=ch;
             }
             SetWindowTextW(control(kCommandText),display.c_str());
-            if (view.dialog) {
-                if (const auto client=pluginClient_.target.current()) {
-                    // Only follow the command if the manager still has focus.
-                    if (GetForegroundWindow()==hwnd_) {
-                        if (IsIconic(client)) ShowWindowAsync(client,SW_RESTORE);
-                        SetForegroundWindow(client);
-                    }
-                    setMessage(L"Continue in the plugin’s window in Phoenix.");
-                } else setMessage(L"Open Phoenix to see this plugin’s form.",true);
-            } else setMessage(display.empty()?L"Command finished without a text result.":L"Result ready.");
+            if (view.dialog) followPluginDialog();
+            else setMessage(display.empty()?L"Command finished without a text result.":L"Result ready.");
             layout();
         }
     }

@@ -76,7 +76,16 @@ R"STORES(
             isReady: () => globalThis.VencordHost?.settingsConnected === true
         }, () => true, () => {});
 
-        const serverChange=Symbol();
+        // A draft belongs to one mounted composer. Read it on demand so
+    // that store subscribers retain no text after the dialog closes.
+    register("DraftStore", "DRAFT_CHANGE", {
+        getDraft(channelId, type) {
+            const owner = globalThis.BetterPhoenixComposer ?? globalThis.VencordHost?.localDraft;
+            return owner?.getDraft?.(channelId, type) ?? "";
+        }
+    }, () => true, () => {});
+
+    const serverChange=Symbol();
         let account;
         function serverStore(name, store) {
             register(name,serverChange,store,changes=>!changes || changes.has(name),()=>{account=undefined;});

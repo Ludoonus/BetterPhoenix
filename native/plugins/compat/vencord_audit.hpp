@@ -89,7 +89,7 @@ inline int inspectOriginalRuntime(HWND client) {
             bool registered=false,localDraft=false;
             unsigned commandCount=0;
             compat::JsCompatRuntime runtime(client,{},script);
-            runtime.setCommandWindow([&](bool visible){registered=visible;});
+            runtime.setCommandWindow([&](bool visible,bool){registered=visible;});
             std::string status="entry", settings="none";
             std::wstring reason;
             bool declared=false;

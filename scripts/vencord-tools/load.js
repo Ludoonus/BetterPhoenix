@@ -5,7 +5,7 @@ import { hostImports } from "betterphoenix:imports";
 import { moduleRegistry, registerSource } from "../../native/plugins/compat/vencord/plugin-registry";
 // Discard resource copies produced by older importers. The worker serves pinned URLs.
 delete globalThis.__bpResources;
-const [entry, files, entryFolder, regexps] = globalThis.__bpSource;
+const [entry, files, entryFolder, regexps, usesDraftStore] = globalThis.__bpSource;
 const sourceName = globalThis.__bpSourceName;
 delete globalThis.__bpSourceName;
 const settingViews = globalThis.__bpSettingViews;
@@ -119,7 +119,10 @@ if (regexps?.length) extend("@webpack", regexps.map(([key, source, flags]) => {
     return [key, () => value];
 }));
 const enumIndex = "@vencord/discord-types/enums/index.ts";
-if (files.has(enumIndex)) extend("@webpack/common", [["Constants", () => load(enumIndex)]]);
+if (files.has(enumIndex)) extend("@webpack/common", [
+    ["Constants", () => load(enumIndex)],
+    ["DraftType", () => load(enumIndex).DraftType]
+]);
 if (files.has("@utils/lazy.ts")) globalThis.VencordHost.lazy = load("@utils/lazy.ts");
 prepareComponents(files);
 const plugin = load(entry).default;
@@ -154,6 +157,7 @@ api.notices = cache.get("@api/Notices.tsx")?.exports;
 function declaredApi(key, declared) {
     return declared && files.has(key) ? load(key) : cache.get(key)?.exports;
 }
+api.usesDraftStore = usesDraftStore === true;
 api.chatButtons = declaredApi("@api/ChatButtons.tsx", plugin.chatBarButton);
 api.messageEvents = declaredApi("@api/MessageEvents.ts", plugin.onBeforeMessageSend || plugin.onBeforeMessageEdit);
 export default plugin;

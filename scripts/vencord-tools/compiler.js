@@ -195,7 +195,7 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
     const sources = new Map();
     const modules = new Map();
     let metadata, media = false, control = false;
-    let usesConstants = false, usesPattern = false;
+    let usesConstants = false, usesPattern = false, usesDraftStore = false;
     function resolve(from, specifier) {
         if (specifier === "~plugins") return specifier;
         if (Object.hasOwn(libraries, specifier)) {
@@ -292,7 +292,10 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
                     if (repository && (ref.n === "@webpack" || ref.n === "@webpack/common")) {
                         const statement = esm.slice(ref.ss, ref.se);
                         if (ref.n === "@webpack") usesPattern ||= /\b[\w$]+Regex\b/.test(statement);
-                        else usesConstants ||= /\bConstants\b/.test(statement);
+                        else {
+                            usesConstants ||= /\b(?:Constants|DraftType)\b/.test(statement);
+                            usesDraftStore ||= /\bDraftStore\b/.test(statement);
+                        }
                     }
                     item.deps[ref.n] = resolve(file, ref.n);
                 }
@@ -374,7 +377,7 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
     const files = [...modules].map(record);
     const label = /^[\w-][\w.-]{0,119}$/.test(folder) ? folder : "";
     let body = "globalThis.__bpSource = [" + JSON.stringify(main) + ",new Map([\n" + files.join(",\n") + "\n])," + JSON.stringify(label) +
-        (patterns.length ? "," + JSON.stringify(patterns) : "") + "];\n";
+        (patterns.length || usesDraftStore ? "," + JSON.stringify(patterns) : "") + (usesDraftStore ? ",true" : "") + "];\n";
 
     // A full Vencord checkout may provide its own setting editors. Resolve
     // them through the same bounded importer. Defer their module records,

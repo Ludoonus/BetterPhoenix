@@ -35,7 +35,7 @@ inline bool originalCommandViews(HWND client,const fs::path& root,const fs::path
                 ]))JS").c_str());
             return false;
         };
-        runtime.setCommandWindow([&](bool on) {available=on;});
+        runtime.setCommandWindow([&](bool on,bool) {available=on;});
         if (!runtime.loadStorage(root,L"command-editor") || !runtime.start()) return fail("load");
         if (!runtime.invokeLifecycle("start") || !available) return fail("start");
         RECT r{};

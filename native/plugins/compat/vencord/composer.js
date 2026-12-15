@@ -52,16 +52,22 @@ function connectEditor(binding, provider, track) {
 
 // The provider owns the channel, input state and lifetime of the native
 // composer. A plugin must never attach to an arbitrary editable control.
-export function connectComposer(plugin, host, disposers, editor) {
+export function canOpenDraft(plugin, host, editor) {
+    if (globalThis.BetterPhoenixComposer || typeof globalThis.BetterPhoenixCommands?.registerDraft !== "function")
+        return false;
+    return !!(editor || plugin.onBeforeMessageSend || plugin.onBeforeMessageEdit ||
+        (plugin.chatBarButton && (host.messageEvents || host.usesDraftStore)));
+}
+
+export function connectComposer(plugin, host, disposers, editor, partial = false) {
     const buttons = host.chatButtons;
     const events = host.messageEvents;
     const button = plugin.chatBarButton;
     if (!button && !editor && !events && !plugin.onBeforeMessageSend && !plugin.onBeforeMessageEdit) return;
     let provider = globalThis.BetterPhoenixComposer;
-    const local = !provider && (editor || plugin.onBeforeMessageSend || (events && button)) &&
-        typeof globalThis.BetterPhoenixCommands?.registerDraft === "function";
+    const local = canOpenDraft(plugin, host, editor);
     if (local) {
-        provider = createLocalDraft(host);
+        provider = createLocalDraft(host, { partial, edit: !!plugin.onBeforeMessageEdit, send: !!plugin.onBeforeMessageSend });
         track(provider.dispose);
     }
     if (!provider) throw Error(editor

@@ -27,6 +27,9 @@ export function findOption(options, name, fallback) {
 }
 
 export function sendBotMessage(channelId, message) {
+    const local = globalThis.VencordHost?.localDraft;
+    if (!globalThis.BetterPhoenixComposer && local?.owns(channelId))
+        return local.sendBotMessage(channelId, message);
     return composer().sendBotMessage(channelId, message);
 }
 

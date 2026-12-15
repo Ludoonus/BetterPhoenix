@@ -514,7 +514,7 @@ public:
             }
             // A shortcut is an explicit action on the selected plugin. Only
             // accept it in our list, never in search, text fields or Phoenix.
-            if (page_==2 && (!busy_ || durableLayers_) && !closeAfterThemes_ && !updateRestarting_ && !archive_ && optionsId_.empty() &&
+            if (page_==2 && pluginListInteractive() && !updateRestarting_ && !archive_ && optionsId_.empty() &&
                 (message.message==WM_KEYDOWN || (message.message==WM_SYSKEYDOWN && message.wParam==VK_F10)) &&
                 message.hwnd==control(kPluginList) && GetFocus()==message.hwnd && GetKeyState(VK_MENU)>=0) {
                 const auto key=message.wParam;
@@ -524,12 +524,7 @@ public:
                     if (plugin && plugin->running && plugins_.shortcut(plugin->id)) {
                         if (!(message.lParam&(1LL<<30))) {
                             const auto flags=(shift ? HOTKEYF_SHIFT : 0) | (ctrl ? HOTKEYF_CONTROL : 0);
-                            if (!plugins_.shortcut(plugin->id,MAKEWORD(key,flags)))
-                                setMessage(L"Please try that shortcut again.",true);
-                            else {
-                                shortcutUntil_=GetTickCount64()+750;
-                                SetTimer(hwnd_,kShortcutTimer,USER_TIMER_MINIMUM,nullptr);
-                            }
+                            sendPluginShortcut(plugin->id,MAKEWORD(key,flags));
                         }
                         continue;
                     }
@@ -661,10 +656,12 @@ private:
     std::optional<bp::live_palette::Colors> publishedColors_{bp::live_palette::Colors{}};
     std::vector<bp::PluginInfo> pluginList_;
     ULONGLONG shortcutUntil_=0;
+    std::vector<std::pair<std::wstring,WORD>> queuedSwitchKeys_;
     std::unique_ptr<bp::desktop::PluginDetails> pluginInfo_;
     bool viewingLog_ = false, canOpenOptions_ = false, optionsNeedSource_ = false;
     bool commandControls_=false,pendingFilter_=false,updatingFilter_=false;
     LONG commandRevision_=0;
+    bool draftAction_=false;
     std::optional<bp::commands::Screen> commandScreen_;
     bool preparingOptions_ = false;
     std::wstring optionsId_, optionsName_;
@@ -1129,7 +1126,13 @@ private:
         refreshPanelSync();
         const auto* plugin = !importReview_ && page_==2 && optionsId_.empty() ? selectedPlugin() : nullptr;
         refreshMusic(plugin);
-        const bool commands=plugin && !archive_ && plugin->running && plugins_.hasCommands(plugin->id);
+        const LONG commandRevision=plugin && !archive_ && plugin->running ? plugins_.commandRevision(plugin->id) : 0;
+        const bool commands=commandRevision!=0;
+        const bool draft=commandRevision<0 && !options_.noPluginWindows;
+        if (draft!=draftAction_) {
+            draftAction_=draft;
+            SetWindowTextW(control(kPluginCommands),draft?L"Open draft":L"Commands");
+        }
         if (commands!=((GetWindowLongPtrW(control(kPluginCommands),GWL_STYLE)&WS_VISIBLE)!=0)) {
             show(kPluginCommands,commands);
             invalidate();
@@ -1146,12 +1149,34 @@ private:
             invalidate();
         }
     }
+    bool pluginListInteractive() const {
+        return !closeAfterThemes_ && !closeAfterSwitch_ && (!busy_ || durableLayers_ || plugins_.switching());
+    }
+    void sendPluginShortcut(const std::wstring& id,WORD key) {
+        // Existing workers still see the old registry until the save finishes.
+        // Keep keys local to the focused plugin during this short interval.
+        if (plugins_.switching()) {
+            if (queuedSwitchKeys_.size()>=bp::addon::ShortcutQueue::capacity) {
+                setMessage(L"Please wait for the plugin change to finish.",true);
+                return;
+            }
+            queuedSwitchKeys_.emplace_back(id,key);
+            setMessage(L"Shortcut queued until the plugin change is saved.");
+            return;
+        }
+        if (!plugins_.shortcut(id,key)) {
+            setMessage(L"Please try that shortcut again.",true);
+            return;
+        }
+        shortcutUntil_=GetTickCount64()+750;
+        SetTimer(hwnd_,kShortcutTimer,USER_TIMER_MINIMUM,nullptr);
+    }
     void refreshEnabled() {
         refreshPanelAction();
         for (HWND child : controls_) {
             const int id = GetDlgCtrlID(child);
             const bool permanent = (id >= kNavFirst && id < kNavFirst + static_cast<int>(kPageNames.size())) || id == kOpenFiles || id == kMessage || id == kConnection;
-            bool enabled = !busy_ || permanent || (id==kPluginList && durableLayers_ && !closeAfterThemes_);
+            bool enabled = !busy_ || permanent || (id==kPluginList && pluginListInteractive());
             if (id>=kLayerToggle && id<=kLayerUndo) {
                 const auto* row=selectedTheme();
                 if (id==kLayerUndo) enabled=enabled && undoThemes_.has_value();
@@ -1431,11 +1456,20 @@ private:
         busy_ = false;
         if (result->kind==ResultKind::PluginSwitch) {
             const bool committed=plugins_.finishSwitch(result->error.empty());
-            refreshPlugins(result->optionsOwner);
+            auto keys=std::move(queuedSwitchKeys_);
+            queuedSwitchKeys_.clear();
+            refreshPlugins();
             syncPluginColors();
             refreshEnabled();
-            if (committed) setMessage(result->message);
-            else setMessage(L"Could not save the plugin change. Your previous settings were restored.",true);
+            if (committed) {
+                setMessage(result->message);
+                const auto* current=selectedPlugin();
+                if (current && current->running && pluginListInteractive() && !updateRestarting_ &&
+                    page_==2 && !archive_ && optionsId_.empty() && GetFocus()==control(kPluginList)) {
+                    for (const auto& [id,key]:keys)
+                        if (current->id==id) sendPluginShortcut(id,key);
+                }
+            } else setMessage(L"Could not save the plugin change. Your previous settings were restored.",true);
             if (closeAfterSwitch_) {
                 closeAfterSwitch_=false;
                 PostMessageW(hwnd_,WM_CLOSE,0,0);
@@ -2586,6 +2620,12 @@ private:
         optionsDeadline_ = GetTickCount64() + 2500;
         SetTimer(hwnd_, kOptionsTimer, 30, nullptr);
         if (commandScreen_) {
+            if (commandScreen_->pending==bp::commands::Request::openDraft) {
+                // Leave the plugin list in place for this single round trip.
+                EnableWindow(control(kPluginCommands),FALSE);
+                setMessage(L"Opening your local draft...");
+                return;
+            }
             const bool running=commandScreen_->pending==bp::commands::Request::run;
             setMessage(running?L"Running command locally...":L"Loading commands...");
         } else setMessage(viewingLog_ ? L"Reading log..." : (request.empty() || request == "dialog" || request == "cached-dialog") ? L"Loading settings..." : L"Saving...");
@@ -3028,8 +3068,7 @@ private:
         // Windows flushes it, including on slow external drives.
         try {
             startJob(ResultKind::PluginSwitch,L"Saving plugin changes...",
-                [save=std::move(persist),preferred,name,enable](Result& result) {
-                    result.optionsOwner=preferred;
+                [save=std::move(persist),name,enable](Result& result) {
                     result.message=(enable ? L"Enabled " : L"Disabled ")+name+L".";
                     save();
                 });
@@ -3296,6 +3335,7 @@ private:
         if (id==kCatalogFilter && (notification==CBN_SELCHANGE || notification==CBN_CLOSEUP) &&
             !catalog_.empty() && !updating_ && !busy_) { refreshArchive(); return; }
         if (id == kPluginSearch && notification == EN_CHANGE && !updating_) { refreshPlugins({}, false); return; }
+        if (id==kPluginList && notification==LBN_DBLCLK && plugins_.switching()) return;
         if (id == kPluginList && notification == LBN_DBLCLK && archive_) { addSelected(); return; }
         if (id==kPluginList && notification==LBN_DBLCLK) { showPluginInfo(); return; }
         if (id == kPluginList && notification == LBN_SELCHANGE) {
