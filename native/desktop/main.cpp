@@ -4011,8 +4011,12 @@ private:
                 applyThemeRequests();
                 if (page_==2) { refreshPanelAction(); syncCommands(); }
                 if (!warning.empty()) { if (!configuration_ && !optionsId_.empty() && !plugins_.hasSettings(optionsId_)) { closeOptions(); layout(); } if (page_ == 2) refreshPlugins(); setMessage(std::move(warning), true); }
-                else if (auto notice = plugins_.takeNotice(); !notice.empty() && !busy_ && !messageError_)
-                    setMessage(std::move(notice));
+                else if (!busy_ && !messageError_) {
+                    // Reading acknowledges the worker's notice. Leave it queued
+                    // until the save has committed and the footer can show it.
+                    auto notice = plugins_.takeNotice();
+                    if (!notice.empty()) setMessage(std::move(notice));
+                }
             }
             else if (wparam == kQuitTimer) { KillTimer(hwnd_, kQuitTimer); PostMessageW(hwnd_, WM_CLOSE, 0, 0); }
             return 0;

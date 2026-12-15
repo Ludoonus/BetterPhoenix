@@ -967,6 +967,20 @@ void verifyAddonImport(const fs::path& exe,const fs::path& parent,const fs::path
     std::puts("PASS native bulk import review cancellation conflicts immutable originals disabled install and restart");
 }
 
+auto lockPluginSettings(const fs::path& root) {
+    sqlite3* handle{};
+    const auto opened=sqlite3_open16((root/L".local/plugins.sqlite3").c_str(),&handle);
+    std::unique_ptr<sqlite3,decltype(&sqlite3_close)> db(handle,sqlite3_close);
+    require(opened==SQLITE_OK && sqlite3_exec(db.get(),"BEGIN IMMEDIATE",nullptr,nullptr,nullptr)==SQLITE_OK,
+        "Could not hold the disposable plugin settings lock");
+    return db;
+}
+
+void unlockPluginSettings(sqlite3* db) {
+    require(sqlite3_exec(db,"ROLLBACK",nullptr,nullptr,nullptr)==SQLITE_OK,
+        "Could not release the test write transaction");
+}
+
 void verifyLocalCommands(const fs::path& exe,const fs::path& workspace) {
     const auto root=workspace/L"Local command window";
     require(fs::create_directories(root/L"plugins"),"Fresh command test profile");
@@ -1005,11 +1019,7 @@ module.exports={
     // Hold a real write transaction in this test profile. The manager must
     // keep pumping messages, reject another switch and roll back on timeout.
     {
-        sqlite3* handle{};
-        const auto opened=sqlite3_open16((root/L".local/plugins.sqlite3").c_str(),&handle);
-        std::unique_ptr<sqlite3,decltype(&sqlite3_close)> db(handle,sqlite3_close);
-        require(opened==SQLITE_OK && sqlite3_exec(db.get(),"BEGIN IMMEDIATE",nullptr,nullptr,nullptr)==SQLITE_OK,
-            "Could not hold the disposable plugin settings lock");
+        auto db=lockPluginSettings(root);
         send(control(app,811),BM_CLICK);
         require(text(control(app,811))==L"Saving..." && !IsWindowEnabled(control(app,811)),
             "The manager waited for disk before returning from Enable");
@@ -1018,8 +1028,7 @@ module.exports={
             workers(app,exe).empty() && !shown(863);},"An interrupted switch left commands active");
         require(text(control(app,700)).find(L"restored")!=std::wstring::npos,
             "A failed write must show that the previous settings survived");
-        require(sqlite3_exec(db.get(),"ROLLBACK",nullptr,nullptr,nullptr)==SQLITE_OK,
-            "Could not release the test write transaction");
+        unlockPluginSettings(db.get());
         std::puts("PASS plugin switch responds under SQLite contention and restores the previous state");
     }
     click(app,811);
@@ -3312,9 +3321,20 @@ int wmain(int argc, wchar_t** argv) {
         require(fs::is_regular_file(folderCopy/L"lib/main.cjs") && workers(app,portableExecutable).empty() &&
                 text(control(app,811))==L"Enable" && IsWindowEnabled(control(app,816)), "Folder did not install disabled");
         std::ofstream(packageFolder/L"message.json") << "{}";
-        click(app,811);
+        {
+            // Its worker publishes the toast before signalling readiness.
+            // Force the status tick to land between startup and commit.
+            auto db=lockPluginSettings(portableData);
+            send(control(app,811),BM_CLICK);
+            send(app.window,WM_TIMER,1);
+            require(text(control(app,811))==L"Saving..." &&
+                text(control(app,700)).find(L"Folder loaded")==std::wstring::npos,
+                "Startup feedback replaced the pending save");
+            unlockPluginSettings(db.get());
+        }
         wait(app,[&]{return text(control(app,700)).find(L"Folder loaded")!=std::wstring::npos;},
              "The original module did not run from its installed copy");
+        std::puts("PASS startup toast survives a status tick during a pending plugin save");
         require(workers(app,portableExecutable).size()==1, "Folder did not start in its own worker");
         std::ofstream(folderCopy/L".my-edits") << "saved";
         click(app,816);
