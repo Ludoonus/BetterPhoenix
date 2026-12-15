@@ -55,7 +55,7 @@ public:
     VisualState visuals(HWND client) const;
     HWND keyboardPanel() const;
     panel_inspection::Snapshot inspectStyles();
-    bool takeStyleSource(std::string& css);
+    bool takeStyleSource(std::string& css,RelativeRounding* rounding=nullptr);
     void setPanelCss(const std::string& css);
     void setPanelAppearance(const PanelAppearance& appearance);
     bool shortcut(WORD word=0);

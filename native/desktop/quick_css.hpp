@@ -390,6 +390,20 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                     store("background-position");
                     store("background-size");
                 }
+                // A border may apply both to the selected native link and to
+                // a plugin-owned element. Forward it to the two targets independently.
+                bool onLink=false;
+                if (!group && panelEligible && linkRank) {
+                    const auto add=[&](const std::string& name) {
+                        assign(navigationRules,name,{value,start,important,false,linkRank,false,false,origin()});
+                        onLink=true;
+                    };
+                    if (key=="outline") add(key);
+                    else if (key.starts_with("border")) {
+                        for (const auto* side:navigation::sideKeys)
+                            if (key=="border" || key==side) add(side);
+                    }
+                }
                 const auto normalized=panelEligible ? panel::value(key,value) : std::string{};
                 if (!normalized.empty()) {
                     if (trace) {
@@ -401,9 +415,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                     }
                     properties+=key+":"+normalized+(important ? "!important;" : ";");
                     if (root) forwarded.insert(key);
-                } else if (!group && panelEligible && linkRank && key=="outline") {
-                    assign(navigationRules,key,{value,start,important,false,linkRank,false,false,origin()});
-                } else if (!global && !onBody && (subjects.empty() || (!custom && !surfaceColor))) gap(start,key);
+                } else if (!onLink && !global && !onBody && (subjects.empty() || (!custom && !surfaceColor))) gap(start,key);
             }
             if (item.end=='}') break;
         }
@@ -581,13 +593,22 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             result.panelCss=std::move(merged);
         }
     }
-    if (const auto it=navigationRules.find("outline"); it!=navigationRules.end()) {
-        const auto& rule=it->second;
+    for (const auto& [name,rule]:navigationRules) {
         start=rule.line;
+        std::optional<navigation::Stroke> paint;
         try {
-            result.currentLink=navigation::parse(resolve(rule.value,bodyVars,&vars));
-        } catch (const std::runtime_error&) { /* Report unsupported declarations with the source line. */ }
-        if (!result.currentLink) gap(rule.line,"outline",rule.origin);
+            paint=navigation::parse(resolve(rule.value,bodyVars,&vars));
+        } catch (const std::runtime_error&) { /* Report missing variables with the source line. */ }
+        if (!paint) { gap(rule.line,name,rule.origin); continue; }
+        if (!result.currentLink) result.currentLink.emplace();
+        auto& link=*result.currentLink;
+        if (name=="outline") {
+            link.width=paint->width;
+            link.color=paint->color;
+        } else {
+            for (size_t i=0;i<navigation::sideKeys.size();++i)
+                if (name==navigation::sideKeys[i]) link.edges[i]=*paint;
+        }
     }
     // Only project a single unambiguous use of the wallpaper variable.
     // Ignore reset declarations, hidden layers and unrelated pseudo-elements.

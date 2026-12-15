@@ -87,7 +87,7 @@ struct NativeStatus {
     bool online = false;
     bool presented = false;
     std::wstring phase = L"offline";
-    std::wstring message = L"No compatible renderer session is reporting status.";
+    std::wstring message = L"Theme off. Choose Connect Phoenix to apply it.";
     std::string requestedRevision;
     std::string reportedRevision;
     DWORD pid = 0;

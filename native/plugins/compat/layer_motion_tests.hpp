@@ -497,6 +497,29 @@ inline bool externalMovement(compat::JsCompatRuntime* sprite=nullptr) {
     } layer;
     if (!layer.window || !prepareMotionLayer(layer.window)) return false;
     ShowWindow(layer.window,SW_SHOWNOACTIVATE);
+    // Even with no new client event, an old bitmap position invalidates
+    // the fast path. A worker publishing a new anchor invalidates it too.
+    {
+        compat::panel::LayerPositionSnapshot positions;
+        RECT initial{};
+        if (!GetWindowRect(layer.window,&initial) || positions.aligned(0)) return false;
+        POINT original{initial.left,initial.top};
+        positions.reset(1);
+        positions.add(layer.window,original);
+        if (positions.aligned(1)) return false;
+        positions.commit();
+        if (!positions.aligned(1) || positions.aligned(2)) return false;
+        POINT stale{original.x+18,original.y-3};
+        if (!UpdateLayeredWindow(layer.window,nullptr,&stale,nullptr,nullptr,nullptr,0,nullptr,0) ||
+            positions.aligned(1) ||
+            !UpdateLayeredWindow(layer.window,nullptr,&original,nullptr,nullptr,nullptr,0,nullptr,0) ||
+            !positions.aligned(1)) return false;
+        const compat::panel::LayerAnchor base{{0,1},{200,100},compat::panel::LayerEdge::bottom};
+        auto offset=base,view=base,edge=base;
+        offset.offset.x++; view.view.cy++; edge.edge=compat::panel::LayerEdge::origin;
+        if (!(base==base) || base==offset || base==view || base==edge) return false;
+        std::puts("PASS drag snapshot invalidated on anchor revision and late bitmap displacement");
+    }
     compat::panel::LayerMotion motion;
     if (!motion.follow(layer.window,peer.window,{-23990,-22380},{-24000,-23000},{760,790},
                        compat::panel::LayerMotion::Edge::bottom)) return false;

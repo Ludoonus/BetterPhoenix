@@ -41,7 +41,11 @@ public:
     bool draw(HWND client,const RECT& area,POINT from,Outline style,UINT dpi,compat::panel::Popovers menus={}) {
         const int w=area.right-area.left,h=area.bottom-area.top;
         const int stroke=MulDiv(static_cast<int>(style.width),static_cast<int>(dpi),96);
-        if (stroke<1 || w<=2*stroke || h<=2*stroke || w>4096 || h>512) return false;
+        if (!style.active() || stroke<0 || w>4096 || h>512) return false;
+        int edge[4]{};
+        for (size_t i=0;i<4;++i)
+            edge[i]=MulDiv(static_cast<int>(style.edges[i].width),static_cast<int>(dpi),96);
+        if (w<=2*stroke+edge[1]+edge[3] || h<=2*stroke+edge[0]+edge[2]) return false;
         if (!window_) {
             window_=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TRANSPARENT,
                 L"STATIC",L"BetterPhoenix.CurrentLink",WS_POPUP|WS_DISABLED,0,0,0,0,
@@ -68,10 +72,26 @@ public:
             auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
             bool ok=false;
             if (bitmap && bits) {
-                const DWORD ink=0xff000000u | (GetRValue(style.color)<<16) | (GetGValue(style.color)<<8) | GetBValue(style.color);
+                const auto ink=[](COLORREF color) -> DWORD {
+                    return 0xff000000u | (GetRValue(color)<<16) | (GetGValue(color)<<8) | GetBValue(color);
+                };
+                const DWORD outline=ink(style.color);
+                DWORD colors[4]{};
+                for (size_t i=0;i<4;++i) colors[i]=ink(style.edges[i].color);
                 auto pixels=static_cast<DWORD*>(bits);
-                for (int y=0;y<h;y++) for (int x=0;x<w;x++)
-                    *pixels++=(x<stroke || y<stroke || x>=w-stroke || y>=h-stroke) ? ink : 0;
+                for (int y=0;y<h;y++) for (int x=0;x<w;x++) {
+                    if (x<stroke || y<stroke || x>=w-stroke || y>=h-stroke) {
+                        *pixels++=outline;
+                        continue;
+                    }
+                    // Join adjacent colors on the diagonal at each corner.
+                    const int depth[]{y-stroke,w-stroke-1-x,h-stroke-1-y,x-stroke};
+                    int nearest=-1;
+                    for (int i=0;i<4;++i) if (depth[i]<edge[i] &&
+                            (nearest<0 || (2*depth[i]+1)*edge[nearest]<(2*depth[nearest]+1)*edge[i]))
+                        nearest=i;
+                    *pixels++=nearest<0 ? 0 : colors[nearest];
+                }
                 const auto old=SelectObject(dc,bitmap);
                 if (old && old!=HGDI_ERROR) {
                     POINT origin{};

@@ -387,9 +387,10 @@ public:
         return static_cast<Channel::Dialog>(InterlockedCompareExchange(&mapping_.data->dialog,0,0));
     }
 
-    StylePalette colors(PanelAppearance::Mode mode) {
+    StylePalette colors(PanelAppearance::Mode mode,RelativeRounding* rounding=nullptr) {
         if (!mapping_.data || mapping_.data->settingsOnly) return {};
         mapping_.data->receivePalette(lastColors_);
+        if (rounding && lastColors_.rounding!=RelativeRounding::inherit) *rounding=lastColors_.rounding;
         return lastColors_.forMode(mode);
     }
     LONG commandRevision() const {
@@ -498,9 +499,9 @@ inline int runWorker(HANDLE handle, PaletteCompiler compilePalette) {
         const auto publishColors=[&] {
             if (configuring || !compilePalette) return;
             std::string css;
-            if (host.takeStyleSource(id,css)) {
+            StyleLayers next;
+            if (host.takeStyleSource(id,css,next.rounding)) {
                 const auto& appearance=host.panelAppearance();
-                StyleLayers next;
                 next.preview=compilePalette(css,appearance.mode);
                 if (appearance.mode!=appearance.appliedMode)
                     next.applied=compilePalette(css,appearance.appliedMode);

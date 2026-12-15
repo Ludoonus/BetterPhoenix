@@ -3,6 +3,7 @@ import { applicationTiming } from "./application-timing";
 import React from "react";
 import { composer } from "./api-Commands";
 import { parse } from "./markup";
+export { moment } from "./markup";
 import { useStateFromStores } from "./hooks";
 import { Modal, openModal, closeModal, openModalLazy, closeAllModals, modalComponents } from "./modals";
 import { components as Menu } from "./menu";

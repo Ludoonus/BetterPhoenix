@@ -2,6 +2,8 @@
 import React, { useEffect, useState } from "react";
 import { commit } from "./renderer";
 
+export const moment = globalThis.BdApi.Webpack.getByKeys("relativeTimeRounding");
+
 // https://docs.discord.com/developers/reference#timestamp-styles
 const styles = {
     t: { timeStyle: "short" }, T: { timeStyle: "medium" },
@@ -21,42 +23,59 @@ const units = [
 ];
 let relative;
 function describe(ms) {
-    const seconds = (ms - Date.now()) / 1000;
+    const now = Date.now();
+    const seconds = (ms - now) / 1000;
     const magnitude = Math.abs(seconds);
-    const [size, unit] = units.find(([n]) => magnitude >= n) ?? units.at(-1);
-    const rounded = Math.round(magnitude / size);
+    const index = units.findIndex(([n]) => magnitude >= n);
+    const [size, unit] = units[index] ?? units.at(-1);
+    const round = moment.relativeTimeRounding();
+    const rounded = round(magnitude / size);
     const amount = Math.sign(seconds) * rounded;
-    const untilRounding = seconds > 0 ? magnitude - (rounded - 0.5) * size : (rounded + 0.5) * size - magnitude;
-    const untilUnit = seconds > 0 && size > 1 ? magnitude - size : Infinity;
+    // The next label changes at the nearer rounding or unit boundary.
+    // Past labels grow. Future labels count down across the opposite edge.
+    const edge = round === Math.round ? 0.5 : round === Math.ceil ? 1 : 0;
+    const untilRounding = seconds > 0
+        ? magnitude - (rounded - edge) * size
+        : (rounded + 1 - edge) * size - magnitude;
+    const untilUnit = seconds > 0
+        ? (size > 1 ? magnitude - size : Infinity)
+        : (index > 0 ? units[index - 1][0] - magnitude : Infinity);
     relative ??= new Intl.RelativeTimeFormat();
     return {
         label: relative.format(amount, unit),
-        next: Date.now() + Math.max(1000, Math.min(untilRounding, untilUnit, 3600) * 1000 + 25)
+        next: now + Math.max(1000, Math.min(untilRounding, untilUnit, 3600) * 1000 + 25)
     };
 }
 
-// A worker has at most one timer for relative labels. Static text, absolute
-// timestamps and unmounted dialogs never keep a clock running.
+// A worker has at most one timer and one rounding subscription, regardless
+// of label count. Static text and unmounted dialogs keep neither alive.
 const listeners = new Set();
-let timer;
+let timer, unsubscribe;
+function refresh(now) {
+    commit(() => {
+        for (const item of listeners) {
+            if (item.next > now) continue;
+            const value = describe(item.ms);
+            item.next = value.next;
+            item.set(value.label);
+        }
+    });
+    schedule();
+}
 function schedule() {
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
-    if (!listeners.size) return;
+    if (!listeners.size) {
+        unsubscribe?.();
+        unsubscribe = undefined;
+        return;
+    }
+    unsubscribe ??= moment[Symbol.for("betterphoenix.watchTimeRounding")](() => refresh(Infinity));
     let next = Infinity;
     for (const item of listeners) next = Math.min(next, item.next);
     timer = setTimeout(() => {
         timer = undefined;
-        const now = Date.now();
-        commit(() => {
-            for (const item of listeners) {
-                if (item.next > now) continue;
-                const value = describe(item.ms);
-                item.next = value.next;
-                item.set(value.label);
-            }
-        });
-        schedule();
+        refresh(Date.now());
     }, Math.max(1, Math.ceil(next - Date.now())));
 }
 
@@ -81,7 +100,7 @@ function timestamp(raw, seconds, style, key) {
         return <time key={key} dateTime={new Date(ms).toISOString()} title={full}
             className="timestamp" style={{ display: "inline-block", borderRadius: "3px",
                 backgroundColor: "var(--background-modifier-accent, #404047)", padding: "0 2px" }}>
-            {style === "R" ? <Relative ms={ms} /> : absolute(ms, style || "f")}
+            {style === "R" ? <Relative key={ms} ms={ms} /> : absolute(ms, style || "f")}
         </time>;
     } catch { return raw; }
 }

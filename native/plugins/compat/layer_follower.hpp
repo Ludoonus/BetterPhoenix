@@ -14,6 +14,10 @@ struct LayerAnchor {
     POINT offset{};
     SIZE view{};
     LayerEdge edge{};
+    bool operator==(const LayerAnchor& rhs) const {
+        return offset.x==rhs.offset.x && offset.y==rhs.offset.y && view.cx==rhs.view.cx &&
+            view.cy==rhs.view.cy && edge==rhs.edge;
+    }
     POINT at(POINT origin,RECT bounds) const {
         origin.x+=offset.x;
         origin.y+=offset.y;
@@ -74,6 +78,39 @@ public:
     }
 };
 
+// Only the follower thread owns this snapshot. On a quiet tick in a drag
+// burst, check for a late bitmap write without requerying the client origin,
+// process, visibility and layout for every layer. A mismatch always takes
+// the full placement path, which rereads the current window identities.
+class LayerPositionSnapshot {
+public:
+    static constexpr size_t capacity=16;
+private:
+    struct Expected { HWND layer{}; POINT at{}; };
+    std::array<Expected,capacity> layers_{};
+    size_t count_{};
+    unsigned long revision_{};
+    bool current_{};
+public:
+    void reset(unsigned long version) {
+        current_=false;
+        revision_=version;
+        count_=0;
+    }
+    void add(HWND layer,POINT at) { layers_[count_++]={layer,at}; }
+    void commit() { current_=true; }
+    bool aligned(unsigned long version) const {
+        if (!current_ || revision_!=version) return false;
+        for (size_t i=0;i<count_;++i) {
+            const auto& expected=layers_[i];
+            RECT rect{};
+            if (!GetWindowRect(expected.layer,&rect) || rect.left!=expected.at.x || rect.top!=expected.at.y)
+                return false;
+        }
+        return true;
+    }
+};
+
 // The UI thread may be busy executing a plugin, parsing CSS or painting a
 // cover. A position-only layered-window update needs none of those resources.
 // Share one sleeping observer across the projected layers of a worker.
@@ -84,13 +121,14 @@ class LayerFollower {
         DWORD pid{},owner=GetCurrentThreadId();
         HANDLE quit=CreateEventW(nullptr,TRUE,FALSE,nullptr);
         SRWLOCK guard=SRWLOCK_INIT;
-        std::array<Slot,16> slots{};
+        std::array<Slot,LayerPositionSnapshot::capacity> slots{};
         unsigned long revision{};
         // NOREDIRECTIONBITMAP hit windows must move on their owning thread.
         // A generation lets each such window consume the latest move without
         // posting callbacks into the JS runtime or waiting on its thread.
         std::atomic<unsigned> location{};
         LayerMovementWatch watch;
+        LayerPositionSnapshot snapshot;
         ~Group() { if (quit) CloseHandle(quit); }
 
         void move(bool clientMoved=true) {
@@ -102,9 +140,12 @@ class LayerFollower {
                 const auto batch=slots;
                 const auto version=revision;
                 ReleaseSRWLockShared(&guard);
+                if (!clientMoved && snapshot.aligned(version)) return;
+                snapshot.reset(version);
                 bool pixels=false;
                 for (const auto& slot:batch) if (slot.layer) { pixels=true; break; }
-                if (!pixels) return;
+                if (!pixels) { snapshot.commit(); return; }
+                bool complete=true;
                 DWORD current{};
                 POINT origin{};
                 RECT bounds{};
@@ -113,8 +154,9 @@ class LayerFollower {
                     !ClientToScreen(client,&origin) || !GetClientRect(client,&bounds)) return;
                 for (const auto& slot:batch) {
                     if (!slot.layer || GetWindowThreadProcessId(slot.layer,nullptr)!=owner ||
-                        !IsWindowVisible(slot.layer)) continue;
+                        !IsWindowVisible(slot.layer)) { complete=false; continue; }
                     auto to=slot.anchor.at(origin,bounds);
+                    snapshot.add(slot.layer,to);
                     RECT r{};
                     if (!GetWindowRect(slot.layer,&r) || (r.left==to.x && r.top==to.y)) continue;
                     // No DC, size, new pixels, input, focus or z-order changes.
@@ -124,7 +166,10 @@ class LayerFollower {
                 AcquireSRWLockShared(&guard);
                 const bool stable=revision==version;
                 ReleaseSRWLockShared(&guard);
-                if (stable) break;
+                if (stable) {
+                    if (complete) snapshot.commit();
+                    break;
+                }
             }
         }
         void run() {
@@ -224,7 +269,10 @@ public:
         AcquireSRWLockExclusive(&g.guard);
         if (!slot_) for (auto& entry:g.slots)
             if (!entry.layer) { slot_=&entry; break; }
-        if (slot_) { *slot_={layer,anchor}; ++g.revision; }
+        if (slot_ && (slot_->layer!=layer || !(slot_->anchor==anchor))) {
+            *slot_={layer,anchor};
+            ++g.revision;
+        }
         ReleaseSRWLockExclusive(&g.guard);
     }
 };

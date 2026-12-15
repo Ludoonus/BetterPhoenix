@@ -222,6 +222,14 @@ The [Windows test](../native/plugins/compat/date_input_tests.hpp) imports the or
 
 The live chat bar still needs a Phoenix composer connection. The test uses its own draft and never sends a message. The screenshot was captured in a local Windows session. Relative times and localized dates vary.
 
+### Relative time in plugin panels
+
+The shared parser formats relative labels such as `<t:1800000000:R>` in supported native plugin panels. An enabled plugin can read the current rounding function through `moment.relativeTimeRounding()` from `@webpack/common` or find the same export with `BdApi.Webpack.getByKeys("relativeTimeRounding")`. A worker can set `Math.round`, `Math.floor`, `Math.ceil` or `Math.trunc`. An unsupported callback returns `false`. Only a built-in operation crosses process boundaries. The rest of the Moment API is unavailable.
+
+Relative labels share one timer per worker. The timer is rescheduled at the next label or unit change and removed when the last label unmounts. Changes update visible labels without reopening a dialog. Absolute dates, fixed times and a pending draft retain their values.
+
+The original DontRoundMyTimestamps start and stop callbacks control a [SendTimestamps picker test](../native/plugins/compat/date_input_tests.hpp) using an isolated composer. At 7 hours and 36 minutes the label changes from 8 hours to 7 hours, then returns to 8. The test uses a fixed clock and local draft. Phoenix's own message timestamps and live composer remain outside this integration.
+
 ### Text selection and editor components
 
 In a BetterPhoenix dialog, `document.getSelection()`, `window.getSelection()` and `getSelection()` return the same live, read-only selection for the worker’s active text field. Read `toString()`, `isCollapsed`, `rangeCount`, `type`, the start and end nodes and their UTF-16 offsets. The active field also exposes `selectionStart` and `selectionEnd`. Windows line endings count as one newline. Changes emit `selectionchange` on the document and a nonempty selection also reaches the element’s `select` listener or React `onSelect`. Finishing or cancelling the edit clears the selection.

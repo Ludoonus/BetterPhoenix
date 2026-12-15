@@ -18,6 +18,7 @@ R"MODULES(
         function* modules() {
             yield record("dispatcher", flux.dispatcher);
             yield record("syntax", syntax);
+            yield record("relative-time", relativeClock.api);
             for (const [name, store] of Object.entries(stores.entries))
                 yield record("store:" + name, store);
             const extra = globalThis.VencordHost?.modules;

@@ -13,6 +13,7 @@
 #include "theme_archive.hpp"
 #include "linked_download.hpp"
 #include "plugin_options.hpp"
+#include "plugin_details.hpp"
 #include "command_view.hpp"
 #include "addon_import.hpp"
 #include <shlobj.h>
@@ -104,6 +105,7 @@ constexpr int kDryRun = 604;
 constexpr int kLaunch = 605;
 constexpr int kAdvancedClient = 606;
 constexpr int kNormal = 607;
+constexpr int kPhoenixGuide = 608, kSetupHint = 609;
 constexpr int kMessage = 700;
 constexpr int kConnection = 701;
 constexpr int kAutomaticUpdates = 800;
@@ -114,7 +116,7 @@ constexpr int kPluginList = 810;
 constexpr int kArchiveAdd = 826, kArchiveBack = 827;
 constexpr int kPluginToggle = 811, kResumePlugins = 879;
 constexpr int kPluginAdd = 812, kPluginSearch = 813, kPluginReload = 814, kPluginFolder = 815;
-constexpr int kPluginRemove = 816, kPluginUndo = 817;
+constexpr int kPluginRemove = 816, kPluginUndo = 817, kPluginInfo = 880, kPluginReport = 881;
 constexpr int kPluginLog = 828, kLogText = 829, kLogRefresh = 833;
 constexpr int kPluginFocus = 819, kMusicSource = 825, kReviewPlugin = 835, kPluginBrowse = 836;
 constexpr int kSyncPanels = 839;
@@ -572,6 +574,10 @@ public:
                         }
                     }
                 }
+                if (pluginInfo_ && !ctrl && key==VK_ESCAPE) {
+                    if (!repeat) command(kOptionsBack,BN_CLICKED);
+                    continue;
+                }
                 if (report_ && !ctrl && (key==VK_ESCAPE || (key==VK_RETURN && focus==control(kReportList)))) {
                     if (!repeat) {
                         if (key==VK_ESCAPE) toggleReport();
@@ -592,6 +598,10 @@ public:
                             if (GetWindowTextLengthW(search)) { SetWindowTextW(search,L""); SetFocus(search); }
                             else SendMessageW(control(kArchiveBack),BM_CLICK,0,0);
                         }
+                        continue;
+                    }
+                    if (!archive_ && !ctrl && focus==list && key==VK_RETURN) {
+                        if (!repeat && IsWindowEnabled(control(kPluginInfo))) showPluginInfo();
                         continue;
                     }
                     if (archive_ && !ctrl && (focus==search || focus==list)) {
@@ -650,6 +660,7 @@ private:
     std::optional<bp::live_palette::Colors> publishedColors_{bp::live_palette::Colors{}};
     std::vector<bp::PluginInfo> pluginList_;
     ULONGLONG shortcutUntil_=0;
+    std::unique_ptr<bp::desktop::PluginDetails> pluginInfo_;
     bool viewingLog_ = false, canOpenOptions_ = false, optionsNeedSource_ = false;
     bool commandControls_=false,pendingFilter_=false,updatingFilter_=false;
     LONG commandRevision_=0;
@@ -821,6 +832,9 @@ private:
         SetWindowTextW(control(kClientPath), selectedClient_.c_str());
         button(L"Check files", kDryRun); button(L"Connect Phoenix", kLaunch);
         button(L"Open Discord normally", kNormal);
+        button(L"Open Discord's guide",kPhoenixGuide);
+        add(L"STATIC",L"In Discord, open User Settings. Search for Phoenix and choose Switch to Phoenix.\r\n"
+            L"After Discord restarts, choose Find again.",SS_LEFT | SS_NOPREFIX,kSetupHint);
         add(L"BUTTON", L"Check for updates automatically", BS_AUTOCHECKBOX, kAutomaticUpdates);
         button(L"Check now", kCheckUpdates); button(L"Restart to update", kApplyUpdate);
         HWND updateStatus = add(L"STATIC", updateMessage_.c_str(), SS_LEFT | SS_NOPREFIX, kUpdateStatus);
@@ -840,6 +854,7 @@ private:
         button(L"Resume plugins", kResumePlugins);
         button(L"Remove", kPluginRemove);
         button(L"Undo remove", kPluginUndo);
+        button(L"Details",kPluginInfo);
         add(L"LISTBOX", L"Installed plugins", LBS_NOTIFY | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | WS_VSCROLL, kPluginList);
         button(L"Enable / Disable", kPluginToggle);
         button(L"Settings", kPluginSettings);
@@ -916,6 +931,36 @@ private:
         SendMessageW(control(kPanelOpacity), TBM_SETPOS, TRUE, static_cast<LPARAM>(std::lround(theme_.panelOpacity * 100)));
         updating_ = false; invalidate();
     }
+    bool needsPhoenixSetup() const {
+        return scanned_ && selectedClient_.empty() && !quitWait_.pending();
+    }
+    void layoutClientActions(int left,int content) {
+        const bool visible=page_==3;
+        const bool missing=needsPhoenixSetup();
+        const bool restoreFocus=visible &&
+            ((missing && (GetFocus()==control(kLaunch) || GetFocus()==control(kNormal) ||
+                GetFocus()==control(kAdvancedClient) || GetFocus()==control(kDryRun))) ||
+             (!missing && (GetFocus()==control(kPhoenixGuide) ||
+                (!advancedClient_ && GetFocus()==control(kBrowseClient)))));
+        move(kLaunch,left+20,232,178,40); show(kLaunch,visible && !missing);
+        move(kNormal,left+210,232,205,40); show(kNormal,visible && !missing);
+        if (missing) move(kScan,left+20,232,150,40);
+        else move(kScan,left+content-130,311,130,34);
+        show(kScan,visible);
+        move(kPhoenixGuide,left+182,232,194,40);
+        move(kSetupHint,left+20,175,content-40,48);
+        show(kPhoenixGuide,visible && missing);
+        show(kSetupHint,visible && missing);
+        const bool details=visible && advancedClient_ && !missing;
+        move(kAdvancedClient,left+content-156,232,136,40); show(kAdvancedClient,visible && !missing);
+        move(kClientList,left,350,content,102); show(kClientList,details);
+        move(kClientPath,left,493,content-124,34); show(kClientPath,details);
+        if (missing) move(kBrowseClient,left+content-156,232,136,40);
+        else move(kBrowseClient,left+content-112,493,112,34);
+        show(kBrowseClient,visible && (missing || details));
+        move(kDryRun,left,548,146,38); show(kDryRun,details);
+        if (restoreFocus && IsWindowEnabled(control(kScan))) SetFocus(control(kScan));
+    }
     void layout() {
         RECT client{}; GetClientRect(hwnd_, &client);
         width_ = MulDiv(client.right, 96, static_cast<int>(dpi_));
@@ -971,15 +1016,7 @@ private:
         move(kOpacity, left + 8, 507, content - 108, 30); show(kOpacity, page_ == 1);
         move(kPanelOpacity, left + 8, 574, content - 108, 30); show(kPanelOpacity, page_ == 1);
         move(kOpenPlan, left, 461, 146, 36); show(kOpenPlan, false);
-        const bool details = page_ == 3 && advancedClient_;
-        move(kLaunch, left + 20, 232, 178, 40); show(kLaunch, page_ == 3);
-        move(kNormal, left + 210, 232, 205, 40); show(kNormal, page_ == 3);
-        move(kScan, left + content - 130, 311, 130, 34); show(kScan, page_ == 3);
-        move(kAdvancedClient, left + content - 156, 232, 136, 40); show(kAdvancedClient, page_ == 3);
-        move(kClientList, left, 350, content, 102); show(kClientList, details);
-        move(kClientPath, left, 493, content - 124, 34); show(kClientPath, details);
-        move(kBrowseClient, left + content - 112, 493, 112, 34); show(kBrowseClient, details);
-        move(kDryRun, left, 548, 146, 38); show(kDryRun, details);
+        layoutClientActions(left,content);
         move(kAutomaticUpdates, left + 20, 197, content - 40, 30); show(kAutomaticUpdates, page_ == 4);
         move(kCheckUpdates, left + 20, 254, 126, 38); show(kCheckUpdates, page_ == 4);
         move(kApplyUpdate, left + 20, 470, 170, 38); show(kApplyUpdate, page_ == 4);
@@ -997,7 +1034,8 @@ private:
         move(kPluginBrowse,left+content-414,122,158,36); show(kPluginBrowse,listing);
         move(kPluginAdd,left+content-246,122,120,36); show(kPluginAdd,listing);
         move(kPluginFolder,left+content-116,122,116,36); show(kPluginFolder,listing);
-        move(kPluginList, left, 174, content, 294); show(kPluginList, plugins);
+        move(kPluginList,left,174,content,listing ? 252 : 294); show(kPluginList,plugins);
+        move(kPluginInfo,left+content-108,437,108,36); show(kPluginInfo,listing);
         move(kPluginToggle, left, 490, 94, 38); show(kPluginToggle, listing);
         const bool paused=recovery_.paused();
         move(kResumePlugins,left+102,490,158,38); show(kResumePlugins,listing && paused);
@@ -1164,6 +1202,7 @@ private:
                 if (id==kCommandRun)
                     enabled=enabled && commandScreen_ && commandScreen_->revision && commandScreen_->reason.empty();
             }
+            if (id==kPluginInfo) enabled=enabled && selectedPlugin();
             if (id == kPluginSettings) {
                 const auto* plugin = selectedPlugin();
                 const bool configure=plugin && plugin->canConfigure() && !options_.noPluginWindows;
@@ -1237,7 +1276,7 @@ private:
         if (ratio != previewAspect_) { previewAspect_ = ratio; invalidate(); }
     }
     void syncNavigation() {
-        const bool enabled=outline_.width && !options_.noPluginWindows && pluginClient_.target.current();
+        const bool enabled=outline_.active() && !options_.noPluginWindows && pluginClient_.target.current();
         if (enabled!=navigating_) {
             if (enabled) {
                 if (!SetTimer(hwnd_,kNavigationTimer,125,nullptr)) return;
@@ -1262,7 +1301,7 @@ private:
         const auto before=pluginClient_.target.handle;
         const bool ambiguous=pluginClient_.ambiguous;
         // Only inspect windows when the manager or a running addon needs one.
-        const bool needed=outline_.width || plugins_.hasRunning() ||
+        const bool needed=outline_.active() || plugins_.hasRunning() ||
             ((page_==2 || page_==3) && IsWindowVisible(hwnd_));
         if (scanned_ && needed && !options_.noPluginWindows) {
             pluginClient_=bp::plugin_client::choose(clients_,bp::plugin_client::visible(),manualClient_,native_);
@@ -1521,7 +1560,7 @@ private:
                 break;
             case ResultKind::Scan:
                 acceptClients(std::move(result->clients));
-                if (page_ == 3) setMessage(clients_.empty() ? L"Could not find an installed copy of Phoenix." : L"Phoenix is ready to connect.");
+                if (page_ == 3) setMessage(clients_.empty() ? L"Already switched? Choose Browse to locate Discord.exe." : L"Phoenix is ready to connect.");
                 else setMessage(dirty_ ? L"Unsaved changes." : L"");
                 break;
             case ResultKind::PluginThemes: {
@@ -2075,12 +2114,15 @@ private:
         syncPluginColors(&sheet.panelCss);
     }
     void syncPluginColors(const std::string* sheet=nullptr,bool saved=false) {
-        const auto next=plugins_.pluginPalette(baseAppearance_.mode,pinnedColors_);
-        if (sheet || next!=pluginColors_ || baseAppearance_.appliedMode!=appliedMode_) {
+        bp::RelativeRounding rounding{};
+        const auto next=plugins_.pluginPalette(baseAppearance_.mode,pinnedColors_,&rounding);
+        const bool colorsChanged=next!=pluginColors_ || baseAppearance_.appliedMode!=appliedMode_;
+        if (sheet || colorsChanged || baseAppearance_.rounding!=rounding) {
+            baseAppearance_.rounding=rounding;
             baseAppearance_.appliedMode=appliedMode_;
             plugins_.setPanelCss(sheet ? *sheet : plugins_.panelCss(),next.overlay(baseAppearance_));
             pluginColors_=next;
-            if (!sheet && hwnd_ && control(kColorFirst)) {
+            if (!sheet && colorsChanged && hwnd_ && control(kColorFirst)) {
                 refreshColorControls();
                 if (page_==0 || page_==5) invalidate();
             }
@@ -2137,7 +2179,7 @@ private:
             colorSheets_=result.colorSheets;
             colorAlpha_=result.alpha;
             cssSummary_ = result.activeCssColors() ? std::to_wstring(result.activeCssColors()) + L" of 8 colors overridden." : L"Using your Appearance colors.";
-            if (outline_.width) cssSummary_+=L"  Outline requested for the current page link.";
+            if (outline_.active()) cssSummary_+=L"  Edge style requested for the current page link.";
             if (result.translucent) cssSummary_+=L"  Translucent text or accents skipped.";
             if (result.blended) cssSummary_+=L"  Panel colors blended with Appearance.";
             if (result.panelLimited) cssSummary_+=L"  Only shared plugin colors fit.";
@@ -2381,10 +2423,12 @@ private:
             selectedClient_ = manualClient_ = filename; SetWindowTextW(control(kClientPath), filename);
             SendMessageW(control(kClientList), LB_SETCURSEL, static_cast<WPARAM>(-1), 0);
             updatePluginWindow();
-            setMessage(L"Location selected. Choose Connect Phoenix to continue."); refreshEnabled();
+            setMessage(L"Location selected. Choose Connect Phoenix to continue."); layout();
+            if (IsWindowEnabled(control(kLaunch))) SetFocus(control(kLaunch));
         } else if (CommDlgExtendedError()) setMessage(L"Windows could not open the executable picker.", true);
     }
     void acceptClients(std::vector<bp::ClientInfo> found) {
+        const bool wasMissing=needsPhoenixSetup();
         clients_ = std::move(found);
         scanned_ = true;
         selectedClient_=manualClient_;
@@ -2401,6 +2445,7 @@ private:
         }
         SetWindowTextW(control(kClientPath), selectedClient_.c_str());
         updatePluginWindow();
+        if (page_==3 && wasMissing!=needsPhoenixSetup()) layoutClientActions(230,std::max(600,width_-262));
     }
     void scanClients() {
         startJob(ResultKind::Scan, L"Looking for Phoenix...", [this](Result& result) { result.clients = model_.inspectClients(); });
@@ -2414,7 +2459,8 @@ private:
     void layoutOptions(int left, int content) {
         const bool open = page_ == 2 && !optionsId_.empty();
         move(kLogRefresh, left + content - 110, 120, 110, 36); show(kLogRefresh, open && viewingLog_);
-        move(kLogText, left, 174, content, height_ - 302); show(kLogText, open && viewingLog_);
+        move(kLogText, left, 174, content, height_ - 302); show(kLogText,open && viewingLog_);
+        if (open && pluginInfo_) pluginInfo_->layout(scale(left),scale(174),scale(content),scale(height_-302),scale(16));
         move(kOptionsBack, left, 120, 135, 36); show(kOptionsBack, open);
         move(kOptionsOpen, left + 145, 120, 150, 36); show(kOptionsOpen, open && canOpenOptions_);
         move(kOptionsPrev, left + content - 220, 120, 110, 36); show(kOptionsPrev, open && firstOption_ > 0);
@@ -2502,6 +2548,7 @@ private:
         dialogDeadline_=0;
         resetCommands();
         if (viewingLog_) SetWindowTextW(control(kLogText), L"");
+        pluginInfo_.reset();
         if (preparingOptions_) cancelLinks_.store(true);
         viewingLog_ = canOpenOptions_ = optionsNeedSource_ = false;
         optionsId_.clear(); optionsName_.clear(); optionsRows_.clear();
@@ -2784,6 +2831,66 @@ private:
         if (plugin.capabilities & BPH_CAP_MEDIA_CONTROL) kind += L" · media controls";
         else if (plugin.capabilities & BPH_CAP_MEDIA_READ) kind += L" · media information";
         return kind;
+    }
+    static std::wstring summaryLine(const bp::PluginInfo& plugin) {
+        if (!plugin.running && !plugin.status.empty() && plugin.status!=L"Disabled" &&
+            plugin.status!=L"Ready to start") return plugin.status;
+        if (!plugin.description.empty()) return plugin.description;
+        if (!plugin.author.empty()) return L"By "+plugin.author;
+        if (!plugin.dependencies.empty()) return L"Requires "+plugin.dependencies.front()+
+            (plugin.dependencies.size()>1 ? L" and other plugins." : L".");
+        return plugin.entryFile.filename().wstring();
+    }
+    void showPluginInfo() {
+        if (page_!=2 || busy_ || importReview_ || archive_ || !optionsId_.empty()) return;
+        const auto* p=selectedPlugin();
+        if (!p) return;
+        const auto title=p->name.empty() ? p->id : p->name;
+        auto pane=std::make_unique<bp::desktop::PluginDetails>();
+        pane->heading(L"Status");
+        pane->note(pluginState(*p));
+        pane->note(p->description);
+        pane->heading(L"About this copy");
+        pane->field(L"Author",p->author);
+        pane->field(L"Version",p->version);
+        pane->field(L"Format",p->singleFile && p->entryFile.filename().wstring().ends_with(L".plugin.js")
+            ? std::wstring(L"BetterDiscord") : pluginType(*p));
+        pane->field(L"Plugin ID",p->id);
+        pane->field(L"File",p->entryFile.filename().wstring());
+        if (!p->dependencies.empty()) pane->heading(L"Linked plugins");
+        for (const auto& id:p->dependencies) {
+            std::wstring state;
+            if (const auto rule=p->versionRules.find(id); rule!=p->versionRules.end())
+                state=rule->second+L"   ·   ";
+            const auto peer=std::find_if(pluginList_.begin(),pluginList_.end(),
+                [&](const auto& item){return item.id==id && item.available;});
+            if (peer==pluginList_.end()) state+=L"Not installed";
+            else {
+                if (!peer->version.empty()) state+=L"Installed "+peer->version+L"   ·   ";
+                state+=peer->running ? L"Running" : peer->enabled ? L"Enabled" : L"Off";
+            }
+            pane->field(id,state);
+        }
+        pane->heading(L"Access");
+        if (!p->available) pane->note(L"Unavailable. Check the installed files.");
+        else if (p->runtime!=L"js") pane->note(L"Native code runs inside BetterPhoenix with full app access.");
+        else {
+            pane->note(L"JavaScript runs in a separate process. Only enable code you trust.");
+            if (p->capabilities & BPH_CAP_SETTINGS) pane->note(L"• Save local plugin settings");
+            if (p->capabilities & BPH_CAP_CLIENT_WINDOW) pane->note(L"• Read the client window bounds");
+            if (p->capabilities & BPH_CAP_OVERLAY) pane->note(L"• Draw plugin windows");
+            if (p->capabilities & BPH_CAP_MEDIA_READ) pane->note(L"• Read media playback information");
+            if (p->capabilities & BPH_CAP_MEDIA_CONTROL) pane->note(L"• Control media playback");
+        }
+        if (!pane->create(hwnd_,kPluginReport,body_,kCard,kText,kMuted,kAccent)) {
+            setMessage(L"Could not open plugin details. Try reopening BetterPhoenix.",true);
+            return;
+        }
+        optionsId_=p->id.empty() ? L"(unavailable)" : p->id;
+        optionsName_=title.empty() ? L"Plugin details" : title;
+        pluginInfo_=std::move(pane);
+        layout();
+        pluginInfo_->focus();
     }
     void refreshPlugins(std::wstring preferred = {}, bool rescan = true) {
         if (archive_) { refreshArchive(); return; }
@@ -3115,9 +3222,10 @@ private:
             !catalog_.empty() && !updating_ && !busy_) { refreshArchive(); return; }
         if (id == kPluginSearch && notification == EN_CHANGE && !updating_) { refreshPlugins({}, false); return; }
         if (id == kPluginList && notification == LBN_DBLCLK && archive_) { addSelected(); return; }
+        if (id==kPluginList && notification==LBN_DBLCLK) { showPluginInfo(); return; }
         if (id == kPluginList && notification == LBN_SELCHANGE) {
             refreshEnabled();
-            if (!catalog_.empty()) invalidate();
+            invalidate();
             return;
         }
         if (id == kMusicSource && notification == CBN_SELENDOK && !busy_) {
@@ -3208,6 +3316,12 @@ private:
                 setMessage(L"Windows could not open the plugin platform documentation in your browser.", true);
             break;
         }
+        case kPhoenixGuide:
+            if (needsPhoenixSetup() && page_==3 && reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd_,L"open",
+                L"https://support.discord.com/hc/en-us/articles/45653406599575-How-to-Try-Discord-Phoenix-with-Nitro-Early-Access",
+                nullptr,nullptr,SW_SHOWNORMAL))<=32)
+                setMessage(L"Open support.discord.com in your browser and search for Phoenix.",true);
+            break;
         case kAdvancedClient:
             advancedClient_ = !advancedClient_;
             SetWindowTextW(control(kAdvancedClient), advancedClient_ ? L"Hide details" : L"Advanced");
@@ -3233,6 +3347,7 @@ private:
                 else setMessage(L"Tab moves between controls. Enter activates. Escape returns to Discord.");
             }
             break;
+        case kPluginInfo: showPluginInfo(); break;
         case kPluginLog:
         case kPluginSettings:
             if (const auto* plugin = selectedPlugin(); id==kPluginSettings && plugin && plugin->canConfigure()) {
@@ -3248,7 +3363,7 @@ private:
         case kOptionsOpen: openOptionsEditor(); break;
         case kLogRefresh: if (viewingLog_) requestOptions({}); break;
         case kOptionsBack: {
-            const int previous=commandScreen_ ? kPluginCommands : viewingLog_ ? kPluginLog : kPluginSettings;
+            const int previous=commandScreen_ ? kPluginCommands : pluginInfo_ ? kPluginInfo : viewingLog_ ? kPluginLog : kPluginSettings;
             closeOptions(); layout(); SetFocus(control(previous)); break;
         }
         case kOptionsPrev: if (commandScreen_) { pageCommands(false); break; } if (firstOption_ >= 3) { firstOption_ -= 3; displayOptions(); } break;
@@ -3359,7 +3474,10 @@ private:
                 if (!plugin.version.empty()) name+=L"   v"+plugin.version;
                 detail=pluginType(plugin);
                 detail+=L"   ·   ";
-                detail+=pluginState(plugin);
+                if (!plugin.running && !plugin.enabled && !plugin.status.empty() &&
+                plugin.status!=L"Disabled" && plugin.status!=L"Ready to start")
+                detail+=plugin.available ? L"Needs attention" : L"Unavailable";
+            else detail+=pluginState(plugin);
             }
             auto left=bounds, right=bounds;
             left.left+=scale(16);
@@ -3398,7 +3516,8 @@ private:
         }
         const bool nav = id >= kNavFirst && id < kNavFirst + static_cast<int>(kPageNames.size());
         const bool selectedNav = nav && static_cast<unsigned>(id - kNavFirst) == page_;
-        const bool primary = id == kImportCommit || id == kPluginCommands || id == kCommandRun || id == kArchiveAdd || id == kSave || id == kLaunch || id == kApplyUpdate;
+        const bool primary = id == kImportCommit || id == kPluginCommands || id == kCommandRun || id == kArchiveAdd || id == kSave || id == kLaunch || id == kApplyUpdate ||
+            (id==kScan && needsPhoenixSetup());
         COLORREF fill = nav ? kSidebar : kControl;
         COLORREF border = nav ? kSidebar : kBorder;
         COLORREF foreground = disabled ? RGB(112, 101, 119) : kText;
@@ -3506,7 +3625,7 @@ private:
              archiveFromCss_ ? L" stylesheets found. Choose a theme to preview." :
                 L" items found. Choose a theme to preview or a plugin to install."), left, 76, content);
         else if (commandScreen_) label(dc,L"Local commands   ·   Run a plugin command here. Nothing is sent to Discord.",left,76,content);
-        else label(dc, optionsId_.empty() ? descriptions[page_] : viewingLog_ ? L"Recent messages from this plugin. Reloading or disabling it clears the log." :
+        else label(dc, optionsId_.empty() ? descriptions[page_] : pluginInfo_ ? L"Installed plugin details. You can select and copy this text." : viewingLog_ ? L"Recent messages from this plugin. Reloading or disabling it clears the log." :
             configuration_ ? (optionsNeedSource_ ? L"Plugin off. Open editor uses Vencord controls from this PC or GitHub." :
             L"The plugin stays off while you edit its settings.") :
             optionsNeedSource_ ? L"Open in Phoenix uses the local Vencord source or downloads it once from GitHub." :
@@ -3553,9 +3672,13 @@ private:
                 L"You can review themes before saving. Plugins start disabled.",left,545,content,26);
         } else if (page_ == 2 && !optionsId_.empty()) {
             if (commandScreen_) paintCommands(dc,left,content);
-            else if (!viewingLog_) paintOptions(dc, left, content);
+            else if (!viewingLog_ && !pluginInfo_) paintOptions(dc, left, content);
         } else if (page_ == 2) {
             const bool empty = SendMessageW(control(kPluginList), LB_GETCOUNT, 0, 0) == 0;
+            if (const auto* p=selectedPlugin())
+                text(dc,summaryLine(*p),rect(left,432,content-120,45),small_,kMuted,
+                    DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
+            else label(dc,L"Select a plugin to see its details.",left,438,content-120,30);
             if (recovery_.paused()) label(dc,L"Only plugins marked Paused will start when you resume.",left,542,content,24);
             else if (!musicOwner_.empty()) label(dc, L"Music source", left, 542, 102, 24, true, kText);
             else if (const auto* p=selectedPlugin(); p && p->running && plugins_.shortcut(p->id))
@@ -3568,20 +3691,20 @@ private:
         } else if (page_ == 3) {
             roundedRect(dc, rect(left, 118, content, 178), kCard, kBorder, scale(14));
             std::wstring title = !scanned_ && selectedClient_.empty() ? L"Looking for Phoenix..." :
-                selectedClient_.empty() ? L"Phoenix not found" : L"Discord Phoenix";
+                selectedClient_.empty() ? L"Phoenix not found on this PC" : L"Discord Phoenix";
             for (const auto& installation : clients_) if (installation.executable == selectedClient_) {
                 title = installation.channel + L" Phoenix   " + installation.version;
                 if (bp::plugin_client::samePath(pluginClient_.target.executable,installation.executable)) title += L"   (open)";
             }
             label(dc, title, left + 20, 143, content - 40, 28, true, kText);
-            label(dc, selectedClient_.empty() ? L"Install Phoenix for Windows or choose its location under Advanced." :
+            if (!needsPhoenixSetup()) label(dc, selectedClient_.empty() ? L"Checking installed Windows clients..." :
                   quitWait_.pending() ? L"Quit Discord from the tray. It will reopen with your theme." :
                   native_.online && canWaitForClient() ? L"Reconnect on quit loads the latest renderer when Discord reopens." :
                   native_.online ? L"Connected. Quit Discord from the tray before starting it again." :
                   pluginClient_.ambiguous ? L"Choose the open version you want under Advanced." :
                   canWaitForClient() ? L"Reopen Discord with your theme and keep plugins in sync as you move it." :
                   L"Open Phoenix for plugins or connect to apply a theme.", left + 20, 182, content - 40, 36);
-            if (advancedClient_) {
+            if (advancedClient_ && !needsPhoenixSetup()) {
                 label(dc, L"Phoenix installations", left, 316, content - 150, 24, true, kText);
                 label(dc, L"Application location", left, 465, content, 24);
                 label(dc, native_.message, left + 170, 548, content - 180, 44);
@@ -3657,7 +3780,7 @@ private:
             // Only a user's title-bar close goes to the notification area.
             // Explicit quit, updates, timed runs and shutdown still use WM_CLOSE.
             if ((wparam & 0xfff0) == SC_CLOSE && !updateRestarting_ &&
-                (plugins_.hasRunning() || outline_.width)) {
+                (plugins_.hasRunning() || outline_.active())) {
                 if (IsWindowVisible(hwnd_)) {
                     // A settings worker may still be starting. Discard the request
                     // before a late reply could open a dialog over a hidden owner.
@@ -3723,6 +3846,7 @@ private:
         case WM_CTLCOLORSTATIC: {
             HDC dc = reinterpret_cast<HDC>(wparam); const int id = GetDlgCtrlID(reinterpret_cast<HWND>(lparam));
             if (id == kClientPath) { SetBkColor(dc, kControl); SetTextColor(dc, kText); return reinterpret_cast<LRESULT>(controlBrush_); }
+            if (id==kSetupHint) { SetBkColor(dc,kCard); SetTextColor(dc,kText); return reinterpret_cast<LRESULT>(cardBrush_); }
             if (id == kUpdateStatus) { SetBkColor(dc, kCard); SetTextColor(dc, updateError_ ? kError : kMuted); return reinterpret_cast<LRESULT>(cardBrush_); }
             if (id == kRadius) { SetBkColor(dc, kCard); return reinterpret_cast<LRESULT>(cardBrush_); }
             SetBkColor(dc, kBackground); SetTextColor(dc, id == kMessage && messageError_ ? kError : kMuted);
@@ -3831,6 +3955,7 @@ private:
             if (updateWorker_.joinable()) updateWorker_.join();
             if (worker_.joinable()) worker_.join(); DestroyWindow(hwnd_); return 0;
         case WM_DESTROY: {
+            pluginInfo_.reset();
             configuration_.reset();
             bp::live_palette::clear(hwnd_);
             session_.detach(hwnd_);

@@ -493,7 +493,8 @@ async function build(config) {
         verifyDragRecovery(spotifyLive.stdout);
         const motion = spotifyLive.stdout.split(/\r?\n/).filter(line => line.startsWith('PASS native movement original panel'));
         if (!spotifyLive.stdout.includes('PASS offline source fixture has no Windows media provider') ||
-            !spotifyLive.stdout.includes('PASS external client moves=200 misses=0') ||
+            !spotifyLive.stdout.includes('PASS drag snapshot invalidated on anchor revision and late bitmap displacement') ||
+          !spotifyLive.stdout.includes('PASS external client moves=200 misses=0') ||
             !spotifyLive.stdout.includes('PASS busy plugin thread 24 moves without pumping messages, layers=1') ||
             motion.length !== 3 || motion.some(line => !line.includes('moves=64 frame_uploads=0')) ||
             motion.filter(line => line.includes('companion=1')).length !== 2 ||
@@ -529,12 +530,14 @@ async function build(config) {
           path.join(project, 'tests', 'fixtures', 'flux'), path.join(project, 'examples', 'FocusTimer.plugin.js')], [0], 60000);
         if (!bd.stdout.includes('PASS')) throw new Error('BD package discovery gate did not report PASS; inspect the retained log.');
         if (!bd.stdout.includes('PASS independent toast workers reserve and reclaim both edges, fit, movement, frames and teardown') ||
+            !bd.stdout.includes('PASS BetterDiscord observer child records, scoped mutation batches, detached nodes and repeated teardown') ||
             !bd.stdout.includes('PASS worker timers retain arguments, microtask order and cross-cancellation') ||
             !bd.stdout.includes('PASS source-graph independent local-only duplicate rejection cached-modules') ||
             !bd.stdout.includes('PASS folder modules cache cycles JSON CSS disabled local copy limits reload archive undo') ||
             !bd.stdout.includes('PASS folder example original CSS pixels click notice persisted count cleanup') ||
             !bd.stdout.includes('PASS independent locale formatting, display names, date styles and invalid inputs') ||
             !bd.stdout.includes('PASS independent timestamp parser, absolute labels, shared relative timer and disposal') ||
+            !bd.stdout.includes('PASS relative timestamps share one timer across forward, backward and unit boundaries') ||
             !bd.stdout.includes('PASS BetterDiscord cache lazy objects and Store hook subscription update and unmount') ||
             !bd.stdout.includes('PASS BetterDiscord utilities tree settings classes live aliases and debounce') ||
             !bd.stdout.includes('PASS BetterDiscord logger burst limits, severity isolation, recovery and skipped conversions') ||
@@ -562,6 +565,7 @@ async function build(config) {
             !bd.stdout.includes('PASS Flux declarations shared lookup order mutation isolation errors cleanup restart read-only media') ||
             !bd.stdout.includes('PASS BetterDiscord Patcher bound static ordering dispatcher cleanup isolation reload') ||
             !bd.stdout.includes('PASS linked plugins metadata missing cycle approval rollback restart reverse shutdown removal') ||
+            !bd.stdout.includes('PASS linked versions compare, reject before startup, confirm, restart and retire incompatible reload') ||
             !bd.stdout.includes('PASS repository folder sibling discovery and linked source rejection') ||
             !bd.stdout.includes('PASS same-tick removal backups preserve prior directories and files') ||
             !bd.stdout.includes('PASS disabled worker settings persisted without activation, stop, commands or shortcut bindings') ||
@@ -724,6 +728,7 @@ async function build(config) {
             !uiResult.stdout.includes('PASS desktop theme folder preview save restart missing import recovery and clear') ||
             !uiResult.stdout.includes('PASS connect after quit uses only the selected process and consumes one clean exit') ||
             !uiResult.stdout.includes('PASS desktop close and reopen retains one worker') ||
+            !uiResult.stdout.includes('PASS read-only plugin details linked version installed version access Escape preservation and no activation') ||
             !uiResult.stdout.includes('Native desktop UI: PASS'))
           throw new Error('Desktop UI or theme folder tests failed. Inspect the retained log.');
         receipt.checks.push({ name: 'desktop-window-controls', passed: true });

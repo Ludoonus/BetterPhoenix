@@ -34,7 +34,7 @@ inline bool calendarFields(HWND client) {
 
 // Run the unchanged repository entry in a disposable composer. It accepts
 // draft text only. The test never reads or sends a Discord message.
-inline bool originalDatePicker(HWND client,const fs::path& root,const fs::path& script) {
+inline bool originalDatePicker(HWND client,const fs::path& root,const fs::path& script,const fs::path& clockPlugin) {
     compat::JsCompatRuntime runtime(client,{},script);
     runtime.setPanelDpiResolver([](HWND){return 96u;});
     runtime.enableNativePanel();
@@ -87,6 +87,14 @@ inline bool originalDatePicker(HWND client,const fs::path& root,const fs::path& 
     runtime.tick();
     if (IsWindow(field) || runtime.debugRun("!document.bpDialog.querySelector('input').value && draft==='Test: '")!="true")
         return fail("cancel");
+    // Only freeze the isolated test clock. The original picker creates
+    // every label and handles all edits through its own React callbacks.
+    if (runtime.debugRun(R"JS(
+        globalThis.readClock = Date.now;
+        const selectedTime = new Date(2028,1,29,17,36).getTime();
+        Date.now = () => selectedTime - 456 * 60000;
+        true
+    )JS")!="true") return fail("sample clock");
     if (!click(L"Date and time")) return fail("reopen");
     field=testEdit(runtime,DATETIMEPICK_CLASSW);
     if (!field || !SendMessageW(field,DTM_SETSYSTEMTIME,GDT_VALID,reinterpret_cast<LPARAM>(&local)))
@@ -105,6 +113,37 @@ inline bool originalDatePicker(HWND client,const fs::path& root,const fs::path& 
         const centers=boxes.slice(6).map(r=>r.y+r.height/2);
         return Math.max(...centers)-Math.min(...centers)<=1;
     })())JS")!="true") return fail("format row alignment");
+    // A separate instance owns the formatting preference. Updating it
+    // must refresh an already mounted label without reopening the dialog.
+    const auto matches=[&](int hours) {
+        const auto check="(()=>{const a=document.bpDialog.querySelectorAll('time');"
+            "return a.length===9 && a[0].textContent===new Intl.RelativeTimeFormat().format("+
+            std::to_string(hours)+",'hour') && a[1].textContent===globalThis.fixedLabel && draft==='Test: ';})()";
+        return runtime.debugRun(check.c_str())=="true";
+    };
+    if (runtime.debugRun("globalThis.fixedLabel=document.bpDialog.querySelectorAll('time')[1].textContent; !!fixedLabel")!="true" ||
+        !matches(8) || !saveDialog(runtime,r,root/L"relative-default.png")) return fail("default relative time");
+    {
+        compat::JsCompatRuntime owner(client,{},clockPlugin);
+        owner.enableNativePanel();
+        owner.setClientWindowResolver([client]{return client;});
+        std::string styles;
+        PanelAppearance view;
+        if (!owner.start() || !owner.invokeLifecycle("start") || !pumpPanel(owner,40) ||
+            !owner.takeStyleSource(styles,&view.rounding) || view.rounding!=RelativeRounding::down ||
+            owner.takeStyleSource(styles)) return fail("original rounding preference");
+        runtime.setPanelAppearance(view);
+        if (!pumpPanel(runtime,70) || !matches(7) || !saveDialog(runtime,r,root/L"relative-floor.png"))
+            return fail("shared relative time");
+        if (!owner.invokeLifecycle("stop") || !owner.takeStyleSource(styles,&view.rounding) ||
+            view.rounding!=RelativeRounding::nearest) return fail("reset relative time");
+        owner.stop();
+        runtime.setPanelAppearance({});
+        if (!pumpPanel(runtime,70) || !matches(8) || !saveDialog(runtime,r,root/L"relative-restored.png"))
+            return fail("relative time after owner exit");
+    }
+    std::puts("PASS original timestamp rounding changes mounted picker 8 to 7 to 8, fixed label and draft intact");
+    if (runtime.debugRun("Date.now=readClock; true")!="true") return fail("restore clock");
     const auto point=runtime.debugRun(R"JS((()=>{
         const r=document.bpDialog.querySelectorAll("time")[8].getBoundingClientRect();
         return [Math.floor(r.x+r.width/2),Math.floor(r.y+r.height/2)].join(",");

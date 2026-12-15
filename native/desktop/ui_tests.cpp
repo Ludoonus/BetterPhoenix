@@ -1248,6 +1248,61 @@ module.exports=class PaletteSample {
     close(app);
     std::puts("PASS draft and applied palette isolation, saved mode and committed override");
     std::puts("PASS original ClientTheme worker colors profile isolation Quick CSS priority restart and exact restore");
+
+    // The two dialogs are tested with original source in the runtime suite.
+    // Here a BetterDiscord listener reports exactly what another process sees.
+    // Its one temporary palette slot lets us verify the manager from outside.
+    const auto marker=data/L"plugins/ClockObserver.plugin.js";
+    {
+        std::ofstream output(marker,std::ios::binary);
+        output<<R"JS(/**
+ * @name ClockObserver
+ * @description Test the shared relative-time preference in this profile.
+ * @version 1.0.0
+ */
+const { DOM } = new BdApi("ClockObserver");
+module.exports = class ClockObserver {
+    start() {
+        const clock=BdApi.Webpack.getByKeys("relativeTimeRounding");
+        const show=()=>DOM.addStyle(":root{--bg-primary:#22550"+clock.relativeTimeRounding()(7.6)+"}");
+        this.off=clock[Symbol.for("betterphoenix.watchTimeRounding")](show);
+        show();
+    }
+    stop(){this.off();DOM.removeStyle();}
+};
+)JS";
+        output.close();
+        require(static_cast<bool>(output),"Could not stage the clock observer");
+    }
+    launch(app,exe,{},{},dir/L"Vencord.zip");
+    chooseFromZip(app,L"dontRoundMyTimestamps");
+    const auto status=[&](unsigned slots,int rounded) {
+        live_palette::Colors value{};
+        if (rounded) value[2]=live_palette::present | (0x225500u+rounded);
+        wait(app,[&]{return reader.sample()==value && workers(app,exe).size()==slots;},
+            "The other worker did not receive the relative time setting");
+    };
+    choose(L"ClockObserver");
+    require(text(control(app,811))==L"Enable","The clock observer was already enabled");
+    click(app,811);
+    status(1,8);
+    auto initial=workers(app,exe);
+    require(initial.size()==1,"Missing clock observer");
+    const auto observer=GetProcessId(initial.front().get());
+    choose(L"DontRoundMyTimestamps");
+    require(text(control(app,811))==L"Enable","The clock owner was already enabled");
+    click(app,811);
+    status(2,7);
+    click(app,811);
+    status(1,8);
+    auto restored=workers(app,exe);
+    require(restored.size()==1 && GetProcessId(restored.front().get())==observer,
+        "Clock changes restarted an unrelated worker");
+    choose(L"ClockObserver");
+    click(app,811);
+    status(0,0);
+    close(app);
+    std::puts("PASS original relative time preference reached another worker and retired without restarting it");
 }
 
 void verifyVencordZip(const fs::path& exe) {
@@ -1903,6 +1958,18 @@ void verifyCurrentLink(const fs::path& exe,bool shortcuts=false) {
             !GetPropW(window,L"BetterPhoenix.LayerClient") && !GetPropW(window,L"BetterPhoenix.ToastClient") &&
             WindowFromPoint(edge)==client && pixel(inside)==interior && pixel(other)==neighbor,
             "Outline moved, captured input or altered a peer or the interior");
+    const POINT farEdge{link.right-1,edge.y};
+    const auto leftPink=RGB(247,119,160),blue=RGB(83,128,245);
+    edit(L":root{--stripe:#f777a0;}a[aria-current=page]{border-left:3px solid var(--stripe);border-right:2px solid #5380f5;}");
+    wait(app,[&]{return pixel(edge)==leftPink && pixel(farEdge)==blue;},"Both edges of the current link must change");
+    require(layer()==window && exposed() && WindowFromPoint(farEdge)==client &&
+        pixel(inside)==interior && pixel(other)==neighbor && reader.refresh(target.pid,view,fresh) &&
+        EqualRect(&fresh,&link),"An independent border moved input, the current link, its contents or a peer");
+    edit(L"[aria-current=page]{border:2px solid #5380f5; border-left:none!important;}");
+    wait(app,[&]{return pixel(edge)==baseline && pixel(farEdge)==blue;},"One-side reset changed the opposite edge");
+    require(layer()==window && exposed() && pixel(inside)==interior && pixel(other)==neighbor,
+        "Shorthand and side reset captured input or crossed to another row");
+    std::puts("PASS live current link left and right edges, shorthand, independent reset and click-through");
     edit(L"");
     wait(app,[&]{return !layer() && pixel(edge)==baseline;},"Clear CSS left an outline or changed the original pixel");
     close(app);
@@ -2862,12 +2929,34 @@ int wmain(int argc, wchar_t** argv) {
         click(app, 102);
         require(IsWindowVisible(control(app, 810)) && !IsWindowVisible(control(app, 500)), "Plugins navigation should show its native page");
         click(app, 103);
-        require(IsWindowVisible(control(app, 605)) && !IsWindowVisible(control(app, 603)) && !IsWindowVisible(control(app, 810)), "Show Connect without raw paths");
-        require(text(control(app, 605)) == L"Connect Phoenix", "Client action should use plain language");
-        require(IsWindowVisible(control(app, 607)) && text(control(app, 607)) == L"Open Discord normally",
+        wait(app, [&] { return IsWindowEnabled(control(app, 600)) != FALSE; }, "Client inventory did not finish");
+        const bool missingClient=text(control(app,603)).empty();
+        require(!IsWindowVisible(control(app,603)) && !IsWindowVisible(control(app,810)),
+            "Client setup must hide paths and plugin controls");
+        if (missingClient) {
+            require(IsWindowVisible(control(app,608)) && IsWindowVisible(control(app,609)) &&
+                text(control(app,609)).find(L"Switch to Phoenix")!=std::wstring::npos &&
+                text(control(app,609)).find(L"Find again")!=std::wstring::npos &&
+                !IsWindowVisible(control(app,605)) && !IsWindowVisible(control(app,607)),
+                "Missing clients need setup instructions and no unusable launch actions");
+        } else {
+            require(IsWindowVisible(control(app,605)) && !IsWindowVisible(control(app,608)) &&
+                !IsWindowVisible(control(app,609)) && text(control(app,605))==L"Connect Phoenix",
+                "Installed clients should show Connect instead of the setup guide");
+            require(IsWindowVisible(control(app,607)) && text(control(app,607))==L"Open Discord normally",
                 "Client page should offer a normal launch without opening Advanced");
-        click(app, 606);
-        require(IsWindowVisible(control(app, 603)) && IsWindowVisible(control(app, 602)), "Advanced should expose installation details");
+        }
+        require(IsWindowVisible(control(app,600)) && text(control(app,600))==L"Find again",
+            "The rescan button was missing");
+        if (missingClient) {
+            require(IsWindowVisible(control(app,601)) && !IsWindowVisible(control(app,602)) &&
+                !IsWindowVisible(control(app,604)) && !IsWindowVisible(control(app,606)),
+                "An empty inventory needs Browse directly on the setup card");
+        } else {
+            click(app, 606);
+            require(IsWindowVisible(control(app,603)) && IsWindowVisible(control(app,602)) &&
+                IsWindowVisible(control(app,601)), "Advanced should expose installation details");
+        }
         wait(app, [&] { return IsWindowEnabled(control(app, 600)) != FALSE; }, "Bounded client inventory did not finish");
         click(app, 100);
         require(IsWindowVisible(control(app, 120)) && !IsWindowVisible(control(app, 603)), "Appearance navigation should restore the theme editor");
@@ -2990,6 +3079,33 @@ int wmain(int argc, wchar_t** argv) {
         click(app, 811);
         wait(app, [&] { return text(control(app, 700)).find(L"Start 5") != std::wstring::npos; }, "Undo lost saved settings");
         click(app, 811);
+        const auto reviewFolder=portableData/L"plugins/ReviewVersion";
+        fs::create_directory(reviewFolder);
+        std::ofstream(reviewFolder/L"plugin.json")
+            <<R"({"id":"ReviewVersion","name":"Library check","runtime":"js","author":"Sample Author",)"
+              R"("version":"1.3.0","capabilities":5,"entry":"index.js","dependencies":{"WelcomeBack":">=2.0.0"}})";
+        std::ofstream(reviewFolder/L"index.js")<<"module.exports={start(){throw Error('should stay off')},stop(){}}";
+        click(app,100);click(app,102);
+        filter(L"ReviewVersion");
+        click(app,880);
+        const auto detail=control(app,881);
+        wait(app,[&]{return IsWindowVisible(detail) && IsWindowVisible(control(app,830));},
+            "Plugin details did not open");
+        const auto detailsText=text(detail);
+        require(detailsText.find(L"WelcomeBack >=2.0.0")!=detailsText.npos && detailsText.find(L"1.0.0 is installed")!=detailsText.npos &&
+            detailsText.find(L"Sample Author")!=detailsText.npos && detailsText.find(L"1.3.0")!=detailsText.npos &&
+            detailsText.find(L"index.js")!=detailsText.npos && detailsText.find(L"Draw plugin windows")!=detailsText.npos &&
+            (GetWindowLongPtrW(detail,GWL_STYLE)&ES_READONLY) && !IsWindowVisible(control(app,833)) &&
+            !IsWindowVisible(control(app,810)) && workers(app,portableExecutable).empty(),
+            "Plugin details hid a dependency error or started a worker");
+        require(PostMessageW(detail,WM_KEYDOWN,VK_ESCAPE,1)!=FALSE,"Could not close plugin details");
+        wait(app,[&]{return IsWindowVisible(control(app,810)) && !GetDlgItem(app.window,881);},
+            "Escape did not restore the plugin list");
+        require(text(control(app,813))==L"ReviewVersion" && text(control(app,829)).empty(),"Stale text or lost search");
+        click(app,811);
+        require(text(control(app,700)).find(L"1.0.0 is installed")!=std::wstring::npos &&
+            workers(app,portableExecutable).empty(),"Wrong version ran or failed silently");
+        std::puts("PASS read-only plugin details linked version installed version access Escape preservation and no activation");
         // A dependency prompt belongs to this disposable manager. Never
         // send input to a dialog found by title alone.
         const auto folder = portableData / L"plugins/linked-example";

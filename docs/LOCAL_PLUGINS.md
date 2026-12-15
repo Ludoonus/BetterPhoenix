@@ -352,11 +352,31 @@ Versions 0.1.8 and later expose the same helpers on `BdApi.Utils` and `new BdApi
 
 The helpers operate on plugin-provided values. Tree searches skip cycles. Settings merges copy own enumerable keys and skip `__proto__`. Timers use the worker tick. The [upstream utility API](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/utils.ts) also exposes module loading features that require a compatible module provider.
 
-Starting in v0.1.33, a plugin can use `BdApi.Utils.cache(factory)` to resolve an object once, read it through the returned function or its `get` property, and invalidate it with `reset()`. The cache distinguishes a stored `undefined` from a missing value. The companion `cache.proxy` resolves an object, function or class when used. Both support a positive integer call limit.
+Starting in v0.1.34, a plugin can use `BdApi.Utils.cache(factory)` to resolve an object once, read it through the returned function or its `get` property, and invalidate it with `reset()`. The cache distinguishes a stored `undefined` from a missing value. The companion `cache.proxy` resolves an object, function or class when used. Both support a positive integer call limit.
 
 A plugin can extend `BdApi.Utils.Store` to coordinate local views. Listeners subscribe through `addChangeListener`, unsubscribe through its return value or `removeChangeListener`, and run when the plugin calls `emitChange()`. These stores only see data the plugin provides. They do not grant access to Discord account state.
 
 Maintainers can run `node scripts/check-bd-utils.mjs --download` on Node 22.13 or newer. The [comparison](../scripts/check-bd-utils.mjs) downloads eight pinned TypeScript modules, verifies each SHA-256 before loading it and compares their output with the worker helpers.
+
+### Watch a plugin document
+
+A BetterDiscord class can implement [`observer(record)`](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/modules/pluginmanager.ts). The host calls it for each child-list change in that worker's document while the plugin is running. You can also register a [MutationObserver](https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver/observe) directly on a plugin element.
+
+```js
+const changes = new MutationObserver(records => {
+    for (const record of records) {
+        for (const item of record.addedNodes) {
+            if (item.nodeType === 1 && item.matches(".unread")) item.classList.add("highlight");
+        }
+    }
+});
+changes.observe(document.body, { childList: true, subtree: true });
+// Call changes.disconnect() when you no longer need it.
+```
+
+The worker batches records in a microtask. It supports child lists, character data and attributes changed with `setAttribute`, `removeAttribute` and `classList`. Request previous values with `attributeOldValue` or `characterDataOldValue`. Use `attributeFilter` to select names. `takeRecords()` drains pending changes. `disconnect()` removes all the observer's subscriptions and discards its remaining records.
+
+The observed document belongs to one plugin. It cannot expose Discord messages, other workers or Phoenix controls. Regular JavaScript fields, inline style objects and native window movement do not produce attribute records. Watcher registration does not start a timer. Stopping a worker retires its subscriptions.
 
 ## Plugin events
 
@@ -382,6 +402,29 @@ The manager starts shared requirements once, before the plugins that use them. I
 Vencord source imports read a literal `dependencies: ["Example"]` array on `definePlugin`. Reimport older sources to add the dependency list to their local metadata. A JavaScript folder can declare `"dependencies": ["Example"]` in `plugin.json`. Use exact plugin IDs, including case. An installed BetterDiscord script can satisfy a dependency through its `@name`.
 
 Limits are 32 direct IDs, 64 levels and 128 plugins in one startup plan. Cycles, missing IDs and native DLL requirements stop activation. The manager does not download missing plugins or share JavaScript objects across workers. Plugins that need a specific Discord service still require its API to be available.
+
+### Review a plugin before enabling it
+
+Select an installed plugin and choose **Details**, double-click the row or press Enter on the list. The page shows the full status, local filename, ID, version, author and linked plugins where available. **Access** lists features the host makes available, such as media controls. Treat plugin code as trusted software. The list cannot describe everything that code might do. You can select and copy the text. Press Escape to return to the same search.
+
+![Plugin details for the disabled WelcomeBack example](../assets/screenshots/plugin-details.png)
+
+### Require a compatible version
+
+JavaScript folder authors can keep an array of IDs for requirements that work with any version. To request specific releases, use an object in `plugin.json`. For example, a local add-on can depend on two other installed plugins.
+
+```json
+{
+  "dependencies": {
+    "SharedTools": "^1.2.3",
+    "Calendar": ">=2.4.0 <3.0.0"
+  }
+}
+```
+
+Use full `major.minor.patch` versions. BetterPhoenix supports exact versions, `=`, `<`, `<=`, `>`, `>=`, `~` and `^`. Up to four space-separated comparisons must all match. In the [npm range syntax](https://docs.npmjs.com/cli/v6/using-npm/semver/#ranges), `~1.2.3` accepts later 1.2 patches and `^1.2.3` also accepts newer 1.x minors. `^0.2.3` stays in 0.2.x and `^0.0.3` stays on 0.0.3. Wildcards, partial versions and `||` are unsupported.
+
+The host compares [SemVer](https://semver.org/spec/v2.0.0.html) precedence, ignores build metadata and accepts a leading `v`. A prerelease needs an explicit prerelease requirement with the same major, minor and patch. A missing or malformed version cannot meet a range. Use **Details** to see which copy is installed. An incompatible requirement blocks the whole activation before any new worker starts. Install a compatible copy, refresh the list and choose **Enable** again.
 
 ## Find installed plugins
 

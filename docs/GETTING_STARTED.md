@@ -333,6 +333,20 @@ The green outline follows the visible link Phoenix marks as the current page in 
 
 The manager supports `[aria-current="page"]` with or without the `a` prefix, a width of 1 to 6 whole pixels, `solid` and an opaque color. You can use `var()` for the color or `outline: none` to reset it. The outline sits inside the link and leaves clicks to Phoenix. If the page exposes no unique visible link, nothing is drawn. This rule does not identify every selected channel, style its text or change its layout.
 
+#### Style one edge
+
+In v0.1.34, replace the outline rule with the following example to put a narrow pink stripe on the left and a blue stripe on the right.
+
+```css
+:root { --stripe: #f777a0; }
+a[aria-current="page"] {
+    border-left: 3px solid var(--stripe);
+    border-right: 2px solid #5380f5;
+}
+```
+
+Use `border` to set all four edges, or choose `border-top`, `border-right`, `border-bottom` or `border-left`. Each uses the same width, style and color options as the outline above. Set one side to `none` to clear just that edge. The decoration fits inside the existing link. The row size and mouse target stay the same. This works with the current-page selector only.
+
 ### Give plugin panels a shared palette
 
 Try this in **Quick CSS** in v0.1.21. Open a player while music is playing. The original component decides which colors to use. This example gives the player a dark background, lavender text and purple controls.
@@ -537,6 +551,14 @@ You can also drop a Vencord plugin folder onto the manager or use **Plugins → 
 ### 1. Find your installed native client
 
 Open **Client**. BetterPhoenix looks for complete Windows x64 Phoenix installations at startup. It prefers an open copy, then a previously connected version, then the newest usable version. Choose **Find again** after an update. Open **Advanced** to select another installation or locate the application manually.
+
+If you see **Phoenix not found on this PC**, open **Discord on Windows → User Settings**. Search for **Phoenix** or go to **System → Phoenix**. Choose **Switch to Phoenix** and let Discord restart. Return to **BetterPhoenix → Client** and choose **Find again**. Switching on a phone only changes the mobile app.
+
+If **Find again** still shows no installation, choose **Browse** on the setup card and select the installed Phoenix copy of **Discord.exe**. If the app already found a copy and you need a different one, choose **Advanced**.
+
+If Discord doesn't offer the switch on this desktop, check [Discord's Phoenix access guide](https://support.discord.com/hc/en-us/articles/45653406599575-How-to-Try-Discord-Phoenix-with-Nitro-Early-Access). BetterPhoenix can still edit and export themes. It cannot grant early access or install Phoenix for you.
+
+![The Windows setup card when no Phoenix installation is found](../assets/screenshots/phoenix-setup.png)
 
 ### 2. Connect
 

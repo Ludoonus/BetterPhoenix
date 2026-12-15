@@ -3,13 +3,29 @@
 #include "../css_color.hpp"
 #include "css_rules.hpp"
 #include <windows.h>
+#include <array>
 #include <optional>
 
 namespace bp::navigation {
+// Physical edges are ordered clockwise from the top, like CSS border widths.
+inline constexpr std::array<const char*,4> sideKeys{
+    "border-top","border-right","border-bottom","border-left"
+};
+struct Stroke {
+    unsigned width{};
+    COLORREF color{};
+    bool operator==(const Stroke&) const = default;
+};
 struct Outline {
     unsigned width{};
     COLORREF color{};
+    std::array<Stroke,4> edges{};
     bool operator==(const Outline&) const = default;
+    bool active() const {
+        if (width) return true;
+        for (const auto& edge:edges) if (edge.width) return true;
+        return false;
+    }
 };
 
 // Map only selectors supported by the native role. A longer compound or an
@@ -25,8 +41,8 @@ inline unsigned specificity(std::string_view text) {
     return link ? 101 : 100;
 }
 
-inline std::optional<Outline> parse(std::string_view value) {
-    if (value=="none" || value=="0") return Outline{};
+inline std::optional<Stroke> parse(std::string_view value) {
+    if (value=="none" || value=="0") return Stroke{};
     if (value.size()<4 || value.front()<'1' || value.front()>'6' || value.substr(1,2)!="px") return {};
     const unsigned width=static_cast<unsigned>(value.front()-'0');
     value.remove_prefix(3);
@@ -37,6 +53,6 @@ inline std::optional<Outline> parse(std::string_view value) {
     if (ink.size()==style.size()) return {};
     const auto color=css::parse(std::string(ink));
     if (!color || !color->opaque) return {};
-    return Outline{width,RGB(color->r,color->g,color->b)};
+    return Stroke{width,RGB(color->r,color->g,color->b)};
 }
 } // namespace bp::navigation

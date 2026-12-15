@@ -5,6 +5,7 @@
 // (BdApi) fail with an actionable error. A retained original TypeScript source
 // (Vencord oneko wrapper) must fail honestly, never silently.
 #include "../host.hpp"
+#include "dependency_tests.hpp"
 #include "../plugin_store.hpp"
 #include "panel_local_file.hpp"
 #include "panel_flow_tests.hpp"
@@ -37,6 +38,7 @@
 #include "bd_log_tests.hpp"
 #include "bd_export_tests.hpp"
 #include "async_tests.hpp"
+#include "mutation_tests.hpp"
 #include "sprite_tests.hpp"
 #include "component_tests.hpp"
 #include "composer_tests.hpp"
@@ -281,6 +283,9 @@ int main(int argc, char** argv) try {
     }
     if (!bp::test::webWorkers(client,workspace) || !bp::test::workerReloads(client,workspace)) {
         std::puts("FAIL background worker contract"); return 1;
+    }
+    if (!bp::test::pluginMutations(client,workspace)) {
+        std::puts("FAIL plugin-owned mutation observer lifecycle"); return 1;
     }
     if (!bp::test::asyncLifecycle(client,workspace)) {
         std::puts("FAIL asynchronous plugin lifecycle"); return 1;
@@ -1239,6 +1244,7 @@ int main(int argc, char** argv) try {
         fs::rename(data / L"plugins/vc-ZBase (shared).vencord.js", data / L"retired.js");
         if (!active().empty()) { std::puts("FAIL missing dependency after refresh"); return 1; }
         std::puts("PASS linked plugins metadata missing cycle approval rollback restart reverse shutdown removal");
+        if (!bp::test::dependencyVersions(workspace,bp::fs::path(argv[2]))) return 1;
     }
 
     // Both formats see enabled peers before their entry point runs. Observe

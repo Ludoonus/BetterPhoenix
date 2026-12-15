@@ -36,7 +36,7 @@ R"DOM(    const create = document.createElement.bind(document);
     const tokens = node => String(node.className || "").split(/\s+/).filter(Boolean);
     const words = node => new Set(tokens(node));
     function classList(node) {
-        const save = set => { node.className = [...set].join(" "); };
+        const save = set => { node.setAttribute("class", [...set].join(" ")); };
         return {
             add(...items) { save(new Set([...tokens(node), ...items])); },
             contains(name) { return words(node).has(name); },
@@ -122,7 +122,51 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
 #include "field_selection.inc"
 #include "inline_markup.inc"
 #include "dom_watch.inc"
-R"DOM(    const element = {
+#include "dom_mutations.inc"
+R"DOM(    // A fragment, a text replacement and a multi-node append each represent a
+    // single change to the destination. Resolve and validate before detaching
+    // anything. Existing parents still receive their own removal records.
+    function changeChildren(parent, items, before, replace) {
+        if (parent.nodeType === 3) throw TypeError("Invalid parent");
+        if (before && before.parentNode !== parent) throw Error("Reference is not a child");
+        if (replace && replace !== true && replace.parentNode !== parent) throw Error("Node is not a child");
+        const source = items.map(asNode);
+        const wanted = new Set();
+        for (const node of source) {
+            if (!nodes.has(node) || node.contains(parent)) throw TypeError("Invalid child");
+            const add = child => { wanted.delete(child); wanted.add(child); };
+            if (node.nodeType === 11) node.childNodes.forEach(add);
+            else add(node);
+        }
+        const incoming = [...wanted];
+        if (replace && replace !== true && incoming.length === 1 && incoming[0] === replace) return;
+        const kept = replace === true ? 0 :
+            parent.childNodes.reduce((n, child) => n + (child !== replace && !wanted.has(child)), 0);
+        if (kept + incoming.length > 2048) throw RangeError("Too many children");
+        while (before && wanted.has(before)) before = before.nextSibling;
+        for (const node of source) if (node.nodeType === 11 && node.childNodes.length) {
+            const contents = node.childNodes.splice(0);
+            for (const child of contents) child.parentNode = null;
+            if (mutations.active) mutations.children(node, null, contents, null, null);
+        }
+        for (const child of incoming) {
+            if (replace === true && child.parentNode === parent && source.length === 1) continue;
+            child.parentNode?.removeChild(child);
+        }
+        let removed = [];
+        if (replace === true) removed = parent.childNodes.splice(0);
+        else if (replace?.parentNode === parent) removed = parent.childNodes.splice(parent.childNodes.indexOf(replace), 1);
+        if (!incoming.length && !removed.length) return;
+        const offset = before ? parent.childNodes.indexOf(before) : parent.childNodes.length;
+        const previous = parent.childNodes[offset - 1] ?? null;
+        parent.childNodes.splice(offset, 0, ...incoming);
+        for (const child of removed) child.parentNode = null;
+        for (const child of incoming) child.parentNode = parent;
+        if (mutations.active) mutations.children(parent, incoming, removed, previous, before);
+        for (const child of removed) { changed(parent,child); notifyChange(removals,parent,child); }
+        for (const child of incoming) { changed(parent,child); notifyChange(additions,parent,child); }
+    }
+    const element = {
         get selectionStart() { const range = activeRange(); return range?.node === this ? range.start : null; },
         get selectionEnd() { const range = activeRange(); return range?.node === this ? range.end : null; },
         getBoundingClientRect() { return rectOf(boxOf(this)); },
@@ -208,9 +252,7 @@ R"DOM(    const element = {
             if (before !== null && before.parentNode !== this) throw Error("Reference is not a child");
             if (child === before) return child;
             if (child.nodeType === 11) {
-                if (this.childNodes.length + child.childNodes.length > 2048) throw RangeError("Too many children");
-                // Take a snapshot because moving a child drains the fragment.
-                for (const node of child.childNodes.slice()) this.insertBefore(node, before);
+                changeChildren(this, [child], before);
                 return child;
             }
             if (this.childNodes.length >= 2048 && child.parentNode !== this) throw RangeError("Too many children");
@@ -218,31 +260,56 @@ R"DOM(    const element = {
             const index = before === null ? this.childNodes.length : this.childNodes.indexOf(before);
             this.childNodes.splice(index, 0, child);
             child.parentNode = this;
+            if (mutations.active) mutations.children(this, [child], null, this.childNodes[index - 1] ?? null, before);
             changed(this,child);
             notifyChange(additions,this,child);
             return child;
         },
         appendChild(child) { return this.insertBefore(child); },
-        append(...items) { for (const item of items) this.appendChild(asNode(item)); },
-        prepend(...items) { for (const item of items.reverse()) this.insertBefore(asNode(item), this.firstChild); },
+        append(...items) {
+            if (items.length === 1) this.appendChild(asNode(items[0]));
+            else if (items.length) changeChildren(this, items, null);
+        },
+        prepend(...items) {
+            if (items.length === 1) this.insertBefore(asNode(items[0]), this.firstChild);
+            else if (items.length) changeChildren(this, items, this.firstChild);
+        },
         removeChild(child) {
             const index = this.childNodes.indexOf(child);
             if (index < 0) throw Error("Node is not a child");
             this.childNodes.splice(index, 1);
             child.parentNode = null;
+            if (mutations.active) mutations.children(this, null, [child], this.childNodes[index - 1] ?? null, this.childNodes[index] ?? null);
             changed(this,child);
             notifyChange(removals,this,child);
             return child;
         },
         replaceChildren(...items) {
-            while (this.firstChild) this.removeChild(this.firstChild);
-            this.append(...items);
+            if (!mutations.active) {
+                while (this.firstChild) this.removeChild(this.firstChild);
+                this.append(...items);
+            } else changeChildren(this, items, null, true);
+        },
+        replaceChild(next, old) {
+            if (!nodes.has(next) || !nodes.has(old)) throw TypeError("Expected child nodes");
+            changeChildren(this, [next], old.nextSibling, old);
+            return old;
         },
         remove() { this.parentNode?.removeChild(this); },
-        setAttribute(key, value) { this[key === "class" ? "className" : key] = String(value); },
+        setAttribute(key, value) {
+            key = String(key);
+            const old = mutations.active ? matcher.attribute(this, key) : null;
+            this[key === "class" ? "className" : key] = String(value);
+            if (mutations.active) mutations.attributes(this, key, old);
+        },
         getAttribute(key) { return matcher.attribute(this,key); },
         hasAttribute(key) { return this.getAttribute(key)!==null; },
-        removeAttribute(key) { delete this[key === "class" ? "className" : key]; },
+        removeAttribute(key) {
+            key = String(key);
+            const old = mutations.active ? matcher.attribute(this, key) : null;
+            delete this[key === "class" ? "className" : key];
+            if (old !== null) mutations.attributes(this, key, old);
+        },
         matches(selector) { return matcher.query(selector)(this); },
         closest(selector) {
             const match=matcher.query(selector);
@@ -284,7 +351,9 @@ R"DOM(    const element = {
         enumerable:true, configurable:true,
         get() { return this[textData]; },
         set(value) {
+            const old = this[textData];
             this[textData]=String(value);
+            if (mutations.active && old !== undefined) mutations.text(this, old);
             if (this.parentNode?.tagName==="STYLE") changed(this.parentNode,this);
         }
     };
@@ -394,6 +463,8 @@ R"DOM(    const styles = new Map();
     }
     return {
         scope, createTooltip, shortcut,
+        activate(plugin) { this.attachThemeSheet(); mutations.attach(plugin); },
+        deactivate() { mutations.stop(); },
         installThemeSheet(address, changed) {
             themeAddress=address;
             invalidateStyle=changed;
@@ -481,6 +552,7 @@ R"DOM(    const styles = new Map();
             return args.every(n => Number.isFinite(n) && Math.abs(n) <= 1048576) ? args : null;
         },
         dispose() {
+            mutations.dispose();
             additions.clear();
             removals.clear();
             themeSheet?.remove();

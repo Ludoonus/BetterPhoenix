@@ -73,7 +73,8 @@ try {
       throw Error('Expected the navigation UI probe in the project build directory.');
     const live = await execute(probe, [path.join(temporary, 'betterphoenix.exe'), '--live-navigation'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 35000, maxBuffer: 65536 });
-    if (!live.stdout.includes('PASS current-page Quick CSS live edge interior peer click-through clear'))
+    if (!live.stdout.includes('PASS live current link left and right edges, shorthand, independent reset and click-through') ||
+        !live.stdout.includes('PASS current-page Quick CSS live edge interior peer click-through clear'))
       throw Error('Missing live navigation evidence.');
     if (!live.stdout.includes('PASS live theme order disabled removal undo Quick CSS peer isolation and file identity'))
       throw Error('Missing live theme library evidence.');
@@ -184,6 +185,7 @@ try {
       if (!result.stdout.includes('PASS BetterDiscord style updates, shared palette, swatch override and independent removal') ||
           !result.stdout.includes('PASS draft and applied palette isolation, saved mode and committed override') ||
           !result.stdout.includes('PASS native profile wakeup enable_ms=') ||
+          !result.stdout.includes('PASS original relative time preference reached another worker and retired without restarting it') ||
           !result.stdout.includes('PASS original ClientTheme worker colors profile isolation Quick CSS priority restart and exact restore'))
         throw Error('The active plugin palette could not be verified in a fresh profile.');
       console.log(result.stdout.trim());
@@ -286,6 +288,7 @@ try {
       'PASS original ClientTheme palette native picker cancel save callback CSS variables and restart',
       'PASS original ConsoleJanitor nested checkbox labels, native state and restart',
       'PASS original SendTimestamps native date input cancel leap day previews draft insertion and cleanup',
+      'PASS original timestamp rounding changes mounted picker 8 to 7 to 8, fixed label and draft intact',
       'PASS original SendTimestamps time examples rendered without a chat connection',
       'PASS original rule editor without activating plugin or providing a composer',
       'PASS original TextReplace rule drag cancel, reorder, persistence and dispatch',

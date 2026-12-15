@@ -45,8 +45,9 @@ struct StylePalette {
 // only one compilation and the second record stays empty.
 struct StyleLayers {
     StylePalette preview, applied;
+    RelativeRounding rounding{};
     bool operator==(const StyleLayers&) const = default;
-    bool valid() const { return preview.valid() && applied.valid(); }
+    bool valid() const { return preview.valid() && applied.valid() && rounding<=RelativeRounding::truncate; }
     StylePalette forMode(PanelAppearance::Mode requested) const {
         if (preview.mode==requested) return preview;
         if (applied.mode==requested) return applied;

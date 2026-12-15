@@ -2,6 +2,7 @@
 #pragma once
 #include "host.hpp"
 #include "package_files.hpp"
+#include "version_range.hpp"
 #include "../../vendor/quickjs-ng/quickjs.h"
 #include <memory>
 #include <string_view>
@@ -54,16 +55,36 @@ inline PluginInfo describe(const fs::path& root) {
     if (info.runtime!=L"js" && !info.runtime.empty() && info.runtime!=L"native" && info.runtime!=L"dll")
         throw std::runtime_error("Unsupported plugin runtime.");
     if (!classic && info.runtime == L"js" && object.HasKey(L"dependencies")) {
-        auto entries = object.GetNamedArray(L"dependencies", nullptr);
-        if (!entries || entries.Size() > 32)
-            throw std::runtime_error("Use an array of up to 32 plugin IDs for dependencies.");
-        for (const auto& item : entries) {
-            if (item.ValueType() != winrt::Windows::Data::Json::JsonValueType::String)
-                throw std::runtime_error("Each dependency must be a plugin ID.");
-            const auto name = item.GetString();
-            if (name.empty() || name.size() > 128 || std::any_of(name.begin(), name.end(), [](auto c) { return c < 32; }))
+        using winrt::Windows::Data::Json::JsonValueType;
+        const auto id=[](const winrt::hstring& name) {
+            if (name.empty() || name.size()>128 || std::any_of(name.begin(),name.end(),[](auto c){return c<32;}))
                 throw std::runtime_error("Invalid dependency ID.");
-            info.dependencies.emplace_back(name.c_str());
+            return std::wstring(name.c_str(),name.size());
+        };
+        const auto deps=object.GetNamedValue(L"dependencies");
+        if (deps.ValueType()==JsonValueType::Array) {
+            const auto entries=deps.GetArray();
+            if (entries.Size()>32) throw std::runtime_error("Use at most 32 dependencies.");
+            for (const auto& item:entries) {
+                if (item.ValueType()!=JsonValueType::String)
+                    throw std::runtime_error("Each dependency must be a plugin ID.");
+                info.dependencies.push_back(id(item.GetString()));
+            }
+        } else if (deps.ValueType()==JsonValueType::Object) {
+            const auto entries=deps.GetObject();
+            if (entries.Size()>32) throw std::runtime_error("Use at most 32 dependencies.");
+            for (const auto& item:entries) {
+                auto key=id(item.Key());
+                if (item.Value().ValueType()!=JsonValueType::String)
+                    throw std::runtime_error("Each dependency needs a version range.");
+                const auto rule=item.Value().GetString();
+                if (!versions::Range::parse(std::wstring_view(rule.data(),rule.size())))
+                    throw std::runtime_error("Invalid dependency version. Use a full version such as ^1.2.3.");
+                info.versionRules.emplace(key,std::wstring(rule.data(),rule.size()));
+            }
+            for (const auto& [key,range]:info.versionRules) info.dependencies.push_back(key);
+        } else {
+            throw std::runtime_error("Use an array of plugin IDs or an object with version ranges.");
         }
     }
     if (!classic && object.HasKey(L"api") && object.GetNamedNumber(L"api",-1)!=1)

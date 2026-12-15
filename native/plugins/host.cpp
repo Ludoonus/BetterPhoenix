@@ -138,6 +138,11 @@ PluginInfo scriptInfo(const fs::path& file, const std::string* packaged = nullpt
     return info;
 }
 
+bool compatible(const PluginInfo& owner,const PluginInfo& required) {
+    const auto rule=owner.versionRules.find(required.id);
+    return rule==owner.versionRules.end() || package::versions::accepts(rule->second,required.version);
+}
+
 std::wstring switchOwner(const PluginInfo& p, const fs::path& workspace) {
     // The activation belongs to this installation, independent from saved settings.
     const auto file = p.entryFile.lexically_relative(workspace).generic_wstring();
@@ -235,19 +240,20 @@ void PluginHost::setPanelCss(const std::string& css, const PanelAppearance& appe
     }
 }
 
-bool PluginHost::takeStyleSource(const std::wstring& id,std::string& source) {
+bool PluginHost::takeStyleSource(const std::wstring& id,std::string& source,RelativeRounding& rounding) {
     const auto* p=impl_->byId(id);
     return p && p->running && p->jsRuntime &&
-        static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->takeStyleSource(source);
+        static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->takeStyleSource(source,&rounding);
 }
 
-StylePalette PluginHost::pluginPalette(PanelAppearance::Mode mode,unsigned reserved) const {
+StylePalette PluginHost::pluginPalette(PanelAppearance::Mode mode,unsigned reserved,RelativeRounding* rounding) const {
+    if (rounding) *rounding=RelativeRounding::inherit;
     StylePalette result;
     result.mode=mode;
     // Worker map order is stable across restarts. Removing a plugin
     // immediately exposes the next lower layer, including the empty set.
     for (const auto& [id,worker]:impl_->workers)
-        result.merge(worker->colors(mode),reserved);
+        result.merge(worker->colors(mode,rounding),reserved);
     return result;
 }
 
@@ -367,6 +373,7 @@ std::vector<PluginInfo> PluginHost::scan() {
         auto match = std::find_if(discovered.begin(), discovered.end(), [&](const auto& p) {
             return p.available && p.id == old.id && p.entryFile == old.entryFile &&
                 p.runtime == old.runtime && p.version == old.version && p.dependencies == old.dependencies &&
+                p.versionRules == old.versionRules &&
                 p.spriteFile == old.spriteFile && p.capabilities == old.capabilities;
         });
         if (match == discovered.end()) stop(old.id);
@@ -401,7 +408,7 @@ std::vector<PluginInfo> PluginHost::scan() {
             }
             for (const auto& key : p.dependencies) {
                 const auto* required = impl_->byId(key);
-                if (required && required->running && required->enabled) continue;
+                if (required && required->running && required->enabled && compatible(p,*required)) continue;
                 const auto inactive = plan(p.id, false);
                 if (!setEnabled(p.id, false, inactive.also))
                     for (const auto& consumer : inactive.order) stop(consumer);
@@ -635,6 +642,11 @@ bool PluginHost::loadModule(const std::wstring& id, bool settingsOnly) {
     if (!p || !p->available) return false;
     if (settingsOnly && (!impl_->workerApp.empty() || !p->canConfigure())) return false;
     if (p->running) return true;
+    // An isolated worker scans the installed copies again before evaluation.
+    if (!settingsOnly && !p->versionRules.empty()) {
+        const auto problem=plan(id,true).error;
+        if (!problem.empty()) { p->status=problem; return false; }
+    }
     if (p->runtime == L"js") {
         if (!fs::exists(p->entryFile) || (!p->spriteFile.empty() && !fs::exists(p->spriteFile))) { p->status = L"Plugin source or sprite is missing"; return false; }
         if (!impl_->workerApp.empty()) {
@@ -865,6 +877,12 @@ PluginPlan PluginHost::plan(const std::wstring& id, bool enable) const {
                     result.error = p.id + L" needs " + name + L". A script cannot activate a native DLL.";
                     return false;
                 }
+                if (!compatible(p,*required)) {
+                    result.error=p.name+L" needs "+required->name+L" "+p.versionRules.at(required->id)+L".";
+                    result.error+=required->version.empty() ? L" The installed copy has no version."
+                        : L" Version "+required->version+L" is installed.";
+                    return false;
+                }
                 if (!self(self, *required)) return false;
             }
         } else {
@@ -992,7 +1010,16 @@ bool PluginHost::reload(const std::wstring& id) {
     stop(id);
     scan();
     p = impl_->byId(id);
-    return p && p->available && p->enabled && setEnabled(id, true);
+    if (!p || !p->available || !p->enabled) return false;
+    // The replacement could now need a different library version. Clear
+    // a broken switch exactly as on startup, retaining the previous data.
+    const auto issue=plan(id,true).error;
+    if (!issue.empty()) {
+        const auto saved=setEnabled(id,false,plan(id,false).also);
+        p->status=issue+(saved ? L"" : L" Could not save the disabled state.");
+        return false;
+    }
+    return setEnabled(id,true);
 }
 
 fs::path PluginHost::archiveScript(const std::wstring& id) {
@@ -1008,7 +1035,8 @@ fs::path PluginHost::archiveScript(const std::wstring& id) {
     if (p->folderPackage) {
         const auto current=package::describe(file);
         if (current.id!=id || current.runtime!=L"js" || current.entryFile!=p->entryFile ||
-            current.capabilities!=p->capabilities || current.version!=p->version)
+            current.capabilities!=p->capabilities || current.version!=p->version ||
+            current.dependencies!=p->dependencies || current.versionRules!=p->versionRules)
             throw std::runtime_error("The plugin changed. Refresh the list and try again.");
     } else if (!fs::is_regular_file(file) || !isScript(file) || scriptInfo(file).id!=id)
         throw std::runtime_error("The plugin changed. Refresh the list and try again.");

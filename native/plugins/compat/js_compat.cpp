@@ -1104,6 +1104,7 @@ struct JsCompatRuntime::Impl {
     int reportedWidth=800,reportedHeight=600;
     bool watchMotion=false,observedMotion=false;
     bool styleSourceDirty=false;
+    RelativeRounding requestedRounding{};
     ULONGLONG checkMotionAt=0;
     JSValue lifecycle = JS_UNDEFINED;
     bool hasLifecycle = false;
@@ -1210,9 +1211,10 @@ bool JsCompatRuntime::Impl::publishAppearance() {
             }
         }
     }
-    JSValueConst args[]={name.v,colors.v,gradient.v,tokens.v,overrides.v};
+    JSValueConst args[]={name.v,colors.v,gradient.v,tokens.v,overrides.v,
+        JS_NewInt32(context,static_cast<int>(appearance.rounding))};
     appearancePending=false;
-    panel::Value result(context,JS_Call(context,fn.v,cleanup,5,args));
+    panel::Value result(context,JS_Call(context,fn.v,cleanup,static_cast<int>(std::size(args)),args));
     return !JS_IsException(result.v) || failed();
 }
 
@@ -1740,13 +1742,29 @@ static JSValue bpStylesChanged(JSContext* ctx,JSValueConst,int,JSValueConst*) {
     return JS_UNDEFINED;
 }
 
+static JSValue bpRoundingChanged(JSContext* ctx,JSValueConst,int count,JSValueConst* args) {
+    auto* self=JsCompatRuntime::fromContext(ctx);
+    double value{};
+    if (!self || count!=1 || !JS_IsNumber(args[0]) || JS_ToFloat64(ctx,&value,args[0])<0 ||
+        !(value>=1 && value<=static_cast<int>(RelativeRounding::truncate)) || value!=static_cast<int>(value))
+        return JS_FALSE;
+    auto* state=self->impl();
+    const auto next=static_cast<RelativeRounding>(static_cast<int>(value));
+    if (state->requestedRounding!=next) {
+        state->requestedRounding=next;
+        state->styleSourceDirty=true;
+    }
+    return JS_TRUE;
+}
+
 // Consume at most one snapshot per heartbeat. A detached, inactive or
 // settings-only document can never project colors into the application.
-bool JsCompatRuntime::takeStyleSource(std::string& css) {
+bool JsCompatRuntime::takeStyleSource(std::string& css,RelativeRounding* rounding) {
     auto* i=impl_;
     if (!i || !i->started || !i->context || i->settingsOnly || !i->styleSourceDirty ||
         !JS_IsObject(i->tree) || i->interrupted) return false;
     i->styleSourceDirty=false;
+    if (rounding) *rounding=i->requestedRounding;
     i->budget(20);
     css.clear();
     panel::Value source(i->context,JS_GetPropertyStr(i->context,i->tree,"styleSource"));
@@ -1973,7 +1991,7 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     pluginTree = JS_DupValue(ctx, dom);
     static const char source[] = R"JS(
 ((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls, loadServerList, pluginCatalog, themeAction, requestPlugin,
-  loadWorkerApi, loadIntl, loadCommands, localCommands, loadSpeech, requestFiles, loadSyntax, watchMotion, sheetAddress, stylesChanged) => {
+  loadWorkerApi, loadIntl, loadCommands, localCommands, loadSpeech, requestFiles, loadSyntax, watchMotion, sheetAddress, stylesChanged, roundingChanged) => {
     dom.installThemeSheet(sheetAddress,stylesChanged);
     const stringify = JSON.stringify, parse = JSON.parse;
     const scoped = (type, name, key) => type + stringify([String(name), String(key)]);
@@ -2353,8 +2371,11 @@ R"JS(
         }
     };
     dispose.speech = status => speechApi?.update(status);
-    dispose.appearance = (theme,colors,gradient,tokens,overrides) => {
-        const notify = () => stores.appearance(theme,colors,gradient,tokens,overrides);
+    dispose.appearance = (theme,colors,gradient,tokens,overrides,rounding) => {
+        const notify = () => {
+            stores.appearance(theme,colors,gradient,tokens,overrides);
+            relativeClock.receive(rounding);
+        };
         if (renderer) renderer.ReactDOM.flushSync(notify);
         else notify();
     };
@@ -2401,7 +2422,8 @@ R"JS(
         JS_NewCFunction(ctx,loadSyntaxApi,"loadSyntax",0),
         JS_NewCFunction(ctx,bpWatchMotion,"watchMotion",1),
         JS_NewStringLen(ctx,bp::css::neutral::address.data(),bp::css::neutral::address.size()),
-        JS_NewCFunction(ctx,bpStylesChanged,"stylesChanged",0)
+        JS_NewCFunction(ctx,bpStylesChanged,"stylesChanged",0),
+        JS_NewCFunction(ctx,bpRoundingChanged,"roundingChanged",1)
     };
     JSValue result = JS_Call(ctx, factory, JS_UNDEFINED, static_cast<int>(std::size(args)), args);
     for (auto& arg : args) JS_FreeValue(ctx, arg);
@@ -3997,9 +4019,11 @@ bool JsCompatRuntime::invokeLifecycle(const char* which) {
     JSValue fn = JS_GetPropertyStr(i->context, i->lifecycle, which);
     if (!JS_IsFunction(i->context, fn)) { JS_FreeValue(i->context, fn); return false; }
     JSValue returned = JS_UNDEFINED;
-    if (!std::strcmp(which, "start")) {
-        panel::Value attach(i->context, JS_GetPropertyStr(i->context, i->tree, "attachThemeSheet"));
-        returned = JS_Call(i->context, attach.v, i->tree, 0, nullptr);
+    if (!std::strcmp(which, "start") || !std::strcmp(which, "stop")) {
+        const bool starting = !std::strcmp(which, "start");
+        panel::Value hook(i->context, JS_GetPropertyStr(i->context, i->tree, starting ? "activate" : "deactivate"));
+        const bool observe = starting && i->betterDiscord;
+        returned = JS_Call(i->context, hook.v, i->tree, observe ? 1 : 0, observe ? &i->lifecycle : nullptr);
     }
     if (!JS_IsException(returned)) {
         JS_FreeValue(i->context, returned);

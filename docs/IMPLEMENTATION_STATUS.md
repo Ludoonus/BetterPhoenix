@@ -122,7 +122,7 @@ The [runtime inventory](research/VENCORD_RUNTIME.tsv) uses the [same source snap
 | --- | ---: | --- |
 | Compile source | 168 / 168 | The original entry and its resolved modules passed the importer. |
 | Evaluate entry | 168 / 168 | The worker loaded the module. |
-| Start and stop | 23 / 168 | Both lifecycle callbacks returned successfully. |
+| Start and stop | 24 / 168 | Both lifecycle callbacks returned successfully. |
 | Settings available | 14 / 168 | The running worker offered a settings panel. |
 | Commands available | 4 / 168 | Four workers registered ten local command paths. |
 | Configure before activation | 97 / 168 | The isolated editor rendered controls. Two more editors rendered partially. |
@@ -210,6 +210,14 @@ On 13 December 2026 a disposable Windows installation loaded the [original Bette
 A separate [isolated Windows check](../native/plugins/compat/bd_settings_tests.hpp) opened all three groups. It exercised the root and category callbacks, color normalization, numeric choices, a shortcut, decimal input, a slider, radio selection, Unicode text, cancellation, a step of five and a six-character limit. It compared switch pixels with the checked state reported by Windows. The 17 disabled rows stayed outside the tab order. The optional picker test cancelled once and selected a test-generated PNG. The portable check never changes Discord account settings.
 
 A second fixture checks frozen exports with private fields, object-valued options, grouped dependencies, callbacks in order, detached DOM listeners and recovery from unsupported formats. Windows edit controls are created only during active edits. These tests establish specific [settings behaviors](VENCORD_COMPAT.md#betterdiscord-settings). A side-by-side visual comparison with the reference client and wider addon coverage remain open.
+
+### Plugin and navigation checks
+
+On Phoenix 2.0.101321 at 96 DPI the [extracted Windows test](../native/desktop/ui_tests.cpp) placed a pink left border and blue right border on one current-page link. A second rule set a common border and cleared just the left side. The right side stayed blue. The link bounds, interior sample and a second link's sample stayed unchanged. The pointer still reached Phoenix. Clearing Quick CSS restored the original edge. This test covers decoration inside the existing link bounds.
+
+A separate manager exercise opened and closed the native plugin inspector 180 times in a fresh profile. The counts at every 30th close stayed at 226 process handles, 140 USER objects and 50 GDI objects. The inspector returned to the original filter and left no report control behind. The [plugin walkthrough](LOCAL_PLUGINS.md#review-a-plugin-before-enabling-it) uses the unchanged example file and no active plugin windows.
+
+Two different workers shared a rounding preference, then restored the previous behavior when its owner stopped. The [original picker test](VENCORD_COMPAT.md#relative-time-in-plugin-panels) exercised a fixed local draft. This supports timestamps displayed inside compatible plugin views. It cannot change dates in Discord's message history.
 
 ## Unmodified theme entry files
 

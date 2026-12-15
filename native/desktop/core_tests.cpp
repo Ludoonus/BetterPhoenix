@@ -624,6 +624,13 @@ void testCssCascade(const fs::path& root) {
         require(split.valid() && split.forMode(PanelAppearance::dark)==layer &&
             split.forMode(PanelAppearance::light)==other && !split.forMode(PanelAppearance::darker).mask,
             "Draft mode displaced the saved palette");
+        auto prefs=split;
+        prefs.rounding=RelativeRounding::down;
+        require(prefs.valid() && prefs!=split && prefs.forMode(PanelAppearance::dark)==layer,
+            "A relative time change altered the CSS palette");
+        auto invalidTime=PanelAppearance{};
+        prefs.rounding=invalidTime.rounding=static_cast<RelativeRounding>(255);
+        require(!prefs.valid() && !invalidTime.valid(),"Invalid relative time operation accepted");
         auto invalidMode=PanelAppearance{};
         invalidMode.appliedMode=static_cast<PanelAppearance::Mode>(PanelAppearance::names.size());
         require(!invalidMode.valid(),"Invalid saved CSS mode accepted");
@@ -1154,6 +1161,34 @@ void testQuickCss(const fs::path& root) {
         !navigation::contained({0,0,500,800},{-1,20,10,60}) &&
         !navigation::contained({0,0,500,800},{5,5,5,6}),"Navigation state or viewport guard");
     std::puts("PASS current-page outline scope priority variables reset and viewport");
+    {
+        const auto sides=quick_css::compile(base,R"CSS(
+            :root { --edge: #3b87fe; }
+            a[aria-current=page] { border-left: 3px solid var(--edge); border-top: 1px solid #234; }
+            [aria-current=page] { border: 2px solid #abc; border-top: none !important; }
+            a[aria-current=page] { border-bottom: 0; outline: none; }
+        )CSS");
+        require(sides.currentLink && sides.currentLink->active() && !sides.currentLink->width &&
+            !sides.currentLink->edges[0].width && sides.currentLink->edges[1]==navigation::Stroke{2,RGB(170,187,204)} &&
+            !sides.currentLink->edges[2].width && sides.currentLink->edges[3]==navigation::Stroke{3,RGB(59,135,254)} &&
+            sides.theme.colors==base.colors && !sides.mapped,"Independent native border shorthand or specificity");
+        const auto reset=quick_css::compile(base,R"CSS(
+            a[aria-current=page] { border-right: 4px solid #465; }
+            [aria-current=page] { border:none !important; }
+        )CSS");
+        require(reset.currentLink && !reset.currentLink->active(),"Border reset left a native layer");
+        const auto invalidEdge=quick_css::compile(base,
+            ":root{--accent:#345;}[aria-current=page]{border-left:2px solid #234; border-right:12px dashed #555;}");
+        require(invalidEdge.currentLink && invalidEdge.currentLink->edges[3].width==2 &&
+            !invalidEdge.currentLink->edges[1].width && invalidEdge.skipped,"Invalid side widened the supported border");
+        for (const auto* selector:{"a[aria-current=false]","a[aria-current=page]:hover",".list a[aria-current=page]",
+                "[aria-current=page]::before","[aria-current=page],:unknown"}) {
+            const auto css=std::string(":root{--accent:#abc;}")+selector+"{border:2px solid #234;}";
+            require(!quick_css::compile(base,css).currentLink,"Native border escaped the verified role");
+        }
+        std::puts("PASS selected link border shorthand sides priority variable reset and role guards");
+    }
+
     {
         std::mutex mutex;
         std::condition_variable wake;

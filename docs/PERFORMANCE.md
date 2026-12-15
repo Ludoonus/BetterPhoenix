@@ -168,6 +168,19 @@ With the compiler and test apps stopped, nine consecutive ten-second samples of 
 
 On the final step of the second trial, Phoenix arrived at 10.620 ms and both panels aligned at 11.304 ms. The test restored the original window position. The request missed its deadline, so v0.1.32 was withheld.
 
+### Second candidate and simultaneous panels
+
+For v0.1.33, the first scheduling check measured 30.5%, 29.3% and 29.1%. It exceeded the 30% ceiling and launched no trials. The next check measured 27.2%, 28.7% and 29.8%. The two consecutive tests below used the same verified ZIP as the one-hour resource test. The earlier v0.1.20 manager and one worker were also running.
+
+| v0.1.33 | Paired within 7 ms of request | Within 16 ms of request | Within 7 ms of Phoenix | Longest delay after Phoenix |
+| --- | ---: | ---: | ---: | ---: |
+| First run | 96 / 96 | 96 / 96 | 96 / 96 | 2.937 ms |
+| Second run | 95 / 96 | 95 / 96 | 96 / 96 | 1.786 ms |
+
+On step 44 in the second run, the observer first saw Phoenix at the requested position at 17.267 ms and both plugin windows together at 18.506 ms. All observed placements held and both tests restored the original window. The missed deadlines kept v0.1.33 local. These results describe window coordinates. The measurements do not isolate Windows scheduling, the existing manager or Phoenix itself.
+
+In the one-hour run, 100 fresh JavaScript runtimes opened, hid and restored the settings panel without frames while hidden. The initial and final counts were 225 and 220 process handles, 10 USER objects and 3 GDI objects. All 102 accessibility objects were released.
+
 ### Moving panels and changing controls
 
 The [original player test](../native/plugins/compat/spotify_js_live_tests.cpp) runs unmodified SpotifyControls with offline media. It moves a separate Windows test client for 3.6 seconds and expands and collapses the native controls underneath. The player must keep the same visible window, align in each phase and answer a hit test after the drag.
@@ -186,6 +199,23 @@ Two comparisons on December 14 used five alternating pairs each. Each row combin
 | 96 ms with recent-read suppression | 110 ms | 250 ms | 961 / 1017 | 0 | 0 | 609.38 ms |
 
 The release uses the 48 ms schedule. It adds no stationary timer. A movement miss counts a misaligned sample after the first aligned position within the current layout. The aligned column also includes the settling time after a height change. CPU time covers the test process, including forced plugin ticks and Windows accessibility work. It excludes the second process. These readings measure window rectangles on an off-screen client. They cannot establish physical input-to-display latency, call layout inside Phoenix or mixed-DPI behavior.
+
+## Extracted v0.1.33 measurements
+
+These Windows x64 runs used separate portable profiles and a 60-second warm-up. Each row counts BetterPhoenix processes only. CPU is a percentage of one logical core, and memory is median private memory. The first two rows are independent runs. The last two show intervals within the second run.
+
+| Workload | Seconds | CPU | Private memory | Handles, first → last | Process write bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Manager alone | 302 | 0.0103% | 2.32 MiB | 202 → 202 | 0 |
+| Manager with player and sprite workers | 300 | 0.1198% | 20.77 MiB | 848 → 820 | 342,576 |
+| Both panels visible, first 210 seconds | 210 | 0.1339% | 20.77 MiB | 848 → 836 | 303,853 |
+| Player hidden, final 45 seconds | 45 | 0.0694% | 20.26 MiB | 812 → 820 | 0 |
+
+The original SpotifyControls component displayed a paused local track from a muted Windows media session. It hid itself after five minutes of paused playback. The Oneko worker stayed active. The sampler collected 303 manager readings and 301 combined readings. The combined process handle count fell as the player hid. Process writes can include communication between processes. They do not measure disk writes alone.
+
+The runs exclude Phoenix itself. GPU counters were unavailable. A paired comparison with the same workload on stock Phoenix is still needed to measure the incremental cost of the whole setup.
+
+A separate 20-cycle palette test measured time to a reader observing updated colors. Enabling the source took 68.1 ms at the median and 84.1 ms at the 95th percentile. Saving new colors took 38.3 ms and 46.4 ms respectively. These timings stop before display presentation.
 
 ## Observed on December 14, 2026
 

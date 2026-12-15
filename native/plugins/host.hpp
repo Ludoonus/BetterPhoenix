@@ -13,6 +13,7 @@
 #include "visual_state.hpp"
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -44,6 +45,7 @@ struct PluginInfo {
     std::wstring name;
     std::wstring version, author, description;
     std::vector<std::wstring> dependencies;
+    std::map<std::wstring,std::wstring> versionRules;
     bool singleFile = false;
     bool folderPackage = false;
     bool removable() const { return available && (singleFile || folderPackage); }
@@ -94,8 +96,8 @@ public:
     const PluginRegistrySnapshot& registrySnapshot() const;
     const std::string& panelCss() const;
     const PanelAppearance& panelAppearance() const;
-    bool takeStyleSource(const std::wstring& id,std::string& source);
-    StylePalette pluginPalette(PanelAppearance::Mode mode,unsigned reserved) const;
+    bool takeStyleSource(const std::wstring& id,std::string& source,RelativeRounding& rounding);
+    StylePalette pluginPalette(PanelAppearance::Mode mode,unsigned reserved,RelativeRounding* rounding=nullptr) const;
     // Stops one plugin by id; idempotent.
     void stop(const std::wstring& id);
     void startEnabled();

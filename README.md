@@ -40,7 +40,7 @@ Already installed? Choose **Updates → Check now**, then **Restart to update**.
 | [Wallpaper](docs/GETTING_STARTED.md#make-it-yours) | Drop or paste an image into **Background**. Pick **Fill** or **Fit**, position it and select **Save and apply**. |
 | [Themes](docs/GETTING_STARTED.md#install-and-manage-themes) | Add a CSS file, folder, ZIP or HTTPS link. Reorder layers or disable them independently. Try [Lagoon](examples/Lagoon.theme.css) or [compare three original themes](docs/GETTING_STARTED.md#original-themes-on-a-plugin). |
 | [Quick CSS](docs/GETTING_STARTED.md#give-plugin-panels-a-shared-palette) | Reuse [older theme colors](docs/VENCORD_COMPAT.md#theme-variable-names), [check matching rules](docs/GETTING_STARTED.md#check-plugin-selectors), [change plugin fonts](docs/GETTING_STARTED.md#change-plugin-fonts), adjust [transparency](docs/GETTING_STARTED.md#panel-and-border-transparency) or [use a gradient](docs/GETTING_STARTED.md#use-a-css-gradient) as your wallpaper. |
-| [BetterDiscord](docs/LOCAL_PLUGINS.md#bring-your-betterdiscord-folder) | Drop trusted scripts onto **Plugins** or use **Import folder**. Review the files and permissions before enabling anything. |
+| [BetterDiscord](docs/LOCAL_PLUGINS.md#bring-your-betterdiscord-folder) | Drop trusted scripts onto **Plugins** or use **Import folder**. Check [Details](docs/LOCAL_PLUGINS.md#review-a-plugin-before-enabling-it) for access and dependencies before enabling anything. |
 | [Vencord](docs/LOCAL_PLUGINS.md#browse-vencord) | Choose **Plugins → Browse Vencord** and filter by startup result. You can also import a [repository ZIP](docs/LOCAL_PLUGINS.md#install-from-a-zip) or [source folder](docs/LOCAL_PLUGINS.md#install-a-vencord-plugin). |
 
 [![Vencord catalog in BetterPhoenix, with startup results and the install button](assets/screenshots/plugin-browser.png)](docs/LOCAL_PLUGINS.md#browse-vencord)
@@ -53,7 +53,7 @@ BetterPhoenix runs original plugin code in separate QuickJS workers. New install
 | --- | ---: |
 | Compiled | 168 / 168 |
 | Loaded | 168 / 168 |
-| Started and stopped in isolation | 23 / 168 |
+| Started and stopped in isolation | 24 / 168 |
 | Settings editors with controls, tested separately | 97 / 168 |
 
 Startup and settings checks don’t establish that a plugin works inside Discord. [See each plugin’s result](docs/research/VENCORD_RUNTIME.tsv), [verified behavior](docs/IMPLEMENTATION_STATUS.md) and [compatibility goals](PLAN.md#what-counts-as-compatible).

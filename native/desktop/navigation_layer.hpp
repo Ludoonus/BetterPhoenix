@@ -117,7 +117,7 @@ public:
     void update(HWND client,Outline style,HWND notify,UINT updateMessage) {
         DWORD pid{};
         RECT view{};
-        if (!style.width || !client || !GetWindowThreadProcessId(client,&pid) || !viewport(client,pid,view)) {
+        if (!style.active() || !client || !GetWindowThreadProcessId(client,&pid) || !viewport(client,pid,view)) {
             reset();
             return;
         }

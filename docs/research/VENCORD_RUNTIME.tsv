@@ -38,7 +38,7 @@ decor	pass	failed	-	-	-	no-controls	Could not start the plugin. Error: Unsupport
 devCompanion.dev	pass	failed	-	-	-	controls	Could not start the plugin. ReferenceError: WebSocket is not defined
 directFileDownload.desktop	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 disableCallIdle	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-dontRoundMyTimestamps	pass	failed	-	-	-	none	Could not start the plugin. TypeError: cannot read property 'relativeTimeRounding' of undefined
+dontRoundMyTimestamps	pass	pass	pass	none	0	none	-
 editUsers	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: user-context. This plugin needs a Discord menu connection.
 experiments	pass	failed	-	-	-	error	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 expressionManager	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches

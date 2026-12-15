@@ -13,7 +13,7 @@ inline bool formattingFixture(HWND client,const fs::path& workspace,const wchar_
     if (!fs::create_directory(dir)) return false;
     std::ofstream(dir/L"index.ts",std::ios::binary)<<R"TS(
         import definePlugin from "@utils/types";
-        import { React, Parser } from "@webpack/common";
+        import { React, Parser, moment } from "@webpack/common";
         export default definePlugin({
             name: "FormattingFixture",
             start() {
@@ -104,6 +104,59 @@ inline bool formattingContracts(HWND client,const fs::path& workspace) {
                 }
     )TS")) return false;
     std::puts("PASS independent timestamp parser, absolute labels, shared relative timer and disposal");
+    if (!formattingFixture(client,workspace,L"timestamp-boundaries",R"TS(
+        const source=api.getByKeys("relativeTimeRounding");
+        verify(source === moment && moment.relativeTimeRounding() === Math.round,"default rounding");
+        verify(!moment.relativeTimeRounding(null) && !moment.relativeTimeRounding(x => x) &&
+            moment.relativeTimeRounding() === Math.round,"reject nonportable rounding");
+        const where=document.body.appendChild(document.createElement("div"));
+        const view=BdApi.ReactDOM.createRoot(where);
+        const after=setTimeout, cancel=clearTimeout, clock=Date.now, active=new Map();
+        try {
+            Date.now=()=>instant;
+            globalThis.setTimeout=(fn,delay)=>{
+                const id=after(fn,delay);
+                if (delay>100) active.set(id,delay);
+                return id;
+            };
+            globalThis.clearTimeout=id=>{ active.delete(id); return cancel(id); };
+            const draw=(past,future)=>{
+                const token=offset=>"<t:"+(instant/1000+offset)+":R>";
+                view.render(React.createElement("div",null,...Parser.parse(token(-past)+" "+token(future))));
+            };
+            const check=(expected,seconds)=>{
+                const format=new Intl.RelativeTimeFormat();
+                const tags=where.querySelectorAll("time");
+                verify(tags.length===2 && tags[0].textContent===format.format(-expected,"hour") &&
+                    tags[1].textContent===format.format(expected,"hour"),"relative labels "+expected+" got ["+where.textContent+"]");
+                verify(active.size===1 && Math.abs([...active.values()][0]-seconds*1000)<100,
+                    "one timer at the first boundary "+seconds+" "+[...active.values()]);
+            };
+            draw(27360,27360);
+            check(8,360);
+            verify(moment.relativeTimeRounding(Math.floor),"set floor");
+            check(7,1440);
+            const id=[...active.keys()][0];
+            verify(moment.relativeTimeRounding(Math.floor) && active.has(id),"duplicate reset the timer");
+            verify(moment.relativeTimeRounding(Math.ceil),"set ceil");
+            check(8,1440);
+            verify(moment.relativeTimeRounding(Math.trunc),"set trunc");
+            check(7,1440);
+            verify(moment.relativeTimeRounding(Math.round),"restore");
+            // 23h50m grows into a day before it would round up again.
+            draw(85800,85800);
+            check(24,600);
+        } finally {
+            view.unmount();
+            Date.now=clock;
+            globalThis.clearTimeout=cancel;
+            globalThis.setTimeout=after;
+            where.remove();
+        }
+        verify(!active.size && moment.relativeTimeRounding(Math.ceil) &&
+            !active.size && moment.relativeTimeRounding(Math.round),"stale rounding subscriber");
+    )TS")) return false;
+    std::puts("PASS relative timestamps share one timer across forward, backward and unit boundaries");
     return true;
 }
 

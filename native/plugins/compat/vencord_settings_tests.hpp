@@ -927,13 +927,14 @@ inline bool originalSettingViews(HWND client,bool stress=false,unsigned seconds=
     try {
         PluginArchive archive(fs::current_path()/L"Vencord.zip");
         if (!repository::verified(archive.bytes())) return fail("source digest");
-        const auto compile=[&](const char* id) {
+        enum class Entry { settings, behavior };
+        const auto compile=[&](const char* id,Entry type=Entry::settings) {
             for (const auto& entry:archive.entries()) {
                 if (entry.label!=id) continue;
                 const auto source=vencord::compile(archive,entry);
-                if (source.script.find("globalThis.__bpSettingViews = ")==std::string::npos ||
+                if (type==Entry::settings && (source.script.find("globalThis.__bpSettingViews = ")==std::string::npos ||
                     source.script.find("@components/settings/tabs/plugins/components/index.ts")==std::string::npos ||
-                    source.script.find("@components/Switch.tsx")==std::string::npos)
+                    source.script.find("@components/Switch.tsx")==std::string::npos))
                     throw std::runtime_error("Missing original setting components");
                 const auto path=root/(source.name+".vencord.js");
                 std::ofstream out(path,std::ios::binary);
@@ -1211,7 +1212,7 @@ inline bool originalSettingViews(HWND client,bool stress=false,unsigned seconds=
         std::puts("PASS original ConsoleJanitor nested checkbox labels, native state and restart");
         {
             const auto script=compile("sendTimestamps");
-            if (!originalDatePicker(client,root,script)) return false;
+            if (!originalDatePicker(client,root,script,compile("dontRoundMyTimestamps",Entry::behavior))) return false;
             compat::JsCompatRuntime runtime(client,{},script);
             runtime.setPanelDpiResolver([](HWND){return 96u;});
             runtime.enableSettingsOnly();

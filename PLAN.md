@@ -152,7 +152,7 @@ The [Vencord catalogue](https://vencord.dev/plugins/) and [pinned research](docs
 
 `entry_signals` records literal patterns in the pinned entry file for patch declarations, webpack imports, Flux, settings, styles, document access, menus or commands. The scan found `patches:` in 130 of 168 top-level entries. Comments, dynamic code and transitive imports can affect this heuristic. Inspect the actual behavior before assigning a port. Empty means no signal detected by this scan.
 
-The [worker results](docs/research/VENCORD_RUNTIME.tsv) measure 168 compilations, 168 loaded entries, 23 successful start and stop cycles, 14 settings surfaces and 10 command paths across four plugins. The manager shows these outcomes in the tested catalog. Keep the feature checklist independent of module loading and lifecycle counts.
+The [worker results](docs/research/VENCORD_RUNTIME.tsv) measure 168 compilations, 168 loaded entries, 24 successful start and stop cycles, 14 settings surfaces and 10 command paths across four plugins. The manager shows these outcomes in the tested catalog. Keep the feature checklist independent of module loading and lifecycle counts.
 
 The [custom settings page check](docs/IMPLEMENTATION_STATUS.md#custom-settings-pages) opens the original StartupTimings page with measured BetterPhoenix events. Discord startup events, shortcut removal and idle behavior remain separate M7g checks.
 

@@ -2,6 +2,46 @@
 // Store objects belong to one JS worker. Only a connected native provider
 // can deliver real metadata. Local Flux actions stay in the same realm.
 R"STORES(
+    // Only built-in rounding functions can represent a shared preference.
+    // Registering a local choice does not transfer JS code to another worker.
+    const relativeClock = (() => {
+        const methods = [Math.round, Math.round, Math.floor, Math.ceil, Math.trunc];
+        const listeners = new Set();
+        let local = 0, inherited = 0;
+        const read = () => methods[local || inherited];
+        function refresh(before) {
+            if (before !== read()) for (const update of [...listeners]) update();
+        }
+        function relativeTimeRounding(next) {
+            if (next === undefined) return read();
+            const index = methods.indexOf(next, 1);
+            if (index < 1) return false;
+            if (index === local) return true;
+            const before = read();
+            if (!roundingChanged(index)) return false;
+            local = index;
+            refresh(before);
+            return true;
+        }
+        // The renderer subscribes once, and only when there are visible labels.
+        const api = { relativeTimeRounding };
+        Object.defineProperty(api, Symbol.for("betterphoenix.watchTimeRounding"), {
+            value(update) {
+                if (typeof update !== "function") throw new TypeError("Expected a timestamp listener");
+                listeners.add(update);
+                return () => listeners.delete(update);
+            }
+        });
+        return {
+            api: Object.freeze(api),
+            receive(index) {
+                const before = read();
+                inherited = index;
+                refresh(before);
+            }
+        };
+    })();
+
     const stores = (() => {
         const entries = Object.create(null);
         const reducers = new Map();
