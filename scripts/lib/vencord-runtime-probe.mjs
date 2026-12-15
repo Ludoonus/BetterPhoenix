@@ -12,7 +12,7 @@ export function inventory(output, entries) {
   for (const line of output.split(/\r?\n/)) {
     if (!line) continue;
     const [folder, result, settings, commands, configuration, reason, ...rest] = line.split('\t');
-    const setup = result === 'draft' || result === 'shortcut';
+    const setup = result === 'draft' || result === 'shortcut' || result === 'voice';
     const stop = result === 'completed' || setup;
     if (!entries.has(folder) || rows.has(folder) || rest.length || reason === undefined ||
         (!stop && !['entry', 'start', 'stop'].includes(result)) ||
@@ -77,7 +77,7 @@ export function catalogHeader(compiler, runtime) {
   const probe = [];
   for (const line of runtime.trimEnd().split(/\r?\n/).slice(1)) {
     const [folder, entry, start, stop, settings, commands, configuration, reason] = line.split('\t');
-    const setup = start === 'draft' || start === 'shortcut';
+    const setup = start === 'draft' || start === 'shortcut' || start === 'voice';
     const result = entry === 'failed' ? 'entry' : start === 'failed' ? 'start' : stop === 'failed' ? 'stop' : setup ? start : 'completed';
     probe.push([folder, result, settings === '-' ? 'none' : settings,
       commands === '-' ? '0' : commands, configuration === '-' ? 'none' : configuration, reason === '-' ? '' : reason].join('\t'));

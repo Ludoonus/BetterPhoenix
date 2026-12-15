@@ -403,6 +403,13 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
                     std::puts("FAIL visible settings panel did not resume");
                     return false;
                 }
+                if (retained) {
+                    long live=-1;
+                    if (retained->get_accChildCount(&live)!=S_OK || live!=0) {
+                        std::printf("FAIL old reader can see %ld controls after panel restore\n",live);
+                        return false;
+                    }
+                }
             }
             const auto foreground=runtime.keyboardPanel(), shade=dialogShade(client), timer=messageWindowFor(runtime);
             if (!foreground || !shade || !timer) return false;

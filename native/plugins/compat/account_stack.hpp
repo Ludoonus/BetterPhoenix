@@ -8,15 +8,17 @@ namespace bp::compat::panel {
 // row. Notices and unpositioned documents each flow down from their own
 // origin. Toasts stay centered on their requested edge. Explicit CSS
 // positioning, dialogs and sprites do not participate.
-// The first visible panel owns the first slot regardless of focus or z-order.
+// Voice status lines sit closest to the native voice controls. Within
+// each group arrival order is independent of focus and z-order.
 class PanelStack {
 public:
-    enum class Slot { account, notice, document, toastTop, toastBottom };
+    enum class Slot { account, voice, notice, document, toastTop, toastBottom };
     static constexpr LONG toastInset=40, toastGap=10;
 private:
     Slot slot_=Slot::account;
     static constexpr auto extentKey=L"BetterPhoenix.PanelExtent";
     static const wchar_t* key(Slot type) {
+        if (type==Slot::voice) return L"BetterPhoenix.VoiceOrder";
         if (type==Slot::toastTop) return L"BetterPhoenix.ToastTopOrder";
         if (type==Slot::toastBottom) return L"BetterPhoenix.ToastBottomOrder";
         if (type==Slot::notice) return L"BetterPhoenix.NoticeOrder";
@@ -35,6 +37,22 @@ private:
     }
     static bool earlier(HWND a,ULONG_PTR stamp,HWND b,ULONG_PTR other) {
         return stamp<other || (stamp==other && reinterpret_cast<ULONG_PTR>(a)<reinterpret_cast<ULONG_PTR>(b));
+    }
+    // A new status line can precede an existing account panel. That
+    // worker has no predecessor to watch yet. Wake its normal layout path
+    // once on a change, never for a window drag or an animation tick.
+    void wakeAccountPanels() const {
+        if (slot_!=Slot::voice || !client_ || !notify_ || !message_) return;
+        HWND peer=GetWindow(client_,GW_HWNDPREV);
+        for (unsigned i=0;peer && i<64;++i,peer=GetWindow(peer,GW_HWNDPREV)) {
+            if (!belongsToClient(peer,client_)) break;
+            if (!GetPropW(peer,key(Slot::account)) || !IsWindowVisible(peer)) continue;
+            const auto target=static_cast<HWND>(GetPropW(peer,display::firstFrameTarget));
+            wchar_t name[64]{};
+            if (target && GetWindowThreadProcessId(peer,nullptr)==GetWindowThreadProcessId(target,nullptr) &&
+                GetClassNameW(target,name,64)>0 && !lstrcmpW(name,display::workerClass))
+                PostMessageW(target,message_,TRUE,0);
+        }
     }
     void watch(HWND peer) {
         if (predecessor_==peer) return;
@@ -71,6 +89,7 @@ public:
         if (layer_ && GetWindowThreadProcessId(layer_,nullptr)==GetCurrentThreadId()) {
             RemovePropW(layer_,key());
             RemovePropW(layer_,extentKey);
+            wakeAccountPanels();
         }
         layer_=client_=notify_=nullptr;
         changed_=false;
@@ -90,9 +109,11 @@ public:
         if (!changed_) return;
         changed_=false;
         WindowEvent::geometryChanged(layer_);
+        wakeAccountPanels();
     }
     bool reserve(HWND window,HWND client,HWND notify,UINT message,LONG height,RECT& anchor,Slot slot=Slot::account) {
-        auto room=slot==Slot::account ? anchor.top : anchor.bottom-anchor.top;
+        const bool account=slot==Slot::account || slot==Slot::voice;
+        auto room=account ? anchor.top : anchor.bottom-anchor.top;
         const bool toast=slot==Slot::toastTop || slot==Slot::toastBottom;
         const auto otherEdge=slot==Slot::toastTop ? Slot::toastBottom : Slot::toastTop;
         bool shared=false;
@@ -113,15 +134,18 @@ public:
         if (!mine) return false;
         HWND nearest{};
         ULONG_PTR last{};
+        bool nearestIsVoice=false;
         LONG offset{};
         HWND peer=GetWindow(client,GW_HWNDPREV);
         for (unsigned i=0;peer && i<64;++i,peer=GetWindow(peer,GW_HWNDPREV)) {
             if (peer==window) continue;
             if (!belongsToClient(peer,client)) break;
             auto stamp=order(peer);
+            const bool voice=slot==Slot::account && !stamp;
+            if (voice) stamp=reinterpret_cast<ULONG_PTR>(GetPropW(peer,key(Slot::voice)));
             const bool opposite=toast && !stamp;
             if (opposite) stamp=reinterpret_cast<ULONG_PTR>(GetPropW(peer,key(otherEdge)));
-            if (!stamp || !earlier(peer,stamp,window,mine) || !IsWindowVisible(peer)) continue;
+            if (!stamp || (!voice && !earlier(peer,stamp,window,mine)) || !IsWindowVisible(peer)) continue;
             RECT frame{};
             if (!GetWindowRect(peer,&frame) || frame.bottom<=frame.top) continue;
             if (frame.bottom-frame.top>2048) return false;
@@ -135,7 +159,12 @@ public:
                 continue;
             }
             offset+=space;
-            if (!nearest || earlier(nearest,last,peer,stamp)) { nearest=peer; last=stamp; }
+            if (!nearest || (nearestIsVoice && !voice) ||
+                (nearestIsVoice==voice && earlier(nearest,last,peer,stamp))) {
+                nearest=peer;
+                last=stamp;
+                nearestIsVoice=voice;
+            }
         }
         if (offset>room-height) return false;
         const auto extent=reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(offset+height));
@@ -144,7 +173,7 @@ public:
             changed_=true;
         }
         watch(nearest);
-        const bool upwards=slot==Slot::account || slot==Slot::toastBottom;
+        const bool upwards=account || slot==Slot::toastBottom;
         OffsetRect(&anchor,0,upwards ? -offset : offset);
         return true;
     }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Loaded on first access to React, in the same worker as the original plugin.
 import * as React from "react";
+import { statusSurfaces } from "./status-surfaces";
 import { showNotice, clearNotices } from "./notices";
 import { alert, showConfirmationModal, clearModals } from "./modals";
 import { openSettings, buildSettingItem, buildSettingsPanel, showChangelogModal } from "./bd-settings";
@@ -58,15 +59,17 @@ const ReactDOM = {
 };
 
 export function load(installEventHandler = true) {
+    const surfaces = installEventHandler ? statusSurfaces() : undefined;
     if (installEventHandler) document.commitEvent = (node, prop, value) => {
         commit(() => node.props[prop](value));
         return true;
     };
     return {
-        React, ReactDOM, hooks, showNotice, alert, showConfirmationModal,
+        React, ReactDOM, hooks, showNotice, alert, showConfirmationModal, surfaces,
         get ReactUtils() { return require("./bd-react").ReactUtils; },
         openSettings, buildSettingItem, buildSettingsPanel, showChangelogModal, Components,
         dispose() {
+            surfaces?.clear();
             clearModals();
             clearNotices();
             let error;

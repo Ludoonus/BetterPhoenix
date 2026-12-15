@@ -1780,14 +1780,16 @@ void verifyManagedMusic(const fs::path& exe, DWORD secondPid) {
 
 auto findDialogControl(HWND dialog,const wchar_t* name) {
     Microsoft::WRL::ComPtr<IAccessible> reader;
-    require(SUCCEEDED(AccessibleObjectFromWindow(dialog,static_cast<DWORD>(OBJID_CLIENT),IID_PPV_ARGS(&reader))),
-        "Missing native form accessibility");
     VARIANT child{};
     child.vt=VT_I4;
-    // An accessibility action posts input to the next worker tick. Wait
-    // for the requested control, without repeating any action.
+    // A posted action can replace the control list on the next worker
+    // tick. A reader for the previous list stays empty by design. Reopen
+    // the current list on each poll, without repeating the action.
     const auto deadline=GetTickCount64()+1800;
     do {
+        reader.Reset();
+        require(SUCCEEDED(AccessibleObjectFromWindow(dialog,static_cast<DWORD>(OBJID_CLIENT),IID_PPV_ARGS(&reader))) && reader,
+            "Missing native form accessibility");
         long count{};
         require(reader->get_accChildCount(&count)==S_OK,"Unreadable settings");
         for (child.lVal=1;child.lVal<=count;++child.lVal) {

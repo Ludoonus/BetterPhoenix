@@ -144,10 +144,11 @@ inline bool windowReservations(HWND client) {
         PanelStack claim;
         ~Surface() { claim.reset(); if (w) DestroyWindow(w); }
     };
-    auto place=[&](Surface& item,int top,int height=80) {
+    using Slot=PanelStack::Slot;
+    auto place=[&](Surface& item,int top,int height=80,Slot slot=Slot::account) {
         RECT row{8,480,328,540};
         if (!item.w || !SetLayeredWindowAttributes(item.w,0,255,LWA_ALPHA) ||
-            !item.claim.reserve(item.w,client,nullptr,0,height,row) || row.top-height!=top) return false;
+            !item.claim.reserve(item.w,client,nullptr,0,height,row,slot) || row.top-height!=top) return false;
         return SetWindowPos(item.w,nullptr,0,0,320,height,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOZORDER) &&
             placeLayer(item.w,client,{origin.x+row.left,origin.y+top},true,false);
     };
@@ -168,7 +169,6 @@ inline bool windowReservations(HWND client) {
     // the second panel merely moved. Notification order is independent
     // from z-order, and a separate notice stack consumes its own space.
     constexpr UINT changed=WM_APP+0x5f0;
-    using Slot=PanelStack::Slot;
     const auto flow=[&](Surface& item,LONG top,LONG h=36,Slot type=Slot::document) {
         RECT area{20,20,340,350};
         if (!item.w || !SetLayeredWindowAttributes(item.w,0,255,LWA_ALPHA) ||
@@ -193,6 +193,21 @@ inline bool windowReservations(HWND client) {
     firstDoc.claim.reset();
     if (!flow(finalDoc,20)) return false;
     std::puts("PASS independent panel stacks, resize, chained movement and hide notification");
+    // The player is already visible when a voice connection opens. Later
+    // status lines go next to the active call, even with multiple players.
+    {
+        Surface player,status,secondStatus;
+        if (!place(player,300,100) || !place(status,458,22,Slot::voice) ||
+            !place(third,378) || !place(player,278,100) ||
+            !place(secondStatus,430,28,Slot::voice) || !place(third,350) || !place(player,250,100) ||
+            !place(status,446,34,Slot::voice) || !place(secondStatus,418,28,Slot::voice) ||
+            !place(third,338) || !place(player,238,100)) return false;
+        ShowWindow(status.w,SW_HIDE);
+        if (!place(secondStatus,452,28,Slot::voice) || !place(third,372) || !place(player,272,100)) return false;
+        secondStatus.claim.reset();
+        if (!place(third,400) || !place(player,300,100)) return false;
+        std::puts("PASS later voice rows precede account panels, grow, hide and release their space");
+    }
 
     LayerOcclusion clip;
     const RECT slot{8,400,328,480};
@@ -253,6 +268,7 @@ inline bool windowReservations(HWND client) {
 
 // The real client uses a different process. Exercise that code path too,
 // with an offscreen peer launched from this exact test executable.
+inline constexpr UINT testVoiceControl=WM_APP+0x2a1;
 inline int motionClient(bool withAccount=false) {
     const auto w=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,L"Static",L"",WS_POPUP,
         -24000,-23000,760,790,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -269,10 +285,29 @@ inline int motionClient(bool withAccount=false) {
         }
     }
     ShowWindow(w,SW_SHOWNOACTIVATE);
-    const auto stop=GetTickCount64()+15000;
+    const auto stop=GetTickCount64()+20000;
     while (IsWindow(w) && GetTickCount64()<stop) {
         MSG message{};
         while (PeekMessageW(&message,nullptr,0,0,PM_REMOVE)) {
+            if (withAccount && message.hwnd==w && message.message==testVoiceControl) {
+                const auto group=GetDlgItem(w,77);
+                if (!group) return 4;
+                // A real native provider supplies the role, visibility and
+                // scope. No user interaction or Discord process is involved.
+                for (auto owner:{group,w}) {
+                    if (auto prev=GetDlgItem(owner,78)) DestroyWindow(prev);
+                }
+                const auto mode=message.wParam;
+                if (mode) {
+                    const auto name=mode==2 ? L"Leave Voice" : mode==3 ? L"Leave Call" :
+                        mode==4 ? L"Disconnect device" : L"Disconnect";
+                    if (!CreateWindowExW(0,mode==6 ? L"Static" : L"Button",name,
+                            WS_CHILD|(mode==7 ? 0 : WS_VISIBLE)|(mode==8 ? WS_DISABLED : 0),
+                            8,2,98,13,mode==5 ? w : group,
+                            reinterpret_cast<HMENU>(UINT_PTR{78}),GetModuleHandleW(nullptr),nullptr)) return 5;
+                }
+                continue;
+            }
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }

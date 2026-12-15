@@ -2,6 +2,18 @@
 
 The goal is plug-and-play support for original BetterDiscord and Vencord addons on native Phoenix. Only unchanged addons that meet the [compatibility requirements](../PLAN.md#what-counts-as-compatible) count as supported. The [plan](../PLAN.md) defines the milestones. The [Vencord inventory](COMPATIBILITY_BACKLOG.csv) and [BetterDiscord inventory](BETTERDISCORD_BACKLOG.csv) are worklists.
 
+## Voice panel checks
+
+[CallTimer](https://github.com/Vendicated/Vencord/tree/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/callTimer) ran from the pinned Vencord archive and as a standalone source folder. [CallTimeCounter](https://github.com/KingGamingYT/CallTimeCounter/blob/204b6a3dbec25d227c0f47f13cb85be9c8612ff1/CallTimeCounter.plugin.js) ran through the BetterDiscord importer. Both plugins render their own elapsed time. The native host supplies the [connection signal and shared layout](VENCORD_COMPAT.md#placement-in-phoenix).
+
+The [Windows test](../native/plugins/compat/voice_status_tests.hpp) uses an independent process with an accessible account group. It changes the leave control, checks actual text and pixels, confirms disconnection and rejoin, and exercises stop and same-turn replacement. A third test runs both timers with the original SpotifyControls, checks movement, resize and removal, and saves [the resulting frame](../assets/screenshots/voice-stack.png). No live Discord call or remote player is involved. Native voice controls and the channel list keep their original Phoenix layout.
+
+After a Windows build and package, provide the [tested archive](LOCAL_PLUGINS.md#browse-vencord) and the original `CallTimeCounter.plugin.js` file. The runner checks both inputs before executing them.
+
+```powershell
+npm run package:check -- --vencord-zip .\Vencord.zip --inspect-runtime --vencord-files --check-visuals --bd-voice .\CallTimeCounter.plugin.js
+```
+
 ## Panel clipping and accessibility
 
 An offscreen test placed a button across the right and bottom of its container. Before the [overflow fix](VENCORD_COMPAT.md#keep-content-inside-a-plugin-panel), all three sample pixels showed the button and all three clicks reached it. With clipping enabled, the two points outside the container showed the control beneath and clicked that control. A visible portion of a cropped slider returned 45 at the expected point on a 0–100 track. [Repeat these checks](../native/plugins/compat/panel_clip_tests.hpp) with the normal Windows test build.
@@ -146,10 +158,11 @@ The [runtime inventory](research/VENCORD_RUNTIME.tsv) uses the [same source snap
 | --- | ---: | --- |
 | Compile source | 168 / 168 | The original entry and its resolved modules passed the importer. |
 | Evaluate entry | 168 / 168 | The worker loaded the module. |
-| Ordinary start and stop | 23 / 168 | The worker completed its lifecycle without registering a local draft or keyboard listener. |
+| Ordinary start and stop | 23 / 168 | The worker completed its lifecycle without registering a local draft, keyboard listener or voice panel. |
 | Key listener | 2 / 168 | WebKeybinds and F8Break registered and removed listeners. F8Break needs browser DevTools. |
 | Local draft | 6 / 168 | Six additional entries registered a draft action and stopped cleanly. |
-| Settings available | 19 / 168 | Four of the six draft entries and 15 other running entries offered settings. |
+| Voice panel | 1 / 168 | CallTimer registered a [conditional panel](#voice-panel-checks) and shut down. |
+| Settings available | 20 / 168 | Four of the six draft entries and 16 other running entries offered settings. |
 | Commands available | 4 / 168 | Four workers registered ten local command paths. |
 | Configure before activation | 97 / 168 | The isolated editor rendered controls. Two more editors rendered partially. |
 

@@ -18,17 +18,29 @@ inline constexpr UINT accessAction = WM_APP + 92;
 struct Controls {
     HWND window = nullptr;
     Microsoft::WRL::ComPtr<IAccessible> provider;
+    // Keep the low bit of a posted request for focus. No COM pointer or
+    // owning allocation crosses either message queue.
+    ULONG_PTR generation = 2;
+    bool accepts(ULONG_PTR request) const {
+        return provider && (request & ~ULONG_PTR{1})==generation && window && IsWindowVisible(window);
+    }
 
-    void bind(HWND next) {
-        if (window==next) return;
+    // Windows can re-enter WM_GETOBJECT during a disconnect. Invalidate
+    // both identity and lookup first. A retained interface then stays empty
+    // even if the HWND or a 1-based child position is reused.
+    void retire() {
+        if (!provider) return;
         const auto previous=window;
         window=nullptr;
-        // Invalidate the previous identity before Windows can ask for it
-        // again. A retained reference must never act on a new surface.
-        if (provider) {
-            provider.Reset();
-            if (previous) UiaReturnRawElementProvider(previous,0,0,nullptr);
-        }
+        generation+=2;
+        if (!generation) generation=2;
+        provider.Reset();
+        if (previous) UiaReturnRawElementProvider(previous,0,0,nullptr);
+        window=previous;
+    }
+    void bind(HWND next) {
+        if (window==next) return;
+        retire();
         window=next;
     }
     std::vector<HitArea> items;
@@ -47,6 +59,8 @@ struct Controls {
                 return a.control==b.control && a.role==b.role;
             });
         const bool moved = focus!=selected || changed;
+        // Redraws of names, bounds, values and focus preserve identity.
+        if (changed) retire();
         items.swap(next);
         focus = selected;
         if (changed) NotifyWinEvent(EVENT_OBJECT_REORDER,window,OBJID_CLIENT,CHILDID_SELF);
@@ -101,7 +115,9 @@ class AccessiblePanel final : public IAccessible {
         if (!focus && item.rangeId) return S_FALSE;
         const auto control=item.control;
         if (focus && GetForegroundWindow()!=s->window && !SetForegroundWindow(s->window)) return E_FAIL;
-        return PostMessageW(s->window,accessAction,control,focus?1:0) ? S_OK : E_FAIL;
+        if (s->provider.Get()!=this || !s->window || !IsWindowVisible(s->window)) return E_FAIL;
+        const auto request=static_cast<LPARAM>(s->generation | (focus?1u:0u));
+        return PostMessageW(s->window,accessAction,control,request) ? S_OK : E_FAIL;
     }
 public:
     static LRESULT result(WPARAM wp, const std::shared_ptr<Controls>& controls) {

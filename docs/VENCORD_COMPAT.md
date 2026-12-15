@@ -151,7 +151,13 @@ The [dialog](../native/plugins/compat/vencord/plugin-settings.jsx) supports orig
 
 The Windows checks drive the complete SpotifyControls, ReplaceGoogleSearch, FixSpotifyEmbeds, TextReplace and CustomCommands packages. Some tests supply local menu, draft or command handlers. Only the [live checks](IMPLEMENTATION_STATUS.md#original-vencord-settings) establish what works in the Phoenix window.
 
-The [mount adapter](../native/plugins/compat/vencord/mount.js) recognizes one Discord surface, the account panel, by its localization key. It reads the component name and the prop for the original component from a plugin's wrapper replacement. The desktop UI test uses a different method and prop from SpotifyControls and includes an unrelated method that throws if called. The adapter treats the native account row as already present. It cannot supply a React representation of that row, execute arbitrary Webpack replacements or resize the native sidebar. The host [stacks its own panels](#placement-in-phoenix) against the measured account group.
+The [mount adapter](../native/plugins/compat/vencord/mount.js) recognizes two types of component declarations. It reads the method name and prop from an account wrapper found by its localization key. For a child appended to `RTCConnectionMenu`, it maps the declared prop names to ordinary paths under `this.props`. It passes the resulting props to the original React component. Computed expressions, duplicate keys, prototype paths and calls are rejected. No replacement text is evaluated. The [tests](../native/plugins/compat/voice_status_tests.hpp) use unrelated method and prop names in addition to unchanged plugins.
+
+BetterDiscord’s [link module](../native/plugins/compat/vencord/status-surfaces.jsx) exposes a local React link and the connection status roles to `BdApi.Webpack`. A patch on the link’s render method can append a node. Removing the final patch retires that mount. Replacing the patch within the same settings callback creates a new subscription. A component that fails during connection gets another attempt on a new mount or connection.
+
+Both APIs share a [voice surface](../native/plugins/compat/vencord/native-surfaces.js). A visible, enabled leave button in a verified account group provides a presence signal. The worker assigns a temporary local channel ID for that observed connection. `SelectedChannelStore.getVoiceChannelId()` returns it or `null`. `VoiceStateStore.getVoiceStateForChannel(id)` returns the matching local state. The signal carries no real guild, channel, member or account IDs, call history or audio. A continuous leave button cannot identify a channel switch. [Setup and detection limits](LOCAL_PLUGINS.md#show-call-duration)
+
+Phoenix draws its own account and voice controls. BetterPhoenix [stacks its own panels](#placement-in-phoenix) against that group, with the status rows closest to the group. It cannot resize the native sidebar or execute arbitrary Webpack patches.
 
 ### Shared appearance and controls
 
@@ -556,7 +562,7 @@ Set [`object-position`](https://www.w3.org/TR/css-images-3/#the-object-position)
 
 ### Keep content inside a plugin panel
 
-In v0.1.39 the worker respects `overflow: hidden` and `overflow: clip` on plugin containers. Both crop descendants to the rectangular padding box. A nested container keeps the intersection of all its parents. The [original SpotifyControls stylesheet](../plugins/spotify-controls-js/upstream/spotifyStyles.css) uses this for its title block. The same rules work in imported CSS and **Quick CSS**. Use `overflow: visible` to undo an earlier clip.
+In v0.1.40 the worker respects `overflow: hidden` and `overflow: clip` on plugin containers. Both crop descendants to the rectangular padding box. A nested container keeps the intersection of all its parents. The [original SpotifyControls stylesheet](../plugins/spotify-controls-js/upstream/spotifyStyles.css) uses this for its title block. The same rules work in imported CSS and **Quick CSS**. Use `overflow: visible` to undo an earlier clip.
 
 The [shared layout](../native/plugins/compat/panel_clip.inc) uses the visible area for clicks, hover, keyboard focus, tooltips, drag targets and accessible control bounds. A cropped slider still uses its full track to calculate values. The [Windows tests](../native/plugins/compat/panel_clip_tests.hpp) compare pixels and click callbacks on both sides of a clip, restore the original tree and check nested opacity and a partially hidden slider.
 

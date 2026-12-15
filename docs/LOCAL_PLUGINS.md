@@ -21,7 +21,7 @@ Available in v0.1.16 and later. On earlier versions, use [Install from a ZIP](#i
 3. Choose **Install plugin** to import just that entry and its dependencies. The original plugin stays disabled until you review it and choose **Enable**. For the player, start playback and [choose a music source](#choose-a-music-source). For Oneko, disable any other copy first.
 4. **Back** returns to your library. **Ctrl+F** focuses search. **Enter** or **↓** moves to a list of matches. **Enter** on a selected row or a unique search installs it. **Esc** clears the search, then goes back.
 
-Use the list beside search to narrow the results. **Startup passed** shows plugins that started and stopped in isolation. **Local drafts** shows entries that work in a separate [draft window](#use-a-local-draft). **Key listeners** lists plugins that registered and removed a keyboard handler. [Check which actions work](#vencord-keyboard-listeners). **Active settings** includes entries from all three groups when they offer a settings panel. **Commands found** lists plugins with registered local commands. **Startup blocked** shows entries that failed to load, start or stop. Select one for the first known reason.
+Use the list beside search to narrow the results. **Startup passed** shows plugins that started and stopped in isolation. **Local drafts** shows entries that work in a separate [draft window](#use-a-local-draft). **Key listeners** lists plugins that registered and removed a keyboard handler. [Check which actions work](#vencord-keyboard-listeners). **Voice panel** lists plugins that need a [visible voice connection](#show-call-duration). **Active settings** includes entries from all four groups when they offer a settings panel. **Commands found** lists plugins with registered local commands. **Startup blocked** shows entries that failed to load, start or stop. Select one for the first known reason.
 
 These results come from the [tested Vencord ZIP](research/VENCORD_RUNTIME.tsv). No plugin runs when you filter or search. An offline test has no live Discord events or media session, so a pass cannot promise in-client behavior and a failure may depend on the available providers. You can still install any entry. Separately imported files do not inherit a result from a matching name.
 
@@ -186,6 +186,29 @@ Drag the Phoenix window and open the arrow beside the microphone or headphones. 
 
 BetterPhoenix makes room for its own account panels. In a call the player can still sit above the voice controls. See [placement in Phoenix](VENCORD_COMPAT.md#placement-in-phoenix) and [a shared panel palette](GETTING_STARTED.md#give-plugin-panels-a-shared-palette).
 
+### Show call duration
+
+In v0.1.40, choose one of these original plugins.
+
+- **Vencord**. Open **Plugins → Browse Vencord**, choose **Voice panel** and select **CallTimer → Install plugin**.
+- **BetterDiscord**. Save the reviewed [CallTimeCounter 1.0.3 source](https://github.com/KingGamingYT/CallTimeCounter/blob/204b6a3dbec25d227c0f47f13cb85be9c8612ff1/CallTimeCounter.plugin.js) as `CallTimeCounter.plugin.js`. Choose **Plugins → Add plugin…** and select that file.
+
+Open **Plugins**, review the plugin’s access and choose **Enable**. Keep BetterPhoenix running. On a supported layout, the timer appears above the account controls while Phoenix shows a recognized leave button. Leaving hides it. If you turn both plugins on, you’ll see two timers. Disable one to remove its row.
+
+The timer starts when BetterPhoenix detects the call. Enabling a plugin midway through a call won’t recover earlier time. A direct channel switch can keep the same timer if the leave control stays visible. English **Disconnect**, **Leave Call** and **Leave Voice** button labels are recognized in the account group. A different language, missing button or hidden group can prevent detection.
+
+![Original SpotifyControls, CallTimeCounter and CallTimer running together in a Windows test window](../assets/screenshots/voice-stack.png)
+
+This [Windows test](IMPLEMENTATION_STATUS.md#voice-panel-checks) used a silent local player and simulated connection changes. A live Phoenix call still needs verification. The timers and player reserve space for each other above Phoenix’s existing controls. The channel list can extend behind them.
+
+To change the color of a timer that uses the connected voice color, open **Quick CSS**, add the following rule and save. Remove it to restore your previous color.
+
+```css
+.bp-voiceStatus {
+  --text-voice-connected: #7bdca2;
+}
+```
+
 ### Change plugin settings
 
 Go to **Plugins**, select an enabled plugin and choose **Settings**. For Vencord, the plugin declares its choices with `definePluginSettings`. Click **On** or **Off** to change a switch. For text, numbers and menus, change one field and choose **Apply**. If the plugin requests a restart, choose **Back to plugins → Reload**.
@@ -252,7 +275,7 @@ From v0.1.16, the preview responds while BetterPhoenix saves. You can switch aga
 
 **From the manager.** Select a running plugin in **Plugins** and press **F1–F24** or **Ctrl+Shift+letter**. Check **Ctrl** and **Shift** next to the letter in the plugin's own settings. The search box stays a text field.
 
-**From Phoenix in v0.1.39.** To use the same shortcut in Discord, keep BetterPhoenix running. This is optional and off by default.
+**From Phoenix in v0.1.40.** To use the same shortcut in Discord, keep BetterPhoenix running. This is optional and off by default.
 
 1. Enable a single-file BetterDiscord plugin or an imported Vencord plugin that listens for key events. Check which shortcut the plugin uses.
 2. Choose **Details**, select that same key and click **Allow in Phoenix**. Read the plugin name and key before you approve. Only one plugin can own a key.
@@ -262,7 +285,7 @@ Windows reserves the approved shortcuts only when the selected Phoenix window ha
 
 ### Vencord keyboard listeners
 
-In v0.1.39, **Plugins → Browse Vencord → Key listeners** shows entries that registered a key handler and removed it on shutdown. This result covers the listener. Check the action before enabling a plugin.
+In v0.1.40, **Plugins → Browse Vencord → Key listeners** shows entries that registered a key handler and removed it on shutdown. This result covers the listener. Check the action before enabling a plugin.
 
 ![The Key listeners filter in BetterPhoenix with WebKeybinds selected](../assets/screenshots/key-listeners.png)
 
@@ -409,7 +432,7 @@ Versions 0.1.8 and later expose the same helpers on `BdApi.Utils` and `new BdApi
 
 The helpers operate on plugin-provided values. Tree searches skip cycles. Settings merges copy own enumerable keys and skip `__proto__`. Timers use the worker tick. The [upstream utility API](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/utils.ts) also exposes module loading features that require a compatible module provider.
 
-Starting in v0.1.39, a plugin can use `BdApi.Utils.cache(factory)` to resolve an object once, read it through the returned function or its `get` property, and invalidate it with `reset()`. The cache distinguishes a stored `undefined` from a missing value. The companion `cache.proxy` resolves an object, function or class when used. Both support a positive integer call limit.
+Starting in v0.1.40, a plugin can use `BdApi.Utils.cache(factory)` to resolve an object once, read it through the returned function or its `get` property, and invalidate it with `reset()`. The cache distinguishes a stored `undefined` from a missing value. The companion `cache.proxy` resolves an object, function or class when used. Both support a positive integer call limit.
 
 A plugin can extend `BdApi.Utils.Store` to coordinate local views. Listeners subscribe through `addChangeListener`, unsubscribe through its return value or `removeChangeListener`, and run when the plugin calls `emitChange()`. These stores only see data the plugin provides. They do not grant access to Discord account state.
 
@@ -461,11 +484,11 @@ See [module discovery](VENCORD_COMPAT.md#module-discovery) for supported lookup 
 
 Vencord plugins can declare a `flux` object or import `FluxDispatcher` from `@webpack/common`. BetterDiscord plugins can use `BdApi.Webpack.getByKeys("dispatch", "subscribe")`. Both expose the same dispatcher inside a worker. An event sent by one worker stays there. The host delivers native events separately to each eligible plugin.
 
-The dispatcher supports `subscribe`, `unsubscribe`, `dispatch`, `wait` and `isDispatching`. It takes a snapshot of listeners for each event, runs them in registration order and queues nested dispatches. A handler added during a callback starts receiving subsequent events. Removing a handler leaves the current snapshot intact. The host logs synchronous errors and rejected handler promises and clears subscriptions on shutdown. A worker can register up to 4,096 subscriptions and process up to 1,024 actions and deferred callbacks per dispatch chain.
+The dispatcher supports `subscribe`, `unsubscribe`, `dispatch`, `wait` and `isDispatching`. In v0.1.40, `register(callback)` returns a token for `unregister(token)`. A callback can run its dependencies first with `waitFor([token])`. Unknown tokens and circular dependencies raise an error. It takes a snapshot of listeners for each event, runs them in registration order and queues nested dispatches. A handler added during a callback starts receiving subsequent events. Removing a handler leaves the current snapshot intact. The host logs synchronous errors and rejected handler promises and clears subscriptions on shutdown. A worker can register up to 4,096 subscriptions and process up to 1,024 actions and deferred callbacks per dispatch chain.
 
 To read current playback metadata, see [media store access](VENCORD_COMPAT.md#media-store-and-share-commands). The Windows player can supply titles and artwork without a Spotify track ID. Live chat sharing remains unavailable.
 
-The native event source currently supplies `SPOTIFY_PLAYER_STATE` from the Windows media provider. Channel, account, stream, message and voice events still need their own native providers. A plugin can register those names, but registering a handler alone cannot make those events arrive.
+The Windows media provider supplies `SPOTIFY_PLAYER_STATE`. A plugin with a [voice panel](#show-call-duration) can also receive `RTC_CONNECTION_STATE` with `RTC_CONNECTED` or `RTC_DISCONNECTED`. This reports a local change in the visible controls. Channel, account, stream, message and individual voice member events still need their own native providers. A plugin can register those names, but registering a handler alone cannot make those events arrive.
 
 - The [Vencord example](../tests/fixtures/flux/vencord/index.ts) declares a player-state handler. New imports requesting only that event receive read access. The importer identifies control requests through a literal `vcSpotifyMarker` lookup using `findByProps` or `findByPropsLazy`. Reimport older sources to refresh their access labels.
 - The [BetterDiscord example](../tests/fixtures/flux/betterdiscord/index.js) uses a [JavaScript folder manifest](../tests/fixtures/flux/betterdiscord/plugin.json) with `capabilities: 8` for read-only media access. A standalone `.plugin.js` can dispatch local events and has no media permission.

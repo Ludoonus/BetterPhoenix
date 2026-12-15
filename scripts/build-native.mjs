@@ -504,6 +504,7 @@ async function build(config) {
             !spotifyLive.stdout.includes('PASS native focused row yields only the overlapping slot and preserves menu cutouts') ||
             !spotifyLive.stdout.includes('PASS sustained account movement expiry resize changed controls and recovery') ||
             !spotifyLive.stdout.includes('PASS independent panel stacks, resize, chained movement and hide notification') ||
+            !spotifyLive.stdout.includes('PASS later voice rows precede account panels, grow, hide and release their space') ||
             !spotifyLive.stdout.includes('PASS account padding blocks hidden clicks, wheel reveals list, same window and restored hits') ||
             !spotifyLive.stdout.includes('PASS native layer stack resize retirement and 100 menu cutouts without GDI growth') ||
             !spotifyLive.stdout.includes('PASS original account surface fallback, scoped class, transparent host and variable pixels'))
@@ -553,6 +554,7 @@ async function build(config) {
             !bd.stdout.includes('PASS BetterDiscord notice pixels native action close timeout idempotence and shutdown') ||
             !bd.stdout.includes('PASS elapsed timer independent of input frames') ||
             !bd.stdout.includes('PASS BetterDiscord key cancellation focus CSS range accessibility replacement cleanup') ||
+        !bd.stdout.includes('PASS independent UIA and MSAA readers retire a replaced button and only activate the current control') ||
             !bd.stdout.includes('PASS native store identity isolation immutable track stop read-only imports command rejection rollback') ||
             !bd.stdout.includes('PASS plugin disabled after concurrent database writer released') ||
             !bd.stdout.includes('PASS plugin switch waits for schema and writer locks and retires worker') ||
@@ -568,6 +570,7 @@ async function build(config) {
             !bd.stdout.includes('PASS local appearance palette and gradient initial mode coalesced changes store and media listeners') ||
             !bd.stdout.includes('PASS shared module discovery Vencord lazy hooks BetterDiscord keyed patch bulk missing and isolation') ||
             !bd.stdout.includes('PASS Flux declarations shared lookup order mutation isolation errors cleanup restart read-only media') ||
+            !bd.stdout.includes('PASS Flux dispatch tokens, dependencies, cycles, nested actions and removal') ||
             !bd.stdout.includes('PASS BetterDiscord Patcher bound static ordering dispatcher cleanup isolation reload') ||
             !bd.stdout.includes('PASS linked plugins metadata missing cycle approval rollback restart reverse shutdown removal') ||
             !bd.stdout.includes('PASS linked versions compare, reject before startup, confirm, restart and retire incompatible reload') ||

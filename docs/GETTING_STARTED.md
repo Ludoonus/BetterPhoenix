@@ -350,7 +350,7 @@ The manager supports `[aria-current="page"]` with or without the `a` prefix, a w
 
 #### Style one edge
 
-In v0.1.39, replace the outline rule with the following example to put a narrow pink stripe on the left and a blue stripe on the right.
+In v0.1.40, replace the outline rule with the following example to put a narrow pink stripe on the left and a blue stripe on the right.
 
 ```css
 :root { --stripe: #f777a0; }
@@ -524,6 +524,8 @@ A conditional rule can change the layout of a plugin panel. It cannot resize Dis
 2. In BetterDiscord, type a name, author or description. Select **Plugins** or **Themes** to narrow the list. Check the filename, GitHub project and revision below the list.
 3. Choose **Download for review**. Check the author and name read from the file. Choose **Cancel** to return to the list or **Import 1** to keep your selection. New items start disabled.
 4. For a plugin, open **Plugins → Details** and review its access before enabling it. For a theme, choose **Enable** in **Themes**, then **Save and apply**. A theme with imports may also need [linked styles](#install-and-manage-themes).
+
+To see how long you’ve been in a call, [install a call timer](LOCAL_PLUGINS.md#show-call-duration). You can use either plugin format.
 
 Opening Discover alone makes no catalog request. The BetterDiscord browser asks `api.betterdiscord.app` for the list. Download for review asks `raw.githubusercontent.com` for one file at the listed revision. Linked styles and wallpaper images require separate actions. A listing says what is available upstream. See [compatibility](COMPATIBILITY.md) before relying on an add-on.
 

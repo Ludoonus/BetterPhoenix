@@ -25,6 +25,8 @@ R"MODULES(
             if (extra) for (const [id, value] of extra) yield record(id, value);
             yield record("react", react().React);
             yield record("react-dom", react().ReactDOM);
+            const surfaces = react().surfaces;
+            if (surfaces) for (const [id, value] of surfaces.modules) yield record(id, value);
         }
 
         const hasKeys = (obj, keys) => obj != null && keys.every(key => obj[key] !== undefined);

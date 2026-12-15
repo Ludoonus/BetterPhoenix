@@ -19,7 +19,7 @@ betterUploadButton	pass	failed	-	-	-	none	Could not start the plugin. Error: No 
 betterYoutubeEmbeds.desktop	pass	pass	pass	available	0	controls	-
 biggerStreamPreview	pass	failed	-	-	-	none	Could not start the plugin. Error: Phoenix menu unavailable: user-context. This plugin needs a Discord menu connection.
 blurNsfw	pass	pass	pass	available	0	controls	-
-callTimer	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
+callTimer	pass	voice	pass	available	0	controls	-
 characterCounter	pass	draft	pass	available	0	controls	-
 clearURLs	pass	failed	-	-	-	none	Could not start the plugin. TypeError: This resource is unavailable offline.
 clientTheme	pass	pass	pass	available	0	controls	-

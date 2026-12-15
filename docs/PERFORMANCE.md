@@ -227,6 +227,16 @@ Two offscreen Windows x64 diagnostics used independently imported copies of the 
 
 The measured improvements came from reusing natural text widths across positions, retaining geometry for clock-only updates and caching the alpha masks of short text. A worker can keep up to 48 masks, each at most 98 × 98 bytes. Longer text, complex subtrees and ineligible surfaces use the general renderer. Hiding the test client stopped frame submissions. Stopping the plugin cleared the tree and animation request. These are engineering samples from different randomized runs. They exclude Discord and physical display latency and cannot establish the paired performance targets in the [plan](../PLAN.md#performance-gates-for-every-milestone).
 
+### Retiring hidden and replaced controls
+
+The v0.1.39 development ZIP stayed local. Its one-hour run completed all 100 hide and restore cycles and released 23 of 23 accessibility providers. The test process still had ten Windows USER objects 150 seconds after shutdown, compared with nine at baseline. It ended with three GDI objects and 232 process handles, down from 239. The unchanged gate requires USER and GDI counts to return to baseline and allows at most three extra process handles.
+
+In a four-minute diagnostic, the USER count rose from nine to ten during reads, dropped to eight, then finished at nine. The same five test-process windows remained at every sample. Two 170-second diagnostics each opened 30 external readers. With Microsoft Active Accessibility (MSAA) alone, counts returned to baseline immediately. With UI Automation and MSAA in the external reader, cleanup took 31 seconds. These runs isolate differences in Windows resource use. They cannot identify a specific operating system allocation from the total count.
+
+Two input failures were independently reproducible. An old reader could activate the new button at the same position. An interface retained across a hide could read four controls when the window reappeared. The [worker](../native/plugins/compat/panel_access.hpp) now retires the interface when the ordering, role or identity of a control changes, and when the panel hides. Label, value, position and focus changes keep the same identity.
+
+The [control test](../native/plugins/compat/panel_identity_tests.hpp) checks the name and screen bounds through both APIs. It activates the original button, changes the label, replaces the button and confirms only a fresh reference can activate the replacement. The [paced settings test](../native/plugins/compat/vencord_settings_tests.hpp) also checks that an interface retained across a hide stays empty after restore. The one-hour run still uses all four reader sessions and the 150-second cleanup limit.
+
 ### Worker accessibility cleanup
 
 The local v0.1.37 build failed a second check after the menu test. Its one-hour settings run started with 239 handles and nine USER objects. At the last close Windows counted 259 and 31. After 150 seconds it still counted 247 and 26. All 995 BetterPhoenix accessibility objects had been released. That alone did not satisfy the Windows resource limits.

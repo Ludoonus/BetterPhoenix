@@ -286,14 +286,14 @@ struct JsCompatRuntime::Impl {
     bool userAction = false;
 
     std::shared_ptr<panel::Controls> controls;
-    struct Key { const char* type; uint32_t control; };
+    struct Key { const char* type; uint32_t control; ULONG_PTR request; };
     std::vector<Key> keys;
     bool keyboard = false;
     uint32_t dialogId = 0;
     int wheelDelta = 0;
     panel::DialogBackdrop backdrop{[this] { queueKey("key:Escape"); }};
-    void queueKey(const char* type, uint32_t control = 0) {
-        if (keys.size() < 32) keys.push_back({type,control});
+    void queueKey(const char* type, uint32_t control = 0, ULONG_PTR request = 0) {
+        if (keys.size() < 32) keys.push_back({type,control,request});
         requestInputFrame();
     }
     void endFocus() {
@@ -422,6 +422,9 @@ struct JsCompatRuntime::Impl {
         auto pending=std::move(keys);
         keys.clear();
         for (const auto& key:pending) {
+            // A hide or replacement may occur after window dispatch but
+            // before the next script tick.
+            if (key.control && (!controls || !controls->accepts(key.request))) continue;
             const bool dialogEvent=dialogId && (!strcmp(key.type,"key:Escape") ||
                 !strcmp(key.type,"key:WheelUp") || !strcmp(key.type,"key:WheelDown"));
             if (!keyboard && !key.control && !dialogEvent && strcmp(key.type,"key:blur")) continue;
@@ -450,6 +453,39 @@ struct JsCompatRuntime::Impl {
     // height in the stack. Subsequent input reaches Phoenix directly.
     bool pausedForList{};
     bool accountSlot{};
+    // Bind the component to a single visible native surface. Do not call
+    // into JS on a timer when its presence has not changed.
+    // A settings callback can replace the mount without a client or
+    // connection change. Never carry a subscription across mount IDs.
+    uint32_t voiceMount{};
+    HWND voiceClient{},failedVoice{};
+    void resetVoice(uint32_t mount=0) {
+        voiceClient=failedVoice=nullptr;
+        voiceMount=mount;
+    }
+    bool bindVoice(HWND next) {
+        if (voiceClient==next) return true;
+        budget(50);
+        panel::Value doc(context, JS_GetPropertyStr(context, global, "document"));
+        auto root=doc.get("body").get("childNodes").at(0);
+        auto setter=root.get("bpSetAvailable");
+        if (!JS_IsFunction(context,setter.v)) return false;
+        if (voiceClient) {
+            voiceClient=nullptr;
+            JSValueConst args[]{JS_FALSE};
+            panel::Value removed(context,JS_Call(context,setter.v,root.v,1,args));
+            if (JS_IsException(removed.v)) return false;
+        }
+        if (next) {
+            JSValueConst args[]{JS_TRUE};
+            panel::Value mounted(context,JS_Call(context,setter.v,root.v,1,args));
+            if (JS_IsException(mounted.v)) return false;
+            voiceClient=next;
+        }
+        panelDirty=true;
+        return true;
+    }
+
     void finishListAccess() {
         if (!pausedForList) return;
         pausedForList=false;
@@ -524,13 +560,17 @@ struct JsCompatRuntime::Impl {
             break;
         case WM_GETOBJECT:
             if (static_cast<LONG>(lp)==OBJID_CLIENT && self.controls &&
-                self.controls->window==w && !self.controls->items.empty())
+                self.controls->window==w && !self.controls->items.empty() && IsWindowVisible(w))
                 return panel::AccessiblePanel::result(wp,self.controls);
             break;
-        case panel::accessAction:
-            if (self.controls && self.controls->window==w && IsWindowVisible(w) && wp && (!lp || GetFocus()==w))
-                self.queueKey(lp ? "key:focus" : "key:Enter",static_cast<uint32_t>(wp));
+        case panel::accessAction: {
+            const auto request=static_cast<ULONG_PTR>(lp);
+            const bool focus=(request & 1)!=0;
+            if (self.controls && self.controls->window==w && wp && self.controls->accepts(request) &&
+                (!focus || GetFocus()==w))
+                self.queueKey(focus ? "key:focus" : "key:Enter",static_cast<uint32_t>(wp),request);
             return 0;
+        }
         case WM_TIMER:
             if (wp==kListTimer) { self.checkListAccess(); return 0; }
             break;
@@ -687,6 +727,10 @@ struct JsCompatRuntime::Impl {
             self.hoverChanged = true;
             self.requestInputFrame();
             return 0;
+        case WM_WINDOWPOSCHANGED:
+            if (lp && (reinterpret_cast<const WINDOWPOS*>(lp)->flags & SWP_HIDEWINDOW) &&
+                self.controls && self.controls->window==w) self.controls->retire();
+            break;
         case WM_DESTROY:
             if (self.controls && self.controls->window==w) self.controls->bind(nullptr);
             break;
@@ -2401,6 +2445,9 @@ R"JS(
     Object.defineProperty(Api, "Commands", {get: () => sharedCommands ??= commandWindow().scope()});
     Api.DOM = dom.scope();
     globalThis.BdApi = window.BdApi = Api;
+    // This function changes only local worker state. It cannot affect native
+    // calls, route IPC, identify members or read any remote channel.
+    Object.defineProperty(document, Symbol.for("betterphoenix.voice"), { value: flux.voice });
     const dispose = () => {
         try { renderer?.dispose(); }
         finally {
@@ -3583,6 +3630,22 @@ void JsCompatRuntime::tick() {
             drainJobs();
         }
     }
+    const auto changeVoice=[&](HWND next) {
+        // A broken component gets one attempt per connection or mount.
+        if (next && i->failedVoice==next) return false;
+        i->failedVoice=nullptr;
+        if (i->voiceClient==next) return true;
+        if (!i->bindVoice(next)) {
+            i->failedVoice=next;
+            if (JS_HasException(i->context)) JS_FreeValue(i->context,JS_GetException(i->context));
+            i->clearLayer();
+            lastError_=L"Voice status component failed.";
+            return false;
+        }
+        drainJobs();
+        return true;
+    };
+    if (i->voiceClient && i->voiceClient!=client && !changeVoice(nullptr)) return;
     // A host resolver is authoritative. Never fall back to an old HWND or
     // sample global pointer coordinates while a client is unavailable.
     if (nativePanel_ || (resolver_ && !i->surfaceDir.empty()) || i->overlay ||
@@ -3734,7 +3797,7 @@ void JsCompatRuntime::tick() {
         RECT account{};
         DWORD clientPid{};
         GetWindowThreadProcessId(client, &clientPid);
-        bool accountPanel = false, notice = false;
+        bool accountPanel = false, voiceStatus = false, notice = false;
         uint32_t dialogId=0;
         int dialogWidth=0;
         {
@@ -3748,8 +3811,13 @@ void JsCompatRuntime::tick() {
             auto root = nodes.at(0);
             const auto slot = JS_IsObject(root.v) ? root.get("slot").text() : std::string{};
             notice = slot == "notice" && nodes.get("length").u32()==1;
-            accountPanel = !dialogId && slot == "accountPanel" &&
-                root.get("childNodes").get("length").u32() != 0;
+            voiceStatus = !dialogId && slot == "voiceStatus";
+            if (!dialogId) {
+                const auto mount=voiceStatus ? root.get("bpSurfaceId").u32() : 0;
+                if (i->voiceMount!=mount || !voiceStatus) i->resetVoice(mount);
+            }
+            accountPanel = voiceStatus || (!dialogId && slot == "accountPanel" &&
+                root.get("childNodes").get("length").u32() != 0);
         }
         if (i->settingsOnly && !i->requestedDialog) return;
         const bool dialogChanged=dialogId!=i->dialogId;
@@ -3779,10 +3847,12 @@ void JsCompatRuntime::tick() {
         const bool needsAccount = accountPanel && clientPid != GetCurrentProcessId();
         const UINT dpi = !accountPanel && !dialogId ? 96 : panelDpi_ ? panelDpi_(client) :
             (needsAccount || dialogId) ? GetDpiForWindow(client) : 96;
+        bool voiceActive=false;
         if (needsAccount) {
-            if (!i->anchor || !i->anchor->owns(client, clientPid))
-                i->anchor = std::make_unique<panel::AccountAnchor>(client,clientPid,i->tickHwnd,kNativeLayout);
-            if (!i->anchor->read(bounds, account, dpi)) {
+            if (!i->anchor || !i->anchor->owns(client, clientPid) || i->anchor->watchesVoice()!=voiceStatus)
+                i->anchor = std::make_unique<panel::AccountAnchor>(client,clientPid,i->tickHwnd,kNativeLayout,
+                    panel::AccountAnchor::Scope::account,voiceStatus);
+            if (!i->anchor->read(bounds, account, dpi, voiceStatus ? &voiceActive : nullptr)) {
                 i->hideLayer();
                 i->panelDirty = true;
                 return;
@@ -3791,6 +3861,13 @@ void JsCompatRuntime::tick() {
             if (i->hasToasts() && !dialogId) i->trackMenus(client);
             else if (i->anchor && (dialogId || !i->overlay || !i->anchor->owns(client,clientPid,panel::AccountAnchor::Scope::menus)))
                 i->anchor.reset();
+        }
+        if (voiceStatus) {
+            if (!changeVoice(voiceActive ? client : nullptr)) return;
+            if (!voiceActive) {
+                if (i->overlay) i->clearLayer();
+                return;
+            }
         }
         if (i->hasToasts()) i->clipTransient();
         if (i->popup.active()) {
@@ -3877,7 +3954,8 @@ void JsCompatRuntime::tick() {
             using Slot=panel::PanelStack::Slot;
             const bool documentFlow=!dialogId && !notice && !accountPanel && i->cssPosition.x<0;
             const bool reserve=needsAccount || notice || documentFlow;
-            const auto slot=notice ? Slot::notice : documentFlow ? Slot::document : Slot::account;
+            const auto slot=notice ? Slot::notice : documentFlow ? Slot::document :
+                voiceStatus ? Slot::voice : Slot::account;
             RECT originBox=needsAccount ? account : RECT{0,std::min(notice ? 36 : i->surfaceY,height-i->layerHeight),width,height};
             if (!reserve) i->panelStack.reset();
             else if (!i->panelStack.reserve(i->overlay,client,i->tickHwnd,kNativeLayout,i->layerHeight,originBox,slot)) {
@@ -4113,6 +4191,13 @@ bool JsCompatRuntime::invokeLifecycle(const char* which) {
     returned = i->settle(returned, lastError_);
     const bool failed = JS_IsException(returned);
     const bool stopping = !strcmp(which, "stop");
+    if (stopping || failed) {
+        i->resetVoice();
+        if (i->anchor && i->anchor->watchesVoice()) {
+            i->anchor.reset();
+            i->clearLayer();
+        }
+    }
     if ((stopping || failed) && !i->interrupted && JS_IsFunction(i->context, i->cleanup)) {
         // A throwing stop must not retain subscriptions or hide its own error.
         JSValue original = failed ? JS_GetException(i->context) : JS_UNDEFINED;
@@ -4145,6 +4230,7 @@ std::uint64_t JsCompatRuntime::speechBytesProduced() const { return impl_->speec
 
 void JsCompatRuntime::stop() {
     auto* i = impl_;
+    i->resetVoice();
     i->motionDue=false;
     i->glyphs.reset();
     i->lastGlyphs.reset();

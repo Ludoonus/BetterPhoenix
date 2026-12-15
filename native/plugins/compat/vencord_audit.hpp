@@ -116,9 +116,11 @@ inline int inspectOriginalRuntime(HWND client) {
                         }
                     }
                     const bool listening=runtime.shortcut();
+                    const bool voice=runtime.debugRun(
+                        "document.body.firstChild?.slot==='voiceStatus' && typeof document.body.firstChild?.bpSetAvailable==='function'")=="true";
                     const bool stopped=runtime.invokeLifecycle("stop");
                     if (stopped && !registered && !runtime.shortcut())
-                        status=localDraft ? "draft" : listening ? "shortcut" : "completed";
+                        status=localDraft ? "draft" : listening ? "shortcut" : voice ? "voice" : "completed";
                     else {
                         status="stop";
                         reason=registered ? L"Command registry still active after shutdown" :

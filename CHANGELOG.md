@@ -1,7 +1,12 @@
 # Changelog
 
-## 0.1.39 — 2026-12-15
+## 0.1.40 — 2026-12-15
 
+- [Show call duration](docs/LOCAL_PLUGINS.md#show-call-duration) with the original Vencord CallTimer or BetterDiscord CallTimeCounter. Open **Plugins → Browse Vencord → Voice panel** to find CallTimer.
+- Status rows and the music player share space above the account controls. Disabling a plugin closes the gap. Native voice controls and the channel list keep their original layout.
+- The [Windows test](docs/IMPLEMENTATION_STATUS.md#voice-panel-checks) uses simulated connection changes. A live call still needs verification. The timer starts when an English leave button becomes available and can miss direct channel changes.
+
+- [Screen reader actions](docs/PERFORMANCE.md#retiring-hidden-and-replaced-controls) stop reaching a button when a plugin replaces it or hides its panel. A change to a label keeps the control connected.
 - Open [Discover](docs/GETTING_STARTED.md#browse-add-ons) to browse BetterDiscord plugins and themes or Vencord plugins. Review a single original file and import it disabled.
 - Use [hover and keyboard focus rules](docs/GETTING_STARTED.md#respond-to-hover-or-keyboard-focus) on the native current page link.
 - Read approved cached assets with [BdApi.Net.fetch](docs/LOCAL_PLUGINS.md#offline-fetch). Cloning and cancellation work without giving plugins general network access.
@@ -30,7 +35,7 @@
 - Support BetterDiscord document animation, computed styles, native selection and local observers. Share settings, version checks and theme colors between supported plugins.
 - Update the [runtime report](docs/research/VENCORD_RUNTIME.tsv) with six local draft entries. The report distinguishes 23 ordinary lifecycle results and two keyboard listeners. Independent settings checks found controls in 97 entries.
 
-Versions 0.1.32 through 0.1.37 were local test builds. The last public update before this version was 0.1.31.
+Versions 0.1.32 through 0.1.39 were local test builds. The last public update before this version was 0.1.31.
 
 ## 0.1.32 — 2026-12-14 · Local candidate
 

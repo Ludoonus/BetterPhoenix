@@ -2882,7 +2882,7 @@ private:
         SendMessageW(filter,CB_RESETCONTENT,0,0);
         if (!catalog_.empty()) {
             const wchar_t* titles[]={L"All plugins",L"Startup passed",L"Active settings",L"Commands found",L"Startup blocked",
-                L"Edit while off",L"Partial editors",L"Local drafts",L"Key listeners"};
+                L"Edit while off",L"Partial editors",L"Local drafts",L"Key listeners",L"Voice panel"};
             for (unsigned i=0;i<std::size(titles);++i) {
                 const auto count=std::count_if(catalog_.begin(),catalog_.end(),
                     [i](const auto& info) { return info.assessment.matches(i); });

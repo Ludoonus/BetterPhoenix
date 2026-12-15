@@ -15,6 +15,30 @@ R"FLUX(
                 if (result instanceof Promise) result.catch(error => report(type, error));
             } catch (error) { report(type, error); }
         }
+        // Snapshot registration order. A callback can request its dependencies
+        // first, and a nested action starts a fresh pass after this one.
+        const registered = new Map();
+        let serial = 0, pending;
+        function dispatchRegistered(type, event, snapshot) {
+            const active = new Set(), done = new Set();
+            pending = id => {
+                if (done.has(id)) return;
+                if (active.has(id)) throw Error("Circular Flux dependency");
+                const fn = snapshot?.get(id);
+                if (!fn) throw Error("Unknown Flux token");
+                if (active.size >= 128) throw RangeError("Flux dependency depth");
+                active.add(id);
+                try { call(type, fn, event); }
+                finally { active.delete(id); done.add(id); }
+            };
+            try { if (snapshot) for (const id of snapshot.keys()) pending(id); }
+            finally { pending = undefined; }
+        }
+        function emit(event) {
+            if (globalThis.VencordHost?.dispatch) globalThis.VencordHost.dispatch(event);
+            else if (renderer) renderer.ReactDOM.flushSync(() => dispatcher.dispatch(event));
+            else dispatcher.dispatch(event);
+        }
         function enqueue(item) {
             // Keep secondary dispatches behind the current listener snapshot.
             // Bound the whole drain, including a handler that enqueues itself.
@@ -26,6 +50,7 @@ R"FLUX(
                 for (let i = 0; i < queue.length; i++) {
                     const {type, event, after} = queue[i];
                     if (after) { call("wait", after); continue; }
+                    const callbacks = registered.size ? new Map(registered) : null;
                     const group = listeners.get(type);
                     const targets = group ? [...group] : [];
                     dispatching = true;
@@ -33,6 +58,7 @@ R"FLUX(
                         // The store is current when the first plugin handler runs.
                         try { stores.dispatch(type, event); }
                         catch (error) { report(type, error); }
+                        if (callbacks) dispatchRegistered(type, event, callbacks);
                         for (const fn of targets) call(type, fn, event);
                     } finally { dispatching = false; }
                 }
@@ -42,6 +68,20 @@ R"FLUX(
             }
         }
         const dispatcher = {
+            register(callback) {
+                if (typeof callback !== "function") throw TypeError("Expected a dispatch callback");
+                if (registered.size >= 4096) throw RangeError("Too many Flux callbacks");
+                const id = "ID_" + (++serial);
+                registered.set(id, callback);
+                return id;
+            },
+            unregister(id) {
+                if (!registered.delete(id)) throw Error("Unknown Flux token");
+            },
+            waitFor(ids) {
+                if (!pending || !Array.isArray(ids)) throw Error("Use waitFor during dispatch");
+                for (const id of ids) pending(id);
+            },
             subscribe(type, fn) {
                 if (typeof type !== "string" || !type || typeof fn !== "function")
                     throw TypeError("Expected an event name and callback");
@@ -72,7 +112,15 @@ R"FLUX(
         };
         return {
             dispatcher,
-            clear() { stores.clear(); listeners.clear(); queue.length = 0; count = 0; },
+            clear() { stores.clear(); listeners.clear(); registered.clear(); queue.length = 0; count = 0; },
+            voice(active) {
+                const current=stores.voice(active);
+                if (current.changed) emit({
+                    type:"RTC_CONNECTION_STATE",
+                    state:active ? "RTC_CONNECTED" : "RTC_DISCONNECTED"
+                });
+                return current.id;
+            },
             media(state) {
                 const event = {
                     type: "SPOTIFY_PLAYER_STATE",
@@ -87,9 +135,7 @@ R"FLUX(
                     volumePercent: state.volume, actual_repeat: state.repeat
                 };
                 // Flush UI changes only when the plugin loaded a renderer.
-                if (globalThis.VencordHost?.dispatch) globalThis.VencordHost.dispatch(event);
-                else if (renderer) renderer.ReactDOM.flushSync(() => dispatcher.dispatch(event));
-                else dispatcher.dispatch(event);
+                emit(event);
             }
         };
     })();

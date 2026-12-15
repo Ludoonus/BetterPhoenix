@@ -9,7 +9,7 @@ namespace bp::repository {
 // This describes only the measured lifecycle in an isolated worker. It cannot
 // grant a capability, enable an entry or replace an unavailable client API.
 enum class Status {
-    unknown, passed, draft, shortcut, importFailed, startup, shutdown, layout, account, composer,
+    unknown, passed, draft, shortcut, voice, importFailed, startup, shutdown, layout, account, composer,
     menu, keyboard, servers, messages, network, dependency
 };
 enum class Editor { none, controls, partial };
@@ -20,7 +20,8 @@ struct Assessment {
     unsigned commands=0;
     Editor editor=Editor::none;
 
-    bool passed() const { return status==Status::passed || status==Status::draft || status==Status::shortcut; }
+    bool passed() const { return status==Status::passed || status==Status::draft ||
+        status==Status::shortcut || status==Status::voice; }
     bool blocked() const { return !passed() && status!=Status::unknown; }
     bool matches(unsigned filter) const {
         switch (filter) {
@@ -32,10 +33,12 @@ struct Assessment {
         case 6: return editor==Editor::partial;
         case 7: return status==Status::draft;
         case 8: return status==Status::shortcut;
+        case 9: return status==Status::voice;
         default: return true;
         }
     }
     const wchar_t* label() const {
+        if (status==Status::voice) return L"Voice panel";
         if (status==Status::draft) return L"Local draft";
         if (status==Status::shortcut) return L"Key listener";
         if (passed()) return L"Startup passed";
@@ -49,6 +52,7 @@ struct Assessment {
     }
     const wchar_t* summary() const {
         switch (status) {
+        case Status::voice: return L"Appears above the account controls when Phoenix shows a leave button. Member cards and join times are unavailable.";
         case Status::shortcut: return L"Check whether the action is supported. Enable the plugin and allow its key in Details.";
         case Status::draft: return L"Choose Commands, then Open draft. Nothing is sent to Discord.";
         case Status::passed:

@@ -2,6 +2,8 @@
 
 As of **2026-12-10, America/New_York**. This is a planning snapshot, not a claim that the listed features work in BetterPhoenix.
 
+For current behavior, open the [measured plugin inventory](VENCORD_RUNTIME.tsv), [Windows checks](../IMPLEMENTATION_STATUS.md) or [setup guide](../GETTING_STARTED.md). The assessment counts below describe the original research snapshot.
+
 ## Windows compiler check
 
 The [native import report](VENCORD_IMPORT.tsv) covers the 168 top-level entries in the pinned Vencord ZIP. The Windows importer in the current source compiles all 168. Version 0.1.14 compiled 167. The v0.1.11 release compiled 148 and v0.1.10 compiled 135. This check only parses and compiles. It cannot establish activation, UI parity or correct behavior in Discord.

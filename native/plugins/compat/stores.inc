@@ -76,6 +76,34 @@ R"STORES(
             isReady: () => globalThis.VencordHost?.settingsConnected === true
         }, () => true, () => {});
 
+
+)STORES"
+R"STORES(
+        // The local connection is the only selection visible to this worker.
+        // Give it a per-connection identity for equality checks. A host-local
+        // handle is deliberately not a Discord snowflake or a join timestamp.
+        const voiceChange=Symbol();
+        let voiceSession, connectionNumber=0;
+        function voice(active) {
+            const changed=!!active !== !!voiceSession;
+            if (changed) {
+                voiceSession=active ? Object.freeze({ channelId: "local:voice/" + (++connectionNumber) }) : null;
+                const callbacks = reducers.get(voiceChange);
+                for (const update of callbacks) update(voiceSession);
+            }
+            return { changed, id: voiceSession?.channelId ?? null };
+        }
+        const resetVoice=()=>{ voiceSession=null; };
+        register("SelectedChannelStore", voiceChange, {
+            getVoiceChannelId() { return voiceSession?.channelId ?? null; }
+        }, () => true, resetVoice);
+        register("VoiceStateStore", voiceChange, {
+            getVoiceStateForChannel(channelId, userId) {
+                if (voiceSession && channelId === voiceSession.channelId && userId == null)
+                    return voiceSession;
+            }
+        }, () => true, resetVoice);
+
         // A draft belongs to one mounted composer. Read it on demand so
     // that store subscribers retain no text after the dialog closes.
     register("DraftStore", "DRAFT_CHANGE", {
@@ -327,7 +355,7 @@ R"STORES(
         }, () => { track = null; signature = undefined; playing = false; });
 
         return {
-            entries: Object.freeze(entries),
+            voice, entries: Object.freeze(entries),
             appearance,
             viewport(resized,motion) { notifyMedia((resized ? mediaSize : 0) | (motion ? mediaMotion : 0)); },
             focus(value) { this.dispatch(focusChange, value); },

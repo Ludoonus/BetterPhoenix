@@ -28,8 +28,11 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false) {
     // synthetic class names in the DOM or expose them to plugin queries.
     let omitSlot;
     function styleClasses(node) {
-        if (hostStyles && node!==omitSlot && node.slot==="accountPanel" && node.parentNode===root())
-            return node.className ? "bp-panels "+node.className : "bp-panels";
+        if (hostStyles && node!==omitSlot && node.parentNode===root() &&
+            (node.slot==="accountPanel" || node.slot==="voiceStatus")) {
+            const role=node.slot==="voiceStatus" ? "bp-panels bp-voiceStatus" : "bp-panels";
+            return node.className ? role+" "+node.className : role;
+        }
         return node.className;
     }
     function classTokens(node,value=styleClasses(node)) {

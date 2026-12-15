@@ -63,6 +63,8 @@ public:
     enum class Scope { account, menus };
 private:
     const Scope scope_;
+    const bool watchVoice_;
+    bool voiceKnown_{},inVoice_{};
     using Element = Microsoft::WRL::ComPtr<IUIAutomationElement>;
     using Collection = Microsoft::WRL::ComPtr<IUIAutomationElementArray>;
     using Condition = Microsoft::WRL::ComPtr<IUIAutomationCondition>;
@@ -149,6 +151,39 @@ private:
         const auto status=api->CreatePropertyCondition(UIA_AutomationIdPropertyId,role,&id);
         VariantClear(&role);
         if (SUCCEEDED(status) && id) api->CreateAndCondition(group,id.Get(),&result);
+        return result;
+    }
+
+    // Only a voice-status mount needs this query. Ask the verified account
+    // group for a visible leave button. Never return any UIA text, channel
+    // identifier, member list or provider pointer to the plugin.
+    static Condition voiceControl(IUIAutomation* api) {
+        const auto button=control(api,UIA_ButtonControlTypeId);
+        auto named=[&](const wchar_t* label) {
+            VARIANT name{};
+            name.vt=VT_BSTR;
+            name.bstrVal=SysAllocString(label);
+            Condition result;
+            if (name.bstrVal) api->CreatePropertyCondition(UIA_NamePropertyId,name,&result);
+            VariantClear(&name);
+            return result;
+        };
+        const auto disconnect=named(L"Disconnect"),call=named(L"Leave Call"),voice=named(L"Leave Voice");
+        IUIAutomationCondition* choices[]{disconnect.Get(),call.Get(),voice.Get()};
+        VARIANT hidden{};
+        hidden.vt=VT_BOOL;
+        hidden.boolVal=VARIANT_FALSE;
+        VARIANT active{};
+        active.vt=VT_BOOL;
+        active.boolVal=VARIANT_TRUE;
+        Condition labels,visible,enabled,result;
+        if (!button || !disconnect || !call || !voice ||
+            FAILED(api->CreateOrConditionFromNativeArray(choices,3,&labels)) || !labels ||
+            FAILED(api->CreatePropertyCondition(UIA_IsOffscreenPropertyId,hidden,&visible)) || !visible ||
+            FAILED(api->CreatePropertyCondition(UIA_IsEnabledPropertyId,active,&enabled)) || !enabled)
+            return {};
+        IUIAutomationCondition* all[]{button.Get(),labels.Get(),visible.Get(),enabled.Get()};
+        if (FAILED(api->CreateAndConditionFromNativeArray(all,4,&result))) return {};
         return result;
     }
 
@@ -310,7 +345,7 @@ private:
 
     void sample() {
         Microsoft::WRL::ComPtr<IUIAutomation> api;
-        Condition popups;
+        Condition popups,voice;
         Microsoft::WRL::ComPtr<IUIAutomationTreeWalker> lists;
         Microsoft::WRL::ComPtr<IUIAutomationCacheRequest> geometry;
         if (!uia::startReader(mutex_,wake_,stopping_,[&] {
@@ -322,6 +357,7 @@ private:
             geometry.Reset();
             if (FAILED(CoCreateInstance(CLSID_CUIAutomation,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&api))) ||
                 !api) return false;
+            if (watchVoice_ && !(voice=voiceControl(api.Get()))) return false;
             if (!notify_) return true;
             const auto menu=control(api.Get(),UIA_MenuControlTypeId);
             const auto tip=control(api.Get(),UIA_ToolTipControlTypeId);
@@ -340,7 +376,8 @@ private:
         Watch watch(api.Get());
         unsigned polls{},misses{},settle{};
         DWORD retryDelay{};
-        ULONGLONG nextCheck{};
+        ULONGLONG nextCheck{},nextVoice{};
+        bool inVoice=false,voiceKnown=false;
         bool requested=false,identified=false;
         for (;;) {
             DWORD pid{};
@@ -353,8 +390,19 @@ private:
             if (scope_==Scope::account && visible) {
                 if (cached && (!measure(cached.Get(),view,area,identified) ||
                     (++polls % 10 == 0 && !matches(api.Get(),cached.Get(),identified)))) cached.Reset();
-                if (!cached) cached = locate(api.Get(),view,area,identified);
+                if (!cached) {
+                    cached = locate(api.Get(),view,area,identified);
+                    nextVoice=0;
+                }
             } else cached.Reset();
+            if (voice && cached && GetTickCount64()>=nextVoice) {
+                Element button;
+                voiceKnown=SUCCEEDED(cached->FindFirst(TreeScope_Descendants,voice.Get(),&button));
+                inVoice=voiceKnown && button;
+                // Focus events and window movement may arrive in bursts.
+                // Do not perform an accessibility walk for each event.
+                nextVoice=GetTickCount64()+500;
+            }
             // A provider returns screen bounds. Do not cache an offset
             // measured across two different client origins during a drag.
             if (positioned && ClientToScreen(client_,&end) && (end.x!=before.x || end.y!=before.y)) {
@@ -400,12 +448,15 @@ private:
                 now-lastResize_<500 && (!cached || area.bottom-view.bottom!=bounds_.bottom-viewport_.bottom);
             retryDelay=settling ? (retryDelay ? std::min<DWORD>(128,retryDelay*2) : 16) : 0;
             const bool reflow=!settling && scope_==Scope::account &&
-                (!EqualRect(&bounds_,&current) || sampledDpi_!=dpi || !EqualRect(&viewport_,&view));
+                (!EqualRect(&bounds_,&current) || sampledDpi_!=dpi || !EqualRect(&viewport_,&view) ||
+                 (watchVoice_ && cached && (inVoice!=inVoice_ || voiceKnown!=voiceKnown_)));
             if (!inspect && !settling) { latest={}; measured=true; nextCheck=0; }
             const bool changed=measured && latest!=popovers_;
             if (measured) popovers_=latest;
             if (!settling) {
                 usesIds_=cached && identified;
+                voiceKnown_=cached && voiceKnown;
+                inVoice_=voiceKnown_ && inVoice;
                 bounds_=current;
                 viewport_=view;
                 sampledDpi_=dpi;
@@ -448,8 +499,10 @@ private:
     }
 
 public:
-    AccountAnchor(HWND client,DWORD pid,HWND notify=nullptr,UINT update=0,Scope scope=Scope::account)
-        : scope_(scope),client_(client),pid_(pid),notify_(notify),update_(update),thread_([this] {
+    AccountAnchor(HWND client,DWORD pid,HWND notify=nullptr,UINT update=0,Scope scope=Scope::account,
+                  bool watchVoice=false)
+        : scope_(scope),watchVoice_(watchVoice && scope==Scope::account),client_(client),pid_(pid),
+          notify_(notify),update_(update),thread_([this] {
         if (SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
             sample();
             CoUninitialize();
@@ -530,7 +583,8 @@ public:
     }
     HWND client() const { return client_; }
     bool menusOnly() const { return scope_==Scope::menus; }
-    bool read(RECT view, RECT& result, UINT dpi) {
+    bool watchesVoice() const { return watchVoice_; }
+    bool read(RECT view, RECT& result, UINT dpi, bool* voice=nullptr) {
         std::lock_guard lock(mutex_);
         const bool changed=sampledDpi_!=dpi || !EqualRect(&view,&viewport_);
         if (changed && !signal_->resized && (!lastResize_ || GetTickCount64()-lastResize_>=500)) {
@@ -538,6 +592,10 @@ public:
             wake_.notify_one();
         }
         if (!dpi || sampledDpi_!=dpi || !freshness_.usable(GetTickCount64(),!changed) || IsRectEmpty(&bounds_)) return false;
+        if (voice) {
+            if (!voiceKnown_) return false;
+            *voice=inVoice_;
+        }
         return project(view,result);
     }
 };

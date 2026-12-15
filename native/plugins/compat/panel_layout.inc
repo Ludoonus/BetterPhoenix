@@ -4,6 +4,7 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage) => {
     let defaults = {
         "--background-base-low": "#242429", "--background-base-lower": "#1c1c1f", "--brand-500": "#5865f2",
         "--text-strong": "#f2f3f5", "--text-default": "#dbdee1",
+        "--text-voice-connected": "var(--text-positive,var(--status-positive,#46a46d))",
         "--text-subtle": "#b5bac1", "--primary-400": "#80848e",
         // Local defaults for theme variables normally supplied by the host.
         "--radius-none": "0px", "--radius-xxs": "2px", "--radius-xs": "4px", "--radius-sm": "8px",
@@ -486,7 +487,15 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
             style.opacity=String(node.props.opacity);
         const showHint=hasHint(node);
         let priority,hint,hintPriority;
-        const slot=node.slot==="accountPanel" && node.parentNode===styleRoot;
+        const slot=(node.slot==="accountPanel" || node.slot==="voiceStatus") && node.parentNode===styleRoot;
+        if (slot && node.slot==="voiceStatus") {
+            // A status line normally inherits the surrounding compact text.
+            // The original component owns its contents and text color.
+            style["font-size"]="13px";
+            style["line-height"]="16px";
+            style["padding-left"]=style["padding-right"]="12px";
+            style["padding-top"]=style["padding-bottom"]="3px";
+        }
         for (const r of rules(node)) if ((!r.placeholder || showHint) && r.test(node)) {
             if (r.placeholder) {
                 Object.assign(hint ??= Object.create(null),r.props.normal);
@@ -1271,7 +1280,7 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         }
         if (!placement) layout(root,width,0);
         const ops=[];
-        const account=root.children.find(item=>item.node.slot==="accountPanel");
+        const account=root.children.find(item=>item.node.slot==="accountPanel" || item.node.slot==="voiceStatus");
         if (account) {
             // A worker window has no inherited client backdrop. Paint the
             // sidebar first so translucent themes never show list text

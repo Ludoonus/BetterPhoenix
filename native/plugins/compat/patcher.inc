@@ -60,6 +60,7 @@ R"PATCH(
             count -= slot.hooks.length;
             slot.hooks.length = 0;
             const {target, key, previous, wrapper} = slot;
+            renderer?.surfaces?.change(target, key, false);
             // Leave a replacement installed by the plugin itself intact.
             if (Object.getOwnPropertyDescriptor(target, key)?.value !== wrapper) return;
             if (previous) Object.defineProperty(target, key, previous);
@@ -105,6 +106,8 @@ R"PATCH(
             };
             slot.hooks.push(hook);
             count++;
+            try { renderer?.surfaces?.change(target, key, true); }
+            catch (error) { hook.unpatch(); throw error; }
             return hook.unpatch;
         }
 

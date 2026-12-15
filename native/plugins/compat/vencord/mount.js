@@ -13,32 +13,89 @@ import { openPluginSettings } from "./plugin-settings";
 import { registeredPages } from "./settings-pages";
 import { React, FluxDispatcher, GuildStore } from "@webpack/common";
 import { commit, mount } from "./renderer";
+import { mountVoiceSurface } from "./native-surfaces";
 import plugin from "betterphoenix:entry";
 
 const host = globalThis.VencordHost;
 installMenus(host);
-// A native surface takes the place of a known Discord component. Resolve
-// the wrapper and original-component prop from the plugin's declaration.
+// Read a declarative append to the original children list. A declaration
+// can select ordinary properties from this component's public props. No
+// replacement text, method calls or computed properties are evaluated.
+const identifier = /^[A-Za-z_$][\w$]*$/;
+function property(value) {
+    if (!identifier.test(value) || ["__proto__", "prototype", "constructor", "key", "ref"].includes(value))
+        throw Error("Invalid component projection");
+    return value;
+}
+function childInsertion(text) {
+    const insertion = /^\$1\s*\[\s*\$2\s*,\s*\$self\.([\w$]+)\(\s*\{([^{}]*)\}\s*\)\s*\]$/.exec(text);
+    if (!insertion) return null;
+    const paths = new Map();
+    const fields = insertion[2].trim().replace(/,$/, "").split(",");
+    if (fields.length > 16) throw Error("Too many component props");
+    for (const field of fields) {
+        if (!field && fields.length === 1) break;
+        const pair = field.split(":");
+        if (pair.length !== 2) throw Error("Unsupported component expression");
+        const key = property(pair[0].trim());
+        const path = pair[1].trim().split(/\??\./).map(property);
+        if (paths.has(key) || path.length < 3 || path.length > 8 ||
+            path[0] !== "this" || path[1] !== "props")
+            throw Error("Unsupported component projection");
+        paths.set(key, path.slice(2));
+    }
+    return {
+        method: property(insertion[1]),
+        project(props) {
+            const result = Object.create(null);
+            for (const [key, path] of paths) {
+                let value = props;
+                for (const part of path)
+                    value = value != null && Object.hasOwn(value, part) ? value[part] : undefined;
+                result[key] = value;
+            }
+            return result;
+        }
+    };
+}
+function componentWrapper(text) {
+    const wrapper = /^\$self\.([$\w]+)\s*,\s*\{\s*([$\w]+)\s*:\s*\$1\s*,\s*$/.exec(text);
+    if (!wrapper) return null;
+    const prop = property(wrapper[2]);
+    return { method: property(wrapper[1]), project: () => ({ [prop]: originalSlot }) };
+}
 const surfaces = new Map([
-    ["#{intl::USER_PROFILE_ACCOUNT_POPOUT_BUTTON_A11Y_LABEL}", "accountPanel"]
+    ["#{intl::USER_PROFILE_ACCOUNT_POPOUT_BUTTON_A11Y_LABEL}", ["accountPanel", componentWrapper]],
+    ['"RTCConnectionMenu"', ["voiceStatus", childInsertion]]
 ]);
 function declaredMounts(plugin) {
     const mounts = new Map();
     for (const patch of plugin.patches ?? []) {
-        const slot = surfaces.get(patch.find);
-        if (!slot || patch.predicate?.() === false) continue;
+        const surface = surfaces.get(patch.find);
+        if (!surface || patch.predicate?.() === false) continue;
+        const [slot, parse] = surface;
         for (const replacement of [patch.replacement].flat()) {
-            if (typeof replacement?.replace !== "string" || replacement.predicate?.() === false) continue;
-            const wrapper = /^\$self\.([$\w]+)\s*,\s*\{\s*([$\w]+)\s*:\s*\$1\s*,\s*$/.exec(replacement.replace);
-            if (!wrapper || !(replacement.match instanceof RegExp))
+            if (replacement?.predicate?.() === false) continue;
+            if (typeof replacement?.replace !== "string" || !(replacement.match instanceof RegExp))
+                throw Error("Unsupported component declaration for " + slot);
+            const child = parse(replacement.replace);
+            if (!child && parse === componentWrapper)
                 throw Error("Unsupported component wrapper for " + slot);
-            const [, method, prop] = wrapper;
-            if (!Object.hasOwn(plugin, method) || typeof plugin[method] !== "function" || mounts.has(slot))
-                throw Error("Missing or ambiguous component for " + slot);
-            mounts.set(slot, { component: plugin[method], prop });
+            if (!child || !Object.hasOwn(plugin, child.method) ||
+                typeof plugin[child.method] !== "function" || mounts.size)
+                throw Error("Missing, unsupported or ambiguous component for " + slot);
+            mounts.set(slot, { component: plugin[child.method], project: child.project });
         }
     }
     return mounts;
+}
+function mountSurface(slot, { component, project }) {
+    if (slot === "accountPanel") {
+        const dispose = mount(React.createElement(component, project({})));
+        document.body.childNodes.at(-1).slot = slot;
+        return dispose;
+    }
+    return mountVoiceSurface(props => React.createElement(component, project(props)));
 }
 const disposers = [];
 async function teardown(started) {
@@ -113,11 +170,8 @@ globalThis.module.exports = {
                 FluxDispatcher.subscribe(type, listener);
                 disposers.push(() => FluxDispatcher.unsubscribe(type, listener));
             }
-            for (const [slot, { component, prop }] of mounts) {
-                const dispose = mount(React.createElement(component, { [prop]: originalSlot }));
-                disposers.push(dispose);
-                document.body.childNodes.at(-1).slot = slot;
-            }
+            for (const [slot, definition] of mounts)
+                disposers.push(mountSurface(slot, definition));
         } catch (error) {
             try { await teardown(started); }
             catch (cleanupError) { console.error("Failed to clean up plugin", cleanupError); }

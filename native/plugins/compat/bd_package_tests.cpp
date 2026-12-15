@@ -80,9 +80,12 @@ void pumpFor(std::chrono::milliseconds duration) {
 
 #include "bd_theme_tests.hpp"
 #include "vencord_shortcut_tests.hpp"
+#include "voice_status_tests.hpp"
+#include "panel_identity_tests.hpp"
 #include "bd_config_tests.hpp"
 
 int main(int argc, char** argv) try {
+    if (argc==2 && std::strcmp(argv[1],"--account-client")==0) return bp::test::motionClient(true);
     if (argc==4 && std::strcmp(argv[1],"--inspect-test-dialog")==0)
         return bp::test::inspectTestDialog(argv[2],argv[3]) ? 0 : 1;
     // Hosted runs capture stdout through a pipe. Keep the last successful
@@ -231,6 +234,32 @@ int main(int argc, char** argv) try {
         CoUninitialize();
         return ok ? 0 : 1;
     }
+    if (argc==2 && std::strcmp(argv[1],"--test-control-retirement")==0) {
+        const auto root=bp::fs::canonical(bp::fs::current_path());
+        const bool ok=bp::fs::is_regular_file(root/L"portable.flag") &&
+            bp::test::retainedPanelAction(client,root);
+        DestroyWindow(client);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
+    if (argc==2 && std::strcmp(argv[1],"--test-voice-stack")==0) {
+        const bool ok=bp::test::originalVoiceStack();
+        DestroyWindow(client);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
+    if (argc==2 && std::strcmp(argv[1],"--test-bd-voice")==0) {
+        const bool ok=bp::test::originalVoiceCounter();
+        DestroyWindow(client);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
+    if (argc==2 && std::strcmp(argv[1],"--test-voice-status")==0) {
+        const bool ok=bp::test::originalVoiceStatus();
+        DestroyWindow(client);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
     if (argc==2 && std::strcmp(argv[1],"--test-document-shortcut")==0) {
         const bool ok=bp::test::originalShortcutWorker(client);
         DestroyWindow(client);
@@ -351,6 +380,30 @@ int main(int argc, char** argv) try {
             return b.read === 2 && b.written === 4 && target.join() === "42,120,240,159,152,186,42";
         })())JS") != "true") { std::puts("FAIL UTF-8 TextEncoder"); return 1; }
         std::puts("PASS BetterDiscord TextEncoder Unicode, malformed input and partial output");
+        if (probe.debugRun(R"JS((() => {
+            const bus=BdApi.Webpack.getByKeys("register","dispatch","subscribe");
+            const marks=[];
+            let cyclic=false,late=false,outside=false,bad=false;
+            const first=bus.register(event=>{
+                bus.waitFor([other,other]);
+                marks.push("first-"+event.type);
+                if (event.type==="ONE") bus.dispatch({type:"TWO"});
+            });
+            const other=bus.register(event=>{
+                try { bus.waitFor([first]); } catch { cyclic=true; }
+                try { bus.waitFor(["missing"]); } catch { bad=true; }
+                marks.push("other-"+event.type);
+            });
+            bus.dispatch({type:"ONE"});
+            bus.unregister(first);
+            bus.unregister(other);
+            try { bus.waitFor([other]); } catch { outside=true; }
+            try { bus.unregister(other); } catch { late=true; }
+            bus.dispatch({type:"THREE"});
+            return cyclic && late && outside && bad && !bus.isDispatching() &&
+                marks.join(",")==="other-ONE,first-ONE,other-TWO,first-TWO";
+        })())JS")!="true") { std::puts("FAIL local Flux registration and token dependencies"); return 1; }
+        std::puts("PASS Flux dispatch tokens, dependencies, cycles, nested actions and removal");
         const auto urlResult = probe.debugRun(R"JS((() => {
             if (location!==document.location || location!==window.location || String(location)!=="about:blank" ||
                 document.URL!==location.href || document.documentURI!==document.URL ||
@@ -2161,6 +2214,7 @@ int main(int argc, char** argv) try {
         probe.stop();
         if (probe.keyboardPanel() || (SUCCEEDED(reader->get_accChildCount(&count)) && count)) return 1;
         std::puts("PASS BetterDiscord key cancellation focus CSS range accessibility replacement cleanup");
+        if (!bp::test::retainedPanelAction(client,workspace)) return 1;
 
         if (argc>=3) {
             bp::PluginHost isolated(workspace,client);

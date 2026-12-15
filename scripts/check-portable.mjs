@@ -317,6 +317,17 @@ try {
     }
     console.log('PASS compile-only catalogue %d compiled, %d blocked, %d checked', compiled.size, entries.size - compiled.size, entries.size);
     if (inspectRuntime) await checkRuntime({ project, execute, audit, temporary, environment, entries, soakRuntime });
+    const access = await execute(audit, ['--test-control-retirement'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 20000 });
+    if (!access.stdout.includes('PASS independent UIA and MSAA readers retire a replaced button and only activate the current control'))
+      throw Error('The worker retained access to a replaced control.');
+    console.log(access.stdout.trim());
+    const voice = await execute(audit, ['--test-voice-status'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 30000 });
+    if (!voice.stdout.includes('PASS standalone unmodified voice source folder and shared React timer') ||
+        !voice.stdout.includes('PASS original CallTimer native voice presence, elapsed pixels, wrong controls, disconnect, rejoin and cleanup'))
+      throw Error('The voice status component did not follow the independent test window.');
+    console.log(voice.stdout.trim());
     const asyncStart = await execute(audit, ['--test-async-original'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 15000 });
     if (!asyncStart.stdout.includes('PASS original ShikiCodeblocks import and unavailable offline resource rollback'))
@@ -533,6 +544,9 @@ try {
     ['--reply-factory', 'NoReplyMention.plugin.js',
       'de1e0e150271014fca31870043fc3d0200eb106f6bc85564e16cecb7c2edf448', '--test-reply-factory',
       'PASS original NoReplyMention factory metadata local action patch restore repeat and unavailable target'],
+    ['--bd-voice', 'CallTimeCounter.plugin.js',
+      'e168ad36d72bca544a49134d0e224ebe00dcc6b32d602bc4c6716a2c976c34ee', '--test-bd-voice',
+      'PASS installed BetterDiscord CallTimeCounter link patch, elapsed pixels, selection, leave, rejoin and teardown'],
     ['--theme-shortcut', 'toggleYourStuff.plugin.js',
       '4e9c281ac4e5592ff90a171aae4a8fcdf7f00e38fa8b3c4e67e7b54471a1e555', '--test-theme-shortcut',
       'PASS original Toggle Your Stuff native form, theme shortcut, modifiers, restart and cleanup'],
@@ -560,6 +574,22 @@ try {
         !result.stdout.includes('PASS original BetterDiscord file dialog cancel and selection of test-owned PNG'))
       throw Error('Unverified file selection.');
     console.log(result.stdout.trim());
+    if (flag === '--bd-voice' && args.includes('--vencord-zip')) {
+      const layers = await execute(probe, ['--test-voice-stack'],
+        { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
+      if (!layers.stdout.includes('PASS original player and two independent voice plugins reflow after arrival, movement, resize, removal and leave') ||
+          !(await readFile(installed)).equals(bytes)) throw Error('The account panels did not share space correctly.');
+      console.log(layers.stdout.trim());
+      const shot = await readFile(path.join(temporary, 'voice-stack.png'));
+      if (shot.toString('ascii', 1, 4) !== 'PNG' || shot.readUInt32BE(16) < 100 ||
+          shot.readUInt32BE(20) < 100 || shot.length > 2 * 1024 * 1024)
+        throw Error('Expected the submitted player and voice rows.');
+      if (capturePanel) {
+        const evidence = await mkdtemp(path.join(base, 'voice-frames-'));
+        await writeFile(path.join(evidence, 'voice-stack.png'), shot, { flag: 'wx' });
+        console.log('Test voice panels in ' + evidence);
+      }
+    }
     if (flag === '--theme-shortcut' && args.includes('--live-plugins')) {
       const ui = path.join(path.dirname(probe), 'desktop-ui-tests.exe');
       if (await realpath(ui) !== ui) throw Error('Expected the native shortcut probe from this build.');

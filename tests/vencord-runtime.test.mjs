@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { registerHostAliases } from '../scripts/vencord-aliases.mjs';
 import { catalogHeader, inventory } from '../scripts/lib/vencord-runtime-probe.mjs';
 import { formatDuration } from '../native/plugins/compat/vencord/utils-text.js';
@@ -119,4 +120,55 @@ test('document listeners require a shortcut and never count as an ordinary start
   assert.equal(report.commandPlugins, 1);
   assert.match(report.table, /listener\tpass\tshortcut\tpass\tnone\t0\tcontrols\t-/);
   assert.throws(() => inventory(log.replace('controls\t\n', 'controls\terror\n'), entries));
+});
+
+test('a voice status surface is conditional even if the worker starts cleanly', () => {
+  const compiler = 'folder\tcompiler\tfirst_error\nclock\tcompiled\n';
+  const entries = new Set(['clock']);
+  const log = 'clock\tvoice\tavailable\t0\tcontrols\t\n';
+  const result = inventory(log, entries);
+  assert.equal(result.completed, 1);
+  assert.equal(result.commandPlugins, 0);
+  assert.match(result.table, /clock\tpass\tvoice\tpass\tavailable\t0\tcontrols\t-/);
+  assert.match(catalogHeader(compiler, result.table), /"clock", Status::voice, true, 0, Editor::controls/);
+  assert.throws(() => inventory(log.replace('\t\n', '\terror\n'), entries));
+  assert.throws(() => catalogHeader(compiler, result.table.replace('\tvoice\tpass', '\tvoice\tfailed')));
+});
+
+test('public compatibility tables agree with measured startup categories and settings', async () => {
+  const load = name => readFile(new URL('../' + name, import.meta.url), 'utf8');
+  const tsv = (await load('docs/research/VENCORD_RUNTIME.tsv')).trimEnd().split(/\r?\n/);
+  const header = tsv.shift().split('\t');
+  const rows = tsv.map(line => {
+    const fields = line.split('\t');
+    return Object.fromEntries(header.map((key, i) => [key, fields[i]]));
+  });
+  const count = test => rows.filter(test).length;
+  const stopped = row => row.stop === 'pass';
+  const category = start => count(row => stopped(row) && row.start === start);
+  const readme = await load('README.md');
+  const status = await load('docs/IMPLEMENTATION_STATUS.md');
+  function verify(table, label, numerator) {
+    const line = table.split(/\r?\n/).find(row => row.startsWith('| ' + label));
+    assert.ok(line, 'Missing coverage row for ' + label);
+    assert.equal(line.split('|')[2].trim(), numerator + ' / ' + rows.length, label);
+  }
+  for (const [label, key, summary] of [
+    ['Ordinary start and stop', 'pass', 'Ordinary startup and shutdown'],
+    ['Key listener', 'shortcut', 'Registered and removed'],
+    ['Local draft', 'draft', 'Additional entries with'],
+    ['Voice panel', 'voice', 'Starts when'],
+  ]) {
+    verify(status, label, category(key));
+    verify(readme, summary, category(key));
+  }
+  const loaded = count(row => row.entry === 'pass');
+  const configurable = count(row => row.configuration === 'controls');
+  verify(readme, 'Loaded', loaded);
+  verify(status, 'Evaluate entry', loaded);
+  verify(readme, 'Settings editors with controls', configurable);
+  verify(status, 'Configure before activation', configurable);
+  verify(status, 'Settings available', count(row => row.settings === 'available'));
+  verify(status, 'Commands available', count(row => stopped(row) && Number(row.commands) > 0));
+  assert.ok(readme.includes('The ' + count(stopped) + ' successful start and stop cycles'));
 });
