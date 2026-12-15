@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "core.hpp"
-#include "wallpaper_blur.hpp"
+#include "wallpaper_filters.hpp"
 #include "../css_gradient.hpp"
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <wincodec.h>
 #include <roapi.h>
-#include <bcrypt.h>
+#include "../asset_digest.hpp"
 #include <objidl.h>
 #include <algorithm>
 #include <array>
@@ -96,33 +96,6 @@ void atomicWrite(const fs::path& root, const fs::path& target, const Bytes& byte
     } catch (...) {
         if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
         DeleteFileW(temp.c_str()); throw;
-    }
-}
-std::wstring sha256(const Bytes& bytes) {
-    BCRYPT_ALG_HANDLE algorithm = nullptr;
-    BCRYPT_HASH_HANDLE hash = nullptr;
-    auto status = BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0);
-    if (status < 0) throw std::runtime_error("Windows SHA-256 is unavailable.");
-    try {
-        DWORD length = 0, returned = 0;
-        if (BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&length), sizeof(length), &returned, 0) < 0)
-            throw std::runtime_error("The image hash could not be initialized.");
-        Bytes state(length);
-        if (BCryptCreateHash(algorithm, &hash, state.data(), length, nullptr, 0, 0) < 0 ||
-            BCryptHashData(hash, const_cast<PUCHAR>(bytes.data()), static_cast<ULONG>(bytes.size()), 0) < 0)
-            throw std::runtime_error("The image hash could not be calculated.");
-        std::array<BYTE, 32> digest{};
-        if (BCryptFinishHash(hash, digest.data(), static_cast<ULONG>(digest.size()), 0) < 0)
-            throw std::runtime_error("The image hash could not be completed.");
-        BCryptDestroyHash(hash); hash = nullptr;
-        BCryptCloseAlgorithmProvider(algorithm, 0); algorithm = nullptr;
-        std::wostringstream text;
-        for (BYTE value : digest) text << std::hex << std::setfill(L'0') << std::setw(2) << static_cast<unsigned>(value);
-        return text.str();
-    } catch (...) {
-        if (hash) BCryptDestroyHash(hash);
-        if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
-        throw;
     }
 }
 struct Pixels {
@@ -289,15 +262,15 @@ void readMetadata(const fs::path& path, ImageInfo& info) {
 
 static ImageInfo saveImage(const fs::path& inputRoot, const std::wstring& displayName,
                            const winrt::com_ptr<IWICImagingFactory>& imaging, Pixels pixels,
-                           size_t sourceSize, double blur, const std::string& gradient={}) {
+                           size_t sourceSize, const wallpaper::Filters& filters, const std::string& gradient={}) {
     try {
         const auto root = fs::canonical(inputRoot);
-        wallpaper::blur(pixels.rgba, pixels.width, pixels.height, blur);
+        wallpaper::applyFilters(pixels.rgba, pixels.width, pixels.height, filters);
         auto png = encodePng(imaging.get(), pixels);
         auto verified = decode(imaging.get(), png, false);
         if (verified.width != pixels.width || verified.height != pixels.height) throw std::runtime_error("The normalized image dimensions did not match.");
         const auto directory = assetsDirectory(root, true);
-        const auto filename = sha256(png) + L".png";
+        const auto filename = assetDigest(png) + L".png";
         ImageInfo info;
         const auto path = safe(root, directory / filename);
         // Keep validation on canonical paths. The content hash can push the
@@ -309,7 +282,7 @@ static ImageInfo saveImage(const fs::path& inputRoot, const std::wstring& displa
         info.gradient=gradient;
         // Write only after full source decoding and verification of the PNG round trip.
         const auto details = metadata(info);
-        if (!fs::exists(info.file) || sha256(read(info.file, assetLimit)) != filename.substr(0, 64)) atomicWrite(root, path, png);
+        if (!fs::exists(info.file) || assetDigest(read(info.file, assetLimit)) != filename.substr(0, 64)) atomicWrite(root, path, png);
         atomicWrite(root, safe(root, fs::path(path.wstring() + L".meta.json")), Bytes(details.begin(), details.end()));
         return info;
     } catch (const winrt::hresult_error& error) {
@@ -317,15 +290,15 @@ static ImageInfo saveImage(const fs::path& inputRoot, const std::wstring& displa
     }
 }
 
-static ImageInfo normalizeImage(const fs::path& inputRoot, const std::wstring& displayName, Bytes original, double blur = 0) {
+static ImageInfo normalizeImage(const fs::path& inputRoot, const std::wstring& displayName, Bytes original, const wallpaper::Filters& filters = {}) {
     Apartment apartment;
     auto imaging=factory();
     auto pixels=decode(imaging.get(), original, true);
-    return saveImage(inputRoot,displayName,imaging,std::move(pixels),original.size(),blur);
+    return saveImage(inputRoot,displayName,imaging,std::move(pixels),original.size(),filters);
 }
 
 ImageInfo importGradient(const fs::path& root, const std::string& source,
-                         unsigned width, unsigned height, double blur) {
+                         unsigned width, unsigned height, const wallpaper::Filters& filters) {
     if (!width || !height || source.size()>512 || source.find('\0')!=std::string::npos)
         throw std::runtime_error("Invalid gradient background.");
     const auto fill=css::gradient(source);
@@ -356,21 +329,21 @@ ImageInfo importGradient(const fs::path& root, const std::string& source,
         }
     }
     Apartment apartment;
-    return saveImage(root,L"CSS gradient",factory(),std::move(pixels),source.size(),blur,source);
+    return saveImage(root,L"CSS gradient",factory(),std::move(pixels),source.size(),filters,source);
 }
 
-ImageInfo importImageAsset(const fs::path& inputRoot, const fs::path& source, double blur) {
+ImageInfo importImageAsset(const fs::path& inputRoot, const fs::path& source, const wallpaper::Filters& filters) {
     if (!source.is_absolute()) throw std::runtime_error("Choose an image using its absolute file path.");
-    return normalizeImage(inputRoot, source.filename().wstring(), read(source, sourceLimit), blur);
+    return normalizeImage(inputRoot, source.filename().wstring(), read(source, sourceLimit), filters);
 }
 
-ImageInfo importLinkedImage(const fs::path& root, const std::wstring& host, const std::string& bytes, double blur) {
+ImageInfo importLinkedImage(const fs::path& root, const std::wstring& host, const std::string& bytes, const wallpaper::Filters& filters) {
     if (bytes.size()>maxLinkedImageBytes)
         throw std::runtime_error("Use a background up to 20 MiB.");
     if (!bytes.starts_with("\x89PNG\r\n\x1a\n") && !bytes.starts_with("\xff\xd8\xff") &&
         !(bytes.starts_with("RIFF") && bytes.size()>=12 && bytes.compare(8,4,"WEBP")==0))
         throw std::runtime_error("The linked file is not a JPEG, PNG or WebP image.");
-    return normalizeImage(root,host,Bytes(bytes.begin(),bytes.end()),blur);
+    return normalizeImage(root,host,Bytes(bytes.begin(),bytes.end()),filters);
 }
 
 ImageInfo importPastedImage(const fs::path& root, std::vector<BYTE> bytes, bool dib) {
@@ -439,7 +412,7 @@ ImageInfo inspectImageAsset(const fs::path& inputRoot, const std::wstring& asset
         if (!inside(directory, path) || path.parent_path() != directory) throw std::runtime_error("The saved background leaves its asset folder.");
         const auto file = path.native().size() >= MAX_PATH ? extendedFilePath(path) : path;
         auto bytes = read(file, assetLimit);
-        if (sha256(bytes) != filename.substr(0, 64)) throw std::runtime_error("The saved background has changed or is damaged. Import it again.");
+        if (assetDigest(bytes) != filename.substr(0, 64)) throw std::runtime_error("The saved background has changed or is damaged. Import it again.");
         auto imaging = factory(); auto pixels = decode(imaging.get(), bytes, false);
         ImageInfo info;
         info.file = file; info.assetPath = asset; info.displayName = L"Saved background";

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "core.hpp"
+#include "../asset_digest.hpp"
 #include "quick_css.hpp"
 #include "../plugins/compat/repository_pin.hpp"
 #include "../plugins/compat/public_data.hpp"
@@ -664,6 +665,59 @@ void Model::prepareBundledPlugins() const {
     if (!files.empty()) publish(root_, files);
 }
 
+shortcuts::Grants Model::loadShortcuts() const {
+    const auto file=checkedPath(root_,root_/L".local"/L"plugin-shortcuts.json");
+    if (!fs::exists(file)) return {};
+    const auto raw=readBytes(file,128*1024);
+    return jsonCall([&] {
+        const auto document=JsonObject::Parse(winrt::hstring(wide(raw)));
+        if (requiredNumber(document,L"version")!=1) throw std::runtime_error("Unknown shortcut format.");
+        const auto list=document.GetNamedArray(L"shortcuts");
+        if (list.Size()>shortcuts::capacity) throw std::runtime_error("Too many saved shortcuts.");
+        shortcuts::Grants result;
+        for (const auto& row:list) {
+            const auto item=row.GetObject();
+            const auto key=requiredNumber(item,L"key");
+            const auto plugin=item.GetNamedString(L"plugin"),digest=item.GetNamedString(L"source");
+            shortcuts::Grant grant{{plugin.c_str(),plugin.size()},{digest.c_str(),digest.size()}};
+            if (!(key>=1 && key<=65535 && std::floor(key)==key) ||
+                !result.emplace(static_cast<WORD>(key),std::move(grant)).second)
+                throw std::runtime_error("Invalid or duplicate shortcut.");
+        }
+        shortcuts::validate(result);
+        return result;
+    });
+}
+
+void Model::saveShortcuts(const shortcuts::Grants& grants) const {
+    shortcuts::validate(grants);
+    const auto text=jsonCall([&] {
+        JsonObject document;
+        JsonArray list;
+        document.Insert(L"version",number(1));
+        for (const auto& [key,grant]:grants) {
+            JsonObject item;
+            item.Insert(L"key",number(key));
+            item.Insert(L"plugin",string(grant.plugin));
+            item.Insert(L"source",string(grant.digest));
+            list.Append(item);
+        }
+        document.Insert(L"shortcuts",list);
+        return utf8(document.Stringify().c_str())+"\n";
+    });
+    if (text.size()>128*1024) throw std::runtime_error("The shortcut list is too large.");
+    atomicWrite(root_,root_/L".local"/L"plugin-shortcuts.json",text);
+}
+
+std::wstring Model::shortcutSource(const fs::path& entry) const {
+    const auto path=checkedPath(root_,entry);
+    if (path.parent_path()!=root_/L"plugins" || path!=entry ||
+        (GetFileAttributesW(extendedFilePath(entry).c_str())&FILE_ATTRIBUTE_REPARSE_POINT))
+        throw std::runtime_error("Choose a single file installed in your plugins folder.");
+    const auto code=readBytes(path,8*1024*1024);
+    return assetDigest({reinterpret_cast<const BYTE*>(code.data()),code.size()});
+}
+
 Theme Model::load() const {
     const auto file = checkedPath(root_, root_ / L".local" / L"theme.json");
     if (!fs::exists(file)) return preset(0);
@@ -691,7 +745,7 @@ std::string Model::save(const Theme& theme,unsigned* pinnedColors) {
     if (pinnedColors) *pinnedColors=effective.mappedColors|theme.overrideMask();
     return revision;
 }
-ImageInfo Model::importImage(const fs::path& source, double blur) const { return importImageAsset(root_, source, blur); }
+ImageInfo Model::importImage(const fs::path& source, const wallpaper::Filters& filters) const { return importImageAsset(root_, source, filters); }
 ImageInfo Model::imageInfo(const std::wstring& asset) const { return inspectImageAsset(root_, asset); }
 fs::path Model::exportTheme(const Theme& base) const {
     const auto effective = quick_css::compileProfile(base);

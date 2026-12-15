@@ -38,13 +38,14 @@ static void printPanel(const bp::quick_css::Result& result) {
 int wmain(int argc, wchar_t** argv) {
     try {
         const bool panel=argc==3 && std::wstring_view(argv[1])==L"--panel";
-        const bool wallpaper=argc>=3 && std::wstring_view(argv[1])==L"--wallpaper";
+        const bool effects=argc>=3 && std::wstring_view(argv[1])==L"--wallpaper-filters";
+        const bool wallpaper=effects || (argc>=3 && std::wstring_view(argv[1])==L"--wallpaper");
         const bool overImage=argc>=3 && std::wstring_view(argv[1])==L"--linked-wallpaper-palette";
         const bool measure=argc>=3 && std::wstring_view(argv[1])==L"--benchmark-linked";
         const bool linkedPanel=argc>=3 && std::wstring_view(argv[1])==L"--linked-panel";
         const bool linkedPalette=measure || overImage || linkedPanel || (argc>=3 && std::wstring_view(argv[1])==L"--linked-palette");
         if (!panel && !wallpaper && !linkedPalette && argc!=2)
-            throw std::runtime_error("Expected [--panel | --linked-panel | --wallpaper | --linked-palette | --linked-wallpaper-palette | --benchmark-linked] FILE [URL SNAPSHOT ...].");
+            throw std::runtime_error("Expected [--panel | --linked-panel | --wallpaper | --wallpaper-filters | --linked-palette | --linked-wallpaper-palette | --benchmark-linked] FILE [URL SNAPSHOT ...].");
         auto sheet=bp::theme_source::read(argv[panel || wallpaper || linkedPalette ? 2 : 1]);
         if (wallpaper || linkedPalette) {
             // Offline verification. Only caller-supplied snapshots can satisfy
@@ -88,9 +89,15 @@ int wmain(int argc, wchar_t** argv) {
                 return 0;
             }
             if (!result.hasImage()) throw std::runtime_error("No supported wallpaper.");
+            if (effects) {
+                std::cout<<bp::utf8(bp::wallpaper::describe(result.filters))<<'\n';
+                return 0;
+            }
+            double blur=0;
+            for (auto filter:result.filters) if (filter.kind==bp::wallpaper::Effect::blur) blur=filter.amount;
             std::cout << (result.wallpaper ? result.wallpaper->url() : result.gradient.empty() ? result.localImage : result.gradient) << '\n'
                       << (result.imageFrame.fit ? "contain" : "cover") << ' '
-                      << result.imageFrame.x << ' ' << result.imageFrame.y << ' ' << result.blur << '\n';
+                      << result.imageFrame.x << ' ' << result.imageFrame.y << ' ' << blur << '\n';
             return 0;
         }
         const auto& file=sheet.entry;

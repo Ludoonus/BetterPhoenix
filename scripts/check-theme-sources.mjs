@@ -13,6 +13,7 @@ import { compileFile, compilerOptions } from './lib/theme-compiler.mjs';
 const sources = [
   {
     name: 'ClearVision',
+    filterList: 'Saturation 100%',
     ink: '.outerRadioBase_oJuRbG{stroke:var(--icon-strong);stroke-width:4;}',
     switches: ['80848e ffffff 80848e 242429', '5865f2 ffffff 5865f2 242429'],
     typography: ['font-family:var(--main-font);', '--font-primary:var(--main-font);'],
@@ -31,6 +32,7 @@ const sources = [
   },
   {
     name: 'Frosted Glass',
+    filterList: 'Blur 5 px',
     hint: ['18181c', 'ffffff'],
     ink: 'polyline{stroke:rgb(var(--gradient-primary));}',
     switches: ['80848e ffffff 80848e 000000', '5865f2 ffffff 5865f2 000000'],
@@ -219,7 +221,7 @@ if (args.length !== 1 || (args[0].startsWith('-') && args[0] !== '--download'))
 const build = await realpath(path.dirname(compiler));
 const folder = await mkdtemp(path.join(build, 'pinned-themes-'));
 try {
-  for (const { name, hover, hint, typography, ink, switches, motion, url, hash, accent, text, muted, wallpaper, sheets, standalone, expectedPalette, overWallpaper } of sources) {
+  for (const { name, hover, hint, typography, ink, switches, motion, url, hash, accent, text, muted, wallpaper, filterList, sheets, standalone, expectedPalette, overWallpaper } of sources) {
     const file = path.basename(new URL(url).pathname);
     const bytes = args[0] === '--download' ? await download(url) : await readFile(path.join(args[0], file));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), hash, name + ' source mismatch');
@@ -253,7 +255,7 @@ try {
         console.log(name + ' | ' + live.stdout.trim());
       }
     }
-    if (linked || (wallpapers && wallpaper)) {
+    if (linked || (wallpapers && (wallpaper || filterList))) {
       const pairs = [];
       for (const [filename, address, expectedHash] of sheets) {
         const snapshot = args[0] === '--download' ? await download(address, 512 * 1024) : await readFile(path.join(args[0], filename));
@@ -268,6 +270,10 @@ try {
         assert.equal(result.status, 0, result.stderr);
         return result.stdout.trim().replaceAll('\r\n', '\n');
       };
+      if (wallpapers && filterList) {
+        assert.equal(inspect('--wallpaper-filters'), filterList);
+        console.log(name + ' | original wallpaper filters | ' + filterList);
+      }
       if (wallpapers && wallpaper) {
         assert.equal(inspect('--wallpaper'), wallpaper);
         console.log(name + ' | wallpaper URL, framing and blur verified from pinned CSS | no image downloaded');

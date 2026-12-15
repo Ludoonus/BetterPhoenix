@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "theme_source.hpp"
-#include "wallpaper_blur.hpp"
+#include "wallpaper_filters.hpp"
+#include "../css_color.hpp"
 #include "../../vendor/phoenix-themes/src/theme_css.hpp"
 #include <charconv>
 #include <optional>
@@ -14,20 +15,57 @@ struct Layer {
     std::optional<Position> position;
 };
 
-// Only a single blur can be baked into the saved image without changing
-// filter ordering. Leave combined or unsupported effects untouched.
-inline std::optional<double> blur(std::string text) {
+// The whole declaration must be supported. In particular a valid prefix
+// before an unknown function cannot be applied on its own.
+inline std::optional<wallpaper::Filters> filters(std::string text) {
+    using wallpaper::Effect;
+    static constexpr std::pair<std::string_view,Effect> functions[]{
+        {"blur",Effect::blur},{"brightness",Effect::brightness},{"contrast",Effect::contrast},
+        {"grayscale",Effect::grayscale},{"hue-rotate",Effect::hue},{"invert",Effect::invert},
+        {"opacity",Effect::opacity},{"saturate",Effect::saturate},{"sepia",Effect::sepia}
+    };
+    if (text.size()>2048) return {};
     text=phoenix_theme::LowerAscii(phoenix_theme::TrimAscii(text));
-    if (text=="none" || text=="blur()") return 0;
-    if (!text.starts_with("blur(") || !text.ends_with(')')) return {};
-    const auto value=phoenix_theme::TrimAscii(text.substr(5,text.size()-6));
-    if (value=="0") return 0;
-    if (!value.ends_with("px") || value.size()==2) return {};
-    double sigma{};
-    const auto end=value.data()+value.size()-2;
-    const auto n=std::from_chars(value.data(),end,sigma);
-    if (n.ec!=std::errc{} || n.ptr!=end || !(sigma==0 || (sigma>=1 && sigma<=wallpaper::maxBlur))) return {};
-    return sigma;
+    if (text=="none") return wallpaper::Filters{};
+    std::string_view s=text;
+    if (s.empty()) return {};
+    wallpaper::Filters result;
+    while (!s.empty()) {
+        const auto open=s.find('(');
+        if (open==s.npos || result.size()>=wallpaper::maxFilters) return {};
+        const auto it=std::find_if(std::begin(functions),std::end(functions),
+            [&](const auto& entry) { return entry.first==s.substr(0,open); });
+        if (it==std::end(functions)) return {};
+        auto kind=it->second;
+        s.remove_prefix(open+1);
+        css::space(s);
+        double n=kind==Effect::hue || kind==Effect::blur ? 0 : 1;
+        if (!s.starts_with(')')) {
+            css::ColorChannels math;
+            math.pixels=kind==Effect::blur;
+            css::Channel value;
+            if (!math.component(s,value)) return {};
+            css::space(s);
+            if (kind==Effect::blur) {
+                if (value.unit!="px" && (!value.unit.empty() || value.n!=0)) return {};
+                n=value.n;
+            } else if (kind==Effect::hue) {
+                if (value.unit=="%" || (value.unit.empty() && value.n!=0)) return {};
+                n=css::hueTurns(value)*360;
+            } else {
+                if (!value.unit.empty() && value.unit!="%") return {};
+                n=value.unit=="%" ? value.n/100 : value.n;
+                if (kind==Effect::invert || kind==Effect::opacity || kind==Effect::grayscale ||
+                    kind==Effect::sepia) n=std::min(n,1.);
+            }
+        }
+        if (!s.starts_with(')')) return {};
+        s.remove_prefix(1);
+        css::space(s);
+        result.push_back({kind,n});
+    }
+    if (!wallpaper::valid(result)) return {};
+    return result;
 }
 
 inline std::optional<bool> parseSize(std::string_view word) {

@@ -115,6 +115,7 @@ public:
     std::optional<compat::PluginRequest> takeRequest(const std::wstring& owner);
     bool pendingShortcut() const;
     bool shortcut(const std::wstring& id, WORD word=0);
+    std::wstring shortcutSource(const std::wstring& id) const;
     void setCommandWindow(std::function<void(bool,bool)> notify);
     LONG commandRevision(const std::wstring& id) const;
     bool hasCommands(const std::wstring& id) const { return commandRevision(id)!=0; }

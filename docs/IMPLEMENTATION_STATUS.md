@@ -2,6 +2,16 @@
 
 The goal is plug-and-play support for original BetterDiscord and Vencord addons on native Phoenix. Only unchanged addons that meet the [compatibility requirements](../PLAN.md#what-counts-as-compatible) count as supported. The [plan](../PLAN.md) defines the milestones. The [Vencord inventory](COMPATIBILITY_BACKLOG.csv) and [BetterDiscord inventory](BETTERDISCORD_BACKLOG.csv) are worklists.
 
+## Keyboard, wallpaper and high-resolution checks
+
+The [shortcut permission](LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut) is specific to a key, plugin identifier and SHA-256 digest of the running BetterDiscord source. The manager compares the installed file with the worker’s evaluated bytes. Selecting a key alone grants nothing. The default confirmation is **No**. [Windows hotkey registration](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey) follows the selected foreground Phoenix window. The worker receives only the requested shortcut. Registration ends on focus loss, removal or shutdown.
+
+The live check uses an unmodified plugin in a separate portable profile. It verifies refusal, source replacement, approval, restart and F24 ownership while Phoenix has focus. It checks release when the permission is removed. Two controlled windows exercise conflict handling, foreground changes, stale messages and teardown. The original theme switcher receives F8 and F9 through the focused manager test. This coverage does not establish physical key delivery across every keyboard layout.
+
+Two SQLite connections reproduce a last settings write overlapping a plugin switch. The manager waits during schema access as well as writer acquisition. The native suite checks recovery from an exclusive lock and a reserved writer, along with rollback on a rejected group change. Startup feedback and queued shortcuts are held until commit.
+
+The [wallpaper filter compiler](../native/desktop/wallpaper_filters.hpp) applies supported CSS operations to the imported image in source order. Color matrices follow [Filter Effects Level 1](https://www.w3.org/TR/filter-effects-1/). The test suite covers approval, original file identity, the saved PNG, restart and removal. The glyph renderer handles passive text decorations up to 4096 pixels per edge and 8,847,360 pixels total. Tests cover 2560 × 1440, 3840 × 2160, 2160 × 3840, an over-limit surface, return to a supported size and unchanged-frame suppression. These are render-target checks. Physical multi-monitor DPI transitions require a separate test.
+
 ## What works in the current checkout
 
 - The Win32 manager detects completed native installations and prefers a running client. Advanced selection remains available. No browser runtime is bundled.

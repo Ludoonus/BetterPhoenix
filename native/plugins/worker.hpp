@@ -16,7 +16,7 @@ namespace bp::addon {
 // identity before launch and updates the client window only on status changes.
 // This is fault containment, not a sandbox for arbitrary native code.
 struct Channel {
-    static constexpr DWORD version=21;
+    static constexpr DWORD version=22;
     // A thread wakeup carries no data. The manager reads only validated
     // bounded records. Its normal status check recovers any lost wake.
     static constexpr UINT paletteChanged=WM_APP+74;
@@ -25,6 +25,7 @@ struct Channel {
     volatile LONG dialog;
     wchar_t id[257], entry[1024], error[512], notice[513];
     DWORD capabilities, hasSettings, shortcuts;
+    wchar_t shortcutSource[65];
     volatile LONG commandRevision;
     ShortcutQueue shortcutKeys;
     // Settings, command previews and logs share a single bounded request.
@@ -247,6 +248,7 @@ class Worker {
     std::optional<PluginRegistrySnapshot> pendingRegistry_;
     HANDLE job_ = nullptr, process_ = nullptr;
     DWORD thread_ = 0;
+    std::wstring shortcutSource_;
 public:
     Worker() = default;
     Worker(const Worker&) = delete;
@@ -332,8 +334,11 @@ public:
                                         : L"The plugin stopped during startup or took too long.";
             return false;
         }
+        if (channel.shortcuts && wcsnlen_s(channel.shortcutSource,std::size(channel.shortcutSource))==64)
+            shortcutSource_.assign(channel.shortcutSource,64);
         return true;
     }
+    const std::wstring& shortcutSource() const { return shortcutSource_; }
 
     VisualState visuals(HWND client) const { return mapping_.data->visuals.read(client); }
 
@@ -375,13 +380,13 @@ public:
     bool pendingShortcut() const { return mapping_.data->shortcutKeys.pending(); }
     bool shortcut(WORD word) {
         auto& c=*mapping_.data;
-        if (!c.shortcuts) return false;
+        if (!c.shortcuts || WaitForSingleObject(process_,0)!=WAIT_TIMEOUT) return false;
         if (!word) return true;
         if (pendingRegistry_) {
             if (!c.publishRegistry(*pendingRegistry_)) return false;
             pendingRegistry_.reset();
         }
-        if (WaitForSingleObject(process_,0)!=WAIT_TIMEOUT || !c.shortcutKeys.enqueue(word)) return false;
+        if (!c.shortcutKeys.enqueue(word)) return false;
         // Wake an idle plugin without increasing its timer frequency. The
         // request itself stays in the private channel for this worker.
         PostThreadMessageW(thread_,WM_NULL,0,0);
@@ -531,6 +536,10 @@ inline int runWorker(HANDLE handle, PaletteCompiler compilePalette) {
         publishColors();
         c.hasSettings = host.hasSettings(id);
         c.shortcuts = !configuring && host.shortcut(id);
+        if (c.shortcuts) {
+            const auto source=host.shortcutSource(id);
+            if (source.size()==64) wcsncpy_s(c.shortcutSource,source.c_str(),_TRUNCATE);
+        }
         if (media) { c.sourceQuery = 1; c.updateSources(host,id); }
         c.publish(host.takeNotice());
         InterlockedExchange64(&c.lastTick, GetTickCount64());

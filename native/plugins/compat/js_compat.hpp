@@ -59,6 +59,7 @@ public:
     void setPanelCss(const std::string& css);
     void setPanelAppearance(const PanelAppearance& appearance);
     bool shortcut(WORD word=0);
+    std::wstring shortcutSource() const;
     void setCommandWindow(std::function<void(bool,bool)> notify) { commandWindow_=std::move(notify); }
     // A module may register at evaluation time. Keep those registrations in
     // its own realm without publishing a picker or allowing a command request.
@@ -158,6 +159,7 @@ public:
     Impl* impl() const { return impl_; }
 
 private:
+    bool renderSurface(std::vector<uint8_t>& out,int& width,int& height,bool clockOnly,bool forLayer);
     void deliverMedia();
     ThemeCatalog* themes_ = nullptr;
     PluginRequests requests_;

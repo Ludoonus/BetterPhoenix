@@ -242,7 +242,15 @@ The check requires SHA-256 `60643ad0a76297afecd36177183eadb3c54f2fe0dee874467373
 
 From v0.1.16, the preview responds while BetterPhoenix saves. You can switch again while the first save finishes. If saving fails, BetterPhoenix restores the last saved selection and shows the error. Edits you have not saved remain separate.
 
-Shortcuts work while the **Plugins** list has focus. Use **F1–F24** or **Ctrl+Shift+letter**. In this plugin, check **Ctrl** and **Shift** beside the chosen letter for the modifiers to match. The manager sends each shortcut to the selected, running plugin. It does not listen to typing in the search box, Discord chat or other apps.
+**From the manager.** Select a running plugin in **Plugins** and press **F1–F24** or **Ctrl+Shift+letter**. Check **Ctrl** and **Shift** next to the letter in the plugin's own settings. The search box stays a text field.
+
+**From Phoenix in v0.1.37.** To use the same shortcut in Discord, keep BetterPhoenix running. This is optional and off by default.
+
+1. Start a single-file BetterDiscord plugin that listens for shortcut events. Set a key in its settings.
+2. Choose **Details**, select that same key and click **Allow in Phoenix**. Read the plugin name and key before you approve. Only one plugin can own a key.
+3. Switch to your selected Phoenix window. Choose **Details** and **Remove shortcut** to revoke a key. If another app owns it, choose a different key in both places.
+
+Windows reserves the approved shortcuts only when the selected Phoenix window has focus. You can choose F1–F11 and F13–F24 with optional Ctrl or Shift, or Ctrl+Shift+A through Z. F12, Alt, ordinary typing and shortcuts in other apps are excluded. A key already used by Discord may override its usual action. Permissions stay local and cover a specific plugin file. After changing a file, restart the plugin, remove the old permission and approve the new copy. The live test checks that Phoenix gains the approved key after restart and releases it on removal. A separate test checks focus changes and conflicts with two controlled windows. Neither test sends keys to Discord.
 
 ![The original plugin’s native settings form with F8 assigned to a test theme named Breeze](../assets/screenshots/theme-shortcut.png)
 
@@ -381,7 +389,7 @@ Versions 0.1.8 and later expose the same helpers on `BdApi.Utils` and `new BdApi
 
 The helpers operate on plugin-provided values. Tree searches skip cycles. Settings merges copy own enumerable keys and skip `__proto__`. Timers use the worker tick. The [upstream utility API](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/utils.ts) also exposes module loading features that require a compatible module provider.
 
-Starting in v0.1.36, a plugin can use `BdApi.Utils.cache(factory)` to resolve an object once, read it through the returned function or its `get` property, and invalidate it with `reset()`. The cache distinguishes a stored `undefined` from a missing value. The companion `cache.proxy` resolves an object, function or class when used. Both support a positive integer call limit.
+Starting in v0.1.37, a plugin can use `BdApi.Utils.cache(factory)` to resolve an object once, read it through the returned function or its `get` property, and invalidate it with `reset()`. The cache distinguishes a stored `undefined` from a missing value. The companion `cache.proxy` resolves an object, function or class when used. Both support a positive integer call limit.
 
 A plugin can extend `BdApi.Utils.Store` to coordinate local views. Listeners subscribe through `addChangeListener`, unsubscribe through its return value or `removeChangeListener`, and run when the plugin calls `emitChange()`. These stores only see data the plugin provides. They do not grant access to Discord account state.
 
@@ -391,7 +399,7 @@ Maintainers can run `node scripts/check-bd-utils.mjs --download` on Node 22.13 o
 
 Plugin code can check its own document’s focus and visibility, observe focus, blur and visibility changes, and read supported computed styles for measured elements. A worker only sees its own tree. The window state follows the client and its keyboard panel. Minimizing or hiding the client suspends visual updates.
 
-The native renderer supports a fixed, click-through layer made of absolutely positioned elements. Short decorative text can translate, fade and rotate while the original script receives transition completion or cancellation events. Animated client areas still have a 2,048-pixel limit per surface dimension. Complex transforms, arbitrary browser layout, web navigation and network imports remain limited.
+The native renderer supports a fixed, click-through layer made of absolutely positioned elements. Short decorative text can translate, fade and rotate while the original script receives transition completion or cancellation events. Click-through decorations can span a 3840 × 2160 window in landscape or portrait orientation. The visible area is limited to 4096 pixels per side and 8,847,360 pixels in total. Interactive panels still have a 2048-pixel limit per side. Complex transforms, arbitrary browser layout, web navigation and network imports remain limited.
 
 To reproduce the visual-plugin checks, first build and package the desktop app. Review the original [BetterDiscord sprite](https://github.com/VWilk/Oneko_BetterDiscord/blob/b118ec4f3caf32a5db1e6c29da933e58aa53f331/oneko.plugin.js) and [Snowfall](https://github.com/Inve1951/BetterDiscordStuff/blob/71dfee1db3fdf9431468329a172c6972f2a882eb/plugins/Snowfall.plugin.js) scripts. Save trusted copies locally with their original filenames. The command below executes their code in separate temporary profiles and checks the original and installed bytes before and after testing.
 
@@ -399,7 +407,7 @@ To reproduce the visual-plugin checks, first build and package the desktop app. 
 node scripts/check-portable.mjs --bd-sprite .\oneko.plugin.js --bd-decoration .\Snowfall.plugin.js
 ~~~
 
-The sprite test checks three activation cycles and transparent pixels. The decoration test uses a small offscreen Windows client, checks changing pixels, hides and restores the client, then checks teardown. Neither source is bundled by this test. See [animation measurements](PERFORMANCE.md#animated-plugin-documents) for the scope and limitations.
+The sprite test checks three activation cycles and transparent pixels. The decoration test runs the same installed plugin in 800 × 360 and 3840 × 2160 offscreen Windows clients. Each run checks visible pixels, hide, resume and teardown. Neither source is bundled by this test. See [animation measurements](PERFORMANCE.md#animated-plugin-documents) for the scope and limitations.
 
 ### Watch a plugin document
 

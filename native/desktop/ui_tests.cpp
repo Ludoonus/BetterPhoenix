@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "navigation_target.hpp"
+#include "foreground_shortcut_tests.hpp"
 #include "desktop_session.hpp"
 #include "plugin_recovery.hpp"
 #include "core.hpp"
@@ -1846,6 +1847,104 @@ void configureShortcut(OwnedApp& app,DWORD pid,HWND client,const wchar_t* name,B
     wait(app,[&]{return !IsWindow(dialog) && IsWindowEnabled(control(app,811));},"Settings did not close");
 }
 
+void verifyShortcutPermissions(const fs::path& exe,bool live=false) {
+    const auto folder=exe.parent_path(),profile=folder/L"shortcut-permissions";
+    const auto source=folder/L"toggleYourStuff.plugin.js",installed=profile/L"plugins"/source.filename();
+    require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
+        fs::is_regular_file(folder/L"portable.flag") && fs::is_regular_file(source) && fs::create_directory(profile),
+        "Use a fresh disposable portable extraction for shortcut permissions");
+    Model model(profile);
+    const auto original=pluginBytes(source);
+    // Probe one unused chord, never send keyboard input. The second launch
+    // uses a disposable profile and the real foreground Phoenix selection.
+    const auto available=[] {
+        if (!RegisterHotKey(nullptr,19,MOD_NOREPEAT,VK_F24)) {
+            require(GetLastError()==ERROR_HOTKEY_ALREADY_REGISTERED,"Could not check F24 ownership");
+            return false;
+        }
+        require(UnregisterHotKey(nullptr,19)!=FALSE,"Could not release the test key");
+        return true;
+    };
+    const auto selection=live ? plugin_client::choose(model.inspectClients(),plugin_client::visible(),{},{}):
+        plugin_client::Choice{};
+    const auto& target=selection.target;
+    const auto client=target.current();
+    if (live) require(client && GetForegroundWindow()==client && available(),
+                      "Expected one foreground Phoenix client and an unassigned F24 key");
+    OwnedApp app;
+    for (int pass=0;pass<2;++pass) {
+        launch(app,exe,profile,{},pass ? fs::path{} : source,pass && live ? PluginWindows::Automatic : PluginWindows::Isolated);
+        click(app,102);
+        send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"Toggle-Your-Stuff"));
+        require(send(control(app,810),LB_GETCOUNT)==1,"Expected one original plugin for permissions");
+        if (!pass) {
+            click(app,880);
+            require(!IsWindowVisible(control(app,882)) && !IsWindowVisible(control(app,883)),
+                "An inactive plugin offered to receive new shortcuts");
+            click(app,830);
+            click(app,811);
+        }
+        wait(app,[&]{return IsWindowEnabled(control(app,818)) && workers(app,exe).size()==1;},
+            "The original plugin did not start for permissions");
+        click(app,880);
+        const auto list=control(app,882),action=control(app,883);
+        wait(app,[&]{return IsWindowVisible(list) && IsWindowVisible(action);},"Shortcut controls did not appear");
+        const auto count=send(list,CB_GETCOUNT);
+        int row=-1;
+        for (int i=1;i<count;++i) {
+            const auto word=send(list,CB_GETITEMDATA,i);
+            require(word!=CB_ERR && bp::shortcuts::supported(static_cast<WORD>(word)),"Unsafe shortcut in the list");
+            if (word==VK_F24) row=i;
+        }
+        require(row>0,"F24 is missing from the shortcut choices");
+        if (!pass) {
+            require(!IsWindowEnabled(action) && model.loadShortcuts().empty(),"Shortcut access should start off");
+            send(list,CB_SETCURSEL,row);
+            send(app.window,WM_COMMAND,MAKEWPARAM(882,CBN_SELCHANGE),reinterpret_cast<LPARAM>(list));
+            require(IsWindowEnabled(action) && text(action)==L"Allow in Phoenix","Could not choose F24");
+            answerPrompt(app,883,L"Allow Phoenix shortcut",L"F24",IDNO);
+            require(model.loadShortcuts().empty(),"Declined shortcut persisted");
+            // Model a same-path replacement with an independent test file.
+            // The original is held unchanged outside the plugins directory.
+            const auto held=profile/L"original.js";
+            fs::rename(installed,held);
+            std::ofstream(installed,std::ios::binary)<<"module.exports={start(){},stop(){}};";
+            click(app,883);
+            require(text(control(app,700)).starts_with(L"The plugin file changed.") &&
+                model.loadShortcuts().empty(),"A replacement file borrowed the old worker's identity");
+            fs::remove(installed);
+            fs::rename(held,installed);
+            answerPrompt(app,883,L"Allow Phoenix shortcut",L"F24",IDYES);
+        }
+        wait(app,[&]{return send(list,CB_GETCURSEL)==row && text(action)==L"Remove shortcut";},
+            "The saved key was not selected for removal");
+        const auto saved=model.loadShortcuts();
+        require(saved.size()==1 && saved.contains(VK_F24) && saved.at(VK_F24).digest==model.shortcutSource(installed),
+            "The shortcut was not bound to the exact installed source");
+        if (pass) {
+            if (live) {
+                wait(app,[&]{return text(control(app,701))==L"Plugins ready";},"Missing selected shortcut target");
+                ShowWindowAsync(app.window,SW_MINIMIZE);
+                wait(app,[&]{return IsIconic(app.window) && GetForegroundWindow()==client;},
+                    "Could not observe Phoenix returning to the foreground");
+                Sleep(200);
+                require(client==target.current() && GetForegroundWindow()==client && !available(),
+                    "The approved F24 key was not active while Phoenix had focus");
+            }
+            click(app,883);
+            require(text(action)==L"Allow in Phoenix" && model.loadShortcuts().empty(),"The shortcut survived removal");
+            if (live) {
+                require(client==target.current() && GetForegroundWindow()==client && available(),
+                    "Removing permission left F24 registered");
+                std::puts("PASS approved key reserved while Phoenix was foreground and released on removal");
+            }
+        }
+        close(app);
+        require(pluginBytes(source)==original && pluginBytes(installed)==original,"Shortcut approval changed plugin bytes");
+    }
+    std::puts("PASS original plugin shortcut permission, decline, source binding, restart and removal");
+}
+
 void verifyThemeShortcut(const fs::path& exe,const fs::path& profile,HWND client,
                          const std::function<bool(bool)>& matches) {
     const auto folder=exe.parent_path(),file=folder/L"toggleYourStuff.plugin.js";
@@ -2047,7 +2146,20 @@ void verifyCurrentLink(const fs::path& exe,bool shortcuts=false) {
     require(visible==2 && navigation::viewport(client,target.pid,current) && EqualRect(&view,&current) &&
         reader.find(client,target.pid,current,confirmed,&sibling) && EqualRect(&link,&confirmed) &&
         EqualRect(&peer,&sibling) && exposed(),"Keep both Phoenix navigation links visible and stationary");
-    const auto baseline=pixel(edge),interior=pixel(inside),neighbor=pixel(other);
+    // A closing test window stops hit testing before DWM has finished
+    // its fade. Establish a stable unstyled sample including both peers.
+    // No reading during the actual comparison changes this baseline.
+    const auto sample=[&] { return std::array<COLORREF,3>{pixel(edge),pixel(inside),pixel(other)}; };
+    auto before=sample();
+    auto since=GetTickCount64();
+    const auto deadline=since+2000;
+    while (GetTickCount64()-since<250) {
+        require(GetTickCount64()<deadline && exposed(),"Phoenix navigation did not settle before the comparison");
+        Sleep(20);
+        const auto next=sample();
+        if (next!=before) { before=next; since=GetTickCount64(); }
+    }
+    const auto [baseline,interior,neighbor]=before;
     constexpr auto ink=RGB(40,207,134);
     require(baseline!=CLR_INVALID && neighbor!=CLR_INVALID && interior!=CLR_INVALID &&
         baseline!=ink && exposed(),"Cannot establish the unstyled Phoenix navigation colors");
@@ -2849,7 +2961,13 @@ int wmain(int argc, wchar_t** argv) {
         if (inputWorkspace==L"--plugin-recovery") { verifyRecovery(executable); return 0; }
         if (inputWorkspace==L"--fetch-draft-data") { verifyRuleDownload(executable); return 0; }
     if (inputWorkspace==L"--vencord-zip") { verifyVencordZip(executable); return 0; }
-        if (inputWorkspace==L"--live-theme-shortcut") { verifyCurrentLink(executable,true); return 0; }
+        if (inputWorkspace==L"--foreground-shortcuts") return bp::test::foregroundShortcuts()?0:1;
+        if (inputWorkspace==L"--shortcut-permissions") { verifyShortcutPermissions(executable); return 0; }
+        if (inputWorkspace==L"--live-theme-shortcut") {
+            verifyShortcutPermissions(executable,true);
+            verifyCurrentLink(executable,true);
+            return 0;
+        }
         if (inputWorkspace==L"--live-navigation") { verifyCurrentLink(executable); return 0; }
         if (inputWorkspace==L"--live-plugins") { verifyLivePlugins(executable); return 0; }
         if (inputWorkspace==L"--configure-bd") { verifyDisabledDemo(executable); return 0; }
@@ -2994,7 +3112,7 @@ int wmain(int argc, wchar_t** argv) {
             const auto picture=themeFolder/L"sky photo.png";
             const auto nested=themeFolder/L"parts/colors.css";
             const std::string originalSheet=":root{--art:url('../sky photo.png');--radius:5px}"
-                "body{background:var(--art) right top/contain no-repeat;filter:blur(var(--radius))}";
+                "body{background:var(--art) right top/contain no-repeat;filter:brightness(85%) blur(var(--radius)) saturate(calc(1 * 1.2))}";
             const auto fixture=workspace/L"theme sample.bmp";
             makeBmp(fixture);
             fs::create_directory(workspace/L"fixture-output");
@@ -3011,14 +3129,16 @@ int wmain(int argc, wchar_t** argv) {
             answerPrompt(app,834,L"Use theme background",picture.c_str(),IDNO);
             require(text(control(app,700)).find(L"unchanged")!=std::wstring::npos &&
                     model.load().wallpaperAsset.empty(),"Declining a local wallpaper changed the saved theme");
-            answerPrompt(app,834,L"Use theme background",L"5 px blur",IDYES);
+            answerPrompt(app,834,L"Use theme background",L"Brightness 85%\nBlur 5 px\nSaturation 120%",IDYES);
             wait(app,[&]{return IsWindowEnabled(control(app,500)) &&
                 text(control(app,700)).find(L"Image ready: sky photo.png")!=std::wstring::npos;},"Local wallpaper did not decode");
             save(app,model,[&](const Theme& t){return !t.wallpaperAsset.empty() && wide(t.quickCss)==editor &&
                 t.framing.fit && t.framing.x==1 && t.framing.y==0;});
             const auto saved=model.load().wallpaperAsset;
-            require(saved==generator.importImage(picture,5).assetPath && pluginBytes(model.imageInfo(saved).file)!=originalImage,
-                    "Saved wallpaper was not the approved blurred copy");
+            const wallpaper::Filters approved{{wallpaper::Effect::brightness,.85},{wallpaper::Effect::blur,5},
+                {wallpaper::Effect::saturate,1.2}};
+            require(saved==generator.importImage(picture,approved).assetPath && pluginBytes(model.imageInfo(saved).file)!=originalImage,
+                    "Saved wallpaper did not match the approved effects");
             require(pluginBytes(nested)==originalSheet && pluginBytes(picture)==originalImage,
                     "A source stylesheet or image was modified");
             close(app);
@@ -3034,7 +3154,7 @@ int wmain(int argc, wchar_t** argv) {
             click(app,101);
             click(app,401);
             save(app,model,[](const Theme& t){return t.wallpaperAsset.empty() && t.quickCss.empty();});
-            std::puts("PASS theme wallpaper blur approval and saved PNG hash");
+            std::puts("PASS theme wallpaper filter order, blur approval and saved PNG hash");
             std::puts("PASS desktop relative theme image consent source preservation offline restart and clear");
         }
         {

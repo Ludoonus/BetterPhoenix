@@ -89,7 +89,7 @@ Leave BetterPhoenix running in the tray. If you upgraded while Phoenix was open,
 4. For an image, choose **Use background** on the theme that provides it. Check the source and approve the image separately. A saved background is independent of theme order. Change or remove it on **Background**.
 5. Choose **Save and apply** or press **Ctrl+S**. Theme previews can already affect plugin panels and the current-page outline. The native palette needs a [connected Phoenix client](#use-the-native-windows-renderer).
 
-To bind a key to a theme, use the original [Toggle Your Stuff plugin](LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut). A shortcut updates the preview when you have unsaved edits. Otherwise it updates the saved theme switches.
+To bind a key to a theme, use the original [Toggle Your Stuff plugin](LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut). The **Plugins** list accepts the shortcut while selected. To use it in Phoenix, choose **Details**, select the same key, and choose **Allow in Phoenix**. A shortcut updates the preview when you have unsaved edits. Otherwise it updates the saved theme switches.
 
 ![Themes in a 920 × 720 test window with Lagoon enabled and the original ClearVision and midnight entries disabled](../assets/screenshots/theme-library.png)
 
@@ -281,13 +281,22 @@ Available in v0.1.7 and later.
 
 For file and URL backgrounds, the button appears for one supported JPEG, PNG or WebP image in a global `background-image`, a URL-only `background` or the `--background-image` variable. The editor resolves supported variables and the selected theme mode. Changing modes never replaces the saved image automatically. Images are limited to 20 MiB and 32 megapixels. Redirects, query strings, animated backgrounds, gradients as wallpaper and multiple image layers are unsupported.
 
-#### Wallpaper blur
+#### Wallpaper filters
 
-Available in v0.1.10 and later.
+Choose **Load linked CSS** first if the theme imports a separate stylesheet. Then choose **Use background…**. For a file or download, review the image source and effects before approving the copy. Preview the result under **Background** and save. The original file stays unchanged.
 
-If the original theme sets a single `filter: blur(5px)` on its wallpaper, **Use background…** shows the amount before you approve. BetterPhoenix also recognizes a single dedicated layer that uses `var(--background-image)` with a matching empty `::before` or `::after` backdrop. Choose **Load linked CSS** first if those rules are in an imported stylesheet. For example, the original Frosted Glass entry specifies a radius, and its linked stylesheet supplies the effect.
+BetterPhoenix reads `filter` on the wallpaper and `backdrop-filter` on a matching empty `::before` or `::after` layer. It applies the effects in order once when preparing the PNG. Choose **Use background…** again after editing the CSS.
 
-The importer applies the blur once to the whole saved PNG. The original stays unchanged. A radius of 1–32 px is measured in normalized image pixels, so zooming also scales the effect. Use `none` or `blur(0)` to disable it. Choose **Use background…** again after changing the CSS. Combined filters, selective blur behind individual panels and live backdrop updates remain unsupported.
+```css
+body {
+    background-image: url("sky.png");
+    filter: brightness(85%) blur(5px) saturate(120%);
+}
+```
+
+The importer accepts up to eight effects, including one blur. Use `brightness`, `contrast`, `grayscale`, `hue-rotate`, `invert`, `opacity`, `saturate` and `sepia`. Numbers, percentages, angle units and simple `calc()` expressions work where the function accepts them. Blur uses 1–32 normalized image pixels, so zooming scales it. Use `none` to remove all filters or `blur(0)` to remove blur.
+
+Unsupported or ambiguous chains leave the wallpaper unfiltered. Live blur behind individual panels and SVG filters remain unavailable.
 
 #### Relative images and placement
 
@@ -335,7 +344,7 @@ The manager supports `[aria-current="page"]` with or without the `a` prefix, a w
 
 #### Style one edge
 
-In v0.1.36, replace the outline rule with the following example to put a narrow pink stripe on the left and a blue stripe on the right.
+In v0.1.37, replace the outline rule with the following example to put a narrow pink stripe on the left and a blue stripe on the right.
 
 ```css
 :root { --stripe: #f777a0; }

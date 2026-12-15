@@ -649,6 +649,7 @@ struct FrameTiming {
     bool reduced=reducedMotion();
     std::unique_ptr<GlyphMasks>* glyphs{};
     bool clockOnly=false;
+    GlyphMasks::Frame* pending=nullptr;
 };
 
 inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::Cover* cover,
@@ -666,33 +667,48 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
     if (JS_IsException(frame.v)) return false;
     // Layout and plugin events stay in CSS pixels. Rasterize vectors and text
     // at native resolution, keeping the exact measured width even at 125%.
+    // A fixed click-through decoration can span a 4K client. Menus,
+    // controls and dialogs retain their smaller interactive bounds.
+    const bool passive=!popup && JS_IsUndefined(detached) && placement && scale==1 &&
+        frame.at(8).u32() && !frame.at(2).get("length").u32();
+    const int limit=passive ? 4096 : 2048;
     const float physicalHeight = frame.number(0) * scale;
-    if (!(physicalHeight >= 1 && physicalHeight <= 2048)) return false;
+    if (!(physicalHeight >= 1 && physicalHeight <= limit)) return false;
     const int h = static_cast<int>(std::ceil(physicalHeight));
     if (placement) {
         *placement={-1,-1};
         const auto pos=frame.at(5);
         if (JS_IsArray(pos.v)) {
             const double w=std::ceil(pos.number(0)*scale), x=pos.number(1)*scale, y=pos.number(2)*scale;
-            if (!(w>=1 && w<=2048) || !std::isfinite(x) || !std::isfinite(y)) return false;
+            if (!(w>=1 && w<=limit) || !std::isfinite(x) || !std::isfinite(y)) return false;
             available=static_cast<int>(w);
             *placement={static_cast<LONG>(std::clamp(x,0.0,65535.0)),static_cast<LONG>(std::clamp(y,0.0,65535.0))};
         }
     }
+    if (size_t(available)*h>4096u*2160u) return false;
     if (hint) *hint=readHint(frame.at(4),scale,available,h);
     const auto ops = frame.at(1);
     const auto count = ops.get("length").u32();
     if (!count || count > 4096) return false;
     width = available;
     height = h;
-    out.assign(static_cast<size_t>(width) * h * 4, 0);
-    bool cached=false;
-    if (timing.glyphs && scale==1 && frame.at(7).u32()) {
+    if (timing.glyphs && passive && frame.at(7).u32()) {
         auto& masks=*timing.glyphs;
         if (!masks) masks=std::make_unique<GlyphMasks>();
-        cached=masks->paint(ops,count,out.data(),width,h);
-        if (!cached) std::fill(out.begin(),out.end(),BYTE{0});
+        GlyphMasks::Frame scratch;
+        auto& pending=timing.pending ? *timing.pending : scratch;
+        if (masks->prepare(ops,count,pending)) {
+            if (!timing.pending) {
+                out.assign(static_cast<size_t>(width)*h*4,0);
+                scratch.draw(out.data(),width,h);
+            }
+            if (animating) *animating=frame.at(3).u32()!=0;
+            regions.clear();
+            return true;
+        }
+        pending.reset();
     }
+    out.assign(static_cast<size_t>(width) * h * 4, 0);
     Gdiplus::Bitmap canvas(width, height, width*4, PixelFormat32bppPARGB, out.data());
     Gdiplus::Graphics g(&canvas);
     if (g.GetLastStatus() != Gdiplus::Ok) return false;
@@ -707,7 +723,7 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
     const size_t stride=static_cast<size_t>(width)*4;
     std::vector<Group> groups;
     size_t budget = 16 * 1024 * 1024;
-    for (uint32_t i = 0; !cached && i < count; i++) {
+    for (uint32_t i = 0; i < count; i++) {
         const auto op = ops.at(i);
         const auto kind = op.at(0).u32();
         if (kind == 4) {

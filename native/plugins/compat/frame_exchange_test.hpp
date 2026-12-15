@@ -26,6 +26,7 @@ public:
         runtime_=nullptr;
     }
     ~PublishedFrames(){ detach(); }
+    bool idle() const { return WaitForSingleObject(event_.value,0)==WAIT_TIMEOUT; }
     bool next(unsigned w,unsigned h,const void* expected=nullptr) {
         compat::panel::VisualFrame frame{};
         if (WaitForSingleObject(event_.value,0)!=WAIT_OBJECT_0 ||

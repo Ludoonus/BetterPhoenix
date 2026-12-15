@@ -47,7 +47,7 @@ struct Result {
     std::string localImage,gradient;
     phoenix_wallpaper::Framing imageFrame;
     std::optional<navigation::Outline> currentLink;
-    double blur = 0;
+    wallpaper::Filters filters;
     bp::css::Color nativeColor(size_t slot) const {
         const auto rgb=theme.colors.at(slot);
         const auto a=alpha.at(slot);
@@ -346,7 +346,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 if (!key.starts_with("--")) key=phoenix_theme::LowerAscii(key);
                 const bool custom=panel::variable(key);
                 const bool image=target!=Target::paletteOnly && (key=="background-image" || key=="background");
-                // Keep separate cascades for layer properties. A blur on a
+                // Keep separate cascades for layer properties. A filter on a
                 // menu or an avatar must never affect the wallpaper.
                 const bool filter=target!=Target::paletteOnly && key=="filter";
                 const bool layout=target!=Target::paletteOnly && (key=="background-position" || key=="background-size");
@@ -678,8 +678,10 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 }
                 if (effect) {
                     try {
-                        const auto amount=background_css::blur(resolved(*effect));
-                        if (amount) { result.blur=*amount; effect->consumed=true; }
+                        if (auto filters=background_css::filters(resolved(*effect))) {
+                            result.filters=std::move(*filters);
+                            effect->consumed=true;
+                        }
                     } catch (const std::runtime_error&) { /* Unresolved filter expression. */ }
                     if (!effect->consumed && (child || layered)) gap(effect->line,"wallpaper filter",effect->origin);
                 }

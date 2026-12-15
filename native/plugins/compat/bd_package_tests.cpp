@@ -40,6 +40,7 @@
 #include "async_tests.hpp"
 #include "mutation_tests.hpp"
 #include "sprite_tests.hpp"
+#include "passive_view_tests.hpp"
 #include "component_tests.hpp"
 #include "composer_tests.hpp"
 #include "application_start_tests.hpp"
@@ -1222,6 +1223,21 @@ int main(int argc, char** argv) try {
             std::puts("FAIL disable during worker save"); return 1;
         }
         std::puts("PASS plugin disabled after concurrent database writer released");
+        // SQLite can hold an exclusive lock while flushing the worker's
+        // final writes. This blocks schema inspection before BEGIN.
+        for (auto [statement,hold] : {std::pair{"BEGIN EXCLUSIVE",350u},
+                                      std::pair{"BEGIN IMMEDIATE",800u}}) {
+            if (!linked.setEnabled(base,true) || !sql(statement)) return 1;
+            released=false;
+            {
+                std::jthread writer([&] { Sleep(hold); released=sql("ROLLBACK"); });
+                disabled=linked.setEnabled(base,false);
+            }
+            if (!released || !disabled || !active().empty()) {
+                std::printf("FAIL plugin switch after %s %u ms\n",statement,hold); return 1;
+            }
+        }
+        std::puts("PASS plugin switch waits for schema and writer locks and retires worker");
         if (!sql("CREATE TRIGGER refuse_consumer BEFORE INSERT ON plugin_values_v1 "
                  "WHEN instr(NEW.owner, ':AConsumer:') > 0 BEGIN SELECT RAISE(ABORT,'test switch'); END;")) return 1;
         const bool denied = !linked.setEnabled(root, true, prerequisites) &&
@@ -1934,6 +1950,8 @@ int main(int argc, char** argv) try {
         std::puts("PASS tooltip client frame alpha text background idle suppression and retirement");
         std::puts("PASS BetterDiscord tooltips enter leave disabled manual placement pixels removal cleanup");
     }
+
+    if (!bp::test::passiveViewport(client,workspace)) return 1;
 
     // An unrelated BetterDiscord plugin animates nested, overlapping
     // backgrounds. The outer fade must apply once across the group.

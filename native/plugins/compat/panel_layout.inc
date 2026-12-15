@@ -1326,7 +1326,7 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         if (ops.some(op=>op[0]===4)) boundGroups(ops);
         return [Math.ceil(surfaceHeight),ops,hits.map(r=>[r.x,r.y,r.x+r.w,r.y+r.h,r.range,
             r.id,r.label,r.role,r.value,focused===r.node?1:0,r.hand?1:0,r.dragId||0,r.preview?1:0]),moving?1:0,tooltip(),placement,dialog && scroll.limit>0 ? 1 : 0,
-            passive && !hits.length && ops.every(op=>op[0]===1) ? 1 : 0];
+            passive && !hits.length && ops.every(op=>op[0]===1) ? 1 : 0,passive && !hits.length ? 1 : 0];
     }
 )panel"
 #include "panel_drag.inc"

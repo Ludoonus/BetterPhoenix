@@ -103,9 +103,9 @@ bool checkInstalledSprite(const bp::fs::path& workspace, HWND client) {
 // A passive, animated .plugin.js installed by the extracted app.
 // Use a visible offscreen client. Show and hide it through Win32 so the
 // script decides which timers to start, stop or resume.
-bool checkInstalledDecoration(const bp::fs::path& workspace,HWND client) {
+bool checkInstalledDecoration(const bp::fs::path& workspace,HWND client,int width,int height) {
     using namespace std::chrono;
-    if (!SetWindowPos(client,nullptr,-30000,-30000,800,360,SWP_NOZORDER|SWP_NOACTIVATE)) return false;
+    if (!SetWindowPos(client,nullptr,-30000,-30000,width,height,SWP_NOZORDER|SWP_NOACTIVATE)) return false;
     bp::PluginHost host(workspace,client,bp::PluginHost::MediaMode::manual);
     host.setClientWindowResolver([client] { return client; });
     host.setMotionPreference([] { return false; });
@@ -135,21 +135,27 @@ bool checkInstalledDecoration(const bp::fs::path& workspace,HWND client) {
     if (!show(false) || !show(true)) { status("initial"); return false; }
     const auto start=steady_clock::now();
     const auto cpu=processCpuMs();
-    unsigned painted=0;
+    unsigned painted=0,wide=0;
     std::vector<uint8_t> pixels;
     int w{},h{};
     for (int pass=0;pass<20;++pass) {
         pumpFor(milliseconds(240));
         if (runtime->timedOut() || !runtime->lastError().empty()) { status("script"); return false; }
         if (!runtime->overlayVisible() || !runtime->paintCompositorSurface(pixels,w,h)) continue;
-        if (w<=0 || h<=0 || w>800 || h>360 || pixels.size()!=size_t(w)*h*4) return false;
+        if (w<=0 || h<=0 || w>width || h>height || pixels.size()!=size_t(w)*h*4) return false;
         size_t ink=0;
         for (size_t i=3;i<pixels.size();i+=4) if (pixels[i]) ++ink;
-        if (ink && ink<size_t(w)*h) ++painted;
+        if (ink && ink<size_t(w)*h) {
+            ++painted;
+            if (w>2048 || h>2048) ++wide;
+        }
     }
     const auto elapsed=duration_cast<milliseconds>(steady_clock::now()-start).count();
     std::printf("decoration samples=%u duration_ms=%lld cpu_ms=%llu working_set_kb=%llu\n",
         painted,static_cast<long long>(elapsed),processCpuMs()-cpu,workingSetKb());
+    // An original plugin can choose random positions. The deterministic
+    // viewport test separately requires pixels at both opposite corners.
+    std::printf("decoration viewport=%dx%d wide_samples=%u\n",width,height,wide);
     status("active");
     if (painted<5 || runtime->framesRendered()<10 || !runtime->animationPending() ||
         runtime->debugRun("!document.interactive")!="true" || !show(false)) return false;
@@ -206,7 +212,8 @@ int main(int argc, char** argv) {
         bool ok=false;
         try {
             const auto data=bp::fs::current_path()/L"data";
-            ok=decoration ? checkInstalledDecoration(data,client) : checkInstalledSprite(data,client);
+            ok=decoration ? checkInstalledDecoration(data,client,800,360) &&
+                            checkInstalledDecoration(data,client,3840,2160) : checkInstalledSprite(data,client);
         }
         catch (const std::exception& error) { std::printf("Visual check: %s\n",error.what()); }
         DestroyWindow(client);

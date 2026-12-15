@@ -66,7 +66,8 @@ class Store {
 public:
     Store(const Store&) = delete;
     Store& operator=(const Store&) = delete;
-    explicit Store(const std::filesystem::path& workspace) {
+    enum class Access { Values, Switches };
+    explicit Store(const std::filesystem::path& workspace, Access access=Access::Values) {
         namespace fs = std::filesystem;
         const auto root = fs::canonical(workspace);
         const auto local = root / L".local";
@@ -80,7 +81,11 @@ public:
         }
         try {
             check(sqlite3_open16(file.c_str(), &db_));
-            check(sqlite3_busy_timeout(db_, ordinaryWaitMs));
+            // A worker flushing its last setting can already hold an exclusive
+            // lock when the manager opens this connection. The permission to
+            // wait for it must apply before the schema read as well as through
+            // BEGIN and COMMIT. Ordinary plugin traffic keeps its short wait.
+            check(sqlite3_busy_timeout(db_, access==Access::Switches ? 1800 : ordinaryWaitMs));
             sqlite3_limit(db_, SQLITE_LIMIT_LENGTH, 128 * 1024);
             exec("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;"
                  "CREATE TABLE IF NOT EXISTS plugin_values_v1("
@@ -110,13 +115,7 @@ public:
     // A failed group activation must never persist only part of the graph.
     void setSwitches(const std::vector<std::wstring>& owners, bool enabled) {
         if (owners.empty()) return;
-        // A worker may still be committing its last click when a user
-        // disables it. Give explicit switches a little more time to acquire
-        // the writer lock, without changing regular plugin read/write waits.
-        check(sqlite3_busy_timeout(db_,550));
-        const auto acquired=sqlite3_exec(db_,"BEGIN IMMEDIATE",nullptr,nullptr,nullptr);
-        sqlite3_busy_timeout(db_,ordinaryWaitMs);
-        check(acquired);
+        exec("BEGIN IMMEDIATE");
         try {
             Statement put(db_, "INSERT OR REPLACE INTO plugin_values_v1(owner,k,v) VALUES(?1,?2,?3)");
             put.bind(2, "enabled");

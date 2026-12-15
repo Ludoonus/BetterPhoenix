@@ -513,6 +513,13 @@ bool PluginHost::pendingShortcut() const {
     return false;
 }
 
+std::wstring PluginHost::shortcutSource(const std::wstring& id) const {
+    if (const auto found=impl_->workers.find(id); found!=impl_->workers.end())
+        return found->second->shortcutSource();
+    const auto p=impl_->byId(id);
+    return p && p->jsRuntime ? static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->shortcutSource() : std::wstring{};
+}
+
 bool PluginHost::shortcut(const std::wstring& id, WORD word) {
     if (const auto found=impl_->workers.find(id); found!=impl_->workers.end())
         return found->second->shortcut(word);
@@ -941,7 +948,7 @@ PluginHost::SaveSwitch PluginHost::prepareSwitch(const std::wstring& id, bool en
         owners.push_back(switchOwner(*plugin,impl_->workspace));
     }
     SaveSwitch persist=[workspace=impl_->workspace,owners=std::move(owners),enabled] {
-        if (!owners.empty()) addon::Store(workspace).setSwitches(owners,enabled);
+        if (!owners.empty()) addon::Store(workspace,addon::Store::Access::Switches).setSwitches(owners,enabled);
     };
     auto& work=impl_->pending.emplace(std::move(next));
     if (!enabled) return persist;

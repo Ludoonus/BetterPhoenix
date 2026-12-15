@@ -445,7 +445,7 @@ void testWallpaperCss() {
         #shell .sky::before { backdrop-filter:blur(30px); display:var(--visible,block); }
     )CSS";
     const auto layeredEffect=quick_css::compile(base,painted);
-    require(layeredEffect.wallpaper && layeredEffect.blur==5 && layeredEffect.imageFrame.fit &&
+    require(layeredEffect.wallpaper && layeredEffect.filters==wallpaper::Filters{{wallpaper::Effect::blur,5}} && layeredEffect.imageFrame.fit &&
         layeredEffect.imageFrame.x==0.25 && layeredEffect.imageFrame.y==1,
         "Wallpaper layer lost its framing or matched another backdrop");
     for (const auto* overrideCss : {
@@ -454,15 +454,45 @@ void testWallpaperCss() {
         "#shell .sky::after{content:'';backdrop-filter:blur(1px)}",
         "body{background:url(other.png)}", "#shell .sky{background:none}",
         ".other{background:var(--background-image)}" })
-        require(!quick_css::compile(base,std::string(painted)+overrideCss).blur,
+        require(quick_css::compile(base,std::string(painted)+overrideCss).filters.empty(),
                 "Ambiguous, overridden or hidden wallpaper blurred");
     const auto directFilter=quick_css::compile(base,
         "body{background-image:url(art.png);filter:blur(var(--size, 2.5px))} .card{filter:blur(17px)}");
-    require(directFilter.localImage=="art.png" && directFilter.blur==2.5,"Direct wallpaper filter");
-    for (const auto* effect:{"blur(-1px)","blur(infpx)","blur(33px)","blur(4%)","blur(2px) brightness(2)",
+    require(directFilter.localImage=="art.png" && directFilter.filters==wallpaper::Filters{{wallpaper::Effect::blur,2.5}},"Direct wallpaper filter");
+    for (const auto* effect:{"blur(-1px)","blur(infpx)","blur(33px)","blur(4%)","blur(2px) brightness(-2)",
                             "blur(3px) blur(1px)","url(unknown)","blur(var(--missing))"})
-        require(!quick_css::compile(base,std::string("body{background:url(test.png);filter:")+effect+"}").blur,
+        require(quick_css::compile(base,std::string("body{background:url(test.png);filter:")+effect+"}").filters.empty(),
                 "Unsupported filter was partly applied");
+    using wallpaper::Effect;
+    using wallpaper::Filters;
+    const auto effectList=quick_css::compile(base,R"CSS(
+        :root { --power:75%; --screen-filter: saturate(calc(var(--saturation-factor, 1) * 1)); }
+        body { background:url(art.png);
+               filter:var(--screen-filter) brightness(calc(var(--power) + 5%)) blur(calc(2 * 2px))
+                      contrast(125%) opacity(.5) hue-rotate(-.25turn) }
+    )CSS");
+    require(effectList.filters==Filters{{Effect::saturate,1},{Effect::brightness,.8},{Effect::blur,4},
+            {Effect::contrast,1.25},{Effect::opacity,.5},{Effect::hue,270}},
+            "Wallpaper filter list lost order, variables or units");
+    const auto forwarded=quick_css::compile(base,R"CSS(
+        :root { --background-image:url(art.png); --base-filter:saturate(calc(var(--factor, 0.75) * 2)); }
+        .backdrop { background:var(--background-image) center/cover no-repeat; filter:var(--base-filter) }
+        .avatar { filter:blur(30px) }
+    )CSS");
+    require(forwarded.filters==Filters{{Effect::saturate,1.5}} &&
+            wallpaper::describe(forwarded.filters)==L"\nSaturation 150%","Wallpaper layer filter isolation");
+    require(background_css::filters("GRAYSCALE() invert(200%) blur() opacity(100%) SEPia() hue-rotate(100grad)")==
+            Filters{{Effect::grayscale,1},{Effect::invert,1},{Effect::blur,0},
+                {Effect::opacity,1},{Effect::sepia,1},{Effect::hue,90}},
+            "Filter defaults, percentages and hue rotation");
+    require(!bp::css::parse("rgb(calc(1px * 2) 2 3)"),"Image lengths leaked into color parsing");
+    require(background_css::filters("none")==Filters{},"Explicit filter reset");
+    for (auto invalid:{"blur(4)","brightness(-10%)","contrast(2 3)","calc(2)","saturate(1.5rad)",
+                        "brightness(1) blur(3px) url(example)","blur(1px) blur(1px)","opacity(0.5)junk",
+                        "contrast(calc(50% + 1))","hue-rotate(45)","hue-rotate(50%)","opacity(nan)",
+                        "blur(calc(1px / 0))","saturate(1)drop-shadow(1px 2px)","grayscale(2px)",
+                        "invert() invert() invert() invert() invert() invert() invert() invert() invert()"})
+        require(!background_css::filters(invalid),"Invalid wallpaper filter accepted");
     const auto lone=quick_css::compile(base,":root{--background-image:url(https://art.example/a.png)}");
     require(lone.wallpaper && !lone.mapped && lone.panelCss.empty(),"Wallpaper-only theme");
     require(!quick_css::compile(base,std::string(sheet)+"body{background:none;--accent:#abc}").wallpaper,
@@ -2127,6 +2157,44 @@ void testModel(const fs::path& root) {
     rejects([&] { model.openNormally(root / L"missing/Discord.exe"); }, "Unrecognized normal launch");
     rejects([&] { model.launchClient(root / L"missing/Discord.exe", true); }, "Missing native payload dry run");
 }
+void testShortcutProfile(const fs::path& root) {
+    namespace keys=bp::shortcuts;
+    for (const WORD key:{static_cast<WORD>(VK_F8),MAKEWORD('T',HOTKEYF_SHIFT|HOTKEYF_CONTROL),
+                          MAKEWORD(VK_F11,HOTKEYF_SHIFT),MAKEWORD(VK_F23,HOTKEYF_CONTROL)})
+        require(keys::supported(key),"Supported plugin shortcut rejected");
+    for (const WORD key:{static_cast<WORD>('T'),static_cast<WORD>(VK_F12),MAKEWORD(VK_F8,HOTKEYF_ALT),
+                          MAKEWORD('S',HOTKEYF_CONTROL),MAKEWORD(VK_F1,HOTKEYF_EXT)})
+        require(!keys::supported(key),"Unexpected shortcut permission");
+    require(keys::label(VK_F8)==L"F8" && keys::label(MAKEWORD('G',HOTKEYF_CONTROL|HOTKEYF_SHIFT))==
+        L"Ctrl+Shift+G","Shortcut label");
+    const auto profile=root/L"shortcuts";
+    fs::create_directories(profile/L"plugins");
+    const Model model(profile);
+    require(model.loadShortcuts().empty(),"Unexpected shortcut on first launch");
+    const auto file=profile/L"plugins"/L"Example.plugin.js";
+    std::ofstream(file,std::ios::binary)<<"abc";
+    const auto digest=model.shortcutSource(file);
+    require(digest==L"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","Plugin source digest");
+    keys::Grants grants{{VK_F8,{L"example",digest}},{VK_F9,{L"example",digest}}};
+    model.saveShortcuts(grants);
+    require(Model(profile).loadShortcuts()==grants,"Shortcut persistence");
+    std::ofstream(file,std::ios::binary)<<"def";
+    require(model.shortcutSource(file)!=digest,"Changed source retained approval");
+    const auto settings=profile/L".local"/L"plugin-shortcuts.json";
+    rejects([&]{model.shortcutSource(settings);},"Shortcut source must live in plugins");
+    const auto original=read(settings);
+    grants['A']={L"example",digest};
+    rejects([&]{model.saveShortcuts(grants);},"Text key allowed");
+    require(read(settings)==original,"Invalid chord changed saved shortcuts");
+    grants.erase('A');
+    grants.at(VK_F8).digest+=L"x";
+    rejects([&]{model.saveShortcuts(grants);},"Invalid shortcut digest");
+    std::ofstream(settings)<<"{}";
+    rejects([&]{model.loadShortcuts();},"Invalid shortcut file");
+    model.saveShortcuts({});
+    require(model.loadShortcuts().empty(),"Revoked shortcuts came back");
+}
+
 void testImages(const fs::path& root) {
     Model model(root);
     const auto inputs = root / L"test-inputs"; fs::create_directories(inputs);
@@ -2146,7 +2214,7 @@ void testImages(const fs::path& root) {
     require(painted.width==4 && painted.height==3 && painted.gradient==fill && gradientInfo.gradient.empty() &&
         gradientInfo.displayName==L"CSS gradient" && painted.file==gradientInfo.file &&
         importGradient(root,fill,4,3).assetPath==painted.assetPath &&
-        importGradient(root,fill,4,3,1).assetPath!=painted.assetPath &&
+        importGradient(root,fill,4,3,{{wallpaper::Effect::blur,1}}).assetPath!=painted.assetPath &&
         image.gradient.empty() && reopened.gradient.empty(),"CSS gradient persistence or caching");
     {
         winrt::com_ptr<IWICImagingFactory> imaging;
@@ -2187,7 +2255,7 @@ void testImages(const fs::path& root) {
     rejects([&]{importGradient(root,fill,0,4);},"Empty gradient width");
     rejects([&]{importGradient(root,fill+", URL(fake)",4,2);},"Layered background");
     rejects([&]{importGradient(root,fill+std::string(512,' '),4,2);},"Oversized gradient");
-    rejects([&]{importGradient(root,fill,4,3,100);},"Invalid gradient blur");
+    rejects([&]{importGradient(root,fill,4,3,{{wallpaper::Effect::blur,100}});},"Invalid gradient blur");
     // A transparent pixel's hidden RGB must never tint its opaque neighbors.
     std::vector<std::uint8_t> row{255,0,0,0, 0,0,255,255, 255,0,0,0};
     wallpaper::blur(row,3,1,1);
@@ -2198,12 +2266,43 @@ void testImages(const fs::path& root) {
     const auto flat=solid;
     wallpaper::blur(solid,11,9,32);
     require(solid==flat,"Blur darkened a solid background or its edges");
-    const auto blurred=model.importImage(source,5);
+    const auto blurred=model.importImage(source,{{wallpaper::Effect::blur,5}});
     require(blurred.assetPath!=image.assetPath && read(source)==original &&
-        importLinkedImage(root,L"images.example",original,5).assetPath==blurred.assetPath &&
+        importLinkedImage(root,L"images.example",original,{{wallpaper::Effect::blur,5}}).assetPath==blurred.assetPath &&
         Model(root).imageInfo(blurred.assetPath).width==5 &&
         model.importImage(source).assetPath==image.assetPath,"Blur import, original or offline copy");
-    rejects([&] { model.importImage(source,100); },"Invalid wallpaper blur");
+    rejects([&] { model.importImage(source,{{wallpaper::Effect::blur,100}}); },"Invalid wallpaper blur");
+    using wallpaper::Effect;
+    using wallpaper::Filters;
+    const auto pixel=[](const char* sheet,std::vector<std::uint8_t> sample={255,0,0,180}) {
+        const auto parsed=background_css::filters(sheet);
+        require(parsed.has_value(),"Wallpaper filter test syntax");
+        wallpaper::applyFilters(sample,1,1,*parsed);
+        return sample;
+    };
+    using Pixel=std::vector<std::uint8_t>;
+    require(pixel("sepia()")==Pixel{100,89,69,180} && pixel("grayscale()")==Pixel{54,54,54,180} &&
+            pixel("saturate(0)")==Pixel{54,54,54,180} && pixel("hue-rotate(90deg)")==Pixel{0,91,0,180},
+            "CSS wallpaper channel matrices");
+    require(pixel("brightness(.5) invert() opacity(50%)")==Pixel{127,255,255,90} &&
+            pixel("invert() brightness(.5) opacity(50%)")==Pixel{0,128,128,90} &&
+            pixel("contrast(0)")==Pixel{128,128,128,180} &&
+            pixel("brightness(200%) brightness(50%)")==Pixel{128,0,0,180},
+            "Ordered wallpaper operations, saturation or independent alpha");
+    const Pixel reference{73,164,214,38};
+    require(pixel("hue-rotate(1turn) sepia(0) saturate() contrast() invert(0) opacity()",reference)==reference,
+            "Identity filters changed RGBA");
+    const Filters chain{{Effect::invert,1},{Effect::blur,2},{Effect::opacity,.4}};
+    const auto filtered=model.importImage(source,chain);
+    require(filtered.assetPath!=image.assetPath && filtered.assetPath!=blurred.assetPath &&
+            importLinkedImage(root,L"wall.example",original,chain).assetPath==filtered.assetPath &&
+            importGradient(root,fill,4,3,chain).assetPath!=painted.assetPath &&
+            model.importImage(source).assetPath==image.assetPath && read(source)==original,
+            "Local, linked and gradient filter import");
+    auto unchanged=reference;
+    rejects([&]{wallpaper::applyFilters(unchanged,1,1,{{Effect::invert,.5},{Effect::blur,100}});},
+            "Malformed filters rejected before mutation");
+    require(unchanged==reference,"Partially applied invalid filter chain");
     // Exercise MAX_PATH on normal short CI checkouts as well as deep build trees.
     const auto deep = root / std::wstring(root.native().size()<186 ? 186-root.native().size() : 5,L'd');
     fs::create_directories(deep);
@@ -2286,7 +2385,7 @@ int wmain(int argc, wchar_t** argv) {
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
         testContract(fs::path(argv[2]));
-        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testRegisteredSwitches(testRoot); testPaletteAlpha(testRoot); testGradients(); testQuickCss(testRoot); testThemeSharing(testRoot); testThemeLibrary(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot);
+        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testRegisteredSwitches(testRoot); testPaletteAlpha(testRoot); testGradients(); testQuickCss(testRoot); testThemeSharing(testRoot); testThemeLibrary(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot); testShortcutProfile(testRoot);
         std::cout << "PASS: Native desktop core: " << checks << " checks passed (shared theme contract, WIC images, persistence, receipts, portable export).\n";
         // This unique task-owned directory is the only recursive cleanup target.
         const auto physical = fs::canonical(testRoot);

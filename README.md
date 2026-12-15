@@ -45,6 +45,8 @@ Already installed? Choose **Updates → Check now**, then **Restart to update**.
 
 [![Vencord catalog in BetterPhoenix, with startup results and the install button](assets/screenshots/plugin-browser.png)](docs/LOCAL_PLUGINS.md#browse-vencord)
 
+Use a [theme’s wallpaper effects](docs/GETTING_STARTED.md#wallpaper-filters) or [give a plugin a shortcut](docs/LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut). Each approved shortcut belongs to one plugin file and works while the selected Phoenix window has focus.
+
 ## Plugin compatibility
 
 BetterPhoenix runs original plugin code in separate QuickJS workers. New installs start disabled. [Opening a settings editor](docs/LOCAL_PLUGINS.md#configure-a-disabled-plugin) also runs the plugin’s code, so only open add-ons you trust.

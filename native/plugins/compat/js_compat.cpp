@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "js_compat.hpp"
+#include "../../asset_digest.hpp"
 #include "../plugin_store.hpp"
 #include "../package_files.hpp"
 #include "../bd_metadata.hpp"
@@ -148,6 +149,7 @@ std::wstring readStyleString(JSContext* ctx, JSValue style, const char* key) {
 } // namespace
 
 struct JsCompatRuntime::Impl {
+    std::wstring shortcutSource;
     HWND clientWindow = nullptr;
     std::filesystem::path spriteFile;
     std::filesystem::path sourceFile;
@@ -233,6 +235,7 @@ struct JsCompatRuntime::Impl {
     panel::LayerMotion::Edge slotEdge=panel::LayerMotion::Edge::origin;
     sprite::Frame lastSprite{};
     std::unique_ptr<panel::GlyphMasks> glyphs;
+    panel::GlyphMasks::Frame lastGlyphs,pendingGlyphs;
 
     int layerWidth = 0, layerHeight = 0;
     bool panelDirty = true, motionDue=false;
@@ -814,7 +817,7 @@ struct JsCompatRuntime::Impl {
         const auto previous=overlay;
         const bool idle=!keyboard && GetCapture()!=overlay && !popup.active() && !editor.window() && !pausedForList;
         uploadDue|=display.prepare(overlay,client,size_t(layerWidth)*layerHeight*4,
-            !dialogId && !settingsOnly && !publisher,acceptsInput,idle);
+            !dialogId && !settingsOnly && !publisher && layerWidth<=2048 && layerHeight<=2048,acceptsInput,idle);
         if (overlay==previous) return true;
         popup.replaceParent(previous,overlay);
         placement.reset();
@@ -873,6 +876,7 @@ struct JsCompatRuntime::Impl {
         pixels = nullptr;
         layerWidth = layerHeight = 0;
         lastSprite = {};
+        lastGlyphs.reset();
     }
 
     void hideLayer() {
@@ -2780,6 +2784,7 @@ static JSValue applicationStart(JSContext* ctx, JSValueConst, int, JSValueConst*
 bool JsCompatRuntime::start(Prepare prepare) {
     auto* i = impl_;
     if (i->started) return true;
+    i->shortcutSource.clear();
     i->speechClosed=false;
     i->startedAt = std::chrono::steady_clock::now();
     // The sprite sheet is optional: BD/Vencord plugins without an overlay
@@ -2975,6 +2980,12 @@ bool JsCompatRuntime::start(Prepare prepare) {
         std::string text(static_cast<size_t>(length), 0);
         source.seekg(0);
         if (!source.read(text.data(), length)) { error_ = L"Could not read plugin source."; stop(); return false; }
+        // Bind permission to the bytes this worker actually evaluates. A
+        // same-name file replacement after startup cannot inherit it.
+        if (betterDiscord) {
+            try { i->shortcutSource=assetDigest({reinterpret_cast<const BYTE*>(text.data()),text.size()}); }
+            catch (const std::exception&) { /* This worker cannot use foreground shortcuts. */ }
+        }
         std::string sourceName;
         if (i->sourceFile.filename().wstring().ends_with(L".vencord.js") && !vencord::attachHost(text,&sourceName)) {
             error_ = L"This plugin needs a different BetterPhoenix host version. Update the app or import the source again.";
@@ -3142,6 +3153,10 @@ std::wstring jsToW(std::string_view sv) {
 // Walks body.childNodes and rasterizes into `out` (BGRA, straight alpha).
 // Returns false when the tree is empty or cannot be measured.
 bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& width, int& height,bool clockOnly) {
+    return renderSurface(out,width,height,clockOnly,false);
+}
+
+bool JsCompatRuntime::renderSurface(std::vector<uint8_t>& out,int& width,int& height,bool clockOnly,bool forLayer) {
     auto* i = impl_;
     if (!i || !i->context) return false;
     i->surfaceX = i->surfaceY = 20;
@@ -3180,7 +3195,8 @@ bool JsCompatRuntime::paintCompositorSurface(std::vector<uint8_t>& out, int& wid
         i->budget(50);
         const bool painted = JS_IsObject(i->panelLayout) &&
             panel::paint(i->context, i->panelLayout, i->availableWidth, i->snapshot.cover.get(), out, width, height, i->hitRegions, i->userCss, false, &i->animating, &i->hint, &i->cssPosition, JS_UNDEFINED, i->panelScale,
-                         i->dialogId ? i->viewportHeight-32 : 2048, {i->frameClock(),prefersReducedMotion(),&i->glyphs,clockOnly});
+                         i->dialogId ? i->viewportHeight-32 : 2048,
+                         {i->frameClock(),prefersReducedMotion(),&i->glyphs,clockOnly,forLayer ? &i->pendingGlyphs : nullptr});
         if (JS_HasException(i->context)) {
             panel::Value error(i->context, JS_GetException(i->context));
             const char* message = JS_ToCString(i->context, error.v);
@@ -3803,8 +3819,9 @@ void JsCompatRuntime::tick() {
             i->viewportHeight = height;
             std::vector<uint8_t> next;
             int w = 0, h = 0;
-            if (!paintCompositorSurface(next,w,h,clockOnly) || w <= 0 || h <= 0 || w > width || h > height ||
-                next.size() != static_cast<size_t>(w) * h * 4) {
+            i->pendingGlyphs.reset();
+            if (!renderSurface(next,w,h,clockOnly,true) || w <= 0 || h <= 0 || w > width || h > height ||
+                (!i->pendingGlyphs && next.size() != static_cast<size_t>(w) * h * 4)) {
                 i->setMotionTimer(false);
                 i->clearLayer();
                 return;
@@ -3836,12 +3853,15 @@ void JsCompatRuntime::tick() {
             // Share the fast tick while either CSS or a script needs frames.
             i->setMotionTimer(i->animating || !i->frames.empty());
             if (i->controls) i->controls->update(i->hitRegions);
-            // The selected DIB is already the last submitted BGRA frame. Compare
-            // it in place instead of retaining a second full bitmap per worker.
-            if (changed || std::memcmp(i->pixels,next.data(),next.size())!=0) {
-                // The layered window expects premultiplied BGRA.
-                std::memcpy(i->pixels, next.data(), next.size());
-                changed = true;
+            if (i->pendingGlyphs) {
+                changed|=i->pendingGlyphs.present(i->lastGlyphs,reinterpret_cast<BYTE*>(i->pixels),w,h);
+            } else {
+                // The selected DIB is already the last submitted BGRA frame.
+                i->lastGlyphs.reset();
+                if (changed || std::memcmp(i->pixels,next.data(),next.size())!=0) {
+                    std::memcpy(i->pixels,next.data(),next.size());
+                    changed=true;
+                }
             }
         }
         if (i->overlay) {
@@ -3931,6 +3951,10 @@ bool JsCompatRuntime::remount() {
     if (JS_IsException(val)) { JS_FreeValue(impl_->context, val); return false; }
     JS_FreeValue(impl_->context, val);
     return true;
+}
+
+std::wstring JsCompatRuntime::shortcutSource() const {
+    return impl_ && impl_->started ? impl_->shortcutSource : std::wstring{};
 }
 
 bool JsCompatRuntime::shortcut(WORD word) {
@@ -4116,6 +4140,8 @@ void JsCompatRuntime::stop() {
     auto* i = impl_;
     i->motionDue=false;
     i->glyphs.reset();
+    i->lastGlyphs.reset();
+    i->pendingGlyphs.reset();
     i->speechClosed=true;
     i->speech.reset();
     if (i->context) JS_FreeValue(i->context, i->mediaReply);

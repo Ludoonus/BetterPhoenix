@@ -37,7 +37,7 @@ struct Channel {
     double n{};
     std::string_view unit;
 };
-inline bool channel(std::string_view& s, Channel& out) {
+inline bool channel(std::string_view& s, Channel& out,bool pixels=false) {
     if (s.starts_with('+')) {
         s.remove_prefix(1);
         if (s.starts_with('-')) return false;
@@ -48,7 +48,7 @@ inline bool channel(std::string_view& s, Channel& out) {
     s.remove_prefix(result.ptr-s.data());
     out.unit=s.substr(0,s.find_first_not_of("%abcdefghijklmnopqrstuvwxyz"));
     s.remove_prefix(out.unit.size());
-    return out.unit.empty() || out.unit=="%" || out.unit=="deg" ||
+    return out.unit.empty() || (pixels && out.unit=="px") || out.unit=="%" || out.unit=="deg" ||
            out.unit=="turn" || out.unit=="grad" || out.unit=="rad";
 }
 
@@ -259,6 +259,7 @@ struct ColorChannels {
     std::string_view names{};
     double values[4]{};
     unsigned terms{};
+    bool pixels{}; // Only enabled for CSS length expressions.
 
     bool component(std::string_view& s, Channel& out, unsigned depth=0) {
         if (depth>8 || ++terms>64) return false;
@@ -282,8 +283,8 @@ struct ColorChannels {
                 return true;
             }
         }
-        if (!channel(s,out)) return false;
-        if (out.unit.empty() || out.unit=="%") return true;
+        if (!channel(s,out,pixels)) return false;
+        if (out.unit.empty() || out.unit=="%" || out.unit=="px") return true;
         // Angles inside a sum must stay unwrapped until all operations finish.
         if (depth) {
             out.n*=out.unit=="turn" ? 360. : out.unit=="rad" ? 180./3.141592653589793 :

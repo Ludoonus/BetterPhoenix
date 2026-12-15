@@ -551,6 +551,8 @@ async function build(config) {
             !bd.stdout.includes('PASS elapsed timer independent of input frames') ||
             !bd.stdout.includes('PASS BetterDiscord key cancellation focus CSS range accessibility replacement cleanup') ||
             !bd.stdout.includes('PASS native store identity isolation immutable track stop read-only imports command rejection rollback') ||
+            !bd.stdout.includes('PASS plugin disabled after concurrent database writer released') ||
+            !bd.stdout.includes('PASS plugin switch waits for schema and writer locks and retires worker') ||
             !bd.stdout.includes('PASS reactive hooks single update equality key switch cleanup timer native click expiry worker reload') ||
             !bd.stdout.includes('PASS worker heaps zeroed allocation, resize failure, independent release and reuse') ||
             !bd.stdout.includes('PASS BetterDiscord three independent documents resize, removal and restoration without sibling uploads') ||
@@ -606,6 +608,7 @@ async function build(config) {
             !bd.stdout.includes('PASS native plugin fonts named families fallback italic measurement and click reflow') ||
             !bd.stdout.includes('PASS BetterDiscord placeholder cascade native text entry and removal with resolved font') ||
             !bd.stdout.includes('PASS native date and time controls local leap day seconds invalid values clearing and retirement') ||
+            !bd.stdout.includes('PASS passive decoration 1440p, 4K landscape and portrait, bounded overflow, restore, pixel identity and cleanup') ||
             !bd.stdout.includes('PASS bd-package-discovery')) throw new Error('Incomplete package checks.');
         receipt.checks.push({ name: 'bd-package-discovery', passed: true, metrics: bd.stdout.trim() });
         await fs.copyFile(bdTests, path.join(output, 'bd-package-tests.exe'));
@@ -723,7 +726,7 @@ async function build(config) {
             !uiResult.stdout.includes('PASS desktop CSS mode selection saved renderer color and source restart') ||
             !uiResult.stdout.includes('PASS desktop linked CSS named host default deny editor preserved') ||
             !uiResult.stdout.includes('PASS gradient background preview save restart removal undo and clear') ||
-            !uiResult.stdout.includes('PASS theme wallpaper blur approval and saved PNG hash') ||
+            !uiResult.stdout.includes('PASS theme wallpaper filter order, blur approval and saved PNG hash') ||
             !uiResult.stdout.includes('PASS desktop relative theme image consent source preservation offline restart and clear') ||
             !uiResult.stdout.includes('PASS desktop theme folder preview save restart missing import recovery and clear') ||
             !uiResult.stdout.includes('PASS connect after quit uses only the selected process and consumes one clean exit') ||

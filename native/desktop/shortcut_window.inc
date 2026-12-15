@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of the manager window. Only the user can add a shortcut permission.
+    bp::shortcuts::Grants savedShortcuts_,verifiedShortcuts_,listening_;
+    bp::shortcuts::Router shortcutRouter_;
+    HWND shortcutClient_{};
+    DWORD shortcutPid_{};
+    bool shortcutEditor_=false,invalidShortcuts_=false;
+
+    void verifyShortcutSources() {
+        verifiedShortcuts_.clear();
+        if (savedShortcuts_.empty()) return;
+        std::map<std::wstring,std::wstring> verified;
+        for (const auto& [key,grant]:savedShortcuts_) {
+            auto [it,first]=verified.try_emplace(grant.plugin);
+            if (first) {
+                const auto p=std::find_if(pluginList_.begin(),pluginList_.end(),[&](const auto& plugin) {
+                    return plugin.available && plugin.id==grant.plugin && plugin.singleFile && plugin.runtime==L"js";
+                });
+                if (p!=pluginList_.end()) {
+                    try { it->second=model_.shortcutSource(p->entryFile); }
+                    catch (const std::exception&) { /* Removed or replaced file. Leave the key unassigned. */ }
+                }
+            }
+            if (it->second==grant.digest) verifiedShortcuts_.emplace(key,grant);
+        }
+    }
+
+    void syncShortcuts() {
+        if (verifiedShortcuts_.empty() && listening_.empty()) return;
+        bp::shortcuts::Grants wanted;
+        HWND target{};
+        DWORD pid{};
+        if (!options_.noPluginWindows && !pluginClient_.ambiguous && !plugins_.switching() &&
+            !closing_ && !updateRestarting_ && !quitWait_.pending()) {
+            target=pluginClient_.target.current();
+            if (target) {
+                pid=pluginClient_.target.pid;
+                for (const auto& [key,grant]:verifiedShortcuts_)
+                    if (plugins_.shortcut(grant.plugin) && plugins_.shortcutSource(grant.plugin)==grant.digest)
+                        wanted.emplace(key,grant);
+            }
+        }
+        if (listening_==wanted && shortcutClient_==target && shortcutPid_==pid) return;
+        shortcutClient_=target;
+        shortcutPid_=pid;
+        listening_=std::move(wanted);
+        if (!shortcutRouter_.watch(hwnd_,target,pid,listening_))
+            setMessage(L"Windows could not enable Phoenix shortcuts. Reopen BetterPhoenix to try again.",true);
+    }
+
+    void receiveShortcut(WPARAM id,LPARAM chord) {
+        const WORD key=shortcutRouter_.resolve(id,chord);
+        if (!key || !shortcutClient_ || shortcutClient_!=pluginClient_.target.current() ||
+            shortcutPid_!=pluginClient_.target.pid || pluginClient_.ambiguous || options_.noPluginWindows ||
+            plugins_.switching() || (busy_ && !durableLayers_) || closing_ || updateRestarting_ ||
+            quitWait_.pending()) return;
+        const auto it=listening_.find(key);
+        if (it==listening_.end() || !plugins_.shortcut(it->second.plugin) ||
+            plugins_.shortcutSource(it->second.plugin)!=it->second.digest) return;
+        sendPluginShortcut(it->second.plugin,key);
+    }
+
+    WORD selectedShortcut() const {
+        const HWND list=control(kPluginShortcut);
+        const auto row=SendMessageW(list,CB_GETCURSEL,0,0);
+        if (row==CB_ERR) return 0;
+        const auto key=SendMessageW(list,CB_GETITEMDATA,row,0);
+        return key!=CB_ERR && bp::shortcuts::supported(static_cast<WORD>(key)) ? static_cast<WORD>(key) : 0;
+    }
+
+    bool ownsShortcut(WORD key) const {
+        const auto it=savedShortcuts_.find(key);
+        return it!=savedShortcuts_.end() && it->second.plugin==optionsId_;
+    }
+
+    bool receivesShortcuts(const bp::PluginInfo* plugin) {
+        return plugin && plugin->available && plugin->singleFile && plugin->runtime==L"js" &&
+            plugin->running && plugins_.shortcut(plugin->id) && !plugins_.shortcutSource(plugin->id).empty();
+    }
+    const bp::PluginInfo* shortcutOwner() const {
+        if (!pluginInfo_ || optionsId_.empty()) return nullptr;
+        for (const auto& p:pluginList_) if (p.id==optionsId_) return &p;
+        return nullptr;
+    }
+
+    void fillShortcutChoices(WORD preferred=0) {
+        HWND list=control(kPluginShortcut);
+        SendMessageW(list,CB_RESETCONTENT,0,0);
+        SendMessageW(list,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"Choose a shortcut"));
+        int selected=0;
+        bool choose=!preferred;
+        const auto addChoice=[&](WORD word) {
+            if (!bp::shortcuts::supported(word)) return;
+            auto text=bp::shortcuts::label(word);
+            const bool mine=ownsShortcut(word);
+            if (mine) {
+                if (!verifiedShortcuts_.contains(word)) text+=L"   ·   File changed";
+                else if (shortcutRouter_.unavailable(word)) text+=L"   ·   In use by Windows";
+                else text+=L"   ·   Allowed";
+            } else if (savedShortcuts_.contains(word)) text+=L"   ·   Another plugin";
+            const auto row=SendMessageW(list,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(text.c_str()));
+            if (row<0) return;
+            SendMessageW(list,CB_SETITEMDATA,row,word);
+            if (word==preferred || (choose && mine)) { selected=static_cast<int>(row); choose=false; }
+        };
+        for (int flags=0;flags<4;++flags)
+            for (int k=VK_F1;k<=VK_F24;++k) addChoice(MAKEWORD(k,flags));
+        for (int k='A';k<='Z';++k) addChoice(MAKEWORD(k,HOTKEYF_SHIFT|HOTKEYF_CONTROL));
+        SendMessageW(list,CB_SETCURSEL,selected,0);
+    }
+
+    void changeShortcut() {
+        const auto owner=shortcutOwner();
+        const auto key=selectedShortcut();
+        if (!shortcutEditor_ || !owner || !key || busy_ || closing_ || updateRestarting_ || plugins_.switching()) return;
+        const auto id=owner->id;
+        const auto name=bp::shortcuts::label(key);
+        const bool remove=ownsShortcut(key);
+        try {
+            auto updated=savedShortcuts_;
+            if (remove) updated.erase(key);
+            else {
+                if (!receivesShortcuts(owner)) return;
+                const auto digest=model_.shortcutSource(owner->entryFile);
+                if (plugins_.shortcutSource(id)!=digest) {
+                    setMessage(L"The plugin file changed. Disable and enable the plugin before allowing this shortcut.",true);
+                    return;
+                }
+                auto prompt=L"Allow "+optionsName_+L" to receive "+name+L" while Phoenix is active?";
+                prompt+=L"\n\nWindows will reserve this shortcut when the selected Phoenix window has focus. "
+                        L"Set the same shortcut in the plugin’s own settings.";
+                if (updated.contains(key)) prompt+=L"\n\nThis replaces another plugin’s permission for "+name+L".";
+                if (invalidShortcuts_) prompt+=L"\n\nThe saved shortcut list is unreadable. Allowing this key will replace that list.";
+                prompt+=L"\n\nRemove the key here at any time. A changed plugin file needs new approval.";
+                if (MessageBoxW(hwnd_,prompt.c_str(),L"Allow Phoenix shortcut",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES) return;
+                // A nested message loop may have processed a rescan or shutdown.
+                const auto current=shortcutOwner();
+                if (busy_ || closing_ || updateRestarting_ || plugins_.switching() ||
+                    !current || current->id!=id || !receivesShortcuts(current) ||
+                    model_.shortcutSource(current->entryFile)!=digest || plugins_.shortcutSource(id)!=digest) return;
+                updated[key]={id,digest};
+            }
+            model_.saveShortcuts(updated);
+            invalidShortcuts_=false;
+            savedShortcuts_=std::move(updated);
+            verifyShortcutSources();
+            syncShortcuts();
+            fillShortcutChoices(key);
+            refreshEnabled();
+            setMessage(remove ? name+L" removed." : name+L" allowed while Phoenix is active.");
+        } catch (const std::exception& e) { setMessage(bp::wide(e.what()),true); }
+    }

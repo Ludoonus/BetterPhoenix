@@ -24,7 +24,8 @@ BetterPhoenix is a **Windows desktop preview**. Its Windows desktop app runs nat
 | Corner scale | 0–2 inclusive | Scales eligible existing radii; does not round square/excluded large-radius elements |
 | Image replacement | Decode/resource preparation keeps the prior valid image on failure; image-only changes are watched and failed files can be retried | Native media/crop/DPI visual matrix remains incomplete |
 | Transparency | Desktop normalization and renderer compositing honor image alpha | Full color-profile management remains planned |
-| Blur, density and text size | Retained in shared documents for development preview | Not exposed as native desktop controls or exported as these native effects |
+| [Wallpaper effects](GETTING_STARTED.md#wallpaper-filters) | Import CSS color adjustments, opacity and blur into a saved PNG | One supported filter chain applies to the image. Live per-panel backdrop blur is unavailable. |
+| Density, text size and the studio blur control | Retained in shared documents for development preview | Not exposed as native desktop controls |
 
 Desktop imports accept a source up to **20 MiB / 32 megapixels**, apply supported EXIF orientation and normalize to PNG with a longest edge of at most **4096 pixels**. Available Windows WIC codecs determine input formats. Animated sources use their first frame. Invalid replacements preserve the prior selection and cannot be saved/exported as new valid assets.
 
@@ -42,7 +43,7 @@ BetterPhoenix runs one QuickJS worker per enabled JS package and exposes [a subs
 
 [Themes](GETTING_STARTED.md#install-and-manage-themes) and Quick CSS share eight native palette slots and a [separate subset for plugin panels](VENCORD_COMPAT.md#quick-css-on-plugin-panels). See [setup](GETTING_STARTED.md) for supported input and [the implementation plan](../PLAN.md) for remaining work.
 
-[Toggle Your Stuff](LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut) uses the shared library and plugin registry. Its original settings form and shortcut handler ran against a live Phoenix window. The selected plugin receives shortcuts from the focused BetterPhoenix list. Global hotkeys and arbitrary HTML remain unsupported.
+[Toggle Your Stuff](LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut) uses the shared library and plugin registry. Its original settings form and shortcut handler ran against a live Phoenix window. The selected plugin receives shortcuts from the focused BetterPhoenix list. v0.1.37 adds optional per-file approval for specific shortcuts while Phoenix has focus. The live test checks Windows registration and release on a disposable profile. Controlled windows test focus changes and key conflicts. System-wide shortcuts and arbitrary HTML remain unsupported.
 
 The [Windows compiler report](research/PARITY_CATALOG.md#windows-compiler-check) records 168 successful compilations in the current source. Versions 0.1.12 through 0.1.14 compiled 167. The v0.1.11 release compiled 148 and v0.1.10 compiled 135. Runtime and visual support vary by plugin. The inventory covers 168 top-level Vencord plugins, six core plugins and 14 internal API modules. See the [priority specifications](research/PRIORITY_PLUGINS.md) and [SDK design](PLUGIN_PLATFORM.md).
 

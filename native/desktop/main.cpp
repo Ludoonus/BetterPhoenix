@@ -12,6 +12,7 @@
 #include "theme_source.hpp"
 #include "theme_archive.hpp"
 #include "linked_download.hpp"
+#include "phoenix_shortcuts.hpp"
 #include "plugin_options.hpp"
 #include "plugin_details.hpp"
 #include "command_view.hpp"
@@ -118,6 +119,7 @@ constexpr int kArchiveAdd = 826, kArchiveBack = 827;
 constexpr int kPluginToggle = 811, kResumePlugins = 879;
 constexpr int kPluginAdd = 812, kPluginSearch = 813, kPluginReload = 814, kPluginFolder = 815;
 constexpr int kPluginRemove = 816, kPluginUndo = 817, kPluginInfo = 880, kPluginReport = 881;
+constexpr int kPluginShortcut=882, kGrantShortcut=883;
 constexpr int kPluginLog = 828, kLogText = 829, kLogRefresh = 833;
 constexpr int kPluginFocus = 819, kMusicSource = 825, kReviewPlugin = 835, kPluginBrowse = 836;
 constexpr int kSyncPanels = 839;
@@ -420,6 +422,9 @@ public:
             return pluginClient_.target.current();
         });
         pluginList_ = plugins_.scan();
+        try { savedShortcuts_=model_.loadShortcuts(); }
+        catch (const std::exception&) { invalidShortcuts_=true; }
+        verifyShortcutSources();
         bp::startup::mark(bp::startup::Phase::discovery);
         try {
             const auto css=bp::quick_css::compileProfile(theme_);
@@ -512,8 +517,8 @@ public:
                 }
                 continue;
             }
-            // A shortcut is an explicit action on the selected plugin. Only
-            // accept it in our list, never in search, text fields or Phoenix.
+            // List shortcuts are local to the focused list. A separately
+            // approved Phoenix accelerator arrives through WM_HOTKEY.
             if (page_==2 && pluginListInteractive() && !updateRestarting_ && !archive_ && optionsId_.empty() &&
                 (message.message==WM_KEYDOWN || (message.message==WM_SYSKEYDOWN && message.wParam==VK_F10)) &&
                 message.hwnd==control(kPluginList) && GetFocus()==message.hwnd && GetKeyState(VK_MENU)>=0) {
@@ -784,6 +789,8 @@ private:
         SendMessageW(control(kReportList),LB_SETITEMHEIGHT,0,scale(36));
         if (importControls_) SendMessageW(control(kImportList),LB_SETITEMHEIGHT,0,scale(51));
         if (commandControls_) sizeCommandChoices();
+        SendMessageW(control(kPluginShortcut),CB_SETITEMHEIGHT,0,scale(28));
+        SendMessageW(control(kPluginShortcut),CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),scale(29));
         SendMessageW(control(kMusicSource),CB_SETITEMHEIGHT,0,scale(28));
         SendMessageW(control(kMusicSource),CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),scale(29));
         SendMessageW(control(kCatalogFilter),CB_SETITEMHEIGHT,0,scale(28));
@@ -863,6 +870,8 @@ private:
         button(L"Sync panels...", kSyncPanels);
         button(L"Review request...", kReviewPlugin);
         button(L"Back to plugins", kOptionsBack);
+        add(L"COMBOBOX",L"Phoenix shortcut",CBS_DROPDOWNLIST | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL,kPluginShortcut);
+        button(L"Allow in Phoenix",kGrantShortcut);
         button(L"Open in Phoenix", kOptionsOpen);
         button(L"Previous", kOptionsPrev);
         button(L"Next", kOptionsNext);
@@ -1152,6 +1161,7 @@ private:
     bool pluginListInteractive() const {
         return !closeAfterThemes_ && !closeAfterSwitch_ && (!busy_ || durableLayers_ || plugins_.switching());
     }
+#include "shortcut_window.inc"
     void sendPluginShortcut(const std::wstring& id,WORD key) {
         // Existing workers still see the old registry until the save finishes.
         // Keep keys local to the focused plugin during this short interval.
@@ -1173,6 +1183,13 @@ private:
     }
     void refreshEnabled() {
         refreshPanelAction();
+        // Rewriting an unchanged caption or enabled state triggers native
+        // paint and accessibility events, even on a hidden settings page.
+        const auto caption=[](HWND button,const wchar_t* value) {
+            wchar_t before[96]{};
+            if (!GetWindowTextW(button,before,static_cast<int>(std::size(before))) || std::wstring_view(before)!=value)
+                SetWindowTextW(button,value);
+        };
         for (HWND child : controls_) {
             const int id = GetDlgCtrlID(child);
             const bool permanent = (id >= kNavFirst && id < kNavFirst + static_cast<int>(kPageNames.size())) || id == kOpenFiles || id == kMessage || id == kConnection;
@@ -1182,20 +1199,20 @@ private:
                 if (id==kLayerUndo) enabled=enabled && undoThemes_.has_value();
                 else {
                     enabled=enabled && row;
-                    if (id==kLayerToggle) SetWindowTextW(child,row && row->enabled ? L"Disable" : L"Enable");
+                    if (id==kLayerToggle) caption(child,row && row->enabled ? L"Disable" : L"Enable");
                     if (id==kLayerUp) enabled=enabled && currentTheme_>0;
                     if (id==kLayerDown) enabled=enabled && currentTheme_+1<theme_.layers.size();
                 }
             }
             if (id==kWallpaper) {
                 if (loadingWallpaper_) enabled=!cancelLinks_.load();
-                SetWindowTextW(child,loadingWallpaper_ ? L"Cancel download" : L"Use background...");
+                caption(child,loadingWallpaper_ ? L"Cancel download" : L"Use background...");
             }
             if (id==kLinkedCss) {
                 if (loadingLinks_) enabled=!cancelLinks_.load();
                 if (page_==kThemes) show(kLinkedCss,!report_ && (loadingLinks_ || themeLinks_));
                 const auto* layer=page_==kThemes ? selectedTheme() : nullptr;
-                SetWindowTextW(child,loadingLinks_ ? L"Cancel download" :
+                caption(child,loadingLinks_ ? L"Cancel download" :
                     layer && layer->source->snapshot ? L"Refresh styles..." : L"Load linked CSS...");
             }
             if (id >= kZoom && id <= kResetFrame && !preview_) enabled = false;
@@ -1203,7 +1220,7 @@ private:
             if (id == kUndoImage && !undoAsset_) enabled = false;
             if ((id == kDryRun || id == kLaunch || id == kNormal) && selectedClient_.empty()) enabled = false;
             if (id==kLaunch) {
-                SetWindowTextW(child,quitWait_.pending() ? L"Cancel" :
+                caption(child,quitWait_.pending() ? L"Cancel" :
                     !canWaitForClient() ? L"Connect Phoenix" : native_.online ? L"Reconnect on quit" : L"Connect after quit");
                 if (!quitWait_.pending() && pluginClient_.ambiguous) enabled=false;
             }
@@ -1213,7 +1230,7 @@ private:
             if (id == kUpdateStatus) enabled = true;
             if (id==kPluginBrowse) {
                 if (browsing_) enabled=!cancelLinks_.load();
-                SetWindowTextW(child,browsing_ ? L"Cancel" : L"Browse Vencord");
+                caption(child,browsing_ ? L"Cancel" : L"Browse Vencord");
             }
             if (id==kImportCommit) enabled=enabled && importSelection_.size() && importError_.empty();
             if (id==kImportNone) enabled=enabled && importSelection_.size();
@@ -1230,11 +1247,17 @@ private:
                     enabled=enabled && commandScreen_ && commandScreen_->revision && commandScreen_->reason.empty();
             }
             if (id==kPluginInfo) enabled=enabled && selectedPlugin();
+            if (id==kGrantShortcut && shortcutEditor_) {
+                const auto key=selectedShortcut();
+                const bool remove=ownsShortcut(key);
+                enabled=enabled && key && (remove || receivesShortcuts(shortcutOwner())) && !plugins_.switching();
+                caption(child,remove ? L"Remove shortcut" : L"Allow in Phoenix");
+            }
             if (id == kPluginSettings) {
                 const auto* plugin = selectedPlugin();
                 const bool configure=plugin && plugin->canConfigure() && !options_.noPluginWindows;
                 enabled = enabled && plugin && (configure || (plugin->running && plugins_.hasSettings(plugin->id)));
-                SetWindowTextW(child, configure ? L"Configure" : L"Settings");
+                caption(child, configure ? L"Configure" : L"Settings");
             }
             if (id >= kOptionAction && id < kOptionChoice+3) {
                 const auto* row = option((id-kOptionAction)%3);
@@ -1243,14 +1266,14 @@ private:
             if (id >= kOptionsBack && id <= kLogRefresh) enabled = enabled && !optionsDeadline_ && !dialogDeadline_;
             if (id==kOptionsOpen) {
                 enabled=preparingOptions_ ? !cancelLinks_.load() : enabled && !optionsDeadline_ && !dialogDeadline_;
-                SetWindowTextW(child,preparingOptions_ ? L"Cancel" : configuration_ ? L"Open editor" : L"Open in Phoenix");
+                caption(child,preparingOptions_ ? L"Cancel" : configuration_ ? L"Open editor" : L"Open in Phoenix");
             }
             if (id == kPluginUndo) enabled = enabled && !removedScript_.empty();
             if (id == kPluginToggle || id == kPluginReload || id == kPluginRemove) {
                 const auto* plugin = selectedPlugin();
                 enabled = enabled && plugin && plugin->available && (id != kPluginReload || plugin->enabled);
                 if (id == kPluginRemove) enabled = enabled && plugin && plugin->removable();
-                if (id == kPluginToggle) SetWindowTextW(child, plugins_.switching() ? L"Saving..." :
+                if (id == kPluginToggle) caption(child, plugins_.switching() ? L"Saving..." :
                     plugin && plugin->enabled ? L"Disable" : L"Enable");
             }
             if (recovery_.paused()) {
@@ -1261,7 +1284,7 @@ private:
                 }
             } else if (id==kResumePlugins) enabled=false;
             if (updateRestarting_ && !permanent && id != kUpdateStatus) enabled = false;
-            EnableWindow(child, enabled);
+            if ((IsWindowEnabled(child)!=FALSE)!=enabled) EnableWindow(child, enabled);
         }
     }
     void setMessage(std::wstring message, bool error = false) {
@@ -1352,6 +1375,7 @@ private:
             }
         } else pluginClient_={};
         syncNavigation();
+        syncShortcuts();
         if (before!=pluginClient_.target.handle || ambiguous!=pluginClient_.ambiguous) {
             if (page_==3) refreshEnabled();
             invalidate();
@@ -1428,7 +1452,11 @@ private:
         if (updateRestarting_) return;
         if (busy_) { setMessage(L"The current operation is finishing. Please try this action again in a moment."); return; }
         if (worker_.joinable()) worker_.join();
-        busy_ = true; refreshEnabled(); if (message) setMessage(message);
+        busy_ = true;
+        const auto showBusy=[&]{ refreshEnabled(); if (message) setMessage(message); };
+        // Save only reads an immutable theme copy. Its disk work can begin
+        // while the UI updates. The completion message runs on this thread.
+        if (kind!=ResultKind::Save) showBusy();
         const bool discover = kind == ResultKind::Image && !scanned_;
         worker_ = std::thread([this, kind, discover, work = std::move(work)] {
             const HRESULT initialized = RoInitialize(RO_INIT_SINGLETHREADED);
@@ -1445,6 +1473,7 @@ private:
                 if (!PostMessageW(hwnd_, kWorkerResult, 0, reinterpret_cast<LPARAM>(raw))) delete raw;
             }
         });
+        if (kind==ResultKind::Save) showBusy();
     }
     void setPreview(bp::ImageInfo value) {
         auto replacement = std::make_unique<Gdiplus::Image>(value.file.c_str(), FALSE);
@@ -1806,11 +1835,11 @@ private:
         });
     }
     void importImage(const bp::fs::path& source, bool paste = false,
-                     std::optional<phoenix_wallpaper::Framing> frame = {}, double blur = 0) {
+                     std::optional<phoenix_wallpaper::Framing> frame = {}, const bp::wallpaper::Filters& filters = {}) {
         const std::wstring fallbackAsset = theme_.wallpaperAsset;
-        startJob(ResultKind::Image, L"Decoding and preparing your image...", [this, source, fallbackAsset, paste, frame, blur](Result& result) {
+        startJob(ResultKind::Image, L"Decoding and preparing your image...", [this, source, fallbackAsset, paste, frame, filters](Result& result) {
             result.importedFrame=frame;
-            try { result.image = paste ? model_.pasteImage() : model_.importImage(source,blur); }
+            try { result.image = paste ? model_.pasteImage() : model_.importImage(source,filters); }
             catch (...) {
                 if (!fallbackAsset.empty()) {
                     try { result.fallbackImage = model_.imageInfo(fallbackAsset); }
@@ -2282,21 +2311,17 @@ private:
             const auto& images=chosen ? chosen->images : themeImages_;
             const auto sheet=bp::quick_css::compile(theme_,chosen ? chosen->css() : theme_.quickCss,
                                                     bp::quick_css::Target::linkedPreview);
-            std::wstring effect;
-            if (sheet.blur) {
-                std::wostringstream amount;
-                amount << L"\n\nThe saved copy will have a " << sheet.blur << L" px blur.";
-                effect=amount.str();
-            }
+            const std::wstring effect=sheet.filters.empty() ? L"" :
+                L"\n\nEffects on the saved copy"+bp::wallpaper::describe(sheet.filters);
             if (!sheet.gradient.empty()) {
                 RECT client{};
                 const auto window=pluginClient_.target.current();
                 if (!window || IsIconic(window) || !GetClientRect(window,&client) || client.right<=0 || client.bottom<=0)
                     client={0,0,1920,1080};
                 startJob(ResultKind::Image,L"Preparing gradient...",
-                    [this,source=sheet.gradient,frame=sheet.imageFrame,blur=sheet.blur,client](Result& result) {
+                    [this,source=sheet.gradient,frame=sheet.imageFrame,filters=sheet.filters,client](Result& result) {
                         result.importedFrame=frame;
-                        result.image=bp::importGradient(model_.root(),source,client.right,client.bottom,blur);
+                        result.image=bp::importGradient(model_.root(),source,client.right,client.bottom,filters);
                         result.message=L"Gradient ready. Preview it under Background, then save to apply.";
                     });
                 return;
@@ -2312,9 +2337,9 @@ private:
                 }
                 if (busy_ || closing_ || updateRestarting_) return;
                 startJob(ResultKind::Image,L"Preparing theme background...",
-                    [this,read,name=sheet.localImage,frame=sheet.imageFrame,blur=sheet.blur](Result& result) {
+                    [this,read,name=sheet.localImage,frame=sheet.imageFrame,filters=sheet.filters](Result& result) {
                         result.importedFrame=frame;
-                        result.image=bp::importLinkedImage(model_.root(),bp::fs::path(bp::wide(name)).filename().wstring(),read(name),blur);
+                        result.image=bp::importLinkedImage(model_.root(),bp::fs::path(bp::wide(name)).filename().wstring(),read(name),filters);
                     });
                 return;
             }
@@ -2330,7 +2355,7 @@ private:
                 // Recheck after the modal prompt, before opening the file.
                 if (images.checked(sheet.localImage)!=image)
                     throw std::runtime_error("The theme folder changed. Reopen the theme.");
-                importImage(image,false,sheet.imageFrame,sheet.blur);
+                importImage(image,false,sheet.imageFrame,sheet.filters);
                 return;
             }
             const auto& target=sheet.wallpaper;
@@ -2348,12 +2373,12 @@ private:
             if (busy_ || closing_ || updateRestarting_) return;
             loadingWallpaper_=true;
             cancelLinks_.store(false);
-            startJob(ResultKind::Image,L"Preparing theme background...",[this,link=*target,frame=sheet.imageFrame,blur=sheet.blur](Result& result) {
+            startJob(ResultKind::Image,L"Preparing theme background...",[this,link=*target,frame=sheet.imageFrame,filters=sheet.filters](Result& result) {
                 result.importedFrame=frame;
                 bp::linked_css::Download download(cancelLinks_);
                 const auto bytes=download(link,bp::maxLinkedImageBytes);
                 if (cancelLinks_.load()) return;
-                result.image=bp::importLinkedImage(model_.root(),bp::wide(link.host),bytes,blur);
+                result.image=bp::importLinkedImage(model_.root(),bp::wide(link.host),bytes,filters);
                 result.message=L"Image ready. Open Background to preview or undo. Save to apply.";
             });
         } catch (const std::exception& error) { setMessage(bp::wide(error.what()),true); }
@@ -2515,6 +2540,9 @@ private:
         move(kLogText, left, 174, content, height_ - 302); show(kLogText,open && viewingLog_);
         if (open && pluginInfo_) pluginInfo_->layout(scale(left),scale(174),scale(content),scale(height_-302),scale(16));
         move(kOptionsBack, left, 120, 135, 36); show(kOptionsBack, open);
+        const bool keys=open && pluginInfo_ && shortcutEditor_;
+        move(kPluginShortcut,left+145,120,content-319,330); show(kPluginShortcut,keys);
+        move(kGrantShortcut,left+content-164,120,164,36); show(kGrantShortcut,keys);
         move(kOptionsOpen, left + 145, 120, 150, 36); show(kOptionsOpen, open && canOpenOptions_);
         move(kOptionsPrev, left + content - 220, 120, 110, 36); show(kOptionsPrev, open && firstOption_ > 0);
         move(kOptionsNext, left + content - 98, 120, 98, 36); show(kOptionsNext, open && firstOption_ + 3 < optionsRows_.size());
@@ -2602,6 +2630,7 @@ private:
         resetCommands();
         if (viewingLog_) SetWindowTextW(control(kLogText), L"");
         pluginInfo_.reset();
+        shortcutEditor_=false;
         if (preparingOptions_) cancelLinks_.store(true);
         viewingLog_ = canOpenOptions_ = optionsNeedSource_ = false;
         optionsId_.clear(); optionsName_.clear(); optionsRows_.clear();
@@ -2941,6 +2970,12 @@ private:
             if (p->capabilities & BPH_CAP_MEDIA_READ) pane->note(L"• Read media playback information");
             if (p->capabilities & BPH_CAP_MEDIA_CONTROL) pane->note(L"• Control media playback");
         }
+        const bool showKeys=receivesShortcuts(p) || std::any_of(savedShortcuts_.begin(),savedShortcuts_.end(),
+            [&](const auto& item){ return item.second.plugin==p->id; });
+        if (showKeys) {
+            pane->heading(L"Phoenix shortcuts");
+            pane->note(L"Set the key in the plugin’s settings, then allow it above. Choose an allowed key to remove it.");
+        }
         if (!pane->create(hwnd_,kPluginReport,body_,kCard,kText,kMuted,kAccent)) {
             setMessage(L"Could not open plugin details. Try reopening BetterPhoenix.",true);
             return;
@@ -2948,13 +2983,19 @@ private:
         optionsId_=p->id.empty() ? L"(unavailable)" : p->id;
         optionsName_=title.empty() ? L"Plugin details" : title;
         pluginInfo_=std::move(pane);
+        shortcutEditor_=showKeys;
+        if (showKeys) fillShortcutChoices();
         layout();
         pluginInfo_->focus();
     }
     void refreshPlugins(std::wstring preferred = {}, bool rescan = true) {
         if (archive_) { refreshArchive(); return; }
         if (const auto* current = selectedPlugin(); current && preferred.empty()) preferred = current->id;
-        if (rescan) pluginList_ = plugins_.scan();
+        if (rescan) {
+            pluginList_=plugins_.scan();
+            verifyShortcutSources();
+            syncShortcuts();
+        }
         syncPluginColors();
         wchar_t filter[129]{};
         GetWindowTextW(control(kPluginSearch), filter, 129);
@@ -3256,6 +3297,8 @@ private:
     }
 #include "palette_controls.inc"
     void command(int id, int notification) {
+        if (id==kPluginShortcut && notification==CBN_SELCHANGE) { refreshEnabled(); return; }
+        if (id==kGrantShortcut && notification==BN_CLICKED) { changeShortcut(); return; }
         // Navigation only. The existing Client page owns selection,
         // confirmation and cancellation if the window changes.
         const bool sync=id==kSyncPanels;
@@ -3613,7 +3656,7 @@ private:
             if (focused) DrawFocusRect(item.hDC,&bounds);
             return;
         }
-        if (id==kCssMode || id==kMusicSource || id==kCatalogFilter || id==kCommandList ||
+        if (id==kCssMode || id==kMusicSource || id==kPluginShortcut || id==kCatalogFilter || id==kCommandList ||
             id==kCommandChoice || id==kCommandChoice+1) {
             const bool highlight=pressed && !(item.itemState & ODS_COMBOBOXEDIT);
             auto bounds=item.rcItem;
@@ -3945,6 +3988,7 @@ private:
         case WM_ERASEBKGND: return 1;
         case WM_PAINT: paint(); return 0;
         case WM_DRAWITEM: drawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(lparam)); return TRUE;
+        case WM_HOTKEY: receiveShortcut(wparam,lparam); return 0;
         case WM_COMMAND: command(LOWORD(wparam), HIWORD(wparam)); return 0;
         case WM_HSCROLL: {
             if (updating_ || updateRestarting_) return 0;
@@ -4075,6 +4119,7 @@ private:
             if (updateWorker_.joinable()) updateWorker_.join();
             if (worker_.joinable()) worker_.join(); DestroyWindow(hwnd_); return 0;
         case WM_DESTROY: {
+            shortcutRouter_.clear();
             pluginInfo_.reset();
             configuration_.reset();
             bp::live_palette::clear(hwnd_);

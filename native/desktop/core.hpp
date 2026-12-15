@@ -8,6 +8,8 @@
 #endif
 #include <windows.h>
 #include "extended_path.hpp"
+#include "shortcut_grants.hpp"
+#include "wallpaper_filters.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -110,10 +112,13 @@ public:
     std::string repositoryCache(size_t limit) const;
     bool cacheRepository(const std::string& bytes) const;
     void cachePluginData(std::string_view address,const std::string& bytes) const;
+    shortcuts::Grants loadShortcuts() const;
+    void saveShortcuts(const shortcuts::Grants& grants) const;
+    std::wstring shortcutSource(const fs::path& entry) const;
     Theme load() const;
     std::string save(const Theme& theme, unsigned* pinnedColors = nullptr);
     ImageInfo pasteImage() const;
-    ImageInfo importImage(const fs::path& source, double blur = 0) const;
+    ImageInfo importImage(const fs::path& source, const wallpaper::Filters& filters = {}) const;
     ImageInfo imageInfo(const std::wstring& asset) const;
     fs::path exportTheme(const Theme& theme) const;
     std::vector<ClientInfo> inspectClients() const;
@@ -128,10 +133,10 @@ private:
 // Windows native decoding: enforce byte/pixel bounds, apply EXIF orientation,
 // normalize to a bounded PNG and publish only after a successful full decode.
 inline constexpr size_t maxLinkedImageBytes=20u*1024*1024;
-ImageInfo importLinkedImage(const fs::path& root, const std::wstring& host, const std::string& bytes, double blur = 0);
+ImageInfo importLinkedImage(const fs::path& root, const std::wstring& host, const std::string& bytes, const wallpaper::Filters& filters = {});
 ImageInfo importPastedImage(const fs::path& root, std::vector<BYTE> bytes, bool dib);
-ImageInfo importGradient(const fs::path& root,const std::string& source,unsigned width,unsigned height,double blur=0);
-ImageInfo importImageAsset(const fs::path& root, const fs::path& source, double blur = 0);
+ImageInfo importGradient(const fs::path& root,const std::string& source,unsigned width,unsigned height,const wallpaper::Filters& filters = {});
+ImageInfo importImageAsset(const fs::path& root, const fs::path& source, const wallpaper::Filters& filters = {});
 ImageInfo inspectImageAsset(const fs::path& root, const std::wstring& asset);
 
 } // namespace bp

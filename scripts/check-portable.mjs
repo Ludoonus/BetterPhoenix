@@ -188,6 +188,7 @@ try {
       ? 'PASS installed BetterDiscord sprite, three starts, transparent pixels and cleanup'
       : 'PASS installed BetterDiscord decoration, visible pixels, native hide, resume and cleanup';
     if (!test.stdout.includes(marker) ||
+        (kind === 'decoration' && ['800x360', '3840x2160'].some(size => !test.stdout.includes('decoration viewport=' + size + ' '))) ||
         !(await readFile(copy)).equals(original) || !(await readFile(input)).equals(original))
       throw Error('The installed visual check did not complete with the original source.');
     console.log('Original BetterDiscord '+kind+' SHA-256 ' + sha256(original));
@@ -551,13 +552,20 @@ try {
       if (await realpath(ui) !== ui) throw Error('Expected the native shortcut probe from this build.');
       const live = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--live-theme-shortcut'],
         { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
-      if (!live.stdout.includes('PASS paired theme changes keep final state') ||
+      if (!live.stdout.includes('PASS approved key reserved while Phoenix was foreground and released on removal') ||
+          !live.stdout.includes('PASS original plugin shortcut permission, decline, source binding, restart and removal') ||
+          !live.stdout.includes('PASS paired theme changes keep final state') ||
           !live.stdout.includes('PASS original plugin preview before save, rollback, focus and unchanged theme file') ||
           !live.stdout.includes('PASS original plugin shortcut decline enable disable and worker isolation') ||
           !live.stdout.includes('PASS focused shortcut waits for plugin commit and is cancelled on rollback') ||
           !live.stdout.includes('PASS live original theme shortcut native form, save, restart, outline, peer isolation and file identity') ||
           !(await readFile(installed)).equals(bytes)) throw Error('Live theme shortcut failed.');
       console.log(live.stdout.trim());
+      const focus = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--foreground-shortcuts'],
+        { cwd: temporary, env: environment, windowsHide: true, timeout: 20000, maxBuffer: 65536 });
+      if (!focus.stdout.includes('PASS foreground shortcut registration, ownership, conflicts, stale messages, inactive release and cleanup'))
+        throw Error('Foreground shortcut ownership failed.');
+      console.log(focus.stdout.trim());
     }
     if (capturePanel && flag === '--theme-shortcut') {
       const evidence = await mkdtemp(path.join(base, 'theme-frames-'));

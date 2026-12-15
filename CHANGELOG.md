@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.1.36 — 2026-12-15
+## 0.1.37 — 2026-12-15
+
+- Allow specific keyboard shortcuts for running single-file BetterDiscord plugins in **Plugins → Details**. Confirm the key and owner. Revoke it at any time. Changed code requires fresh approval.
+- Keep an enable or disable request pending while a worker finishes writing settings. If storage stays unavailable, restore the previous group and cancel queued actions.
+- Render passive BetterDiscord decorations at 1440p and 4K, including portrait. Reuse glyphs and skip identical frames.
+- Apply [supported wallpaper filters](docs/GETTING_STARTED.md#wallpaper-filters) in the order given by the theme. Save the result as a local image.
+
+### Also included since 0.1.31
 
 - Open a [local draft](docs/LOCAL_PLUGINS.md#use-a-local-draft) directly from the Plugins page. Use PreviewMessage’s original eye button or compare Unindent’s send and edit transformations. Keep the picker for plugins with multiple commands.
 - Give draft-aware plugins a scoped text store and a way to display local replies. Clear the draft when the dialog closes. Reject replies meant for a previous dialog.
