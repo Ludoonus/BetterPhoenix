@@ -3,6 +3,7 @@
 #include "panel_paint.hpp"
 #include "panel_access_lifetime.hpp"
 #include <oleacc.h>
+#include <wrl/client.h>
 #include <memory>
 #include <new>
 
@@ -16,6 +17,20 @@ inline constexpr UINT accessAction = WM_APP + 92;
 // controls and bounds used for native input, with no pointers into QuickJS.
 struct Controls {
     HWND window = nullptr;
+    Microsoft::WRL::ComPtr<IAccessible> provider;
+
+    void bind(HWND next) {
+        if (window==next) return;
+        const auto previous=window;
+        window=nullptr;
+        // Invalidate the previous identity before Windows can ask for it
+        // again. A retained reference must never act on a new surface.
+        if (provider) {
+            provider.Reset();
+            if (previous) UiaReturnRawElementProvider(previous,0,0,nullptr);
+        }
+        window=next;
+    }
     std::vector<HitArea> items;
     long focus = 0;
 
@@ -60,7 +75,7 @@ class AccessiblePanel final : public IAccessible {
     explicit AccessiblePanel(const std::shared_ptr<Controls>& controls) : controls_(controls) {}
     std::shared_ptr<Controls> state() const {
         auto s = controls_.lock();
-        return s && IsWindowVisible(s->window) ? s : nullptr;
+        return s && s->provider.Get()==this && s->window && IsWindowVisible(s->window) ? s : nullptr;
     }
     static bool valid(const std::shared_ptr<Controls>& s, VARIANT child) {
         return s && child.vt==VT_I4 && child.lVal>=0 && static_cast<size_t>(child.lVal)<=s->items.size();
@@ -90,11 +105,16 @@ class AccessiblePanel final : public IAccessible {
     }
 public:
     static LRESULT result(WPARAM wp, const std::shared_ptr<Controls>& controls) {
-        auto* object=new(std::nothrow) AccessiblePanel(controls);
-        if (!object) return 0;
-        const auto value=LresultFromObject(IID_IAccessible,wp,object);
-        object->Release();
-        return value;
+        if (!controls->window) return 0;
+        if (!controls->provider) {
+            auto* object=new(std::nothrow) AccessiblePanel(controls);
+            if (!object) return 0;
+            controls->provider.Attach(object);
+        }
+        // Keep the provider alive across re-entry, but always marshal a
+        // fresh result for this particular WM_GETOBJECT request.
+        const auto object=controls->provider;
+        return LresultFromObject(IID_IAccessible,wp,object.Get());
     }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** p) override {
         if (!p) return E_POINTER;

@@ -174,6 +174,7 @@ struct PluginHost::Impl {
     compat::ThemeCatalog themes;
     compat::PluginRequests requests;
     std::function<void(bool,bool)> commandWindow;
+    std::function<bool()> settingsShortcut;
     bool workerRegistry = false;
 
     void refreshCatalog() {
@@ -520,11 +521,20 @@ std::wstring PluginHost::shortcutSource(const std::wstring& id) const {
     return p && p->jsRuntime ? static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->shortcutSource() : std::wstring{};
 }
 
-bool PluginHost::shortcut(const std::wstring& id, WORD word) {
+bool PluginHost::shortcut(const std::wstring& id, WORD word,LONG ticket) {
     if (const auto found=impl_->workers.find(id); found!=impl_->workers.end())
-        return found->second->shortcut(word);
+        return found->second->shortcut(word,ticket);
     const auto p=impl_->byId(id);
     return p && p->jsRuntime && static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->shortcut(word);
+}
+
+LONG PluginHost::takeSettingsTicket(const std::wstring& id) {
+    const auto worker=impl_->workers.find(id);
+    return worker==impl_->workers.end() ? 0 : worker->second->takeSettingsTicket();
+}
+
+void PluginHost::setSettingsShortcut(std::function<bool()> request) {
+    impl_->settingsShortcut=std::move(request);
 }
 
 void PluginHost::setCommandWindow(std::function<void(bool,bool)> notify) {
@@ -682,6 +692,8 @@ bool PluginHost::loadModule(const std::wstring& id, bool settingsOnly) {
         else {
             runtime->setPluginRequests(impl_->requests);
             runtime->setCommandWindow(impl_->commandWindow);
+            if (p->singleFile && vencord::generated(p->entryFile))
+                runtime->setSettingsShortcut(impl_->settingsShortcut);
         }
         runtime->setPluginLookup([this](const std::string& key) { return impl_->enabledKeys.contains(key); });
         runtime->setClientWindowResolver([this] { return clientWindow(); });

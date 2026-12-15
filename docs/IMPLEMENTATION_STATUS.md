@@ -2,9 +2,23 @@
 
 The goal is plug-and-play support for original BetterDiscord and Vencord addons on native Phoenix. Only unchanged addons that meet the [compatibility requirements](../PLAN.md#what-counts-as-compatible) count as supported. The [plan](../PLAN.md) defines the milestones. The [Vencord inventory](COMPATIBILITY_BACKLOG.csv) and [BetterDiscord inventory](BETTERDISCORD_BACKLOG.csv) are worklists.
 
+## Panel clipping and accessibility
+
+An offscreen test placed a button across the right and bottom of its container. Before the [overflow fix](VENCORD_COMPAT.md#keep-content-inside-a-plugin-panel), all three sample pixels showed the button and all three clicks reached it. With clipping enabled, the two points outside the container showed the control beneath and clicked that control. A visible portion of a cropped slider returned 45 at the expected point on a 0–100 track. [Repeat these checks](../native/plugins/compat/panel_clip_tests.hpp) with the normal Windows test build.
+
+The [worker shutdown test](PERFORMANCE.md#worker-accessibility-cleanup) also checks the lifetime of the controls exposed to screen readers. The tests cover plugin content only. [Native layout limitations](VENCORD_COMPAT.md#placement-in-phoenix) still apply.
+
+## Keyboard listeners and delayed menus
+
+The [original listener test](../native/plugins/compat/vencord_shortcut_tests.hpp) installs the pinned WebKeybinds source through the ordinary ZIP importer. It sends approved and unapproved chords to the packaged worker. Only Ctrl+Comma produces a settings request, exactly once. The test disables the plugin and repeats after restart. A separate desktop test verifies the confirmation, refusal, saved file digest and removal.
+
+The native action uses [Windows UI Automation on a separate thread](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-threading). The worker can request only the top-level settings page during a permitted keypress. The manager checks the original foreground window and process again before invoking a single enabled, visible `user-panel-settings` button. The request expires after 750 ms. An [isolated provider](../native/desktop/foreground_shortcut_tests.hpp) tests successful invocation, duplicates, cancellation, wrong process, disabled and hidden controls, and a missing [Invoke pattern](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationinvokepattern-invoke). Phoenix 2.0.101321 exposed the button and its pattern. Physical activation in a signed-in client remains unverified.
+
+The [menu regression](../native/probe/account_focus_test.hpp) deliberately stalls a native popup lookup for 1.8 seconds. A fresh account-row measurement now reaches the renderer before that search finishes. If the group, viewport or scale changes, a full layout update is still required. The two-second expiry uses the time of the verified measurement.
+
 ## Keyboard, wallpaper and high-resolution checks
 
-The [shortcut permission](LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut) is specific to a key, plugin identifier and SHA-256 digest of the running BetterDiscord source. The manager compares the installed file with the worker’s evaluated bytes. Selecting a key alone grants nothing. The default confirmation is **No**. [Windows hotkey registration](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey) follows the selected foreground Phoenix window. The worker receives only the requested shortcut. Registration ends on focus loss, removal or shutdown.
+The [shortcut permission](LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut) is specific to a key, plugin identifier and SHA-256 digest of the installed BetterDiscord file or compiled Vencord source graph. The manager compares the installed file with the worker’s evaluated bytes. Selecting a key alone grants nothing. The default confirmation is **No**. [Windows hotkey registration](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey) follows the selected foreground Phoenix window. The worker receives only the requested shortcut. Registration ends on focus loss, removal or shutdown.
 
 The live check uses an unmodified plugin in a separate portable profile. It verifies refusal, source replacement, approval, restart and F24 ownership while Phoenix has focus. It checks release when the permission is removed. Two controlled windows exercise conflict handling, foreground changes, stale messages and teardown. The original theme switcher receives F8 and F9 through the focused manager test. This coverage does not establish physical key delivery across every keyboard layout.
 
@@ -74,7 +88,7 @@ A Windows QuickJS probe measured one indexed matching pass over 64 five-element 
 
 In v0.1.20, [Configure](LOCAL_PLUGINS.md#configure-a-disabled-plugin) opens an installed plugin’s own editor over the desktop manager. The [process test](../native/plugins/compat/bd_config_tests.hpp) records the entire lifecycle across two workers. Only evaluation and settings ran. Neither commands nor shortcuts were exposed. Windows desktop tests check that declining starts no worker, a TextReplace rule survives a fresh process, and the BetterDiscord demo switch changes without running its startup changelog. They compare the imported files before and after.
 
-The [inactive editor check](VENCORD_COMPAT.md#configure-without-activating) opened **97 editors with controls** and two partial editors from the pinned Vencord archive. Of the 97, **84 failed the independent startup check**. CustomRPC and FakeProfileThemes still have incomplete settings.
+The [inactive editor check](VENCORD_COMPAT.md#configure-without-activating) opened **97 editors with controls** and two partial editors from the pinned Vencord archive. Of the 97, **79 failed the independent startup check**. CustomRPC and FakeProfileThemes still have incomplete settings.
 
 The [original settings tests](../native/plugins/compat/vencord_settings_tests.hpp) select both colors in FakeProfileThemes. They check Cancel, Save and the original copy handler using a private clipboard substitute. CustomRPC displays its local presence toggle and profile selector. Neither plugin starts. The tests also check that the slider handle reaches both ends, and that switching away from EditUsers and back returns keyboard focus to the selected tab.
 
@@ -132,9 +146,10 @@ The [runtime inventory](research/VENCORD_RUNTIME.tsv) uses the [same source snap
 | --- | ---: | --- |
 | Compile source | 168 / 168 | The original entry and its resolved modules passed the importer. |
 | Evaluate entry | 168 / 168 | The worker loaded the module. |
-| Start and stop | 24 / 168 | Both lifecycle callbacks returned successfully without the draft provider. |
+| Ordinary start and stop | 23 / 168 | The worker completed its lifecycle without registering a local draft or keyboard listener. |
+| Key listener | 2 / 168 | WebKeybinds and F8Break registered and removed listeners. F8Break needs browser DevTools. |
 | Local draft | 6 / 168 | Six additional entries registered a draft action and stopped cleanly. |
-| Settings available | 18 / 168 | Four of the six draft entries and 14 other running entries offered settings. |
+| Settings available | 19 / 168 | Four of the six draft entries and 15 other running entries offered settings. |
 | Commands available | 4 / 168 | Four workers registered ten local command paths. |
 | Configure before activation | 97 / 168 | The isolated editor rendered controls. Two more editors rendered partially. |
 

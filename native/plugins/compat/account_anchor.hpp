@@ -26,6 +26,12 @@ struct AccountFreshness {
     bool usable(ULONGLONG now,bool sameView) const {
         return (measured && now-measured<=2000) || (sameView && moving && now-moving<=250);
     }
+    // A menu query can take longer than an account lookup. Publish an
+    // unchanged, independently verified row before asking for popup geometry.
+    // A new group, viewport, DPI or ID set still needs a full layout commit.
+    void beforeMenus(ULONGLONG now,bool sameView,const RECT& previous,const RECT& reply) {
+        if (sameView && !IsRectEmpty(&reply) && EqualRect(&previous,&reply)) confirm(now);
+    }
     // Return true only if the panel needs another layout pass.
     bool translated(ULONGLONG now,bool sameView,RECT& slot,const RECT& reply) {
         if (!sameView || IsRectEmpty(&slot) || IsRectEmpty(&reply)) {
@@ -363,7 +369,15 @@ private:
                 requested=true;
                 continue;
             }
-            if (notify_ && scope_==Scope::account) watch.follow(cached,signal_);
+            const auto sampledAt=GetTickCount64();
+            if (notify_ && scope_==Scope::account) {
+                if (cached) {
+                    std::lock_guard lock(mutex_);
+                    const bool same=sampledDpi_==dpi && usesIds_==identified && EqualRect(&view,&viewport_);
+                    freshness_.beforeMenus(sampledAt,same,bounds_,area);
+                }
+                watch.follow(cached,signal_);
+            }
             Popovers latest;
             bool measured=false;
             const bool inspect=scope_==Scope::menus ? visible : cached!=nullptr;
@@ -395,7 +409,8 @@ private:
                 bounds_=current;
                 viewport_=view;
                 sampledDpi_=dpi;
-                freshness_.confirm(now);
+                // Menu completion is not a new measurement of the account row.
+                freshness_.confirm(sampledAt);
             }
             if (notify_ && (changed || reflow)) PostMessageW(notify_,update_,reflow,0);
             const auto ready=[&]{ return stopping_ || invalidated_ || signal_->resized; };
@@ -412,7 +427,10 @@ private:
             else {
                 // A provider can move a menu after its opening event. Follow
                 // changes promptly, then back off once its bounds stabilize.
+                // Don't add an idle interval on top of a slow menu scan. A
+                // blocked provider must still hit the two-second expiry.
                 const auto delay=settle ? 32u : retryDelay ? retryDelay :
+                    cached && now-sampledAt>=600 ? 32u :
                     !popovers_.empty() || scope_==Scope::menus ? 300 : cached ? 600 : 2500;
                 wake_.wait_for(lock,std::chrono::milliseconds(delay),ready);
             }

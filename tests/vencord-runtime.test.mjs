@@ -108,3 +108,15 @@ test('local drafts keep their own status without claiming a command or a live co
   assert.match(report.table, /writer\tpass\tdraft\tpass\tnone\t0\tcontrols\t-/);
   assert.throws(() => inventory(log.replace('controls\t\n', 'controls\terror\n'), entries));
 });
+
+test('document listeners require a shortcut and never count as an ordinary startup', () => {
+  const entries = new Set(['listener', 'other']);
+  const log = 'listener\tshortcut\tnone\t0\tcontrols\t\nother\tcompleted\tnone\t1\tnone\t\n';
+  const report = inventory(log, entries);
+  const compiler = "folder\tcompiler\tfirst_error\nlistener\tcompiled\nother\tcompiled\n";
+  assert.match(catalogHeader(compiler, report.table), /"listener", Status::shortcut, false, 0, Editor::controls/);
+  assert.equal(report.completed, 2);
+  assert.equal(report.commandPlugins, 1);
+  assert.match(report.table, /listener\tpass\tshortcut\tpass\tnone\t0\tcontrols\t-/);
+  assert.throws(() => inventory(log.replace('controls\t\n', 'controls\terror\n'), entries));
+});

@@ -195,7 +195,7 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
     const sources = new Map();
     const modules = new Map();
     let metadata, media = false, control = false;
-    let usesConstants = false, usesPattern = false, usesDraftStore = false;
+    let usesConstants = false, usesPattern = false, usesDraftStore = false, usesMessageStore = false;
     function resolve(from, specifier) {
         if (specifier === "~plugins") return specifier;
         if (Object.hasOwn(libraries, specifier)) {
@@ -301,7 +301,7 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
                 }
                 item.code = cached?.[1] ?? transform(esm, { transforms: ["imports"], disableESTransforms: true, filePath: file }).code;
                 if (shared && !cached) sharedTranslation(file, esm, item.code);
-                if (file === entry || /\b(?:SPOTIFY_PLAYER_STATE|vcSpotifyMarker|SpotifyStore)\b/.test(esm)) {
+                if (file === entry || /\b(?:SPOTIFY_PLAYER_STATE|vcSpotifyMarker|SpotifyStore|MessageStore)\b/.test(esm)) {
                     tokens ??= parseSyntax(esm, false, false, false).tokens;
                     if (file === entry) metadata = definition(esm, file, tokens);
                     const token = i => tokens[i] ? esm.slice(tokens[i].start, tokens[i].end) : "";
@@ -309,9 +309,12 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
                         const key = token(i);
                         // Only a value import or literal store lookup requests media.
                         // Type-only imports have already been erased by Sucrase.
-                        if (key === "SpotifyStore" && token(i-1) !== "as" &&
+                        if ((key === "SpotifyStore" || key === "MessageStore") && token(i-1) !== "as" &&
                             imports.some(ref => ref.n === "@webpack/common" &&
-                                tokens[i].start >= ref.ss && tokens[i].end <= ref.se)) media = true;
+                                tokens[i].start >= ref.ss && tokens[i].end <= ref.se)) {
+                            if (key === "MessageStore") usesMessageStore = true;
+                            else media = true;
+                        }
                         if (/^["']SpotifyStore["']$/.test(key) && token(i-1) === "(" &&
                             ["findStore", "findStoreLazy", "byStoreName", "getStore"].includes(token(i-2)))
                             media = true;
@@ -377,7 +380,8 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
     const files = [...modules].map(record);
     const label = /^[\w-][\w.-]{0,119}$/.test(folder) ? folder : "";
     let body = "globalThis.__bpSource = [" + JSON.stringify(main) + ",new Map([\n" + files.join(",\n") + "\n])," + JSON.stringify(label) +
-        (patterns.length || usesDraftStore ? "," + JSON.stringify(patterns) : "") + (usesDraftStore ? ",true" : "") + "];\n";
+        (patterns.length || usesDraftStore || usesMessageStore ? "," + JSON.stringify(patterns) : "") +
+        (usesDraftStore || usesMessageStore ? "," + usesDraftStore : "") + (usesMessageStore ? ",true" : "") + "];\n";
 
     // A full Vencord checkout may provide its own setting editors. Resolve
     // them through the same bounded importer. Defer their module records,

@@ -117,6 +117,16 @@ inline bool accountFreshness() {
         age.confirm(300);
         if (!age.usable(300,true)) return false;
     }
+    age.confirm(100);
+    age.beforeMenus(700,true,original,original);
+    if (!age.usable(2400,true) || !age.usable(2700,true) || age.usable(2701,true)) return false;
+    age.confirm(100);
+    age.beforeMenus(700,false,original,original);
+    age.beforeMenus(800,true,original,expanded);
+    age.beforeMenus(900,true,original,shifted);
+    age.beforeMenus(1000,true,{},{});
+    if (age.usable(2101,true)) return false;
+    std::puts("PASS independent account measurement before slow popups with strict geometry and age checks");
     std::puts("PASS sustained account movement expiry resize changed controls and recovery");
     return true;
 }

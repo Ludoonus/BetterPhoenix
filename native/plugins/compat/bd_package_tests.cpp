@@ -12,6 +12,7 @@
 #include "panel_font_tests.hpp"
 #include "panel_svg_tests.hpp"
 #include "panel_image_tests.hpp"
+#include "panel_clip_tests.hpp"
 #include "media_query_tests.hpp"
 #include "runtime_heap_tests.hpp"
 #include "turn_budget.hpp"
@@ -77,6 +78,7 @@ void pumpFor(std::chrono::milliseconds duration) {
 } // namespace
 
 #include "bd_theme_tests.hpp"
+#include "vencord_shortcut_tests.hpp"
 #include "bd_config_tests.hpp"
 
 int main(int argc, char** argv) try {
@@ -224,6 +226,12 @@ int main(int argc, char** argv) try {
     }
     if (argc==2 && std::strcmp(argv[1],"--test-async-original")==0) {
         const bool ok=bp::test::originalAsyncFailure(client);
+        DestroyWindow(client);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
+    if (argc==2 && std::strcmp(argv[1],"--test-document-shortcut")==0) {
+        const bool ok=bp::test::originalShortcutWorker(client);
         DestroyWindow(client);
         CoUninitialize();
         return ok ? 0 : 1;
@@ -1807,6 +1815,7 @@ int main(int argc, char** argv) try {
         if (!bp::test::panelFonts(client,probe)) { std::puts("FAIL native font test"); return 1; }
         if (!bp::test::panelVectorPaint(client,probe)) return 1;
         if (!bp::test::localImages(probe)) { std::puts("FAIL shared local images"); return 1; }
+        if (!bp::test::panelOverflow(client,probe)) return 1;
         if (!bp::test::responsivePanel(client,probe)) return 1;
         // An independent BetterDiscord root uses the same native SVG renderer.
         if (probe.debugRun(R"JS(

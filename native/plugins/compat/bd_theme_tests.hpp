@@ -8,12 +8,12 @@ inline bool themeSwitches() {
     using namespace bp::compat;
     addon::ShortcutQueue keys{};
     for (unsigned pass=0; pass<30; ++pass) {
-        if (keys.pending() || keys.front() || keys.enqueue(0)) return false;
+        if (keys.pending() || keys.front() || keys.frontTicket() || keys.enqueue(0)) return false;
         for (int n=0; n<keys.capacity; ++n)
-            if (!keys.enqueue(MAKEWORD(VK_F1+n, HOTKEYF_CONTROL))) return false;
+            if (!keys.enqueue(MAKEWORD(VK_F1+n, HOTKEYF_CONTROL),n+1)) return false;
         if (keys.enqueue(VK_F10)) return false;
         for (int n=0; n<keys.capacity; ++n) {
-            if (!keys.pending() || keys.front()!=MAKEWORD(VK_F1+n,HOTKEYF_CONTROL)) return false;
+            if (!keys.pending() || keys.front()!=MAKEWORD(VK_F1+n,HOTKEYF_CONTROL) || keys.frontTicket()!=n+1) return false;
             keys.complete();
         }
     }

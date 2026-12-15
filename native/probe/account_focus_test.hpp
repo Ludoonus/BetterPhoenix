@@ -2,95 +2,13 @@
 #pragma once
 #include "../plugins/compat/account_anchor.hpp"
 #include "../plugins/compat/layer_publisher.hpp"
+#include "test_row.hpp"
 #include <vector>
 #include <commctrl.h>
 #include <atomic>
 #include <cstdio>
 
 namespace bp::test::focus {
-// A test-owned accessibility provider lets us expose a focused row without
-// taking the foreground, moving the mouse or sending input to an application.
-class Row final : public IRawElementProviderSimple {
-    std::atomic<ULONG> references_{1};
-    const CONTROLTYPEID role_;
-    const wchar_t* const id_;
-    Row(CONTROLTYPEID type,const wchar_t* id) : role_(type),id_(id) {}
-    static constexpr auto className=L"BetterPhoenix.FocusFixture";
-    static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
-        auto* row=reinterpret_cast<Row*>(GetWindowLongPtrW(w,GWLP_USERDATA));
-        if (msg==WM_NCCREATE) {
-            row=static_cast<Row*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
-            row->AddRef();
-            row->window=w;
-            SetWindowLongPtrW(w,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(row));
-        } else if (msg==WM_GETOBJECT && static_cast<LONG>(lp)==UiaRootObjectId && row) {
-            return UiaReturnRawElementProvider(w,wp,lp,row);
-        } else if (msg==WM_NCDESTROY && row) {
-            SetWindowLongPtrW(w,GWLP_USERDATA,0);
-            UiaReturnRawElementProvider(w,0,0,nullptr);
-            row->Release();
-        }
-        return DefWindowProcW(w,msg,wp,lp);
-    }
-public:
-    HWND window{};
-    std::atomic<bool> focused{};
-    ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
-    ULONG STDMETHODCALLTYPE Release() override {
-        const auto left=--references_;
-        if (!left) delete this;
-        return left;
-    }
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) override {
-        if (!out) return E_POINTER;
-        *out=nullptr;
-        if (id!=IID_IUnknown && id!=__uuidof(IRawElementProviderSimple)) return E_NOINTERFACE;
-        *out=static_cast<IRawElementProviderSimple*>(this);
-        AddRef();
-        return S_OK;
-    }
-    HRESULT STDMETHODCALLTYPE get_ProviderOptions(ProviderOptions* out) override {
-        *out=ProviderOptions_ServerSideProvider;
-        return S_OK;
-    }
-    HRESULT STDMETHODCALLTYPE GetPatternProvider(PATTERNID,IUnknown** out) override {
-        *out=nullptr;
-        return S_OK;
-    }
-    HRESULT STDMETHODCALLTYPE GetPropertyValue(PROPERTYID id,VARIANT* value) override {
-        VariantInit(value);
-        if (id==UIA_ControlTypePropertyId) {
-            value->vt=VT_I4;
-            value->lVal=role_;
-        } else if (id==UIA_AutomationIdPropertyId && id_) {
-            value->vt=VT_BSTR;
-            value->bstrVal=SysAllocString(id_);
-            if (!value->bstrVal) return E_OUTOFMEMORY;
-        } else if (id==UIA_HasKeyboardFocusPropertyId || id==UIA_IsKeyboardFocusablePropertyId) {
-            value->vt=VT_BOOL;
-            value->boolVal=(id==UIA_IsKeyboardFocusablePropertyId || focused.load()) ? VARIANT_TRUE : VARIANT_FALSE;
-        }
-        return S_OK;
-    }
-    HRESULT STDMETHODCALLTYPE get_HostRawElementProvider(IRawElementProviderSimple** out) override {
-        return UiaHostProviderFromHwnd(window,out);
-    }
-    static bool registerClass() {
-        WNDCLASSW cls{};
-        cls.hInstance=GetModuleHandleW(nullptr);
-        cls.lpszClassName=className;
-        cls.lpfnWndProc=proc;
-        return RegisterClassW(&cls)!=0 || GetLastError()==ERROR_CLASS_ALREADY_EXISTS;
-    }
-    static Row* make(HWND parent,CONTROLTYPEID role,int x,int y,int w,int h,const wchar_t* id=nullptr) {
-        auto* row=new Row(role,id);
-        const auto created=CreateWindowExW(0,className,L"",WS_VISIBLE|WS_CHILD,x,y,w,h,parent,
-                                            nullptr,GetModuleHandleW(nullptr),row);
-        row->Release(); // The fixture window owns the remaining reference.
-        return created ? row : nullptr;
-    }
-};
-
 inline bool check() {
     if (FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED))) return false;
     struct Fixture {
@@ -137,6 +55,36 @@ inline bool check() {
     if (!until([&]{return anchor.read(view,account,GetDpiForWindow(client));})) {
         std::fprintf(stderr,"Account focus fixture could not resolve its control group at %u DPI\n",dpi);
         return false;
+    }
+    {
+        const auto original=account;
+        std::atomic<bool> ok{},finished{};
+        low->arm=true;
+        // Wait for an actual menu query on this provider, independent of whether
+        // UI Automation calls the fixture synchronously via the window thread.
+        std::thread verify([&] {
+            const auto start=GetTickCount64();
+            while (GetTickCount64()-start<6500 && !low->entered.load()) Sleep(1);
+            if (auto began=low->entered.load()) {
+                while (GetTickCount64()<began+1610) Sleep(1);
+                RECT during{};
+                const bool valid=anchor.read(view,during,dpi);
+                const auto elapsed=GetTickCount64()-began;
+                const bool stalled=!low->resumed.load();
+                std::printf("Measured at %llu ms with popup provider still blocked=%d valid=%d unchanged=%d\n",elapsed,stalled,valid,EqualRect(&during,&original));
+                ok=stalled && valid && EqualRect(&during,&original) && elapsed>=1600 && elapsed<1810;
+            }
+            finished=true;
+        });
+        const auto deadline=GetTickCount64()+11000;
+        while ((!finished.load() || (!low->resumed.load() && low->entered.load())) && GetTickCount64()<deadline) {
+            MSG msg{};
+            while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+            MsgWaitForMultipleObjectsEx(0,nullptr,8,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        }
+        verify.join();
+        if (!ok || !low->resumed.load() || !until([&]{return anchor.read(view,account,dpi) && EqualRect(&original,&account);})) return false;
+        std::puts("PASS current account geometry while a native popup provider stalls and recovers");
     }
     // The provider can retain the old group after the viewport grows.
     // Hold it there long enough to cover several samples, then expose an

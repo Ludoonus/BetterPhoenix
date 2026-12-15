@@ -32,6 +32,15 @@ export const DisplayProfileUtils = {
     }
 };
 
+// The only native route currently exposed is the top-level settings button.
+// Never silently route an unsupported subpage to the wrong destination.
+export const SettingsRouter = Object.freeze({
+    openUserSettings(...args) {
+        if (args.length) throw Error("Opening a Phoenix settings subpage is unavailable.");
+        if (!globalThis.BetterPhoenixUI?.openUserSettings?.())
+            throw Error("Open User Settings from an approved Phoenix shortcut.");
+    }
+});
 export const UserSettingsProtoStore = globalThis.BdApi.Webpack.getStore("UserSettingsProtoStore");
 export const AuthenticationStore = globalThis.BdApi.Webpack.getStore("AuthenticationStore");
 export const UserStore = globalThis.BdApi.Webpack.getStore("UserStore");

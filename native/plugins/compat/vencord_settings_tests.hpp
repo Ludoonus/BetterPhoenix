@@ -352,9 +352,29 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
                 !centeredDialog(runtime,client,560,r) || !runtime.keyboardPanel()) return false;
             if (cycle>=0) panel.push_back(elapsed(opening));
             if (cycle==-5) beforeAccess=resources();
-            if ((cycle==-5 || cycle==-4 || cycle==49 || cycle==99) && !readOwnedSettings(runtime.keyboardPanel())) {
-                std::puts("FAIL test dialog inaccessible to the external UIA and MSAA reader");
-                return false;
+            Microsoft::WRL::ComPtr<IAccessible> retained;
+            if (cycle==-5 || cycle==-4 || cycle==49 || cycle==99) {
+                if (!readOwnedSettings(runtime.keyboardPanel())) {
+                    std::puts("FAIL test dialog inaccessible to the external UIA and MSAA reader");
+                    return false;
+                }
+                const auto read=[&](IAccessible** out) {
+                    return AccessibleObjectFromWindow(runtime.keyboardPanel(),static_cast<DWORD>(OBJID_CLIENT),
+                        IID_IAccessible,reinterpret_cast<void**>(out));
+                };
+                // AccessibleObjectFromWindow can return a fresh client
+                // wrapper. Check the actual server objects after the
+                // external reader has already requested this window.
+                const auto before=Access::counts();
+                Microsoft::WRL::ComPtr<IAccessible> again;
+                long first{},second{};
+                if (FAILED(read(&retained)) || !retained || FAILED(read(&again)) || !again ||
+                    FAILED(retained->get_accChildCount(&first)) || first<=0 ||
+                    FAILED(again->get_accChildCount(&second)) || second!=first ||
+                    Access::counts().created!=before.created) {
+                    std::puts("FAIL repeated reads changed the accessibility provider");
+                    return false;
+                }
             }
             if (cycle==-4) {
                 const auto after=resources();
@@ -390,6 +410,17 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
             if (dialogShade(client) || runtime.debugRun("!!document.bpDialog")!="false" ||
                 !runtime.invokeLifecycle("stop")) return false;
             runtime.stop();
+            if (retained) {
+                long remaining=-1;
+                VARIANT child{};
+                child.vt=VT_I4;
+                child.lVal=1;
+                if (retained->get_accChildCount(&remaining)!=S_OK || remaining!=0 ||
+                    retained->accDoDefaultAction(child)!=E_INVALIDARG) {
+                    std::puts("FAIL retired provider still exposed controls");
+                    return false;
+                }
+            }
             if (IsWindow(foreground) || IsWindow(shade) || IsWindow(timer)) {
                 std::puts("FAIL settings dialog, backdrop or timer window survived shutdown");
                 return false;
@@ -413,10 +444,9 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
     std::printf("after_cleanup initial/peak/end handles=%lu/%lu/%lu user=%lu/%lu/%lu gdi=%lu/%lu/%lu private=%zu/%zu/%zu\n",
         base.handles,peak.handles,last.handles,base.user,peak.user,last.user,base.gdi,peak.gdi,last.gdi,
         base.bytes,peak.bytes,last.bytes);
-    // Destroy our windows synchronously on every pass. A cross-process
-    // accessibility query can leave COM service threads in the worker
-    // until Windows reaps them. Report both readings and never count that
-    // idle interval towards the timed workload or relax the resource limits.
+    // All runtimes and their windows must already be gone. Include the
+    // worker's real provider shutdown in the original retirement budget.
+    // Keep the raw peak and pre-shutdown readings separate.
     const auto withinLimits=[&] {
         const auto current=Access::counts();
         return current.created-initialAccess.created==current.released-initialAccess.released &&
@@ -426,6 +456,11 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
     if (peak.gdi>base.gdi || peak.bytes>base.bytes+8*1024*1024) return false;
     const auto stopped=Clock::now();
     const auto deadline=stopped+std::chrono::seconds(150);
+    if (Access::finishWorker()!=S_OK) {
+        std::puts("FAIL final worker accessibility disconnect");
+        return false;
+    }
+    last=resources();
     while (!withinLimits() && Clock::now()<deadline) {
         if (!dispatchUntil(std::min(deadline,Clock::now()+std::chrono::seconds(1)))) return false;
         last=resources();
@@ -437,6 +472,7 @@ inline bool stressSettingViews(HWND client,const fs::path& player,unsigned secon
     std::printf("accessibility_cleanup created=%llu released=%llu\n",
         static_cast<unsigned long long>(opened),static_cast<unsigned long long>(released));
     if (opened<4 || opened!=released || !withinLimits()) return false;
+    std::puts("accessibility_shutdown stable identity, retired references and worker disconnect");
     std::puts("PASS 100 immediate dialog backdrop and timer window retirements");
     if (seconds) std::printf("PASS paced %u seconds, 100 hidden and restored settings sessions, no hidden frames, elapsed_ms=%.0f\n",
         seconds,measuredMs);

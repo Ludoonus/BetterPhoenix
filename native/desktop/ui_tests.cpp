@@ -1511,7 +1511,7 @@ void verifyVencordZip(const fs::path& exe) {
             workers(app,exe).empty() && text(control(app,811))==L"Enable",
             "Sibling imports must include only referenced source and stay disabled");
         click(app,811);
-        const auto reason=keys ? L"No Phoenix keyboard connection" : L"No Phoenix message connection";
+        const auto reason=L"No Phoenix message connection";
         wait(app,[&]{return text(control(app,700)).find(reason)!=std::wstring::npos;},
             "Missing client connection was not explained for an original cross-plugin import");
         require(text(control(app,811))==L"Enable" && workers(app,exe).empty() &&
@@ -1845,6 +1845,57 @@ void configureShortcut(OwnedApp& app,DWORD pid,HWND client,const wchar_t* name,B
     wait(app,[&]{return !IsWindow(field);},"Shortcut editor did not finish");
     send(dialog,WM_CLOSE);
     wait(app,[&]{return !IsWindow(dialog) && IsWindowEnabled(control(app,811));},"Settings did not close");
+}
+
+void verifyDocumentShortcut(const fs::path& exe) {
+    const auto folder=exe.parent_path(),profile=folder/L"data";
+    const auto zip=folder/L"Vencord.zip",installed=profile/L"plugins"/L"vc-WebKeybinds.vencord.js";
+    require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
+        fs::is_regular_file(folder/L"portable.flag") && fs::is_regular_file(zip) && fs::create_directory(profile),
+        "Use an isolated extraction for document shortcuts");
+    const Model model(profile);
+    const auto key=MAKEWORD(VK_OEM_COMMA,HOTKEYF_CONTROL);
+    OwnedApp app;
+    for (int pass=0;pass<2;++pass) {
+        launch(app,exe,{},{},pass ? fs::path{} : zip,PluginWindows::Isolated);
+        if (!pass) {
+            chooseFromZip(app,L"webKeybinds");
+            require(text(control(app,811))==L"Enable" && workers(app,exe).empty() && model.loadShortcuts().empty(),
+                "Import must leave the document listener and foreground permission off");
+            click(app,811);
+        }
+        send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"WebKeybinds"));
+        wait(app,[&]{return send(control(app,810),LB_GETCOUNT)==1 &&
+            text(control(app,811))==L"Disable" && workers(app,exe).size()==1;},
+            "The original document listener did not start");
+        click(app,880);
+        const auto list=control(app,882),action=control(app,883);
+        wait(app,[&]{return IsWindowVisible(list) && IsWindowVisible(action);},"No document shortcut controls");
+        if (!pass) {
+            int row=-1;
+            const auto count=send(list,CB_GETCOUNT);
+            for (int i=1;i<count;++i) if (send(list,CB_GETITEMDATA,i)==key) row=i;
+            require(row>0,"Ctrl+Comma not available");
+            send(list,CB_SETCURSEL,row);
+            send(app.window,WM_COMMAND,MAKEWPARAM(882,CBN_SELCHANGE),reinterpret_cast<LPARAM>(list));
+            answerPrompt(app,883,L"Allow Phoenix shortcut",L"User Settings",IDNO);
+            require(model.loadShortcuts().empty(),"Declined shortcut persisted");
+            answerPrompt(app,883,L"Allow Phoenix shortcut",L"Ctrl+Comma",IDYES);
+        }
+        const auto saved=model.loadShortcuts();
+        require(saved.size()==1 && saved.contains(key) && saved.at(key).digest==model.shortcutSource(installed) &&
+            text(action)==L"Remove shortcut","Incorrect foreground grant on a source import");
+        if (pass) {
+            click(app,883);
+            require(model.loadShortcuts().empty(),"Permission not revoked");
+            click(app,830);
+            click(app,811);
+            wait(app,[&]{return workers(app,exe).empty() && text(control(app,811))==L"Enable";},
+                "Disabling the shortcut plugin left its worker active");
+        }
+        close(app);
+    }
+    std::puts("PASS original Vencord document shortcut permission decline, digest, restart, removal and worker retirement");
 }
 
 void verifyShortcutPermissions(const fs::path& exe,bool live=false) {
@@ -2962,6 +3013,7 @@ int wmain(int argc, wchar_t** argv) {
         if (inputWorkspace==L"--fetch-draft-data") { verifyRuleDownload(executable); return 0; }
     if (inputWorkspace==L"--vencord-zip") { verifyVencordZip(executable); return 0; }
         if (inputWorkspace==L"--foreground-shortcuts") return bp::test::foregroundShortcuts()?0:1;
+        if (inputWorkspace==L"--document-shortcut") { verifyDocumentShortcut(executable); return 0; }
         if (inputWorkspace==L"--shortcut-permissions") { verifyShortcutPermissions(executable); return 0; }
         if (inputWorkspace==L"--live-theme-shortcut") {
             verifyShortcutPermissions(executable,true);

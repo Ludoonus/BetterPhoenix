@@ -82,6 +82,7 @@ R"events(
             vk >= 112 && vk <= 135 ? "F" + (vk - 111) :
             vk >= 96 && vk <= 105 ? "Numpad" + (vk - 96) : keyNames[vk] || "Unidentified";
         const key = code.startsWith("Key") ? (shiftKey ? char : char.toLowerCase()) :
+            code === "Comma" ? (shiftKey ? "<" : ",") : code === "Period" ? (shiftKey ? ">" : ".") :
             code.startsWith("Digit") ? char : code === "Space" ? " " : code;
         return new KeyboardEvent("keydown", {key, code, keyCode:vk,
             shiftKey, ctrlKey:!!(flags & 2), altKey:!!(flags & 4), bubbles:true, cancelable:true});

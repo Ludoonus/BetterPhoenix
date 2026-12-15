@@ -538,6 +538,7 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     if (key=="top" || key=="right" || key=="bottom" || key=="left")
         return (text=="auto" || length(text)) ? text : "";
     if (key=="position") return text=="relative" || text=="absolute" || text=="static" ? text : "";
+    if (key=="overflow") return text=="hidden" || text=="clip" || text=="visible" ? text : "";
     if (key=="visibility") return text=="hidden" || text=="visible" ? text : "";
     if (key=="pointer-events") return text=="none" || text=="auto" ? text : "";
     if (key=="z-index") {

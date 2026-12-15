@@ -165,6 +165,12 @@ In v0.1.22 or later, open **Quick CSS** while SpotifyControls is visible. Paste 
 
 Look for a thicker mint track on the player. Change `range` to `text` and save again. The rule should stop matching. Remove the snippet and save to restore your styles. This example uses [plugin panel selectors](VENCORD_COMPAT.md#quick-css-on-plugin-panels). It leaves Phoenix’s own volume sliders alone.
 
+### Keep a plugin inside its container
+
+A theme can limit a plugin’s children to their parent with [overflow clipping](VENCORD_COMPAT.md#keep-content-inside-a-plugin-panel). If you see content extending past a panel, use **Quick CSS → Details** to find the containing element. Try `overflow: hidden;` on that container. Choose **Save and apply**. Delete the rule and save again to restore the plugin’s own styles.
+
+This affects the contents of the plugin. It does not reserve room in Discord’s channel list.
+
 ### Panel and border transparency
 
 In v0.1.12 and later, the **Panel opacity** slider sets an upper limit when a wallpaper is active. The theme can make individual panels more transparent. Without a wallpaper, BetterPhoenix blends translucent surfaces with your original **Appearance** colors. A border can use transparency in either case. Text and accents still need opaque colors.
@@ -344,7 +350,7 @@ The manager supports `[aria-current="page"]` with or without the `a` prefix, a w
 
 #### Style one edge
 
-In v0.1.37, replace the outline rule with the following example to put a narrow pink stripe on the left and a blue stripe on the right.
+In v0.1.38, replace the outline rule with the following example to put a narrow pink stripe on the left and a blue stripe on the right.
 
 ```css
 :root { --stripe: #f777a0; }

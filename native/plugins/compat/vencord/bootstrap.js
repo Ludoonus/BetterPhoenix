@@ -16,12 +16,17 @@ for (const [key, value] of Object.entries({
     IS_STANDALONE: false, IS_DEV: false, IS_REPORTER: false, IS_ANTI_CRASH_TEST: false
 })) Object.defineProperty(globalThis, key, { value });
 globalThis.navigator ??= Object.freeze({ platform: "Win32", userAgent: "BetterPhoenix/Windows" });
-// Plugin-panel key events are local to a focused control. A document
-// listener needs a client connection that the panel cannot provide.
+// A live worker receives only individual chords approved by the user.
+// A settings preview or an offline import has no foreground connection.
 const listen = document.addEventListener.bind(document);
 document.addEventListener = (type, ...args) => {
-    if (type === "keydown" || type === "keyup" || type === "keypress")
+    if ((type === "keydown" && typeof globalThis.BetterPhoenixUI?.openUserSettings !== "function") ||
+        type === "keyup" || type === "keypress")
         throw Error("No Phoenix keyboard connection. Client-wide shortcuts are unavailable.");
+    // A keyboard event cannot supply missing message history. Leave the
+    // worker disabled if its listener needs that client connection.
+    if (type === "keydown" && globalThis.VencordHost?.usesMessageStore)
+        throw Error("No Phoenix message connection. This shortcut needs message history.");
     return listen(type, ...args);
 };
 const styles = new Map();

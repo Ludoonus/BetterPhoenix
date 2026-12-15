@@ -90,6 +90,9 @@ inline int inspectOriginalRuntime(HWND client) {
             unsigned commandCount=0;
             compat::JsCompatRuntime runtime(client,{},script);
             runtime.setCommandWindow([&](bool visible,bool){registered=visible;});
+            // Mirror a worker with no active foreground ticket. An installed
+            // listener is a separate result from a functional keypress test.
+            runtime.setSettingsShortcut([] { return false; });
             std::string status="entry", settings="none";
             std::wstring reason;
             bool declared=false;
@@ -112,8 +115,15 @@ inline int inspectOriginalRuntime(HWND client) {
                             else ++commandCount;
                         }
                     }
-                    if (runtime.invokeLifecycle("stop") && !registered) status=localDraft?"draft":"completed";
-                    else { status="stop"; reason=registered ? L"Command registry still active after shutdown" : runtime.lastError(); }
+                    const bool listening=runtime.shortcut();
+                    const bool stopped=runtime.invokeLifecycle("stop");
+                    if (stopped && !registered && !runtime.shortcut())
+                        status=localDraft ? "draft" : listening ? "shortcut" : "completed";
+                    else {
+                        status="stop";
+                        reason=registered ? L"Command registry still active after shutdown" :
+                            stopped ? L"Document keyboard listener still active after shutdown" : runtime.lastError();
+                    }
                 }
             }
             runtime.stop();

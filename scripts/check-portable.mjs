@@ -234,6 +234,19 @@ try {
     }
     const audit = path.join(path.dirname(ui), 'bd-package-tests.exe');
     if (await realpath(audit) !== audit) throw Error('Expected the native package probe from this build.');
+    {
+      const { folder, manager } = await isolated('document-key', 'Vencord.zip', repository);
+      const key = await execute(audit, ['--test-document-shortcut'],
+        { cwd: folder, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+      if (!key.stdout.includes('PASS original WebKeybinds document keydown, Ctrl+Comma, wrong chord, local key, one-use settings request, disable and restart'))
+        throw Error('The original document shortcut did not reach the isolated worker.');
+      console.log(key.stdout.trim());
+      const grant = await execute(ui, [manager, '--document-shortcut'],
+        { cwd: folder, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
+      if (!grant.stdout.includes('PASS original Vencord document shortcut permission decline, digest, restart, removal and worker retirement'))
+        throw Error('The desktop could not bind a Vencord document shortcut to the imported file.');
+      console.log(grant.stdout.trim());
+    }
     if (fetchData) {
       const { folder, manager } = await isolated('online-data', 'Vencord.zip', repository);
       const result = await execute(ui, [manager, '--fetch-draft-data'], {
@@ -563,7 +576,8 @@ try {
       console.log(live.stdout.trim());
       const focus = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--foreground-shortcuts'],
         { cwd: temporary, env: environment, windowsHide: true, timeout: 20000, maxBuffer: 65536 });
-      if (!focus.stdout.includes('PASS foreground shortcut registration, ownership, conflicts, stale messages, inactive release and cleanup'))
+      if (!focus.stdout.includes('PASS native settings shortcut foreground, PID, expiry, single invocation, cancellation, disabled, hidden, missing pattern, duplicate and recovery') ||
+          !focus.stdout.includes('PASS foreground shortcut registration, ownership, conflicts, stale messages, inactive release and cleanup'))
         throw Error('Foreground shortcut ownership failed.');
       console.log(focus.stdout.trim());
     }

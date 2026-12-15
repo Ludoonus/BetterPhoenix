@@ -722,11 +722,24 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
     struct Group { unsigned alpha; size_t offset, row; std::vector<uint8_t> backdrop; };
     const size_t stride=static_cast<size_t>(width)*4;
     std::vector<Group> groups;
+    std::vector<Gdiplus::GraphicsState> clips;
     size_t budget = 16 * 1024 * 1024;
     for (uint32_t i = 0; i < count; i++) {
         const auto op = ops.at(i);
         const auto kind = op.at(0).u32();
-        if (kind == 4) {
+        if (kind == 9) {
+            // The layout emits the intersection in panel coordinates.
+            // Save only GDI+ state, never an additional pixel buffer.
+            if (clips.size()>=48) return false;
+            const Gdiplus::RectF r(op.number(1),op.number(2),op.number(3),op.number(4));
+            if (!(r.Width>0 && r.Height>0)) return false;
+            clips.push_back(g.Save());
+            if (g.GetLastStatus()!=Gdiplus::Ok || g.SetClip(r,Gdiplus::CombineModeIntersect)!=Gdiplus::Ok)
+                return false;
+        } else if (kind == 10) {
+            if (clips.empty() || g.Restore(clips.back())!=Gdiplus::Ok) return false;
+            clips.pop_back();
+        } else if (kind == 4) {
             // Include a physical pixel on each side for antialiasing. Copy
             // only the pixels that this subtree can touch in the viewport.
             const int left=std::clamp(static_cast<int>(std::floor(op.number(2)*scale))-1,0,width);
@@ -735,7 +748,10 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
             const int bottom=std::clamp(static_cast<int>(std::ceil(op.number(5)*scale))+1,0,h);
             const auto end=op.at(6).u32();
             if (end<=i || end>=count) return false;
-            if (right<=left || bottom<=top) { i=end; continue; }
+            if (right<=left || bottom<=top || op.number(4)<=op.number(2) || op.number(5)<=op.number(3)) {
+                i=end;
+                continue;
+            }
             const size_t row=static_cast<size_t>(right-left)*4;
             const size_t bytes=row*(bottom-top);
             if (bytes>budget || groups.size()>=16) return false;
@@ -759,7 +775,7 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
             groups.pop_back();
         } else draw(g, op, cover, kind);
     }
-    if (!groups.empty()) return false;
+    if (!groups.empty() || !clips.empty()) return false;
     if (animating) *animating = frame.at(3).u32() != 0;
     const auto bounds = frame.at(2);
     const auto areas = bounds.get("length").u32();

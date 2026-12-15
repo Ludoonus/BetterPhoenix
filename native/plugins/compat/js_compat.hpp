@@ -60,6 +60,9 @@ public:
     void setPanelAppearance(const PanelAppearance& appearance);
     bool shortcut(WORD word=0);
     std::wstring shortcutSource() const;
+    void setSettingsShortcut(std::function<bool()> request) { settingsShortcut_=std::move(request); }
+    bool hasSettingsShortcut() const { return !settingsOnly() && static_cast<bool>(settingsShortcut_); }
+    bool requestUserSettings() { return hasSettingsShortcut() && settingsShortcut_(); }
     void setCommandWindow(std::function<void(bool,bool)> notify) { commandWindow_=std::move(notify); }
     // A module may register at evaluation time. Keep those registrations in
     // its own realm without publishing a picker or allowing a command request.
@@ -164,6 +167,7 @@ private:
     ThemeCatalog* themes_ = nullptr;
     PluginRequests requests_;
     std::function<void(bool,bool)> commandWindow_;
+    std::function<bool()> settingsShortcut_;
     const PluginCatalog* catalog_ = nullptr;
     std::function<bool(const std::string&)> lookup_;
     Impl* impl_ = nullptr;

@@ -56,8 +56,15 @@ inline void checkNativeMenu(HWND client,HWND layer) {
             DispatchMessageW(&message);
         }
         RECT now{};
-        if (!IsWindowVisible(layer) || !GetWindowRect(layer,&now) || !EqualRect(&now,&frame))
+        const bool exists=IsWindow(layer)!=FALSE,visible=IsWindowVisible(layer)!=FALSE;
+        const bool measured=GetWindowRect(layer,&now)!=FALSE;
+        if (!visible || !measured || !EqualRect(&now,&frame)) {
+            RECT current{};GetWindowRect(client,&current);
+            std::printf("At %llu ms menu layer exists=%d visible=%d measured=%d expected=%ld,%ld,%ld,%ld actual=%ld,%ld,%ld,%ld client=%ld,%ld,%ld,%ld\n",
+                GetTickCount64(),exists,visible,measured,frame.left,frame.top,frame.right,frame.bottom,
+                now.left,now.top,now.right,now.bottom,current.left,current.top,current.right,current.bottom);
             throw std::runtime_error("Keep the client and playback stable during the menu check");
+        }
         const auto type=GetWindowRgn(layer,actual.handle);
         if (!cut && settling!=Clock::time_point{} && type==ERROR)
             throw std::runtime_error("Menu cutout vanished before the tooltip cleared");

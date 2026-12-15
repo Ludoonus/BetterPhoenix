@@ -424,7 +424,8 @@ async function build(config) {
         const musicTests = path.join(stage, 'music-tests.exe');
         await run('compile-music-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'music-tests.obj'), path.join(project, 'native', 'probe', 'music_tests.cpp'), musicObject, jsCompatObject, quickJsObject, ...desktopObjects.slice(0, 2), '/Fe' + musicTests, ...desktopLibs]);
         const music = await run('test-music-selection', musicTests, [], [0], 15000);
-        if (!music.stdout.includes('PASS stale account geometry during resize, hit projection and measured correction') ||
+        if (!music.stdout.includes('PASS current account geometry while a native popup provider stalls and recovers') ||
+            !music.stdout.includes('PASS stale account geometry during resize, hit projection and measured correction') ||
             !music.stdout.includes('PASS native account expansion and collapse, matching input region and shared pixels') ||
             !music.stdout.includes('PASS concurrent native menu and tooltip, independent release') ||
             !music.stdout.includes('PASS focusless native menu and tooltip, partial region and restoration') ||
@@ -603,6 +604,7 @@ async function build(config) {
             !bd.stdout.includes('PASS BetterDiscord original source scope metadata classes factories default exports static lifecycle rollback') ||
             !bd.stdout.includes('PASS native SVG paint inherited stroke scale fill rule opacity labels and removal') ||
             !bd.stdout.includes('PASS dialog order ignores a hidden neighbor and rejects a visible neighbor') ||
+            !bd.stdout.includes('PASS shared CSS overflow paint pointer and restoration') ||
             !bd.stdout.includes('PASS local image pixels object URL revoke data URI aspect ratio clipping alpha and removal') ||
             !bd.stdout.includes('PASS responsive panel shared CSS and media events resize move motion and cleanup') ||
             !bd.stdout.includes('PASS native plugin fonts named families fallback italic measurement and click reflow') ||

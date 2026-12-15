@@ -24,7 +24,9 @@ In v0.1.12 and later, selecting the whole extracted repository uses the same res
 
 SpotifyControls imports the original OpenInApp definition from the full repository. In v0.1.12 and later, a standalone folder can also read a sibling’s exported name. The compiler permits that shortcut only for a default import whose uses are all direct `.name` reads. The [inventory](COMPATIBILITY_BACKLOG.csv) supplies the exact spelling. The portable test parses every original entry and compares all 168 names with the inventory. A name lookup never installs or starts another plugin.
 
-Choose the complete repository for code, settings and named exports. For example, ShowConnections calls `handleLink` on OpenInApp. It needs the original module even though SpotifyControls only checks its name. Repository imports never fall back to metadata if a sibling source file is missing. Native redirect helpers remain unavailable. QuickReply and MessageClickActions resolve their imported definitions but need client-wide keyboard and message connections. The manager leaves them disabled and explains what is missing.
+Choose the complete repository for code, settings and named exports. For example, ShowConnections calls `handleLink` on OpenInApp. It needs the original module even though SpotifyControls only checks its name. Repository imports never fall back to metadata if a sibling source file is missing. Native redirect helpers remain unavailable. QuickReply and MessageClickActions import their dependencies but still need a live message provider. The manager leaves them disabled and explains what is missing.
+
+The [keyboard connection](LOCAL_PLUGINS.md#vencord-keyboard-listeners) delivers explicitly approved keydown events to the original plugin document. A direct value import of `MessageStore` marks a shortcut listener as requiring message history. An installed Vencord worker can request `SettingsRouter.openUserSettings()` synchronously from a permitted press. Named subpages, general key capture and browser shortcuts are unavailable.
 
 ### Plugin registry
 
@@ -551,6 +553,14 @@ An isolated [original-source test](../native/plugins/compat/vencord_settings_tes
 The [local picture loader](../native/plugins/compat/local_reader.inc) accepts worker-owned blob URLs and bounded base64 data images. The [native decoder](../native/plugins/compat/web_images.hpp) accepts at most 4 MiB of encoded bytes, 4,096 pixels per edge and 4,194,304 pixels total. Inline data URLs have a separate 524,288-character limit. It renders the first frame with alpha, antialiased corners and `object-fit` values `fill`, `contain`, `cover`, `none` or `scale-down`. Up to eight previews are cached per worker, downsampled to a maximum edge of 512 pixels. Layout uses the original dimensions. Revoking the URL or closing the worker releases its cache entry. Filesystem paths and remote URLs are never opened by the image renderer.
 
 Set [`object-position`](https://www.w3.org/TR/css-images-3/#the-object-position) to choose the visible crop of a local image or a media cover. The default is centered. The [layout](../native/plugins/compat/panel_layout.inc) supports corner keywords, percentages, lengths in px, em or rem, and paired edge offsets such as `bottom 2px right 4px`. Percentages apply to the space left after fitting. The [pixel tests](../native/plugins/compat/panel_image_tests.hpp) check left and right crops, bottom alignment, rounded edges, offsets and an image moved completely outside its box.
+
+### Keep content inside a plugin panel
+
+In v0.1.38 the worker respects `overflow: hidden` and `overflow: clip` on plugin containers. Both crop descendants to the rectangular padding box. A nested container keeps the intersection of all its parents. The [original SpotifyControls stylesheet](../plugins/spotify-controls-js/upstream/spotifyStyles.css) uses this for its title block. The same rules work in imported CSS and **Quick CSS**. Use `overflow: visible` to undo an earlier clip.
+
+The [shared layout](../native/plugins/compat/panel_clip.inc) uses the visible area for clicks, hover, keyboard focus, tooltips, drag targets and accessible control bounds. A cropped slider still uses its full track to calculate values. The [Windows tests](../native/plugins/compat/panel_clip_tests.hpp) compare pixels and click callbacks on both sides of a clip, restore the original tree and check nested opacity and a partially hidden slider.
+
+This supports rectangular clipping on both axes. Rounded overflow corners, separate axis rules and scroll containers still need work. These rules apply to plugin content. They cannot move Phoenix’s native voice controls or resize its channel list.
 
 ### Panel gradients
 

@@ -5,7 +5,7 @@ import { hostImports } from "betterphoenix:imports";
 import { moduleRegistry, registerSource } from "../../native/plugins/compat/vencord/plugin-registry";
 // Discard resource copies produced by older importers. The worker serves pinned URLs.
 delete globalThis.__bpResources;
-const [entry, files, entryFolder, regexps, usesDraftStore] = globalThis.__bpSource;
+const [entry, files, entryFolder, regexps, usesDraftStore, usesMessageStore] = globalThis.__bpSource;
 const sourceName = globalThis.__bpSourceName;
 delete globalThis.__bpSourceName;
 const settingViews = globalThis.__bpSettingViews;
@@ -124,6 +124,7 @@ if (files.has(enumIndex)) extend("@webpack/common", [
     ["DraftType", () => load(enumIndex).DraftType]
 ]);
 if (files.has("@utils/lazy.ts")) globalThis.VencordHost.lazy = load("@utils/lazy.ts");
+globalThis.VencordHost.usesMessageStore = usesMessageStore === true;
 prepareComponents(files);
 const plugin = load(entry).default;
 if (!plugin || typeof plugin.name !== "string") throw Error("Missing Vencord plugin definition");

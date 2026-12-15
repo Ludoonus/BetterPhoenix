@@ -114,7 +114,9 @@ public:
     bool requestCurrent(const std::wstring& owner,const compat::PluginRequest& request) const;
     std::optional<compat::PluginRequest> takeRequest(const std::wstring& owner);
     bool pendingShortcut() const;
-    bool shortcut(const std::wstring& id, WORD word=0);
+    bool shortcut(const std::wstring& id, WORD word=0,LONG ticket=0);
+    LONG takeSettingsTicket(const std::wstring& id);
+    void setSettingsShortcut(std::function<bool()> request);
     std::wstring shortcutSource(const std::wstring& id) const;
     void setCommandWindow(std::function<void(bool,bool)> notify);
     LONG commandRevision(const std::wstring& id) const;

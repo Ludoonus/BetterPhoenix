@@ -13,6 +13,7 @@
 #include "theme_archive.hpp"
 #include "linked_download.hpp"
 #include "phoenix_shortcuts.hpp"
+#include "phoenix_actions.hpp"
 #include "plugin_options.hpp"
 #include "plugin_details.hpp"
 #include "command_view.hpp"
@@ -21,6 +22,7 @@
 #include <wrl/client.h>
 #include "plugin_repository.hpp"
 #include "../plugins/compat/public_data.hpp"
+#include "../plugins/compat/panel_access_lifetime.hpp"
 #include <fstream>
 #include <sstream>
 #include "updates.hpp"
@@ -1162,7 +1164,7 @@ private:
         return !closeAfterThemes_ && !closeAfterSwitch_ && (!busy_ || durableLayers_ || plugins_.switching());
     }
 #include "shortcut_window.inc"
-    void sendPluginShortcut(const std::wstring& id,WORD key) {
+    void sendPluginShortcut(const std::wstring& id,WORD key,LONG ticket=0) {
         // Existing workers still see the old registry until the save finishes.
         // Keep keys local to the focused plugin during this short interval.
         if (plugins_.switching()) {
@@ -1174,7 +1176,8 @@ private:
             setMessage(L"Shortcut queued until the plugin change is saved.");
             return;
         }
-        if (!plugins_.shortcut(id,key)) {
+        if (!plugins_.shortcut(id,key,ticket)) {
+            if (ticket) cancelShortcutRequest();
             setMessage(L"Please try that shortcut again.",true);
             return;
         }
@@ -1598,7 +1601,9 @@ private:
                 setMessage(catalog.fromCache ? L"Opened the verified copy on this PC." :
                            catalog.saved ? L"Verified the Vencord source from GitHub. Available offline." :
                            L"Verified the Vencord source. Could not keep an offline copy.");
-                SetFocus(control(kPluginSearch));
+                // A download may finish after the user has switched back to
+                // Discord. Never activate the manager just to focus search.
+                if (GetForegroundWindow()==hwnd_) SetFocus(control(kPluginSearch));
                 break;
             }
             case ResultKind::Links:
@@ -2829,7 +2834,7 @@ private:
         showArchive(std::move(archive));
         refreshArchive();
         setMessage(archiveFromCss_ ? L"Choose a stylesheet to preview." : L"Themes open in Quick CSS. Plugins start disabled.");
-        SetFocus(control(kPluginSearch));
+        if (GetForegroundWindow()==hwnd_) SetFocus(control(kPluginSearch));
     }
     void showArchive(std::unique_ptr<bp::PluginArchive> archive,std::vector<bp::repository::Details> details={}) {
         archive_ = std::move(archive);
@@ -2838,7 +2843,7 @@ private:
         SendMessageW(filter,CB_RESETCONTENT,0,0);
         if (!catalog_.empty()) {
             const wchar_t* titles[]={L"All plugins",L"Startup passed",L"Active settings",L"Commands found",L"Startup blocked",
-                L"Edit while off",L"Partial editors",L"Local drafts"};
+                L"Edit while off",L"Partial editors",L"Local drafts",L"Key listeners"};
             for (unsigned i=0;i<std::size(titles);++i) {
                 const auto count=std::count_if(catalog_.begin(),catalog_.end(),
                     [i](const auto& info) { return info.assessment.matches(i); });
@@ -2974,7 +2979,7 @@ private:
             [&](const auto& item){ return item.second.plugin==p->id; });
         if (showKeys) {
             pane->heading(L"Phoenix shortcuts");
-            pane->note(L"Set the key in the plugin’s settings, then allow it above. Choose an allowed key to remove it.");
+            pane->note(L"Allow the shortcut your plugin uses. Choose an allowed key to remove it.");
         }
         if (!pane->create(hwnd_,kPluginReport,body_,kCard,kText,kMuted,kAccent)) {
             setMessage(L"Could not open plugin details. Try reopening BetterPhoenix.",true);
@@ -4079,7 +4084,9 @@ private:
             if (wparam == kOptionsTimer) { if (dialogDeadline_) pollConfiguration(); else pollOptions(); return 0; }
             if (wparam == kCssTimer) { KillTimer(hwnd_, kCssTimer); showCssSummary(); return 0; }
             if (wparam==kShortcutTimer) {
+                const bool awaitingAction=pollShortcutAction();
                 if (GetTickCount64()<shortcutUntil_ && ((busy_ && !durableLayers_) || plugins_.pendingShortcut())) return 0;
+                if (awaitingAction) return 0;
                 KillTimer(hwnd_,kShortcutTimer);
                 applyThemeRequests();
                 refreshPanelAction();
@@ -4119,6 +4126,7 @@ private:
             if (updateWorker_.joinable()) updateWorker_.join();
             if (worker_.joinable()) worker_.join(); DestroyWindow(hwnd_); return 0;
         case WM_DESTROY: {
+            cancelShortcutRequest();
             shortcutRouter_.clear();
             pluginInfo_.reset();
             configuration_.reset();
@@ -4170,6 +4178,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR commandLine, i
             wchar_t* end{};
             const auto handle = _wcstoui64(commandLine + std::size(workerPrefix) - 1, &end, 10);
             result = handle && end && !*end ? bp::addon::runWorker(reinterpret_cast<HANDLE>(handle),bp::desktop::compilePluginPalette) : 2;
+            if (SUCCEEDED(initialized) && FAILED(bp::compat::panel::AccessLifetime::finishWorker()) && !result)
+                result=1;
         } else {
             Options options = parseOptions();
             if (options.help) {

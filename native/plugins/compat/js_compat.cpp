@@ -286,7 +286,6 @@ struct JsCompatRuntime::Impl {
     bool userAction = false;
 
     std::shared_ptr<panel::Controls> controls;
-    HWND accessibilityWindow{};
     struct Key { const char* type; uint32_t control; };
     std::vector<Key> keys;
     bool keyboard = false;
@@ -524,13 +523,12 @@ struct JsCompatRuntime::Impl {
                 self.editor.place(w,self.hitRegions);
             break;
         case WM_GETOBJECT:
-            if (static_cast<LONG>(lp)==OBJID_CLIENT && self.controls && !self.controls->items.empty()) {
-                self.accessibilityWindow=w;
+            if (static_cast<LONG>(lp)==OBJID_CLIENT && self.controls &&
+                self.controls->window==w && !self.controls->items.empty())
                 return panel::AccessiblePanel::result(wp,self.controls);
-            }
             break;
         case panel::accessAction:
-            if (self.controls && IsWindowVisible(w) && wp && (!lp || GetFocus()==w))
+            if (self.controls && self.controls->window==w && IsWindowVisible(w) && wp && (!lp || GetFocus()==w))
                 self.queueKey(lp ? "key:focus" : "key:Enter",static_cast<uint32_t>(wp));
             return 0;
         case WM_TIMER:
@@ -690,12 +688,7 @@ struct JsCompatRuntime::Impl {
             self.requestInputFrame();
             return 0;
         case WM_DESTROY:
-            // UI Automation can bridge an MSAA client even after it has
-            // released its IAccessible. Retire only this window’s mapping.
-            if (self.accessibilityWindow==w) {
-                self.accessibilityWindow=nullptr;
-                UiaReturnRawElementProvider(w,0,0,nullptr);
-            }
+            if (self.controls && self.controls->window==w) self.controls->bind(nullptr);
             break;
         case WM_NCDESTROY:
             RemoveWindowSubclass(w, panelProc, id);
@@ -792,7 +785,7 @@ struct JsCompatRuntime::Impl {
         }
         if (interactive) {
             controls = std::make_shared<panel::Controls>();
-            controls->window=overlay;
+            controls->bind(overlay);
         }
         acceptsInput = interactive;
         return true;
@@ -809,7 +802,7 @@ struct JsCompatRuntime::Impl {
             placement.reset();
             occlusion.destroyed();
             SetWindowRgn(overlay,nullptr,FALSE);
-            if (controls) controls->window=overlay;
+            if (controls) controls->bind(overlay);
         }
     }
 
@@ -826,7 +819,7 @@ struct JsCompatRuntime::Impl {
             resetDisplay();
             return false;
         }
-        if (controls) controls->window=overlay;
+        if (controls) controls->bind(overlay);
         if (display.active()) panelStack.replaceWindow(overlay);
         else {
             panelStack.reset();
@@ -850,6 +843,7 @@ struct JsCompatRuntime::Impl {
         setMotionTimer(false);
         returnToClient();
         endFocus();
+        if (controls) controls->bind(nullptr);
         controls.reset();
         if (context) popup.close(context,global);
         resetPointer();
@@ -1704,6 +1698,11 @@ static JSValue notifyHost(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     self->impl()->notice = narrowToWide(text);
     stack.change(ctx,argv[2]);
     return JS_UNDEFINED;
+}
+
+static JSValue requestSettings(JSContext* ctx,JSValueConst,int argc,JSValueConst*) {
+    auto* self=JsCompatRuntime::fromContext(ctx);
+    return JS_NewBool(ctx,self && !argc && self->requestUserSettings());
 }
 
 // Only a synchronous click or keyboard activation can request a desktop
@@ -2932,6 +2931,9 @@ bool JsCompatRuntime::start(Prepare prepare) {
         JS_NewCFunctionMagic(i->context,desktopAction,"copy",1,JS_CFUNC_generic_magic,0));
     JS_SetPropertyStr(i->context,desktop,"open",
         JS_NewCFunctionMagic(i->context,desktopAction,"open",1,JS_CFUNC_generic_magic,1));
+    if (hasSettingsShortcut())
+        JS_SetPropertyStr(i->context,desktop,"openUserSettings",
+            JS_NewCFunction(i->context,requestSettings,"openUserSettings",0));
     JS_SetPropertyStr(i->context,i->global,"BetterPhoenixUI",desktop);
     const HWND initialClient=resolver_ ? resolver_() : i->clientWindow;
     i->clientFocused=i->clientVisible=false;
@@ -2982,18 +2984,19 @@ bool JsCompatRuntime::start(Prepare prepare) {
         if (!source.read(text.data(), length)) { error_ = L"Could not read plugin source."; stop(); return false; }
         // Bind permission to the bytes this worker actually evaluates. A
         // same-name file replacement after startup cannot inherit it.
-        if (betterDiscord) {
+        const bool imported=i->sourceFile.filename().wstring().ends_with(L".vencord.js");
+        if (betterDiscord || (imported && hasSettingsShortcut())) {
             try { i->shortcutSource=assetDigest({reinterpret_cast<const BYTE*>(text.data()),text.size()}); }
             catch (const std::exception&) { /* This worker cannot use foreground shortcuts. */ }
         }
         std::string sourceName;
-        if (i->sourceFile.filename().wstring().ends_with(L".vencord.js") && !vencord::attachHost(text,&sourceName)) {
+        if (imported && !vencord::attachHost(text,&sourceName)) {
             error_ = L"This plugin needs a different BetterPhoenix host version. Update the app or import the source again.";
             stop();
             return false;
         }
 
-        if (i->sourceFile.filename().wstring().ends_with(L".vencord.js"))
+        if (imported)
             JS_SetPropertyStr(i->context,i->global,"__bpApplicationStart",
                 JS_NewCFunction(i->context,applicationStart,"applicationStart",0));
         if (!sourceName.empty())

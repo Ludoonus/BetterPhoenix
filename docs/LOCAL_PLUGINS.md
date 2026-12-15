@@ -13,11 +13,11 @@ Available in v0.1.16 and later. On earlier versions, use [Install from a ZIP](#i
 3. Choose **Install plugin** to import just that entry and its dependencies. The original plugin stays disabled until you review it and choose **Enable**. For the player, start playback and [choose a music source](#choose-a-music-source). For Oneko, disable any other copy first.
 4. **Back** returns to your library. **Ctrl+F** focuses search. **Enter** or **↓** moves to a list of matches. **Enter** on a selected row or a unique search installs it. **Esc** clears the search, then goes back.
 
-Use the list beside search to narrow the results. **Startup passed** shows plugins that started and stopped in isolation. **Local drafts** shows entries that work in a separate [draft window](#use-a-local-draft). **Active settings** includes both groups when they offer a settings panel. **Commands found** lists plugins with registered local commands. **Startup blocked** shows entries that failed to load, start or stop. Select one for the first known reason.
+Use the list beside search to narrow the results. **Startup passed** shows plugins that started and stopped in isolation. **Local drafts** shows entries that work in a separate [draft window](#use-a-local-draft). **Key listeners** lists plugins that registered and removed a keyboard handler. [Check which actions work](#vencord-keyboard-listeners). **Active settings** includes entries from all three groups when they offer a settings panel. **Commands found** lists plugins with registered local commands. **Startup blocked** shows entries that failed to load, start or stop. Select one for the first known reason.
 
 These results come from the [tested Vencord ZIP](research/VENCORD_RUNTIME.tsv). No plugin runs when you filter or search. An offline test has no live Discord events or media session, so a pass cannot promise in-client behavior and a failure may depend on the available providers. You can still install any entry. Separately imported files do not inherit a result from a matching name.
 
-![BetterPhoenix showing the tested repository catalog, search, and startup filter](../assets/screenshots/plugin-browser.png)
+![BetterPhoenix showing five Spotify search results with startup and settings status](../assets/screenshots/plugin-browser.png)
 
 The catalog uses a fixed release snapshot. Reopening it checks the saved archive in `data/.local/vencord-source.zip` and works offline when that copy is intact. If it cannot be verified, the next visit tries a fresh copy. If GitHub is unavailable, you can [open a local ZIP](#install-from-a-zip). The catalog does not check for newer code on startup or replace previously installed plugins.
 
@@ -244,13 +244,25 @@ From v0.1.16, the preview responds while BetterPhoenix saves. You can switch aga
 
 **From the manager.** Select a running plugin in **Plugins** and press **F1–F24** or **Ctrl+Shift+letter**. Check **Ctrl** and **Shift** next to the letter in the plugin's own settings. The search box stays a text field.
 
-**From Phoenix in v0.1.37.** To use the same shortcut in Discord, keep BetterPhoenix running. This is optional and off by default.
+**From Phoenix in v0.1.38.** To use the same shortcut in Discord, keep BetterPhoenix running. This is optional and off by default.
 
-1. Start a single-file BetterDiscord plugin that listens for shortcut events. Set a key in its settings.
+1. Enable a single-file BetterDiscord plugin or an imported Vencord plugin that listens for key events. Check which shortcut the plugin uses.
 2. Choose **Details**, select that same key and click **Allow in Phoenix**. Read the plugin name and key before you approve. Only one plugin can own a key.
 3. Switch to your selected Phoenix window. Choose **Details** and **Remove shortcut** to revoke a key. If another app owns it, choose a different key in both places.
 
-Windows reserves the approved shortcuts only when the selected Phoenix window has focus. You can choose F1–F11 and F13–F24 with optional Ctrl or Shift, or Ctrl+Shift+A through Z. F12, Alt, ordinary typing and shortcuts in other apps are excluded. A key already used by Discord may override its usual action. Permissions stay local and cover a specific plugin file. After changing a file, restart the plugin, remove the old permission and approve the new copy. The live test checks that Phoenix gains the approved key after restart and releases it on removal. A separate test checks focus changes and conflicts with two controlled windows. Neither test sends keys to Discord.
+Windows reserves the approved shortcuts only when the selected Phoenix window has focus. You can choose F1–F11 or F13–F24 with optional Ctrl or Shift, Ctrl+Shift+A through Z, Ctrl+Comma or Ctrl+Period. F12, Alt, ordinary typing and shortcuts in other apps are excluded. A key already used by Discord may override its usual action. Permissions stay local and cover a specific plugin file. After changing a file, restart the plugin, remove the old permission and approve the new copy. The live test checks that Phoenix gains the approved key after restart and releases it on removal. A separate test checks focus changes and conflicts with two controlled windows. Neither test sends keys to Discord.
+
+### Vencord keyboard listeners
+
+In v0.1.38, **Plugins → Browse Vencord → Key listeners** shows entries that registered a key handler and removed it on shutdown. This result covers the listener. Check the action before enabling a plugin.
+
+![The Key listeners filter in BetterPhoenix with WebKeybinds selected](../assets/screenshots/key-listeners.png)
+
+To try the original WebKeybinds shortcut on Windows, install **WebKeybinds**, choose **Enable**, then open **Details**. Select **Ctrl+Comma**, choose **Allow in Phoenix** and confirm the plugin name. With the selected Phoenix window in front, hold Ctrl and press the comma key. The plugin requests the main **User Settings** page. BetterPhoenix ignores the request if the window changes, the approval expires or Phoenix no longer exposes a single enabled Settings button.
+
+- The shortcut does not enable browser tab management, DevTools or settings subpages. F8Break registers an F8 listener but requires DevTools to pause execution.
+- QuickReply also needs the live message store. Its keyboard handler alone cannot supply message history.
+- To withdraw access, choose the key in **Details** and select **Remove shortcut**. If you replace the plugin file, review the new file before approving again.
 
 ![The original plugin’s native settings form with F8 assigned to a test theme named Breeze](../assets/screenshots/theme-shortcut.png)
 
@@ -389,7 +401,7 @@ Versions 0.1.8 and later expose the same helpers on `BdApi.Utils` and `new BdApi
 
 The helpers operate on plugin-provided values. Tree searches skip cycles. Settings merges copy own enumerable keys and skip `__proto__`. Timers use the worker tick. The [upstream utility API](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/api/utils.ts) also exposes module loading features that require a compatible module provider.
 
-Starting in v0.1.37, a plugin can use `BdApi.Utils.cache(factory)` to resolve an object once, read it through the returned function or its `get` property, and invalidate it with `reset()`. The cache distinguishes a stored `undefined` from a missing value. The companion `cache.proxy` resolves an object, function or class when used. Both support a positive integer call limit.
+Starting in v0.1.38, a plugin can use `BdApi.Utils.cache(factory)` to resolve an object once, read it through the returned function or its `get` property, and invalidate it with `reset()`. The cache distinguishes a stored `undefined` from a missing value. The companion `cache.proxy` resolves an object, function or class when used. Both support a positive integer call limit.
 
 A plugin can extend `BdApi.Utils.Store` to coordinate local views. Listeners subscribe through `addChangeListener`, unsubscribe through its return value or `removeChangeListener`, and run when the plugin calls `emitChange()`. These stores only see data the plugin provides. They do not grant access to Discord account state.
 

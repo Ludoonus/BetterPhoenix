@@ -42,7 +42,7 @@ dontRoundMyTimestamps	pass	pass	pass	none	0	none	-
 editUsers	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: user-context. This plugin needs a Discord menu connection.
 experiments	pass	failed	-	-	-	no-controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 expressionManager	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-f8break	pass	pass	pass	none	0	none	-
+f8break	pass	shortcut	pass	none	0	none	-
 fakeNitro	pass	failed	-	-	-	controls	Could not start the plugin. Error: Enable MessageEventsAPI first or import this plugin again to resolve dependencies.
 fakeProfileThemes	pass	failed	-	-	-	partial	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 favEmojiFirst	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
@@ -108,7 +108,7 @@ plainFolderIcon	pass	failed	-	-	-	none	Could not start the plugin. Error: No sup
 platformIndicators	pass	failed	-	-	-	controls	Could not start the plugin. Error: Enable MessageDecorationsAPI first or import this plugin again to resolve dependencies.
 previewMessage	pass	draft	pass	none	0	none	-
 quickMention	pass	pass	pass	none	0	none	-
-quickReply	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoenix keyboard connection. Client-wide shortcuts are unavailable.
+quickReply	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoenix message connection. This shortcut needs message history.
 reactErrorDecoder	pass	pass	pass	none	0	none	-
 readAllNotificationsButton	pass	failed	-	-	-	none	Could not start the plugin. Error: No Phoenix server list connection. Server list extensions are unavailable.
 relationshipNotifier	pass	pass	pass	available	0	controls	-
@@ -161,7 +161,7 @@ voiceDownload	pass	failed	-	-	-	none	Could not start the plugin. Error: No suppo
 voiceMessages	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 volumeBooster	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 webContextMenus.web	pass	pass	pass	available	0	controls	-
-webKeybinds.web	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoenix keyboard connection. Client-wide shortcuts are unavailable.
+webKeybinds.web	pass	shortcut	pass	available	0	controls	-
 webPWA.browser	pass	failed	-	-	-	none	Could not start the plugin. TypeError: cannot read property 'addChangeListener' of undefined
 webScreenShare.browser	pass	failed	-	-	-	no-visible-fields	Could not start the plugin. Error: No Phoenix user settings connection. Account settings are unavailable.
 webScreenShareFixes.web	pass	pass	pass	available	0	controls	-

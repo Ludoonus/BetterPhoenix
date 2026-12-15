@@ -1543,7 +1543,13 @@ void testQuickCss(const fs::path& root) {
     )CSS");
     require(inheritedSwitch.panelCss.find(".chosen{top:4px;}")!=std::string::npos,
             "A body variable must not change an inherited query token");
-    for (auto bad: {"position:fixed","left:25fr","top:expression(foo)","pointer-events:all","visibility:auto",
+    for (const auto* overflow:{"hidden","clip","visible"}) {
+        const auto rule=std::string(".frame{overflow:")+overflow+";}";
+        require(quick_css::compile(base,rule).panelCss.find(rule)!=std::string::npos,
+            "Rectangular overflow survives Quick CSS compilation");
+    }
+    for (auto bad: {"overflow:scroll","overflow:auto","overflow:hidden scroll","overflow:collapse",
+                   "position:fixed","left:25fr","top:expression(foo)","pointer-events:all","visibility:auto",
                    "line-height:-3px","z-index:65535","z-index:0.5","z-index:4em"})
         rejects([&]{quick_css::compile(base,std::string(".item{")+bad+"}");},"Invalid positioning");
     const auto placeholders=quick_css::compile(base,R"CSS(
@@ -2160,11 +2166,15 @@ void testModel(const fs::path& root) {
 void testShortcutProfile(const fs::path& root) {
     namespace keys=bp::shortcuts;
     for (const WORD key:{static_cast<WORD>(VK_F8),MAKEWORD('T',HOTKEYF_SHIFT|HOTKEYF_CONTROL),
+                          MAKEWORD(VK_OEM_COMMA,HOTKEYF_CONTROL),MAKEWORD(VK_OEM_PERIOD,HOTKEYF_CONTROL),
                           MAKEWORD(VK_F11,HOTKEYF_SHIFT),MAKEWORD(VK_F23,HOTKEYF_CONTROL)})
         require(keys::supported(key),"Supported plugin shortcut rejected");
     for (const WORD key:{static_cast<WORD>('T'),static_cast<WORD>(VK_F12),MAKEWORD(VK_F8,HOTKEYF_ALT),
+                          MAKEWORD(VK_OEM_PERIOD,0),MAKEWORD(VK_OEM_COMMA,HOTKEYF_SHIFT),
                           MAKEWORD('S',HOTKEYF_CONTROL),MAKEWORD(VK_F1,HOTKEYF_EXT)})
         require(!keys::supported(key),"Unexpected shortcut permission");
+    require(keys::label(MAKEWORD(VK_OEM_COMMA,HOTKEYF_CONTROL))==L"Ctrl+Comma" &&
+        keys::label(MAKEWORD(VK_OEM_PERIOD,HOTKEYF_CONTROL))==L"Ctrl+Period","Punctuation labels");
     require(keys::label(VK_F8)==L"F8" && keys::label(MAKEWORD('G',HOTKEYF_CONTROL|HOTKEYF_SHIFT))==
         L"Ctrl+Shift+G","Shortcut label");
     const auto profile=root/L"shortcuts";

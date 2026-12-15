@@ -16,7 +16,7 @@ namespace bp::addon {
 // identity before launch and updates the client window only on status changes.
 // This is fault containment, not a sandbox for arbitrary native code.
 struct Channel {
-    static constexpr DWORD version=22;
+    static constexpr DWORD version=23;
     // A thread wakeup carries no data. The manager reads only validated
     // bounded records. Its normal status check recovers any lost wake.
     static constexpr UINT paletteChanged=WM_APP+74;
@@ -28,6 +28,7 @@ struct Channel {
     wchar_t shortcutSource[65];
     volatile LONG commandRevision;
     ShortcutQueue shortcutKeys;
+    volatile LONG settingsTicket;
     // Settings, command previews and logs share a single bounded request.
     enum View : LONG { Idle, Edit, ReadLog, Commands, Reply };
     volatile LONG viewState;
@@ -378,7 +379,8 @@ public:
     bool hasRequest() const { return mapping_.data->hasRequest(); }
     std::optional<compat::PluginRequest> takeRequest() { return mapping_.data->takeRequest(); }
     bool pendingShortcut() const { return mapping_.data->shortcutKeys.pending(); }
-    bool shortcut(WORD word) {
+    LONG takeSettingsTicket() { return InterlockedExchange(&mapping_.data->settingsTicket,0); }
+    bool shortcut(WORD word,LONG ticket=0) {
         auto& c=*mapping_.data;
         if (!c.shortcuts || WaitForSingleObject(process_,0)!=WAIT_TIMEOUT) return false;
         if (!word) return true;
@@ -386,7 +388,7 @@ public:
             if (!c.publishRegistry(*pendingRegistry_)) return false;
             pendingRegistry_.reset();
         }
-        if (!c.shortcutKeys.enqueue(word)) return false;
+        if (!c.shortcutKeys.enqueue(word,ticket)) return false;
         // Wake an idle plugin without increasing its timer frequency. The
         // request itself stays in the private channel for this worker.
         PostThreadMessageW(thread_,WM_NULL,0,0);
@@ -485,7 +487,14 @@ inline int runWorker(HANDLE handle, PaletteCompiler compilePalette) {
         const std::wstring id = c.id;
         const bool configuring=c.settingsOnly!=0;
         const bool media=!configuring && (c.capabilities & BPH_CAP_MEDIA_READ);
+        LONG foregroundTicket=0;
+        bool settingsRequested=false;
         PluginHost host(workspace);
+        if (!configuring) host.setSettingsShortcut([&] {
+            if (!foregroundTicket || settingsRequested) return false;
+            settingsRequested=true;
+            return true;
+        });
         host.setClientWindowResolver([&] { return c.resolve(); });
         if (!configuring) host.setPluginRequests([&](const compat::PluginRequest& request) { return c.propose(request); });
         if (!configuring) host.setCommandWindow([&c,generation=0u](bool visible,bool draftOnly) mutable {
@@ -561,7 +570,15 @@ inline int runWorker(HANDLE handle, PaletteCompiler compilePalette) {
                 // The transaction can finish while DispatchMessage is running.
                 // Apply its snapshot before the callback reads enabled plugins.
                 c.receiveRegistry(host);
-                if (!host.shortcut(id,key)) c.publish(L"The plugin could not handle this shortcut.");
+                foregroundTicket=c.shortcutKeys.frontTicket();
+                settingsRequested=false;
+                const bool handledKey=host.shortcut(id,key);
+                // Only synchronous requests survive. A timer, plugin startup,
+                // local list shortcut or failed handler cannot open a window.
+                if (handledKey && settingsRequested && foregroundTicket>0)
+                    InterlockedExchange(&c.settingsTicket,foregroundTicket);
+                foregroundTicket=0;
+                if (!handledKey) c.publish(L"The plugin could not handle this shortcut.");
                 c.sendChanges(host);
                 c.shortcutKeys.complete();
             }

@@ -6,6 +6,60 @@
     DWORD shortcutPid_{};
     bool shortcutEditor_=false,invalidShortcuts_=false;
 
+    struct ShortcutRequest {
+        LONG ticket{};
+        WORD key{};
+        WPARAM registration{};
+        LPARAM chord{};
+        bp::shortcuts::Grant grant;
+        ULONGLONG expires{};
+    } shortcutRequest_;
+    unsigned shortcutGeneration_{};
+    bp::shortcuts::SettingsLauncher settingsLauncher_;
+
+    void cancelShortcutRequest() {
+        shortcutRequest_={};
+        settingsLauncher_.cancel();
+    }
+    bool currentShortcutRequest() {
+        const auto& action=shortcutRequest_;
+        if (!action.ticket || GetTickCount64()>=action.expires ||
+            !shortcutClient_ || shortcutClient_!=pluginClient_.target.current() ||
+            shortcutPid_!=pluginClient_.target.pid || pluginClient_.ambiguous || options_.noPluginWindows ||
+            plugins_.switching() || (busy_ && !durableLayers_) || closing_ || updateRestarting_ ||
+            quitWait_.pending() || shortcutRouter_.resolve(action.registration,action.chord)!=action.key)
+            return false;
+        const auto it=listening_.find(action.key);
+        return it!=listening_.end() && it->second==action.grant &&
+            plugins_.shortcutSource(action.grant.plugin)==action.grant.digest && plugins_.shortcut(action.grant.plugin);
+    }
+    bool pollShortcutAction() {
+        using Result=bp::shortcuts::SettingsLauncher::Result;
+        if (!shortcutRequest_.ticket && !settingsLauncher_.busy()) return false;
+        if (!currentShortcutRequest()) {
+            cancelShortcutRequest();
+            // An unavailable accessibility provider must not keep the
+            // fast input timer running after the permission has expired.
+            settingsLauncher_.poll();
+            return false;
+        }
+        if (settingsLauncher_.busy()) {
+            const auto state=settingsLauncher_.poll();
+            if (state==Result::working) return true;
+            if (state==Result::unavailable && shortcutRequest_.ticket)
+                setMessage(L"Phoenix’s User Settings button is unavailable.",true);
+            shortcutRequest_={};
+            return false;
+        }
+        if (plugins_.pendingShortcut()) return false;
+        // Never apply a late request from a previous press or prior worker.
+        const auto ticket=plugins_.takeSettingsTicket(shortcutRequest_.grant.plugin);
+        if (ticket==shortcutRequest_.ticket &&
+            settingsLauncher_.start(shortcutClient_,shortcutPid_,shortcutRequest_.expires)) return true;
+        shortcutRequest_={};
+        return false;
+    }
+
     void verifyShortcutSources() {
         verifiedShortcuts_.clear();
         if (savedShortcuts_.empty()) return;
@@ -41,6 +95,7 @@
             }
         }
         if (listening_==wanted && shortcutClient_==target && shortcutPid_==pid) return;
+        cancelShortcutRequest();
         shortcutClient_=target;
         shortcutPid_=pid;
         listening_=std::move(wanted);
@@ -57,7 +112,17 @@
         const auto it=listening_.find(key);
         if (it==listening_.end() || !plugins_.shortcut(it->second.plugin) ||
             plugins_.shortcutSource(it->second.plugin)!=it->second.digest) return;
-        sendPluginShortcut(it->second.plugin,key);
+        LONG ticket=0;
+        // The latest approved key supersedes a still pending request.
+        // Discard a late acknowledgement before issuing a new ticket.
+        if (!shortcutRequest_.ticket) settingsLauncher_.poll();
+        if (!settingsLauncher_.busy()) {
+            plugins_.takeSettingsTicket(it->second.plugin);
+            shortcutGeneration_=(shortcutGeneration_%0x7fffffffu)+1;
+            ticket=static_cast<LONG>(shortcutGeneration_);
+            shortcutRequest_={ticket,key,id,chord,it->second,GetTickCount64()+750};
+        }
+        sendPluginShortcut(it->second.plugin,key,ticket);
     }
 
     WORD selectedShortcut() const {
@@ -103,6 +168,8 @@
             SendMessageW(list,CB_SETITEMDATA,row,word);
             if (word==preferred || (choose && mine)) { selected=static_cast<int>(row); choose=false; }
         };
+        addChoice(MAKEWORD(VK_OEM_COMMA,HOTKEYF_CONTROL));
+        addChoice(MAKEWORD(VK_OEM_PERIOD,HOTKEYF_CONTROL));
         for (int flags=0;flags<4;++flags)
             for (int k=VK_F1;k<=VK_F24;++k) addChoice(MAKEWORD(k,flags));
         for (int k='A';k<='Z';++k) addChoice(MAKEWORD(k,HOTKEYF_SHIFT|HOTKEYF_CONTROL));
@@ -128,7 +195,9 @@
                 }
                 auto prompt=L"Allow "+optionsName_+L" to receive "+name+L" while Phoenix is active?";
                 prompt+=L"\n\nWindows will reserve this shortcut when the selected Phoenix window has focus. "
-                        L"Set the same shortcut in the plugin’s own settings.";
+                        L"Use the shortcut the plugin expects.";
+                if (owner->entryFile.filename().wstring().ends_with(L".vencord.js"))
+                    prompt+=L" The plugin can open User Settings on this keypress.";
                 if (updated.contains(key)) prompt+=L"\n\nThis replaces another plugin’s permission for "+name+L".";
                 if (invalidShortcuts_) prompt+=L"\n\nThe saved shortcut list is unreadable. Allowing this key will replace that list.";
                 prompt+=L"\n\nRemove the key here at any time. A changed plugin file needs new approval.";

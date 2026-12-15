@@ -1,7 +1,12 @@
 # Changelog
 
-## 0.1.37 — 2026-12-15
+## 0.1.38 — 2026-12-15
 
+- Keep a verified player position while Phoenix reports slow menu changes. Preserve the existing expiry for unresponsive providers.
+- Add [Key listeners](docs/LOCAL_PLUGINS.md#vencord-keyboard-listeners) to the Vencord catalog. Allow a Vencord listener to request the main User Settings page from an approved shortcut.
+- Reject keyboard actions that require a missing message store. Explain why the plugin stays disabled.
+- Respect [overflow clipping](docs/VENCORD_COMPAT.md#keep-content-inside-a-plugin-panel) for both drawing and input. A clipped slider keeps its full value range.
+- Reuse a panel’s accessibility provider and release the worker’s Windows accessibility resources at shutdown.
 - Allow specific keyboard shortcuts for running single-file BetterDiscord plugins in **Plugins → Details**. Confirm the key and owner. Revoke it at any time. Changed code requires fresh approval.
 - Keep an enable or disable request pending while a worker finishes writing settings. If storage stays unavailable, restore the previous group and cancel queued actions.
 - Render passive BetterDiscord decorations at 1440p and 4K, including portrait. Reuse glyphs and skip identical frames.
@@ -14,9 +19,9 @@
 - Keep the plugin list responsive during saves. A shortcut waits for the saved registry and is cancelled if the change fails. Show plugin startup feedback after the save.
 - Improve placement during long drags and when a late frame arrives. Keep the original player’s artwork, controls, timing and color changes in the shared native renderer. See the [measurements](docs/PERFORMANCE.md).
 - Support BetterDiscord document animation, computed styles, native selection and local observers. Share settings, version checks and theme colors between supported plugins.
-- Update the [runtime report](docs/research/VENCORD_RUNTIME.tsv) with six local draft entries. The 24 ordinary startup results and 97 independent settings editors are unchanged.
+- Update the [runtime report](docs/research/VENCORD_RUNTIME.tsv) with six local draft entries. The report distinguishes 23 ordinary lifecycle results and two keyboard listeners. Independent settings checks found controls in 97 entries.
 
-Versions 0.1.32 through 0.1.35 were local test builds. The last public update before this version was 0.1.31.
+Versions 0.1.32 through 0.1.37 were local test builds. The last public update before this version was 0.1.31.
 
 ## 0.1.32 — 2026-12-14 · Local candidate
 

@@ -96,7 +96,7 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage) => {
     let dropTargets=[];
     function translate(ops,dx,dy) {
         for (const op of ops) {
-            if (op[0]===4 || op[0]===5) continue; // opacity delimiters
+            if (op[0]===4 || op[0]===5 || op[0]===10) continue; // no coordinates
             op[1]+=dx;
             op[2]+=dy;
         }
@@ -846,6 +846,7 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
     }
 )panel"
 #include "panel_svg.inc"
+#include "panel_clip.inc"
 R"panel(    function orderedChildren({children,style}) {
         // Layout is in source order. Paint and hit testing use stacking order.
         if (children.length<2 || !children.some(c=>c.style["z-index"]!=null)) return children;
@@ -876,7 +877,7 @@ R"panel(    function orderedChildren({children,style}) {
         const label=props.title;
         return typeof label==="string" && !!label.trim();
     }
-    function draw(item,left,top,ops,ancestors,legend,dragId=0,dropParent=false) {
+    function draw(item,left,top,ops,ancestors,legend,dragId=0,dropParent=false,clip=null) {
         const {node,tag,style:s,props,fs,children,text,w,h}=item;
         if (!(w>0&&h>0)) return;
         const group=item.opacity<1 ? ops.length : -1;
@@ -887,7 +888,7 @@ R"panel(    function orderedChildren({children,style}) {
         if (item.hidden) {
             // Invisible boxes still participate in measurement. A child can
             // explicitly restore visibility and receive pointer events.
-            for (const child of orderedChildren(item)) draw(child,x,y,ops,path,legend,dragId,dropParent);
+            drawChildren(item,x,y,ops,path,legend,dragId,dropParent,clip);
             return;
         }
         const radius=pixels(s["border-radius"],fs,w);
@@ -919,12 +920,15 @@ R"panel(    function orderedChildren({children,style}) {
              node.ondragover || node.ondrop || node.ondragenter || node.ondragleave ||
              node.listeners?.dragover?.length || node.listeners?.drop?.length ||
              node.listeners?.dragenter?.length || node.listeners?.dragleave?.length);
-        if (dropArea && node.nodeType===1) dropTargets.push({node,x,y,w,h,path});
+        const visible=clip ? visiblePart(clip,x,y,w,h) : undefined;
+        const exposed=!clip || !!visible;
+        if (exposed && dropArea && node.nodeType===1)
+            dropTargets.push(visible ? {node,...visible,path} : {node,x,y,w,h,path});
         // A nested label or icon can have its own hit region. Keep the nearest
         // draggable ancestor as the source until a new handle or a field.
         if (item.range || field || !enabled) dragId=0;
         const interactive = enabled && (action||context||focusable||dragSource||hoverSelectors(node).some(test=>test(node)));
-        if (!item.inert && item.pointer!=="none" && (hint||interactive)) {
+        if (exposed && !item.inert && item.pointer!=="none" && (hint||interactive)) {
             if ((item.range||focusable||dragSource) && !controlIds.has(node)) controlIds.set(node,nextControlId++);
             if (dragSource) dragId=controlIds.get(node);
             const id=focusable ? controlIds.get(node) : 0;
@@ -944,6 +948,13 @@ R"panel(    function orderedChildren({children,style}) {
             const hit={x,y,w,h,node,path,column,order:item.order,branch:item.branch,submenu:item.submenu,action:enabled&&action,context:enabled&&context,tab,tabList,id,role,value,
                 dragId,
                 hand:enabled && (action || dragSource || s.cursor==="pointer"),label,inputCheck,range:enabled&&item.range?controlIds.get(node):0};
+            if (visible) {
+                Object.assign(hit,visible);
+                if (hit.range) {
+                    hit.rangeOffset=x-hit.x;
+                    hit.rangeWidth=w;
+                }
+            }
             if (hit.range && !popupRoot && typeof props.renderValueHint==="function") {
                 hit.preview=props.renderValueHint;
                 hit.previewVars=item.vars;
@@ -997,9 +1008,9 @@ R"panel(    function orderedChildren({children,style}) {
                     ops.push([1,...bounds,glyph.fg,text,glyph.fs,glyph.weight,glyph.mono?1:0,item.align||0,
                         glyph.underline?1:0,item.wrap?1:0,glyph.face,glyph.italic?1:0,(item.shift?.[4]||0)%360]);
             }
-            if (tag==="LABEL" && !item.inert && item.pointer!=="none" && !action)
-                legend={text:controlName(item),start:hits.length,box:{x,y,w,h,node,path,column,role:"",value:"",label:""}};
-            for(const c of orderedChildren(item)) draw(c,x,y,ops,path,legend,dragId,!!dropArea);
+            if (exposed && tag==="LABEL" && !item.inert && item.pointer!=="none" && !action)
+                legend={text:controlName(item),start:hits.length,box:{x,y,w,h,...visible,node,path,column,role:"",value:"",label:""}};
+            drawChildren(item,x,y,ops,path,legend,dragId,!!dropArea,clip);
         }
         // Opacity alone does not remove an element from pointer hit testing.
         if (group>=0) blend(ops,group,item.opacity);
@@ -1017,14 +1028,29 @@ R"panel(    // The native painter rotates around the text box center. Include
         const dx=(c*w+s*h-w)/2, dy=(s*w+c*h-h)/2;
         return [x-dx,y-dy,x+w+dx,y+h+dy];
     }
+    // Use the same nested clip rectangles for passive upload and opacity
+    // backing-store bounds. A hidden child can extend across the desktop.
+    function visibleInk(op,clips) {
+        if (op[0]===9) { clips.push(op); return; }
+        if (op[0]===10) { clips.pop(); return; }
+        const box=inkRect(op);
+        if (!clips.length) return box;
+        const [,x,y,w,h]=clips[clips.length-1];
+        box[0]=Math.max(box[0],x);   box[1]=Math.max(box[1],y);
+        box[2]=Math.min(box[2],x+w); box[3]=Math.min(box[3],y+h);
+        if (box[0]<box[2] && box[1]<box[3]) return box;
+    }
     // Quantize the edges so normal motion doesn't recreate the DIB on
     // every frame. The independent client clip never grows outside the
     // viewport, even when a child begins its animation offscreen.
     function cropPassive(ops,w,h) {
         let x=w, y=h, right=0, bottom=0;
+        const clips=[];
         for (const op of ops) {
             if (op[0]===4 || op[0]===5) continue;
-            const [l,t,r,b]=inkRect(op);
+            const visible=visibleInk(op,clips);
+            if (!visible) continue;
+            const [l,t,r,b]=visible;
             if (r<=0 || b<=0 || l>=w || t>=h) continue;
             x=Math.min(x,l); y=Math.min(y,t);
             right=Math.max(right,r); bottom=Math.max(bottom,b);
@@ -1044,7 +1070,7 @@ R"panel(    // The native painter rotates around the text box center. Include
         return [right-x,x,y,bottom-y];
     }
     function boundGroups(ops) {
-        const stack=[];
+        const stack=[], clips=[];
         for (let index=0;index<ops.length;++index) {
             const op=ops[index];
             if (op[0]===4) {
@@ -1053,10 +1079,17 @@ R"panel(    // The native painter rotates around the text box center. Include
                 continue;
             }
             const end=op[0]===5 ? stack.pop() : undefined;
-            if (end) end.push(index);
+            if (end) {
+                end.push(index);
+                if (end[2]>=end[4] || end[3]>=end[5]) {
+                    end.fill(0,2,6);
+                    continue;
+                }
+            }
             const parent=stack[stack.length-1];
-            if (!parent) continue;
-            const rect=end ? end.slice(2,6) : inkRect(op);
+            if (!parent && op[0]!==9 && op[0]!==10) continue;
+            const rect=end ? end.slice(2,6) : visibleInk(op,clips);
+            if (!parent || !rect) continue;
             for (let axis=0;axis<2;++axis) {
                 parent[2+axis]=Math.min(parent[2+axis],rect[axis]);
                 parent[4+axis]=Math.max(parent[4+axis],rect[2+axis]);
@@ -1445,7 +1478,7 @@ R"panel(    function send(node,prop,value) {
         const min=Number(p.min??0), max=Number(p.max??100);
         const step=p.step==="any"?0:Number(p.step??1);
         if(![min,max,step].every(Number.isFinite)||max<=min||step<0) return;
-        let amount=min+(max-min)*(x-hit.x)/hit.w;
+        let amount=min+(max-min)*(x-hit.x-(hit.rangeOffset??0))/(hit.rangeWidth??hit.w);
         if(type==="left" || type==="right")
             amount=Number(p.value??min)+(type==="left"?-1:1)*(step||1);
         if (Array.isArray(p.snapPoints) && p.snapPoints.length) {
@@ -1568,7 +1601,10 @@ R"panel(    function keyboard(key,id) {
         }
         if (!hit) return false;
         if (hit.range && ["ArrowLeft","ArrowDown","ArrowRight","ArrowUp","Home","End"].includes(key)) {
-            if (key==="Home"||key==="End") return moveRange(hit,key==="Home"?hit.x:hit.x+hit.w,"click");
+            if (key==="Home"||key==="End") {
+                    const left=hit.x+(hit.rangeOffset??0);
+                    return moveRange(hit,key==="Home"?left:left+(hit.rangeWidth??hit.w),"click");
+                }
             return moveRange(hit,0,key==="ArrowLeft"||key==="ArrowDown"?"left":"right");
         }
         const context=key==="ContextMenu";

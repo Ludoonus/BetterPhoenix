@@ -20,6 +20,7 @@ inline bool supported(WORD key) {
     const auto code=LOBYTE(key),mods=HIBYTE(key);
     if (mods & ~(HOTKEYF_SHIFT|HOTKEYF_CONTROL)) return false;
     if (code>=VK_F1 && code<=VK_F24) return code!=VK_F12;
+    if (code==VK_OEM_COMMA || code==VK_OEM_PERIOD) return mods==HOTKEYF_CONTROL;
     return mods==(HOTKEYF_SHIFT|HOTKEYF_CONTROL) && code>='A' && code<='Z';
 }
 
@@ -29,7 +30,9 @@ inline std::wstring label(WORD key) {
     if (HIBYTE(key)&HOTKEYF_CONTROL) out+=L"Ctrl+";
     if (HIBYTE(key)&HOTKEYF_SHIFT) out+=L"Shift+";
     const auto code=LOBYTE(key);
-    if (code>=VK_F1) out+=L"F"+std::to_wstring(code-VK_F1+1);
+    if (code==VK_OEM_COMMA) out+=L"Comma";
+    else if (code==VK_OEM_PERIOD) out+=L"Period";
+    else if (code>=VK_F1) out+=L"F"+std::to_wstring(code-VK_F1+1);
     else out+=static_cast<wchar_t>(code);
     return out;
 }

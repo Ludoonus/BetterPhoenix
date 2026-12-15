@@ -206,6 +206,24 @@ Two offscreen Windows x64 diagnostics used independently imported copies of the 
 
 The measured improvements came from reusing natural text widths across positions, retaining geometry for clock-only updates and caching the alpha masks of short text. A worker can keep up to 48 masks, each at most 98 × 98 bytes. Longer text, complex subtrees and ineligible surfaces use the general renderer. Hiding the test client stopped frame submissions. Stopping the plugin cleared the tree and animation request. These are engineering samples from different randomized runs. They exclude Discord and physical display latency and cannot establish the paired performance targets in the [plan](../PLAN.md#performance-gates-for-every-milestone).
 
+### Worker accessibility cleanup
+
+The local v0.1.37 build failed a second check after the menu test. Its one-hour settings run started with 239 handles and nine USER objects. At the last close Windows counted 259 and 31. After 150 seconds it still counted 247 and 26. All 995 BetterPhoenix accessibility objects had been released. That alone did not satisfy the Windows resource limits.
+
+In two shorter diagnostics, 100 settings cycles took about 111 seconds of additional idle time to return within limits. A separate process inspected four dialogs in one run and every dialog in the other. Both retained the same five test-process windows at each sample. A control without that extra reader also received Windows accessibility requests.
+
+The [panel provider](../native/plugins/compat/panel_access.hpp) now serves repeated requests for a live window from one object. It returns a fresh [marshaled result](https://learn.microsoft.com/en-us/windows/win32/api/oleacc/nf-oleacc-lresultfromobject) for each request. Replacing a window or closing a panel invalidates the previous object. After all plugins and their windows have stopped, the dedicated worker calls [UiaDisconnectAllProviders](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcoreapi/nf-uiautomationcoreapi-uiadisconnectallproviders) once if it served a provider. The manager and Discord never receive this process-wide call.
+
+The [settings test](../native/plugins/compat/vencord_settings_tests.hpp) reads a live panel twice, checks that the worker created no extra provider and retains an interface through closure. A closed panel must expose zero controls and reject an attempted action. Shutdown time counts toward the existing 150-second retirement limit. All previous handle, USER, GDI and memory limits still apply.
+
+A 95-second development run requested an external read on every dialog, including five warmups. It created and released 105 providers. Windows returned from 239 to 226 handles and nine to eight USER objects after 105.5 seconds of cleanup. A second 110-second run using the usual four test reads created and released 17 providers, with 228 handles and nine USER objects after 91.1 seconds of cleanup. Background accessibility activity can change the counts. Neither short run substitutes for the one-hour check.
+
+### Slow menu providers
+
+A v0.1.37 input-menu check failed while the Phoenix window stayed in place. A controlled reproduction blocked the test window’s popup provider for 1.8 seconds. After 1,625 ms the old observer rejected the last account position. At the same point, the revised observer had already published an unchanged row and kept it available. The native test repeats that stall on every build. New geometry, a different viewport or DPI and results older than two seconds still require fresh measurements.
+
+On Phoenix 2.0.101321 at 96 DPI, the revised build left a 157 × 156 pixel cutout for the input menu and a 100 × 156 pixel cutout for the output menu. The cutouts matched independently measured bounds and let clicks through. Closing each menu restored the entire 317 × 156 player. This test checks geometry and click routing. It does not measure physical display latency or move voice controls.
+
 ### Moving panels and changing controls
 
 The [original player test](../native/plugins/compat/spotify_js_live_tests.cpp) runs unmodified SpotifyControls with offline media. It moves a separate Windows test client for 3.6 seconds and expands and collapses the native controls underneath. The player must keep the same visible window, align in each phase and answer a hit test after the drag.

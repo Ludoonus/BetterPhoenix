@@ -70,13 +70,13 @@ void openRepository(OwnedApp& app,const fs::path& exe,bool offline) {
     };
     const auto search=control(app,813),list=control(app,810);
     const auto filter=control(app,838);
-    require(IsWindowVisible(filter) && send(filter,CB_GETCOUNT)==8 && send(filter,CB_GETCURSEL)==0,
+    require(IsWindowVisible(filter) && send(filter,CB_GETCOUNT)==9 && send(filter,CB_GETCURSEL)==0,
             "Startup filter must open on the complete catalog");
     const auto selectFilter=[&](unsigned index) {
         require(send(filter,CB_SETCURSEL,index)==index,"Could not select a startup filter");
         send(app.window,WM_COMMAND,MAKEWPARAM(838,CBN_SELCHANGE),reinterpret_cast<LPARAM>(filter));
     };
-    for (const unsigned index : {1u,2u,3u,5u,6u,7u,4u}) {
+    for (const unsigned index : {1u,2u,3u,5u,6u,7u,8u,4u}) {
         selectFilter(index);
         const auto count=std::count_if(std::begin(repository::assessments),std::end(repository::assessments),
             [index](const auto& item) { return item.matches(index); });
@@ -97,7 +97,14 @@ void openRepository(OwnedApp& app,const fs::path& exe,bool offline) {
     selectFilter(1);
     require(!send(list,LB_GETCOUNT) && !IsWindowEnabled(control(app,826)),
             "A settings-only result must not be promoted to a startup pass");
-    selectFilter(7);
+    selectFilter(8);
+    require(!send(list,LB_GETCOUNT) && query(L"WebKeybinds")==1 && IsWindowEnabled(control(app,826)) &&
+        workers(app,exe).empty(),"Missing document shortcut with no implicit activation");
+    for (unsigned index:{1u,3u,4u,7u}) {
+        selectFilter(index);
+        require(!send(list,LB_GETCOUNT) && !IsWindowEnabled(control(app,826)),
+            "A shortcut listener was counted as ordinary startup, command, blocked or draft");
+    }
     require(!send(list,LB_GETCOUNT) && query(L"TextReplace")==1 && IsWindowEnabled(control(app,826)) && workers(app,exe).empty(),
         "Local drafts must be discoverable without promoting an editor-only plugin");
     for (unsigned index:{1u,3u,4u}) {
