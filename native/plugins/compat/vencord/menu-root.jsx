@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0
+// The two add-on APIs render into the same native menu implementation.
+import * as React from "react";
+import { mount } from "./renderer";
+
+export function MenuItem({ id, label, icon, leadingAccessory, disabled, action, dontCloseOnAction,
+    checked, subtext, color, children }) {
+    const Icon = leadingAccessory?.icon || icon;
+    const nested = React.Children.toArray(children).length > 0;
+    const activate = event => {
+        if (disabled) return;
+        try { action?.(event); }
+        finally { if (!dontCloseOnAction) document.popup?.requestClose?.(); }
+    };
+    return <div id={id} role="menuitem" className="bp-menu-item"
+        style={{ color: disabled ? "#85858e" : color === "danger" ? "#ff838b" : undefined }}
+        aria-disabled={disabled || undefined} onClick={disabled ? undefined : activate}>
+        {Icon && <Icon style={{ height: "18px", width: "18px" }} />}
+        <div><div>{label}</div>{subtext && <div className="bp-menu-hint">{subtext}</div>}</div>
+        {checked && <span style={{width:"16px"}}>✓</span>}
+        {nested && <span style={{ width: "14px" }}>›</span>}
+        {nested && <div role="menu" className="bp-menu">{children}</div>}
+    </div>;
+}
+
+export const MenuSeparator = () => <div className="bp-menu-separator" />;
+export const MenuGroup = ({ label, children }) => <div role="group">
+    {label && <div className="bp-menu-hint">{label}</div>}{children}
+</div>;
+
+// There is no Discord message object for a local selection.
+export function selectedText(event) {
+    const selection = document.getSelection();
+    if (!selection || selection.isCollapsed || selection.anchorNode !== event.target) return;
+    const text = String(selection);
+    return text.trim() ? text : undefined;
+}
+
+export function textActions(text, copy) {
+    return [
+        <MenuItem key="search" id="search-google" label="Search with Google"
+            action={() => open("https://www.google.com/search?q=" + encodeURIComponent(text.trim()), "_blank")} />,
+        <MenuItem key="copy" id="copy-text" label="Copy" action={() => copy(text, "Copied")} />
+    ];
+}
+
+// The popup has a separate React root. Never flush or unmount a root from
+// inside another render or the plugin's event handler.
+export function installMenus(host) {
+    let pending, closing = false;
+    function close() {
+        const root = document.popup;
+        if (!root || closing) return;
+        if (!root.dispose) return root.close();
+        closing = true;
+        delete document.popup;
+        try { root.dispose(); }
+        finally { closing = false; }
+    }
+    host.openContextMenu = (event, render, config = {}) => {
+        event?.preventDefault?.();
+        pending = { render, config };
+    };
+    host.closeContextMenu = () => {
+        if (!closing && !pending) pending = null;
+    };
+    host.openImageModal = source => {
+        const url = source?.url ?? source;
+        if (url !== "betterphoenix:media/cover")
+            throw Error("Only local media artwork is available");
+        pending = { render: () => <div className="bp-menu" onClick={host.closeContextMenu}>
+            <img src={url} style={{ height: "224px", width: "224px" }} />
+        </div>, config: {} };
+    };
+    host.flushMenu = () => {
+        if (pending === undefined) return;
+        const request = pending;
+        pending = undefined;
+        close();
+        if (!request) return;
+        const { render, config } = request;
+        const root = document.createElement("div");
+        let unmount;
+        try {
+            const element = typeof render === "function" ? render({ onClose: host.closeContextMenu }) : render;
+            unmount = mount(element, root);
+        } catch (error) {
+            config.onClose?.();
+            throw error;
+        }
+        root.dispose = () => {
+            const onClose = root.childNodes[0]?.childNodes[0]?.props?.onClose;
+            try { onClose?.(); }
+            finally {
+                try { unmount(); }
+                finally { config.onClose?.(); }
+            }
+        };
+        root.close = close;
+        root.requestClose = host.closeContextMenu;
+        document.popup = root;
+    };
+    host.clearMenus = () => { pending = undefined; close(); };
+}

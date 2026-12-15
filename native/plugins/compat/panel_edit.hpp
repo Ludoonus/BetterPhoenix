@@ -19,7 +19,27 @@ class InlineEdit {
     int tab_{};
     bool hotkey_{}, multiline_{};
     DateField date_;
-    bool watchSelection_{}, selectionDirty_{}, includeDraft_{};
+    bool watchSelection_{}, selectionDirty_{}, includeDraft_{}, fieldMenu_{};
+    std::optional<POINT> menuAnchor_;
+    bool requestMenu(HWND field,LPARAM position) {
+        // Preserve ordinary Windows editing on nonparticipating fields, no
+        // selection, and Ctrl + right-click. Only this worker's field is read.
+        if (!fieldMenu_ || done_ || GetKeyState(VK_CONTROL)<0 || GetFocus()!=field) return false;
+        DWORD start{},end{};
+        SendMessageW(field,EM_GETSEL,reinterpret_cast<WPARAM>(&start),reinterpret_cast<LPARAM>(&end));
+        if (start>=end) return false;
+        POINT pt{static_cast<short>(LOWORD(position)),static_cast<short>(HIWORD(position))};
+        if (position==-1) {
+            if (!GetCaretPos(&pt)) pt={6,6};
+            if (!ClientToScreen(field,&pt)) return false;
+        }
+        const auto parent=GetWindow(field,GW_OWNER);
+        if (!parent || !ScreenToClient(parent,&pt)) return false;
+        menuAnchor_=pt;
+        selectionDirty_=true;
+        wake_();
+        return true;
+    }
     size_t limit_{};
     static std::wstring shortcut(HWND field) {
         const auto value=SendMessageW(field,HKM_GETHOTKEY,0,0);
@@ -66,6 +86,9 @@ class InlineEdit {
         auto& self=*reinterpret_cast<InlineEdit*>(ptr);
         switch (msg) {
         case WM_GETDLGCODE: return DLGC_WANTALLKEYS;
+        case WM_CONTEXTMENU:
+            if (self.requestMenu(w,lp)) return 0;
+            break;
         case WM_KEYDOWN:
             if (self.date_.kind && IsWindowVisible(DateTime_GetMonthCal(w))) break;
             if (self.multiline_ && wp==VK_RETURN && GetKeyState(VK_CONTROL)>=0) break;
@@ -80,6 +103,8 @@ class InlineEdit {
             break;
         case WM_KILLFOCUS:
             if (self.date_.kind && wp && reinterpret_cast<HWND>(wp)==DateTime_GetMonthCal(w)) break;
+            if (self.fieldMenu_ && wp && GetPropW(reinterpret_cast<HWND>(wp),L"BetterPhoenix.PopupOwner")==GetWindow(w,GW_OWNER))
+                return 0;
             self.finish(reinterpret_cast<HWND>(wp)==GetWindow(w,GW_OWNER));
             break;
         case WM_CLOSE: self.finish(false); return 0;
@@ -162,9 +187,11 @@ public:
     InlineEdit& operator=(const InlineEdit&)=delete;
     ~InlineEdit() { close(); }
     HWND window() const { return window_; }
+    uint32_t control() const { return control_; }
     void close() {
         if (watchSelection_) selectionDirty_=true;
-        watchSelection_=false;
+        watchSelection_=fieldMenu_=false;
+        menuAnchor_.reset();
         done_=true;
         if (window_) DestroyWindow(window_);
         if (font_) DeleteObject(font_);
@@ -215,7 +242,8 @@ public:
         done_=false;
         const auto mode=hotkey_ || date_.kind ? 0 : request.at(3).u32();
         watchSelection_=mode!=0;
-        includeDraft_=mode==2;
+        includeDraft_=(mode & 2u)!=0;
+        fieldMenu_=(mode & 4u)!=0;
         font_=fieldFont(request,scale);
         if (font_) SendMessageW(window_,WM_SETFONT,reinterpret_cast<WPARAM>(font_),FALSE);
         if (date_.kind) {
@@ -236,6 +264,12 @@ public:
         if (!EqualRect(&dest,&now))
             SetWindowPos(window_,nullptr,dest.left,dest.top,dest.right-dest.left,dest.bottom-dest.top,
                 SWP_NOZORDER|SWP_NOACTIVATE);
+    }
+    std::optional<POINT> takeMenu() {
+        auto result=menuAnchor_;
+        menuAnchor_.reset();
+        if (!window_ || done_ || GetFocus()!=window_ || !IsWindowVisible(window_)) return std::nullopt;
+        return result;
     }
     struct Selection {
         uint32_t control{},start{};

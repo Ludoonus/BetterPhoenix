@@ -15,7 +15,7 @@ function elementSibling(node, step, accept) {
     }
     return null;
 }
-function createSelectorEngine(root, focused, hovered, hostStyles=false) {
+function createSelectorEngine(root, focused, hovered, hostStyles=false, active=()=>false) {
     // The class suffix is a build hash. A host component exposes a stable
     // bp- role. Preserve exact class matching for every plugin-owned node.
     function roleKey(key) {
@@ -203,7 +203,20 @@ R"selectors(    function sequence(expr) {
         const tokens = text.match(/\[(?:"[^"\\]*"|'[^'\\]*'|[^\]"'\\])*\]|[.#:]?[\w-]+|\s+|./gs);
         if (!tokens || tokens.length>384) return null;
         const hovers=[];
-        let pos=0, remaining=0, probe=null, probeState=false;
+        // A press may be held while the pointer is outside its target.
+        // Keep the two states independent, including inside :not() and :has().
+        let pos=0, remaining=0, probe=null, probeState=0, states=0;
+        const hoverBit=1, activeBit=2;
+        function varies(test,node,index) {
+            probeState=0;
+            const off=test(node,index);
+            for (let state=states;state;state=(state-1)&states) {
+                probeState=state;
+                if (off!==test(node,index)) { probeState=0; return remaining>=0; }
+            }
+            probeState=0;
+            return false;
+        }
         function following(pass,part,node,list,accepts) {
             const groups=pass.siblings ??= new WeakMap();
             let memo=groups.get(part);
@@ -243,7 +256,7 @@ R"selectors(    function sequence(expr) {
             do {
                 const checks=[];
                 let relations;
-                let wantsHover=false, nestedHover=false, key="";
+                let pointer=0, nestedHover=false, key="";
                 const begin=pos;
                 while (pos<tokens.length && !/^[\s,>+~)]/.test(tokens[pos])) {
                     const token=tokens[pos++], name=token.slice(1);
@@ -292,7 +305,10 @@ R"selectors(    function sequence(expr) {
                         checks.push(check);
                     } else if (token[0]===":") {
                         score+=1024;
-                        if (name==="hover") wantsHover=true;
+                        if (name==="hover" || name==="active") {
+                            pointer|=name==="hover" ? hoverBit : activeBit;
+                            states|=pointer;
+                        }
                         else if (name==="first-child") checks.push(node=>!elementSibling(node,-1));
                         else if (name==="last-child") checks.push(node=>!elementSibling(node,1));
                         else if (name==="only-child") checks.push(node=>!elementSibling(node,-1) && !elementSibling(node,1));
@@ -333,12 +349,13 @@ R"selectors(    function sequence(expr) {
                 if (pos===begin || parts.length>=48) return null;
                 const test=node=>{
                     if (!node || node.nodeType===3) return false;
-                    if (wantsHover && !(probe===node ? probeState : hovered(node))) return false;
+                    if ((pointer&hoverBit) && !(probe===node ? probeState&hoverBit : hovered(node))) return false;
+                    if ((pointer&activeBit) && !(probe===node ? probeState&activeBit : active(node))) return false;
                     for (const check of checks) if (!check(node)) return false;
                     if (relations) for (const check of relations) if (!check(node)) return false;
                     return true;
                 };
-                parts.push({relation,test,key,subjectHover:wantsHover || nestedHover});
+                parts.push({relation,test,key,subjectHover:!!pointer || nestedHover});
                 space();
                 if (pos===tokens.length || tokens[pos]==="," || tokens[pos]===")") break;
                 relation=/^[>+~]$/.test(tokens[pos]) ? tokens[pos++] : " ";
@@ -387,10 +404,7 @@ R"selectors(            // A relative selector starts at the subject. Walk forwa
             // matching subject, including through :not(), :is() and :where().
             function affects(node,index) {
                 if (outer && index===parts.length-1) return outer(node);
-                probeState=true;
-                const on=match(node,index);
-                probeState=false;
-                return on!==match(node,index) && remaining>=0;
+                return varies(match,node,index);
             }
             function reachesAnchor(node,index) {
                 if (--remaining<0) return false;
@@ -435,10 +449,7 @@ R"selectors(            // A relative selector starts at the subject. Walk forwa
                     try {
                         remaining=512;
                         if (!anchor) return affects(node,i);
-                        probeState=true;
-                        const on=parts[i].test(node);
-                        probeState=false;
-                        return on!==parts[i].test(node) && reachesAnchor(node,i) && remaining>=0;
+                        return varies(parts[i].test,node,i) && reachesAnchor(node,i) && remaining>=0;
                     } finally { probe=null; }
                 };
                 hoverTest.key=parts[i].key;
@@ -448,7 +459,7 @@ R"selectors(            // A relative selector starts at the subject. Walk forwa
         }
         const rule=chain(0);
         if (!rule || pos!==tokens.length) return null;
-        return {score:rule.score,key:rule.key,hovers,test(node) {
+        return {score:rule.score,key:rule.key,hovers,active:!!(states&activeBit),test(node) {
             remaining=512;
             // Never invert an exhausted or unsupported exclusion to a match.
             return rule.match(node) && remaining>=0;

@@ -4,7 +4,6 @@ import { Modal, openModal, closeModal } from "./modals";
 import { commit } from "./renderer";
 import { TextArea } from "./inputs";
 import { parse } from "./markup";
-import { FluxDispatcher } from "@webpack/common";
 
 const limit = 2000;
 const inputStyle = {
@@ -15,6 +14,7 @@ const inputStyle = {
 // selection live only inside one addon's worker, for the lifetime of one
 // dialog. No channel lookup, transport, persistence or clipboard reads.
 export function createLocalDraft(host, { partial, edit, send }) {
+    const FluxDispatcher = globalThis.BdApi.Webpack.getByKeys("dispatch", "subscribe");
     let session = 0, nextReply = 0;
     function notify(row) {
         FluxDispatcher.dispatch({ type:"DRAFT_CHANGE", channelId:row.channel.id, draftType:0 });
@@ -117,13 +117,16 @@ export function createLocalDraft(host, { partial, edit, send }) {
             variant:transform ? "secondary" : undefined,
             onClick:() => { if (row === current && output) host.copyWithToast(output, "Copied"); } });
         const refresh = () => display(row);
-        const subtitle = partial
+        const subtitle = host.selectionMenu
+            ? "Select text and right-click for plugin actions. Ctrl + right-click opens Windows editing options."
+            : partial
             ? "Local text only. This cannot change how Discord displays messages."
             : "Only this plugin sees your draft. Nothing is sent to Discord.";
         return <Modal title="Local draft" subtitle={subtitle}
             actions={actions} onClose={onClose} notice={row.error && {type:"critical", message:row.error}}>
             <TextArea aria-label="Local draft" ref={node => { row.field = node; }} value={row.text}
                 placeholder="Write a message…" maxLength={limit} style={inputStyle}
+                onContextMenu={host.selectionMenu}
                 onChange={value => change(row, value)} onFocus={refresh} onBlur={refresh} />
             {bindings.editor && <div ref={node => { row.extension = node; }}
                 style={{width:"100%",height:30,position:"relative"}} />}

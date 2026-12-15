@@ -1604,13 +1604,20 @@ void verifyVencordZip(const fs::path& exe) {
     chooseFromZip(app,L"replaceGoogleSearch");
     require(fs::is_regular_file(plugins/L"vc-ReplaceGoogleSearch.vencord.js") &&
         text(control(app,811))==L"Enable","Expected the unmodified search plugin");
+    const auto search=pluginBytes(plugins/L"vc-ReplaceGoogleSearch.vencord.js");
+    checkDraft(app,exe);
+    require(pluginBytes(plugins/L"vc-ReplaceGoogleSearch.vencord.js")==search,"Selection draft changed its source");
+    close(app);
+    std::puts("PASS original ReplaceGoogleSearch import, local draft and unchanged source");
+    launch(app,exe,{},{},folder/L"Vencord.zip");
+    chooseFromZip(app,L"unsuppressEmbeds");
     click(app,811);
     wait(app,[&]{return text(control(app,700)).find(L"Phoenix menu unavailable: message")!=std::wstring::npos;},
-        "An unconnected menu needs a visible reason");
+        "A menu that needs real messages must explain the missing connection");
     require(text(control(app,811))==L"Enable" && workers(app,exe).empty(),
         "A failed menu activation must stay disabled");
     close(app);
-    std::cout << "PASS original ReplaceGoogleSearch import and unavailable Phoenix menu rollback\n";
+    std::puts("PASS original message action with no selection path stays disabled");
     std::cout << "PASS Vencord repository ZIP 168 entries original SpotifyControls shared components disabled Oneko lifecycle\n";
 }
 
@@ -2411,22 +2418,110 @@ void verifyLiveSettings(const fs::path& exe) {
 // importer verified the input archive and retained the complete source.
 // Use only the disposable manager and windows owned by its one plugin worker.
 // The selected Phoenix window supplies a read-only layout anchor.
-void typeOwnedField(OwnedApp& app,DWORD pid,HWND dialog,const wchar_t* value) {
+HWND ownedPopup(DWORD pid,HWND dialog,const wchar_t* kind) {
+    for (HWND w=nullptr;(w=FindWindowExW(nullptr,w,kind,nullptr));) {
+        DWORD owner{};
+        if (GetWindowThreadProcessId(w,&owner) && owner==pid && IsWindowVisible(w) &&
+            GetPropW(w,L"BetterPhoenix.PopupOwner")==dialog) return w;
+    }
+    return nullptr;
+}
+HWND ownedEdit(OwnedApp& app,DWORD pid,HWND dialog) {
     HWND field{};
-    wait(app,[&] {
-        for (HWND w=nullptr;(w=FindWindowExW(nullptr,w,L"Edit",nullptr));) {
-            DWORD owner{};
-            if (GetWindowThreadProcessId(w,&owner) && owner==pid && IsWindowVisible(w) &&
-                GetPropW(w,L"BetterPhoenix.PopupOwner")==dialog) {field=w;return true;}
-        }
-        return false;
-    },"Missing plugin-owned text editor");
+    wait(app,[&]{return (field=ownedPopup(pid,dialog,L"Edit"))!=nullptr;},
+        "Missing plugin-owned text editor");
+    return field;
+}
+void typeOwnedField(OwnedApp& app,DWORD pid,HWND dialog,const wchar_t* value) {
+    const auto field=ownedEdit(app,pid,dialog);
     send(field,EM_SETSEL,0,-1);
     for (;*value;++value) send(field,WM_CHAR,*value,1);
     send(field,WM_KEYDOWN,VK_TAB,0);
     wait(app,[&]{return !IsWindow(field);},"Plugin editor did not commit the field");
 }
 #include "configuration_tests.inc"
+
+// Send input only to the editor and menu of this freshly started
+// worker. Leave its second menu up while disabling the add-on.
+void checkSelectionPopup(OwnedApp& app,const fs::path& exe,HWND client,const auto& choice,bool submenu) {
+    wait(app,[&]{return text(control(app,701))==L"Plugins ready";},"No native selection host");
+    click(app,811);
+    wait(app,[&]{return IsWindowVisible(control(app,863)) && text(control(app,863))==L"Open draft";},
+        "Selection action not registered");
+    auto selectionWorkers=workers(app,exe);
+    require(selectionWorkers.size()==1,"Expected one selection worker");
+    const auto selectionPid=GetProcessId(selectionWorkers.front().get());
+    click(app,863);
+    HWND selectionDialog{};
+    wait(app,[&] {
+        LayerProbe sample{selectionPid,client};
+        sample.dialogWidth=560;
+        require(choice.target.current()==client && EnumWindows(findLayer,reinterpret_cast<LPARAM>(&sample)),
+            "Lost the selection host");
+        return (selectionDialog=sample.dialog)!=nullptr;
+    },"No selection draft");
+    {
+        auto [reader,child]=findDialogControl(selectionDialog,L"Local draft");
+        require(reader->accDoDefaultAction(child)==S_OK,"Cannot activate the selection field");
+    }
+    const auto field=ownedEdit(app,selectionPid,selectionDialog);
+    const auto focused=[&](HWND w) {
+        GUITHREADINFO state{sizeof(state)};
+        DWORD process{};
+        const auto thread=GetWindowThreadProcessId(w,&process);
+        return thread && process==selectionPid && GetGUIThreadInfo(thread,&state) && state.hwndFocus==w;
+    };
+    wait(app,[&]{return focused(field);},"The selection field never received focus");
+    for (const wchar_t c : std::wstring_view(L"prefix draft text")) send(field,WM_CHAR,c,1);
+    send(field,EM_SETSEL,7,12);
+    HWND menu{};
+    for (int pass=0;pass<2;++pass) {
+        POINT pt{55,12};
+        require(focused(field) && ClientToScreen(field,&pt),"Lost the owned selection");
+        send(field,WM_CONTEXTMENU,reinterpret_cast<WPARAM>(field),pass ? MAKELPARAM(pt.x,pt.y) : -1);
+        wait(app,[&]{return (menu=ownedPopup(selectionPid,selectionDialog,L"Static")) && focused(menu);},"No focused selection menu");
+        RECT before{};
+        require(GetWindowRect(menu,&before),"No menu bounds");
+        send(menu,WM_KEYDOWN,VK_DOWN);
+        if (submenu) {
+            send(menu,WM_KEYDOWN,VK_RIGHT);
+            wait(app,[&] {
+                RECT after{};
+                return focused(menu) && GetWindowRect(menu,&after) && after.right-after.left>before.right-before.left;
+            },"The original selection submenu did not expand");
+        }
+        if (!pass) {
+            send(menu,WM_KEYDOWN,VK_ESCAPE);
+            wait(app,[&]{return !IsWindow(menu) && focused(field);},"Closing the menu lost editor focus");
+            const auto range=send(field,EM_GETSEL);
+            require(LOWORD(range)==7 && HIWORD(range)==12 && text(field)==L"prefix draft text",
+                "Dismissing the menu changed the selection or input");
+        }
+    }
+    click(app,811);
+    wait(app,[&]{return workers(app,exe).empty() && !IsWindow(selectionDialog) && !IsWindow(menu) && !IsWindow(field);},
+        "Disabled worker retained a selection menu");
+}
+
+void verifyLiveTextActions(const fs::path& exe) {
+    const auto folder=exe.parent_path(), data=folder/L"data";
+    const auto original=folder/L"ADifferentSearch.plugin.js", installed=data/L"plugins/ADifferentSearch.plugin.js";
+    require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
+        fs::is_regular_file(folder/L"portable.flag") && fs::is_regular_file(original) &&
+        pluginBytes(installed)==pluginBytes(original),"Expected a clean package with an unchanged text action");
+    OwnedApp app;
+    launch(app,exe,{},{},{},PluginWindows::Automatic);
+    const auto choice=plugin_client::choose(Model(data).inspectClients(),plugin_client::visible(),{},{});
+    const auto client=choice.target.current();
+    require(client && !choice.ambiguous,"Open one supported native Phoenix client");
+    send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"ADifferentSearch"));
+    require(send(control(app,810),LB_GETCOUNT)==1 && text(control(app,811))==L"Enable" && workers(app,exe).empty(),
+        "Expected the original text action to start disabled");
+    checkSelectionPopup(app,exe,client,choice,false);
+    close(app);
+    require(pluginBytes(installed)==pluginBytes(original),"The installed plugin was changed");
+    std::puts("PASS live BetterDiscord text selection, direct draft, focus return and disable with menu open");
+}
 
 void verifyLiveCommands(const fs::path& exe) {
     const auto root=exe.parent_path(),data=root/L"data",archive=root/L"Vencord.zip";
@@ -2567,6 +2662,19 @@ void verifyLiveCommands(const fs::path& exe) {
     close(app);
     require(pluginBytes(draftFile)==draftOriginal && repository::verified(pluginBytes(archive)),"A local preview changed its source");
     std::puts("PASS direct local draft open, original preview action, close, reopen and worker retirement");
+    // Use a second worker process to exercise focus across real popup
+    // windows. Only enter synthetic text and dismiss the submenu.
+    const auto selectionFile=data/L"plugins/vc-ReplaceGoogleSearch.vencord.js";
+    require(!fs::exists(selectionFile),"Use a fresh selection profile");
+    launch(app,exe,{},{},archive,PluginWindows::Automatic);
+    wait(app,[&]{return IsWindowVisible(control(app,826));},"Missing selection archive");
+    chooseFromZip(app,L"replaceGoogleSearch");
+    const auto originalSelection=pluginBytes(selectionFile);
+    checkSelectionPopup(app,exe,client,choice,true);
+    close(app);
+    require(pluginBytes(selectionFile)==originalSelection && repository::verified(pluginBytes(archive)),
+        "Opening a menu changed the source");
+    std::puts("PASS live local selection keyboard pointer original submenu focus restore disable and unchanged source");
 }
 
 void verifyLiveTimingPage(const fs::path& exe) {
@@ -3027,6 +3135,7 @@ int wmain(int argc, wchar_t** argv) {
         if (inputWorkspace==L"--configure-bd") { verifyDisabledDemo(executable); return 0; }
         if (inputWorkspace==L"--configure-plugins") { verifyConfiguration(executable); return 0; }
         if (inputWorkspace==L"--live-commands") { verifyLiveCommands(executable); return 0; }
+        if (inputWorkspace==L"--live-bd-selection") { verifyLiveTextActions(executable); return 0; }
         if (inputWorkspace==L"--live-cached-settings") { verifyLiveVencordSettings(executable,true); return 0; }
         if (inputWorkspace==L"--live-timing-page") { verifyLiveTimingPage(executable); return 0; }
         if (inputWorkspace==L"--live-vencord-settings") { verifyLiveVencordSettings(executable); return 0; }
@@ -3489,6 +3598,69 @@ int wmain(int argc, wchar_t** argv) {
         require(text(control(app,700)).find(L"1.0.0 is installed")!=std::wstring::npos &&
             workers(app,portableExecutable).empty(),"Wrong version ran or failed silently");
         std::puts("PASS read-only plugin details linked version installed version access Escape preservation and no activation");
+        // Unresolved async lookups may outlive a successful start. Check
+        // both the accessible list row and the details pane, then let the
+        // plugin cancel its own lookups without a restart or a rescan.
+        {
+            const auto waiting=portableData/L"plugins/ComponentWait.plugin.js";
+            require(!fs::exists(waiting),"Use a fresh lookup fixture");
+            std::ofstream(waiting)<<R"JS(/**
+ * @name ComponentWait
+ * @version 1.0.0
+ * @description Pending module status
+ * @author Test
+ */
+const api=new BdApi("ComponentWait");
+module.exports={
+    start(){
+        this.abort=new AbortController();
+        for(const key of ["firstMissing","secondMissing"])
+            BdApi.Webpack.waitForModule(BdApi.Webpack.Filters.byKeys(key),{signal:this.abort.signal});
+        api.Commands.register({
+            id:"cancel",name:"cancel",description:"Cancel pending lookups",
+            execute:()=>{ this.abort.abort(); return {content:"Cancelled"}; }
+        });
+    },
+    stop(){api.Commands.unregisterAll();this.abort.abort();}
+};
+)JS";
+            click(app,100);click(app,102);
+            filter(L"ComponentWait");
+            const auto list=control(app,810);
+            const auto hasStatus=[&](std::wstring_view expected) {
+                if (send(list,LB_GETCOUNT)!=1 || send(list,LB_GETCURSEL)!=0) return false;
+                const auto length=send(list,LB_GETTEXTLEN,0);
+                if (length<1 || length>4096) return false;
+                std::wstring row(static_cast<size_t>(length)+1,L'\0');
+                return send(list,LB_GETTEXT,0,reinterpret_cast<LPARAM>(row.data()))==length &&
+                    row.find(expected)!=row.npos;
+            };
+            click(app,811);
+            wait(app,[&]{return hasStatus(L"Waiting for components");},"Missing pending module status");
+            click(app,880);
+            const auto statusDetails=control(app,881);
+            require(text(statusDetails).find(L"Pending lookups")!=std::wstring::npos &&
+                text(statusDetails).find(L"Other features can still work")!=std::wstring::npos,
+                "Missing component status explanation");
+            require(PostMessageW(statusDetails,WM_KEYDOWN,VK_ESCAPE,1)!=FALSE,"Could not close status");
+            wait(app,[&]{return IsWindowVisible(list) && !GetDlgItem(app.window,881);},"Status stayed open");
+            // The disconnected worker deliberately pauses animation timers.
+            // Cancel from its own command instead of waiting on a wall clock.
+            wait(app,[&]{return IsWindowVisible(control(app,863));},"Missing cancel command");
+            click(app,863);
+            wait(app,[&]{return IsWindowVisible(control(app,872)) && IsWindowEnabled(control(app,872));},
+                "Cancel command unavailable");
+            click(app,872);
+            wait(app,[&]{return text(control(app,870))==L"Cancelled";},"Command did not cancel");
+            click(app,830);
+            wait(app,[&]{return hasStatus(L"Running");},"Cancelled lookups still shown");
+            require(text(control(app,813))==L"ComponentWait" && workers(app,portableExecutable).size()==1,
+                "Lost the search or active worker");
+            click(app,811);
+            wait(app,[&]{return workers(app,portableExecutable).empty();},"Component worker did not exit");
+            require(fs::remove(waiting),"Could not retire lookup fixture");
+            std::puts("PASS pending module status, accessible details, cancellation, list selection and disable");
+        }
         // A dependency prompt belongs to this disposable manager. Never
         // send input to a dialog found by title alone.
         const auto folder = portableData / L"plugins/linked-example";

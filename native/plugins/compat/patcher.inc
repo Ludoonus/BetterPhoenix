@@ -2,6 +2,7 @@
 // Each QuickJS context owns its method wrappers. Native client code and
 // objects in other workers are never exposed to these callbacks.
 R"PATCH(
+    const mappedExports = new WeakMap();
     const patches = (() => {
         const slots = new Set();
         let count = 0;
@@ -61,6 +62,7 @@ R"PATCH(
             slot.hooks.length = 0;
             const {target, key, previous, wrapper} = slot;
             renderer?.surfaces?.change(target, key, false);
+            renderer?.menus?.change(target, key, false);
             // Leave a replacement installed by the plugin itself intact.
             if (Object.getOwnPropertyDescriptor(target, key)?.value !== wrapper) return;
             if (previous) Object.defineProperty(target, key, previous);
@@ -74,6 +76,10 @@ R"PATCH(
             if (typeof target !== "function" && typeof target !== "object")
                 throw TypeError("Expected a JavaScript module or prototype");
             if (count >= 4096) throw RangeError("Too many active patches");
+            // A remapped Webpack member is a forwarding accessor. Install
+            // the wrapper on the actual export, preserving the alias.
+            const source = mappedExports.get(target)?.get(key);
+            if (source) [target, key] = source;
             const previous = Object.getOwnPropertyDescriptor(target, key);
             if (previous && !previous.writable) return null;
             const current = target[key];
@@ -106,7 +112,10 @@ R"PATCH(
             };
             slot.hooks.push(hook);
             count++;
-            try { renderer?.surfaces?.change(target, key, true); }
+            try {
+                renderer?.surfaces?.change(target, key, true);
+                renderer?.menus?.change(target, key, true);
+            }
             catch (error) { hook.unpatch(); throw error; }
             return hook.unpatch;
         }
@@ -132,6 +141,11 @@ R"PATCH(
         }
         return {
             scope,
+            // An add-on may patch the props of each newly built item. The
+            // ephemeral action must not retain the selection after dismissal.
+            retire(target) {
+                for (const slot of [...slots]) if (slot.target === target) release(slot);
+            },
             clear() {
                 for (const slot of [...slots]) {
                     try { release(slot); } catch {} // A plugin may freeze its objects during stop.

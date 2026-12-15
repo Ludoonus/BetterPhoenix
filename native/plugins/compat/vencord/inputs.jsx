@@ -24,7 +24,16 @@ const css = [
 ].join("");
 
 function useFieldStyle() {
-    useLayoutEffect(() => { globalThis.VencordHost.enableStyle(css); }, []);
+    useLayoutEffect(() => {
+        if (globalThis.VencordHost) {
+            globalThis.VencordHost.enableStyle(css);
+            return;
+        }
+        const sheet = document.createElement("style");
+        sheet.textContent = css;
+        document.head.insertBefore(sheet, document.head.firstChild);
+        return () => sheet.remove();
+    }, []);
 }
 
 function textEntry(multiline) {

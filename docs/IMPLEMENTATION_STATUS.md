@@ -2,6 +2,36 @@
 
 The goal is plug-and-play support for original BetterDiscord and Vencord addons on native Phoenix. Only unchanged addons that meet the [compatibility requirements](../PLAN.md#what-counts-as-compatible) count as supported. The [plan](../PLAN.md) defines the milestones. The [Vencord inventory](COMPATIBILITY_BACKLOG.csv) and [BetterDiscord inventory](BETTERDISCORD_BACKLOG.csv) are worklists.
 
+## Pressed controls and shadows
+
+The [panel tests](../native/plugins/compat/panel_shadow_tests.hpp) check premultiplied alpha, outer and inset paint order, a rounded corner, parent clipping, group opacity, viewport spread, work limits and a reset to the original frame. A point in a visible ring still hits the control below it. The test compares straight edges with a discrete Gaussian at 12 blur sizes and limits the absolute difference in coverage to 0.001.
+
+The [input tests](../native/plugins/compat/panel_press_tests.hpp) hold a real Windows capture while a React button is replaced at identical coordinates. Neither callback runs on release. One subsequent click invokes the new callback once. A BetterDiscord menu item returns to its original color after losing capture and leaves its action unused. The [original player test](../native/plugins/compat/spotify_js_live_tests.cpp) checks the play button’s ring, unchanged icon and neighboring pixels, and exact frame restoration. The [settings test](../native/plugins/compat/vencord_settings_tests.hpp) toggles a switch through its control, its label and the keyboard. Both pointer targets share one tab stop.
+
+On Phoenix 2.0.101321 at 96 DPI, the [extracted app test](../native/probe/music_tests.cpp) applied the [Quick CSS example](GETTING_STARTED.md#show-a-pressed-button) to the original component. A held press changed the mint ring to an amber inset. Cancelling the press restored all 317 × 156 pixels and left the muted local player paused at the same position. The [portable check](../scripts/check-portable.mjs) retains all nine frames with `--phoenix-panel --capture-panel`.
+
+## Deferred plugin lookups
+
+The [registry tests](../tests/server-stores.test.mjs) exercise live aliases, optional exports that throw, a provider that returns data during subscription, a failed subscription, aborts during initial search and teardown with a pending request. They check both the component and menu callbacks on patch and unpatch.
+
+The [Windows manager test](../native/desktop/ui_tests.cpp) enables a disposable BetterDiscord plugin with two unresolved requests. It checks the accessible list row and details, cancels both requests through the plugin’s command and checks the status again. The list keeps the search, selection and active worker. No Discord data is needed.
+
+## Local text actions
+
+[ReplaceGoogleSearch and ADifferentSearch](LOCAL_PLUGINS.md#search-selected-text) both ran from unchanged source. Each add-on supplies its own labels, changes the menu and chooses the destination. The [shared menu renderer](../native/plugins/compat/vencord/menu-root.jsx) draws the results and restores focus on dismissal. These actions are available only in a worker’s own draft.
+
+In a Windows test with a visible native client, the manager enabled each installed plugin, opened its draft, selected sample text, opened a menu with the keyboard and right mouse button and verified the selection after Escape. Disabling a plugin with its second menu open removed the menu, field and worker. The test verified the original bytes before and after.
+
+Separate [Vencord](../native/plugins/compat/composer_tests.hpp) and [BetterDiscord](../native/plugins/compat/bd_selection_tests.hpp) checks captured requests at the desktop boundary. They verified the original callbacks without opening a browser. The BetterDiscord test also checked 100 openings, the number of live patches, cleanup, an explicit preset retry and two manual settings across a restart. No plugin received a Discord message, account or channel.
+
+To repeat the original add-on checks, build and package BetterPhoenix, save [the reviewed script](https://github.com/AceLikesGhosts/bd-plugins/blob/73bfba8eb578c8b0ed9fdcd90156f8a555380e63/dist/ADifferentSearch/ADifferentSearch.plugin.js) and use the [tested Vencord ZIP](LOCAL_PLUGINS.md#browse-vencord).
+
+```powershell
+npm run package:check -- --vencord-zip .\Vencord.zip --inspect-runtime --vencord-files --bd-selection .\ADifferentSearch.plugin.js
+```
+
+The runner requires SHA-256 `80665e525e3c6921b27b479174ac64f029a7ddd711f04c964aef53589d6ef2e8` for the script. For the window and focus checks, open a single supported Phoenix client and add `--live-plugins`. Leave the desktop idle while the test operates the disposable manager.
+
 ## Voice panel checks
 
 [CallTimer](https://github.com/Vendicated/Vencord/tree/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/callTimer) ran from the pinned Vencord archive and as a standalone source folder. [CallTimeCounter](https://github.com/KingGamingYT/CallTimeCounter/blob/204b6a3dbec25d227c0f47f13cb85be9c8612ff1/CallTimeCounter.plugin.js) ran through the BetterDiscord importer. Both plugins render their own elapsed time. The native host supplies the [connection signal and shared layout](VENCORD_COMPAT.md#placement-in-phoenix).
@@ -160,13 +190,13 @@ The [runtime inventory](research/VENCORD_RUNTIME.tsv) uses the [same source snap
 | Evaluate entry | 168 / 168 | The worker loaded the module. |
 | Ordinary start and stop | 23 / 168 | The worker completed its lifecycle without registering a local draft, keyboard listener or voice panel. |
 | Key listener | 2 / 168 | WebKeybinds and F8Break registered and removed listeners. F8Break needs browser DevTools. |
-| Local draft | 6 / 168 | Six additional entries registered a draft action and stopped cleanly. |
+| Local draft | 7 / 168 | Seven additional entries registered a draft action and stopped cleanly. |
 | Voice panel | 1 / 168 | CallTimer registered a [conditional panel](#voice-panel-checks) and shut down. |
-| Settings available | 20 / 168 | Four of the six draft entries and 16 other running entries offered settings. |
+| Settings available | 21 / 168 | Five of the seven draft entries and 16 other running entries offered settings. |
 | Commands available | 4 / 168 | Four workers registered ten local command paths. |
 | Configure before activation | 97 / 168 | The isolated editor rendered controls. Two more editors rendered partially. |
 
-The [draft walkthrough](LOCAL_PLUGINS.md#use-a-local-draft) covers CharacterCounter, PreviewMessage, SendTimestamps, SilentMessageToggle, TextReplace and Unindent. In a separate profile with a verified rules file, ClearURLs removed a tracking parameter while preserving a second parameter and the original input. Its offline start remains blocked.
+The [draft walkthrough](LOCAL_PLUGINS.md#use-a-local-draft) covers CharacterCounter, PreviewMessage, ReplaceGoogleSearch, SendTimestamps, SilentMessageToggle, TextReplace and Unindent. In a separate profile with a verified rules file, ClearURLs removed a tracking parameter while preserving a second parameter and the original input. Its offline start remains blocked.
 
 On December 15 the Windows manager imported PreviewMessage from the pinned repository. One click on **Open draft** brought up the worker’s form on Phoenix. The original eye button displayed a response to sample text. The test closed and reopened the form, then disabled the worker with the form open. A separate pixel check verified both lines of a multiline reply. A stale callback could not write to a new dialog. Unindent’s original callbacks produced the same corrected code block for a proposed message and a proposed edit. Its Discord display patches remain unavailable. None of these tests read a conversation or submitted text to Discord.
 

@@ -113,7 +113,9 @@ void openRepository(OwnedApp& app,const fs::path& exe,bool offline) {
         require(!send(list,LB_GETCOUNT) && !IsWindowEnabled(control(app,826)),
             "A shortcut listener was counted as ordinary startup, command, blocked or draft");
     }
-    require(!send(list,LB_GETCOUNT) && query(L"TextReplace")==1 && IsWindowEnabled(control(app,826)) && workers(app,exe).empty(),
+    require(!send(list,LB_GETCOUNT) && query(L"ReplaceGoogleSearch")==1 &&
+        IsWindowEnabled(control(app,826)) && workers(app,exe).empty(),"Selection menu missing from local drafts");
+    require(query(L"TextReplace")==1 && IsWindowEnabled(control(app,826)) && workers(app,exe).empty(),
         "Local drafts must be discoverable without promoting an editor-only plugin");
     for (unsigned index:{1u,3u,4u}) {
         selectFilter(index);

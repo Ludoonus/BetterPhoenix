@@ -104,7 +104,7 @@ R"DOM(    const create = document.createElement.bind(document);
 #include "selectors.inc"
 R"DOM(    const matcher=createSelectorEngine(()=>document.body,
         ()=>document.activeElement===document.body ? null : document.activeElement,
-        node=>document.hoveredElements?.has(node));
+        node=>document.hoveredElements?.has(node),false,node=>document[Symbol.for("betterphoenix.active")]?.has(node));
     function search(parent, selector, first, match = matcher.query(selector,true)) {
         const result = [];
         const stack = [...parent.childNodes].reverse();

@@ -55,7 +55,7 @@ function connectEditor(binding, provider, track) {
 export function canOpenDraft(plugin, host, editor) {
     if (globalThis.BetterPhoenixComposer || typeof globalThis.BetterPhoenixCommands?.registerDraft !== "function")
         return false;
-    return !!(editor || plugin.onBeforeMessageSend || plugin.onBeforeMessageEdit ||
+    return !!(editor || host.selectionMenu || plugin.onBeforeMessageSend || plugin.onBeforeMessageEdit ||
         (plugin.chatBarButton && (host.messageEvents || host.usesDraftStore)));
 }
 
@@ -63,7 +63,7 @@ export function connectComposer(plugin, host, disposers, editor, partial = false
     const buttons = host.chatButtons;
     const events = host.messageEvents;
     const button = plugin.chatBarButton;
-    if (!button && !editor && !events && !plugin.onBeforeMessageSend && !plugin.onBeforeMessageEdit) return;
+    if (!button && !editor && !events && !host.selectionMenu && !plugin.onBeforeMessageSend && !plugin.onBeforeMessageEdit) return;
     let provider = globalThis.BetterPhoenixComposer;
     const local = canOpenDraft(plugin, host, editor);
     if (local) {

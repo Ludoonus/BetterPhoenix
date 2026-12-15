@@ -260,7 +260,7 @@ struct JsCompatRuntime::Impl {
     panel::Tooltip tooltip;
     panel::ToastLayer toasts[2];
     uint32_t activeRange = 0;
-    int pressed = -1;
+    panel::PointerPress buttonPress;
     int hovered = -1;
     POINT pointer{};
     bool hoverChanged = false;
@@ -282,7 +282,6 @@ struct JsCompatRuntime::Impl {
     uint32_t fileGesture{};
     panel::InlineEdit editor{[this]() { requestInputFrame(); }};
     panel::Popup popup{[this](bool dragging) { requestInputFrame(dragging); }};
-    bool rightPressed = false;
     bool userAction = false;
 
     std::shared_ptr<panel::Controls> controls;
@@ -400,6 +399,20 @@ struct JsCompatRuntime::Impl {
     void processEdit() {
         const auto result=editor.take(overlay);
         processSelection();
+        if (const auto menuPoint=editor.takeMenu(); menuPoint && dialogId && overlay && !popup.active() &&
+            JS_IsObject(panelLayout) && editor.control()) {
+            panel::Value fn(context,JS_GetPropertyStr(context,panelLayout,"event"));
+            panel::Value type(context,JS_NewString(context,"fieldmenu"));
+            JSValue args[]{JS_NewFloat64(context,menuPoint->x/panelScale),JS_NewFloat64(context,menuPoint->y/panelScale),
+                type.v,JS_NewUint32(context,editor.control())};
+            panel::Value handled(context,JS_Call(context,fn.v,panelLayout,4,args));
+            if (JS_IsException(handled.v)) {
+                panel::Value error(context,JS_GetException(context));
+            } else if (JS_ToBool(context,handled.v)) {
+                popup.request(overlay,*menuPoint,editor.window());
+                panelDirty=true;
+            }
+        }
         if (!result.control || !dialogId || !JS_IsObject(panelLayout)) return;
         panel::Value fn(context,JS_GetPropertyStr(context,panelLayout,"event"));
         const auto utf8=wideToNarrow(result.value);
@@ -502,7 +515,7 @@ struct JsCompatRuntime::Impl {
     }
     void revealList(POINT cursor) {
         if (!accountSlot || !overlay || pausedForList || keyboard || popup.active() ||
-            pressed>=0 || activeRange || draggingItem || GetCapture()==overlay) return;
+            buttonPress.held() || activeRange || draggingItem || GetCapture()==overlay) return;
         RECT area{};
         if (!GetWindowRect(overlay,&area) || !PtInRect(&area,cursor) ||
             !ScreenToClient(overlay,&cursor) || occlusion.contains(cursor)) return;
@@ -587,7 +600,8 @@ struct JsCompatRuntime::Impl {
         case WM_KEYDOWN:
             if (wp==VK_ESCAPE && self.dragSource) {
                 self.cancelItemDrag();
-                self.pressed=-1;
+                self.buttonPress.clear();
+                if (self.buttonPress.pending()) self.requestInputFrame();
                 if (GetCapture()==w) ReleaseCapture();
                 return 0;
             }
@@ -650,38 +664,39 @@ struct JsCompatRuntime::Impl {
             }
             return 0;
         case WM_RBUTTONDOWN:
-        case WM_LBUTTONDOWN:
+        case WM_LBUTTONDOWN: {
             self.tooltip.close();
             self.cancelItemDrag();
-            self.rightPressed = msg == WM_RBUTTONDOWN;
-            self.pressed = self.hit(point);
-            self.activeRange = self.pressed >= 0 && !self.rightPressed ? self.hitRegions[self.pressed].rangeId : 0;
+            const int index=self.hit(point);
+            self.buttonPress.start(self.hitRegions,index,msg==WM_RBUTTONDOWN);
+            const bool primary=self.buttonPress.held() && !self.buttonPress.secondary;
+            self.activeRange=primary ? self.hitRegions[index].rangeId : 0;
             self.dragOrigin=point;
-            if (self.pressed>=0 && !self.rightPressed && !self.activeRange)
-                self.dragSource=self.hitRegions[self.pressed].dragId;
-            if (self.pressed >= 0 && GetCapture()!=w) SetCapture(w);
+            if (primary && !self.activeRange) self.dragSource=self.hitRegions[index].dragId;
+            if (self.buttonPress.held() && GetCapture()!=w) SetCapture(w);
+            if (self.buttonPress.pending()) self.requestInputFrame();
             return 0;
+        }
         case WM_RBUTTONUP:
         case WM_LBUTTONUP:
             if (self.draggingItem && msg==WM_LBUTTONUP) {
                 self.clicks.push_back({point,false,self.dragSource,true,Transfer::drop});
                 self.draggingItem=false;
             } else if (self.draggingItem) self.cancelItemDrag();
-            else if (self.pressed >= 0 && self.rightPressed == (msg == WM_RBUTTONUP) &&
-                (self.activeRange || self.pressed == self.hit(point)) && self.clicks.size() < 8)
-                self.clicks.push_back({point,self.rightPressed,self.activeRange,false});
-            if (self.activeRange && self.pressed>=0 && static_cast<size_t>(self.pressed)<self.hitRegions.size() &&
-                self.hitRegions[self.pressed].preview) {
+            else if (self.buttonPress.held() && self.buttonPress.secondary==(msg==WM_RBUTTONUP) &&
+                (self.activeRange || self.buttonPress.over(self.hitRegions,self.hit(point))) && self.clicks.size()<8)
+                self.clicks.push_back({point,self.buttonPress.secondary,self.activeRange,false});
+            if (self.activeRange && self.buttonPress.held() && self.buttonPress.preview) {
                 // Refresh the preview at release, including a captured
                 // release over another target or outside the slider.
                 self.pointer=point;
                 self.hovered=self.hit(point);
                 self.hoverChanged=true;
             }
-            if (!self.clicks.empty() || self.hoverChanged) self.requestInputFrame();
+            self.buttonPress.clear();
+            if (self.buttonPress.pending() || !self.clicks.empty() || self.hoverChanged) self.requestInputFrame();
             self.dragSource=0;
             self.activeRange = 0;
-            self.pressed = -1;
             if (GetCapture() == w) ReleaseCapture();
             return 0;
         case WM_CANCELMODE:
@@ -690,7 +705,8 @@ struct JsCompatRuntime::Impl {
             if (self.activeRange && !self.clicks.empty() && self.clicks.back().drag &&
                 self.clicks.back().range == self.activeRange) self.clicks.pop_back();
             self.activeRange = 0;
-            self.pressed = -1;
+            self.buttonPress.clear();
+            if (self.buttonPress.pending()) self.requestInputFrame();
             if (msg == WM_CANCELMODE && GetCapture()==w) ReleaseCapture();
             return 0;
         case WM_MOUSEMOVE: {
@@ -706,7 +722,7 @@ struct JsCompatRuntime::Impl {
             // Only formatted ranges consume pointer motion inside one hit
             // target. Keep just the newest sample at the drag cadence.
             const bool preview=next>=0 && self.hitRegions[next].preview && next==self.hovered &&
-                point.x!=self.pointer.x && self.pressed<0;
+                point.x!=self.pointer.x && !self.buttonPress.held();
             if (preview) {
                 self.pointer=point;
                 self.hoverChanged=true;
@@ -742,7 +758,7 @@ struct JsCompatRuntime::Impl {
     }
 
     void processPointer() {
-        if (!JS_IsObject(panelLayout) || (!hoverChanged && clicks.empty())) return;
+        if (!JS_IsObject(panelLayout) || (!buttonPress.pending() && !hoverChanged && clicks.empty())) return;
         panel::Value fn(context, JS_GetPropertyStr(context, panelLayout, "event"));
         auto invoke = [&](POINT pt, const char* type, uint32_t range = 0) {
             JSValue args[]{JS_NewFloat64(context, pt.x / panelScale), JS_NewFloat64(context, pt.y / panelScale), JS_NewString(context, type),JS_NewUint32(context,range)};
@@ -759,6 +775,7 @@ struct JsCompatRuntime::Impl {
             if (userAction && JS_IsObject(handled.v)) beginField(handled);
             if (JS_ToBool(context, handled.v)) panelDirty = true;
         };
+        if (buttonPress.pending()) invoke({}, "press",buttonPress.consume());
         if (hoverChanged) { invoke(pointer, "hover"); hoverChanged = false; }
         auto pending = std::move(clicks);
         clicks.clear();
@@ -785,7 +802,8 @@ struct JsCompatRuntime::Impl {
         dragSource=0;
         if (overlay && GetCapture() == overlay) ReleaseCapture();
         activeRange = 0;
-        pressed = hovered = -1;
+        buttonPress.clear();
+        hovered = -1;
         pointer = {-1, -1};
         hoverChanged = true;
         clicks.clear();
@@ -1025,7 +1043,7 @@ struct JsCompatRuntime::Impl {
         // The message is only a hint. Validate the current channel and its
         // acknowledgement before touching either window. A resize, drag,
         // menu or active editor defers the handoff to the normal UI turn.
-        if (!started || !layer || layer!=overlay || dialogId || keyboard || pressed>=0 ||
+        if (!started || !layer || layer!=overlay || dialogId || keyboard || buttonPress.held() ||
             GetCapture()==layer || editor.window() || popup.active() || pausedForList ||
             !IsWindowVisible(layer) || IsRectEmpty(&slotBounds)) return false;
         const auto client=static_cast<HWND>(GetPropW(layer,panel::display::layerKey));
@@ -2005,6 +2023,15 @@ R"JS(
     return result;
 }
 
+static JSValue reportPending(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
+    auto* self=JsCompatRuntime::fromContext(ctx);
+    if (!self || argc!=1 || !JS_IsNumber(argv[0])) return JS_UNDEFINED;
+    uint32_t count{};
+    if (JS_ToUint32(ctx,&count,argv[0])<0) return JS_EXCEPTION;
+    self->reportPendingModules(count);
+    return JS_UNDEFINED;
+}
+
 static JSValue commandPresence(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
     auto* self=JsCompatRuntime::fromContext(ctx);
         if (self && argc==2 && JS_IsBool(argv[0]) && JS_IsBool(argv[1]))
@@ -2098,7 +2125,7 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     pluginTree = JS_DupValue(ctx, dom);
     static const char source[] = R"JS(
 ((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls, loadServerList, pluginCatalog, themeAction, requestPlugin,
-  loadWorkerApi, loadIntl, loadCommands, localCommands, loadSpeech, requestFiles, loadSyntax, watchMotion, sheetAddress, stylesChanged, roundingChanged) => {
+  loadWorkerApi, loadIntl, loadCommands, localCommands, loadSpeech, requestFiles, loadSyntax, watchMotion, sheetAddress, stylesChanged, roundingChanged, reportPending) => {
     dom.installThemeSheet(sheetAddress,stylesChanged);
     const stringify = JSON.stringify, parse = JSON.parse;
     const scoped = (type, name, key) => type + stringify([String(name), String(key)]);
@@ -2199,69 +2226,9 @@ R"JS(
         set(name, key, value) { put(scoped('S', name, key), String(value)); },
         delete(name, key) { put(scoped('S', name, key)); }
     };
-    const element = (cls, label) => {
-        const node = document.createElement("div");
-        node.className = cls;
-        if (label != null) node.textContent = String(label);
-        return node;
-    };
-    const menu = {
-        buildItem(item) {
-            if (item.type === "separator") return element("bp-menu-separator");
-            if (item.type === "group") {
-                const group = element("");
-                if (item.label) group.appendChild(element("bp-menu-hint", item.label));
-                for (const child of item.items || []) if (child) group.appendChild(menu.buildItem(child));
-                return group;
-            }
-            if (!["text","toggle","radio","default","submenu",undefined].includes(item.type))
-                throw Error("Unsupported menu item: " + item.type);
-            const node = element("bp-menu-item");
-            node.id = item.id || "";
-            node.role = "menuitem";
-            node.appendChild(element("", item.label));
-            if (item.checked || item.active) {
-                const mark = element("", "\u2713");
-                mark.style.width = "16px";
-                node.appendChild(mark);
-            }
-            if (item.type === "submenu") {
-                const arrow = element("", "\u203a");
-                arrow.style.width = "14px";
-                node.appendChild(arrow);
-                node.appendChild(menu.buildMenu(item.items ?? item.children ?? [])());
-            }
-            if (item.disabled) {
-                node.disabled = true;
-                node.style.color = "#85858e";
-            }
-            else node.onclick = event => {
-                try { item.action?.(event); }
-                finally { if (!item.dontCloseOnAction) menu.close(); }
-            };
-            return node;
-        },
-        buildMenu(items) {
-            return () => {
-                const node = element("bp-menu");
-                node.role = "menu";
-                for (const item of items) if (item) node.appendChild(menu.buildItem(item));
-                return node;
-            };
-        },
-        open(event, render, options = {}) {
-            event?.preventDefault?.();
-            menu.close();
-            const node = typeof render === "function" ? render({onClose:menu.close}) : render;
-            node.close = () => {
-                if (document.popup !== node) return;
-                delete document.popup;
-                options.onClose?.();
-            };
-            document.popup = node;
-        },
-        close() { document.popup?.close(); }
-    };
+    // Resolve the renderer only when an add-on actually uses menus.
+    const menu = Object.fromEntries(["buildItem", "buildMenu", "open", "close", "patch", "unpatch"]
+        .map(name => [name, (...args) => react().menus.api[name](...args)]));
 )JS"
 #include "toasts.inc"
 #include "file_inputs.inc"
@@ -2413,6 +2380,7 @@ R"JS(
     const react = () => {
         if (!renderer) {
             renderer = globalThis.VencordHost?.loadReact?.() ?? loadReact();
+            if (renderer.menus) renderer.menus.retire = patches.retire;
             // The bundler's namespace contains read-only getters. Expose
             // the actual worker-local module to Patcher and Webpack lookups.
             const exports = renderer.React.default;
@@ -2445,6 +2413,18 @@ R"JS(
     Object.defineProperty(Api, "Commands", {get: () => sharedCommands ??= commandWindow().scope()});
     Api.DOM = dom.scope();
     globalThis.BdApi = window.BdApi = Api;
+    // A link consumes one input gesture at the native boundary. Encode
+    // spaces and Unicode once, preserving existing % escapes. There is
+    // no browser object and no opportunity to navigate the host window.
+    function openLink(url, target = "_blank") {
+        if (target !== "_blank" || typeof url !== "string" || !url.startsWith("https://") ||
+            url.length > 2048 || /[\u0000-\u001f\u007f]/.test(url)) return null;
+        const uri = url.replace(/ |[^\x00-\x7f]+/gu, encodeURIComponent);
+        if (!globalThis.BetterPhoenixUI.open(uri)) Api.UI.showToast("This link is unavailable.");
+        return null;
+    }
+    globalThis.open ??= openLink;
+    window.open ??= openLink;
     // This function changes only local worker state. It cannot affect native
     // calls, route IPC, identify members or read any remote channel.
     Object.defineProperty(document, Symbol.for("betterphoenix.voice"), { value: flux.voice });
@@ -2529,7 +2509,8 @@ R"JS(
         JS_NewCFunction(ctx,bpWatchMotion,"watchMotion",1),
         JS_NewStringLen(ctx,bp::css::neutral::address.data(),bp::css::neutral::address.size()),
         JS_NewCFunction(ctx,bpStylesChanged,"stylesChanged",0),
-        JS_NewCFunction(ctx,bpRoundingChanged,"roundingChanged",1)
+        JS_NewCFunction(ctx,bpRoundingChanged,"roundingChanged",1),
+        JS_NewCFunction(ctx,reportPending,"reportPending",1)
     };
     JSValue result = JS_Call(ctx, factory, JS_UNDEFINED, static_cast<int>(std::size(args)), args);
     for (auto& arg : args) JS_FreeValue(ctx, arg);
@@ -3878,7 +3859,11 @@ void JsCompatRuntime::tick() {
             if (i->popup.tick(i->context, i->global, i->overlay, client, i->snapshot.cover.get(),
                               i->userCss, i->panelDirty, i->userAction, menuDpi, i->composed(),scaledParent))
                 i->panelDirty = true;
-            if (!i->popup.active() && i->keyboard && clientPid!=GetCurrentProcessId() && GetFocus()!=i->overlay)
+            // Returning to an owned edit keeps the field and its selection
+            // active. Blurring it here would drop the next context menu.
+            const auto focus=GetFocus();
+            if (!i->popup.active() && i->keyboard && clientPid!=GetCurrentProcessId() &&
+                focus!=i->overlay && (!focus || focus!=i->editor.window()))
                 i->endFocus();
         }
         const float scale = std::clamp(dpi, 96u, 480u) / 96.f;
@@ -3910,7 +3895,11 @@ void JsCompatRuntime::tick() {
                 i->clearLayer();
                 return;
             }
-            const bool interactive = dialogId || !i->hitRegions.empty();
+            if (i->buttonPress.retired(i->hitRegions) && !i->draggingItem) {
+            i->resetPointer();
+            i->requestInputFrame();
+        }
+        const bool interactive = dialogId || !i->hitRegions.empty();
             // Decide when opening the dialog. Keep the input owner stable
             // through nested modals, DPI changes, editor focus and fallback.
             const bool modalInput=dialogId && (i->dialogInput ||
@@ -3990,7 +3979,7 @@ void JsCompatRuntime::tick() {
             }
             if (i->popup.active() && !i->popup.follow(target,origin)) i->popup.close(i->context,i->global);
             i->editor.place(i->overlay,i->hitRegions);
-            if (i->popup.active() || i->editor.window() || i->pressed>=0) i->tooltip.close();
+            if (i->popup.active() || i->editor.window() || i->buttonPress.held()) i->tooltip.close();
             else i->tooltip.update(i->overlay,target,i->hint,client,origin,i->composed() ? SIZE{width,height} : SIZE{});
             if (i->popup.active() || !i->hint.text.empty()) i->clipTransient();
         }

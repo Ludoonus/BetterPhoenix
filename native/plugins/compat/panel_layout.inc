@@ -110,6 +110,16 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage) => {
         hover=path;
         document.hoveredElements=path ? new WeakSet(path) : undefined;
     }
+    const activeKey=Symbol.for("betterphoenix.active");
+    let pressedNodes, activeRules=false;
+    function setPressed(id) {
+        const path=id ? hits.find(h=>h.pointerId===id)?.path : undefined;
+        if (!path && !pressedNodes) return false;
+        if (document[activeKey]===pressedNodes) delete document[activeKey];
+        pressedNodes=path ? new WeakSet(path) : undefined;
+        if (pressedNodes) document[activeKey]=pressedNodes;
+        return activeRules;
+    }
     const controlIds = new WeakMap();
     let nextControlId = 1, focused = null;
     const menuCss = [
@@ -123,6 +133,7 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage) => {
     const sides = ["top", "right", "bottom", "left"];
 )panel"
 #include "panel_border.inc"
+#include "panel_shadow.inc"
 R"panel(    function declarations(entries) {
         const normal=Object.create(null), important=Object.create(null);
         for (let [name, value] of entries) {
@@ -133,6 +144,7 @@ R"panel(    function declarations(entries) {
             const result=/!important$/i.test(value) ? important : normal;
             value=value.replace(/\s*!important$/i,"");
             if (name.startsWith("border") && setBorder(result,name,value)) continue;
+            if (name==="box-shadow" && !value.includes("var(") && !shadowParts(value)) continue;
             if (name==="flex" && !value.includes("var(")) { flexDeclaration(result,value); continue; }
             // white-space and text-wrap set the same wrapping longhand.
             // Resolve their order before inheritance, including !important.
@@ -168,7 +180,8 @@ R"panel(    function declarations(entries) {
 #include "selectors.inc"
 #include "panel_grid.inc"
 #include "panel_flex.inc"
-R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>hover?.includes(node),true);
+R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>hover?.includes(node),true,
+        node=>pressedNodes?.has(node));
     // Pseudo-elements participate in the stylesheet cascade only. Match the
     // originating field with the normal selector engine, without creating a
     // queryable node or changing the field's own style and hit rectangle.
@@ -330,6 +343,8 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
         const n = parseFloat(v);
         if (!Number.isFinite(n)) return fallback;
         const value = v.endsWith("vw") ? n*window.innerWidth/100 : v.endsWith("vh") ? n*window.innerHeight/100 :
+            v.endsWith("vmax") ? n*Math.max(window.innerWidth,window.innerHeight)/100 :
+            v.endsWith("vmin") ? n*Math.min(window.innerWidth,window.innerHeight)/100 :
             v.endsWith("%") ? n*basis/100 : v.endsWith("rem") ? n*16 : v.endsWith("em") ? n*em : n;
         return Math.max(-4096, Math.min(4096,value));
     }
@@ -901,10 +916,13 @@ R"panel(    function orderedChildren({children,style}) {
             return;
         }
         const radius=pixels(s["border-radius"],fs,w);
+        const shadows=s["box-shadow"] && shadowParts(s["box-shadow"]);
+        if (shadows?.length) drawShadows(shadows,false,item,rect,radius,ops);
         if (background) ops.push([0,...rect,background,radius]);
         const image=s["background-image"];
         if (image?.length<=512 && /^linear-gradient\(/i.test(image))
             ops.push([6,...rect,0,radius,image]);
+        if (shadows?.length) drawShadows(shadows,true,item,rect,radius,ops);
         if (item.border && item.border.inks.some(Boolean))
             ops.push([7,...rect,radius,...item.border.sizes,...item.border.inks]);
         const field=item.field!==undefined || item.file;
@@ -938,7 +956,9 @@ R"panel(    function orderedChildren({children,style}) {
         if (item.range || field || !enabled) dragId=0;
         const interactive = enabled && (action||context||focusable||dragSource||hoverSelectors(node).some(test=>test(node)));
         if (exposed && !item.inert && item.pointer!=="none" && (hint||interactive)) {
-            if ((item.range||focusable||dragSource) && !controlIds.has(node)) controlIds.set(node,nextControlId++);
+            // Preserve a pointer identity even for an unfocusable, styled
+            // target. Only focusable items join the accessibility tree.
+            if (!controlIds.has(node)) controlIds.set(node,nextControlId++);
             if (dragSource) dragId=controlIds.get(node);
             const id=focusable ? controlIds.get(node) : 0;
             const inputCheck=tag==="INPUT" && props.type==="checkbox";
@@ -955,7 +975,7 @@ R"panel(    function orderedChildren({children,style}) {
                 String(props["aria-label"]||props.title||legend?.text||dateLabels[item.dateKind]).slice(0,256) :
                 controlName(item)||legend?.text||"") : "";
             const hit={x,y,w,h,node,path,column,order:item.order,branch:item.branch,submenu:item.submenu,action:enabled&&action,context:enabled&&context,tab,tabList,id,role,value,
-                dragId,
+                dragId,pointerId:enabled ? controlIds.get(node) : 0,
                 hand:enabled && (action || dragSource || s.cursor==="pointer"),label,inputCheck,range:enabled&&item.range?controlIds.get(node):0};
             if (visible) {
                 Object.assign(hit,visible);
@@ -1032,6 +1052,12 @@ R"panel(    // The native painter rotates around the text box center. Include
     // the corners in clipping and in any parent opacity group.
     function inkRect(op) {
         const x=op[1], y=op[2], w=op[3], h=op[4];
+        if (op[0]===11 && !op[11]) {
+            // Allow for the renderer's complete blur kernel when cropping
+            // a passive frame or fading a whole subtree.
+            const pad=op[10]+(op[9] ? 2*op[9]+3 : 0);
+            return [x+op[7]-pad,y+op[8]-pad,x+op[7]+w+pad,y+op[8]+h+pad];
+        }
         if (op[0]!==1 || !op[15]) return [x,y,x+w,y+h];
         const a=op[15]*Math.PI/180, c=Math.abs(Math.cos(a)), s=Math.abs(Math.sin(a));
         const dx=(c*w+s*h-w)/2, dy=(s*w+c*h-h)/2;
@@ -1193,6 +1219,7 @@ R"panel(    // The native painter rotates around the text box center. Include
         if (!update) return;
         const sorted=conditions.length ? compiled.filter(r=>!r.media || r.media.active) : compiled;
         rules=matcher.index(sorted);
+        activeRules=sorted.some(r=>r.active);
         colors.clear();
         hoverSelectors=matcher.index([...new Set(sorted.flatMap(r=>r.hovers))]);
     }
@@ -1216,7 +1243,7 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         matcher.beginPass();
         ++surface.revision;
         surface.dx=surface.dy=0;
-        if(popup && popupRoot!==document.popup) { popupRoot=document.popup; menuPath=[]; setHover(undefined); }
+        if(popup && popupRoot!==document.popup) { popupRoot=document.popup; menuPath=[]; setHover(undefined); setPressed(0); }
         const css=(detached?detached.baseCss:popup?menuCss:"")+document.head.childNodes.filter(n=>n.tagName==="STYLE").map(n=>n.textContent).join("\n");
         if(css.length>131072) throw Error("Stylesheet too large");
         useRules(css,overrides,reduced);
@@ -1224,6 +1251,7 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         if (next!==dialog) {
             if (scroll) scroll.focus=focused;
             setHover(undefined);
+            setPressed(0);
             dialog=next;
             scroll=undefined;
             if (dialog) {
@@ -1367,7 +1395,8 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         }
         if (ops.some(op=>op[0]===4)) boundGroups(ops);
         return [Math.ceil(surfaceHeight),ops,hits.map(r=>[r.x,r.y,r.x+r.w,r.y+r.h,r.range,
-            r.id,r.label,r.role,r.value,focused===r.node?1:0,r.hand?1:0,r.dragId||0,r.preview?1:0]),moving?1:0,tooltip(),placement,dialog && scroll.limit>0 ? 1 : 0,
+            r.id,r.label,r.role,r.value,focused===r.node?1:0,r.hand?1:0,r.dragId||0,r.preview?1:0,
+            r.forward?.pointerId??r.pointerId]),moving?1:0,tooltip(),placement,dialog && scroll.limit>0 ? 1 : 0,
             passive && !hits.length && ops.every(op=>op[0]===1) ? 1 : 0,passive && !hits.length ? 1 : 0];
     }
 )panel"
@@ -1449,7 +1478,8 @@ R"panel(    function send(node,prop,value) {
         }
         if (hit.dateKind) return [hit.id,19,0,0,hit.font,hit.dateKind,hit.seconds?1:0,props.required?1:0];
         const selection=canSelect(hit) ? (document.bpEditorPreview?.field===node ? 2 : 1) : 0;
-        return [hit.id,Math.min(4096,Math.max(1,Number(props.maxLength)||4096)),node.tagName==="TEXTAREA"?1:0,selection,hit.font];
+        const mode = selection && hit.context ? selection | 4 : selection;
+        return [hit.id,Math.min(4096,Math.max(1,Number(props.maxLength)||4096)),node.tagName==="TEXTAREA"?1:0,mode,hit.font];
     }
     function finishFiles(id,paths,failed) {
         const hit=hits.find(h=>h.id===id && h.role==="file");
@@ -1640,12 +1670,21 @@ R"panel(    function keyboard(key,id) {
         return true;
     }
     function event(x,y,type,rangeId=0,draftEnd) {
+        if (type==="press") return setPressed(rangeId);
         if (type.startsWith("key:")) return keyboard(type.slice(4),rangeId);
         if (type==="dragcancel") return finishDrag(x,y,false);
         if (!popupRoot && dialog!==document.bpDialog) return finishDrag(x,y,false);
         if (type==="dragstart" || type==="dragover" || type==="drop") return dragEventAt(x,y,type,rangeId);
         if (type==="files") return finishFiles(rangeId,x,y);
         if (type==="selection") return fieldSelection(rangeId,y,x,draftEnd);
+        if (type==="fieldmenu") {
+            const hit=hits.find(h=>h.id===rangeId && h.context);
+            if (!canSelect(hit) || document.getSelection()?.anchorNode!==hit.node ||
+                document.getSelection().isCollapsed) return false;
+            send(hit.node,"onContextMenu",{type:"contextmenu",target:hit.node,currentTarget:hit.node,
+                button:2,clientX:x,clientY:y,detail:0,preventDefault() {}});
+            return !!document.popup;
+        }
         if (type==="edit") return finishEdit(rangeId,x,y);
         if(rangeId) {
             const active=hits.find(h=>h.range===rangeId);

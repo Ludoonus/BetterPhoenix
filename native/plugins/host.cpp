@@ -173,6 +173,7 @@ struct PluginHost::Impl {
     compat::PluginCatalog catalog;
     compat::ThemeCatalog themes;
     compat::PluginRequests requests;
+    std::function<void(unsigned)> pendingModules;
     std::function<void(bool,bool)> commandWindow;
     std::function<bool()> settingsShortcut;
     bool workerRegistry = false;
@@ -537,6 +538,15 @@ void PluginHost::setSettingsShortcut(std::function<bool()> request) {
     impl_->settingsShortcut=std::move(request);
 }
 
+void PluginHost::setPendingModules(std::function<void(unsigned)> notify) {
+    impl_->pendingModules=std::move(notify);
+}
+
+unsigned PluginHost::pendingModules(const std::wstring& id) const {
+    const auto it=impl_->workers.find(id);
+    return it==impl_->workers.end()?0u:it->second->pendingModules();
+}
+
 void PluginHost::setCommandWindow(std::function<void(bool,bool)> notify) {
     impl_->commandWindow=std::move(notify);
 }
@@ -691,7 +701,8 @@ bool PluginHost::loadModule(const std::wstring& id, bool settingsOnly) {
         if (settingsOnly) runtime->enableSettingsOnly();
         else {
             runtime->setPluginRequests(impl_->requests);
-            runtime->setCommandWindow(impl_->commandWindow);
+            runtime->setPendingModules(impl_->pendingModules);
+        runtime->setCommandWindow(impl_->commandWindow);
             if (p->singleFile && vencord::generated(p->entryFile))
                 runtime->setSettingsShortcut(impl_->settingsShortcut);
         }

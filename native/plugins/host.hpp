@@ -59,6 +59,7 @@ struct PluginInfo {
     bool available = false;  // valid, uniquely identified package
     bool enabled = false;    // persisted state
     bool running = false;    // this session
+    unsigned pendingModules = 0; // In-memory status only. Never persisted.
     std::wstring status;     // human-readable last outcome
     HMODULE module = nullptr;
     BPHPluginEntryFn entry = nullptr;
@@ -118,6 +119,8 @@ public:
     LONG takeSettingsTicket(const std::wstring& id);
     void setSettingsShortcut(std::function<bool()> request);
     std::wstring shortcutSource(const std::wstring& id) const;
+    void setPendingModules(std::function<void(unsigned)> notify);
+    unsigned pendingModules(const std::wstring& id) const;
     void setCommandWindow(std::function<void(bool,bool)> notify);
     LONG commandRevision(const std::wstring& id) const;
     bool hasCommands(const std::wstring& id) const { return commandRevision(id)!=0; }

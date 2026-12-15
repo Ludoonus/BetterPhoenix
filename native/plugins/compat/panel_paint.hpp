@@ -12,6 +12,7 @@
 #include "../../css_gradient.hpp"
 #include "../../css_font.hpp"
 #include "panel_tooltip.hpp"
+#include "panel_shadow.hpp"
 #include "svg_arc.hpp"
 #include "../music.hpp"
 #include "../../../vendor/quickjs-ng/quickjs.h"
@@ -612,7 +613,34 @@ struct HitArea : RECT {
     bool focused, hand;
     uint32_t dragId=0;
     bool preview=false;
+    uint32_t pointerId=0;
 };
+
+// Native captures can outlive a layout pass. An array index is valid only
+// until the next paint. Never transfer a release to a newly mounted node.
+struct PointerPress {
+    uint32_t target{},reported{};
+    bool secondary{},preview{};
+    bool held() const { return target!=0; }
+    bool pending() const { return reported!=(secondary ? 0u : target); }
+    uint32_t consume() { return reported=secondary ? 0u : target; }
+    void clear() { target=0; }
+    void start(const std::vector<HitArea>& areas,int index,bool right=false) {
+        const auto* hit=index<0 ? nullptr : &areas[static_cast<size_t>(index)];
+        target=hit ? hit->pointerId : 0;
+        secondary=right;
+        preview=hit && hit->preview;
+    }
+    bool over(const std::vector<HitArea>& areas,int index) const {
+        return held() && index>=0 && areas[static_cast<size_t>(index)].pointerId==target;
+    }
+    bool retired(const std::vector<HitArea>& areas) const {
+        return held() && std::none_of(areas.begin(),areas.end(),[&](const auto& hit){
+            return hit.pointerId==target && !IsRectEmpty(&hit);
+        });
+    }
+};
+
 
 inline std::wstring controlText(const Value& field) {
     const auto text=field.text();
@@ -722,7 +750,10 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
     struct Group { unsigned alpha; size_t offset, row; std::vector<uint8_t> backdrop; };
     const size_t stride=static_cast<size_t>(width)*4;
     std::vector<Group> groups;
-    std::vector<Gdiplus::GraphicsState> clips;
+    struct SavedClip { Gdiplus::GraphicsState state; shadow::Clip bounds; };
+    std::vector<SavedClip> clips;
+    shadow::Clip visible{0,0,width,h};
+    shadow::Frame shadows;
     size_t budget = 16 * 1024 * 1024;
     for (uint32_t i = 0; i < count; i++) {
         const auto op = ops.at(i);
@@ -733,12 +764,22 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
             if (clips.size()>=48) return false;
             const Gdiplus::RectF r(op.number(1),op.number(2),op.number(3),op.number(4));
             if (!(r.Width>0 && r.Height>0)) return false;
-            clips.push_back(g.Save());
+            clips.push_back({g.Save(),visible});
+            // Keep the same nested clipping stack for raw premultiplied pixels.
+            const auto edge=[scale](float v){return static_cast<int>(std::ceil(v*scale-.5f));};
+            visible={std::max(visible.left,edge(r.X)),std::max(visible.top,edge(r.Y)),
+                     std::min(visible.right,edge(r.GetRight())),std::min(visible.bottom,edge(r.GetBottom()))};
             if (g.GetLastStatus()!=Gdiplus::Ok || g.SetClip(r,Gdiplus::CombineModeIntersect)!=Gdiplus::Ok)
                 return false;
         } else if (kind == 10) {
-            if (clips.empty() || g.Restore(clips.back())!=Gdiplus::Ok) return false;
+            if (clips.empty() || g.Restore(clips.back().state)!=Gdiplus::Ok) return false;
+            visible=clips.back().bounds;
             clips.pop_back();
+        } else if (kind==11) {
+            const auto px=[&](uint32_t n){return op.number(n)*scale;};
+            g.Flush(Gdiplus::FlushIntentionSync);
+            shadows.layer(out.data(),width,visible,{px(1),px(2),px(3),px(4),px(6)},op.at(5).u32(),
+                          px(7),px(8),px(9),px(10),op.at(11).u32()!=0);
         } else if (kind == 4) {
             // Include a physical pixel on each side for antialiasing. Copy
             // only the pixels that this subtree can touch in the viewport.
@@ -797,7 +838,7 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
             SetRectEmpty(&rect);
         }
         regions.push_back({rect,region.at(4).u32(),control,
-            controlText(region.at(6)),controlText(region.at(8)),region.at(7).text(),region.at(9).u32()!=0,region.at(10).u32()!=0,region.at(11).u32(),region.at(12).u32()!=0});
+            controlText(region.at(6)),controlText(region.at(8)),region.at(7).text(),region.at(9).u32()!=0,region.at(10).u32()!=0,region.at(11).u32(),region.at(12).u32()!=0,region.at(13).u32()});
     }
     if (!regions.empty()) {
         g.Flush(Gdiplus::FlushIntentionSync);

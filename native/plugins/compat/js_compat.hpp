@@ -63,6 +63,10 @@ public:
     void setSettingsShortcut(std::function<bool()> request) { settingsShortcut_=std::move(request); }
     bool hasSettingsShortcut() const { return !settingsOnly() && static_cast<bool>(settingsShortcut_); }
     bool requestUserSettings() { return hasSettingsShortcut() && settingsShortcut_(); }
+    void setPendingModules(std::function<void(unsigned)> notify) { pendingModules_=std::move(notify); }
+    void reportPendingModules(unsigned count) {
+        if (pendingModules_ && !settingsOnly() && count<=128) pendingModules_(count);
+    }
     void setCommandWindow(std::function<void(bool,bool)> notify) { commandWindow_=std::move(notify); }
     // A module may register at evaluation time. Keep those registrations in
     // its own realm without publishing a picker or allowing a command request.
@@ -169,6 +173,7 @@ private:
     void deliverMedia();
     ThemeCatalog* themes_ = nullptr;
     PluginRequests requests_;
+    std::function<void(unsigned)> pendingModules_;
     std::function<void(bool,bool)> commandWindow_;
     std::function<bool()> settingsShortcut_;
     const PluginCatalog* catalog_ = nullptr;

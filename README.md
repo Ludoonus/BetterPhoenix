@@ -43,10 +43,13 @@ Already installed? Choose **Updates → Check now**, then **Restart to update**.
 | [Quick CSS](docs/GETTING_STARTED.md#give-plugin-panels-a-shared-palette) | Reuse [older theme colors](docs/VENCORD_COMPAT.md#theme-variable-names), [check matching rules](docs/GETTING_STARTED.md#check-plugin-selectors), [change plugin fonts](docs/GETTING_STARTED.md#change-plugin-fonts), adjust [transparency](docs/GETTING_STARTED.md#panel-and-border-transparency) or [use a gradient](docs/GETTING_STARTED.md#use-a-css-gradient) as your wallpaper. |
 | [BetterDiscord](docs/LOCAL_PLUGINS.md#bring-your-betterdiscord-folder) | Choose **Discover → Browse BetterDiscord**, drop trusted scripts onto **Plugins** or use **Import folder**. Check [Details](docs/LOCAL_PLUGINS.md#review-a-plugin-before-enabling-it) for access and dependencies before enabling anything. |
 | [Vencord](docs/LOCAL_PLUGINS.md#browse-vencord) | Choose **Plugins → Browse Vencord** and filter by startup result. You can also import a [repository ZIP](docs/LOCAL_PLUGINS.md#install-from-a-zip) or [source folder](docs/LOCAL_PLUGINS.md#install-a-vencord-plugin). |
+| [Text actions](docs/LOCAL_PLUGINS.md#search-selected-text) | Select text in a local draft. Open the plugin’s search menu with a right-click or Shift+F10. |
 
 [![Vencord catalog in BetterPhoenix, with startup results and the install button](assets/screenshots/plugin-browser.png)](docs/LOCAL_PLUGINS.md#browse-vencord)
 
 Use a [theme’s wallpaper effects](docs/GETTING_STARTED.md#wallpaper-filters) or [give a plugin a shortcut](docs/LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut). Each approved shortcut belongs to one plugin file and works while the selected Phoenix window has focus. [Set up an original Vencord keyboard listener](docs/LOCAL_PLUGINS.md#vencord-keyboard-listeners).
+
+Try [a pressed button with a focus ring](docs/GETTING_STARTED.md#show-a-pressed-button) or [search selected text in a local draft](docs/LOCAL_PLUGINS.md#search-selected-text). If an add-on starts with missing features, [check its status](docs/LOCAL_PLUGINS.md#check-a-plugins-status) in **Plugins → Details**.
 
 ## Plugin compatibility
 
@@ -59,14 +62,14 @@ BetterPhoenix runs original plugin code in separate QuickJS workers. New install
 | Ordinary startup and shutdown | 23 / 168 |
 | Starts when a [voice control is visible](docs/LOCAL_PLUGINS.md#show-call-duration) | 1 / 168 |
 | Registered and removed a [keyboard listener](docs/LOCAL_PLUGINS.md#vencord-keyboard-listeners) | 2 / 168 |
-| Additional entries with a [local draft](docs/LOCAL_PLUGINS.md#use-a-local-draft) | 6 / 168 |
+| Additional entries with a [local draft](docs/LOCAL_PLUGINS.md#use-a-local-draft) | 7 / 168 |
 | Settings editors with controls, tested separately | 97 / 168 |
 
-The 32 successful start and stop cycles include six local drafts, two keyboard listeners and one voice panel. Individual actions still need a working Phoenix connection. [See each plugin’s result](docs/research/VENCORD_RUNTIME.tsv), [verified behavior](docs/IMPLEMENTATION_STATUS.md) and [compatibility goals](PLAN.md#what-counts-as-compatible).
+The 33 successful start and stop cycles include seven local drafts, two keyboard listeners and one voice panel. Individual actions still need a working Phoenix connection. [See each plugin’s result](docs/research/VENCORD_RUNTIME.tsv), [verified behavior](docs/IMPLEMENTATION_STATUS.md) and [compatibility goals](PLAN.md#what-counts-as-compatible).
 
 - [SpotifyControls](docs/LOCAL_PLUGINS.md#choose-a-music-source) uses the original component. [A local Windows player](docs/IMPLEMENTATION_STATUS.md#playlist-controls) confirmed pause, seek, resume, next, both Previous actions, shuffle and repeat. Real Spotify playback remains unverified. The panel can still cover channels or appear above voice controls [during a call](docs/VENCORD_COMPAT.md#placement-in-phoenix).
 - [Original settings](docs/LOCAL_PLUGINS.md#try-the-original-color-and-voice-editors) include [ClientTheme’s color picker](docs/GETTING_STARTED.md#use-an-original-plugin-to-change-colors) and VcNarrator’s voice list. [File prompts](docs/LOCAL_PLUGINS.md#share-files-with-a-plugin) tell you which plugin requested a file and what it will receive.
-- [Local drafts](docs/LOCAL_PLUGINS.md#use-a-local-draft) run the original CharacterCounter, PreviewMessage, SendTimestamps, SilentMessageToggle, TextReplace and Unindent actions. Choose **Open draft** to try one in a private window. You decide what to copy into Discord.
+- [Local drafts](docs/LOCAL_PLUGINS.md#use-a-local-draft) run the original CharacterCounter, PreviewMessage, ReplaceGoogleSearch, SendTimestamps, SilentMessageToggle, TextReplace and Unindent actions. Choose **Open draft** to try one in a private window. You decide what to copy into Discord.
 - [BetterDiscord visuals](docs/LOCAL_PLUGINS.md#plugin-documents-and-animation) can follow window focus and visibility, animate text and respond to CSS transitions.
 - [Notices](docs/VENCORD_COMPAT.md#notices), [toasts](docs/VENCORD_COMPAT.md#toast-messages) and [in-app notifications](docs/VENCORD_COMPAT.md#in-app-notifications) support a subset of both plugin APIs.
 - Most Discord layout selectors and plugins that depend on unavailable Discord internals, including SpotifyCrack, remain unsupported.

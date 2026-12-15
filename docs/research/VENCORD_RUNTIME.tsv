@@ -112,7 +112,7 @@ quickReply	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoe
 reactErrorDecoder	pass	pass	pass	none	0	none	-
 readAllNotificationsButton	pass	failed	-	-	-	none	Could not start the plugin. Error: No Phoenix server list connection. Server list extensions are unavailable.
 relationshipNotifier	pass	pass	pass	available	0	controls	-
-replaceGoogleSearch	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: message. This plugin needs a Discord menu connection.
+replaceGoogleSearch	pass	draft	pass	available	0	controls	-
 replyTimestamp	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 revealAllSpoilers	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 reverseImageSearch	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches

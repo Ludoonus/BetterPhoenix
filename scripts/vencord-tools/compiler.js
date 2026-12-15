@@ -195,7 +195,7 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
     const sources = new Map();
     const modules = new Map();
     let metadata, media = false, control = false;
-    let usesConstants = false, usesPattern = false, usesDraftStore = false, usesMessageStore = false;
+    let usesConstants = false, usesPattern = false, usesDraftStore = false, usesMessageStore = false, readsSelection = false;
     function resolve(from, specifier) {
         if (specifier === "~plugins") return specifier;
         if (Object.hasOwn(libraries, specifier)) {
@@ -301,12 +301,17 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
                 }
                 item.code = cached?.[1] ?? transform(esm, { transforms: ["imports"], disableESTransforms: true, filePath: file }).code;
                 if (shared && !cached) sharedTranslation(file, esm, item.code);
-                if (file === entry || /\b(?:SPOTIFY_PLAYER_STATE|vcSpotifyMarker|SpotifyStore|MessageStore)\b/.test(esm)) {
+                if (file === entry || /\b(?:SPOTIFY_PLAYER_STATE|vcSpotifyMarker|SpotifyStore|MessageStore|getSelection)\b/.test(esm)) {
                     tokens ??= parseSyntax(esm, false, false, false).tokens;
                     if (file === entry) metadata = definition(esm, file, tokens);
                     const token = i => tokens[i] ? esm.slice(tokens[i].start, tokens[i].end) : "";
                     for (let i = 0; i < tokens.length; ++i) {
                         const key = token(i);
+                        // Discover native selection consumers from executable tokens.
+                        // Comments, strings and erased type declarations do not opt in.
+                        if (key === "getSelection" && (token(i+1) === "(" || token(i+1) === "?.") &&
+                            (token(i-1) === "." || token(i-1) === "?.") &&
+                            ["document","window","globalThis"].includes(token(i-2))) readsSelection = true;
                         // Only a value import or literal store lookup requests media.
                         // Type-only imports have already been erased by Sucrase.
                         if ((key === "SpotifyStore" || key === "MessageStore") && token(i-1) !== "as" &&
@@ -380,8 +385,10 @@ globalThis.compilePlugin = function(entry, folder = "", repository = false, revi
     const files = [...modules].map(record);
     const label = /^[\w-][\w.-]{0,119}$/.test(folder) ? folder : "";
     let body = "globalThis.__bpSource = [" + JSON.stringify(main) + ",new Map([\n" + files.join(",\n") + "\n])," + JSON.stringify(label) +
-        (patterns.length || usesDraftStore || usesMessageStore ? "," + JSON.stringify(patterns) : "") +
-        (usesDraftStore || usesMessageStore ? "," + usesDraftStore : "") + (usesMessageStore ? ",true" : "") + "];\n";
+        (patterns.length || usesDraftStore || usesMessageStore || readsSelection ? "," + JSON.stringify(patterns) : "") +
+        (usesDraftStore || usesMessageStore || readsSelection ? "," + usesDraftStore : "") +
+        (usesMessageStore || readsSelection ? "," + usesMessageStore : "") +
+        (readsSelection ? ",true" : "") + "];\n";
 
     // A full Vencord checkout may provide its own setting editors. Resolve
     // them through the same bounded importer. Defer their module records,

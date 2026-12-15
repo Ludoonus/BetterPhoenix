@@ -2,6 +2,8 @@
 // Loaded on first access to React, in the same worker as the original plugin.
 import * as React from "react";
 import { statusSurfaces } from "./status-surfaces";
+import { createMenus } from "./bd-menu";
+import { spacing } from "./spacing";
 import { showNotice, clearNotices } from "./notices";
 import { alert, showConfirmationModal, clearModals } from "./modals";
 import { openSettings, buildSettingItem, buildSettingsPanel, showChangelogModal } from "./bd-settings";
@@ -60,15 +62,23 @@ const ReactDOM = {
 
 export function load(installEventHandler = true) {
     const surfaces = installEventHandler ? statusSurfaces() : undefined;
+    const menus = createMenus();
+    const margins = surfaces ? spacing() : undefined;
+    if (surfaces) {
+        surfaces.modules.push(menus.module, ["spacing", margins.names, spacing],
+            ["typography", { E:Components.Text }, Components.Text]);
+    }
     if (installEventHandler) document.commitEvent = (node, prop, value) => {
-        commit(() => node.props[prop](value));
+        menus.commit(() => commit(() => node.props[prop](value)));
         return true;
     };
     return {
-        React, ReactDOM, hooks, showNotice, alert, showConfirmationModal, surfaces,
+        React, ReactDOM, hooks, showNotice, alert, showConfirmationModal, surfaces, menus,
         get ReactUtils() { return require("./bd-react").ReactUtils; },
         openSettings, buildSettingItem, buildSettingsPanel, showChangelogModal, Components,
         dispose() {
+            menus.dispose();
+            margins?.remove();
             surfaces?.clear();
             clearModals();
             clearNotices();

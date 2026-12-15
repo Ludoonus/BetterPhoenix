@@ -6,6 +6,12 @@ Windows plugin panels follow the [open Phoenix window](GETTING_STARTED.md#start-
 
 ![Discover offers BetterDiscord and Vencord and accepts local add-ons](../assets/screenshots/discover.png)
 
+## Check a plugin’s status
+
+Select a plugin in **Plugins** and choose **Details**. **Waiting for components** means the plugin started and still has an open request for a component. The details show how many requests are pending. Other parts of the plugin can work while it waits.
+
+If the component becomes available or the plugin cancels its requests, the list returns to **Running** automatically. Some components only exist in the web client. A restart won’t add them. **Running** only confirms startup, so try the feature itself before relying on it.
+
 ## Browse BetterDiscord
 
 Open **Discover → Browse BetterDiscord** to [find and review an add-on](GETTING_STARTED.md#browse-add-ons). The catalog lists community submissions. It does not certify native compatibility. The manager checks the listed GitHub revision and source filename, reads metadata and checks for duplicates before offering the import. It keeps the original source. Existing files are never replaced by a store download.
@@ -107,12 +113,31 @@ Open Phoenix and wait for **Plugins ready** in BetterPhoenix. You can try a plug
 | --- | --- |
 | CharacterCounter | Select part of a multiline draft and check the count. |
 | PreviewMessage | Type two lines, press Tab, then choose the eye button to preview your text. The button appears when the draft has content. |
+| ReplaceGoogleSearch | Select text, then [open the search menu](#search-selected-text) with Shift+F10 or right-click. |
 | SendTimestamps | Select text, choose **Insert Timestamp**, set a date and choose **Insert**. The timestamp replaces your selection. |
 | SilentMessageToggle | Turn on the silent button, then preview twice to see the one-use prefix reset. |
 | TextReplace | Configure a replacement, then compare the original and the preview. |
 | Unindent | Paste a fenced code block with indented lines. Try **Preview changes** and **Preview edit**. The plugin removes shared indentation and keeps the relative spacing. |
 
-Previews support text, code and timestamps. Attachments, Discord’s complete message formatting and changes to messages displayed in Discord remain unavailable. This window has no connection to Discord’s message history or live composer. It cannot submit, intercept, edit or delete messages. Each worker runs its own draft. A plugin that requires a real chat connection can still fail to start. Reimport older packages from the current catalog to pick up the updated shared host.
+Previews support text, code and timestamps. Attachments, Discord’s complete message formatting and changes to messages displayed in Discord remain unavailable. This window has no connection to Discord’s message history or live composer. It cannot submit, intercept, edit or delete messages. Each worker runs its own draft. A plugin that requires a real chat connection can still fail to start. The current shared host loads when you start an imported plugin. Reimport older packages if they lack the import metadata needed for a feature.
+
+### Search selected text
+
+Open Phoenix and wait for **Plugins ready**. Choose one add-on to try in its own draft.
+
+- **Vencord**. In **Browse Vencord → Local drafts**, install **ReplaceGoogleSearch** from the [tested archive](#browse-vencord). If you imported it with an older version of BetterPhoenix, reimport it so the compiler can record the plugin’s use of text selection.
+- **BetterDiscord**. Review [ADifferentSearch 1.2.10](https://github.com/AceLikesGhosts/bd-plugins/blob/73bfba8eb578c8b0ed9fdcd90156f8a555380e63/dist/ADifferentSearch/ADifferentSearch.plugin.js). Download the raw file as `ADifferentSearch.plugin.js` and drop it onto **Plugins**. Open **Configure** to set your search provider. If the plugin rejects the value of a preset, choose **Try full option** to give it the name and URL together. You can also enter both fields manually.
+
+<details>
+<summary>See the original BetterDiscord search provider settings</summary>
+
+![ADifferentSearch provider choices in the native Windows dialog](../assets/screenshots/text-search-settings.png)
+
+</details>
+
+Choose **Enable → Open draft**. Type a few words, select them and right-click the selection. You can also use **Shift+F10** or the Menu key. Choose a provider to open your default browser. **The provider receives the selected text.** Use sample text first. BetterPhoenix only opens HTTPS search links.
+
+Press **Esc** to dismiss the menu and keep your selection. Hold **Ctrl** while right-clicking for the standard Windows editing menu. Each plugin has its own window. This feature cannot read a chat, add actions to Discord’s message menu or send a message.
 
 ### Optional rule data
 

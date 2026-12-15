@@ -13,6 +13,8 @@
 #include "panel_svg_tests.hpp"
 #include "panel_image_tests.hpp"
 #include "panel_clip_tests.hpp"
+#include "panel_shadow_tests.hpp"
+#include "panel_press_tests.hpp"
 #include "media_query_tests.hpp"
 #include "runtime_heap_tests.hpp"
 #include "turn_budget.hpp"
@@ -45,6 +47,7 @@
 #include "passive_view_tests.hpp"
 #include "component_tests.hpp"
 #include "composer_tests.hpp"
+#include "bd_selection_tests.hpp"
 #include "application_start_tests.hpp"
 #include "server_list_tests.hpp"
 #include "user_settings_tests.hpp"
@@ -275,6 +278,12 @@ int main(int argc, char** argv) try {
     const bool pickFile=argc==2 && std::strcmp(argv[1],"--test-settings-picker")==0;
     if (pickFile || (argc==2 && std::strcmp(argv[1],"--test-settings-demo")==0)) {
         const auto ok=bp::test::originalSettingsDemo(client,pickFile);
+        DestroyWindow(client);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
+    if (argc==2 && std::strcmp(argv[1],"--test-bd-selection")==0) {
+        const auto ok=bp::test::originalTextActions(client);
         DestroyWindow(client);
         CoUninitialize();
         return ok ? 0 : 1;
@@ -1871,6 +1880,8 @@ int main(int argc, char** argv) try {
         if (!bp::test::panelVectorPaint(client,probe)) return 1;
         if (!bp::test::localImages(probe)) { std::puts("FAIL shared local images"); return 1; }
         if (!bp::test::panelOverflow(client,probe)) return 1;
+        if (!bp::test::panelPress(client,probe)) { std::puts("FAIL panel button activation"); return 1; }
+        if (!bp::test::panelShadows(client,probe)) { std::puts("FAIL panel shadows"); return 1; }
         if (!bp::test::responsivePanel(client,probe)) return 1;
         // An independent BetterDiscord root uses the same native SVG renderer.
         if (probe.debugRun(R"JS(
@@ -2384,7 +2395,7 @@ int main(int argc, char** argv) try {
                     {type:"group",items:[
                         {type:"text",label:"Disabled",disabled:true,action:()=>globalThis.result="wrong"},
                         {type:"separator"},
-                        {type:"toggle",label:"Mark read",active:true,action:()=>globalThis.result="read"},
+                        {type:"toggle",id:"select-row",label:"Mark read",active:true,action:()=>globalThis.result="read"},
                         {type:"submenu",label:"More",items:[
                             {type:"text",label:"Unavailable",disabled:true,action:()=>globalThis.result="wrong"},
                             {type:"submenu",label:"Folder",items:[
@@ -2408,8 +2419,9 @@ int main(int argc, char** argv) try {
         probe.enableNativePanel();
         if (!probe.start() || !probe.invokeLifecycle("start")) return 1;
         probe.tick();
+        probe.setPanelCss("#select-row{background-color:#0b4c7b!important}#select-row:active{background-color:#cb2690!important}");
         const auto popup = bp::test::openMenu(probe,client,22,14);
-        if (!popup) { std::puts("FAIL independent context menu"); return 1; }
+        if (!popup || !bp::test::heldMenu(probe,popup)) { std::puts("FAIL independent context menu press"); return 1; }
         SendMessageW(popup,WM_KEYDOWN,VK_DOWN,0);
         SendMessageW(popup,WM_KEYDOWN,VK_RETURN,0);
         probe.tick();
@@ -2417,6 +2429,7 @@ int main(int argc, char** argv) try {
             std::puts("FAIL independent context menu callback"); return 1;
         }
         const auto fallback=bp::test::panelFor(client);
+        probe.setPanelCss("");
         if (!parentFrames.capture(client,fallback)) { std::puts("FAIL independent menu parent frame"); return 1; }
         parentFrames.reader->acknowledge(GetTickCount64());
         probe.tick();

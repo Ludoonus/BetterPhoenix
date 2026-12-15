@@ -424,6 +424,8 @@ try {
         throw Error('Original command registration or local draft verification failed.');
       if (!commands.stdout.includes('PASS direct local draft open, original preview action, close, reopen and worker retirement'))
         throw Error('Draft button and original reply could not be verified.');
+      if (!commands.stdout.includes('PASS live local selection keyboard pointer original submenu focus restore disable and unchanged source'))
+        throw Error('Local selection actions did not retire with their worker.');
       console.log(commands.stdout.trim());
     }
     const input = path.join(temporary, 'settings-test');
@@ -438,7 +440,8 @@ try {
         !result.stdout.includes('PASS original server list ZIP import and unavailable connection rollback') ||
         !result.stdout.includes('PASS original user settings ZIP import and unavailable connection rollback') ||
         !result.stdout.includes('PASS original ViewRaw ZIP disabled import') ||
-        !result.stdout.includes('PASS original ReplaceGoogleSearch import and unavailable Phoenix menu rollback') ||
+        !result.stdout.includes('PASS original ReplaceGoogleSearch import, local draft and unchanged source') ||
+          !result.stdout.includes('PASS original message action with no selection path stays disabled') ||
         !result.stdout.includes('PASS original TextReplace and SilentMessageToggle local draft access and independent removal') ||
         !result.stdout.includes('PASS optional data prompt defaults to No, rejects corruption and keeps activation off') ||
         (approvedData && !result.stdout.includes('PASS original ClearURLs reads reviewed JSON and registers a local draft offline')) ||
@@ -504,10 +507,12 @@ try {
       { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
     if (!composer.stdout.includes('PASS original chat button native input keyboard multiline submit disabled cleanup reload'))
       throw Error('Unverified original composer lifecycle.');
-    for (const name of ['silentMessageToggle', 'characterCounter', 'textReplace', 'sendTimestamps', 'previewMessage', 'unindent', ...(approvedData ? ['clearURLs'] : [])]) {
+    for (const name of ['silentMessageToggle', 'characterCounter', 'textReplace', 'sendTimestamps', 'previewMessage', 'unindent', 'replaceGoogleSearch', ...(approvedData ? ['clearURLs'] : [])]) {
       if (!composer.stdout.includes('PASS original local draft ' + name + ' input, discard, reopen and disable'))
         throw Error('Unverified local draft interaction for ' + name);
     }
+    if (!composer.stdout.includes('PASS original selection menu native Unicode keyboard pointer and two captured links'))
+      throw Error('Unverified original actions on a native text selection.');
     console.log(composer.stdout.trim());
     const timingPage = await execute(audit, ['--test-timing-page'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
@@ -530,7 +535,7 @@ try {
       const evidence = await mkdtemp(path.join(base, 'dialog-frames-'));
       for (const name of ['dialog.png', 'editor-selection.png', 'editor-caret.png', 'timing.png',
         'draft-characterCounter.png', 'draft-textReplace.png', 'draft-sendTimestamps.png', 'draft-silentMessageToggle.png',
-        'draft-previewMessage.png', 'draft-unindent.png',
+        'draft-previewMessage.png', 'draft-replaceGoogleSearch.png', 'draft-unindent.png',
         ...(approvedData ? ['draft-clearURLs.png'] : [])]) {
         const frame = await readFile(path.join(temporary, name));
         await writeFile(path.join(evidence, name), frame, { flag: 'wx' });
@@ -544,6 +549,9 @@ try {
     ['--reply-factory', 'NoReplyMention.plugin.js',
       'de1e0e150271014fca31870043fc3d0200eb106f6bc85564e16cecb7c2edf448', '--test-reply-factory',
       'PASS original NoReplyMention factory metadata local action patch restore repeat and unavailable target'],
+    ['--bd-selection', 'ADifferentSearch.plugin.js',
+      '80665e525e3c6921b27b479174ac64f029a7ddd711f04c964aef53589d6ef2e8', '--test-bd-selection',
+      'PASS original BetterDiscord text actions, 100 menus, pointer, keyboard, wildcard, regex, cleanup'],
     ['--bd-voice', 'CallTimeCounter.plugin.js',
       'e168ad36d72bca544a49134d0e224ebe00dcc6b32d602bc4c6716a2c976c34ee', '--test-bd-voice',
       'PASS installed BetterDiscord CallTimeCounter link patch, elapsed pixels, selection, leave, rejoin and teardown'],
@@ -574,6 +582,26 @@ try {
         !result.stdout.includes('PASS original BetterDiscord file dialog cancel and selection of test-owned PNG'))
       throw Error('Unverified file selection.');
     console.log(result.stdout.trim());
+    if (flag === '--bd-selection') {
+      if (!result.stdout.includes('PASS original BetterDiscord component factory, native text fields, persisted and restored settings'))
+        throw Error('The original text settings did not survive reloading.');
+      if (capturePanel) {
+        const evidence = await mkdtemp(path.join(base, 'text-action-frames-'));
+        await writeFile(path.join(evidence, 'settings.png'), await readFile(path.join(temporary, 'bd-text-settings.png')), { flag: 'wx' });
+        console.log('Text action settings in ' + evidence);
+      }
+      if (args.includes('--live-plugins')) {
+        const ui = path.join(path.dirname(probe), 'desktop-ui-tests.exe');
+        const { folder, manager } = await isolated('text-actions', entry, bytes);
+        await install(path.join(folder, entry), manager);
+        const live = await execute(ui, [manager, '--live-bd-selection'],
+          { cwd: folder, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
+        if (!live.stdout.includes('PASS live BetterDiscord text selection, direct draft, focus return and disable with menu open') ||
+            !(await readFile(path.join(folder, 'data', 'plugins', entry))).equals(bytes))
+          throw Error('Live text menu verification failed.');
+        console.log(live.stdout.trim());
+      }
+    }
     if (flag === '--bd-voice' && args.includes('--vencord-zip')) {
       const layers = await execute(probe, ['--test-voice-stack'],
         { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
@@ -718,10 +746,11 @@ try {
         if (!panel.stdout.includes('PASS original clock labels 01:00 elapsed and 02:00 total') ||
             !panel.stdout.includes('PASS Phoenix paused slider matched the Windows player and provider') ||
             !panel.stdout.includes('PASS Phoenix original player legacy and current colors match and clear to resting pixels') ||
+            !panel.stdout.includes('PASS Phoenix button ring, pressed pixels, cancelled capture and unchanged playback') ||
             !panel.stdout.includes('PASS Phoenix original midpoint, hover track, thumb, pointer exit and unchanged account bounds'))
           throw Error('Missing native player seek, hover or pointer exit evidence.');
         const signature = Buffer.from('89504e470d0a1a0a', 'hex');
-        const images = ['paused', 'hover', 'restored', 'legacy', 'current', 'cleared'];
+        const images = ['paused', 'hover', 'restored', 'legacy', 'current', 'cleared', 'ring', 'pressed', 'cancelled'];
         const frameset = await Promise.all(images.map(async state => {
           const name = 'phoenix-' + state + '.png';
           const png = await readFile(path.join(frames, name));
@@ -729,13 +758,15 @@ try {
               !png.readUInt32BE(16) || !png.readUInt32BE(20)) throw Error('Invalid test panel image ' + name);
           return png;
         }));
-        const [paused, hover, restored, legacy, current, cleared] = frameset;
+        const [paused, hover, restored, legacy, current, cleared, ring, pressed, cancelled] = frameset;
         if (frameset.some(image => !paused.subarray(16, 24).equals(image.subarray(16, 24))))
           throw Error('The test panel changed size during hover or styling.');
         if (paused.equals(hover) || !paused.equals(restored))
           throw Error('Pointer exit must fully restore the paused image after hover.');
         if (paused.equals(legacy) || !legacy.equals(current) || !paused.equals(cleared))
           throw Error('Legacy and current colors must match and reset to the same image.');
+        if (paused.equals(ring) || ring.equals(pressed) || !ring.equals(cancelled))
+          throw Error('A cancelled press must restore the button ring and leave playback paused.');
         console.log('Test panel images in ' + frames);
       }
       console.log(panel.stdout.trim());

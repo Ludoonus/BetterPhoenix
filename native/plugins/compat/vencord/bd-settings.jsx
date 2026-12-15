@@ -26,7 +26,14 @@ const css = [
     ".bd-setting-selected,.bd-setting-selected:hover{background:var(--control-primary-background-default);",
     "color:var(--control-primary-text-default)}",
     ".bd-setting-options{display:flex;flex-direction:column;gap:4px;margin:6px 0 0}",
-    ".bd-setting-input{width:200px}",
+    ".bd-radio-option{display:flex;align-items:center;gap:10px;min-height:36px;padding:8px 12px;",
+    "background:var(--background-base-lowest);color:var(--text-default);border-radius:6px}",
+    ".bd-radio-option:hover{background:var(--background-mod-strong)}",
+    ".bd-radio-selected{background:var(--background-mod-subtle);color:var(--text-strong)}",
+    ".bd-radio-ring{height:18px;width:18px;padding:3px;border-radius:9px;border:2px solid var(--text-subtle)}",
+    ".bd-radio-selected .bd-radio-ring{border-color:var(--text-strong)}",
+    ".bd-radio-dot{height:8px;width:8px;border-radius:4px;background:var(--text-strong)}",
+    ".bd-setting-input{width:200px}.bd-setting-options>.bd-setting-input{width:100%}",
     ".bd-setting-area{min-height:84px;max-height:200px}",
     ".bd-switch{display:flex;align-items:center;width:44px;height:24px;border-radius:12px;",
     "padding:3px;background:#72767d}",
@@ -98,6 +105,8 @@ export function openSettings(plugin, name) {
     let panel;
     if (typeof content === "string") panel = <ElementPanel {...readForm(content)} />;
     else if (React.isValidElement(content)) panel = content;
+    else if (typeof content === "function" || content?.$$typeof === Symbol.for("react.memo") ||
+        content?.$$typeof === Symbol.for("react.forward_ref")) panel = React.createElement(content);
     else if (content?.nodeType === 1 && content.ownerDocument === document && !content.isConnected)
         panel = <ElementPanel node={content} />;
     else throw TypeError("This plugin needs a settings format that Phoenix cannot display yet.");
@@ -177,7 +186,8 @@ export function buildSettingItem(item) {
 function Choices({ item, value, disabled, change }) {
     return <ChoiceList options={item.options} selected={item.options.find(o => Object.is(o.value, value))}
         radio={item.type === "radio"} label={item.name} placeholder={item.placeholder}
-        disabled={disabled} select={change} className="bd-setting-options" optionClass="bd-setting-control"
+        disabled={disabled} select={change}
+        className={"bd-setting-options " + (item.className ?? "")} optionClass="bd-setting-control"
         selectedClass="bd-setting-selected" noteClass="bd-setting-note" />;
 }
 
@@ -332,18 +342,72 @@ function TextField({ item, value, disabled, change }) {
 
 // Standalone inputs keep React's controlled vs defaultValue distinction.
 // Using the same controls in both builders avoids a second settings store.
+// The public RadioInput sends a scalar. A handler written for a Discord
+// radio group may instead consume the full option object. Never replay a
+// failed callback automatically. Keep any explicit choice on this field.
+export function RadioInput(props) {
+    useStyle();
+    const { options = [], disabled, onChange, title, className = "" } = props;
+    const [internal, setInternal] = useState(() => props.defaultValue);
+    const [problem, setProblem] = useState(null);
+    const [fullOption, useFullOption] = useState(false);
+    const controlled = Object.hasOwn(props, "value");
+    const current = controlled ? props.value : internal;
+    function select(option, full) {
+        if (disabled || option.disabled) return;
+        try {
+            onChange?.(full ? option : option.value);
+            if (!controlled) setInternal(() => option.value);
+            if (full) useFullOption(true);
+            setProblem(null);
+        } catch (error) {
+            setProblem({ value:option.value, retry:!full && error instanceof TypeError,
+                message:String(error?.message ?? error).slice(0, 160) });
+        }
+    }
+    return <div className={"bd-setting-options bd-radio-group " + className} role="radiogroup"
+        aria-label={props["aria-label"] ?? props.name ?? title}>
+        {title && <div className="bd-setting-name">{title}</div>}
+        {options.map((option, index) => {
+            const checked = Object.is(option.value, current);
+            const label = option.name ?? option.label;
+            const locked = disabled || option.disabled;
+            return <React.Fragment key={index}>
+                <button role="radio" aria-checked={checked} aria-label={label} disabled={locked}
+                    className={"bd-radio-option" + (checked ? " bd-radio-selected" : "")}
+                    onClick={() => select(option, fullOption)}>
+                    <div className="bd-radio-ring">{checked && <div className="bd-radio-dot" />}</div>
+                    <div><div>{label}</div>
+                        {option.description && <div className="bd-setting-note">{option.description}</div>}
+                    </div>
+                </button>
+                {problem && Object.is(problem.value, option.value) && <div role="alert">
+                    <div className="bd-setting-note">{problem.retry
+                        ? "The plugin could not read this value. It may need the option name too."
+                        : problem.message}</div>
+                    {problem.retry && <button className="bd-setting-control" aria-label="Try full option"
+                        disabled={locked} onClick={() => select(option, true)}>Try full option</button>}
+                </div>}
+            </React.Fragment>;
+        })}
+    </div>;
+}
+
 export function input(type) {
     return function Input(props) {
         useStyle();
         const [internal, set] = useState(() => props.defaultValue);
         const controlled = Object.hasOwn(props, "value");
-        const item = { ...props, type, name: props["aria-label"] ?? props.name ?? props.label ?? props.placeholder };
+        const item = { ...props, type, name: props["aria-label"] ?? props.name ?? props.label ?? props.title ?? props.placeholder };
         const value = controlled ? props.value : internal;
-        return <Setting item={item} value={value} disabled={!!props.disabled} bare
+        const field = <Setting item={item} value={value} disabled={!!props.disabled} bare
             change={next => {
                 props.onChange?.(next);
                 if (!controlled) set(() => next);
             }} />;
+        return props.title && (type === "text" || type === "textarea")
+            ? <div className="bd-setting-options"><div className="bd-setting-name">{props.title}</div>{field}</div>
+            : field;
     };
 }
 

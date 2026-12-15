@@ -350,7 +350,7 @@ The manager supports `[aria-current="page"]` with or without the `a` prefix, a w
 
 #### Style one edge
 
-In v0.1.40, replace the outline rule with the following example to put a narrow pink stripe on the left and a blue stripe on the right.
+In v0.1.40 or later, replace the outline rule with the following example to put a narrow pink stripe on the left and a blue stripe on the right.
 
 ```css
 :root { --stripe: #f777a0; }
@@ -498,6 +498,28 @@ To round the cover and keep its top edge when cropped, use the following rule. F
     object-position: center top;
 }
 ```
+
+### Show a pressed button
+
+To try this with the original [SpotifyControls](LOCAL_PLUGINS.md#choose-a-music-source), pause playback and open **Quick CSS**. This rule adds a mint ring to the Play button. Hold the button to see the amber inset. Move away from it before releasing to cancel.
+
+```css
+:root { --ring: 0 0 0 2px #81e8cf, 0 0 12px #81e8cf88; }
+
+button:has([aria-label="play"]) {
+    box-shadow: var(--ring) !important;
+}
+button:has([aria-label="play"]):active {
+    box-shadow: inset 0 0 0 2px #ffbd63 !important;
+    background-color: #593720 !important;
+}
+```
+
+| Ready | While held |
+| --- | --- |
+| ![Mint ring around Play](../assets/screenshots/button-ready.png) | ![Amber Play button while held](../assets/screenshots/button-held.png) |
+
+These captures use the original component with a muted Windows test player. The ring keeps the button’s original click area. Remove these rules to restore the previous style. See [shadow and pointer support](VENCORD_COMPAT.md#shadows-and-pressed-controls) for limits and supported units.
 
 ### Responsive plugin styles
 

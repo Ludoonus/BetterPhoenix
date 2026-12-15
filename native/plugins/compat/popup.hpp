@@ -24,9 +24,21 @@ class Popup {
     uint32_t activeRange_ = 0;
     std::vector<uint8_t> frame_;
     int width_ = 0, height_ = 0;
-    int pressed_ = -1;
+    PointerPress press_;
     bool dismiss_ = false, requested_ = false, local_ = false;
     HWND foreground_ = nullptr, returnFocus_ = nullptr;
+    POINT pointerAtKey_{};
+    bool keyboardInput_ = false;
+
+    // Showing or resizing a popup can put a different item under a still
+    // cursor. Wait for real movement before changing the keyboard selection.
+    void keepSelection() { keyboardInput_=GetCursorPos(&pointerAtKey_)!=FALSE; }
+    bool stationary(POINT point) {
+        if (!keyboardInput_) return false;
+        if (point.x==pointerAtKey_.x && point.y==pointerAtKey_.y) return true;
+        keyboardInput_=false;
+        return false;
+    }
 
     bool accepts(POINT pt) const {
         return pt.x<width_ && pt.y<height_ && surface_.accepts(pt) && !frame_.empty() &&
@@ -63,6 +75,10 @@ class Popup {
         }
         case WM_MOUSEMOVE: {
             if (self.surface_.covered(pt)) return 0;
+            if (self.keyboardInput_ && !(wp & MK_LBUTTON)) {
+                POINT screen=pt;
+                if (ClientToScreen(window,&screen) && self.stationary(screen)) return 0;
+            }
             if ((wp & MK_LBUTTON) && self.activeRange_) {
                 if (!self.input_.empty() && !strcmp(self.input_.back().type, "drag")) self.input_.pop_back();
                 self.queue(pt,"drag",self.activeRange_);
@@ -74,29 +90,41 @@ class Popup {
             TrackMouseEvent(&track);
             return 0;
         }
-        case WM_MOUSELEAVE: self.queue({-1,-1}, "hover"); return 0;
-        case WM_LBUTTONDOWN:
-            self.pressed_ = self.hit(pt);
-            self.activeRange_ = self.pressed_ >= 0 ? self.areas_[self.pressed_].rangeId : 0;
-            if (self.pressed_ >= 0) SetCapture(window);
+        case WM_MOUSELEAVE: {
+            POINT cursor{};
+            if (!self.keyboardInput_ || !GetCursorPos(&cursor) || !self.stationary(cursor))
+                self.queue({-1,-1}, "hover");
             return 0;
+        }
+        case WM_LBUTTONDOWN: {
+            self.keyboardInput_=false;
+            const int index=self.hit(pt);
+            self.press_.start(self.areas_,index);
+            self.activeRange_=self.press_.held() ? self.areas_[index].rangeId : 0;
+            if (self.press_.held()) SetCapture(window);
+            if (self.press_.pending()) self.requestFrame_(false);
+            return 0;
+        }
         case WM_LBUTTONUP:
-            if (self.pressed_ >= 0 && !self.surface_.covered(pt) &&
-                (self.activeRange_ || self.pressed_ == self.hit(pt)))
+            if (self.press_.held() && !self.surface_.covered(pt) &&
+                (self.activeRange_ || self.press_.over(self.areas_,self.hit(pt))))
                 self.queue(pt,"click",self.activeRange_);
             self.activeRange_ = 0;
+            self.press_.clear();
+            if (self.press_.pending()) self.requestFrame_(false);
             if (GetCapture()==window) ReleaseCapture();
-            self.pressed_ = -1;
             return 0;
         case WM_CAPTURECHANGED:
             if (self.activeRange_ && !self.input_.empty() && self.input_.back().range == self.activeRange_ &&
                 !strcmp(self.input_.back().type,"drag")) self.input_.pop_back();
             self.activeRange_ = 0;
-            self.pressed_ = -1;
+            self.press_.clear();
+            if (self.press_.pending()) self.requestFrame_(false);
             return 0;
         case WM_CLOSE: case WM_KILLFOCUS: case WM_CANCELMODE: case WM_RBUTTONUP:
             self.dismiss_ = true; self.requestFrame_(false); return 0;
         case WM_KEYDOWN:
+            self.keepSelection();
             switch (wp) {
             case VK_ESCAPE: self.dismiss_ = true; self.requestFrame_(false); break;
             case VK_UP: self.queue({}, "up"); break;
@@ -172,10 +200,13 @@ public:
         if (window_ && GetPropW(window_,L"BetterPhoenix.PopupOwner")==previous &&
             !SetPropW(window_,L"BetterPhoenix.PopupOwner",next)) dismiss_=true;
     }
-    void request(HWND parent, POINT pt) {
+    void request(HWND parent, POINT pt, HWND editor=nullptr) {
         if (!parent) return;
         localAnchor_=pt;
-        returnFocus_ = GetFocus()==parent ? parent : nullptr;
+        keepSelection();
+        const auto focused=GetFocus();
+        returnFocus_ = focused==parent || (editor && focused==editor &&
+            GetPropW(editor,L"BetterPhoenix.PopupOwner")==parent) ? focused : nullptr;
         requested_ = true;
     }
     void close(JSContext* ctx, JSValue global) {
@@ -183,14 +214,21 @@ public:
         client_=nullptr;
         if (!active() && JS_IsUndefined(layout_)) return;
         if (window_) {
-            const bool restore=returnFocus_ && !local_ && GetForegroundWindow()==window_ && IsWindowVisible(returnFocus_);
-            RemovePropW(window_,L"BetterPhoenix.PopupOwner");
-            DestroyWindow(window_);
-            window_ = nullptr;
+            // The foreground can remain the owning application while the
+            // worker has focus in its own queue. Never reactivate another
+            // application or restore a control from a different dialog.
+            const auto owner=GetPropW(window_,L"BetterPhoenix.PopupOwner");
+            const bool restore=!local_ && owner && returnFocus_ && GetFocus()==window_ &&
+                GetForegroundWindow()==foreground_ && IsWindowVisible(returnFocus_) &&
+                GetWindowThreadProcessId(returnFocus_,nullptr)==GetCurrentThreadId() &&
+                (returnFocus_==owner || GetPropW(returnFocus_,L"BetterPhoenix.PopupOwner")==owner);
             if (restore) {
                 SetActiveWindow(returnFocus_);
                 SetFocus(returnFocus_);
             }
+            RemovePropW(window_,L"BetterPhoenix.PopupOwner");
+            DestroyWindow(window_);
+            window_ = nullptr;
         }
         returnFocus_=nullptr;
         input_.clear();
@@ -199,7 +237,15 @@ public:
         width_ = height_ = 0;
         dpi_=96;
         dismiss_ = requested_ = false;
-        pressed_ = -1;
+        press_.clear();
+        if (press_.pending() && JS_IsObject(layout_)) {
+            Value fn(ctx,JS_GetPropertyStr(ctx,layout_,"event"));
+            Value name(ctx,JS_NewString(ctx,"press"));
+            JSValue args[]{JS_UNDEFINED,JS_UNDEFINED,name.v,JS_NewUint32(ctx,0)};
+            Value result(ctx,JS_Call(ctx,fn.v,layout_,4,args));
+            if (JS_IsException(result.v)) { Value error(ctx,JS_GetException(ctx)); }
+        }
+        press_={};
         activeRange_ = 0;
         JS_FreeValue(ctx,layout_);
         layout_ = JS_UNDEFINED;
@@ -227,7 +273,7 @@ public:
         }
         const int nextDpi=static_cast<int>(std::clamp(dpi,96u,480u));
         const bool rescaled=nextDpi!=dpi_;
-        if (!requested_ && input_.empty() && !dirty && !rescaled) return false;
+        if (!requested_ && input_.empty() && !press_.pending() && !dirty && !rescaled) return false;
         if (rescaled && !requested_ && scaleAnchor) {
             localAnchor_={MulDiv(localAnchor_.x,nextDpi,dpi_),MulDiv(localAnchor_.y,nextDpi,dpi_)};
         }
@@ -254,6 +300,7 @@ public:
         Value fn(ctx,JS_GetPropertyStr(ctx,layout_,"event"));
         auto events = std::move(input_);
         input_.clear();
+        if (press_.pending()) events.insert(events.begin(),Input{{},"press",press_.consume()});
         bool changed = requested_ || rescaled;
         for (auto event : events) {
             Value name(ctx, JS_NewString(ctx,event.type));
@@ -273,6 +320,12 @@ public:
             if (!paint(ctx,layout_,columnPixels(),cover,pixels,w,h,areas_,userCss,true,nullptr,nullptr,&surface,JS_UNDEFINED,dpi_/96.f)) {
                 close(ctx,global);
                 return true;
+            }
+            if (press_.retired(areas_)) {
+                press_.clear();
+                activeRange_=0;
+                if (window_ && GetCapture()==window_) ReleaseCapture();
+                requestFrame_(false);
             }
             if (!requested_ && w==width_ && h==height_ && surface.x==offset_.x && surface.y==offset_.y && pixels==frame_)
                 return changed;

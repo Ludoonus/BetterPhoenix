@@ -2,6 +2,42 @@
 
 The developer build includes a [read-only process sampler](../native/probe/manager_idle.cpp). It measures processes you select. It does not restart Discord, enable a plugin, change the theme or send input. The sampler and these scripts are development tools. Users of the portable ZIP do not need them.
 
+## Windows release check for v0.1.40
+
+On December 15, 2026, the extracted local build of [b6bf2a9](https://github.com/Ludoonus/BetterPhoenix/commit/b6bf2a917bc281facf61114343216399e22ce5cd) moved a visible Phoenix 2.0.101321 window with two plugin workers active. Each run tested 96 positions and restored the starting bounds. Both the music panel and sprite had to match the reference window at each deadline.
+
+| Run | Aligned by 7 ms | Aligned by 16 ms | p95 from move request | Slowest from request | p95 from observed client movement |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 96/96 | 96/96 | 1.927 ms | 4.096 ms | 1.215 ms |
+| 2 | 96/96 | 96/96 | 1.566 ms | 4.525 ms | 1.101 ms |
+
+These times measure Windows coordinates. They cannot tell us when the monitor displayed each frame. A separate composition fixture checked 539 paired images with no missing pairs and zero pixels of horizontal separation. That fixture controls its own client window.
+
+| Workload | Duration | CPU, one core | Median private memory |
+| --- | ---: | ---: | ---: |
+| Manager alone after warmup | 302 s | 0.057% | 2.48 MiB |
+| Manager plus two visible plugin workers | 210 s | 0.119% | 21.30 MiB |
+| Same group hidden, after transition | 45 s | 0.069% | 21.11 MiB |
+
+The manager-only and hidden intervals recorded no read or write bytes. These are totals for BetterPhoenix processes. See [paired sampling](#compare-five-alternating-pairs) to measure a difference that includes the Discord process.
+
+A second run repeated the manager-only measurement with the [published ZIP](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.40). After a 60-second warmup, the manager averaged 0.031% of one logical core over 302 seconds. Median private memory was 2.45 MiB. Windows recorded no file reads or writes in that interval.
+
+The original player settings test ran for one hour with 100 fresh runtimes. All 14 accessibility providers were released. Immediately after the final dialog closed, the process still had ten USER objects. After 85.035 seconds of Windows cleanup it had nine, matching the baseline. GDI objects stayed at three, handles went from 239 to 228 and private memory fell from 7,249,920 to 7,045,120 bytes. No hidden frames were submitted.
+
+## Shadow rendering cost
+
+An isolated Windows test timed 200 calls per blur size for one rounded 80 × 32 px control on a 320 × 156 px surface. The same test covered the initial implementation and the optimized [native renderer](../native/plugins/compat/panel_shadow.hpp) on December 15. These are mean times per layer from a single run. They exclude layout, plugin execution and presentation.
+
+| Blur | Initial implementation | Optimized |
+| --- | ---: | ---: |
+| None | 6.2 µs | 6.2 µs |
+| 4 px | 138.2 µs | 25.6 µs |
+| 16 px | 517.7 µs | 91.9 µs |
+| 100 px | 4,993.7 µs | 395.3 µs |
+
+The largest absolute difference from a discrete Gaussian on a straight edge was 0.000031 across 15,626 samples. The [Windows regression test](../native/plugins/compat/panel_shadow_tests.hpp) checks a smaller sample and verifies rounded edges, clipping and limits on rendering work.
+
 ## Capture one run
 
 1. Follow the [build instructions](GETTING_STARTED.md#build-from-source) and run `npm run build:desktop`. The probe uses the same checked Windows build as the app.

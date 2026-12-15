@@ -271,7 +271,9 @@ inline bool moduleSubscriptions(HWND client,const fs::path& workspace) {
     const auto script=dir/L"lookup.vencord.js";
     const auto compiled=vencord::compile(dir);
     std::ofstream(script,std::ios::binary)<<compiled.script;
+    std::vector<unsigned> waits;
     compat::JsCompatRuntime runtime(client,{},script);
+    runtime.setPendingModules([&](unsigned count) { waits.push_back(count); });
     PanelAppearance palette;
     palette.mode=PanelAppearance::light;
     palette.hasColors=1;
@@ -300,6 +302,11 @@ inline bool moduleSubscriptions(HWND client,const fs::path& workspace) {
         return false;
     }
     runtime.stop();
+    if (waits!=std::vector<unsigned>{1,2,3,2,1,0}) {
+        std::puts("FAIL pending module registry lifecycle");
+        return false;
+    }
+    std::puts("PASS pending modules notify on registration, cancellation and deferred resolution");
     std::puts("PASS local appearance palette and gradient initial mode coalesced changes store and media listeners");
     std::puts("PASS shared module lookup immediate deferred nested React component cancellation replacement disposal");
     return true;

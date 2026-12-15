@@ -2951,8 +2951,17 @@ private:
         const auto index = static_cast<size_t>(SendMessageW(list, LB_GETITEMDATA, row, 0));
         return index < pluginList_.size() ? &pluginList_[index] : nullptr;
     }
+    bool readModuleStatus() {
+        bool changed=false;
+        for (auto& item:pluginList_) {
+            const auto next=item.running && item.runtime==L"js" ? plugins_.pendingModules(item.id) : 0u;
+            changed |= (item.pendingModules==0)!=(next==0);
+            item.pendingModules=next;
+        }
+        return changed;
+    }
     std::wstring pluginState(const bp::PluginInfo& plugin) const {
-        if (plugin.running) return L"Running";
+        if (plugin.running) return plugin.pendingModules ? L"Waiting for components" : L"Running";
         if (recovery_.paused() && plugin.enabled) return L"Paused";
         return plugin.status;
     }
@@ -2981,6 +2990,12 @@ private:
         auto pane=std::make_unique<bp::desktop::PluginDetails>();
         pane->heading(L"Status");
         pane->note(pluginState(*p));
+        if (p->running && p->pendingModules) {
+            pane->field(L"Pending lookups",std::to_wstring(p->pendingModules));
+            pane->note(L"The plugin started, but some features may be missing. "
+                L"It is waiting for components that Phoenix may not provide. "
+                L"Other features can still work.");
+        }
         pane->note(p->description);
         pane->heading(L"About this copy");
         pane->field(L"Author",p->author);
@@ -3037,6 +3052,7 @@ private:
         if (const auto* current = selectedPlugin(); current && preferred.empty()) preferred = current->id;
         if (rescan) {
             pluginList_=plugins_.scan();
+            readModuleStatus();
             verifyShortcutSources();
             syncShortcuts();
         }
@@ -4148,7 +4164,19 @@ private:
                 auto warning = plugins_.stopTimedOut();
                 syncPluginColors();
                 applyThemeRequests();
-                if (page_==2) { refreshPanelAction(); syncCommands(); }
+                if (page_==2) {
+                    // Reuse the existing status timer. Rebuild the accessible
+                    // list only on a transition into or out of waiting.
+                    if (!busy_ && !archive_ && !importReview_ && optionsId_.empty() &&
+                        IsWindowVisible(hwnd_) && readModuleStatus()) {
+                        const auto list=control(kPluginList);
+                        const auto first=SendMessageW(list,LB_GETTOPINDEX,0,0);
+                        refreshPlugins({},false);
+                        if (first!=LB_ERR) SendMessageW(list,LB_SETTOPINDEX,static_cast<WPARAM>(first),0);
+                    }
+                    refreshPanelAction();
+                    syncCommands();
+                }
                 if (!warning.empty()) { if (!configuration_ && !optionsId_.empty() && !plugins_.hasSettings(optionsId_)) { closeOptions(); layout(); } if (page_ == 2) refreshPlugins(); setMessage(std::move(warning), true); }
                 else if (!busy_ && !messageError_) {
                     // Reading acknowledges the worker's notice. Leave it queued

@@ -33,6 +33,7 @@ function create(css, props = {}, children = [], parseColor = () => assert.fail("
     key(value) { return renderer.event(0,0,'key:'+value); },
     click(x,y) { return renderer.event(x,y,'click'); },
     move(x,y) { return renderer.event(x,y,'hover'); },
+    press(id) { return renderer.event(0,0,'press',id); },
     hover(on, y = 15) { renderer.event(on ? 15 : -1, on ? y : -1, 'hover'); }
   };
 }
@@ -1586,4 +1587,115 @@ test('missing and blank title properties leave passive panels click-through', ()
   for (const label of [undefined,null,'','  ']) assert.equal(row(label).length,0);
   assert.equal(row('Details').length,1);
   assert.equal(create('div{height:40px}',{title:'',onMouseEnter(){}}).paint(0)[2].length,1);
+});
+
+test('box shadows sit on the correct side of a fill and border without changing layout or input', () => {
+  const base = '.holder{padding:20px}.tile{background:#345678;color:#ed7722;font-size:16px;' +
+    'border:2px solid #101010;border-radius:7px;width:70px;height:28px;}';
+  const css = base + ':root{--focus:0 0 0 .25em currentColor}' +
+    '.tile{box-shadow:var(--focus),#654321 1px -2px 6px -1px,inset 0 -2px #798877}';
+  const tile={ tagName:'BUTTON', className:'tile', childNodes:[], onclick() {} };
+  const layout = create(css,{ className:'holder' },[tile]);
+  const [h,ops,areas] = layout.paint(0);
+  const [originalHeight,,originalAreas] = create(base,{ className:'holder' },[tile]).paint(0);
+  assert.equal(h,originalHeight);
+  assert.equal(JSON.stringify(areas),JSON.stringify(originalAreas));
+  const relevant = Array.from(ops).filter(op=>op[0]===7||op[0]===11||op[5]===0xff345678);
+  assert.deepEqual(relevant.map(op=>op[0]),[11,11,0,11,7]);
+  const [blur, ring, fill, inset] = relevant;
+  assert.deepEqual(Array.from(blur.slice(5)),[0xff654321,7,1,-2,6,-1,0]);
+  assert.deepEqual(Array.from(ring.slice(5)),[0xffed7722,7,0,0,0,4,0]);
+  assert.deepEqual(Array.from(inset.slice(5)),[0xff798877,5,0,-2,0,0,1]);
+  assert.equal(inset[1],fill[1]+2);
+  assert.equal(inset[3],fill[3]-4);
+});
+
+test('nested color functions, viewport spread, hover removal, opacity bounds and invalid shadows', () => {
+  const root = {className:'tile'};
+  const base = '.tile{height:50px;background:#342012;box-shadow:0 0 0 3px #112233}';
+  const shadows = frame => Array.from(frame[1]).filter(op=>op[0]===11);
+  const ui = create(base+'.tile{box-shadow:inset 0 0 0 100vmax rgb(3, 4, 5),-7px 1px 4px #332211;opacity:.5}'+
+    '.tile:hover{box-shadow:none}', root, [], v=>v==='rgb(3, 4, 5)'?0xff030405:undefined);
+  const frame = ui.paint(0);
+  const [outer,inner] = shadows(frame);
+  assert.equal(inner[10],1200);
+  assert.equal(inner[5],0xff030405);
+  const group = frame[1].find(op=>op[0]===4);
+  assert.ok(group[2]<=outer[1]-13 && group[3]<=outer[2]-5 && group[4]>=320 && group[5]>=outer[2]+outer[4]+7);
+  ui.hover(true);
+  assert.equal(shadows(ui.paint(50)).length,0);
+  for (const bad of ['0 1px -1px #fff','inset inset 1px 1px','1px','0 0,','none,0 1px',
+    '0 1px url(bad)','5% 0','0 0 0 0 0','0 #fff 1px','0 1px #fff #000','0 1px,0 1px,0 1px,0 1px,0 1px']) {
+    const first = shadows(create(base+'.tile{box-shadow:'+bad+'}',root,[],()=>undefined).paint(0));
+    assert.equal(first.length,1,bad);
+    assert.equal(first[0][5],0xff112233,bad);
+  }
+});
+
+test('pressed styling follows a stable node, independently of hover, with no synthetic click', () => {
+  const ui=create('.wrap{height:50px;background:#100010}.wrap:active{background:#00dd00}'+
+    '.child{height:20px;width:30px;background:#012345}'+
+    '.child:hover:not(:active){background:#234567}'+
+    '.child:hover:active{background:#abcdef}.child:active:not(:hover){background:#ffeedd}',
+    { className:'wrap' },[{ tagName:'DIV', className:'child', childNodes:[] }]);
+  const [,,areas]=ui.paint(0);
+  const id=areas.find(row=>row[2]-row[0]===30)[13];
+  assert.ok(id>0);
+  const fills=time=>Array.from(ui.paint(time)[1]).filter(op=>op[0]===0).map(op=>op[5]&0xffffff);
+  ui.move(10,5);
+  assert.deepEqual(fills(1),[0x100010,0x234567]);
+  assert.equal(ui.press(id),true);
+  assert.deepEqual(fills(2),[0x00dd00,0xabcdef]);
+  const target=ui.document.body.childNodes[0].childNodes[0];
+  assert.equal(ui.document[Symbol.for('betterphoenix.active')].has(target),true);
+  ui.move(-1,-1);
+  assert.deepEqual(fills(3),[0x00dd00,0xffeedd]);
+  assert.equal(ui.press(0),true);
+  assert.deepEqual(fills(4),[0x100010,0x012345]);
+  assert.equal(ui.document[Symbol.for('betterphoenix.active')],undefined);
+  assert.equal(ui.press(99999),false);
+});
+
+test('a relative active selector creates a hit only for its matching child and follows replacement', () => {
+  const child=() => ({ tagName:'DIV', className:'handle', childNodes:[] });
+  const root={className:'strip'};
+  const ui=create('.strip{height:30px}.handle{width:24px;height:12px}'+
+    '.strip:has(> .handle:active){background:#123456}',root,[child()]);
+  const [,,areas]=ui.paint(0);
+  assert.equal(areas.length,1);
+  assert.deepEqual(Array.from(areas[0].slice(0,4)),[0,0,24,12]);
+  const first=areas[0][13];
+  assert.equal(ui.press(first),true);
+  assert.equal(ui.paint(1)[1].some(op=>op[5]===0xff123456),true);
+  const parent=ui.document.body.childNodes[0];
+  const other=child();
+  other.parentNode=parent;
+  parent.childNodes=[other];
+  const [,ops,after]=ui.paint(2);
+  assert.equal(ops.some(op=>op[5]===0xff123456),false);
+  assert.notEqual(after[0][13],first);
+  assert.equal(ui.press(0),true);
+  assert.equal(ui.press(first),false);
+  assert.equal(ui.press(after[0][13]),true);
+  assert.equal(ui.paint(3)[1].some(op=>op[5]===0xff123456),true);
+});
+
+test('a checkbox and its label share one pointer target and one tab stop', () => {
+  const box={tagName:'INPUT',props:{type:'checkbox'},childNodes:[]};
+  const ui=create('label{display:flex;height:40px}input{width:18px;height:18px}'+
+    'input:active{background:#f04177}',{tagName:'LABEL'},[box]);
+  const [,,areas]=ui.paint(0);
+  assert.equal(areas.length,2);
+  const [label,field]=areas;
+  assert.equal(label[5],0);
+  assert.ok(field[5]>0);
+  assert.equal(label[13],field[13]);
+  assert.ok(label[13]>0);
+  assert.equal(ui.press(label[13]),true);
+  const active=ui.document[Symbol.for('betterphoenix.active')];
+  assert.ok(active.has(box) && active.has(box.parentNode));
+  assert.equal(ui.paint(1)[2][0][13],field[13]);
+  assert.equal(ui.press(0),true);
+  box.props.disabled=true;
+  assert.equal(ui.paint(2)[2].length,0);
 });

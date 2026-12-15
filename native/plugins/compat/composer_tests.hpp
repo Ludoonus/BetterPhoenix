@@ -261,7 +261,8 @@ inline bool originalLocalDrafts(HWND client) {
                        count=name=="characterCounter", picker=name=="sendTimestamps";
             const bool clean=dataReady && name=="clearURLs";
             const bool preview=name=="previewMessage", indent=name=="unindent";
-            if (!silent && !rules && !count && !picker && !clean && !preview && !indent) continue;
+            const bool search=name=="replaceGoogleSearch";
+            if (!silent && !rules && !count && !picker && !clean && !preview && !indent && !search) continue;
             const auto path=root/("local-"+name+".vencord.js");
             if (fs::exists(path)) return false;
             {
@@ -335,6 +336,53 @@ inline bool originalLocalDrafts(HWND client) {
             if (!input || !SetWindowTextW(input,L"hello\r\nworld")) return fail("input");
             SendMessageW(input,EM_SETSEL,0,5);
             runtime.tick();
+            if (search) {
+                // Only the external endpoint is captured. The menu, selection,
+                // command and search actions all come from the installed code.
+                if (runtime.debugRun(R"JS(
+                    globalThis.requested=[];
+                    BetterPhoenixUI.open=address=>{requested.push(address); return true;};
+                    typeof open==="function" && !globalThis.BetterPhoenixMenus
+                )JS")!="true") return fail("selection hooks");
+                for (int pointer=0;pointer<2;++pointer) {
+                    if (!SetWindowTextW(input,L"skip\r\nA & B ✨ more")) return fail("selection text");
+                    SendMessageW(input,EM_SETSEL,6,13);
+                    POINT where{20,26};
+                    if (!ClientToScreen(input,&where)) return fail("selection anchor");
+                    const auto cancel=SetTimer(nullptr,0,800,[](HWND,UINT,UINT_PTR id,DWORD) {
+                        KillTimer(nullptr,id);
+                        EndMenu();
+                    });
+                    SendMessageW(input,WM_CONTEXTMENU,reinterpret_cast<WPARAM>(input),
+                        pointer ? MAKELPARAM(where.x,where.y) : -1);
+                    if (cancel) KillTimer(nullptr,cancel);
+                    if (!pumpPanel(runtime,60)) return fail("selection frame");
+                    const auto menu=popupFor(runtime.keyboardPanel());
+                    if (!menu || menu==input || runtime.debugRun("String(document.getSelection())")!="A & B ✨")
+                        return fail("native selection menu");
+                    if (pointer) SendMessageW(menu,WM_MOUSEMOVE,0,MAKELPARAM(30,20));
+                    else {
+                        SendMessageW(menu,WM_KEYDOWN,VK_DOWN,0);
+                        SendMessageW(menu,WM_KEYDOWN,VK_RIGHT,0);
+                    }
+                    runtime.tick();
+                    RECT area{};
+                    if (!GetClientRect(menu,&area) || area.right!=480 || area.bottom<200) return fail("selection flyout");
+                    if (pointer) chooseMenuItem(runtime,menu,274,30);
+                    else {
+                        SendMessageW(menu,WM_KEYDOWN,VK_DOWN,0);
+                        SendMessageW(menu,WM_KEYDOWN,VK_RETURN,0);
+                    }
+                    if (!pumpPanel(runtime,45) || IsWindow(menu) || !IsWindow(input))
+                        return fail("return from selection");
+                }
+                if (runtime.debugRun(R"JS(requested.length===2 &&
+                    requested[0]==="https://duckduckgo.com/?q=A%20%26%20B%20%E2%9C%A8" &&
+                    requested[1]==="https://www.google.com/search?q=A%20%26%20B%20%E2%9C%A8")JS")!="true")
+                    return fail("original selection commands");
+                if (!SetWindowTextW(input,L"hello\r\nworld")) return fail("restore draft");
+                std::puts("PASS original selection menu native Unicode keyboard pointer and two captured links");
+            }
             if (count && runtime.debugRun("document.bpDialog.textContent.replace(/\\s/g,'').includes('5/11/2000')")!="true")
                 return fail("live selection");
             SendMessageW(input,WM_KEYDOWN,VK_TAB,0);
@@ -429,7 +477,7 @@ inline bool originalLocalDrafts(HWND client) {
             ++covered;
             std::printf("PASS original local draft %s input, discard, reopen and disable\n",name.c_str());
         }
-        return covered==(dataReady ? 7u : 6u);
+        return covered==(dataReady ? 8u : 7u);
     } catch (const std::exception& error) {
         std::printf("FAIL local draft %s\n",error.what());
         return false;

@@ -386,3 +386,100 @@ test('invalid local profile data cannot mutate a good snapshot or expose an earl
   assert.equal(host.AuthenticationStore.getId(), null);
   assert.equal(host.UserStore.getUser('40'), undefined);
 });
+
+// Run the same source-search and patcher fragments together, as QuickJS does.
+// A module provider can publish immediately, later or during cancellation.
+const moduleCode = extract([await source('patcher.inc'), files[3]]);
+function registry(extra = new Map(), surfaces = []) {
+  const counts = [], changes = [];
+  const { webpack, patches, stop } = runInNewContext(moduleCode +
+    '\n({ webpack, patches, stop(){ for (const cancel of moduleWaiters) cancel(); } })', {
+    reportPending: n => counts.push(n),
+    renderer: {
+      surfaces: { change: (...args) => changes.push(['surface', ...args]) },
+      menus: { change: (...args) => changes.push(['menu', ...args]) }
+    },
+    flux: { dispatcher: {} }, stores: { entries: {} }, relativeClock: { api: {} },
+    react: () => ({ React: {}, ReactDOM: {}, surfaces: { modules: surfaces } }),
+    VencordHost: { modules: extra }, RegExp
+  }, { timeout: 1000 });
+  return { webpack, patches, counts, stop, changes };
+}
+
+test('source queries use real factories, alias patches reach the mounted export and restore on cleanup', () => {
+  const original = value => value + 3;
+  const target = { get unavailable() { throw Error('Optional export'); }, a: original };
+  const factory = function makePanel() { return target; };
+  const { webpack, patches, changes } = registry(new Map(), [
+    ['one', target, factory], ['two', { b: original }, function makePanel() { return { b: original }; }]
+  ]);
+  const query = /makePanel/g;
+  assert.equal(webpack.getAllBySource(query).length, 2);
+  assert.equal(webpack.getBySource(query, 'return target'), target);
+  assert.equal(query.lastIndex, 0);
+  assert.equal(webpack.getBySource('not a supplied factory'), undefined);
+  const alias = webpack.getBySource('return target', { map: { render: value => value === original } });
+  const scope = patches.scope('Addon');
+  scope.after(alias, 'render', (_self, _args, result) => result * 2);
+  assert.equal(target.a(5), 16);
+  assert.equal(alias.render, target.a);
+  scope.unpatchAll();
+  assert.equal(alias.render, original);
+  assert.equal(target.a, original);
+  assert.equal(scope.getPatchesByCaller().length, 0);
+  assert.deepEqual(changes, [
+    ['surface', target, 'a', true], ['menu', target, 'a', true],
+    ['surface', target, 'a', false], ['menu', target, 'a', false]
+  ]);
+});
+
+test('only unresolved module lookups count, without duplicate listeners after resolution or stop', async () => {
+  const extra = new Map();
+  const callbacks = new Set();
+  extra.subscribe = f => { callbacks.add(f); return () => callbacks.delete(f); };
+  const { webpack, counts, stop } = registry(extra);
+  const byKey = webpack.Filters.byKeys;
+  const abort = new AbortController();
+  const future = webpack.waitForModule(byKey('later'));
+  const cancelled = webpack.waitForModule(byKey('missing'), { signal: abort.signal });
+  const fatal = webpack.waitForModule(byKey('notHere'), { fatal: true });
+  assert.equal(callbacks.size, 3);
+  abort.abort();
+  assert.equal(await cancelled, undefined);
+  const exported = { later: true };
+  extra.set('deferred', exported);
+  for (const run of callbacks) run();
+  assert.equal(await future, exported);
+  assert.equal(await webpack.waitForModule(byKey('later')), exported);
+  assert.equal(callbacks.size, 1);
+  stop();
+  await assert.rejects(fatal, /cancelled/);
+  stop();
+  assert.equal(callbacks.size, 0);
+  assert.deepEqual(counts, [1, 2, 3, 2, 1, 0]);
+});
+
+test('a synchronous provider or an abort during initial search leaves no stale module status', async () => {
+  const extra = new Map();
+  const { webpack, counts } = registry(extra);
+  let subscribed = 0, retired = 0;
+  const target = { ready: true };
+  extra.subscribe = f => {
+    ++subscribed;
+    extra.set('early', target);
+    f();
+    return () => { ++retired; };
+  };
+  assert.equal(await webpack.waitForModule(webpack.Filters.byKeys('ready')), target);
+  assert.equal(retired, 1);
+  const abort = new AbortController();
+  const cancelled = webpack.waitForModule(() => {
+    abort.abort();
+    return false;
+  }, { signal: abort.signal });
+  assert.equal(subscribed, 1);
+  assert.equal(await cancelled, undefined);
+  extra.subscribe = () => { throw Error('Cannot subscribe'); };
+  await assert.rejects(webpack.waitForModule(() => false), /Cannot subscribe/);
+  assert.deepEqual(counts, [1, 0, 1, 0]);
+});

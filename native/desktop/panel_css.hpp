@@ -106,7 +106,7 @@ struct SelectorReader {
                                name=="nth-of-type" || name=="nth-last-of-type") {
                         if (!nth()) return false;
                     } else if (name!="first-of-type" && name!="last-of-type" && name!="only-of-type" &&
-                               name!="root" && name!="hover" && name!="disabled" && name!="checked" && name!="focus" &&
+                               name!="root" && name!="hover" && name!="active" && name!="disabled" && name!="checked" && name!="focus" &&
                                name!="focus-visible" && name!="focus-within" && name!="first-child" &&
                                name!="last-child" && name!="only-child") return false;
                 } else if (eat('.') || eat('#')) {
@@ -484,6 +484,63 @@ inline bool borderValue(std::string_view key,std::string_view input,unsigned dep
 }
 
 
+// A shadow list can also come from a custom property. Keep var() calls
+// until the worker knows the element, its inherited ink and font size.
+// Check nested fallbacks here and check the resolved list again at paint.
+inline bool shadowValue(std::string_view input,unsigned depth,bool fragment=false) {
+    if (input.empty() || input.size()>512 || depth>12) return false;
+    if (phoenix_theme::LowerAscii(std::string(input))=="none") return true;
+    std::array<std::string_view,4> layers{};
+    const auto count=bp::css::splitArguments(input,layers);
+    if (!count) return false;
+    for (size_t i=0;i<count;++i) {
+        auto layer=layers[i];
+        if (layer.empty()) return false;
+        unsigned lengths=0,tokens=0;
+        bool inset=false,ink=false,ended=false,dynamic=false;
+        while (!layer.empty()) {
+            if (++tokens>6) return false;
+            auto part=bp::css::originToken(layer);
+            if (part.empty()) { part=layer; layer={}; }
+            if (part.starts_with("var(") && part.ends_with(')')) {
+                const auto arg=part.substr(4,part.size()-5);
+                const auto comma=arg.find(',');
+                if (!variable(bp::css::trimToken(arg.substr(0,comma)))) return false;
+                if (comma!=arg.npos && !shadowValue(bp::css::trimToken(arg.substr(comma+1)),depth+1,true))
+                    return false;
+                dynamic=true;
+                continue;
+            }
+            const auto lower=phoenix_theme::LowerAscii(std::string(part));
+            if (lower=="inset") {
+                if (inset) return false;
+                inset=true;
+            } else if (lower=="currentcolor" || !color(std::string(part),depth+1).empty()) {
+                if (ink) return false;
+                ink=true;
+            } else {
+                if (ended || ++lengths>4) return false;
+                std::string_view number=lower;
+                if (number.starts_with('+')) number.remove_prefix(1);
+                if (number.empty() || number.starts_with('+') || (lower[0]=='+' && number[0]=='-')) return false;
+                double n{};
+                const auto end=number.data()+number.size();
+                const auto parsed=std::from_chars(number.data(),end,n,std::chars_format::fixed);
+                if (parsed.ec!=std::errc{} || !std::isfinite(n) || std::abs(n)>4096 ||
+                    parsed.ptr==number.data() || parsed.ptr[-1]=='.') return false;
+                const std::string_view unit(parsed.ptr,end);
+                if (unit!="px" && unit!="em" && unit!="rem" && unit!="vw" && unit!="vh" &&
+                    unit!="vmin" && unit!="vmax" && (!unit.empty() || n!=0)) return false;
+                if (lengths==3 && !dynamic && !fragment && (n<0 || (unit=="px" && n>128))) return false;
+                continue;
+            }
+            ended=lengths!=0;
+        }
+        if (!fragment && !dynamic && lengths<2) return false;
+    }
+    return true;
+}
+
 inline std::string value(const std::string& key,const std::string& text,unsigned depth) {
     if (text.empty() || text.size()>512 || depth>12) return {};
     // Only solid local paint is accepted. SVG references would require a
@@ -534,6 +591,7 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
             text=="pre-line" || text=="break-spaces" ? text : "";
     if (key=="font-family") return bp::css::fonts::Families{}.read(text,true) ? text : "";
     if (key=="font-style") return text=="normal" || text=="italic" || text=="oblique" ? text : "";
+    if (key=="box-shadow") return shadowValue(text,depth) ? text : "";
     if (key.starts_with("border") && key!="border-radius") return borderValue(key,text,depth) ? text : "";
     if (key=="top" || key=="right" || key=="bottom" || key=="left")
         return (text=="auto" || length(text)) ? text : "";
@@ -593,7 +651,7 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     if (custom || ink) {
         const auto normalized=color(text,depth);
         if (!normalized.empty() || ink) return normalized;
-        if (borderValue("border",text,depth)) return text;
+        if (borderValue("border",text,depth) || shadowValue(text,depth)) return text;
     }
     if (key=="font-weight")
         return text=="bold" || text=="normal" ||

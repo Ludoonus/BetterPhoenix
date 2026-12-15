@@ -16,7 +16,7 @@ namespace bp::addon {
 // identity before launch and updates the client window only on status changes.
 // This is fault containment, not a sandbox for arbitrary native code.
 struct Channel {
-    static constexpr DWORD version=23;
+    static constexpr DWORD version=24;
     // A thread wakeup carries no data. The manager reads only validated
     // bounded records. Its normal status check recovers any lost wake.
     static constexpr UINT paletteChanged=WM_APP+74;
@@ -26,6 +26,8 @@ struct Channel {
     wchar_t id[257], entry[1024], error[512], notice[513];
     DWORD capabilities, hasSettings, shortcuts;
     wchar_t shortcutSource[65];
+    // A status count only. No plugin code or module text crosses the process boundary.
+    volatile LONG pendingModules;
     volatile LONG commandRevision;
     ShortcutQueue shortcutKeys;
     volatile LONG settingsTicket;
@@ -405,6 +407,10 @@ public:
         if (rounding && lastColors_.rounding!=RelativeRounding::inherit) *rounding=lastColors_.rounding;
         return lastColors_.forMode(mode);
     }
+    unsigned pendingModules() const {
+        const LONG count=InterlockedCompareExchange(&mapping_.data->pendingModules,0,0);
+        return count>=0 && count<=128 ? static_cast<unsigned>(count) : 0u;
+    }
     LONG commandRevision() const {
         return InterlockedCompareExchange(&mapping_.data->commandRevision,0,0);
     }
@@ -497,6 +503,9 @@ inline int runWorker(HANDLE handle, PaletteCompiler compilePalette) {
         });
         host.setClientWindowResolver([&] { return c.resolve(); });
         if (!configuring) host.setPluginRequests([&](const compat::PluginRequest& request) { return c.propose(request); });
+        if (!configuring) host.setPendingModules([&c](unsigned count) {
+            InterlockedExchange(&c.pendingModules,static_cast<LONG>(count));
+        });
         if (!configuring) host.setCommandWindow([&c,generation=0u](bool visible,bool draftOnly) mutable {
             // Changes, including replacement under the same name, notify the
             // desktop without querying the JS realm during its idle timer.

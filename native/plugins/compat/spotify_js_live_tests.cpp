@@ -503,6 +503,26 @@ int main(int argc, char** argv) {
             return false;
         }
         std::puts("PASS original control colors with legacy theme variables, explicit names and reset");
+        // Select the original button by its child. Only the ring should
+        // change. The icon, neighboring buttons and full frame must survive.
+        const auto glow=frame(bp::quick_css::compile(bp::preset(0),R"CSS(
+            :root{--ring:0 0 0 2px #19e0a4}
+            button:has([aria-label=play]){box-shadow:var(--ring)!important}
+        )CSS").panelCss);
+        if (glow.size()!=original.size()) return false;
+        unsigned ring=0,escaped=0;
+        for (int y=0;y<156;++y) for (int x=0;x<320;++x) {
+            const auto index=4*(320*y+x);
+            const auto* ink=glow.data()+index;
+            if (std::memcmp(ink,original.data()+index,4)==0) continue;
+            if (x<138 || x>=182 || y<104 || y>=150 || (x>=150 && x<170 && y>=118 && y<138)) ++escaped;
+            if (ink[0]==0xa4 && ink[1]==0xe0 && ink[2]==0x19 && ink[3]==0xff) ++ring;
+        }
+        if (ring<100 || escaped || frame("")!=original) {
+            std::printf("FAIL original control shadow ring=%u escaped=%u\n",ring,escaped);
+            return false;
+        }
+        std::puts("PASS original button Quick CSS shadow, scoped pixels, unaffected icon and exact clear");
         // The account host is the ancestor of the original component.
         // Test both short stylesheets and the selector index used by real themes.
         auto scopedFrame=[&](const std::string& rule) {

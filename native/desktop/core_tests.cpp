@@ -1668,6 +1668,23 @@ void testQuickCss(const fs::path& root) {
                      "font-family:a,b,c,d,e,f,g,h,i,j,k,l,m","font-family:Arial, local('test')",
                      "font-style:slanted","font-weight:1050"})
         rejects([&]{quick_css::compile(base,std::string(".item{")+bad+"}");},"Invalid native font style");
+    const auto shadows=quick_css::compile(base,R"CSS(
+        :root{--halo:0 0 0 .25em currentColor;--tint:rgba(4,5,6,.25)}
+        .item{box-shadow:var(--halo), inset 0 -1px var(--ink, rgb(1, 2, 3)), #234 +1px 2px 4px -1px}
+        .item:hover{box-shadow:inset 0 0 0 100vmax var(--tint)!important}
+        .item:active{box-shadow:none}
+    )CSS");
+    require(!shadows.panelLimited && !shadows.skipped && shadows.panelSelectors==4 &&
+            shadows.panelCss.find("--halo:0 0 0 .25em currentColor;")!=std::string::npos &&
+            shadows.panelCss.find("box-shadow:var(--halo), inset 0 -1px var(--ink, rgb(1, 2, 3))")!=std::string::npos &&
+            shadows.panelCss.find("100vmax var(--tint)!important;")!=std::string::npos &&
+            shadows.panelCss.find("box-shadow:none;")!=std::string::npos,"Layered box shadow declarations");
+    for (auto bad : {"red","inset","none, 0 0","0 0,","1px","0 0 5%","0 0 -1px red","0 #fff 1px",
+                     "0 0 129px","0 0 1px 1px 1px","0 0 red blue","0 0 inset inset","0 0 url(x)",
+                     "var(not-a-variable)","0 0 var(--a, url(x))","0 1px,0 1px,0 1px,0 1px,0 1px",
+                     "0 0 1px -4097px","0 0 rgb(1, 2, 3","0 0.1px, ,2px 3px","0 0 0 2px evil()"})
+        rejects([&]{quick_css::compile(base,std::string(".item{box-shadow:")+bad+"}");},"Invalid panel shadow");
+    std::puts("PASS Quick CSS shadow lists, nested colors, viewport units and invalid declarations");
     const auto borders=quick_css::compile(base,R"CSS(
         :root{--edge:2px solid var(--ink, rgb(40 50 60 / 75%))}
         .item{border:var(--edge);border-color:currentColor transparent #abc rgba(1, 2, 3, .5);

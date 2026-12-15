@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.41 — 2026-12-15
+
+- [Search selected text](docs/LOCAL_PLUGINS.md#search-selected-text) with the original Vencord ReplaceGoogleSearch or BetterDiscord ADifferentSearch. Select text in a local draft and right-click or press Shift+F10. Choosing a search provider opens your default browser and sends the selected text to that provider.
+- [Style a pressed button](docs/GETTING_STARTED.md#show-a-pressed-button) with layered outer and inset shadows. Losing capture or replacing a button during a press cancels it.
+- Check **Plugins → Details** when a BetterDiscord plugin shows [Waiting for components](docs/LOCAL_PLUGINS.md#check-a-plugins-status). It can still provide other features while it waits.
+- Import BetterDiscord settings built by component factories, use radio presets and edit the original fields. Shared module lookups now support [source queries and mapped exports](docs/VENCORD_COMPAT.md#module-discovery).
+
 ## 0.1.40 — 2026-12-15
 
 - [Show call duration](docs/LOCAL_PLUGINS.md#show-call-duration) with the original Vencord CallTimer or BetterDiscord CallTimeCounter. Open **Plugins → Browse Vencord → Voice panel** to find CallTimer.

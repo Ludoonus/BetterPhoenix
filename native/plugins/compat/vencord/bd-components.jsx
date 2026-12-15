@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import React from "react";
 import ErrorBoundary from "./components-ErrorBoundary";
-import { input, SettingItem, SettingGroup } from "./bd-settings";
+import { input, RadioInput, SettingItem, SettingGroup } from "./bd-settings";
 
 const classes = (...parts) => parts.filter(Boolean).join(" ");
 function names(prefix, values) {
@@ -49,15 +49,21 @@ Flex.Align = names("bd-flex-align-", "START END CENTER STRETCH BASELINE");
 Flex.Wrap = names("bd-flex-", "NO_WRAP WRAP WRAP_REVERSE");
 
 function Text({ tag: Tag = "div", className, color = Text.Colors.STANDARD, size = Text.Sizes.SIZE_14,
-    children, strong, style, ...props }) {
+    variant, fontScaling = 1, children, strong, style, ...props }) {
+    const [token, weight] = typeof variant === "string" ? variant.split("/") : [];
+    const scale = typeof fontScaling === "number" && Number.isFinite(fontScaling)
+        ? Math.max(0.5, Math.min(3, fontScaling)) : 1;
+    const sizes = { xs:12, sm:14, md:16, lg:20, xl:24, xxl:32 };
+    const pixels = sizes[token?.split("-").at(-1)] || parseInt(size?.slice(8), 10) || 14;
+    const bold = strong || weight === "bold" || weight === "semibold";
     const ink = { "bd-text-muted": "var(--interactive-icon-default)", "bd-text-error": "var(--status-danger)",
         "bd-text-brand": "var(--brand-500)", "bd-header-primary": "var(--text-strong)",
         "bd-header-secondary": "var(--interactive-icon-default)", "bd-text-link": "var(--brand-500)",
         "bd-text-yellow": "#ebc57e", "bd-text-green": "#63d99e", "bd-text-red": "var(--status-danger)",
         "bd-text-white": "#fff" };
-    return <Tag {...props} className={classes("bd-text", color, size, className)}
-        style={{ color: ink[color] ?? "var(--text-default)", fontSize: (parseInt(size?.slice(8), 10) || 14) + "px",
-            ...(strong ? { fontWeight: 600 } : {}), ...style }}>{children}</Tag>;
+    return <Tag {...props} data-text-variant={variant} className={classes("bd-text", color, size, className)}
+        style={{ color: ink[color] ?? "var(--text-default)", fontSize: pixels * scale + "px",
+            ...(bold ? { fontWeight: weight === "bold" ? 700 : 600 } : {}), ...style }}>{children}</Tag>;
 }
 Text.Colors = Object.freeze({ ...names("bd-text-", "MUTED ERROR BRAND LINK"), STANDARD: "bd-text-normal",
     HEADER_PRIMARY: "bd-header-primary", HEADER_SECONDARY: "bd-header-secondary", STATUS_YELLOW: "bd-text-yellow",
@@ -67,7 +73,7 @@ Text.Sizes = Object.freeze(Object.fromEntries([10, 12, 14, 16, 20, 24, 32].map(n
 export const Components = Object.freeze({
     SettingItem, SettingGroup, Button, ErrorBoundary, Text, Flex,
     ColorInput: input("color"), DropdownInput: input("dropdown"), KeybindInput: input("keybind"),
-    NumberInput: input("number"), RadioInput: input("radio"), SearchInput: input("text"),
+    NumberInput: input("number"), RadioInput, SearchInput: input("text"),
     SliderInput: input("slider"), SwitchInput: input("switch"), TextInput: input("text"), TextArea: input("textarea"),
     Checkbox: input("checkbox")
 });

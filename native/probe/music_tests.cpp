@@ -567,6 +567,48 @@ void checkPhoenixPanel(const std::filesystem::path& bundle, const std::shared_pt
             --text-default:#c198ff;--text-strong:#c198ff;--interactive-icon-default:#a068ff;
             --interactive-icon-active:#7862fd;--background-base-lower:#060609;--background-base-low:#060609;
         })CSS",L"phoenix-current.png");
+        // Locate the native test button from its own rendered ring. Never
+        // move the pointer, send input to Discord or invoke the play action.
+        const auto ringPixels=scheme(R"CSS(
+            :root { --ring:0 0 0 2px #81e8cf,0 0 12px #81e8cf88; }
+            button:has([aria-label="play"]) { box-shadow:var(--ring)!important; }
+            button:has([aria-label="play"]):active {
+                box-shadow:inset 0 0 0 2px #ffbd63!important;
+                background-color:#593720!important;
+            }
+        )CSS",L"phoenix-ring.png");
+        RECT marker{width,height,-1,-1};
+        int matches=0;
+        for (int v=0;v<height;++v) for (int u=0;u<width;++u) {
+            const auto* pixel=&pixels[4*(width*v+u)];
+            if (pixel[0]!=0xcf || pixel[1]!=0xe8 || pixel[2]!=0x81 || pixel[3]!=255) continue;
+            ++matches;
+            marker.left=std::min<LONG>(marker.left,u);
+            marker.right=std::max<LONG>(marker.right,u);
+            marker.top=std::min<LONG>(marker.top,v);
+            marker.bottom=std::max<LONG>(marker.bottom,v);
+        }
+        check(matches>80 && marker.right-marker.left<=MulDiv(40,dpi,96) &&
+              marker.bottom-marker.top<=MulDiv(40,dpi,96) && aligned() &&
+              GetWindowThreadProcessId(layer,nullptr)==GetCurrentThreadId(),"Missing the test button ring");
+        const auto at=MAKELPARAM((marker.left+marker.right)/2,(marker.top+marker.bottom)/2);
+        SendMessageW(layer,WM_LBUTTONDOWN,MK_LBUTTON,at);
+        runtime.tick();
+        const bool pressed=aligned() && pixels!=ringPixels &&
+            colorCount(0,width,0,height,RGB(255,189,99))>70 &&
+            runtime.debugRun("!!document.querySelector('button:active [aria-label=play]')")=="true";
+        SendMessageW(layer,WM_CANCELMODE,0,0);
+        check(pressed,"Original button did not respond to the pressed selector");
+        saveFrame(capture/L"phoenix-pressed.png",pixels,width,height);
+        until([&]{runtime.tick();return aligned() && pixels==ringPixels;},
+            "Cancelling the press left the test control active");
+        const auto afterCancel=service->state();
+        check(afterCancel.source==own && !afterCancel.playing && !afterCancel.pending &&
+              afterCancel.position==playback.Position().count()/10000 &&
+              runtime.debugRun("!document.querySelector('button:active')")=="true",
+              "Cancelled press changed playback or left the button active");
+        saveFrame(capture/L"phoenix-cancelled.png",pixels,width,height);
+        std::puts("PASS Phoenix button ring, pressed pixels, cancelled capture and unchanged playback");
         const auto cleared=scheme("",L"phoenix-cleared.png");
         check(resting!=legacy && legacy==current && cleared==resting,
             "Legacy and current colors should match and reset to the original pixels");

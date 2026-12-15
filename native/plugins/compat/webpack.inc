@@ -5,9 +5,14 @@ R"MODULES(
     const moduleWaiters = new Set();
     const webpack = (() => {
         const records = new Map();
-        function record(id, exports) {
+        // Source lookups describe the implementations supplied by this worker.
+        // Keep factories out of the raw records exposed to add-ons.
+        const implementations = new WeakMap();
+        function record(id, exports, implementation = exports) {
             if (records.get(id)?.exports !== exports) records.set(id, { id, exports, loaded: true });
-            return records.get(id);
+            const entry = records.get(id);
+            if (typeof implementation === "function") implementations.set(entry, implementation);
+            return entry;
         }
         let highlighter;
         const codeTools=()=>highlighter??=loadSyntax();
@@ -26,15 +31,28 @@ R"MODULES(
             yield record("react", react().React);
             yield record("react-dom", react().ReactDOM);
             const surfaces = react().surfaces;
-            if (surfaces) for (const [id, value] of surfaces.modules) yield record(id, value);
+            if (surfaces) for (const entry of surfaces.modules) yield record(...entry);
         }
 
         const hasKeys = (obj, keys) => obj != null && keys.every(key => obj[key] !== undefined);
         const Filters = {
             byKeys: (...keys) => obj => hasKeys(obj, keys),
+            bySource: (...queries) => {
+                const tests = queries.map(q => q instanceof RegExp ? new RegExp(q.source, q.flags) : String(q));
+                return (_, record) => {
+                    const factory = implementations.get(record);
+                    if (!factory) return false;
+                    const text = Function.prototype.toString.call(factory);
+                    return tests.every(test => {
+                        if (typeof test === "string") return text.includes(test);
+                        test.lastIndex = 0;
+                        return test.test(text);
+                    });
+                };
+            },
             byStrings: (...tokens) => obj => {
                 if (typeof obj !== "function") return false;
-                const source = Function.prototype.toString.call(obj);
+                const source = String(obj);
                 return tokens.every(token => source.includes(token));
             },
             byRegex: (pattern, select = value => value) => {
@@ -42,7 +60,7 @@ R"MODULES(
                 return obj => {
                     const fn = select(obj);
                     test.lastIndex = 0;
-                    return typeof fn === "function" && test.test(Function.prototype.toString.call(fn));
+                    return typeof fn === "function" && test.test(String(fn));
                 };
             },
             byPrototypeKeys: (...keys) => obj => hasKeys(obj?.prototype, keys),
@@ -52,23 +70,53 @@ R"MODULES(
             not: filter => (...args) => !filter(...args)
         };
 
+        // The mapped names are live descriptors: patching the alias must
+        // change the export used by the mounted component and vice versa.
+        function remap(exports, selectors) {
+            const result = Object.create(null);
+            const remaining = new Map(Object.entries(selectors));
+            const sources = new Map();
+            mappedExports.set(result, sources);
+            for (const key of Object.keys(exports)) {
+                if (!remaining.size) break;
+                if (!Object.hasOwn(exports, key)) continue;
+                // Optional exports can be throwing getters, just as in matches().
+                let value;
+                try { value = exports[key]; } catch { continue; }
+                for (const [alias, accept] of remaining) {
+                    if (!accept(value)) continue;
+                    Object.defineProperty(result, alias, {
+                        enumerable: true,
+                        get: () => exports[key],
+                        set: next => { exports[key] = next; }
+                    });
+                    sources.set(alias, [exports, key]);
+                    remaining.delete(alias);
+                }
+            }
+            return result;
+        }
         function* matches(filter, options) {
             if (typeof filter !== "function") throw TypeError("Expected a module filter");
-            const {searchExports, searchDefault = true, defaultExport = true, raw, withKey} = options;
+            const {searchExports, searchDefault = true, defaultExport = true, raw, withKey, map} = options;
             for (const mod of modules()) {
                 const root = mod.exports;
                 const test = obj => {
                     try { return filter(obj, mod, mod.id); }
                     catch { return false; }
                 };
-                if (test(root)) yield raw ? mod : withKey ? [mod, "exports"] : root;
+                if (test(root)) {
+                    yield map ? remap(root, map) : raw ? mod : withKey ? [mod, "exports"] : root;
+                    continue;
+                }
                 const keys = searchExports ? Object.keys(root)
                     : searchDefault && Object.hasOwn(root, "default") ? ["default"] : [];
                 for (const key of keys) {
                     let value;
                     try { value = root[key]; } catch { continue; }
                     if (value == null || value === root || !test(value)) continue;
-                    if (raw) yield mod;
+                    if (map) yield remap(raw || (!defaultExport && key === "default") ? root : value, map);
+                    else if (raw) yield mod;
                     else if (!defaultExport && key === "default") yield withKey ? [mod, "exports"] : root;
                     else yield withKey ? [root, key] : value;
                 }
@@ -87,7 +135,7 @@ R"MODULES(
                 const query = { ...options, first: true, fatal: false };
                 let unsubscribe;
                 function stop() {
-                    moduleWaiters.delete(cancel);
+                    if (moduleWaiters.delete(cancel)) reportPending(moduleWaiters.size);
                     signal?.removeEventListener("abort", cancel);
                     unsubscribe?.();
                 }
@@ -105,15 +153,21 @@ R"MODULES(
                 }
                 if (signal?.aborted) return cancel();
                 if (search()) return;
+                // The filter itself can abort before we install the listener.
+                if (signal?.aborted) return cancel();
                 if (moduleWaiters.size >= 128) throw RangeError("Too many pending module requests");
                 signal?.addEventListener("abort", cancel, { once: true });
                 moduleWaiters.add(cancel);
-                unsubscribe = globalThis.VencordHost?.modules?.subscribe?.(search);
+                reportPending(moduleWaiters.size);
+                try { unsubscribe = globalThis.VencordHost?.modules?.subscribe?.(search); }
+                catch (error) { stop(); throw error; }
+                if (!moduleWaiters.has(cancel)) unsubscribe?.();
             });
         }
         function by(filter, all) {
             return (...args) => {
-                const options = typeof args.at(-1) === "object" ? args.pop() : {};
+                const last = args.at(-1);
+                const options = last && typeof last === "object" && !(last instanceof RegExp) ? args.pop() : {};
                 return getModule(filter(...args), all ? {...options, first:false} : options);
             };
         }
@@ -124,6 +178,8 @@ R"MODULES(
             getModules: (filter, options) => getModule(filter, {...options, first:false}),
             getByKeys: by(Filters.byKeys, false),
             getAllByKeys: by(Filters.byKeys, true),
+            getBySource: by(Filters.bySource, false),
+            getAllBySource: by(Filters.bySource, true),
             getByStrings: by(Filters.byStrings, false),
             getAllByStrings: by(Filters.byStrings, true),
             getByRegex: (regex, options) => getModule(Filters.byRegex(regex), options),
