@@ -6,6 +6,7 @@
 - Pause Quick CSS without losing your draft. Scroll through all 32 theme slots and switch themes independently.
 - Type to search a plugin menu, navigate nested options with the arrow keys and release a slider to save. Canceling a drag restores its previous position.
 - Open [in-app notification history](docs/IMPLEMENTATION_STATUS.md#native-title-bar) and preferences. A confirmation protects the worker’s local log.
+- Fix [update cleanup](docs/UPDATES.md#behavior) when a large profile takes longer to load than the updater takes to finish.
 
 ## 0.1.41 — 2026-12-15
 

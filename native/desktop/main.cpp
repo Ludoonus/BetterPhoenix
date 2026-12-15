@@ -420,6 +420,7 @@ bp::PanelAppearance panelAppearance(const bp::quick_css::Result& sheet, const st
 class App {
 public:
     App(bp::fs::path workspace, Options options, const bp::desktop::Session& session) : session_(session), workspace_(std::move(workspace)), model_(workspace_, physicalDirectory(executablePath().parent_path())), updates_(model_.root(), executablePath().parent_path(), BETTERPHOENIX_VERSION), plugins_(workspace_), options_(std::move(options)), page_(options_.importImage.empty() ? (options_.clientPath.empty() ? options_.page : 3) : 1) {
+        updates_.observeRestart();
         model_.prepareBundledPlugins();
         theme_ = model_.load();
         bp::startup::mark(bp::startup::Phase::theme);

@@ -13,6 +13,7 @@
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
+#include <string_view>
 
 namespace {
 using namespace bp::updates;
@@ -81,6 +82,64 @@ void testParsing() {
     rejects([&] { parseManifest(changed(data,[](JsonObject& value) { value.GetNamedArray(L"files").GetObjectAt(1).Insert(L"path",JsonValue::CreateStringValue(L"betterphoenix.exe")); }),data.release); },"Duplicate distribution targets must be rejected");
     rejects([&] { parseManifest(changed(data,[](JsonObject& value) { value.GetNamedArray(L"files").GetObjectAt(0).Insert(L"asset",JsonValue::CreateStringValue(L"unpublished.exe")); }),data.release); },"Manifest cannot fetch unbound assets");
 }
+// Run our own test executable in a disposable profile. The helper exits
+// before the update worker inspects the completed receipt, as can happen
+// while the manager is starting enabled plugins or decoding a wallpaper.
+void testRestart(const fs::path& root, const fs::path& self) {
+    enum class Case { Delayed, OtherGui, OtherHelper, Replaced, Unobserved };
+    for (const auto scenario : {Case::Delayed,Case::OtherGui,Case::OtherHelper,Case::Replaced,Case::Unobserved}) {
+        const auto base = root / (L"r" + std::to_wstring(static_cast<unsigned>(scenario)));
+        const auto data = base / L"data", updates = data / L".local/updates";
+        const auto runner = updates / L"runner-12345678-1234-4213-9123-123456789012.exe";
+        const auto sentinel = updates / L"runner-01234567-89AB-CDEF-0123-456789ABCDEF.exe";
+        const auto pending = updates / L"pending.json";
+        require(fs::create_directories(updates) && fs::canonical(updates)==updates,"Unexpected fixture path");
+        write(sentinel,"unrelated");
+        write(pending,"test marker");
+        require(fs::copy_file(self,runner),"Cannot prepare isolated update helper");
+        Manager manager(data,base,"0.1.42");
+        auto command = L"\"" + runner.wstring() + L"\" --wait-for-upgrade-test";
+        STARTUPINFOW startup{sizeof(startup)};
+        PROCESS_INFORMATION process{};
+        require(CreateProcessW(runner.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,
+            nullptr,updates.c_str(),&startup,&process)!=FALSE,"Cannot start isolated update helper");
+        CloseHandle(process.hThread);
+        const std::unique_ptr<void,decltype(&CloseHandle)> handle(process.hProcess,CloseHandle);
+        const auto receipt = [&](bool completed) {
+            JsonObject value;
+            value.Insert(L"schemaVersion",JsonValue::CreateNumberValue(1));
+            value.Insert(L"version",JsonValue::CreateStringValue(L"0.1.42"));
+            value.Insert(L"phase",JsonValue::CreateStringValue(completed ? L"complete" : L"starting"));
+            value.Insert(L"installRoot",JsonValue::CreateStringValue(base.wstring()));
+            value.Insert(L"installedHashesVerified",JsonValue::CreateBooleanValue(true));
+            const DWORD pid = completed && scenario==Case::OtherHelper ? 0 : process.dwProcessId;
+            value.Insert(L"helperPid",JsonValue::CreateNumberValue(pid));
+            const DWORD gui = completed && scenario!=Case::OtherGui ? GetCurrentProcessId() : 0;
+            value.Insert(L"guiPid",JsonValue::CreateNumberValue(gui));
+            write(updates / L"apply-last.json",json(value));
+        };
+        receipt(false);
+        if (scenario!=Case::Unobserved) manager.observeRestart();
+        require(fs::remove(pending),"Cannot release isolated helper");
+        DWORD code{};
+        require(WaitForSingleObject(handle.get(),5000)==WAIT_OBJECT_0 &&
+            GetExitCodeProcess(handle.get(),&code) && !code,"Isolated helper failed");
+        receipt(true);
+        if (scenario==Case::Replaced) {
+            require(fs::canonical(runner).parent_path()==updates,"Unexpected helper path");
+            fs::rename(runner,updates / L"held.exe");
+            write(runner,"replacement");
+        }
+        if (scenario==Case::Unobserved) manager.observeRestart();
+        manager.finishRestart();
+        manager.finishRestart();
+        require(fs::exists(runner)==(scenario!=Case::Delayed),"Unexpected runner retirement");
+        require(read(sentinel)=="unrelated","Cleanup touched another runner");
+        if (scenario==Case::Replaced) require(read(runner)=="replacement","Replacement should be left intact");
+    }
+    std::puts("PASS delayed restart cleanup, different helper and GUI, replacement and unrelated files");
+}
+
 void testStorage(const fs::path& root) {
     const auto workspace = root / L"workspace", install = root / L"install"; fs::create_directories(workspace); fs::create_directories(install);
     write(workspace / L".local/theme.json","user theme must remain unchanged");
@@ -174,12 +233,20 @@ void testStorage(const fs::path& root) {
 }
 int wmain(int argc, wchar_t** argv) {
     if (argc != 2) { std::cerr << "Usage: desktop-update-tests <isolated-project-test-workspace>\n"; return 2; }
+    if (std::wstring_view(argv[1])==L"--wait-for-upgrade-test") {
+        for (int n=0;n<400;++n) {
+            if (GetFileAttributesW(L"pending.json")==INVALID_FILE_ATTRIBUTES)
+                return GetLastError()==ERROR_FILE_NOT_FOUND ? 0 : 1;
+            Sleep(10);
+        }
+        return 1;
+    }
     int result = 0;
     try {
         const fs::path input(argv[1]); if (!input.is_absolute() || !fs::is_directory(input)) throw std::runtime_error("Pass an existing absolute project-owned test workspace");
         const auto workspace = fs::canonical(input); const auto root = workspace / (L"native-updates-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
         require(fs::create_directory(root),"Isolated updater fixture directory must be unique");
-        testParsing(); testStorage(root);
+        testParsing(); testStorage(root); testRestart(root,fs::canonical(argv[0]));
         const auto physical = fs::canonical(root);
         require(physical.parent_path() == workspace && physical.filename().wstring().rfind(L"native-updates-",0) == 0,"Updater fixture cleanup must remain inside its workspace"); fs::remove_all(physical);
         std::cout << "PASS: Native updater: " << checks << " offline checks (semver, release/manifest validation, bounded assets, SHA-256, retention, preferences, pending revalidation).\n";

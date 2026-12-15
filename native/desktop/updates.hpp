@@ -44,10 +44,15 @@ public:
     CheckResult check() const;
     Pending stage(const Release&) const;
     std::optional<Pending> pending() const;
-    void finishRestart() const noexcept;
+    // Observe once before loading the profile. Only the worker waits.
+    void observeRestart() noexcept;
+    void finishRestart() noexcept;
     // Permanent for this instance; request before joining the updater on app close.
     void cancel() noexcept;
 private:
+    struct Restart;
+    std::shared_ptr<Restart> restart_;
+    std::uint32_t restartPid(bool completed) const;
     fs::path workspace_, installRoot_, storage_;
     std::string currentVersion_;
     Fetch fetch_;

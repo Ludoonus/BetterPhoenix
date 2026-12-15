@@ -179,7 +179,13 @@ struct Desktop {
         click(100);
         wait([&] { return text(120) == theme; }, "Saved theme missing on restart");
         click(101);
-        require(enabled(401), "Saved background missing on restart");
+        // The theme name is restored before the asynchronous image decode.
+        // Remove can also be available for a missing asset. Zoom requires
+        // a decoded preview on the visible Background page.
+        wait([&] {
+            return IsWindowVisible(control(401)) && enabled(401) &&
+                   IsWindowVisible(control(303)) && enabled(303);
+        }, "Saved background preview missing on restart");
         click(105);
         require(text(820) == sheet, "Quick CSS missing on restart");
         click(102);
