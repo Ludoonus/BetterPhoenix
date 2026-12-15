@@ -30,6 +30,7 @@ const inspectRuntime = args.includes('--inspect-runtime') || soakRuntime;
 if (inspectRuntime && !args.includes('--vencord-zip')) throw Error('Use --inspect-runtime with the pinned --vencord-zip.');
 const verifyFileDialogs = args.includes('--vencord-files');
 if (verifyFileDialogs && !args.includes('--vencord-zip')) throw Error('Use --vencord-files with --vencord-zip.');
+if (args.includes('--live-toolbar') && !args.includes('--vencord-zip')) throw Error('Use --live-toolbar with the pinned --vencord-zip.');
 const capturePanel = args.includes('--capture-panel');
 if (capturePanel && !args.includes('--phoenix-panel')) throw Error('--capture-panel needs --phoenix-panel.');
 const placementChecks = ['--phoenix-stack', '--phoenix-list', '--phoenix-menu'].filter(flag => args.includes(flag));
@@ -231,6 +232,14 @@ try {
           !result.stdout.includes('PASS original ClientTheme worker colors profile isolation Quick CSS priority restart and exact restore'))
         throw Error('The active plugin palette could not be verified in a fresh profile.');
       console.log(result.stdout.trim());
+    }
+    if (args.includes('--live-toolbar')) {
+      const { folder, manager } = await isolated('toolbar', 'Vencord.zip', repository);
+      const outcome = await execute(ui, [manager, '--live-toolbar'],
+        { cwd: folder, env: environment, windowsHide: true, timeout: 60000, maxBuffer: 65536 });
+      if (!outcome.stdout.includes('PASS original toolbar placement, menu search, Quick CSS, 32 themes, peer toggle, choice and slider, native pages, restart and removal'))
+        throw Error('The verified toolbar and player did not complete the cross-worker test.');
+      console.log(outcome.stdout.trim());
     }
     const audit = path.join(path.dirname(ui), 'bd-package-tests.exe');
     if (await realpath(audit) !== audit) throw Error('Expected the native package probe from this build.');

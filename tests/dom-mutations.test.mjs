@@ -27,6 +27,7 @@ function setup() {
   const scope = { window: {}, document, console: { error: (...args) => errors.push(args) } };
   const api = runInNewContext(tree, scope);
   assert.equal(scope.window.MutationObserver, scope.MutationObserver);
+  assert.equal(scope.window.Notification, scope.Notification);
   assert.equal(scope.window.CSSStyleDeclaration, scope.CSSStyleDeclaration);
   return { document, api, errors, ...scope.window };
 }
@@ -707,4 +708,16 @@ test('many positioned copies of a glyph share intrinsic measurement without wide
     assert.ok(frame[1].every(op=>op[0]===1 && op[3]===18));
     assert.equal(frame[7],1);
     assert.equal(measured,1);
+});
+
+test('both window references report the same unavailable desktop permission and allow an in-app fallback', async () => {
+  const { Notification } = setup();
+  assert.equal(Notification.permission, 'denied');
+  let result;
+  const response = Notification.requestPermission(value => { result = value; });
+  assert.equal(result, undefined);
+  assert.equal(await response, 'denied');
+  assert.equal(result, 'denied');
+  assert.equal(await Notification.requestPermission(), 'denied');
+  assert.throws(() => new Notification('sample'), /unavailable/);
 });

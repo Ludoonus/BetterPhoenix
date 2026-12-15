@@ -552,7 +552,8 @@ std::string serializeTheme(const Theme& theme) {
             wallpaper.Insert(L"y", number(theme.framing.y));
         }
         preview.Insert(L"blur", number(theme.previewBlur)); preview.Insert(L"density", string(theme.previewDensity)); preview.Insert(L"fontSize", number(theme.previewFontSize));
-        if (theme.cssMode!=L"dark") document.Insert(L"cssMode",string(theme.cssMode));
+        if (!theme.useQuickCss) document.Insert(L"useQuickCss", JsonValue::CreateBooleanValue(false));
+    if (theme.cssMode!=L"dark") document.Insert(L"cssMode",string(theme.cssMode));
         if (theme.overrideMask()) {
             JsonObject chosen;
             for (size_t i=0;i<theme.colorOverrides.size();++i)
@@ -568,7 +569,12 @@ Theme parseTheme(const std::string& document) {
         const auto object = JsonObject::Parse(winrt::hstring(wide(document)));
         if (requiredNumber(object, L"schemaVersion") != 1) throw std::runtime_error("Unsupported theme document version.");
         Theme theme; theme.name = requiredString(object, L"name");
-        if (object.HasKey(L"cssMode")) theme.cssMode=requiredString(object,L"cssMode");
+        if (object.HasKey(L"useQuickCss")) {
+        if (object.GetNamedValue(L"useQuickCss").ValueType()!=JsonValueType::Boolean)
+            throw std::runtime_error("Expected a Quick CSS switch.");
+        theme.useQuickCss=object.GetNamedBoolean(L"useQuickCss");
+    }
+    if (object.HasKey(L"cssMode")) theme.cssMode=requiredString(object,L"cssMode");
         const auto colors = requiredObject(object, L"colors");
         for (std::size_t i = 0; i < theme.colors.size(); ++i) theme.colors[i] = parseColor(requiredString(colors, colorKeys[i]));
         if (object.HasKey(L"colorOverrides")) {

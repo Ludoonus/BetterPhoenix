@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "../shortcut_queue.hpp"
+#include "../public_controls.hpp"
 
 namespace bp::test {
 
@@ -37,6 +38,28 @@ inline bool themeSwitches() {
     if (catalog.entries!=entries || !catalog.update(31,ThemeCatalog::Enable) ||
         !catalog.update(31,ThemeCatalog::Query) || catalog.update(32,ThemeCatalog::Enable) ||
         catalog.take().apply(0)!=0x80000000u || !catalog.take().empty()) return false;
+    catalog.setQuickCss(false);
+    catalog.update(31,ThemeCatalog::Disable);
+    auto combined=catalog.take();
+    if (combined.empty() || combined.applyQuickCss(true) || combined.apply(0xffffffffu)!=0x7fffffffu) return false;
+    catalog.setQuickCss(true);
+    catalog.update(31,ThemeCatalog::Enable);
+    combined.append(catalog.take());
+    if (!combined.applyQuickCss(false) || combined.apply(0)!=0x80000000u) return false;
+    combined.append({2,0,0,false,ThemeChanges::Disable});
+    if (!combined.applyQuickCss(false)) return false;
+    addon::SharedControls bridge{};
+    DWORD epoch{};
+    std::string rows;
+    if (!bridge.publish("[]") || !bridge.receive(GetCurrentProcessId(),epoch,rows) ||
+        !epoch || rows.empty() || bridge.publish(std::string(maxControlBytes+1,'a'))) return false;
+    ControlEdit edit{"Example","enabled",GetCurrentProcessId(),epoch,1.0};
+    if (!bridge.inbound.put(edit) || bridge.inbound.put(edit) || bridge.takeInput()!="control:enabled:1" ||
+        !bridge.takeInput().empty()) return false;
+    if (!bridge.inbound.put(edit) || !bridge.publish("[]") || !bridge.takeInput().empty()) return false;
+    edit.key="untrusted:key";
+    if (bridge.outbound.put(edit)) return false;
+    if (!PublicControls::lookup("truncated","Example").empty()) return false;
     catalog.update(2,ThemeCatalog::Toggle);
     catalog.adopt(ThemeSnapshot::build({item},2,1));
     if (!catalog.take().empty() || catalog.enabled!=1) return false;

@@ -485,6 +485,17 @@ R"DOM(    document.querySelector = selector => search(root,selector,true);
         if (focusChanged && focus) send(window,"focus");
     }
     window.document = document;
+    // This worker can draw in-app notices. It has no Windows desktop
+    // notification grant. Permission checks can use the ordinary fallback.
+    class Notification {
+        static get permission() { return "denied"; }
+        static async requestPermission(callback) {
+            if (typeof callback==="function") await Promise.resolve().then(()=>callback("denied"));
+            return "denied";
+        }
+        constructor() { throw Error("Desktop notifications unavailable in this plugin"); }
+    }
+    window.Notification = globalThis.Notification = Notification;
     // Each local plugin document has its own opaque origin. URL inspection
     // must not reveal any client page, profile, or path on disk.
     const address = "about:blank";

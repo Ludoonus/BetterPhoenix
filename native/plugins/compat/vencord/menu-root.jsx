@@ -13,11 +13,12 @@ export function MenuItem({ id, label, icon, leadingAccessory, disabled, action, 
         finally { if (!dontCloseOnAction) document.popup?.requestClose?.(); }
     };
     return <div id={id} role="menuitem" className="bp-menu-item"
+        data-bp-activate={nested && typeof action === "function" ? "true" : undefined}
         style={{ color: disabled ? "#85858e" : color === "danger" ? "#ff838b" : undefined }}
         aria-disabled={disabled || undefined} onClick={disabled ? undefined : activate}>
         {Icon && <Icon style={{ height: "18px", width: "18px" }} />}
         <div><div>{label}</div>{subtext && <div className="bp-menu-hint">{subtext}</div>}</div>
-        {checked && <span style={{width:"16px"}}>✓</span>}
+        {typeof checked === "boolean" && <span style={{width:"16px"}}>{checked ? "✓" : ""}</span>}
         {nested && <span style={{ width: "14px" }}>›</span>}
         {nested && <div role="menu" className="bp-menu">{children}</div>}
     </div>;
@@ -61,6 +62,10 @@ export function installMenus(host) {
         event?.preventDefault?.();
         pending = { render, config };
     };
+    host.cancelOwnedMenu = owner => {
+        if (pending?.config?.owner === owner) pending = undefined;
+        if (owner && document.popup?.owner === owner && !pending && !closing) pending = null;
+    };
     host.closeContextMenu = () => {
         if (!closing && !pending) pending = null;
     };
@@ -90,12 +95,19 @@ export function installMenus(host) {
         }
         root.dispose = () => {
             const onClose = root.childNodes[0]?.childNodes[0]?.props?.onClose;
-            try { onClose?.(); }
+            try { (onClose ?? config.onRequestClose)?.(); }
             finally {
                 try { unmount(); }
                 finally { config.onClose?.(); }
             }
         };
+        if (config.owner) {
+            root.owner = config.owner;
+            const rect = config.target?.getBoundingClientRect?.();
+            if (rect && config.position === "bottom")
+                root.bpAnchor = [config.align === "right" ? rect.right : rect.left, rect.bottom,
+                    config.align === "right" ? 1 : 0];
+        }
         root.close = close;
         root.requestClose = host.closeContextMenu;
         document.popup = root;

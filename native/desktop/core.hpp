@@ -47,7 +47,8 @@ struct Theme {
     std::wstring previewDensity = L"comfortable";
     std::wstring cssMode = L"dark";
     std::vector<ThemeLayer> layers;
-    std::string quickCss; // Always follows enabled themes in the cascade.
+    std::string quickCss;
+    bool useQuickCss = true; // Pausing the final layer preserves its source and editor state.
     // Keep manual choices separate from both the base palette and sources.
     // Clearing a choice restores the current cascade, including transparency.
     std::array<std::optional<COLORREF>,8> colorOverrides{};

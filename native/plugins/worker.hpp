@@ -4,6 +4,7 @@
 #include "compat/application_start.hpp"
 #include "compat/visual_endpoint.hpp"
 #include "panel_limits.hpp"
+#include "public_controls.hpp"
 #include "shortcut_queue.hpp"
 #include <optional>
 #include <algorithm>
@@ -16,10 +17,11 @@ namespace bp::addon {
 // identity before launch and updates the client window only on status changes.
 // This is fault containment, not a sandbox for arbitrary native code.
 struct Channel {
-    static constexpr DWORD version=24;
+    static constexpr DWORD version=25;
     // A thread wakeup carries no data. The manager reads only validated
     // bounded records. Its normal status check recovers any lost wake.
     static constexpr UINT paletteChanged=WM_APP+74;
+    static constexpr UINT controlsChanged=WM_APP+75;
     DWORD protocol, settingsOnly, managerThread, requestedData;
     enum Dialog : LONG { Waiting, Open, Closed };
     volatile LONG dialog;
@@ -106,18 +108,24 @@ struct Channel {
     // pending snapshot as a unit, never block the UI waiting for a reader.
     enum : LONG { registryIdle, registryWriting, registryReady, registryReading };
     volatile LONG registryState;
-    DWORD registrySize, catalogRevision, themeSize, themeRevision, themeEnabled;
+    DWORD registrySize, catalogRevision, themeSize, themeRevision, themeEnabled, useQuickCss;
     char themeMetadata[compat::maxThemeMetadata];
     char registry[64 * 1024];
+    SharedControls controls;
+    DWORD menuSize;
+    char menu[compat::maxMenuBytes];
     bool publishRegistry(const PluginRegistrySnapshot& snapshot) {
         const auto& keys = snapshot.keys;
-        if (keys.size() > sizeof(registry) || snapshot.themes.metadata.size() > sizeof(themeMetadata)) return false;
+        if (snapshot.menu.size()>sizeof(menu) || keys.size() > sizeof(registry) || snapshot.themes.metadata.size() > sizeof(themeMetadata)) return false;
         if (InterlockedCompareExchange(&registryState, registryWriting, registryIdle) != registryIdle &&
             InterlockedCompareExchange(&registryState, registryWriting, registryReady) != registryReady) return false;
         themeRevision = snapshot.themes.revision;
         themeEnabled = snapshot.themes.enabled;
+        useQuickCss = snapshot.themes.useQuickCss;
         themeSize = static_cast<DWORD>(snapshot.themes.metadata.size());
         memcpy(themeMetadata, snapshot.themes.metadata.data(), themeSize);
+        menuSize=static_cast<DWORD>(snapshot.menu.size());
+        memcpy(menu,snapshot.menu.data(),menuSize);
         catalogRevision = snapshot.revision;
         registrySize = static_cast<DWORD>(keys.size());
         memcpy(registry, keys.data(), keys.size());
@@ -130,7 +138,9 @@ struct Channel {
         PluginRegistrySnapshot snapshot;
         snapshot.themes.revision = themeRevision;
         snapshot.themes.enabled = themeEnabled;
+        snapshot.themes.useQuickCss = useQuickCss != 0;
         snapshot.themes.metadata.assign(themeMetadata, (std::min)(sizeof(themeMetadata), static_cast<size_t>(themeSize)));
+        snapshot.menu.assign(menu,(std::min)(sizeof(menu),static_cast<size_t>(menuSize)));
         snapshot.revision = catalogRevision;
         snapshot.keys.assign(registry, (std::min)(sizeof(registry), static_cast<size_t>(registrySize)));
         InterlockedExchange(&registryState, registryIdle);
@@ -144,9 +154,11 @@ struct Channel {
         if (!host.hasThemeChanges()) return;
         if (InterlockedCompareExchange(&changesState, writing, idle) != idle) return;
         const auto delta = host.takeThemeChanges();
+        const bool notify=changes.empty();
         if (delta.revision != changes.revision) changes = delta;
         else changes.append(delta);
         InterlockedExchange(&changesState, idle);
+        if (notify && managerThread) PostThreadMessageW(managerThread,controlsChanged,0,0);
     }
     compat::ThemeChanges takeChanges() {
         if (InterlockedCompareExchange(&changesState, reading, idle) != idle) return {};
@@ -163,6 +175,36 @@ struct Channel {
         DWORD revision, action;
         char id[1025];
     } proposals[8];
+
+    // One pending destination per worker. It expires if focus changes or
+    // the manager was busy, and it cannot overwrite a plugin switch request.
+    Proposal page;
+    ULONGLONG requestedAt;
+    bool openPage(const compat::PageRequest& request) {
+        if (settingsOnly || !resolve() || request.plugin.size()>=sizeof(page.id) ||
+            request.plugin.find('\0')!=std::string::npos ||
+            InterlockedCompareExchange(&page.state,writing,idle)!=idle) return false;
+        page.revision=request.revision;
+        page.action=static_cast<DWORD>(request.page);
+        memcpy(page.id,request.plugin.c_str(),request.plugin.size()+1);
+        requestedAt=GetTickCount64();
+        InterlockedExchange(&page.state,pendingReview);
+        if (managerThread) PostThreadMessageW(managerThread,controlsChanged,0,0);
+        return true;
+    }
+    std::optional<compat::PageRequest> takePage() {
+        if (page.state!=pendingReview || InterlockedCompareExchange(&page.state,reading,pendingReview)!=pendingReview)
+            return {};
+        const auto elapsed=GetTickCount64()-requestedAt;
+        const auto length=strnlen_s(page.id,sizeof(page.id));
+        compat::PageRequest request{static_cast<compat::SettingsPage>(page.action),page.revision,
+                                    std::string(page.id,length)};
+        InterlockedExchange(&page.state,idle);
+        using Page=compat::SettingsPage;
+        if (elapsed>1500 || length>=sizeof(page.id) || request.page<Page::Themes || request.page>Page::Plugin ||
+            (request.page==Page::Plugin)!=!request.plugin.empty()) return {};
+        return request;
+    }
 
     bool propose(const compat::PluginRequest& request) {
         if (request.id.empty() || request.id.size()>=sizeof(proposals[0].id) ||
@@ -251,6 +293,8 @@ class Worker {
     std::optional<PluginRegistrySnapshot> pendingRegistry_;
     HANDLE job_ = nullptr, process_ = nullptr;
     DWORD thread_ = 0;
+    DWORD epoch_{};
+    std::string controls_;
     std::wstring shortcutSource_;
 public:
     Worker() = default;
@@ -378,6 +422,35 @@ public:
         InterlockedExchange(&c.sourceQuery, 1);
         return true;
     }
+    bool active(HWND client) const {
+        if (!client || mapping_.data->resolve()!=client || !IsWindowVisible(client) || IsIconic(client))
+            return false;
+        const auto foreground=GetForegroundWindow();
+        DWORD pid{};
+        return foreground==client || (foreground && GetWindowThreadProcessId(foreground,&pid) &&
+            pid==GetProcessId(process_));
+    }
+    std::optional<compat::PageRequest> takePageRequest(HWND client) {
+        auto request=mapping_.data->takePage();
+        if (request && active(client)) return request;
+        return {};
+    }
+    bool receiveControls() {
+        auto& shared=mapping_.data->controls;
+        return shared.state==SharedControls::ready && shared.receive(GetProcessId(process_),epoch_,controls_);
+    }
+    const std::string& controls() const { return controls_; }
+    std::optional<compat::ControlEdit> takeControlEdit(HWND client) {
+        auto edit=mapping_.data->controls.outbound.take();
+        if (edit && active(client)) return edit;
+        return {};
+    }
+    bool sendControlEdit(HWND client,const compat::ControlEdit& edit) {
+        if (!client || mapping_.data->resolve()!=client || controls_.empty() || epoch_!=edit.revision ||
+            GetProcessId(process_)!=edit.owner || !mapping_.data->controls.inbound.put(edit)) return false;
+        PostThreadMessageW(thread_,WM_NULL,0,0);
+        return true;
+    }
     bool hasRequest() const { return mapping_.data->hasRequest(); }
     std::optional<compat::PluginRequest> takeRequest() { return mapping_.data->takeRequest(); }
     bool pendingShortcut() const { return mapping_.data->shortcutKeys.pending(); }
@@ -495,13 +568,32 @@ inline int runWorker(HANDLE handle, PaletteCompiler compilePalette) {
         const bool media=!configuring && (c.capabilities & BPH_CAP_MEDIA_READ);
         LONG foregroundTicket=0;
         bool settingsRequested=false;
+        std::optional<std::string> pendingControls;
+        const auto changed=[&] {
+            if (c.managerThread) PostThreadMessageW(c.managerThread,Channel::controlsChanged,0,0);
+        };
+        const auto publishControls=[&] {
+            if (pendingControls && c.controls.publish(*pendingControls)) {
+                pendingControls.reset();
+                changed();
+            }
+        };
         PluginHost host(workspace);
+        if (!configuring) host.setPublicControls({
+            [&](const std::string& rows) { pendingControls=rows; publishControls(); },{},
+            [&](const compat::ControlEdit& edit) {
+                if (!c.resolve() || !c.controls.outbound.put(edit)) return false;
+                changed();
+                return true;
+            }
+        });
         if (!configuring) host.setSettingsShortcut([&] {
             if (!foregroundTicket || settingsRequested) return false;
             settingsRequested=true;
             return true;
         });
         host.setClientWindowResolver([&] { return c.resolve(); });
+        if (!configuring) host.setPageRequests([&](const compat::PageRequest& request) { return c.openPage(request); });
         if (!configuring) host.setPluginRequests([&](const compat::PluginRequest& request) { return c.propose(request); });
         if (!configuring) host.setPendingModules([&c](unsigned count) {
             InterlockedExchange(&c.pendingModules,static_cast<LONG>(count));
@@ -567,6 +659,14 @@ inline int runWorker(HANDLE handle, PaletteCompiler compilePalette) {
         while (!InterlockedCompareExchange(&c.stopping, 0, 0) && GetMessageW(&message, nullptr, 0, 0) > 0) {
             c.receiveRegistry(host);
             c.receiveCss(host);
+            if (!configuring) {
+                publishControls();
+                if (c.controls.inbound.state==SharedControls::ready) {
+                    const auto input=c.controls.takeInput();
+                    if (!pendingControls && !input.empty() && c.resolve() && host.editSettings(id,input)!="ok")
+                        c.publish(L"This plugin setting could not be applied. Check its settings in BetterPhoenix.");
+                }
+            }
             TranslateMessage(&message);
             const auto handled=DispatchMessageW(&message);
             if (!configuring && message.message==compat::panel::display::firstFrameMessage && handled) {

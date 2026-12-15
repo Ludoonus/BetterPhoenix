@@ -129,6 +129,7 @@ constexpr int kSyncPanels = 839;
 constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOptionsNext = 832, kOptionsOpen = 837, kCatalogFilter = 838;
 constexpr int kOptionAction = 840, kOptionText = 843, kOptionChoice = 846;
 constexpr int kCss = 820, kImportCss = 821, kClearCss = 822, kLinkedCss = 823, kCssMode = 824, kWallpaper = 834;
+constexpr int kToggleCss = 884;
 constexpr unsigned kThemes=6,kDiscover=7;
 constexpr int kStoreBrowse=910,kStoreVencord=911,kStoreSearch=912,kStoreKind=913;
 constexpr int kStoreList=914,kStoreReview=915,kStoreBack=916,kStoreRefresh=917;
@@ -506,6 +507,11 @@ public:
         openStartupImports();
         MSG message{};
         while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+            if (!message.hwnd && message.message==bp::addon::Channel::controlsChanged) {
+                applyPageRequest();
+                applyThemeRequests();
+                continue;
+            }
             if (!message.hwnd && message.message==bp::addon::Channel::paletteChanged) {
                 if (!closing_) syncPluginColors();
                 continue;
@@ -730,7 +736,11 @@ private:
     bool themeLinks_=false;
     size_t currentTheme_=0, undoThemeIndex_=0;
     std::optional<std::vector<bp::ThemeLayer>> undoThemes_;
-    std::optional<std::vector<bp::ThemeLayer>> durableLayers_;
+    struct ThemeSelection {
+        std::vector<bp::ThemeLayer> layers;
+        bool useQuickCss;
+    };
+    std::optional<ThemeSelection> durableLayers_;
     bool closeAfterThemes_=false;
     bool closeAfterSwitch_=false;
     std::wstring musicOwner_;
@@ -926,6 +936,7 @@ private:
         button(L"Import CSS...", kImportCss);
         button(L"Load linked CSS...", kLinkedCss);
         button(L"Clear CSS", kClearCss);
+        button(L"Disable Quick CSS",kToggleCss);
         button(L"Use background...", kWallpaper);
         add(L"COMBOBOX",L"",CBS_DROPDOWNLIST | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL,kCssMode);
         for (auto mode:kCssModes) {
@@ -1014,6 +1025,7 @@ private:
         if (themes) move(kLinkedCss,left+content-(hasWallpaper_ ? 356 : 172),height_-226,172,36);
         else move(kLinkedCss,left+154,120,166,36);
         show(kLinkedCss,page_==5 || (themes && (themeLinks_ || loadingLinks_)));
+        move(kToggleCss,left+156,33,160,34); show(kToggleCss,page_==5 && !report_);
         move(kClearCss, left + 330, 120, 106, 36); show(kClearCss, page_ == 5);
         move(kCssMode, left + content - 166, 121, 166, 210); show(kCssMode, page_ == 5 || themes);
         move(kWallpaper, left + content - 174, themes ? height_-226 : height_ - 131, 174, 36);
@@ -1220,6 +1232,8 @@ private:
                     if (id==kLayerDown) enabled=enabled && currentTheme_+1<theme_.layers.size();
                 }
             }
+            if (id==kToggleCss)
+                caption(child,theme_.useQuickCss ? L"Disable Quick CSS" : L"Enable Quick CSS");
             if (id==kWallpaper) {
                 if (loadingWallpaper_) enabled=!cancelLinks_.load();
                 caption(child,loadingWallpaper_ ? L"Cancel download" : L"Use background...");
@@ -1689,14 +1703,18 @@ private:
                 else setMessage(dirty_ ? L"Unsaved changes." : L"");
                 break;
             case ResultKind::PluginThemes: {
-                undoThemes_=std::move(*durableLayers_);
-                undoThemeIndex_=currentTheme_;
+                if (enabledLayers(durableLayers_->layers)!=enabledLayers(result->savedTheme.layers)) {
+                    undoThemes_=std::move(durableLayers_->layers);
+                    undoThemeIndex_=currentTheme_;
+                }
                 durableLayers_.reset();
-                if (enabledThemes()!=enabledLayers(result->savedTheme.layers)) {
-                    // The worker saved an intermediate selection. Use only the
-                    // layers from the preview and the other fields it saved.
-                    durableLayers_=std::move(result->savedTheme.layers);
+                if (enabledThemes()!=enabledLayers(result->savedTheme.layers) ||
+                    theme_.useQuickCss!=result->savedTheme.useQuickCss) {
+                    // Continue from the last successful write if another switch
+                    // arrived while saving. Leave all other profile fields alone.
+                    durableLayers_=ThemeSelection{std::move(result->savedTheme.layers),result->savedTheme.useQuickCss};
                     result->savedTheme.layers=theme_.layers;
+                    result->savedTheme.useQuickCss=theme_.useQuickCss;
                     savePluginLayers(std::move(result->savedTheme));
                     break;
                 }
@@ -1936,11 +1954,16 @@ private:
             entries.push_back({name,name,bp::utf8(item.fileName),bp::utf8(item.field("@version")),
                                bp::utf8(item.field("@author")),bp::utf8(item.field("@description"))});
         }
-        plugins_.setThemeLibrary(entries,enabledThemes());
+        plugins_.setThemeLibrary(entries,enabledThemes(),theme_.useQuickCss);
     }
-    void previewPluginLayers(std::vector<bp::ThemeLayer> layers) {
-        theme_.layers=std::move(layers);
-        plugins_.confirmThemes(enabledThemes());
+    void confirmThemes() {
+        plugins_.confirmThemes(enabledThemes(),theme_.useQuickCss);
+    }
+    void previewPluginLayers(ThemeSelection selection) {
+        theme_.layers=std::move(selection.layers);
+        theme_.useQuickCss=selection.useQuickCss;
+        confirmThemes();
+        refreshEnabled();
         showCssSummary();
         refreshThemes(currentTheme_);
         if (page_==kThemes) layout();
@@ -1958,32 +1981,38 @@ private:
         if (changes.empty()) return;
         const auto before=enabledThemes();
         const auto next=changes.apply(before);
+        const bool useQuickCss=changes.applyQuickCss(theme_.useQuickCss);
         try {
             auto layers=theme_.layers;
             for (size_t i=0;i<layers.size();++i)
                 layers[i].enabled=(next & (uint32_t{1}<<i))!=0;
-            if (enabledLayers(layers)==before) {
-                plugins_.confirmThemes(before);
+            const bool sameLayers=enabledLayers(layers)==before;
+            if (sameLayers && theme_.useQuickCss==useQuickCss) {
+                confirmThemes();
                 return;
             }
             bp::theme_library::validate(layers);
             // A plugin may preview the user's draft, but cannot save it.
             if (dirty_) {
-                changeLayers(std::move(layers),currentTheme_,false,true);
+                if (sameLayers) previewPluginLayers({std::move(layers),useQuickCss});
+                else {
+                    theme_.useQuickCss=useQuickCss;
+                    changeLayers(std::move(layers),currentTheme_,false,true);
+                }
                 return;
             }
             // Keep exactly one writer. Switches received during disk flushes
             // update the preview now. Completion persists the latest choice.
             const bool start=!durableLayers_;
-            if (start) durableLayers_=theme_.layers;
-            previewPluginLayers(std::move(layers));
+            if (start) durableLayers_=ThemeSelection{theme_.layers,theme_.useQuickCss};
+            previewPluginLayers({std::move(layers),useQuickCss});
             if (start) savePluginLayers(theme_);
         } catch (const std::exception& error) {
             if (!busy_ && durableLayers_) {
                 auto previous=std::move(*durableLayers_);
                 durableLayers_.reset();
                 previewPluginLayers(std::move(previous));
-            } else plugins_.confirmThemes(before);
+            } else confirmThemes();
             setMessage(bp::wide(error.what()),true);
         }
     }
@@ -1995,7 +2024,7 @@ private:
             undoThemeIndex_=currentTheme_;
         }
         theme_.layers=std::move(layers);
-        if (fromPlugin) plugins_.confirmThemes(enabledThemes());
+        if (fromPlugin) confirmThemes();
         else publishThemes();
         refreshThemes(selected);
         changed();
@@ -2068,7 +2097,8 @@ private:
         if (links && !source->snapshot)
             setMessage(needsDownload ? L"Load linked CSS, then enable the theme." :
                 L"Theme added. Choose Load linked CSS to review its other stylesheets.");
-        else setMessage(L"Theme ready. Quick CSS applies last. Save and apply to keep your changes.");
+        else setMessage(theme_.useQuickCss ? L"Theme ready. Quick CSS applies last. Save and apply to keep your changes."
+                                          : L"Theme ready. Save and apply to keep your changes.");
     }
     void themeTools() {
         hasWallpaper_=false;
@@ -2275,7 +2305,7 @@ private:
         try {
             themeTools();
             const auto input=bp::linked_css::stylesheet(theme_.quickCss);
-            if (input!=theme_.quickCss) {
+            if (theme_.useQuickCss && input!=theme_.quickCss) {
                 cssSummary_=L"Choose Load linked CSS in Quick CSS to review the site.";
                 refreshColorControls();
                 invalidate();
@@ -2283,7 +2313,8 @@ private:
             }
             const auto result=bp::quick_css::compileProfile(theme_,bp::quick_css::Target::linkedPreview);
             if (page_==5) {
-                if (theme_.layers.empty()) hasWallpaper_=!result.gradient.empty() || result.wallpaper.has_value() || themeImages_.contains(result.localImage);
+                if (!theme_.useQuickCss) hasWallpaper_=false;
+                else if (theme_.layers.empty()) hasWallpaper_=!result.gradient.empty() || result.wallpaper.has_value() || themeImages_.contains(result.localImage);
                 else try {
                     const auto editor=bp::quick_css::compile(theme_,input,bp::quick_css::Target::linkedPreview);
                     hasWallpaper_=!editor.gradient.empty() || editor.wallpaper.has_value() || themeImages_.contains(editor.localImage);
@@ -2882,7 +2913,7 @@ private:
         SendMessageW(filter,CB_RESETCONTENT,0,0);
         if (!catalog_.empty()) {
             const wchar_t* titles[]={L"All plugins",L"Startup passed",L"Active settings",L"Commands found",L"Startup blocked",
-                L"Edit while off",L"Partial editors",L"Local drafts",L"Key listeners",L"Voice panel"};
+                L"Edit while off",L"Partial editors",L"Local drafts",L"Key listeners",L"Voice panel",L"Title bar"};
             for (unsigned i=0;i<std::size(titles);++i) {
                 const auto count=std::count_if(catalog_.begin(),catalog_.end(),
                     [i](const auto& info) { return info.assessment.matches(i); });
@@ -3526,6 +3557,14 @@ private:
             editLayer(id); break;
         case kWallpaper: loadWallpaper(); break;
         case kLinkedCss: loadLinks(); break;
+        case kToggleCss:
+            if (page_==5 && !report_ && !busy_ && readCssEditor()) {
+                theme_.useQuickCss=!theme_.useQuickCss;
+                confirmThemes();
+                changed();
+                showCssSummary();
+            }
+            break;
         case kClearCss: SetWindowTextW(control(kCss), L""); readCssEditor(); break;
         case kExport: exportTheme(); break;
         case kOpenFiles: open(model_.root()); break;
@@ -3837,7 +3876,7 @@ private:
         text(dc, L"DESKTOP", rect(26, 68, 158, 18), small_, kMuted);
         const int left = 230, content = std::max(600, width_ - 262);
         text(dc, importReview_ ? L"Review add-ons" : report_ ? L"Theme details" : page_==kDiscover && storeOpen_ ? L"BetterDiscord" : page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, 30, content - 215, 39), heading_, kText);
-        const std::array<const wchar_t*, 8> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", L"Edit overrides or import a copy. Use Themes to keep the original separate.", L"Enabled themes apply from top to bottom. Quick CSS comes last.",storeOpen_ ? L"Community plugins and themes. Phoenix support varies by add-on." : L"Choose a source to browse. New imports start disabled." };
+        const std::array<const wchar_t*, 8> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", theme_.useQuickCss ? L"Edit overrides or import a copy. Use Themes to keep the original separate." : L"Quick CSS is off. You can edit and save the code without applying it.", theme_.useQuickCss ? L"Enabled themes apply from top to bottom. Quick CSS comes last." : L"Enabled themes apply from top to bottom. Quick CSS is off.",storeOpen_ ? L"Community plugins and themes. Phoenix support varies by add-on." : L"Choose a source to browse. New imports start disabled." };
         if (importReview_) label(dc,L"Choose files to copy. Click a row or press Space to change your selection.",left,76,content);
         else if (report_) label(dc,report_->summary,left,76,content);
         else if (page_==2 && !catalog_.empty()) label(dc,
@@ -3973,6 +4012,35 @@ private:
         fillRect(dc, rect(216, height_ - 81, width_ - 232, 1), kBorder);
         BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
         SelectObject(dc, previous); DeleteObject(bitmap); DeleteDC(dc); EndPaint(hwnd_, &painting);
+    }
+    void applyPageRequest() {
+        if (closing_ || updateRestarting_ || plugins_.switching()) return;
+        plugins_.syncPublicControls(pluginClient_.ambiguous || options_.noPluginWindows ?
+            nullptr : pluginClient_.target.current());
+        if (busy_) return;
+        const auto request=plugins_.takePageRequest(pluginClient_.target.current());
+        if (!request || pluginClient_.ambiguous || options_.noPluginWindows || !IsWindowEnabled(hwnd_) ||
+            importReview_ || archive_ || commandScreen_ || configuration_ || !optionsId_.empty() ||
+            !catalog_.empty() || quitWait_.pending()) return;
+        using Page=bp::compat::SettingsPage;
+        const unsigned page=request->page==Page::Themes ? kThemes : request->page==Page::QuickCss ? 5 : 2;
+        command(kNavFirst+static_cast<int>(page),BN_CLICKED);
+        if (page_!=page) return;
+        showEditor();
+        if (request->page==Page::Plugin) {
+            const auto id=bp::wide(request->plugin);
+            SetWindowTextW(control(kPluginSearch),L"");
+            refreshPlugins(id,false);
+            const auto* current=selectedPlugin();
+            // Opening a disabled add-on can execute code. Only an explicit
+            // choice in the manager can start that separate settings flow.
+            if (!current || current->id!=id || !current->running) return;
+            if (plugins_.hasSettings(id)) command(kPluginSettings,BN_CLICKED);
+            else showPluginInfo();
+            return;
+        }
+        SetFocus(control(page==5 ? kCss : page==2 ? kPluginSearch :
+            theme_.layers.empty() ? kLayerAdd : kLayerList));
     }
     void showEditor() {
         tray_.remove();
@@ -4163,6 +4231,7 @@ private:
                     endConfiguration(L"The settings editor stopped responding. The plugin is still off.");
                 auto warning = plugins_.stopTimedOut();
                 syncPluginColors();
+                applyPageRequest();
                 applyThemeRequests();
                 if (page_==2) {
                     // Reuse the existing status timer. Rebuild the accessible

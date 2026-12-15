@@ -2,6 +2,16 @@
 
 The goal is plug-and-play support for original BetterDiscord and Vencord addons on native Phoenix. Only unchanged addons that meet the [compatibility requirements](../PLAN.md#what-counts-as-compatible) count as supported. The [plan](../PLAN.md) defines the milestones. The [Vencord inventory](COMPATIBILITY_BACKLOG.csv) and [BetterDiscord inventory](BETTERDISCORD_BACKLOG.csv) are worklists.
 
+## Native title bar
+
+On Phoenix 2.0.101321 at 96 DPI the [original toolbar](LOCAL_PLUGINS.md#use-vencord-toolbox) occupied a 24 × 24 px gap just left of Inbox. The [reader](../native/plugins/compat/titlebar_anchor.hpp) checks the visible caption controls and rejects duplicate labels, occupied space and inconsistent bounds. The [geometry cases](../native/plugins/compat/titlebar_tests.hpp) cover 100%, 125%, 150% and 200% scaling. Only the 100% case has been observed on this real client.
+
+The [Windows app test](../native/desktop/toolbar_tests.inc) imported four original entries disabled from the pinned ZIP, then enabled each in its own worker. It checked the final item in a 32-theme library, independent Quick CSS state, preserved editor text, the native theme and Quick CSS pages, and unchanged source files. The original menu changed SpotifyControls’ Hover Controls switch, GifProviderSwitcher’s provider choice and FixSpotifyEmbeds’ numeric setting. The test reopened each owner’s editor to read the value. The switch survived a manager restart. This measures settings and placement. It does not test the web GIF picker or embed playback.
+
+In a separate test a drag from 10 to 50 changed the preview. Capture loss restored the first frame byte for byte and left the original setting at 10. A second drag saved 50 on release, then a right arrow saved 51 after the pointer left. The [input tests](../tests/panel-motion.test.mjs) also replace the selected control and check that its successor does not receive an arrow meant for it.
+
+The [notification test](../native/plugins/compat/notification_tests.hpp) opened the original log with 16 local entries, changed pages, opened preferences, canceled a clear request and then confirmed it. It checked the empty state and dismissal. The log and preferences belong to the worker that opened them.
+
 ## Pressed controls and shadows
 
 The [panel tests](../native/plugins/compat/panel_shadow_tests.hpp) check premultiplied alpha, outer and inset paint order, a rounded corner, parent clipping, group opacity, viewport spread, work limits and a reset to the original frame. A point in a visible ring still hits the control below it. The test compares straight edges with a discrete Gaussian at 12 blur sizes and limits the absolute difference in coverage to 0.001.
@@ -188,11 +198,12 @@ The [runtime inventory](research/VENCORD_RUNTIME.tsv) uses the [same source snap
 | --- | ---: | --- |
 | Compile source | 168 / 168 | The original entry and its resolved modules passed the importer. |
 | Evaluate entry | 168 / 168 | The worker loaded the module. |
-| Ordinary start and stop | 23 / 168 | The worker completed its lifecycle without registering a local draft, keyboard listener or voice panel. |
+| Ordinary start and stop | 23 / 168 | The worker completed its lifecycle without registering a local draft, keyboard listener, voice panel or title bar button. |
 | Key listener | 2 / 168 | WebKeybinds and F8Break registered and removed listeners. F8Break needs browser DevTools. |
 | Local draft | 7 / 168 | Seven additional entries registered a draft action and stopped cleanly. |
 | Voice panel | 1 / 168 | CallTimer registered a [conditional panel](#voice-panel-checks) and shut down. |
-| Settings available | 21 / 168 | Five of the seven draft entries and 16 other running entries offered settings. |
+| Title bar | 1 / 168 | VencordToolbox registered a [conditional button](#native-title-bar). |
+| Settings available | 22 / 168 | Five of the seven draft entries and 17 other running entries offered settings. |
 | Commands available | 4 / 168 | Four workers registered ten local command paths. |
 | Configure before activation | 97 / 168 | The isolated editor rendered controls. Two more editors rendered partially. |
 

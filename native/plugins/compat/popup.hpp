@@ -4,6 +4,7 @@
 #include "panel_paint.hpp"
 #include <commctrl.h>
 #include <functional>
+#include <utility>
 
 namespace bp::compat::panel {
 
@@ -21,7 +22,9 @@ class Popup {
     int dpi_=96;
     std::vector<Input> input_;
     std::vector<HitArea> areas_;
-    uint32_t activeRange_ = 0;
+    uint32_t activeRange_ = 0, highSurrogate_ = 0;
+    bool stepping_=false;
+    bool alignRight_ = false;
     std::vector<uint8_t> frame_;
     int width_ = 0, height_ = 0;
     PointerPress press_;
@@ -109,6 +112,7 @@ class Popup {
             if (self.press_.held() && !self.surface_.covered(pt) &&
                 (self.activeRange_ || self.press_.over(self.areas_,self.hit(pt))))
                 self.queue(pt,"click",self.activeRange_);
+            else if (self.activeRange_) self.queue({},"cancelRange",self.activeRange_);
             self.activeRange_ = 0;
             self.press_.clear();
             if (self.press_.pending()) self.requestFrame_(false);
@@ -117,21 +121,48 @@ class Popup {
         case WM_CAPTURECHANGED:
             if (self.activeRange_ && !self.input_.empty() && self.input_.back().range == self.activeRange_ &&
                 !strcmp(self.input_.back().type,"drag")) self.input_.pop_back();
+            if (self.activeRange_) self.queue({},"cancelRange",self.activeRange_);
             self.activeRange_ = 0;
             self.press_.clear();
             if (self.press_.pending()) self.requestFrame_(false);
             return 0;
         case WM_CLOSE: case WM_KILLFOCUS: case WM_CANCELMODE: case WM_RBUTTONUP:
             self.dismiss_ = true; self.requestFrame_(false); return 0;
+        case WM_MOUSEWHEEL: {
+            const int delta=GET_WHEEL_DELTA_WPARAM(wp);
+            if (delta && !self.press_.held() && ScreenToClient(window,&pt) && self.accepts(pt)) {
+                self.keepSelection();
+                self.queue(pt,delta>0 ? "wheelUp" : "wheelDown",static_cast<uint32_t>(std::abs(delta)));
+            }
+            return 0;
+        }
+        case WM_CHAR: {
+            // Only routed to the focused popup. Keep UTF-16 pairs together.
+            if (GetFocus()!=window) return 0;
+            const uint32_t ch=static_cast<uint32_t>(wp);
+            const auto high=self.highSurrogate_;
+            self.highSurrogate_=0;
+            if (ch>=0xd800 && ch<=0xdbff) self.highSurrogate_=ch;
+            else if (ch>=0xdc00 && ch<=0xdfff) {
+                if (high) self.queue({},"character",0x10000u+((high-0xd800u)<<10)+(ch-0xdc00u));
+            } else if (ch==8 || ch==21 || (ch>32 && ch!=127 && ch<=0xffff))
+                self.queue({},"character",ch);
+            return 0;
+        }
         case WM_KEYDOWN:
             self.keepSelection();
             switch (wp) {
             case VK_ESCAPE: self.dismiss_ = true; self.requestFrame_(false); break;
+            case VK_HOME: self.queue({},"first"); break;
+            case VK_END: self.queue({},"last"); break;
+            case VK_PRIOR: self.queue({},"pageUp"); break;
+            case VK_NEXT: self.queue({},"pageDown"); break;
             case VK_UP: self.queue({}, "up"); break;
             case VK_DOWN: self.queue({}, "down"); break;
             case VK_LEFT: self.queue({}, "left"); break;
             case VK_RIGHT: self.queue({}, "right"); break;
-            case VK_SPACE: case VK_RETURN: self.queue({}, "enter"); break;
+            case VK_SPACE: self.queue({}, "space"); break;
+            case VK_RETURN: self.queue({}, "enter"); break;
             }
             return 0;
         case WM_SETCURSOR:
@@ -150,7 +181,7 @@ class Popup {
             if (!GetMonitorInfoW(MonitorFromPoint(target,MONITOR_DEFAULTTONEAREST),&monitor)) return false;
             const auto& r=monitor.rcWork;
             if (width_>r.right-r.left || height_>r.bottom-r.top) return false;
-            if (target.x+columnPixels()>r.right) target.x-=columnPixels();
+            if (alignRight_ || target.x+columnPixels()>r.right) target.x-=columnPixels();
             target.x-=(std::max)(0L,offset_.x);
             target.y-=(std::max)(0L,offset_.y);
             target.x=std::clamp(target.x,r.left,r.right-width_);
@@ -195,14 +226,16 @@ public:
         return false;
     }
     bool active() const { return window_ || requested_; }
+    bool consumeStep() { return std::exchange(stepping_,false); }
     void replaceParent(HWND previous,HWND next) {
         if (returnFocus_==previous) returnFocus_=next;
         if (window_ && GetPropW(window_,L"BetterPhoenix.PopupOwner")==previous &&
             !SetPropW(window_,L"BetterPhoenix.PopupOwner",next)) dismiss_=true;
     }
-    void request(HWND parent, POINT pt, HWND editor=nullptr) {
+    void request(HWND parent, POINT pt, HWND editor=nullptr, bool alignRight=false) {
         if (!parent) return;
         localAnchor_=pt;
+        alignRight_=alignRight;
         keepSelection();
         const auto focused=GetFocus();
         returnFocus_ = focused==parent || (editor && focused==editor &&
@@ -236,7 +269,8 @@ public:
         std::vector<uint8_t>().swap(frame_);
         width_ = height_ = 0;
         dpi_=96;
-        dismiss_ = requested_ = false;
+        dismiss_ = requested_ = alignRight_ = false;
+        highSurrogate_=0;
         press_.clear();
         if (press_.pending() && JS_IsObject(layout_)) {
             Value fn(ctx,JS_GetPropertyStr(ctx,layout_,"event"));
@@ -291,10 +325,15 @@ public:
                 close(ctx,global); return true;
             }
             const auto& r=monitor.rcWork;
-            const LONG x=anchor.x+columnPixels()>r.right ? anchor.x-columnPixels() : anchor.x;
+            const LONG x=alignRight_ || anchor.x+columnPixels()>r.right ? anchor.x-columnPixels() : anchor.x;
             Value viewport(ctx,JS_GetPropertyStr(ctx,layout_,"menuViewport"));
             JS_SetPropertyStr(ctx,viewport.v,"left",JS_NewBool(ctx,x-r.left>r.right-x-columnPixels()));
             JS_SetPropertyStr(ctx,viewport.v,"below",JS_NewInt32(ctx,MulDiv((std::max)(0L,r.bottom-anchor.y),96,dpi_)));
+            // Keep the layout inside the monitor and the raster budget at
+            // every DPI. Round down so painting can safely round up.
+            const auto logical=[&](LONG length){return (std::min)(2048L,length)*96/dpi_;};
+            JS_SetPropertyStr(ctx,viewport.v,"width",JS_NewInt32(ctx,logical(r.right-r.left)));
+            JS_SetPropertyStr(ctx,viewport.v,"height",JS_NewInt32(ctx,logical(r.bottom-r.top)));
         }
         Value doc(ctx,JS_GetPropertyStr(ctx,global,"document"));
         Value fn(ctx,JS_GetPropertyStr(ctx,layout_,"event"));
@@ -305,8 +344,11 @@ public:
         for (auto event : events) {
             Value name(ctx, JS_NewString(ctx,event.type));
             JSValue args[]{JS_NewFloat64(ctx,event.point.x/eventScale),JS_NewFloat64(ctx,event.point.y/eventScale),name.v,JS_NewUint32(ctx,event.range)};
-            userAction = !strcmp(event.type,"click") || !strcmp(event.type,"enter");
+            userAction = !strcmp(event.type,"click") || !strcmp(event.type,"enter") || !strcmp(event.type,"space");
+            // Arrows may change a menu setting. They cannot open URLs, files or pages.
+            stepping_=!strcmp(event.type,"left") || !strcmp(event.type,"right");
             Value result(ctx, JS_Call(ctx,fn.v,layout_,4,args));
+            stepping_=false;
             userAction = false;
             if (JS_IsException(result.v)) { close(ctx,global); return true; }
             if (JS_ToBool(ctx,result.v)) changed = true;

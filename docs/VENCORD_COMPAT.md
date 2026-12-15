@@ -664,6 +664,20 @@ node scripts/vencord-tools/build.mjs $tools
 git diff --exit-code -- scripts/vencord-tools
 ```
 
+### Original title bar menus
+
+The [declaration reader](../native/plugins/compat/vencord/component-declarations.js) recognizes a component wrapper around a trailing child list. It gives React the plugin’s exported function. A separate patch that changes navigation buttons in the same source module cannot claim this slot. BetterPhoenix never evaluates the replacement string. The [title bar placement check](IMPLEMENTATION_STATUS.md#native-title-bar) uses the visible Phoenix caption and one measured empty position. The manager labels this startup result **Title bar**.
+
+The [shared controls adapter](../native/plugins/compat/vencord/shared-controls.js) publishes visible switches, fixed lists of choices and continuous sliders. Up to 32 controls and 8 KiB of descriptors fit in each worker’s snapshot. The combined menu budget is 32 KiB. Another worker receives the current value and public choices. It cannot request the owner’s text fields, storage or executable callbacks through this interface. A selection sends an option index or bounded number through the [native worker channel](../native/plugins/public_controls.hpp). The owner checks the active revision, key, type, availability and original validation rules before saving. A mounted menu subscribes to changes and stops listening on close. An edit made against a retired worker cannot be replayed against its replacement.
+
+The original menu can open the installed plugin, theme and Quick CSS pages. The notification list uses the original log and settings components with 12 entries per page. Desktop notification permission is unavailable in these workers, so the original permission check can fall back to in-app delivery. Preferences and history stay local to each worker. Custom toolbox callbacks from another process and general changes to Phoenix’s own header layout remain unsupported.
+
+Run the [portable check](../scripts/check-portable.mjs) with a visible English Phoenix window and your pinned Vencord ZIP.
+
+~~~powershell
+rtk proxy node scripts/check-portable.mjs --vencord-zip "C:\Downloads\Vencord.zip" --live-toolbar
+~~~
+
 ## Verification gates
 
 ```

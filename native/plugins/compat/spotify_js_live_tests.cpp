@@ -937,7 +937,14 @@ int main(int argc, char** argv) {
         SendMessageW(popup,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(120,116));
         SendMessageW(popup,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(171,116));
         runtime->tick();
+        // Preview must survive the original callback's debounce without
+        // changing volume. Release outside the track commits just once.
+        Sleep(130);
+        runtime->tick();
+        if (runtime->debugRun("JSON.stringify(fixture.actions)") != R"([["pause",0]])")
+            return "volume changed while dragging";
         SendMessageW(popup,WM_LBUTTONUP,0,MAKELPARAM(171,160));
+        runtime->tick(); // Deliver release before waiting for the plugin.
         Sleep(130);
         runtime->tick();
         if (runtime->debugRun("JSON.stringify(fixture.actions.pop())") != "[\"volume\",75]") return "drag";

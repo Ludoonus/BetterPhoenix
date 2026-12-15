@@ -73,6 +73,10 @@ function load(key) {
         scopes.get(folder)?.bind(module.exports.default);
         registerSource(module.exports.default, key === entry ? entryFolder : folder);
     }
+    // Keep the original Core components and re-exports. The tabs that
+    // manage local files need the profile owner's native window.
+    if (key === "@components/settings/tabs/index.ts" || key === "@components/settings/index.ts")
+        module.exports = desktopSettings(module.exports);
     // Custom pages are registered on the original Settings module, including
     // when it is imported directly from a repository workspace.
     if (/^@plugins\/_core\/settings(?:\/index)?\.[jt]sx?$/.test(key))
@@ -82,6 +86,23 @@ function load(key) {
     if (key.endsWith(".css?managed"))
         module.exports = globalThis.VencordHost.registerStyle(key, module.exports);
     return module.exports;
+}
+function desktopSettings(tabs) {
+    const properties = Object.getOwnPropertyDescriptors(tabs);
+    if (properties.openSettingsTabModal) {
+        properties.openSettingsTabModal = { enumerable: true, value(tab, ...args) {
+            if (tab && tab === tabs.ThemesTab) return globalThis.BetterPhoenixUI.openSettingsPage("themes");
+            if (tab && tab === tabs.PluginsTab) return globalThis.BetterPhoenixUI.openSettingsPage("plugins");
+            return tabs.openSettingsTabModal(tab, ...args);
+        } };
+    }
+    if (properties.openPluginModal) {
+        properties.openPluginModal = { enumerable: true, value(plugin) {
+            if (!plugin?.name || !globalThis.BetterPhoenixUI.openSettingsPage("plugin", plugin.name))
+                globalThis.BdApi.UI.showToast("Open this plugin in BetterPhoenix to change its settings.");
+        } };
+    }
+    return Object.create(Object.getPrototypeOf(tabs), properties);
 }
 // Shared UI styles are the base layer even when the plugin imports its
 // own stylesheet first. Managed sheets stay under plugin control. A later

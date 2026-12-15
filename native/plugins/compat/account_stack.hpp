@@ -12,12 +12,13 @@ namespace bp::compat::panel {
 // each group arrival order is independent of focus and z-order.
 class PanelStack {
 public:
-    enum class Slot { account, voice, notice, document, toastTop, toastBottom };
+    enum class Slot { account, voice, notice, document, toastTop, toastBottom, titlebar };
     static constexpr LONG toastInset=40, toastGap=10;
 private:
     Slot slot_=Slot::account;
     static constexpr auto extentKey=L"BetterPhoenix.PanelExtent";
     static const wchar_t* key(Slot type) {
+        if (type==Slot::titlebar) return L"BetterPhoenix.HeaderOrder";
         if (type==Slot::voice) return L"BetterPhoenix.VoiceOrder";
         if (type==Slot::toastTop) return L"BetterPhoenix.ToastTopOrder";
         if (type==Slot::toastBottom) return L"BetterPhoenix.ToastBottomOrder";
@@ -165,6 +166,12 @@ public:
                 last=stamp;
                 nearestIsVoice=voice;
             }
+        }
+        if (slot==Slot::titlebar && nearest) {
+            // A trailing item owns just one verified gap. Retry when its
+            // current occupant closes instead of stacking over native UI.
+            watch(nearest);
+            return false;
         }
         if (offset>room-height) return false;
         const auto extent=reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(offset+height));

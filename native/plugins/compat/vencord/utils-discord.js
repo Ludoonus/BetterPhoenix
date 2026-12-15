@@ -1,6 +1,27 @@
 // @utils/discord shim: toast copy and image modal, host-backed.
 import { composer } from "./api-Commands";
+import { showConfirmationModal } from "./modals";
 const host = globalThis.VencordHost;
+
+// Complete the caller's promise only after its selected action finishes.
+// A closing callback can run while an asynchronous confirmation is saving.
+export function confirmAction({ title, subtitle, variant, confirmText, cancelText, onConfirm, onCancel, onCloseCallback }) {
+    return new Promise(resolve => {
+        let decision;
+        const choose = (action, accepted) => {
+            decision ??= Promise.resolve().then(() => action?.()).then(() => accepted);
+        };
+        showConfirmationModal(title, subtitle, {
+            confirmText, cancelText, danger: variant === "danger" || variant === "destructive",
+            onConfirm: () => choose(onConfirm, true),
+            onCancel: () => choose(onCancel, false),
+            onClose() {
+                const closed = Promise.resolve().then(() => onCloseCallback?.());
+                resolve(Promise.all([decision, closed]).then(([yes]) => yes === true));
+            }
+        });
+    });
+}
 
 export const Theme = Object.freeze({ Dark: 1, Light: 2 });
 export function getTheme() {

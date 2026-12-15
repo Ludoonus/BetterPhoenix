@@ -429,6 +429,19 @@ struct JsCompatRuntime::Impl {
             if (result.tab) queueKey(result.tab<0 ? "key:BackTab" : "key:Tab");
         }
     }
+    void requestPopout() {
+        if (!overlay || popup.active()) return;
+        panel::Value doc(context,JS_GetPropertyStr(context,global,"document"));
+        const auto root=doc.get("popup");
+        if (!JS_IsObject(root.v)) return;
+        const auto ref=root.get("bpAnchor");
+        if (!JS_IsArray(ref.v)) return;
+        const float x=ref.number(0)*panelScale,y=ref.number(1)*panelScale;
+        if (!(x>=0 && x<=layerWidth+.5f && y>=0 && y<=layerHeight+.5f)) return;
+        popup.request(overlay,{static_cast<LONG>(std::round(x)),static_cast<LONG>(std::round(y))},
+            nullptr,ref.number(2)==1);
+    }
+
     void processKeys() {
         if (!JS_IsObject(panelLayout) || keys.empty()) return;
         panel::Value fn(context, JS_GetPropertyStr(context,panelLayout,"event"));
@@ -449,6 +462,7 @@ struct JsCompatRuntime::Impl {
             // Accessibility can focus and edit a field. File selection still
             // requires a direct click or keypress checked in beginField().
             if ((userAction || key.control) && JS_IsArray(handled.v)) beginField(handled);
+            if ((userAction || key.control) && !JS_IsException(handled.v)) requestPopout();
             userAction=false;
             if (JS_IsException(handled.v)) {
                 panel::Value error(context,JS_GetException(context));
@@ -792,6 +806,7 @@ struct JsCompatRuntime::Impl {
             invoke(press.point, press.context ? "context" : press.drag ? "drag" : "click",press.range);
             userAction = false;
             if (press.context) popup.request(overlay,press.point);
+            else if (!press.drag) requestPopout();
         }
     }
 
@@ -965,7 +980,7 @@ struct JsCompatRuntime::Impl {
             anchor.reset();
             return;
         }
-        if (anchor && (anchor->owns(client,pid,Scope::menus) ||
+        if (anchor && (anchor->owns(client,pid,Scope::menus) || anchor->owns(client,pid,Scope::titlebar) ||
             (accountSlot && anchor->owns(client,pid)))) return;
         anchor=std::make_unique<panel::AccountAnchor>(client,pid,tickHwnd,kNativeLayout,Scope::menus);
     }
@@ -1171,6 +1186,7 @@ struct JsCompatRuntime::Impl {
     JSValue panelLayout = JS_UNDEFINED;
     PanelAppearance appearance;
     bool appearancePending = false;
+    bool watchControls=false, controlsPending=false;
     bool publishAppearance();
     JSValue userCss = JS_UNDEFINED;
     JSValue cleanup = JS_UNDEFINED;
@@ -1344,6 +1360,13 @@ panel_inspection::Snapshot JsCompatRuntime::inspectStyles() {
     out.size=static_cast<unsigned>(bytes/sizeof(uint16_t));
     out.state=Snapshot::ready;
     return out;
+}
+
+void JsCompatRuntime::controlsChanged() {
+    auto* i=impl_;
+    if (!i->watchControls || !i->context || i->interrupted || !i->started || i->controlsPending) return;
+    i->controlsPending=true;
+    i->requestInputFrame();
 }
 
 void JsCompatRuntime::setPanelCss(const std::string& css) {
@@ -1738,6 +1761,20 @@ static JSValue requestPlugin(JSContext* ctx, JSValueConst, int argc, JSValueCons
     return JS_NewBool(ctx,self->requestPlugin(id,static_cast<PluginAction>(op)));
 }
 
+// Only the switch crosses this boundary. The stylesheet stays in the profile.
+static JSValue quickCssSwitch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* self = JsCompatRuntime::fromContext(ctx);
+    auto* themes = self ? self->themeCatalog() : nullptr;
+    if (!themes) return argc ? JS_FALSE : JS_UNDEFINED;
+    if (!argc) return JS_NewBool(ctx, themes->useQuickCss);
+    if (argc != 1 || !JS_IsBool(argv[0]) || self->settingsOnly() || !self->impl()->userAction)
+        return JS_FALSE;
+    self->impl()->userAction = false;
+    self->impl()->fileGesture = 0;
+    themes->setQuickCss(JS_ToBool(ctx, argv[0]) != 0);
+    return JS_TRUE;
+}
+
 static JSValue themeAction(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* self = JsCompatRuntime::fromContext(ctx);
     auto* themes = self ? self->themeCatalog() : nullptr;
@@ -1772,6 +1809,72 @@ static JSValue notifyHost(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     self->impl()->notice = narrowToWide(text);
     stack.change(ctx,argv[2]);
     return JS_UNDEFINED;
+}
+
+static JSValue watchControls(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
+    auto* self=JsCompatRuntime::fromContext(ctx);
+    if (!self || argc!=1 || !JS_IsBool(argv[0])) return JS_FALSE;
+    auto* i=self->impl();
+    i->watchControls=JS_ToBool(ctx,argv[0])>0;
+    if (!i->watchControls) i->controlsPending=false;
+    return JS_TRUE;
+}
+
+static JSValue shareControls(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
+    auto* self=JsCompatRuntime::fromContext(ctx);
+    if (!self || !self->controls().publish || argc!=1 || !JS_IsString(argv[0])) return JS_FALSE;
+    std::string rows;
+    if (!readString(ctx,argv[0],rows)) return JS_EXCEPTION;
+    if (rows.size()>maxControlBytes || rows.find('\0')!=rows.npos) return JS_FALSE;
+    self->controls().publish(rows);
+    return JS_TRUE;
+}
+
+static JSValue readControls(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
+    auto* self=JsCompatRuntime::fromContext(ctx);
+    if (!self || !self->controls().read || argc!=1 || !JS_IsString(argv[0])) return JS_UNDEFINED;
+    std::string id;
+    if (!readString(ctx,argv[0],id)) return JS_EXCEPTION;
+    if (!self->pluginEnabled(id)) return JS_UNDEFINED;
+    const auto record=self->controls().read(id);
+    return record.empty() ? JS_UNDEFINED : JS_NewStringLen(ctx,record.data(),record.size());
+}
+
+static JSValue changeControl(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
+    auto* self=JsCompatRuntime::fromContext(ctx);
+    if (!self || !self->controls().request || argc!=5 ||
+        !(self->impl()->userAction || self->impl()->popup.consumeStep()) ||
+        !JS_IsString(argv[0]) || !JS_IsString(argv[1]) || !JS_IsNumber(argv[2]) ||
+        !JS_IsNumber(argv[3]) || !JS_IsNumber(argv[4])) return JS_FALSE;
+    ControlEdit edit{};
+    if (!readString(ctx,argv[0],edit.plugin) || !readString(ctx,argv[1],edit.key) ||
+        JS_ToUint32(ctx,&edit.owner,argv[2]) || JS_ToUint32(ctx,&edit.revision,argv[3]) ||
+        JS_ToFloat64(ctx,&edit.value,argv[4])) return JS_EXCEPTION;
+    if (!edit.valid() || !self->pluginEnabled(edit.plugin)) return JS_FALSE;
+    self->impl()->userAction=false;
+    self->impl()->fileGesture=0;
+    return JS_NewBool(ctx,self->controls().request(edit));
+}
+
+static JSValue openSettingsPage(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
+    auto* self=JsCompatRuntime::fromContext(ctx);
+    if (!self || !self->impl()->userAction || argc<1 || argc>2 || !JS_IsString(argv[0])) return JS_FALSE;
+    std::string key,id;
+    if (!readString(ctx,argv[0],key)) return JS_EXCEPTION;
+    SettingsPage page;
+    if (key=="themes") page=SettingsPage::Themes;
+    else if (key=="plugins") page=SettingsPage::Plugins;
+    else if (key=="quickCss") page=SettingsPage::QuickCss;
+    else if (key=="plugin") page=SettingsPage::Plugin;
+    else return JS_FALSE;
+    if (page==SettingsPage::Plugin) {
+        if (argc!=2 || !JS_IsString(argv[1])) return JS_FALSE;
+        if (!readString(ctx,argv[1],id)) return JS_EXCEPTION;
+        if (id.empty() || id.size()>1024 || id.find('\0')!=id.npos) return JS_FALSE;
+    } else if (argc!=1) return JS_FALSE;
+    self->impl()->userAction=false;
+    self->impl()->fileGesture=0;
+    return JS_NewBool(ctx,self->requestPage(page,id));
 }
 
 static JSValue requestSettings(JSContext* ctx,JSValueConst,int argc,JSValueConst*) {
@@ -2440,6 +2543,7 @@ R"JS(
     dispose.worker = (id, type, data) => workerApi?.receiveWorker(id, type, data);
     dispose.media = flux.media;
     dispose.shortcut = dom.shortcut;
+    dispose.catalog = () => globalThis.VencordHost?.refreshControls?.();
     dispose.commands = request => commandWindow().view(request);
     dispose.cancelCommand = () => commandApi?.cancel();
     dispose.openSettings = function (name) {
@@ -2959,6 +3063,20 @@ bool JsCompatRuntime::start(Prepare prepare) {
     JS_SetPropertyStr(i->context, i->global, "clearInterval",
         JS_NewCFunction(i->context, bpClearTimer, "clearInterval", 0));
     JSValue desktop = JS_NewObject(i->context);
+    if (!settingsOnly() && controls().publish) {
+        JS_SetPropertyStr(i->context,desktop,"watchControls",
+            JS_NewCFunction(i->context,watchControls,"watchControls",1));
+        JS_SetPropertyStr(i->context,desktop,"shareControls",
+            JS_NewCFunction(i->context,shareControls,"shareControls",1));
+        JS_SetPropertyStr(i->context,desktop,"readControls",
+            JS_NewCFunction(i->context,readControls,"readControls",1));
+        JS_SetPropertyStr(i->context,desktop,"changeControl",
+            JS_NewCFunction(i->context,changeControl,"changeControl",5));
+    }
+    JS_SetPropertyStr(i->context,desktop,"openSettingsPage",
+        JS_NewCFunction(i->context,openSettingsPage,"openSettingsPage",2));
+    JS_SetPropertyStr(i->context,desktop,"quickCss",
+        JS_NewCFunction(i->context,quickCssSwitch,"quickCss",1));
     JS_SetPropertyStr(i->context,desktop,"copy",
         JS_NewCFunctionMagic(i->context,desktopAction,"copy",1,JS_CFUNC_generic_magic,0));
     JS_SetPropertyStr(i->context,desktop,"open",
@@ -3577,6 +3695,15 @@ void JsCompatRuntime::tick() {
             i->panelDirty=true;
         }
     }
+    if (std::exchange(i->controlsPending,false) && i->watchControls && JS_IsFunction(i->context,i->cleanup)) {
+        i->budget(50);
+        panel::Value fn(i->context,JS_GetPropertyStr(i->context,i->cleanup,"catalog"));
+        panel::Value result(i->context,JS_Call(i->context,fn.v,i->cleanup,0,nullptr));
+        if (JS_IsException(result.v)) {
+            JS_FreeValue(i->context,JS_GetException(i->context));
+            lastError_=L"Could not refresh this plugin's controls.";
+        } else i->panelDirty=true;
+    }
     if (i->appearancePending) {
         i->budget(50);
         if (!i->publishAppearance()) {
@@ -3778,7 +3905,7 @@ void JsCompatRuntime::tick() {
         RECT account{};
         DWORD clientPid{};
         GetWindowThreadProcessId(client, &clientPid);
-        bool accountPanel = false, voiceStatus = false, notice = false;
+        bool accountPanel = false, voiceStatus = false, notice = false, titlebar = false;
         uint32_t dialogId=0;
         int dialogWidth=0;
         {
@@ -3793,6 +3920,7 @@ void JsCompatRuntime::tick() {
             const auto slot = JS_IsObject(root.v) ? root.get("slot").text() : std::string{};
             notice = slot == "notice" && nodes.get("length").u32()==1;
             voiceStatus = !dialogId && slot == "voiceStatus";
+            titlebar = !dialogId && slot == "titlebarTrailing";
             if (!dialogId) {
                 const auto mount=voiceStatus ? root.get("bpSurfaceId").u32() : 0;
                 if (i->voiceMount!=mount || !voiceStatus) i->resetVoice(mount);
@@ -3826,13 +3954,16 @@ void JsCompatRuntime::tick() {
             return;
         }
         const bool needsAccount = accountPanel && clientPid != GetCurrentProcessId();
-        const UINT dpi = !accountPanel && !dialogId ? 96 : panelDpi_ ? panelDpi_(client) :
-            (needsAccount || dialogId) ? GetDpiForWindow(client) : 96;
+        const bool anchored=needsAccount || titlebar;
+        const UINT dpi = !accountPanel && !titlebar && !dialogId ? 96 : panelDpi_ ? panelDpi_(client) :
+            (anchored || dialogId) ? GetDpiForWindow(client) : 96;
         bool voiceActive=false;
-        if (needsAccount) {
-            if (!i->anchor || !i->anchor->owns(client, clientPid) || i->anchor->watchesVoice()!=voiceStatus)
+        if (anchored) {
+            using Scope=panel::AccountAnchor::Scope;
+            const auto scope=titlebar ? Scope::titlebar : Scope::account;
+            if (!i->anchor || !i->anchor->owns(client,clientPid,scope) || i->anchor->watchesVoice()!=voiceStatus)
                 i->anchor = std::make_unique<panel::AccountAnchor>(client,clientPid,i->tickHwnd,kNativeLayout,
-                    panel::AccountAnchor::Scope::account,voiceStatus);
+                    scope,voiceStatus);
             if (!i->anchor->read(bounds, account, dpi, voiceStatus ? &voiceActive : nullptr)) {
                 i->hideLayer();
                 i->panelDirty = true;
@@ -3853,7 +3984,7 @@ void JsCompatRuntime::tick() {
         if (i->hasToasts()) i->clipTransient();
         if (i->popup.active()) {
             i->budget(50);
-            const bool scaledParent=accountPanel || dialogId;
+            const bool scaledParent=accountPanel || titlebar || dialogId;
             const auto menuDpi=scaledParent ? dpi : panelDpi_ ? panelDpi_(client) :
                 clientPid==GetCurrentProcessId() ? 96u : GetDpiForWindow(client);
             if (i->popup.tick(i->context, i->global, i->overlay, client, i->snapshot.cover.get(),
@@ -3868,7 +3999,7 @@ void JsCompatRuntime::tick() {
         }
         const float scale = std::clamp(dpi, 96u, 480u) / 96.f;
         const int available = dialogId ? std::max(1,std::min({2048,width-32,static_cast<int>(std::round(dialogWidth*scale))})) :
-            needsAccount ? account.right - account.left :
+            anchored ? account.right - account.left :
             notice ? std::min(width,2048) : static_cast<int>(std::round(320 * scale));
         if (i->availableWidth != available || i->panelScale != scale) {
             if (i->panelScale != scale) i->resetPointer();
@@ -3941,11 +4072,19 @@ void JsCompatRuntime::tick() {
             i->accountSlot=accountPanel;
             if (!accountPanel) i->finishListAccess();
             using Slot=panel::PanelStack::Slot;
-            const bool documentFlow=!dialogId && !notice && !accountPanel && i->cssPosition.x<0;
-            const bool reserve=needsAccount || notice || documentFlow;
-            const auto slot=notice ? Slot::notice : documentFlow ? Slot::document :
+            // Never let CSS overflow turn a title-bar item into a control
+            // covering the adjacent native button or the conversation area.
+            if (titlebar && (i->layerWidth>account.right-account.left ||
+                             i->layerHeight>account.bottom-account.top)) {
+                i->uploadDue|=changed;
+                i->hideLayer();
+                return;
+            }
+            const bool documentFlow=!dialogId && !titlebar && !notice && !accountPanel && i->cssPosition.x<0;
+            const bool reserve=anchored || notice || documentFlow;
+            const auto slot=titlebar ? Slot::titlebar : notice ? Slot::notice : documentFlow ? Slot::document :
                 voiceStatus ? Slot::voice : Slot::account;
-            RECT originBox=needsAccount ? account : RECT{0,std::min(notice ? 36 : i->surfaceY,height-i->layerHeight),width,height};
+            RECT originBox=anchored ? account : RECT{0,std::min(notice ? 36 : i->surfaceY,height-i->layerHeight),width,height};
             if (!reserve) i->panelStack.reset();
             else if (!i->panelStack.reserve(i->overlay,client,i->tickHwnd,kNativeLayout,i->layerHeight,originBox,slot)) {
                 // Keep the bitmap ready without rerasterizing on every idle
@@ -3956,6 +4095,9 @@ void JsCompatRuntime::tick() {
             }
             POINT target = dialogId ?
                 POINT{origin.x + (width - i->layerWidth)/2, origin.y + (height - i->layerHeight)/2} :
+                titlebar ?
+                POINT{origin.x + (originBox.left+originBox.right-i->layerWidth)/2,
+                      origin.y + (originBox.top+originBox.bottom-i->layerHeight)/2} :
                 needsAccount ?
                 POINT{origin.x + originBox.left, origin.y + originBox.top - i->layerHeight} :
                 notice ? POINT{origin.x + (width - i->layerWidth)/2, origin.y + originBox.top} :
@@ -3964,7 +4106,8 @@ void JsCompatRuntime::tick() {
                 POINT{origin.x + std::min(i->surfaceX, width - i->layerWidth),
                       origin.y + originBox.top};
             using Edge=panel::LayerMotion::Edge;
-            const auto edge=dialogId ? Edge::center : needsAccount ? Edge::bottom : notice ? Edge::topCenter : Edge::origin;
+            const auto edge=dialogId ? Edge::center : titlebar ? Edge::topRight :
+                needsAccount ? Edge::bottom : notice ? Edge::topCenter : Edge::origin;
             if (!i->presentLayer(client,target,changed,origin,{width,height},edge,dialogChanged && dialogId) ||
                 (dialogId && !i->backdrop.present(i->overlay,client,origin,width,height,i->dialogInput,i->dialogFrame.active()))) {
                 i->hideLayer();

@@ -111,6 +111,39 @@ inline bool originalNotifications(HWND client, const fs::path& root, const std::
             runtime.debugRun("globalThis.saved").c_str(),runtime.lastError().c_str());
         return false;
     }
+    // A populated log exercises the original list, timestamps, nested
+    // preferences and asynchronous confirmation without desktop messages.
+    const auto has=[&](const char* text) {
+        return runtime.debugRun("document.bpDialog?.textContent").find(text)!=std::string::npos;
+    };
+    const auto action=[&](const char* label) {
+        const auto source=std::string("logAction('")+label+"')";
+        const auto result=runtime.debugRun(source.c_str());
+        pumpPanel(runtime,120);
+        return result=="true";
+    };
+    const auto dismiss=[&] {
+        dialogKey(runtime,VK_ESCAPE);
+        pumpPanel(runtime,120);
+    };
+    runtime.debugRun("void openLog()");
+    pumpPanel(runtime,270);
+    if (!runtime.settingsDialogOpen() || !has("Local row 12") || has("Local row 13") ||
+        !action("Next") || !has("Local row 16") || has("Local row 12") ||
+        !action("Previous") || !action("Notification Settings") ||
+        !has("Notification Timeout") || !has("Notification Log Limit")) {
+        std::printf("FAIL opening local notification history or preferences %ls\n",runtime.lastError().c_str());
+        return false;
+    }
+    dismiss();
+    if (!has("Local row 12") || !action("Clear Notification Log") || !has("16 notifications")) return false;
+    dismiss();
+    if (!has("Local row 12") || !action("Clear Notification Log") || !action("Do it!")) return false;
+    for (int i=0;i<30 && !has("No notifications yet");++i) pumpPanel(runtime,30);
+    if (!has("No notifications yet")) return false;
+    dismiss();
+    if (runtime.settingsDialogOpen()) return false;
+    std::puts("PASS original notification history pages, preferences, cancellation and clear");
     runtime.stop();
     if (runtime.overlayVisible()) return false;
     std::puts("PASS original Vencord Notifications, RelationshipNotifier callback, queue, CSS, native input and log");

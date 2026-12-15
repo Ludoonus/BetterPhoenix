@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useSyncExternalStore } from "react";
+import { peerSettings, publishControls, resolveControl } from "./shared-controls";
 import { OptionType as T } from "./utils-types";
 
 // Lazily allocate host preferences in a separate namespace from plugin options.
@@ -14,7 +15,29 @@ function notificationSettings() {
 }
 
 export const Settings = Object.freeze({
-    get notifications() { return notificationSettings().store; }
+    get notifications() { return notificationSettings().store; },
+    get useQuickCss() { return globalThis.BetterPhoenixUI?.quickCss?.() ?? true; },
+    set useQuickCss(enabled) {
+        if (typeof enabled !== "boolean") throw TypeError("Expected a Quick CSS switch");
+        if (!globalThis.BetterPhoenixUI?.quickCss?.(enabled))
+            throw Error("Change Quick CSS from a connected plugin control");
+    },
+    get enabledThemes() {
+        const themes = globalThis.BdApi.Themes;
+        return themes.getAll().filter(row => themes.isEnabled(row.filename)).map(row => row.filename);
+    },
+    set enabledThemes(names) {
+        const themes = globalThis.BdApi.Themes;
+        if (!Array.isArray(names) || names.length > 32 || names.some(name =>
+            typeof name !== "string" || themes.get(name)?.filename !== name))
+            throw TypeError("Expected installed theme filenames");
+        const enabled = new Set(names);
+        for (const { filename } of themes.getAll()) {
+            if (enabled.has(filename) === themes.isEnabled(filename)) continue;
+            if (enabled.has(filename)) themes.enable(filename);
+            else themes.disable(filename);
+        }
+    }
 });
 
 export function useSettings(paths) {
@@ -157,6 +180,27 @@ export function definePluginSettings(def, checks = {}) {
 // A source import can evaluate settings declarations from several plugins
 // in one worker. Imported copies never read another installed worker's data.
 const syncPlain = new WeakMap();
+// Settings menus render in a different worker from most of their controls.
+// Subscribe only for as long as a mounted component reads the shared view.
+const sharedListeners = new Set();
+let snapshot = 0;
+function listenToCatalog(listener) {
+    sharedListeners.add(listener);
+    if (sharedListeners.size === 1) globalThis.BetterPhoenixUI?.watchControls?.(true);
+    return () => {
+        if (sharedListeners.delete(listener) && !sharedListeners.size)
+            globalThis.BetterPhoenixUI?.watchControls?.(false);
+    };
+}
+export function updateCatalog() {
+    snapshot++;
+    for (const listener of [...sharedListeners]) listener();
+}
+
+const observers = new WeakMap();
+export function shareSettings(settings) {
+    return publishControls(settings, observers.get(settings));
+}
 export function sourceSettings(folder, sourceName) {
     const key = folder ? "vencord.import." + folder + ".v1" : "vencord.settings.v1";
     const pending = [];
@@ -165,8 +209,15 @@ export function sourceSettings(folder, sourceName) {
     // sibling import receives a separate namespace, including during load.
     const plain = Object.create(null), reactive = Object.create(null);
     const PlainSettings = Object.freeze({ plugins: plain });
+    const registry = new Proxy(reactive, {
+        get(target, key) {
+            if (typeof key !== "string" || Object.hasOwn(target, key)) return target[key];
+            if (globalThis.BetterPhoenixUI?.readControls)
+                return peerSettings(globalThis.BdApi.Plugins.get(key))?.store;
+        }
+    });
     const localSettings = Object.freeze(Object.create(Settings, {
-        plugins: { value: reactive, enumerable: true }
+        plugins: { value: registry, enumerable: true }
     }));
     let current;
     function expose(name, settings) {
@@ -227,6 +278,10 @@ export function sourceSettings(folder, sourceName) {
     return {
         PlainSettings, Settings: localSettings, SettingsStore,
         useSettings(paths) {
+            if (!paths?.length || paths.every(path => path === "enabledThemes" || path === "useQuickCss")) {
+                useSyncExternalStore(listenToCatalog, () => snapshot);
+                return localSettings;
+            }
             if (current && paths?.length && paths.every(path =>
                 path === "plugins." + current.name || path.startsWith("plugins." + current.name + "."))) {
                 current.settings.use();
@@ -300,6 +355,7 @@ function createSettings(def, checks, storageKey) {
             return store;
         }
     };
+    observers.set(settings, subscribe);
     syncPlain.set(settings, () => {
         persist();
         ++version;
@@ -330,6 +386,7 @@ export function editor(plugin, commit, openDialog, pages = []) {
     }
     return (request, controls) => {
         const store = settings?.store;
+        const remote = typeof request === "string" && request.startsWith("control:");
         let error = "", restart = false;
         if (request === "dialog") {
             try {
@@ -339,7 +396,7 @@ export function editor(plugin, commit, openDialog, pages = []) {
             } catch (e) { error = String(e.message || e).slice(0, 240); }
         } else if (request) {
             try {
-                const { key, input } = JSON.parse(request);
+                const { key, input } = remote ? resolveControl(settings, request) : JSON.parse(request);
                 const d = field(key);
                 if (!kinds.has(d.type)) throw Error("This setting is unavailable.");
                 const value = decode(d, input);
@@ -350,6 +407,7 @@ export function editor(plugin, commit, openDialog, pages = []) {
                 restart = !!d.restartNeeded;
             } catch (e) { error = String(e.message || e).slice(0, 240); }
         }
+        if (remote) return error ? "rejected" : "ok";
         const rows = [];
         let canOpen = !!settingsAboutComponent || !!pages.length;
         for (const [key, d] of Object.entries(def)) {

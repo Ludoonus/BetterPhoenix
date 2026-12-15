@@ -173,6 +173,8 @@ struct PluginHost::Impl {
     compat::PluginCatalog catalog;
     compat::ThemeCatalog themes;
     compat::PluginRequests requests;
+    compat::PageRequests pages;
+    compat::PublicControls shared;
     std::function<void(unsigned)> pendingModules;
     std::function<void(bool,bool)> commandWindow;
     std::function<bool()> settingsShortcut;
@@ -214,6 +216,16 @@ struct PluginHost::Impl {
                 snapshot.keys.append(key);
                 snapshot.keys.push_back('\0');
             }
+        }
+        snapshot.menu.clear();
+        for (const auto& [id,worker]:workers) {
+            const auto& record=worker->controls();
+            if (record.empty()) continue;
+            const auto key=wideToNarrow(id);
+            if (!enabledKeys.contains(key) || snapshot.menu.size()+key.size()+record.size()+2>compat::maxMenuBytes)
+                continue;
+            snapshot.menu.append(key).push_back('\0');
+            snapshot.menu.append(record).push_back('\0');
         }
         if (publish && (force || snapshot != lastPublished)) {
             for (auto& [id, worker] : workers) worker->setRegistry(snapshot);
@@ -265,14 +277,15 @@ StylePalette PluginHost::pluginPalette(PanelAppearance::Mode mode,unsigned reser
     return result;
 }
 
-void PluginHost::setThemeLibrary(const std::vector<compat::PluginRecord>& entries, uint32_t enabled) {
+void PluginHost::setThemeLibrary(const std::vector<compat::PluginRecord>& entries, uint32_t enabled, bool useQuickCss) {
     auto& snapshot = impl_->snapshot.themes;
-    snapshot = compat::ThemeSnapshot::build(entries, snapshot.revision + 1, enabled);
+    snapshot = compat::ThemeSnapshot::build(entries, snapshot.revision + 1, enabled, useQuickCss);
     impl_->themes.adopt(snapshot);
     impl_->refreshRegistry();
 }
 
-void PluginHost::confirmThemes(uint32_t enabled) {
+void PluginHost::confirmThemes(uint32_t enabled, bool useQuickCss) {
+    impl_->snapshot.themes.useQuickCss = useQuickCss;
     impl_->snapshot.themes.enabled = enabled;
     impl_->themes.adopt(impl_->snapshot.themes);
     // Also reconcile optimistic reads after rejected or cancelling requests.
@@ -291,7 +304,11 @@ void PluginHost::adoptWorkerRegistry(const PluginRegistrySnapshot& snapshot) {
     // Worker startup already scanned the same workspace. Ordinary switches
     // only update enabled keys and never trigger another filesystem scan.
     if (impl_->workerRegistry && impl_->snapshot.revision != snapshot.revision) scan();
+    const bool notify=impl_->workerRegistry && impl_->snapshot!=snapshot;
     impl_->workerRegistry = true;
+    impl_->snapshot.keys = snapshot.keys;
+    impl_->snapshot.themes = snapshot.themes;
+    impl_->snapshot.menu = snapshot.menu;
     impl_->snapshot.revision = snapshot.revision;
     impl_->themes.adopt(snapshot.themes);
     impl_->catalog.revision=snapshot.revision;
@@ -303,6 +320,8 @@ void PluginHost::adoptWorkerRegistry(const PluginRegistrySnapshot& snapshot) {
         impl_->enabledKeys.emplace(keys, start, end - start);
         start = end + 1;
     }
+    if (notify) for (const auto& p:impl_->plugins) if (p.jsRuntime)
+        static_cast<compat::JsCompatRuntime*>(p.jsRuntime)->controlsChanged();
 }
 
 void PluginHost::isolateScripts(const fs::path& executable) { impl_->workerApp = executable; }
@@ -485,6 +504,48 @@ bool PluginHost::selectMusicSource(const std::wstring& id, const std::wstring& s
         player->select(source);
         return true;
     } catch (...) { return false; }
+}
+
+void PluginHost::setPublicControls(compat::PublicControls bridge) {
+    bridge.read=[this](const std::string& id) {
+        return compat::PublicControls::lookup(impl_->snapshot.menu,id);
+    };
+    impl_->shared=std::move(bridge);
+}
+
+void PluginHost::syncPublicControls(HWND client) {
+    if (impl_->workerRegistry) return;
+    bool changed=false;
+    for (const auto& [id,worker]:impl_->workers)
+        if (worker->receiveControls()) changed=true;
+    if (changed) impl_->refreshRegistry();
+    for (const auto& [id,worker]:impl_->workers) {
+        const auto edit=worker->takeControlEdit(client);
+        if (!edit || !impl_->enabledKeys.contains(wideToNarrow(id)) || !impl_->enabledKeys.contains(edit->plugin))
+            continue;
+        const auto target=impl_->workers.find(narrowToWide(edit->plugin));
+        if (target==impl_->workers.end() || target->first==id || wideToNarrow(target->first)!=edit->plugin) continue;
+        target->second->sendControlEdit(client,*edit);
+    }
+}
+
+void PluginHost::setPageRequests(compat::PageRequests requests) {
+    impl_->pages=std::move(requests);
+}
+
+std::optional<compat::PageRequest> PluginHost::takePageRequest(HWND client) {
+    for (const auto& [owner,worker]:impl_->workers) {
+        auto request=worker->takePageRequest(client);
+        if (!request || request->revision!=impl_->snapshot.revision) continue;
+        const auto* source=impl_->byId(owner);
+        if (!source || !source->running) continue;
+        if (request->page==compat::SettingsPage::Plugin) {
+            const auto* target=impl_->byId(narrowToWide(request->plugin));
+            if (!target || !target->running || wideToNarrow(target->id)!=request->plugin) continue;
+        }
+        return request;
+    }
+    return {};
 }
 
 void PluginHost::setPluginRequests(compat::PluginRequests requests) {
@@ -700,11 +761,14 @@ bool PluginHost::loadModule(const std::wstring& id, bool settingsOnly) {
         runtime->setThemeCatalog(impl_->themes);
         if (settingsOnly) runtime->enableSettingsOnly();
         else {
+            runtime->setPageRequests(impl_->pages);
             runtime->setPluginRequests(impl_->requests);
             runtime->setPendingModules(impl_->pendingModules);
-        runtime->setCommandWindow(impl_->commandWindow);
-            if (p->singleFile && vencord::generated(p->entryFile))
+            runtime->setCommandWindow(impl_->commandWindow);
+            if (p->singleFile && vencord::generated(p->entryFile)) {
                 runtime->setSettingsShortcut(impl_->settingsShortcut);
+                runtime->setPublicControls(impl_->shared);
+            }
         }
         runtime->setPluginLookup([this](const std::string& key) { return impl_->enabledKeys.contains(key); });
         runtime->setClientWindowResolver([this] { return clientWindow(); });

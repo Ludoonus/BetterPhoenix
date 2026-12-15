@@ -2,6 +2,21 @@
 
 The developer build includes a [read-only process sampler](../native/probe/manager_idle.cpp). It measures processes you select. It does not restart Discord, enable a plugin, change the theme or send input. The sampler and these scripts are development tools. Users of the portable ZIP do not need them.
 
+## Windows release check for v0.1.41
+
+The [published Windows ZIP](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.41) updated an extracted v0.1.40 profile through GitHub Releases. All eight replaced files matched their expected hashes and the test checked 17 retained items. The manager alone averaged **0.083% of one logical core** over 302 seconds after a 60-second warmup. Median private memory was **2.44 MiB**. The sampler counted zero read and write bytes.
+
+A local package from the [same commit](https://github.com/Ludoonus/BetterPhoenix/commit/0cbbfc48790fe56db3396847ec661fddd8103571) ran a visible player and sprite on Phoenix 2.0.101321. The manager and both workers averaged 0.194% of one logical core and 21.37 MiB median private memory over a 210-second visible interval. Once the paused player retired, a 45-second hidden interval recorded 0.000% sampled CPU, 21.22 MiB and zero read and write bytes. These totals exclude the Discord process. They do not measure the increase over stock Phoenix.
+
+| Window movement | Aligned by 7 ms | Aligned by 16 ms | p95 from request | Longest wait |
+| --- | ---: | ---: | ---: | ---: |
+| First run | 96/96 | 96/96 | 2.461 ms | 3.768 ms |
+| Second run | 96/96 | 96/96 | 2.565 ms | 3.338 ms |
+
+Both workers had to match the real client window for a sample to count. These times measure Windows coordinates. An independent composition test checked 540 paired frames on its own window. Neither test measures input-to-display latency on a physical monitor.
+
+A separate one-hour test opened 100 fresh player settings runtimes, hid and restored the settings window 100 times and recorded no frames while hidden. The p95 for runtime setup was 62.812 ms. Opening the panel took 53.257 ms at p95.
+
 ## Windows release check for v0.1.40
 
 On December 15, 2026, the extracted local build of [b6bf2a9](https://github.com/Ludoonus/BetterPhoenix/commit/b6bf2a917bc281facf61114343216399e22ce5cd) moved a visible Phoenix 2.0.101321 window with two plugin workers active. Each run tested 96 positions and restored the starting bounds. Both the music panel and sprite had to match the reference window at each deadline.

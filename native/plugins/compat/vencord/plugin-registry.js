@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The entry and explicit imports are real objects in this worker. Listing
 // another installed plugin may read its metadata but never evaluate its code.
+import { peerSettings } from "./shared-controls";
 const local = new Map();
 const records = new WeakMap();
 let folders, excluded;
@@ -30,7 +31,10 @@ export function registerSource(plugin, folder) {
 function peer(row) {
     if (!row?.filename?.endsWith(".vencord.js")) return;
     if (!records.has(row)) {
-        const plugin = Object.freeze({ name: row.id, description: row.description });
+        const plugin = Object.freeze({
+            name: row.id, description: row.description,
+            get settings() { return peerSettings(row); }
+        });
         records.set(row, { plugin });
     }
     return records.get(row);

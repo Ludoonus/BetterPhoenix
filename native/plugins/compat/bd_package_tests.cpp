@@ -26,6 +26,7 @@
 #include "menu_patch_tests.hpp"
 #include "notice_tests.hpp"
 #include "modal_tests.hpp"
+#include "titlebar_tests.hpp"
 #include "bd_settings_tests.hpp"
 #include "vencord_settings_tests.hpp"
 #include "command_tests.hpp"
@@ -318,6 +319,8 @@ int main(int argc, char** argv) try {
         return ok ? 0 : 1;
     }
 
+    if (!bp::test::trailingControlSpace()) { std::puts("FAIL native title bar control bounds"); return 1; }
+    std::puts("PASS native title bar scales, occupied slots and missing controls");
     if (!bp::test::heapLifetimes()) { std::puts("FAIL worker heap lifetimes"); return 1; }
     if (argc>=3) std::puts("Checking disabled editor process and profile");
     if (argc>=3 && !bp::test::settingsOnlyWorker(client,workspace,bp::fs::absolute(argv[2]))) return 1;

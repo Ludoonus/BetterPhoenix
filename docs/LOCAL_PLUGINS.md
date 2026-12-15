@@ -27,7 +27,7 @@ Available in v0.1.16 and later. On earlier versions, use [Install from a ZIP](#i
 3. Choose **Install plugin** to import just that entry and its dependencies. The original plugin stays disabled until you review it and choose **Enable**. For the player, start playback and [choose a music source](#choose-a-music-source). For Oneko, disable any other copy first.
 4. **Back** returns to your library. **Ctrl+F** focuses search. **Enter** or **↓** moves to a list of matches. **Enter** on a selected row or a unique search installs it. **Esc** clears the search, then goes back.
 
-Use the list beside search to narrow the results. **Startup passed** shows plugins that started and stopped in isolation. **Local drafts** shows entries that work in a separate [draft window](#use-a-local-draft). **Key listeners** lists plugins that registered and removed a keyboard handler. [Check which actions work](#vencord-keyboard-listeners). **Voice panel** lists plugins that need a [visible voice connection](#show-call-duration). **Active settings** includes entries from all four groups when they offer a settings panel. **Commands found** lists plugins with registered local commands. **Startup blocked** shows entries that failed to load, start or stop. Select one for the first known reason.
+Use the list beside search to narrow the results. **Startup passed** shows plugins that started and stopped in isolation. **Local drafts** shows entries that work in a separate [draft window](#use-a-local-draft). **Key listeners** lists plugins that registered and removed a keyboard handler. [Check which actions work](#vencord-keyboard-listeners). **Voice panel** lists plugins that need a [visible voice connection](#show-call-duration). **Title bar** lists plugins that need a [free spot beside Inbox](#use-vencord-toolbox). **Active settings** includes entries from all five groups when they offer a settings panel. **Commands found** lists plugins with registered local commands. **Startup blocked** shows entries that failed to load, start or stop. Select one for the first known reason.
 
 These results come from the [tested Vencord ZIP](research/VENCORD_RUNTIME.tsv). No plugin runs when you filter or search. An offline test has no live Discord events or media session, so a pass cannot promise in-client behavior and a failure may depend on the available providers. You can still install any entry. Separately imported files do not inherit a result from a matching name.
 
@@ -36,6 +36,34 @@ These results come from the [tested Vencord ZIP](research/VENCORD_RUNTIME.tsv). 
 The catalog uses a fixed release snapshot. Reopening it checks the saved archive in `data/.local/vencord-source.zip` and works offline when that copy is intact. If it cannot be verified, the next visit tries a fresh copy. If GitHub is unavailable, you can [open a local ZIP](#install-from-a-zip). The catalog does not check for newer code on startup or replace previously installed plugins.
 
 The [compatibility report](IMPLEMENTATION_STATUS.md) distinguishes compilation, activation and live behavior. An entry in search means the original source is available. Review the permission list and enable only code you trust.
+
+## Use Vencord Toolbox
+
+In v0.1.42, [VencordToolbox](https://github.com/Vendicated/Vencord/tree/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/vencordToolbox) adds a menu beside **Inbox**. Keep BetterPhoenix running in the tray.
+
+1. Open **Plugins → Browse Vencord**. Choose **Title bar** in the filter or search for **VencordToolbox**.
+2. Choose **Install plugin**, review the entry, then choose **Enable**. Keep a single Phoenix window visible.
+3. In Phoenix, click the toolbox button just left of **Inbox**. Open **Themes** to switch installed themes, turn Quick CSS on or off, or open the editor. **Manage Themes** opens your library in BetterPhoenix.
+4. Choose **Plugins**, type part of an enabled plugin’s name and follow its arrow. Click a switch, select a choice or drag a slider. **Open Settings** opens that plugin’s editor in BetterPhoenix.
+
+![The original Toolbox Plugins menu filtered to SpotifyControls, with Hover Controls selected](../assets/screenshots/toolbox-controls.png)
+
+In this example, **Hover Controls** is on. The original menu and the player run in separate workers. The player saves the new value in its own profile.
+
+| To do this | Use |
+| --- | --- |
+| Move through a list | Up or Down |
+| Open a submenu or return | Right or Left |
+| Jump through a long list | Page Up, Page Down, Home or End |
+| Select a command | Enter |
+| Change a slider | Drag and release, or use Left and Right |
+| Leave the menu | Esc |
+
+**If the button is missing**, make the Phoenix window wider. The current reader needs the English **Inbox**, **Help** and **Minimize** controls and one empty position beside them. It leaves the title bar alone if it cannot verify that space. The **Themes**, **Quick CSS** and **Plugins** pages still work in BetterPhoenix.
+
+**If a setting is missing**, check that the other Vencord plugin is enabled and offers standard options. Private fields, free text and custom components stay in the original editor. Reopen the menu after restarting an add-on. **Open Notification Log** shows the current worker’s in-app history. The Windows notification center and other workers’ histories are separate.
+
+Toolbox saves a theme switch immediately when the manager has no unsaved edits. If you already have a draft, review it in BetterPhoenix and choose **Save and apply** to keep the combined changes.
 
 ## Configure a disabled plugin
 

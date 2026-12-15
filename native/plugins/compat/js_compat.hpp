@@ -57,6 +57,7 @@ public:
     panel_inspection::Snapshot inspectStyles();
     bool takeStyleSource(std::string& css,RelativeRounding* rounding=nullptr);
     void setPanelCss(const std::string& css);
+    void controlsChanged();
     void setPanelAppearance(const PanelAppearance& appearance);
     bool shortcut(WORD word=0);
     std::wstring shortcutSource() const;
@@ -115,6 +116,12 @@ public:
     ThemeCatalog* themeCatalog() const { return themes_; }
     void setPluginCatalog(const PluginCatalog& catalog) { catalog_ = &catalog; }
     const PluginCatalog* pluginCatalog() const { return catalog_; }
+    void setPublicControls(PublicControls bridge) { controls_=std::move(bridge); }
+    const PublicControls& controls() const { return controls_; }
+    void setPageRequests(PageRequests callback) { pages_ = std::move(callback); }
+    bool requestPage(SettingsPage page,const std::string& id) const {
+        return !settingsOnly() && pages_ && catalog_ && pages_({page,catalog_->revision,id});
+    }
     void setPluginRequests(PluginRequests callback) { requests_ = std::move(callback); }
     bool requestPlugin(const std::string& id,PluginAction action) const {
         return requests_ && catalog_ && requests_({id,catalog_->revision,action});
@@ -173,6 +180,8 @@ private:
     void deliverMedia();
     ThemeCatalog* themes_ = nullptr;
     PluginRequests requests_;
+    PageRequests pages_;
+    PublicControls controls_;
     std::function<void(unsigned)> pendingModules_;
     std::function<void(bool,bool)> commandWindow_;
     std::function<bool()> settingsShortcut_;

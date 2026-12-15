@@ -158,6 +158,7 @@ test('public compatibility tables agree with measured startup categories and set
     ['Key listener', 'shortcut', 'Registered and removed'],
     ['Local draft', 'draft', 'Additional entries with'],
     ['Voice panel', 'voice', 'Starts when'],
+    ['Title bar', 'toolbar', 'Title bar buttons'],
   ]) {
     verify(status, label, category(key));
     verify(readme, summary, category(key));

@@ -28,16 +28,41 @@ const MenuSliderControl = React.forwardRef(({ value, minValue = 0, maxValue = 10
     // can otherwise overwrite a drag in progress with the previous value.
     React.useLayoutEffect(() => setDraft(value), [value]);
     return <input ref={ref} type="range" min={minValue} max={maxValue} value={draft}
-        disabled={disabled} onChange={event => {
+        disabled={disabled}
+        onPointerCancel={() => setDraft(value)}
+        onChange={event => {
             const next = event.currentTarget.valueAsNumber;
-            if (next === draft) return;
-            setDraft(next);
-            onChange?.(next);
+            // A captured drag previews the position. Commit once on release
+            // or a keyboard step, including release at the last preview.
+            if (next !== draft) setDraft(next);
+            if (event.type !== "input" && next !== value) onChange?.(next);
         }} />;
 });
 
+// The popup owns keyboard focus. Only visible menu search boxes receive
+// text from that window. The component remains controlled by its plugin.
+const MenuSearchControl = React.forwardRef(function MenuSearchControl({
+    query = "", placeholder = "Search", disabled, onChange, ...props
+}, ref) {
+    const text = String(query);
+    const keyDown = event => {
+        if (disabled || !onChange) return;
+        const key = event.key;
+        const next = key === "Backspace" ? Array.from(text).slice(0, -1).join("") :
+            key === "Clear" ? "" : Array.from(key).length === 1 ? text + key : text;
+        if (next !== text && next.length <= 256) onChange(next);
+    };
+    return <div ref={ref} role="searchbox" className="bp-menu-search" aria-label={props["aria-label"] ?? placeholder}
+        aria-disabled={disabled || undefined} aria-valuetext={text}
+        tabIndex={0} onClick={disabled ? undefined : () => {}} onKeyDown={keyDown}
+        style={{borderRadius:5,height:30,padding:"6px 8px",backgroundColor:"var(--background-base-lower)",
+            color:text ? "var(--text-default)" : "var(--text-muted)"}}>
+        {text || placeholder}
+    </div>;
+});
+
 export const components = {
-    Menu, MenuItem, MenuControlItem, MenuSliderControl, MenuSeparator, MenuGroup,
+    Menu, MenuItem, MenuControlItem, MenuSliderControl, MenuSearchControl, MenuSeparator, MenuGroup,
     MenuCheckboxItem: MenuItem, MenuRadioItem: MenuItem
 };
 

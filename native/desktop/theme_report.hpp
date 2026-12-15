@@ -131,7 +131,7 @@ inline Report inspect(const Theme& theme) {
     Report out;
     quick_css::Trace trace;
     try {
-        if (linked_css::stylesheet(theme.quickCss)!=theme.quickCss)
+        if (theme.useQuickCss && linked_css::stylesheet(theme.quickCss)!=theme.quickCss)
             throw std::runtime_error("Review the style link in Quick CSS first.");
         const auto result=quick_css::compileProfile(theme,quick_css::Target::linkedPreview,&trace);
         out.summary=std::to_wstring(result.activeCssColors())+L" of 8 colors from CSS   ·   "+

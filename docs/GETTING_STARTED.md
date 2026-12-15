@@ -130,7 +130,7 @@ Use **Go to line** for Quick CSS or **Show theme** for an imported file. **Back*
 
 ## Quick CSS and plugins in the new preview
 
-These controls are in the current source build. Earlier downloads may have different labels and fewer features.
+Choose **Disable Quick CSS** and then **Save and apply** to see your theme without the override. The editor keeps your text, including an unfinished rule. Choose **Enable Quick CSS** and save to bring it back. You can also change this switch from [Vencord Toolbox](LOCAL_PLUGINS.md#use-vencord-toolbox).
 
 Open **Quick CSS** to paste a snippet, choose **Import CSS**, or drop a local UTF-8 CSS file or [theme folder](#import-a-theme-folder) up to 512 KiB. Select **Save and apply**. To change the chat and accent colors, try this snippet.
 

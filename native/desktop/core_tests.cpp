@@ -762,6 +762,22 @@ void testCssCascade(const fs::path& root) {
         require(stops[i].set && RGB(std::lround(r*255),std::lround(g*255),std::lround(b*255))==expected[i],
                 "Saved palette differs at the renderer boundary");
     }
+    require(model.load().useQuickCss,"Existing profiles must use Quick CSS");
+    auto paused=base;
+    paused.useQuickCss=false;
+    paused.quickCss=":root{--accent:"; // Incomplete drafts may be stored while paused.
+    model.save(paused);
+    const auto stored=model.load();
+    require(!stored.useQuickCss && stored.quickCss==paused.quickCss &&
+            quick_css::compileProfile(stored).theme.colors==paused.colors,"Paused CSS changed the palette or source");
+    auto active=stored;
+    active.useQuickCss=true;
+    rejects([&]{model.save(active);},"Re-enabling invalid CSS must fail");
+    require(!model.load().useQuickCss && model.load().quickCss==paused.quickCss,"Failed CSS activation replaced the profile");
+    active.quickCss=sheet;
+    model.save(active);
+    require(model.load().useQuickCss && model.load().quickCss==sheet,"CSS switch did not survive save");
+    std::puts("PASS pause Quick CSS preserve invalid drafts failed activation and resume");
     std::puts("PASS native CSS cascade theme modes container inheritance alpha and renderer colors");
 }
 

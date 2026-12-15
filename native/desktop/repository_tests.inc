@@ -70,13 +70,13 @@ void openRepository(OwnedApp& app,const fs::path& exe,bool offline) {
     };
     const auto search=control(app,813),list=control(app,810);
     const auto filter=control(app,838);
-    require(IsWindowVisible(filter) && send(filter,CB_GETCOUNT)==10 && send(filter,CB_GETCURSEL)==0,
+    require(IsWindowVisible(filter) && send(filter,CB_GETCOUNT)==11 && send(filter,CB_GETCURSEL)==0,
             "Startup filter must open on the complete catalog");
     const auto selectFilter=[&](unsigned index) {
         require(send(filter,CB_SETCURSEL,index)==index,"Could not select a startup filter");
         send(app.window,WM_COMMAND,MAKEWPARAM(838,CBN_SELCHANGE),reinterpret_cast<LPARAM>(filter));
     };
-    for (const unsigned index : {1u,2u,3u,5u,6u,7u,8u,9u,4u}) {
+    for (const unsigned index : {1u,2u,3u,5u,6u,7u,8u,9u,10u,4u}) {
         selectFilter(index);
         const auto count=std::count_if(std::begin(repository::assessments),std::end(repository::assessments),
             [index](const auto& item) { return item.matches(index); });
@@ -97,6 +97,14 @@ void openRepository(OwnedApp& app,const fs::path& exe,bool offline) {
     selectFilter(1);
     require(!send(list,LB_GETCOUNT) && !IsWindowEnabled(control(app,826)),
             "A settings-only result must not be promoted to a startup pass");
+    selectFilter(10);
+    require(!send(list,LB_GETCOUNT) && query(L"VencordToolbox")==1 && IsWindowEnabled(control(app,826)) &&
+            workers(app,exe).empty(),"Missing measured title bar entry or activation while browsing");
+    for (unsigned index:{1u,3u,4u,7u,8u}) {
+        selectFilter(index);
+        require(!send(list,LB_GETCOUNT) && !IsWindowEnabled(control(app,826)),
+                "A title bar button appeared in an unrelated group");
+    }
     selectFilter(9);
     require(!send(list,LB_GETCOUNT) && query(L"CallTimer")==1 && IsWindowEnabled(control(app,826)) &&
             workers(app,exe).empty(),"Missing voice status entry or activation during search");

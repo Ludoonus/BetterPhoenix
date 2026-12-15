@@ -1699,3 +1699,35 @@ test('a checkbox and its label share one pointer target and one tab stop', () =>
   box.props.disabled=true;
   assert.equal(ui.paint(2)[2].length,0);
 });
+
+test('a selected popup range retains keyboard input after pointer leave and drops it on replacement', () => {
+  const changes=[];
+  const props={type:'range',min:0,max:100,value:10,
+    onChange(event) {
+      if (event.type==='change') changes.push(props.value=event.currentTarget.valueAsNumber);
+    },
+    onPointerCancel() { changes.push('cancel'); }};
+  const slider={nodeType:1,tagName:'INPUT',props,style:{width:'200px',height:'24px'},childNodes:[]};
+  const popup={nodeType:1,tagName:'DIV',className:'bp-menu',role:'menu',childNodes:[slider],
+    contains:node=>popup.childNodes.includes(node)};
+  slider.parentNode=popup;
+  const document={popup,head:{childNodes:[]}};
+  const ui=runInNewContext(source(layout),{document,window:{innerWidth:1280,innerHeight:720}})();
+  const paint=()=>ui.paint(240,true);
+  const [x,y,right,bottom,range]=paint()[2][0];
+  const w=right-x,h=bottom-y;
+  assert.ok(range>0);
+  ui.event(x+w/2,y+h/2,'drag',range);
+  ui.event(0,0,'cancelRange',range);
+  assert.deepEqual(changes,['cancel']);
+  ui.event(x+w/2,y+h/2,'click',range);
+  ui.event(-1,-1,'hover');
+  paint();
+  ui.event(0,0,'right');
+  assert.deepEqual(changes,['cancel',50,51]);
+  const replacement={...slider,props:{...props,value:18}};
+  popup.childNodes=[replacement];
+  paint();
+  ui.event(0,0,'right');
+  assert.deepEqual(changes,['cancel',50,51]);
+});

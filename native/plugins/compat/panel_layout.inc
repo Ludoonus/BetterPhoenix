@@ -89,8 +89,46 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage) => {
     }
     let sheet, userSheet, rules, hoverSelectors, hits = [], hover, popupRoot, styleRoot;
     // The open path holds the parent menu items, never plugin actions.
-    const menuViewport={left:false,below:2048};
-    let menuPath=[], column=0, columnWidth=0;
+    const menuViewport={left:false,below:2048,width:2048,height:2048};
+    let menuPath=[], column=0, columnWidth=0, selectedRange=0;
+    // Keep each column's scroll offset with the actual menu node. A new
+    // branch gets a fresh offset. The owner of a long list can still reach
+    // every item by keyboard even while it is outside the painted region.
+    const menuOffsets=new WeakMap(), menuBoxes=[];
+    function menuHeight(item) {
+        return Math.min(item.outerH,Math.max(48,Math.min(640,menuViewport.height-12)));
+    }
+    function drawMenu(item,x,y,w,ops,path) {
+        const h=menuHeight(item), limit=Math.max(0,item.outerH-h);
+        const offset=Math.min(limit,menuOffsets.get(item.node)??0);
+        menuBoxes[column]={node:item.node,x,y,w,h,limit,offset};
+        if (limit) ops.push([9,x,y,w,h]);
+        draw(item,x,y-offset,ops,path);
+        if (limit) {
+            ops.push([10]);
+            const thumb=Math.max(12,h*h/item.outerH);
+            ops.push([0,x+w-5,y+(h-thumb)*offset/limit,3,thumb,color("#ffffff57"),1.5]);
+        } else menuOffsets.delete(item.node);
+        return h;
+    }
+    function menuRegion(hit) {
+        const box=menuBoxes[hit.column];
+        if (!box?.limit) return hit;
+        const rect=visiblePart(box,hit.x,hit.y,hit.w,hit.h);
+        return rect && {...hit,...rect};
+    }
+    function menuSelect(hit) {
+        if (!hit) return;
+        setHover(hit.path);
+        const box=menuBoxes[hit.column];
+        if (!box?.limit) return;
+        const delta=hit.y<box.y+4 ? hit.y-box.y-4 :
+            Math.max(0,hit.y+hit.h-(box.y+box.h)+4);
+        if (delta) {
+            menuOffsets.set(box.node,Math.max(0,Math.min(box.limit,box.offset+delta)));
+            paint(columnWidth,true,userSheet,frameTime,true);
+        }
+    }
     const inlineStyleKey=Symbol.for("betterphoenix.inline");
     const recordBox=globalThis.document?.[Symbol.for("betterphoenix.box")];
     const surface={revision:0,dx:0,dy:0,root:null};
@@ -107,6 +145,7 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage) => {
         surface.dy+=dy;
     }
     function setHover(path) {
+        if (selectedRange && path?.length && controlIds.get(path[0])!==selectedRange) selectedRange=0;
         hover=path;
         document.hoveredElements=path ? new WeakSet(path) : undefined;
     }
@@ -974,7 +1013,8 @@ R"panel(    function orderedChildren({children,style}) {
             const label=id ? (item.dateKind ?
                 String(props["aria-label"]||props.title||legend?.text||dateLabels[item.dateKind]).slice(0,256) :
                 controlName(item)||legend?.text||"") : "";
-            const hit={x,y,w,h,node,path,column,order:item.order,branch:item.branch,submenu:item.submenu,action:enabled&&action,context:enabled&&context,tab,tabList,id,role,value,
+            const hit={x,y,w,h,node,path,column,order:item.order,branch:item.branch,submenu:item.submenu,
+                activateBranch:item.branch && props["data-bp-activate"]==="true",action:enabled&&action,context:enabled&&context,tab,tabList,id,role,value,
                 dragId,pointerId:enabled ? controlIds.get(node) : 0,
                 hand:enabled && (action || dragSource || s.cursor==="pointer"),label,inputCheck,range:enabled&&item.range?controlIds.get(node):0};
             if (visible) {
@@ -1243,7 +1283,7 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         matcher.beginPass();
         ++surface.revision;
         surface.dx=surface.dy=0;
-        if(popup && popupRoot!==document.popup) { popupRoot=document.popup; menuPath=[]; setHover(undefined); setPressed(0); }
+        if(popup && popupRoot!==document.popup) { popupRoot=document.popup; menuPath=[]; selectedRange=0; setHover(undefined); setPressed(0); }
         const css=(detached?detached.baseCss:popup?menuCss:"")+document.head.childNodes.filter(n=>n.tagName==="STYLE").map(n=>n.textContent).join("\n");
         if(css.length>131072) throw Error("Stylesheet too large");
         useRules(css,overrides,reduced);
@@ -1320,32 +1360,44 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
             if (panel) ops.push([0,0,0,width,root.outerH,panel,0]);
         }
         column=0;
-        draw(root,0,0,ops,[]);
         let surfaceHeight=root.outerH;
-        if (popup) {
+        if (!popup) draw(root,0,0,ops,[]);
+        else {
+            menuBoxes.length=0;
+            surfaceHeight=drawMenu(root,0,0,width,ops,[]);
             columnWidth=width;
             const rise=surfaceHeight>menuViewport.below ? Math.ceil(surfaceHeight) : 0;
             const bottom=Math.min(2048,menuViewport.below+rise);
-            let top=0;
+            let top=0,total=width;
             for (const parent of menuPath) {
                 const anchor=hits.find(h=>h.column===column && h.node===parent && h.action && h.submenu);
                 if (!anchor) break;
-                layout(anchor.submenu,width,0);
-                const y=Math.floor(Math.min(anchor.y,bottom-anchor.submenu.outerH));
+                // Only the active branches pay for text measurement. Size a
+                // child independently so its parent stays under the pointer.
+                const room=menuViewport.width-total;
+                const remaining=menuPath.length-column;
+                const limit=Math.min(384,Math.max(Math.floor(room/remaining),room-(remaining-1)*width));
+                if (limit<80) break;
+                const size=Math.min(limit,Math.max(width,Math.ceil(naturalWidth(anchor.submenu,384,false))+4));
+                layout(anchor.submenu,size,0);
+                const y=Math.floor(Math.min(anchor.y,bottom-menuHeight(anchor.submenu)));
                 top=Math.min(top,y);
-                const x=++column*width*(menuViewport.left ? -1 : 1);
-                draw(anchor.submenu,x,y,ops,anchor.path);
-                surfaceHeight=Math.max(surfaceHeight,y+anchor.submenu.outerH);
+                const x=menuViewport.left ? width-total-size : total;
+                total+=size;
+                ++column;
+                const height=drawMenu(anchor.submenu,x,y,size,ops,anchor.path);
+                surfaceHeight=Math.max(surfaceHeight,y+height);
             }
             menuPath.length=column;
             // Preserve the root's screen position when the bitmap grows
             // left or up. Opacity group delimiters contain no coordinates.
-            const dx=menuViewport.left ? column*width : 0;
+            const dx=menuViewport.left ? total-width : 0;
             if (dx || top) {
                 translate(ops,dx,-top);
+                for (const box of menuBoxes) { box.x+=dx; box.y-=top; }
                 surfaceHeight-=top;
             }
-            if (column || rise) placement=[(column+1)*width,dx,rise-top];
+            if (column || rise) placement=[total,dx,rise-top];
         }
         if (!popup && focused) {
             const target=hits.find(h=>h.id && h.node===focused);
@@ -1394,7 +1446,8 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
             surfaceHeight=h;
         }
         if (ops.some(op=>op[0]===4)) boundGroups(ops);
-        return [Math.ceil(surfaceHeight),ops,hits.map(r=>[r.x,r.y,r.x+r.w,r.y+r.h,r.range,
+        const visibleHits=popup && menuBoxes.some(box=>box.limit) ? hits.map(menuRegion).filter(Boolean) : hits;
+        return [Math.ceil(surfaceHeight),ops,visibleHits.map(r=>[r.x,r.y,r.x+r.w,r.y+r.h,r.range,
             r.id,r.label,r.role,r.value,focused===r.node?1:0,r.hand?1:0,r.dragId||0,r.preview?1:0,
             r.forward?.pointerId??r.pointerId]),moving?1:0,tooltip(),placement,dialog && scroll.limit>0 ? 1 : 0,
             passive && !hits.length && ops.every(op=>op[0]===1) ? 1 : 0,passive && !hits.length ? 1 : 0];
@@ -1530,8 +1583,11 @@ R"panel(    function send(node,prop,value) {
         return Math.max(min,Math.min(max,Number(amount.toPrecision(14))));
     }
     function moveRange(hit,x,type) {
+        if (type==="cancelRange") return send(hit.node,"onPointerCancel",
+            {type:"pointercancel",target:hit.node,currentTarget:hit.node});
         const amount=rangeValue(hit,x,type);
         if (amount===undefined) return false;
+        if (popupRoot && type!=="drag") selectedRange=hit.range;
         const {node}=hit;
         node.valueAsNumber=amount;
         node.value=String(node.valueAsNumber);
@@ -1666,7 +1722,8 @@ R"panel(    function keyboard(key,id) {
         // the new hit areas before handling those events.
         paint(columnWidth,true,userSheet,frameTime,true);
         const first=hits.find(h=>h.column===hit.column+1 && h.action);
-        setHover(first?.path ?? hit.path);
+        if (first) menuSelect(first);
+        else setHover(hit.path);
         return true;
     }
     function event(x,y,type,rangeId=0,draftEnd) {
@@ -1686,12 +1743,46 @@ R"panel(    function keyboard(key,id) {
             return !!document.popup;
         }
         if (type==="edit") return finishEdit(rangeId,x,y);
+        if (popupRoot && (type==="wheelUp" || type==="wheelDown")) {
+            const level=menuBoxes.findIndex(b=>b.limit && x>=b.x && x<b.x+b.w && y>=b.y && y<b.y+b.h);
+            if (level<0) return false;
+            const box=menuBoxes[level];
+            const delta=(type==="wheelUp" ? -1 : 1)*Math.max(1,Math.min(300,Math.round(rangeId*.6)));
+            const offset=Math.max(0,Math.min(box.limit,(menuOffsets.get(box.node)??0)+delta));
+            menuOffsets.set(box.node,offset);
+            selectedRange=0;
+            menuPath.length=level;
+            setHover(undefined);
+            return true;
+        }
+        if (popupRoot && type==="space") {
+            const selected=hits.find(h=>h.node===hover?.[0]);
+            type=selected?.node.props?.role==="searchbox" ? "character" : "enter";
+            rangeId=type==="character" ? 32 : 0;
+        }
+        if (popupRoot && type==="character") {
+            const active=hits.find(h=>h.node===hover?.[0]);
+            const level=active?.column ?? menuPath.length;
+            const matches=hits.filter(h=>h.action && h.column===level && h.node.props?.role==="searchbox");
+            const field=matches.length===1 ? matches[0] : matches.find(h=>h===active);
+            if (!field || !popupRoot.contains(field.node) || !field.node.props.onKeyDown) return false;
+            const key=rangeId===8 ? "Backspace" : rangeId===21 ? "Clear" :
+                rangeId>=32 && rangeId!==127 && rangeId<=0x10ffff && (rangeId<0xd800 || rangeId>0xdfff)
+                    ? String.fromCodePoint(rangeId) : "";
+            if (!key) return false;
+            menuPath.length=level;
+            setHover(field.path);
+            return send(field.node,"onKeyDown",{type:"keydown",key,target:field.node,currentTarget:field.node});
+        }
         if(rangeId) {
             const active=hits.find(h=>h.range===rangeId);
             return !!active && (popupRoot ?? document.body).contains(active.node) && moveRange(active,x,type);
         }
-        let hit=hits.findLast(h=>(type==="hover"|| (type==="context" ? h.context : h.action)) &&
-            x>=h.x && x<h.x+h.w && y>=h.y && y<h.y+h.h);
+        let hit=hits.findLast(h=>{
+            if (type!=="hover" && !(type==="context" ? h.context : h.action)) return false;
+            const r=popupRoot ? menuRegion(h) : h;
+            return r && x>=r.x && x<r.x+r.w && y>=r.y && y<r.y+r.h;
+        });
         if(type==="hover") {
             hoverPoint=hit?.preview ? {x,y} : undefined;
             // A move inside the same slider needs a tooltip change only.
@@ -1709,7 +1800,15 @@ R"panel(    function keyboard(key,id) {
             for (let i=next.length-1;i>=0;i--) if (!old.includes(next[i])) notify(next[i],true,old[0]);
             return true;
         }
-        if(type==="up" || type==="down" || type==="enter" || type==="left" || type==="right") {
+        // WM_MOUSELEAVE clears the hover style, but a released slider still
+        // owns arrow input until selection changes or its control disappears.
+        if (popupRoot && selectedRange && !hover?.length && (type==="left" || type==="right")) {
+            const previous=hits.find(h=>h.range===selectedRange && h.column===menuPath.length);
+            if (previous && menuRegion(previous) && popupRoot.contains(previous.node)) setHover(previous.path);
+            else selectedRange=0;
+        }
+        const jump=type==="first" || type==="last" || type==="pageUp" || type==="pageDown";
+        if(jump || type==="up" || type==="down" || type==="enter" || type==="left" || type==="right") {
             const active=hits.find(h=>h.node===hover?.[0]);
             const level=active?.column ?? menuPath.length;
             if (type==="left" && menuPath.length && !active?.range) {
@@ -1720,10 +1819,16 @@ R"panel(    function keyboard(key,id) {
             const choices=hits.filter(h=>h.action && h.column===level);
             if(!choices.length) return false;
             const selected=choices.findIndex(h=>h.node===hover?.[0]);
-            if(type==="up" || type==="down") {
-                const next=type==="down" ? selected+1 : selected<=0 ? choices.length-1 : selected-1;
+            if(jump || type==="up" || type==="down") {
+                const last=choices.length-1;
+                let next=type==="down" ? (selected+1)%choices.length : selected<=0 ? last : selected-1;
+                if (jump) {
+                    const page=Math.max(1,Math.floor(menuBoxes[level].h/Math.max(1,active?.h ?? 35))-1);
+                    next=type==="first" ? 0 : type==="last" ? last : type==="pageUp" ?
+                        Math.max(0,selected-page) : Math.min(last,selected+page);
+                }
                 menuPath.length=level;
-                setHover(choices[next%choices.length].path);
+                menuSelect(choices[next]);
                 return true;
             }
             hit=choices[selected];
@@ -1734,7 +1839,8 @@ R"panel(    function keyboard(key,id) {
         if(hit.forward) hit=hit.forward;
         const {node}=hit;
         const context=type==="context";
-        if (hit.branch && (type==="enter" || type==="click")) return enterBranch(hit);
+        if (hit.branch && (type==="enter" || type==="click") &&
+            (!hit.activateBranch || (type==="click" && x>=hit.x+hit.w-24))) return enterBranch(hit);
         if (!context && type==="click" && hit.tabList) focus(node);
         if (!context && type==="click" && isField(hit)) return beginEdit(hit);
         if(!context && hit.range) return type!=="enter" && moveRange(hit,x,type);

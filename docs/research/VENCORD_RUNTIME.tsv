@@ -154,7 +154,7 @@ validReply	pass	failed	-	-	-	none	Could not start the plugin. Error: No supporte
 validUser	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 vcDoubleClick	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 vcNarrator	pass	pass	pass	available	0	controls	-
-vencordToolbox	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
+vencordToolbox	pass	toolbar	pass	available	0	controls	-
 viewIcons	pass	failed	-	-	-	controls	Could not start the plugin. Error: Enable DynamicImageModalAPI first or import this plugin again to resolve dependencies.
 viewRaw	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: guild-context. This plugin needs a Discord menu connection.
 voiceDownload	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches

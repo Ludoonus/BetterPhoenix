@@ -8,7 +8,7 @@
 #include <thread>
 
 namespace bp::compat::panel {
-enum class LayerEdge { origin, bottom, topCenter, bottomCenter, center, fill };
+enum class LayerEdge { origin, bottom, topCenter, bottomCenter, center, fill, topRight };
 
 struct LayerAnchor {
     POINT offset{};
@@ -23,6 +23,7 @@ struct LayerAnchor {
         origin.y+=offset.y;
         if (edge==LayerEdge::center || edge==LayerEdge::topCenter || edge==LayerEdge::bottomCenter)
             origin.x+=(bounds.right-view.cx)/2;
+        if (edge==LayerEdge::topRight) origin.x+=bounds.right-view.cx;
         if (edge==LayerEdge::bottom || edge==LayerEdge::bottomCenter) origin.y+=bounds.bottom-view.cy;
         if (edge==LayerEdge::center) origin.y+=(bounds.bottom-view.cy)/2;
         return origin;

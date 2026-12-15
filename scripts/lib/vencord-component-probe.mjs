@@ -223,6 +223,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
     import definePlugin from "@utils/types";
     import { notify } from "./utils";
     import { showNotification } from "@api/Notifications";
+    import { openNotificationLogModal } from "@api/Notifications/notificationLog";
     import { Settings } from "@api/Settings";
     import * as DataStore from "@api/DataStore";
     import { WindowStore } from "@webpack/common";
@@ -233,6 +234,17 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
       document.querySelector(".vc-notification-p")?.textContent,
       actions.join(), document.hasFocus() === WindowStore.isFocused()
     ].join(":");
+    globalThis.openLog = async () => {
+      const rows = Array.from({ length: 16 }, (_, i) => ({
+        id: String(i), title: "Local row " + (i + 1), body: "Test entry", timestamp: Date.UTC(2026, 0, 1, 0, i)
+      }));
+      await DataStore.set("notification-log", rows);
+      openNotificationLogModal();
+    };
+    globalThis.logAction = label => {
+      const button = [...document.bpDialog.querySelectorAll("button")].find(b => b.textContent === label);
+      return !!button && VencordHost.event(button, "onClick", {});
+    };
     globalThis.inspectLog = () => DataStore.get("notification-log").then(log => {
       globalThis.saved = log?.length === 1 && log[0].body === "Local test" && !!log[0].id && !("onClick" in log[0]);
     });
@@ -298,6 +310,7 @@ export async function checkComponents(temporary, tar, audit, execute, environmen
       !probe.stdout.includes('PASS original Vencord modal utility legacy exports keys lazy cancellation callbacks and stop') ||
       !probe.stdout.includes('PASS original ViewRaw empty message toast') ||
       !probe.stdout.includes('PASS original Vencord Notifications') ||
+      !probe.stdout.includes('PASS original notification history pages, preferences, cancellation and clear') ||
       !probe.stdout.includes('PASS original Button hover 0/75/150 ms, 50 ms leave and reduced motion') ||
       !probe.stdout.includes('PASS disabled control blocks clicks behind it without capture or callback') ||
       !probe.stdout.includes('PASS original ImageFilename and FixImagesQuality URL helpers') ||

@@ -918,7 +918,8 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
 }
 
 inline Result compileProfile(const Theme& theme, Target target=Target::desktop, Trace* trace=nullptr) {
-    auto result=compile(theme,theme.quickCss,target,true,trace);
+    static const std::string empty;
+    auto result=compile(theme,theme.useQuickCss ? theme.quickCss : empty,target,true,trace);
     for (size_t i=0;i<theme.colorOverrides.size();++i) {
         if (const auto color=theme.colorOverrides[i]) {
             result.theme.colors[i]=*color;

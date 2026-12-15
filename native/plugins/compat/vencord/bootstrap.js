@@ -47,6 +47,17 @@ function mediaRequest(_account, _unused, { url, query = {} }) {
     });
 }
 globalThis.VencordNative = {
+    quickCss: {
+        async openEditor() {
+            return globalThis.BetterPhoenixUI.openSettingsPage("quickCss");
+        }
+    },
+    themes: {
+        async getThemesList() {
+            return BdApi.Themes.getAll().map(({ filename: fileName, name, version, author, description }) =>
+                ({ fileName, name, version, author, description }));
+        }
+    },
     // Repository plugins may look up optional helpers at module scope.
     // Native helpers remain unavailable in the isolated worker.
     pluginHelpers: Object.freeze(Object.create(null)),

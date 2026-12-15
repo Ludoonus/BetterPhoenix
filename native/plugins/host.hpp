@@ -37,6 +37,7 @@ struct PluginRegistrySnapshot {
     std::string keys;
     uint32_t revision = 0;
     compat::ThemeSnapshot themes;
+    std::string menu;
     bool operator==(const PluginRegistrySnapshot&) const = default;
 };
 
@@ -110,6 +111,10 @@ public:
     HWND keyboardPanel(const std::wstring& id);
     MusicSources musicSources(const std::wstring& id);
     bool selectMusicSource(const std::wstring& id, const std::wstring& source);
+    void setPublicControls(compat::PublicControls bridge);
+    void syncPublicControls(HWND client);
+    void setPageRequests(compat::PageRequests requests);
+    std::optional<compat::PageRequest> takePageRequest(HWND client);
     void setPluginRequests(compat::PluginRequests requests);
     bool hasRequest(const std::wstring& owner) const;
     bool requestCurrent(const std::wstring& owner,const compat::PluginRequest& request) const;
@@ -136,8 +141,8 @@ public:
     bool requestSettings(const std::wstring& id, const std::string& request);
     bool pollView(const std::wstring& id, std::string& response);
     void setPanelCss(const std::string& css, const PanelAppearance& appearance={});
-    void setThemeLibrary(const std::vector<compat::PluginRecord>& entries, uint32_t enabled);
-    void confirmThemes(uint32_t enabled);
+    void setThemeLibrary(const std::vector<compat::PluginRecord>& entries, uint32_t enabled, bool useQuickCss = true);
+    void confirmThemes(uint32_t enabled, bool useQuickCss = true);
     bool hasThemeChanges() const;
     compat::ThemeChanges takeThemeChanges();
     void adoptWorkerRegistry(const PluginRegistrySnapshot& snapshot);

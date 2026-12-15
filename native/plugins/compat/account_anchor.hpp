@@ -12,6 +12,7 @@
 #include <thread>
 #include <string_view>
 #include "automation_start.hpp"
+#include "titlebar_anchor.hpp"
 #include "window_event.hpp"
 #include "panel_occlusion.hpp"
 
@@ -60,7 +61,7 @@ struct AccountFreshness {
 // scans, content reads, fixed sidebar offsets or input automation.
 class AccountAnchor {
 public:
-    enum class Scope { account, menus };
+    enum class Scope { account, menus, titlebar };
 private:
     const Scope scope_;
     const bool watchVoice_;
@@ -373,6 +374,9 @@ private:
             return lists!=nullptr;
         })) return;
         Element cached,root;
+        TitlebarReader titlebar;
+        TitlebarRefresh header;
+        RECT headerSlot{};
         Watch watch(api.Get());
         unsigned polls{},misses{},settle{};
         DWORD retryDelay{};
@@ -382,6 +386,7 @@ private:
         for (;;) {
             DWORD pid{};
             RECT view{}, area{};
+            bool sampledHeader=false;
             if (!GetWindowThreadProcessId(client_, &pid) || pid != pid_) return;
             const UINT dpi = GetDpiForWindow(client_);
             POINT before{},end{};
@@ -394,7 +399,20 @@ private:
                     cached = locate(api.Get(),view,area,identified);
                     nextVoice=0;
                 }
-            } else cached.Reset();
+            } else if (scope_==Scope::titlebar && visible) {
+                // Coordinate-only window moves already follow the client.
+                // Avoid querying the accessibility tree on every such event.
+                const auto now=GetTickCount64();
+                if (header.due(now,view,dpi,cached!=nullptr,requested)) {
+                    sampledHeader=true;
+                    cached=titlebar.locate(api.Get(),client_,pid_,view,dpi,area);
+                    headerSlot=area;
+                    header={view,dpi,now};
+                } else area=headerSlot;
+            } else {
+                cached.Reset();
+                header={};
+            }
             if (voice && cached && GetTickCount64()>=nextVoice) {
                 Element button;
                 voiceKnown=SUCCEEDED(cached->FindFirst(TreeScope_Descendants,voice.Get(),&button));
@@ -405,9 +423,16 @@ private:
             }
             // A provider returns screen bounds. Do not cache an offset
             // measured across two different client origins during a drag.
-            if (positioned && ClientToScreen(client_,&end) && (end.x!=before.x || end.y!=before.y)) {
+            if ((scope_!=Scope::titlebar || sampledHeader) && positioned && ClientToScreen(client_,&end) &&
+                (end.x!=before.x || end.y!=before.y)) {
                 std::unique_lock pause(mutex_);
-                if (scope_==Scope::account) {
+                if (scope_==Scope::titlebar) {
+                    // Never reuse an offset measured across two screen origins.
+                    if (visible && sampledDpi_==dpi && EqualRect(&view,&viewport_) && !IsRectEmpty(&bounds_) &&
+                        freshness_.usable(GetTickCount64(),true)) freshness_.moving=GetTickCount64();
+                    header={};
+                    cached.Reset();
+                } else if (scope_==Scope::account) {
                     const bool sameView=visible && cached && sampledDpi_==dpi && usesIds_==identified &&
                         EqualRect(&view,&viewport_);
                     if (freshness_.translated(GetTickCount64(),sameView,bounds_,area) && notify_)
@@ -418,7 +443,7 @@ private:
                 continue;
             }
             const auto sampledAt=GetTickCount64();
-            if (notify_ && scope_==Scope::account) {
+            if (notify_ && scope_!=Scope::menus) {
                 if (cached) {
                     std::lock_guard lock(mutex_);
                     const bool same=sampledDpi_==dpi && usesIds_==identified && EqualRect(&view,&viewport_);
@@ -447,7 +472,7 @@ private:
             const bool settling=visible && usesIds_ && !IsRectEmpty(&bounds_) && sampledDpi_==dpi && lastResize_ &&
                 now-lastResize_<500 && (!cached || area.bottom-view.bottom!=bounds_.bottom-viewport_.bottom);
             retryDelay=settling ? (retryDelay ? std::min<DWORD>(128,retryDelay*2) : 16) : 0;
-            const bool reflow=!settling && scope_==Scope::account &&
+            const bool reflow=!settling && scope_!=Scope::menus &&
                 (!EqualRect(&bounds_,&current) || sampledDpi_!=dpi || !EqualRect(&viewport_,&view) ||
                  (watchVoice_ && cached && (inVoice!=inVoice_ || voiceKnown!=voiceKnown_)));
             if (!inspect && !settling) { latest={}; measured=true; nextCheck=0; }
@@ -511,7 +536,7 @@ public:
         if (!notify_) return;
         const auto refresh=[](void* self,LONG,LONG) { static_cast<AccountAnchor*>(self)->invalidate(); };
         focus_.listen(client_,EVENT_OBJECT_FOCUS,this,refresh,true);
-        if (scope_==Scope::account) {
+        if (scope_!=Scope::menus) {
             // Some providers omit bounds events as the native controls grow.
             // Briefly check their size during motion, without an idle timer.
             GetClientRect(client_,&lastClient_);
@@ -521,6 +546,7 @@ public:
                 RECT current{};
                 if (!GetClientRect(anchor.client_,&current)) return;
                 if (EqualRect(&current,&anchor.lastClient_)) {
+                    if (anchor.scope_==Scope::titlebar) return;
                     const auto now=GetTickCount64();
                     if (now<anchor.nextCheckOnMove_) return;
                     anchor.nextCheckOnMove_=now+48;
@@ -533,7 +559,7 @@ public:
                 anchor.lastResize_=GetTickCount64();
                 anchor.signal_->resized=true;
                 anchor.wake_.notify_one();
-                if (anchor.usesIds_) PostMessageW(anchor.notify_,anchor.update_,TRUE,0);
+                if (anchor.usesIds_ || anchor.scope_==Scope::titlebar) PostMessageW(anchor.notify_,anchor.update_,TRUE,0);
             },true);
         }
         // The client can open a context menu or tooltip without transferring

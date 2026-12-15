@@ -7,6 +7,7 @@ export { moment } from "./markup";
 import { useStateFromStores } from "./hooks";
 import { Modal, openModal, closeModal, openModalLazy, closeAllModals, modalComponents } from "./modals";
 import { components as Menu } from "./menu";
+import { HeaderBarIcon, Popout } from "./header";
 import { Checkbox, SearchableSelect, Select, TabBar, TextArea, TextInput } from "./inputs";
 import { ColorPicker } from "./bd-settings";
 export { React, Checkbox, SearchableSelect, Select, TabBar, TextArea, TextInput, ColorPicker };
@@ -15,6 +16,40 @@ export const {
 } = React;
 export const ReactDOM = globalThis.BdApi.ReactDOM;
 export const createRoot = ReactDOM.createRoot;
+
+// Sectioned lists share the dialog's native scroll viewport. Bound the
+// number of mounted rows, including when a plugin reports a very large list.
+export function ListScrollerThin({ sections = [], renderRow, renderSection, renderFooter, className, style }) {
+    const [offset, setOffset] = React.useState(0);
+    const pageSize = 12;
+    const counts = sections.slice(0, 256).map(size =>
+        Number.isSafeInteger(size) && size > 0 ? Math.min(size, 100000) : 0);
+    const total = counts.reduce((sum, size) => sum + size, 0);
+    const start = Math.min(offset, Math.floor(Math.max(0, total - 1) / pageSize) * pageSize);
+    const end = Math.min(total, start + pageSize);
+    const nodes = [];
+    for (let section = 0, base = 0; section < counts.length && base < end; section++) {
+        const count = counts[section];
+        if (count && base + count > start) {
+            nodes.push(renderSection?.({ section }));
+            for (let row = Math.max(0, start - base); row < count && base + row < end; row++)
+                nodes.push(renderRow({ section, row, index: base + row }));
+            if (base + count <= end) nodes.push(renderFooter?.({ section }));
+        }
+        base += count;
+    }
+    if (total > pageSize) nodes.push(React.createElement("div", { style: { display: "flex", gap: "8px" } },
+        React.createElement("button", { disabled: !start, onClick: () => setOffset(start - pageSize) }, "Previous"),
+        React.createElement("span", null, (start + 1) + "–" + end + " of " + total),
+        React.createElement("button", { disabled: end >= total, onClick: () => setOffset(end) }, "Next")));
+    return React.createElement("div", { className, style }, ...nodes);
+}
+
+export function Timestamp({ timestamp, className, style }) {
+    const date = new Date(timestamp);
+    if (!Number.isFinite(date.getTime())) return null;
+    return React.createElement("time", { className, style, dateTime: date.toISOString() }, date.toLocaleString());
+}
 
 export function showToast({ text, variant, position, duration, icon, iconColor }) {
     globalThis.BdApi.UI.showToast(text, {
@@ -146,7 +181,7 @@ export const ContextMenuApi = {
     openContextMenu(...args) { globalThis.VencordHost.openContextMenu(...args); },
     closeContextMenu() { globalThis.VencordHost.closeContextMenu(); }
 };
-export { Menu };
+export { Menu, HeaderBarIcon, Popout };
 
 // Register the actual exports. Lookups and named imports share identity.
 export { Modal, openModal, closeModal, openModalLazy, closeAllModals };
@@ -182,6 +217,7 @@ modules.set("parser", Parser);
 modules.set("flux", Flux);
 modules.set("context-menu", ContextMenuApi);
 modules.set("menu-components", Menu);
+modules.set("header-components", { HeaderBarIcon, Popout });
 modules.set("profile-utils", DisplayProfileUtils);
 modules.set("common", { showToast, Clickable, Tooltip, Slider, ColorPicker, Checkbox, SearchableSelect, Select, TabBar, TextArea, TextInput, useStateFromStores });
 modules.set("button-classes", {

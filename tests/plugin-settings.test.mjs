@@ -7,7 +7,7 @@ import { runInNewContext } from 'node:vm';
 const source = async file => readFile(new URL('../native/plugins/compat/vencord/' + file, import.meta.url), 'utf8');
 const code = (await source('utils-types.js')).replace('export const OptionType', 'const T').split('export default')[0]
     + (await source('api-Settings.js')).replace(/^import .*$/gm, '').replace(/^export (?=function |const )/gm, '')
-    + '\n({ definePluginSettings, sourceSettings, useSettings, Settings, T })';
+    + '\n({ definePluginSettings, sourceSettings, useSettings, Settings, updateCatalog, T })';
 
 function worker(saved = new Map()) {
     let writes = 0, full = false;
@@ -28,12 +28,15 @@ function worker(saved = new Map()) {
         });
         subscriptions.push(record);
     }
-    const { definePluginSettings, sourceSettings, useSettings, Settings, T } = runInNewContext(code, { localStorage, useSyncExternalStore, Object, Array });
+    const watches = [];
+    const BetterPhoenixUI = { watchControls(enabled) { watches.push(enabled); } };
+    const { definePluginSettings, sourceSettings, useSettings, Settings, updateCatalog, T } = runInNewContext(code,
+        { localStorage, useSyncExternalStore, Object, Array, BetterPhoenixUI });
     const def = {
         list: { type: T.CUSTOM, default: [{ id: 'a' }, { id: 'b' }] },
         labels: { type: T.CUSTOM, default: {} }
     };
-    return { open: () => definePluginSettings(def), def, subscriptions, useSettings, Settings, sourceSettings, T,
+    return { open: () => definePluginSettings(def), def, subscriptions, useSettings, Settings, sourceSettings, updateCatalog, watches, T,
         writes: () => writes, saved: () => JSON.parse(localStorage.getItem("vencord.settings.v1")), quota: value => { full = value; } };
 }
 
@@ -179,4 +182,23 @@ test('failed nested edits roll back arrays, object keys and notifications', () =
     assert.equal(list.length, 2);
     assert.deepEqual(w.saved(), before);
     assert.equal(w.subscriptions[0].renders, 1);
+});
+
+test('a mounted settings consumer refreshes only on catalog events and stops observing on close', () => {
+    const w = worker();
+    const source = w.sourceSettings('', 'Menu');
+    assert.equal(source.useSettings(), source.Settings);
+    assert.equal(source.useSettings(['enabledThemes', 'useQuickCss']), source.Settings);
+    assert.deepEqual(w.watches, [true]);
+    w.updateCatalog();
+    const [a, b] = w.subscriptions;
+    assert.deepEqual([a.renders, b.renders], [1, 1]);
+    a.unsubscribe();
+    a.unsubscribe();
+    w.updateCatalog();
+    assert.deepEqual([a.renders, b.renders], [1, 2]);
+    b.unsubscribe();
+    w.updateCatalog();
+    assert.deepEqual([a.renders, b.renders], [1, 2]);
+    assert.deepEqual(w.watches, [true, false]);
 });

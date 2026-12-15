@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "navigation_target.hpp"
+#include "../plugins/compat/titlebar_anchor.hpp"
 #include "foreground_shortcut_tests.hpp"
 #include "desktop_session.hpp"
 #include "plugin_recovery.hpp"
@@ -573,6 +574,27 @@ void verifyPersonalColors(const fs::path& exe,const fs::path& parent) {
     start();
     expected(L"Accent, #336699, Quick CSS",false);
     require(text(control(app,202))==L"Chat, #426887, Theme","Imported color source missing");
+    click(app,105);
+    require(IsWindowVisible(control(app,884)) && text(control(app,884))==L"Disable Quick CSS","Quick CSS switch");
+    click(app,884);
+    require(text(control(app,884))==L"Enable Quick CSS" && text(control(app,820))==wide(theme.quickCss),
+            "Pausing Quick CSS discarded its source");
+    click(app,100);
+    expected(L"Accent, #CBA742, Theme",false);
+    save(app,model,[&](const Theme& t){
+        return !t.useQuickCss && t.quickCss==theme.quickCss && t.layers.size()==1 &&
+            t.layers[0].enabled && t.layers[0].source->original==original;
+    });
+    close(app);
+    start();
+    expected(L"Accent, #CBA742, Theme",false);
+    click(app,105);
+    require(text(control(app,884))==L"Enable Quick CSS","Paused Quick CSS did not survive restart");
+    click(app,884);
+    click(app,100);
+    expected(L"Accent, #336699, Quick CSS",false);
+    save(app,model,[&](const Theme& t){return t.useQuickCss && t.quickCss==theme.quickCss;});
+    std::puts("PASS native Quick CSS off and on across manager restart with unchanged theme files");
     pickColor(app,204,RGB(51,102,153),{},true);
     expected(L"Accent, #336699, Quick CSS",false);
     const auto chosen=RGB(23,82,191);
@@ -2734,6 +2756,8 @@ void verifyLiveTimingPage(const fs::path& exe) {
         <<" height="<<height<<" desktop-ready-ms="<<startup<<" dpi="<<GetDpiForWindow(client)<<"\n";
 }
 
+#include "toolbar_tests.inc"
+
 void verifyLiveVencordSettings(const fs::path& exe,bool legacy=false) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const auto root=exe.parent_path(), data=root/L"data";
@@ -3138,6 +3162,7 @@ int wmain(int argc, wchar_t** argv) {
         if (inputWorkspace==L"--live-bd-selection") { verifyLiveTextActions(executable); return 0; }
         if (inputWorkspace==L"--live-cached-settings") { verifyLiveVencordSettings(executable,true); return 0; }
         if (inputWorkspace==L"--live-timing-page") { verifyLiveTimingPage(executable); return 0; }
+        if (inputWorkspace==L"--live-toolbar") { verifyLiveToolbar(executable); return 0; }
         if (inputWorkspace==L"--live-vencord-settings") { verifyLiveVencordSettings(executable); return 0; }
         if (inputWorkspace==L"--live-settings") { verifyLiveSettings(executable); return 0; }
         require(inputWorkspace.is_absolute() && fs::is_directory(inputWorkspace), "Pass an existing absolute project-owned test workspace");

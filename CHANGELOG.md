@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.42 — 2026-12-15
+
+- Use the original [Vencord Toolbox](docs/LOCAL_PLUGINS.md#use-vencord-toolbox) to open Quick CSS, manage themes and edit supported settings on other enabled plugins. Look for **Title bar** in the Vencord browser.
+- Pause Quick CSS without losing your draft. Scroll through all 32 theme slots and switch themes independently.
+- Type to search a plugin menu, navigate nested options with the arrow keys and release a slider to save. Canceling a drag restores its previous position.
+- Open [in-app notification history](docs/IMPLEMENTATION_STATUS.md#native-title-bar) and preferences. A confirmation protects the worker’s local log.
+
 ## 0.1.41 — 2026-12-15
 
 - [Search selected text](docs/LOCAL_PLUGINS.md#search-selected-text) with the original Vencord ReplaceGoogleSearch or BetterDiscord ADifferentSearch. Select text in a local draft and right-click or press Shift+F10. Choosing a search provider opens your default browser and sends the selected text to that provider.
