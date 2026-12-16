@@ -949,6 +949,10 @@ int main(int argc, char** argv) try {
         std::ofstream(root/L"index.js") << R"JS(
             const api=require("./lib");
             const css=require("./ui.css");
+            if (api.events!==require("events") || api.utility!==module.require("node:util") ||
+                require.resolve("util")!=="util" || require.resolve("node:events")!=="node:events" ||
+                api.utility.format("%s/%d","loaded",api.flag)!=="loaded/42" ||
+                new api.events().listenerCount("changed")!==0) throw Error("folder utility module identity");
             if (api!==require("./lib/index.js") || api.flag!==42 || !api.cycle ||
                 require.resolve("./lib/info")!=="lib/info.json" || css.trim()!==".test{color:#bee}")
                 throw Error("module resolution or caching failed");
@@ -970,6 +974,8 @@ int main(int argc, char** argv) try {
             exports.first=true;
             exports.cycle=require("../cycle").seen;
             exports.flag=require("./info").answer;
+            exports.events=require("node:events");
+            exports.utility=require("util");
         )JS";
         std::ofstream(root/L"cycle.cjs") << "exports.seen=require('./lib').first;";
         std::ofstream(root/L"lib/info.json") << R"({"answer":42})";

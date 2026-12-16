@@ -10,7 +10,7 @@ inline int probeLibraryMenus(HWND client,const fs::path& file,bool note) {
     const auto root=fs::current_path()/L"fresh-storage";
     if (!fs::create_directory(root)) return 2;
     ShowWindow(client,SW_SHOWNOACTIVATE);
-    for (int pass=0;pass<(note ? 2 : 1);++pass) {
+    for (int pass=0;pass<2;++pass) {
         bool registered=false;
         compat::JsCompatRuntime runtime(client,{},file);
         runtime.setCommandWindow([&](bool has,bool){registered=has;});
@@ -28,18 +28,32 @@ inline int probeLibraryMenus(HWND client,const fs::path& file,bool note) {
         )JS")!="true" || !runtime.invokeLifecycle("start") || !pumpPanel(runtime,50)) return fail("startup");
         runtime.tick();
         if (!registered || !runtime.hasSettings()) return fail("registration");
-        if (pass==1 && runtime.debugRun(R"JS(
+        if (note && pass==1 && runtime.debugRun(R"JS(
             const saved=BdApi.Data.load("UserNotes","BDFDB/notes");
             Object.keys(saved).length===1 && saved["123456789012345678"]==="One ✓"
         )JS")!="true") return fail("reload");
-        const auto draft=runtime.commandView(R"({"openDraft":true,"reviewedText":"Review this"})");
+        // First exercise a manual sub-selection. Reopen the original search
+        // plugin and take the keyboard action on a newly reviewed draft.
+        const bool direct=!note && pass==1;
+        const auto draft=runtime.commandView(direct ?
+            R"({"openDraft":true,"reviewedText":"A B ✨"})" : R"({"openDraft":true,"reviewedText":"Review this"})");
         if (draft.find("\"dialog\":true")==draft.npos || !pumpPanel(runtime,50) ||
             !focusSetting(runtime,"Local draft")) return fail("draft");
+        if (direct) {
+            // Footer buttons use visible text as their accessible name.
+            for (int i=0;i<8 && runtime.debugRun("document.activeElement?.textContent")!="Text actions";++i)
+                dialogKey(runtime,VK_TAB);
+            if (runtime.debugRun("document.activeElement?.textContent")!="Text actions") return fail("text action");
+        }
         dialogKey(runtime,VK_RETURN);
         const auto input=testEdit(runtime);
-        if (!input || !SetWindowTextW(input,note ? L"<@123456789012345678>" : L"A B ✨")) return fail("editor");
-        SendMessageW(input,EM_SETSEL,0,-1);
-        SendMessageW(input,WM_CONTEXTMENU,reinterpret_cast<WPARAM>(input),-1);
+        if (!input) return fail("editor");
+        if (!direct) {
+            if (!SetWindowTextW(input,note ? L"<@123456789012345678>" : L"more A B ✨"))
+                return fail("text");
+            SendMessageW(input,EM_SETSEL,note ? 0 : 5,-1);
+            SendMessageW(input,WM_CONTEXTMENU,reinterpret_cast<WPARAM>(input),-1);
+        }
         if (!pumpPanel(runtime,50)) return fail("popup");
         runtime.tick();
         const auto menu=popupFor(runtime.keyboardPanel());

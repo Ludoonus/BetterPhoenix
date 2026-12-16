@@ -23,6 +23,22 @@ inline bool betterDiscordExports(HWND client,const fs::path& workspace) {
         let unavailable=false;
         try {require("fs")} catch {unavailable=true}
         if (!unavailable) throw Error("unexpected module");
+        const util=require("util");
+        const query=BdApi.Webpack.Filters.byKeys("inspect","promisify");
+        const [shared]=BdApi.Webpack.getBulk({filter:query});
+        if (util!==module.require("node:util") || shared!==util || util!==BdApi.Webpack.getByKeys("inspect","promisify") ||
+            require.resolve("node:util")!=="node:util")
+            throw Error("worker utility module identity");
+        let invoked=false;
+        const sample={name:"example",get flag(){invoked=true;}};
+        sample.self=sample;
+        if (util.inspect(sample,{compact:true})!=="<ref *1> { name: 'example', flag: [Getter], self: [Circular *1] }" ||
+            invoked || util.format("key=%s count=%d","list",3)!=="key=list count=3")
+            throw Error("worker utility display");
+        const signalFn=function(callback){callback(null,this);};
+        const original=function(){};
+        original[util.promisify.custom]=signalFn;
+        if (util.promisify(original)!==signalFn) throw Error("async hook identity");
         const E=require("events");
         if (E!==require("node:events") || E.EventEmitter!==E) throw Error("events identity");
         class Changes extends E {}

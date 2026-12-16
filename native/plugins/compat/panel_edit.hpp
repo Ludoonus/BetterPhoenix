@@ -255,6 +255,9 @@ public:
         ShowWindow(window_,SW_SHOW);
         SetFocus(window_);
         if (!hotkey_ && !date_.kind) SendMessageW(window_,EM_SETSEL,0,-1);
+        // Go through the same selection, focus and popup checks as the
+        // keyboard context menu. A failed request leaves the editor open.
+        if (mode & 8u) requestMenu(window_,-1);
     }
     void place(HWND owner,const std::vector<HitArea>& areas) {
         if (!window_) return;

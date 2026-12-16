@@ -1827,7 +1827,18 @@ R"panel(    function clickCheck(node, event) {
             return send(node,"onSelect",{type:"select",target:node,currentTarget:node});
         return observed || !!changed;
     }
-    function beginEdit(hit) {
+    // A click on the draft action can request its own field's native
+    // context menu. Consume the request in this dispatch only.
+    function activate(node,context,event) {
+        const handled=send(node,context?"onContextMenu":"onClick",event);
+        if (!context && dialog && Object.hasOwn(event,"bpTextActions") && event.bpTextActions) {
+            const field=hits.find(h=>h.node===event.bpTextActions && h.role==="textbox" && h.context);
+            if (field && dialog.contains(field.node) && field.node.tagName==="TEXTAREA")
+                return beginEdit(field,true);
+        }
+        return handled;
+    }
+    function beginEdit(hit,menu=false) {
         const {node}=hit;
         const props=node.props||node;
         if (!dialog || !hit.id || formDisabled(node) || props.readOnly || !node.isConnected) return false;
@@ -1840,7 +1851,7 @@ R"panel(    function clickCheck(node, event) {
         }
         if (hit.dateKind) return [hit.id,19,0,0,hit.font,hit.dateKind,hit.seconds?1:0,props.required?1:0];
         const selection=canSelect(hit) ? (document.bpEditorPreview?.field===node ? 2 : 1) : 0;
-        const mode = selection && hit.context ? selection | 4 : selection;
+        const mode = selection && hit.context ? selection | 4 | (menu ? 8 : 0) : selection;
         return [hit.id,Math.min(4096,Math.max(1,Number(props.maxLength)||4096)),node.tagName==="TEXTAREA"?1:0,mode,hit.font];
     }
     function finishFiles(id,paths,failed) {
@@ -2034,9 +2045,9 @@ R"panel(    function keyboard(key,id,pointerX,pointerY) {
         const x=hit.x+hit.w/2, y=hit.y+hit.h/2;
         if (!context && hit.choice) return openChoice(node,{...e,type:"click",button:0,clientX:x,clientY:y,detail:0});
         if (!context && hit.inputCheck) return clickCheck(node,{...e,type:"click",button:0,clientX:x,clientY:y,detail:0});
-        send(node,context?"onContextMenu":"onClick",{...e,type:context?"contextmenu":"click",
+        const result=activate(node,context,{...e,type:context?"contextmenu":"click",
             button:context?2:0,clientX:x,clientY:y,detail:0});
-        return context ? [x,y] : true;
+        return context ? [x,y] : Array.isArray(result) ? result : true;
     }
     function openBranch(hit) {
         menuPath.length=hit.column;
@@ -2176,7 +2187,7 @@ R"panel(    function keyboard(key,id,pointerX,pointerY) {
             clientX:x,clientY:y,detail:1,preventDefault(){this.defaultPrevented=true;},stopPropagation(){}});
         if(!context && hit.inputCheck) return clickCheck(node,{type:"click",target:node,currentTarget:node,
             button:0,clientX:x,clientY:y,preventDefault(){this.defaultPrevented=true;},stopPropagation(){}});
-        return send(node,context?"onContextMenu":"onClick",
+        return activate(node,context,
             {type:context?"contextmenu":"click",target:node,currentTarget:node,button:context?2:0,
              clientX:x,clientY:y,preventDefault(){this.defaultPrevented=true;},stopPropagation(){}});
     }

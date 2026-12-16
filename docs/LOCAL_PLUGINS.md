@@ -199,7 +199,7 @@ Try a sample in the **Friends** search field. Type a short phrase and select all
 1. Enable an installed plugin that offers **Open draft**, such as **CharacterCounter** or one of the [search plugins](#search-selected-text).
 2. In **Plugins → Details**, choose an unused shortcut under **Phoenix shortcut**. Select **Allow in Phoenix** and confirm the key and file. Close **Details**.
 3. Focus Phoenix, select the passage in a text field and press the shortcut. Check the filename and read the preview. **Cancel** is the default. Choose **Open draft** to share the displayed text once.
-4. Edit the local draft and press **Tab** to commit the field. For plugins with **Preview changes**, preview the result first. For example, try the original **WriteUpperCase** plugin with a lowercase sentence.
+4. For a menu plugin, choose **Text actions** to use the whole draft. For an edit, change the draft and press **Tab** to commit the field. For plugins with **Preview changes**, preview the result first. For example, try the original **WriteUpperCase** plugin with a lowercase sentence.
 5. Select **Review edit**. Check the new text and the filename. Choose **Replace** to change the original field or **Cancel** to leave it alone. Nothing is sent.
 6. To revoke the shortcut, return to **Details**, select the key and choose **Remove shortcut**.
 
@@ -240,7 +240,7 @@ Open Phoenix and wait for **Plugins ready**. Choose one add-on to try in its own
 
 </details>
 
-Choose **Enable → Open draft**. Type a few words, select them and right-click the selection. You can also use **Shift+F10** or the Menu key. Choose a provider to open your default browser. **The provider receives the selected text.** Use sample text first. BetterPhoenix only opens HTTPS search links.
+Choose **Enable → Open draft**. Enter a few words, press **Tab** and choose **Text actions**. This uses the entire draft, including text you just approved from Phoenix. To act on only part of it, select that part and right-click or press **Shift+F10**. Choose a search provider to open your default browser. **That provider receives the selected text.** Use sample text first. BetterPhoenix opens HTTPS search links only.
 
 Press **Esc** to dismiss the menu and keep your selection. Hold **Ctrl** while right-clicking for the standard Windows editing menu. Each plugin has its own window. This feature cannot read a chat, add actions to Discord’s message menu or send a message.
 
@@ -496,7 +496,7 @@ To try an unchanged BetterDiscord plugin, disable the other Oneko copies first. 
 
 Versions 0.1.11 and later support [BetterDiscord classes and factories](https://docs.betterdiscord.app/plugins/introduction/structure), including arrow functions and CommonJS default exports. The [worker](../native/plugins/compat/betterdiscord.inc) supplies the metadata object before startup. The [header reader](../native/plugins/bd_metadata.hpp) handles multiple lines and repeated fields. The object includes the plugin name, ID, author, version, description when supplied, installed filename, slug, byte size, file timestamps and custom tags. Each instance owns its callbacks. Existing object exports and functions with their own lifecycle methods also work.
 
-The worker uses the installed filename for `__filename` and a virtual `plugins` directory for `__dirname`. It cannot load Node modules. Receiving a `runAt` tag does not provide Discord's startup phases. App-specific Webpack modules still require a compatible Phoenix connection.
+The worker uses the installed filename for `__filename` and a virtual `plugins` directory for `__dirname`. It supports the [worker-provided CommonJS modules](#commonjs-helpers). Receiving a `runAt` tag does not provide Discord's startup phases. App-specific Webpack modules still require a compatible Phoenix connection.
 
 To check an actual factory, download the pinned [NoReplyMention 0.2.4](https://raw.githubusercontent.com/Zerthox/BetterDiscord-Plugins/b093d2ac4ba4d66216272978e5a69c0f56d7065c/dist/bd/NoReplyMention.plugin.js) from [Zerthox’s MIT-licensed repository](https://github.com/Zerthox/BetterDiscord-Plugins/tree/b093d2ac4ba4d66216272978e5a69c0f56d7065c). After `npm run build:desktop` and `npm run package:desktop`, run `npm run package:check -- --reply-factory "C:\path\to\NoReplyMention.plugin.js"`. The check verifies SHA-256, uses the portable installer and compares the installed bytes before and after testing. A disposable worker supplies local reply actions to exercise the original patch and cleanup. No messages are sent. **Live reply actions are unavailable** in Phoenix, so the plugin cannot suppress real mentions yet.
 
@@ -532,7 +532,7 @@ A `plugin.json` package declares its own relative JavaScript entry. A `manifest.
 - Use `require("./lib")` for local JavaScript and `require("../labels.json")` for data. The resolver tries exact paths, then `.js`, `.cjs`, `.json` and directory index files. Write paths with forward slashes and matching case. A CSS import with an explicit `.css` extension returns text for `BdApi.DOM.addStyle`.
 - A worker loads a private snapshot on activation. Repeated requests for a module share its exports. Circular dependencies can see partial exports. The host resolves dependencies when the plugin requests them, so a missing dependency can fail on enable or later.
 - The importer accepts up to 256 entries including folders, 12 levels of nesting, 8 MiB per file, 16 MiB total and a 64 KiB manifest. It copies JavaScript, JSON, CSS, common images, documentation, licenses and source maps. Dot-prefixed paths and `node_modules` are skipped. Linked files and unsupported file types can prevent import.
-- Use a built CommonJS package. The worker provides its own `events` and `node:events` implementation. Other Node.js system modules, npm installation, external paths and remote module downloads are unavailable. Installing a folder runs no package scripts. Native DLLs require manual installation and have the full privileges of the manager.
+- Use a built CommonJS package. The worker provides [events and utility helpers](#commonjs-helpers). Other Node.js system modules, npm installation, external paths and remote module downloads are unavailable. Installing a folder runs no package scripts. Native DLLs require manual installation and have the full privileges of the manager.
 
 | API | Current behavior |
 | --- | --- |
@@ -561,6 +561,17 @@ A `plugin.json` package declares its own relative JavaScript entry. A `manifest.
 ## Navigation events
 
 An enabled BetterDiscord plugin can define `onSwitch()`. BetterPhoenix listens for changes to the selected Home, Discover or server item in the main Discord window when a listener is active. Repeated notifications for the same selection are ignored. The callback receives no arguments. A switch between two channels in the same server or between two DMs is outside this signal. Plugins that need the new channel ID or live message data still need a compatible data source.
+
+## CommonJS helpers
+
+Both single-file BetterDiscord plugins and CommonJS folder packages can use `require` and `module.require`. The worker provides the following modules in memory. No Node.js process or WebView runs alongside Discord.
+
+| Import | Available in the worker |
+| --- | --- |
+| `events`, `node:events` | EventEmitter, listener management and the worker’s event helpers |
+| `util`, `node:util` | `inspect`, `format`, `formatWithOptions`, `promisify`, `callbackify` and `inherits` |
+
+A request for `./events` still resolves inside the package. `BdApi.Webpack.getByKeys("inspect", "promisify")` returns the same utility object as `require("util")` in that worker. The formatter limits output to 16,384 characters. It handles circular objects and ordinary getters without calling the getters. Console colors, wrapping and advanced inspection options can differ from Node. Filesystem, subprocess and network modules are unavailable.
 
 ## BetterDiscord utilities
 

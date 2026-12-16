@@ -96,7 +96,8 @@ export function registerMenus(declarations, disposers) {
             if (drafts.length > 1) continue;
             api.selectionMenu = (event, channel, reviewed) => selectionMenu(event, channel, drafts, reviewed);
             api.referenceMenu = id => drafts.includes(id);
-            disposers.push(() => { delete api.selectionMenu; delete api.referenceMenu; });
+            api.hasTextActions = () => drafts.includes("textarea-context") || drafts.includes("message");
+            disposers.push(() => { delete api.selectionMenu; delete api.referenceMenu; delete api.hasTextActions; });
             continue;
         }
         if (typeof provider?.register !== "function")

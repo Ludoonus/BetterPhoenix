@@ -785,6 +785,8 @@ async function build(config) {
             !uiResult.stdout.includes('Native desktop UI: PASS'))
           throw new Error('Desktop UI or theme folder tests failed. Inspect the retained log.');
         receipt.checks.push({ name: 'desktop-window-controls', passed: true });
+        await safeFile(output, path.join(output, 'desktop-core-tests.exe'));
+        await fs.copyFile(tests, path.join(output, 'desktop-core-tests.exe'));
         await safeFile(output, path.join(output, 'desktop-ui-tests.exe'));
         await fs.copyFile(uiTests, path.join(output, 'desktop-ui-tests.exe'));
         const upgrade = path.join(stage, 'upgrade-probe.exe');

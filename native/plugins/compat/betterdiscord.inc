@@ -13,13 +13,14 @@ R"BD(((source, tags, filename, size, added, modified, configure, settingsOnly) =
     const prepare = configure?.(meta, !settingsOnly);
     const module = { filename, exports: {} };
 )BD"
-#include "node_events.inc"
+#include "worker_builtins.inc"
 R"BD(
-    let events;
-    function require(id) {
-        if (id === "events" || id === "node:events") return events ??= eventsModule();
-        throw new TypeError("Node modules are unavailable in a BetterDiscord plugin worker.");
-    }
+    const require=builtin;
+    require.resolve=id=>{
+        if (!builtinName(id)) throw TypeError("Expected a worker-provided module");
+        return id;
+    };
+    module.require=require;
     // Legacy settings can refer to literal event attributes in the plugin
     // source. Never evaluate a string taken from names, data or generated HTML.
     if (/\bon(?:keydown|input|change|click)\s*=/i.test(source)) {

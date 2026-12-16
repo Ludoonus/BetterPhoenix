@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// CommonJS folder entries run in the plugin worker. Only an in-memory
-// snapshot of the plugin's own modules is addressable from require().
+// Local imports only see the plugin snapshot. Standalone scripts and
+// folder packages share the same list of worker-provided modules.
 R"pkg(((entry, files, main) => {
+)pkg"
+#include "worker_builtins.inc"
+R"pkg(
     const cache=new Map();
     const resolve=(from, request)=>{
         if (typeof request!=="string" || request.length>1024 || !/^\.\.?\//.test(request) ||
@@ -27,8 +30,8 @@ R"pkg(((entry, files, main) => {
         cache.set(file,mod); // A cycle observes the current partial exports.
         mod.id=mod.filename=file;
         mod.loaded=false;
-        const require=request=>load(resolve(file,request));
-        require.resolve=request=>resolve(file,request);
+        const require=request=>builtinName(request) ? builtin(request) : load(resolve(file,request));
+        require.resolve=request=>builtinName(request) ? request : resolve(file,request);
         mod.require=require;
         try {
             const source=files[file].replace(/^\uFEFF/,"");

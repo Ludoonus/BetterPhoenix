@@ -1945,10 +1945,7 @@ private:
             }
             case ResultKind::Links:
                 if (result->updatedTheme) {
-                    if (!result->review->pending.empty()) {
-                        reviewTheme(result->review,result->previousTheme);
-                        return;
-                    }
+                    if (!result->review->pending.empty() && !reviewTheme(result->review,result->previousTheme)) return;
                     if (const auto& missing=result->review->missing; !missing.empty()) {
                         std::wstring prompt=L"Some linked stylesheets are no longer available.\n";
                         for (const auto& url:missing) {
@@ -1968,6 +1965,8 @@ private:
                         if (busy_ || closing_ || updateRestarting_) return;
                     }
                     installTheme(result->updatedTheme,result->previousTheme);
+                    if (!result->review->pending.empty())
+                        setMessage(L"Loaded the approved styles only. Save and apply to keep this copy.");
                     if (!result->previousTheme) SetWindowTextW(control(kLayerUrl),L"");
                     break;
                 }
@@ -2880,22 +2879,32 @@ private:
             });
         } catch (const std::exception& error) { setMessage(bp::wide(error.what()),true); }
     }
-    void reviewTheme(std::shared_ptr<bp::theme_library::Review> review,ThemeSource previous) {
+    // True only when the user explicitly keeps the approved snapshot and skips new sites.
+    bool reviewTheme(std::shared_ptr<bp::theme_library::Review> review,ThemeSource previous) {
         const auto confirmed=review->pending;
         if (confirmed.empty()) throw std::runtime_error("This theme has no supported stylesheet links.");
         const bool extra=!review->approved.empty();
-        std::wstring prompt=extra ? L"The theme also requests styles from these sites. Download them once?\n" :
+        const bool recovery=!extra && !review->copies.empty();
+        std::wstring prompt=recovery ?
+            L"Some stylesheet links were unavailable when we tested this theme. Download matching files from the author's GitHub revision instead?\n" :
+            extra ? L"Include more styles from these sites?\n" :
             L"Download this theme's stylesheets once?\n";
         for (const auto& host:confirmed) prompt+=L"\nhttps://"+bp::wide(host);
         prompt+=L"\n\nThese sites will see your request. Images require separate approval.";
-        if (extra) prompt+=L"\nChoose No to cancel and keep the existing copy.";
-        if (MessageBoxW(hwnd_,prompt.c_str(),extra ? L"Review linked sites" : L"Load linked CSS",
-                        MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES) {
+        if (recovery) prompt+=L"\n\nYes downloads the verified copies. No reviews the theme's original links. Cancel keeps the current theme.";
+        else if (extra) prompt+=L"\n\nYes downloads more styles. No uses only the files already approved. Cancel keeps the current theme.";
+        const int answer=MessageBoxW(hwnd_,prompt.c_str(),extra ? L"Review linked sites" : L"Load linked CSS",
+            MB_ICONQUESTION|(recovery || extra ? MB_YESNOCANCEL|MB_DEFBUTTON3 : MB_YESNO|MB_DEFBUTTON2));
+        if (busy_ || closing_ || updateRestarting_) return false;
+        if (extra && answer==IDNO) return true;
+        if (recovery && answer==IDNO) {
+            return reviewTheme(std::make_shared<bp::theme_library::Review>(review->source),previous);
+        }
+        if (answer!=IDYES) {
             setMessage(extra ? L"Download cancelled. No new sites contacted." : L"No sites contacted. Your themes are unchanged.");
             refreshEnabled();
-            return;
+            return false;
         }
-        if (busy_ || closing_ || updateRestarting_) return;
         loadingLinks_=true;
         cancelLinks_.store(false);
         startJob(ResultKind::Links,L"Downloading theme styles...",[this,review,confirmed,previous](Result& result) {
@@ -2904,6 +2913,7 @@ private:
             result.review=review;
             result.previousTheme=previous;
         });
+        return false;
     }
     void loadLinks(ThemeSource add={}) {
         if (loadingLinks_) {
@@ -2919,7 +2929,7 @@ private:
             const auto item=add ? add : previous;
             if (page_==kThemes && !item) throw std::runtime_error("Choose a theme first.");
             if (item) {
-                reviewTheme(std::make_shared<bp::theme_library::Review>(item),previous);
+                reviewTheme(std::make_shared<bp::theme_library::Review>(item,bp::store::repositoryFor(*item)),previous);
                 return;
             }
             const auto source=bp::linked_css::stylesheet(theme_.quickCss);

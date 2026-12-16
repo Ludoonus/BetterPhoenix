@@ -435,6 +435,35 @@ test('responsive grid keeps fractional widths, logical gaps and stable fallback 
   assert.deepEqual(boxes('repeat(9999, 1fr)'), [[5,0,300,24],[5,30,300,24],[5,60,300,24]]);
 });
 
+test('text actions select a live context-enabled draft and do not arm other clicks', () => {
+  for (const mode of ['direct', 'closed', 'replaced', 'readonly', 'plain', 'unrelated']) {
+    const field = { tagName: 'TEXTAREA', isConnected: true, childNodes: [],
+      props: { value: 'One two', readOnly: mode === 'readonly', maxLength: 2000,
+        onContextMenu: mode === 'plain' ? undefined : () => {} },
+      style: { width: '150px', height: '32px' } };
+    const button = { tagName: 'BUTTON', isConnected: true, childNodes: [],
+      style: { width: '150px', height: '32px' }, props: { onClick(event) {
+        if (mode === 'closed') field.isConnected = false;
+        if (mode !== 'unrelated') event.bpTextActions = mode === 'replaced' ? { ...field } : field;
+      } } };
+    const dialog = { tagName: 'DIV', childNodes: [button, field], contains: n => n === field || n === button };
+    field.parentNode = button.parentNode = dialog;
+    const document = { bpDialog: dialog, body: { tagName: 'BODY', childNodes: [] },
+      head: { childNodes: [] }, bpEditorPreview: { field } };
+    const panel = runInNewContext(source(layout), { document, window: { innerWidth: 800, innerHeight: 600 } },
+      { timeout: 1000 })(() => null);
+    panel.paint(320, false, '', 0, false, undefined, 180);
+    const request = panel.event(5, 5, 'click');
+    if (mode === 'direct') {
+      assert.equal(request[3], 2 | 4 | 8);
+      assert.equal(document.activeElement, field);
+      button.props.onClick = () => {};
+      assert.equal(panel.event(5, 5, 'click'), true);
+      assert.equal(panel.event(5, 40, 'click')[3], 2 | 4);
+    } else assert.equal(Array.isArray(request), false, mode);
+  }
+});
+
 test('native selection requests distinguish ordinary fields, bound drafts and nontext controls', () => {
   for (const [type, bind, expected] of [
     ['text', false, 1], ['textarea', true, 2], ['text', true, 2],

@@ -122,10 +122,28 @@ inline void eachImport(const std::string& source,const theme_source::ImportPlan*
     }
 }
 
-inline Hosts origins(const std::string& source,const theme_source::ImportPlan& plan={}) {
+struct RepositorySheet {
+    Link target;
+    size_t bytes;
+    std::wstring sha256;
+};
+using Repository=std::map<std::string,RepositorySheet>;
+
+// Plan and download using the very same destination. These copies belong
+// to a reviewed theme revision. They never change image or plugin URLs.
+inline std::optional<Link> importLink(std::string_view name,const Link* parent,const Repository& copies) {
+    auto target=link(name,parent);
+    if (target && !copies.empty()) {
+        const auto match=copies.find(target->url());
+        if (match!=copies.end()) return match->second.target;
+    }
+    return target;
+}
+
+inline Hosts origins(const std::string& source,const theme_source::ImportPlan& plan={},const Repository& copies={}) {
     Hosts hosts;
     eachImport(source,&plan,[&](size_t,size_t,const std::string& name,css_media::Scheme scheme,size_t) {
-        if (scheme!=css_media::Scheme::unsupported) if (const auto target=link(name)) hosts.insert(target->host);
+        if (scheme!=css_media::Scheme::unsupported) if (const auto target=importLink(name,nullptr,copies)) hosts.insert(target->host);
         if (hosts.size()>8) throw std::runtime_error("Load styles from up to eight sites at once.");
     });
     return hosts;
@@ -143,7 +161,8 @@ struct Snapshot {
 };
 
 inline Snapshot expand(const std::string& source,const Hosts& approved,const Fetch& fetch,
-                       const theme_source::ImportPlan& plan={},Missing* missing=nullptr) {
+                       const theme_source::ImportPlan& plan={},Missing* missing=nullptr,
+                       const Repository& copies={}) {
     if (source.size()>maxBytes || approved.empty() || approved.size()>8)
         throw std::runtime_error("Choose up to eight sites and 3 MiB of CSS.");
     Snapshot result;
@@ -158,7 +177,7 @@ inline Snapshot expand(const std::string& source,const Hosts& approved,const Fet
     const auto visit=[&](auto&& self,const std::string& text,const Link* parent,size_t depth)->void {
         size_t copied=0;
         eachImport(text,parent ? nullptr : &plan,[&](size_t start,size_t end,const std::string& name,css_media::Scheme scheme,size_t localDepth) {
-            const auto target=link(name,parent);
+            const auto target=importLink(name,parent,copies);
             if (scheme==css_media::Scheme::unsupported || !target || !approved.contains(target->host)) {
                 // Keep one beyond the limit so a reviewer can reject the set.
                 if (scheme!=css_media::Scheme::unsupported && target && result.unapproved.size()<9)

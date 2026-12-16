@@ -325,6 +325,24 @@ inline bool originalLocalDrafts(HWND client) {
             if (initial.find("\"dialog\":true")==initial.npos || !pumpPanel(runtime,50) ||
                 runtime.debugRun("document.bpDialog.querySelector('textarea').value")!="sample\n雪 📬")
                 return fail("reviewed draft");
+            if (search) {
+                SettingControl trigger;
+                if (!findSetting(runtime,L"Text actions",trigger)) return fail("missing draft text actions");
+                const auto& box=trigger.box;
+                if (!clickPanel(runtime,client,(box.left+box.right)/2,(box.top+box.bottom)/2) ||
+                    !pumpPanel(runtime,75)) return fail("draft text action");
+                const auto editorWindow=testEdit(runtime);
+                const auto popup=popupFor(runtime.keyboardPanel());
+                if (!editorWindow || !popup || popup==editorWindow ||
+                    runtime.debugRun("String(document.getSelection())")!="sample\n雪 📬" ||
+                    runtime.debugRun("!!document.popup")!="true") return fail("full native selection popup");
+                SendMessageW(popup,WM_KEYDOWN,VK_ESCAPE,0);
+                if (!pumpPanel(runtime,50) || IsWindow(popup) || !IsWindow(editorWindow) ||
+                    runtime.debugRun("!!document.popup")!="false") return fail("cancel text actions");
+                SendMessageW(editorWindow,WM_KEYDOWN,VK_ESCAPE,0);
+                if (!pumpPanel(runtime,40) || IsWindow(editorWindow)) return fail("close native selection");
+                std::puts("PASS original Vencord text actions on the reviewed multiline selection and dismissal");
+            }
             if (preview) {
                 SettingControl eye;
                 const auto deadline=GetTickCount64()+1500;

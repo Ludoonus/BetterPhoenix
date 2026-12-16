@@ -213,6 +213,7 @@ export function createMenus() {
             if (listeners.get(key) === group) subscribe(id, callback, true);
         };
     }
+    host.hasTextActions = () => patched || host.referenceMenu("message") || host.referenceMenu("textarea-context");
     host.referenceMenu = id => [...listeners.values()].some(group => group.local && matches(group, id));
     host.selectionMenu = (event, channel, reviewed) => {
         const text = reviewed ?? selectedText(event);

@@ -310,7 +310,7 @@ function trial(value) {
   return 'unconfirmed';
 }
 
-export function communityHeader(manifest, coverage, runtime, switches) {
+export function communityHeader(manifest, coverage, runtime, switches, recovered = new Set()) {
   verifyManifest(manifest);
   const { sources } = manifest;
   const results = reportRows(coverage, table([]), sources);
@@ -335,7 +335,8 @@ export function communityHeader(manifest, coverage, runtime, switches) {
     const theme = type === 'theme';
     let state, panel = 'untested';
     if (theme) {
-      state = row.local === 'partial' ? 'local' : row.linked === 'partial' ? 'linked' : 'empty';
+      state = recovered.has(sources[i].sha256) ? 'repository' :
+        row.local === 'partial' ? 'local' : row.linked === 'partial' ? 'linked' : 'empty';
     } else {
       const test = tests[next++];
       if (!Object.hasOwn(stages, test.stage) || test.mentions !== row.mentions || !panelResults.includes(test.panel))
@@ -356,9 +357,64 @@ export function communityHeader(manifest, coverage, runtime, switches) {
   return ['inline constexpr Assessment assessments[] = {', ...entries.map(e => e.line), '};', ''].join('\n');
 }
 
+// Recover only from the same repository and immutable revision as the
+// selected theme. The inventory names source imports and expected bytes.
+// It cannot nominate a different download service or a floating branch.
+export function repositoryStyles(manifest, snapshots) {
+  verifyManifest(manifest);
+  const entries = new Map(manifest.sources.filter(source => source.type === 'theme').map(source => [source.id, source]));
+  const bySource = new Set();
+  const items = [];
+  for (const { id, source, styles } of snapshots) {
+    const entry = entries.get(id);
+    if (!entry || entry.sha256 !== source || bySource.has(source) ||
+        !Array.isArray(styles) || !styles.length || styles.length > 64)
+      throw Error('Invalid theme revision for repository CSS.');
+    bySource.add(source);
+    const [, owner, repo, revision] = new URL(entry.url).pathname.split('/');
+    if (!/^[a-z0-9-]+$/i.test(owner) || !/^[a-z0-9_.-]+$/i.test(repo) || !/^[a-f0-9]{40}$/.test(revision))
+      throw Error('Invalid repository path for CSS.');
+    const roots = [
+      'https://' + owner.toLowerCase() + '.github.io/' + repo + '/',
+      'https://rawgit.com/' + owner + '/' + repo + '/master/'
+    ];
+    const seen = new Set();
+    let linked = false;
+    let total = entry.bytes;
+    for (const { url, bytes, sha256 } of styles) {
+      const prefix = roots.find(value => typeof url === 'string' && url.startsWith(value));
+      const file = prefix && url.slice(prefix.length);
+      if (!file || url.length > 1024 || !/^[a-z0-9_.+/-]+\.css$/i.test(file) ||
+          file.split('/').some(part => !part || part === '.' || part === '..') ||
+          new URL(url).href !== url || seen.has(url))
+        throw Error('Repository CSS must match a unique path in the theme repository.');
+      if (!Number.isSafeInteger(bytes) || bytes < 1 || (total += bytes) > maxSheet ||
+          typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256))
+        throw Error('Invalid repository stylesheet size or digest.');
+      seen.add(url);
+      const root = entry.imports.map(index => manifest.stylesheets[index]).find(item => item.url === url);
+      if (root && !['missing', 'http'].includes(root.unavailable))
+        throw Error('A working theme import must keep its original source.');
+      if (root) linked = true;
+      items.push({ source, url, bytes, sha256, path: '/' + [owner, repo, revision, file].join('/') });
+    }
+    if (!linked) throw Error('Repository CSS requires an unavailable entry import.');
+  }
+  return items;
+}
+
+function repositoryHeader(items) {
+  if (!items.length) throw Error('Expected recovered theme stylesheets.');
+  return ['inline constexpr RepositoryStyle repositoryStyles[] = {', ...items.map(item =>
+    '    {L"' + item.source + '", "' + item.url + '", "' + item.path + '", ' +
+      item.bytes + ', L"' + item.sha256 + '"},'), '};', ''].join('\n');
+}
+
 export async function desktopCommunityCatalog(project) {
   const load = filename => readFile(path.join(project, 'docs/research', filename), 'utf8');
-  return communityHeader(JSON.parse(await load('community-sources.json')),
+  const manifest = JSON.parse(await load('community-sources.json'));
+  const styles = repositoryStyles(manifest, JSON.parse(await load('repository-styles.json')));
+  return communityHeader(manifest,
     await load('COMMUNITY_COVERAGE.tsv'), await load('BETTERDISCORD_RUNTIME.tsv'),
-    await load('BETTERDISCORD_SETTINGS.tsv'));
+    await load('BETTERDISCORD_SETTINGS.tsv'), new Set(styles.map(item => item.source))) + repositoryHeader(styles);
 }

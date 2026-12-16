@@ -3244,6 +3244,81 @@ void testImportedTokens(const fs::path& root) {
             "Bad channels or unapproved resource became native output");
 }
 
+// Run on one pinned entry without downloading anything. Only the test
+// harness supplies files, keyed by verified digests. URLs in a CSS file
+// are never mapped to arbitrary local filenames.
+void inspectRepositoryStyles(const fs::path& file) {
+    const auto theme=theme_library::imported(theme_source::read(file));
+    const auto copies=store::repositoryFor(*theme);
+    require(!copies.empty(),"This entry has no verified repository styles");
+    theme_library::Review review(theme,copies);
+    std::set<std::string> fetched;
+    const auto confirmed=review.pending;
+    const auto updated=review.load(confirmed,[&](const linked_css::Link& target,size_t limit) {
+        for (const auto& [url,copy]:copies) {
+            if (copy.target.url()!=target.url()) continue;
+            const auto input=file.parent_path()/(copy.sha256+L".css");
+            require(copy.bytes<=limit && fs::file_size(input)==copy.bytes,"Repository CSS size changed");
+            require(fetched.insert(url).second,"Duplicate repository download");
+            return read(input);
+        }
+        throw linked_css::MissingSheet("No fixture for an unrelated stylesheet");
+    });
+    require(fetched.size()==copies.size() && updated->original==theme->original && !theme->snapshot,
+        "Did not load every verified import or changed the original theme");
+    const auto result=quick_css::compile(preset(0),updated->css(),quick_css::Target::importedTheme);
+    require(result.mappedColors || result.controlSelectors || result.extensionSelectors ||
+        (result.panelSelectors && !result.panelLimited),"Repository CSS did not translate");
+    std::cout << "{\"sheets\":" << fetched.size() << ",\"colors\":" << result.mapped
+              << ",\"selectors\":" << result.panelSelectors << ",\"limited\":" << result.panelLimited
+              << ",\"extraSites\":" << review.pending.size() << ",\"skipped\":" << review.missing.size() << "}\n";
+}
+
+void testRepositoryStyles() {
+    const auto theme=std::make_shared<theme_library::Source>();
+    theme->fileName=L"Example.theme.css";
+    theme->original="@import 'https://theme.example.org/base.css';:root{--accent:var(--ink)}";
+    theme->snapshot=":root{--accent:red}";
+    const std::string base="@import './second.css';@import 'https://extra.example.org/more.css';:root{--ink:#134}";
+    const auto target=linked_css::link("https://raw.githubusercontent.com/Owner/Repo/revision/css/base.css");
+    require(target.has_value(),"Repository theme URL");
+    const auto digest=assetDigest({reinterpret_cast<const BYTE*>(base.data()),base.size()});
+    const linked_css::Repository copies={{"https://theme.example.org/base.css",{*target,base.size(),digest}}};
+    const linked_css::Hosts github{"raw.githubusercontent.com"},listed{"theme.example.org"};
+    require(store::repositoryFor(*theme).empty(),"A filename does not select repository styles");
+    require(theme_library::Review(theme).pending==listed,"Original link review changed");
+    theme_library::Review first(theme,copies);
+    require(first.pending==github && first.approved.empty(),"Show the repository host before a request");
+    std::vector<std::string> visits;
+    const auto fetch=[&](const linked_css::Link& link,size_t) {
+        visits.push_back(link.url());
+        if (link.url()==target->url()) return base;
+        if (link.host=="raw.githubusercontent.com" && link.path=="/Owner/Repo/revision/css/second.css")
+            return std::string(":root{--second:1}");
+        if (link.host=="extra.example.org") return std::string(":root{--extra:2}");
+        throw std::runtime_error("Unexpected destination");
+    };
+    rejects([&]{first.load(listed,fetch);},"Consent for the old site cannot authorize its replacement");
+    require(visits.empty(),"Contacted a site before confirmation");
+    auto partial=first.load(github,fetch);
+    require(visits.size()==2 && first.pending==linked_css::Hosts{"extra.example.org"} &&
+        partial->original==theme->original && partial->css().find("--second:1")!=std::string::npos &&
+        partial->css().find("--extra:2")==std::string::npos,"Resolve relative CSS and pause at an additional site");
+    const auto updated=first.load({"extra.example.org"},fetch);
+    require(visits.size()==3 && first.pending.empty() && updated->original==theme->original &&
+        updated->css().find("--extra:2")!=std::string::npos && theme->css()==":root{--accent:red}",
+        "Reuse verified files and leave the saved theme intact");
+    for (const auto& wrong:{base+"x",std::string(base.size(),'x')}) {
+        theme_library::Review failed(theme,copies);
+        rejects([&]{failed.load(github,[&](const auto&,size_t){return wrong;});},"Changed repository CSS");
+        require(failed.responses.empty(),"Invalid CSS entered the review cache");
+    }
+    rejects([&]{
+        theme_library::Review failed(theme,copies);
+        failed.load(github,[](const auto&,size_t)->std::string {throw linked_css::MissingSheet("Gone");});
+    },"A missing verified copy cannot replace a saved theme");
+}
+
 void testThemeLibrary(const fs::path& root) {
     {
         // Exercise a source larger than the live editor and its separate
@@ -4100,6 +4175,11 @@ int wmain(int argc, wchar_t** argv) {
     if (FAILED(apartment)) { std::cerr << "Windows runtime initialization failed\n"; return 1; }
     int result = 0;
     try {
+        if (std::wstring_view(argv[1])==L"--repository-css") {
+            inspectRepositoryStyles(fs::path(argv[2]));
+            RoUninitialize();
+            return 0;
+        }
         fs::path workspace(argv[1]);
         if (!workspace.is_absolute()) throw std::runtime_error("Pass an absolute project-owned fixture directory");
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
@@ -4111,7 +4191,7 @@ int wmain(int argc, wchar_t** argv) {
         testContract(fs::path(argv[2]));
         testWatchedCss(testRoot);
         testImportedTokens(testRoot);
-        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testBetterDiscordCatalog(testRoot); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testRegisteredSwitches(testRoot); testPaletteAlpha(testRoot); testGradients(); testQuickCss(testRoot); testThemeSharing(testRoot); testThemeLibrary(testRoot); testDiscovery(testRoot); testPluginClient(testRoot); testModel(testRoot); testImages(testRoot); testShortcutProfile(testRoot);
+        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testBetterDiscordCatalog(testRoot); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testRegisteredSwitches(testRoot); testPaletteAlpha(testRoot); testGradients(); testQuickCss(testRoot); testThemeSharing(testRoot); testRepositoryStyles(); testThemeLibrary(testRoot); testDiscovery(testRoot); testPluginClient(testRoot); testModel(testRoot); testImages(testRoot); testShortcutProfile(testRoot);
         std::cout << "PASS: Native desktop core: " << checks << " checks passed (shared theme contract, WIC images, persistence, receipts, portable export).\n";
         // This unique task-owned directory is the only recursive cleanup target.
         const auto physical = fs::canonical(testRoot);

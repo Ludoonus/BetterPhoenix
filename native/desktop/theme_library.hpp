@@ -2,6 +2,8 @@
 #pragma once
 #include "theme_source.hpp"
 #include "linked_css.hpp"
+#include "../asset_digest.hpp"
+#include <algorithm>
 #include <optional>
 
 namespace bp::theme_library {
@@ -82,13 +84,14 @@ inline std::shared_ptr<const Source> remote(std::string_view address) {
 // expands relative URLs. A new snapshot is committed only after validation.
 inline std::shared_ptr<const Source> refresh(const Source& old,const linked_css::Hosts& approved,
                                              const linked_css::Fetch& fetch,linked_css::Hosts* pending=nullptr,
-                                             linked_css::Missing* missing=nullptr) {
+                                             linked_css::Missing* missing=nullptr,
+                                             const linked_css::Repository& copies={}) {
     auto updated=std::make_shared<Source>(old);
     auto result=linked_css::expand(old.request(),approved,[&](const linked_css::Link& link,size_t limit) {
         auto bytes=fetch(link,limit);
         if (!old.url.empty() && link.url()==old.url) updated->original=bytes;
         return bytes;
-    },old.imports,missing);
+    },old.imports,missing,copies);
     if (pending) *pending=std::move(result.unapproved);
     updated->snapshot=std::move(result.css);
     return updated;
@@ -98,11 +101,13 @@ inline std::shared_ptr<const Source> refresh(const Source& old,const linked_css:
 // resolver after a second prompt reuses the same response bytes for all CSS
 // already reviewed. No network access is needed for an ordinary restart.
 struct Review {
-    explicit Review(std::shared_ptr<const Source> entry):source(std::move(entry)) {
-        pending=linked_css::origins(source->request(),source->imports);
+    explicit Review(std::shared_ptr<const Source> entry,linked_css::Repository repository={}):
+        source(std::move(entry)),copies(std::move(repository)) {
+        pending=linked_css::origins(source->request(),source->imports,copies);
     }
 
     std::shared_ptr<const Source> source;
+    linked_css::Repository copies;
     linked_css::Hosts pending;
     linked_css::Hosts approved;
     linked_css::Missing missing;
@@ -116,11 +121,24 @@ struct Review {
         auto result=refresh(*source,approved,[&](const linked_css::Link& link,size_t limit) {
             const auto url=link.url();
             if (const auto cached=responses.find(url);cached!=responses.end()) return cached->second;
-            auto bytes=network(link,limit);
+            // Aliases share a cache by final URL. Check before insertion,
+            // including when a nested rule uses that URL directly.
+            const auto pin=std::find_if(copies.begin(),copies.end(),[&](const auto& item){
+                return item.second.target.url()==url;
+            });
+            std::string bytes;
+            try { bytes=network(link,limit); }
+            catch (const linked_css::MissingSheet&) {
+                if (pin==copies.end()) throw;
+                throw std::runtime_error("The GitHub copy is unavailable. Your existing theme is unchanged.");
+            }
             if (bytes.size()>limit) throw std::runtime_error("Keep theme styles within 3 MiB.");
+            if (pin!=copies.end() && (bytes.size()!=pin->second.bytes || bytes.empty() ||
+                assetDigest({reinterpret_cast<const BYTE*>(bytes.data()),bytes.size()})!=pin->second.sha256))
+                throw std::runtime_error("The GitHub copy did not match this theme revision. Your existing theme is unchanged.");
             responses.emplace(url,bytes);
             return bytes;
-        },&pending,&missing);
+        },&pending,&missing,copies);
         if (approved.size()+pending.size()>8)
             throw std::runtime_error("A theme can load stylesheets from up to eight sites.");
         return result;

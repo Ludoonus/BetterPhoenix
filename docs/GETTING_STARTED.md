@@ -104,7 +104,7 @@ Leave BetterPhoenix running in the tray. If you upgraded while Phoenix was open,
 **Available in v0.1.14 and later.** On v0.1.13 and earlier, use [Quick CSS](#quick-css-and-plugins-in-the-new-preview) to edit a single copy.
 
 1. Open **Themes**. Drop a `.theme.css` file, a plain CSS file, a local folder or a ZIP onto the list. You can also choose **Add theme** or paste a direct HTTPS stylesheet address and choose **Add link**. Try [Lagoon](../examples/Lagoon.theme.css) for a self-contained example.
-2. If the theme uses other stylesheets, choose **Load linked CSS**. Review each site. If a download refers to another site, BetterPhoenix asks again before contacting it. Choose **No** to cancel the import or refresh. A file that contains only links starts disabled until you load its styles and enable it.
+2. For files with imports, choose **Load linked CSS**. Review the sites before approving. If you see **GitHub CSS** in Discover, [recover the author’s files](#recover-missing-styles) from the same revision. A theme made entirely of links starts disabled. Load its styles and then choose **Enable**.
    If a site reports a missing file (HTTP 404 or 410), **Missing theme files** lets you decide whether to use the styles that did load. Choose **No** to keep the current copy. If nothing useful downloaded, the import stops. Quick CSS still requires a complete download.
 3. Select a row. Use **Enable** or **Disable**, then **Move up** or **Move down**. Enabled styles load from top to bottom. Quick CSS follows them. CSS specificity and `!important` still apply. The swatches also include personal colors from **Appearance**.
 4. For an image, choose **Use background** on the theme that provides it. Check the source and approve the image separately. A saved background is independent of theme order. Change or remove it on **Background**.
@@ -115,6 +115,18 @@ To bind a key to a theme, use the original [Toggle Your Stuff plugin](LOCAL_PLUG
 ![Themes in a 920 × 720 test window with Lagoon enabled and the original ClearVision and midnight entries disabled](../assets/screenshots/theme-library.png)
 
 **Keyboard.** Focus the theme list. Press **Space** or **Enter** to toggle the selected theme, **Ctrl+Up** or **Ctrl+Down** to move it and **Delete** to remove it. **Undo** restores the previous list once. **Ctrl+Z** also works while the list has focus. Removing a row keeps the original file on disk.
+
+### Recover missing styles
+
+Some older themes point to sites that stopped serving their stylesheets. In **Discover → Browse BetterDiscord**, look for **GitHub CSS** under **Needs linked CSS**. Install the theme or drop an unchanged copy of the tested file into **Themes**. Choose **Load linked CSS**.
+
+- **Yes** downloads from the listed sites. BetterPhoenix checks the GitHub files against the original revision, byte count and SHA-256. A mismatch stops the import.
+- **No** on the recovery prompt lets you review the theme’s original links instead.
+- **Cancel** leaves the current theme untouched.
+
+If a stylesheet refers to additional sites, **Review linked sites** names them before any new request. **Yes** includes those sites. **No** keeps the styles you already approved. **Cancel** discards the download. A theme can look different without the additional files.
+
+Choose **Enable** if the theme is off, then **Save and apply**. Recovery applies to an [exact set of original files](research/repository-styles.json) in the theme library. It does not rewrite the source or grant plugin network access.
 
 **Offline copies.** BetterPhoenix keeps the original entry bytes, any resolved local imports and the last approved download separately. It does not reread the source folder or download styles on restart. Use **Refresh styles** to request a new copy from the listed sites. Reselect the original local file or ZIP to restore access to a relative image after restarting. Reimporting an unchanged entry keeps its saved styles.
 

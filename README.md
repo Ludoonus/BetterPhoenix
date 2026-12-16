@@ -48,7 +48,7 @@ Already installed? Choose **Updates → Check now**, then **Restart to update**.
 | [BetterDiscord](docs/LOCAL_PLUGINS.md#bring-your-betterdiscord-folder) | Choose **Discover → Browse BetterDiscord**, drop trusted scripts onto **Plugins** or use **Import folder**. Check [Details](docs/LOCAL_PLUGINS.md#review-a-plugin-before-enabling-it) for access and dependencies before enabling anything. |
 | [Vencord](docs/LOCAL_PLUGINS.md#browse-vencord) | Choose **Plugins → Browse Vencord** and filter by startup result. Import a [userplugins folder or TypeScript file](docs/GETTING_STARTED.md#import-custom-vencord-plugins) or a [repository ZIP](docs/LOCAL_PLUGINS.md#install-from-a-zip). |
 | [Title bar](docs/LOCAL_PLUGINS.md#use-vencord-toolbox) | Enable **VencordToolbox** to change themes and plugin settings from the button beside Inbox. |
-| [Text actions](docs/LOCAL_PLUGINS.md#review-selected-text) | Choose a shortcut to share a selection with a plugin. Preview a single-line edit, then confirm **Replace** in Discord. |
+| [Text actions](docs/LOCAL_PLUGINS.md#review-selected-text) | Share a selection once. Open the plugin’s **Text actions** menu or review a single-line edit before replacing it in Discord. |
 
 [![Discover in Discord User Settings with Quick CSS applied, showing both catalogs and Import settings](assets/screenshots/user-settings.png)](docs/GETTING_STARTED.md#import-plugin-settings)
 
@@ -63,7 +63,7 @@ BetterPhoenix runs original plugin code in separate QuickJS workers. New install
 **BetterDiscord** · Open **Discover → Browse BetterDiscord** to filter by test result. Results follow the exact tested revision. A changed file shows as **Untested**.
 
 - Of [221 BetterDiscord plugins](docs/research/BETTERDISCORD_RUNTIME.tsv), 69 completed an ordinary start and stop. Seven more changed [local draft text or actions](docs/LOCAL_PLUGINS.md#actions-on-a-selection). Eight registered a draft with no observed change in the examples. **Settings controls** finds 89 tested editors. In [separate switch tests](docs/research/COMMUNITY_COVERAGE.md#test-a-setting), 41 plugins retained a change while off and 20 while running. The groups overlap.
-- Of [112 themes](docs/research/COMMUNITY_COVERAGE.tsv), 90 produced some local styles. Another 18 needed linked CSS. The compiler mapped colors in 96 themes and found 28 wallpaper sources. Of 108 translated stylesheets, 92 changed visible pixels on a native test form. See [how the checks work](docs/research/COMMUNITY_COVERAGE.md) for limits on visual coverage.
+- Of [112 themes](docs/research/COMMUNITY_COVERAGE.tsv), 90 produced some local styles. Another 18 needed linked CSS. The compiler mapped colors in 96 themes and found 28 wallpaper sources. Of 108 translated stylesheets, 92 changed visible pixels on a native test form. [Repository recovery](docs/GETTING_STARTED.md#recover-missing-styles) is tested separately on five original themes. See [how the checks work](docs/research/COMMUNITY_COVERAGE.md) for limits on visual coverage.
 
 **Vencord** · In [local import tests](docs/VENCORD_COMPAT.md#local-vencord-imports), all 168 intact plugin folders compiled to the same bytes as their repository counterparts with the shared files available. The table separates compilation from runtime behavior.
 

@@ -139,7 +139,16 @@ export function createLocalDraft(host, { partial, edit, send }) {
         const targets = host.referenceMenu ? referenceMenus.filter(host.referenceMenu) : [];
         const reference = targets.length && referenceIn(row.text);
         const action = reference && targets.includes(reference.navId) && referenceAction(reference);
-        if (action) {
+        const textActions = !action && host.hasTextActions?.();
+        if (textActions) {
+            actions.push({ text:"Text actions", disabled:!row.text.trim(), onClick:event => {
+                // Ask the native editor to select the actual current value.
+                // A plugin reading window.getSelection() sees the same range
+                // as it would after a manual selection and a context click.
+                if (row === current && host.hasTextActions?.() && row.text.trim())
+                    event.bpTextActions = row.field;
+            } });
+        } else if (action) {
             const reviewed = row.text;
             actions.push({ text:action, onClick:event => {
                 if (current === row && reviewed === row.text && host.referenceMenu?.(reference.navId))
@@ -147,11 +156,12 @@ export function createLocalDraft(host, { partial, edit, send }) {
             } });
         }
         actions.push({ text:transform ? "Copy result" : "Copy draft", disabled:!output,
-            variant:transform || action ? "secondary" : undefined,
+            variant:transform || action || textActions ? "secondary" : undefined,
             onClick:() => { if (row === current && output) host.copyWithToast(output, "Copied"); } });
         const refresh = () => display(row);
         const hint = referenceHint(targets);
-        const subtitle = hint ? (partial ? "Local actions only. " + hint : hint) : (host.selectionMenu
+        const subtitle = hint ? (partial ? "Local actions only. " + hint : hint) : textActions
+            ? "Choose Text actions for the whole draft, or right-click a selection." : (host.selectionMenu
             ? "Select text and right-click for plugin actions. Ctrl + right-click opens Windows editing options."
             : partial
             ? "Local text only. This cannot change how Discord displays messages."

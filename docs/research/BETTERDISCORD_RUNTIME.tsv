@@ -86,7 +86,7 @@ id	name	stage	cause	pending	settings	mentions	panel
 802	AutoScroll	start	method	0	-	-	switch-controls
 805	ViewProfilePicture	evaluate	object	0	-	-	evaluate
 807	StickerEmojiPreview	completed	none	0	declared	-	text
-819	DateViewer	evaluate	type	0	-	-	evaluate
+819	DateViewer	evaluate	object	0	-	-	evaluate
 827	CollapseEmbeds	start	object	0	-	-	rejected
 843	Snowfall	completed	none	0	-	-	absent
 850	LastFMRichPresence	completed	none	0	declared	-	controls
@@ -165,7 +165,7 @@ id	name	stage	cause	pending	settings	mentions	panel
 1434	EditImageUploads	completed	none	0	-	-	absent
 1436	DiscordEffects	completed	none	0	declared	-	controls
 1437	Quoter	registered	none	0	declared	-	rejected
-1440	MemberCount	evaluate	type	0	-	-	evaluate
+1440	MemberCount	evaluate	object	0	-	-	evaluate
 1451	ScrollToLatest	completed	none	0	-	-	absent
 1452	KeywordPing	completed	none	0	declared	-	rejected
 1453	HoldYourTongue	evaluate	object	0	-	-	evaluate

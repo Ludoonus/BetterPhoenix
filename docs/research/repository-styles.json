@@ -1,0 +1,87 @@
+[
+  {
+    "id": 39,
+    "source": "cf7a737bb0472a00bf0199f48e16bf14fce1c28732cef8d640d07b4d43b2b93b",
+    "styles": [
+      {
+        "url": "https://accrazed.github.io/YoRHA-UI-BetterDiscord/font/stylesheet.css",
+        "bytes": 1045,
+        "sha256": "70f5abe70723c78bfadefa64930865e4d93117cda8db352e9cb885cfa63117e1"
+      },
+      {
+        "url": "https://accrazed.github.io/YoRHA-UI-BetterDiscord/NieR-Cursor.css",
+        "bytes": 1590,
+        "sha256": "86939069965f7b4854b4c693dd18cfb6a60d4fc092ba4e190aeb8bff58da9ee2"
+      },
+      {
+        "url": "https://accrazed.github.io/YoRHA-UI-BetterDiscord/NieR-Import.theme.css",
+        "bytes": 126155,
+        "sha256": "0c856319f5cdc38fc1a91a2fa5e47cadbe2efc96dee495d9e784de8c6a53edbb"
+      },
+      {
+        "url": "https://accrazed.github.io/YoRHA-UI-BetterDiscord/LightImport.theme.css",
+        "bytes": 911,
+        "sha256": "8ec5a0fde0a013da490816a6ec984b87e03c872e3e8b87a3d552d9fd2ba31892"
+      }
+    ]
+  },
+  {
+    "id": 296,
+    "source": "2cb091ae90749b7de3af0d168da8747e4b2b6c51af8a9c720ec0faf17bfac18c",
+    "styles": [
+      {
+        "url": "https://pixelmelt.github.io/Spectra/spectrafull.css",
+        "bytes": 33185,
+        "sha256": "2d56b71f115d58d302a81130437dc48c618412dacc6140d4e07a711c2a094d92"
+      },
+      {
+        "url": "https://pixelmelt.github.io/Spectra/src/cosmetics.css",
+        "bytes": 7083,
+        "sha256": "2c8bbc860479b23e615d9e2a5b41ea55b626bff5104053e9999a6def41e18430"
+      },
+      {
+        "url": "https://pixelmelt.github.io/Spectra/src/oldpop.css",
+        "bytes": 3990,
+        "sha256": "d97c0c23e1d211a35075328a1d33ae878b8108b8738625a7cf24cdff3c8d53b8"
+      },
+      {
+        "url": "https://pixelmelt.github.io/Spectra/src/roundite.css",
+        "bytes": 2334,
+        "sha256": "8bb8018031565a722df144042294152fb80ff0f0a5c1a29add16262bdff67c84"
+      }
+    ]
+  },
+  {
+    "id": 636,
+    "source": "d0a7b765ad27c89e22ca1b8d45cdb4b3e30ef2d6ee31c6241c7eefec4454d9b3",
+    "styles": [
+      {
+        "url": "https://rawgit.com/Juicysteak117/MinimalImprovement/master/TheSource.raw.css",
+        "bytes": 124704,
+        "sha256": "6303d3c528690c3ef42b41cbfe79819ffa86576c84f0d97f73e86cd1d61eb239"
+      }
+    ]
+  },
+  {
+    "id": 637,
+    "source": "3138118126fa3431e3c6abec6de9bbf95dec143350616636c9a33962c4d0813e",
+    "styles": [
+      {
+        "url": "https://rawgit.com/Juicysteak117/MinimalImprovement/master/TheBorderlessSource.raw.css",
+        "bytes": 109482,
+        "sha256": "c683c5979d5e1fcb004653f00640fe8a7c7b63e3dee8710a836fc9602f92c254"
+      }
+    ]
+  },
+  {
+    "id": 858,
+    "source": "5969ada4377fcc9959885ec53917938dce8553ce47ba5c0e982de3dff7e13f17",
+    "styles": [
+      {
+        "url": "https://joshuah345.github.io/Discord-Stuff/Themes/Unity/Unity.css",
+        "bytes": 79404,
+        "sha256": "918aee89353d5c2fd72fd8a9040470bfd9def14cf21739a1fb38b41b59ba2d02"
+      }
+    ]
+  }
+]

@@ -20,6 +20,26 @@ Version 0.1.48 listens for window-open notifications on the selected Phoenix win
 
 ## Shared plugin and theme coverage
 
+### Recovered styles and plugin menus
+
+The [repository CSS test](../scripts/check-repository-css.mjs) covers 11 files from five original theme revisions. It matches unchanged entry bytes, uses the same approved hosts and cache as the app, and checks the native CSS output. The original-site measurements in [community coverage](research/COMMUNITY_COVERAGE.md) remain separate.
+
+| Original theme | Verified files | Palette colors | Panel selectors retained |
+| --- | ---: | ---: | ---: |
+| Spectra | 4 | 7 | 560 |
+| NieR: Automata – YoRHa Menu UI | 4 | 7 | 93, limited |
+| MinimalImprovement with borders | 1 | 0 | 27, limited |
+| MinimalImprovement without borders | 1 | 0 | 26, limited |
+| Unity | 1 | 6 | 429 |
+
+These are translation results. They do not establish visual parity. The focused run omitted unrelated sites. The Spectra Windows UI test also canceled the initial import request, approved the GitHub copies, declined three more sites, saved the result and reopened it offline. The entry file stayed unchanged.
+
+After building the desktop tests, run `npm run community:styles -- --fetch` to populate the source cache from the pinned URLs. Run `npm run community:styles` to replay offline. Add `--live 296` for the opt-in Spectra desktop check. It contacts only the GitHub raw file host for the linked CSS.
+
+The [Vencord test](../native/plugins/compat/composer_tests.hpp) opens and dismisses the original selection menu on a multiline Unicode draft. The [BetterDiscord test](../native/plugins/compat/bd_library_menu_tests.hpp) uses keyboard navigation and captures the original plugin’s search URL locally. Both use the native text range and the plugin’s registered callbacks. Nothing is sent or searched automatically.
+
+DateViewer and MemberCount resolve the shared utility module. They still fail while evaluating Discord member-list selectors. Neither counts as started.
+
 The native [mode comparison](GETTING_STARTED.md#choose-a-theme-mode) opened inside Phoenix 2.0.101321 at 96 DPI. Using an isolated profile, the check compared four eight-color palettes, previewed Light, returned to Quick CSS and closed the pane. Its bounds matched the detected settings area. The [mode matrix](research/COMMUNITY_MODES.tsv) records a separate compiler check with the pinned community styles.
 
 Version 0.1.49 adds **Find** inside the Windows settings pane. On Phoenix 2.0.101321 at 96 DPI, a fresh profile showed the eight pages, narrowed the results for CSS, handled a search with no matches and opened Quick CSS within the detected bounds. This check used Windows controls attached to the settings area. It did not add a row to Discord’s Rust sidebar.

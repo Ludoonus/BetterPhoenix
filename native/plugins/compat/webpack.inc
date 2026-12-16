@@ -87,12 +87,14 @@ R"MODULES(
 )MODULES"
 #include "public_values.inc"
 #include "external_store.inc"
+#include "node_util.inc"
 R"MODULES(
         function* modules() {
             yield record("dispatcher", flux.dispatcher);
             if (flux.api) yield record("flux", flux.api);
             yield record("external-store", stateTools ??= externalStoreModule(), externalStoreModule);
             yield record("syntax", syntax);
+            yield record("util", utilities ??= utilityModule(), utilityModule);
             yield record("relative-time", relativeClock.api);
             yield record("snowflakes", snowflakes);
             yield record("usernames", usernames);

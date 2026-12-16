@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { cacheName, communityHeader, digest, hasTranslation, importsFor, pluginRow, snapshot, table, themeRow, runtimeResult, runtimeTable, pluginFilename,
+import { cacheName, communityHeader, repositoryStyles, digest, hasTranslation, importsFor, pluginRow, snapshot, table, themeRow, runtimeResult, runtimeTable, pluginFilename,
   totals, verifyManifest, switchTable, switchModes, modeRow, modeTable, modeTotals } from '../scripts/lib/community-coverage.mjs';
 
 const research = url => readFile(new URL('../docs/research/' + url, import.meta.url), 'utf8');
@@ -126,6 +126,33 @@ test('the runtime probe only stages plain plugin filenames, with a safe fallback
   assert.equal(path('A%20Plugin.plugin.js'), 'A Plugin.plugin.js');
   for (const invalid of ['con.plugin.js','dir%2ffile.plugin.js','%2e%2e%5cfile.plugin.js','X.js','-switch.plugin.js'])
     assert.equal(path(invalid), '42.plugin.js');
+});
+
+test('recovery maps only exact original entry hashes to styles from the same GitHub revision', async () => {
+  const pins = JSON.parse(await research('repository-styles.json'));
+  const files = repositoryStyles(manifest, pins);
+  assert.equal(files.length, pins.flatMap(pin => pin.styles).length);
+  assert.ok(files.length > 0);
+  for (const file of files) {
+    const entry = manifest.sources.find(source => source.sha256 === file.source);
+    const prefix = new URL(entry.url).pathname.split('/').slice(0, 4).join('/') + '/';
+    assert.ok(file.path.startsWith(prefix));
+    assert.equal(file.path.split('/').at(-1), new URL(file.url).pathname.split('/').at(-1));
+    assert.match(file.sha256, /^[a-f0-9]{64}$/);
+  }
+  const pin = pins[0];
+  assert.throws(() => repositoryStyles(manifest, [pin, pin]));
+  assert.throws(() => repositoryStyles(manifest, [{ ...pin, source: '0'.repeat(64) }]));
+  const [style] = pin.styles;
+  const attempt = patch => repositoryStyles(manifest, [{ ...pin, styles: [{ ...style, ...patch }] }]);
+  for (const url of ['https://other.example/theme.css', style.url + '?x', style.url + '#link',
+    style.url.replace(/[^/]*$/, '../file.css'), style.url.replace(/[^/]*$/, '"x.css'),
+    style.url.replace(/[^/]*$/, '%2Ffile.css'), style.url.replace(/\.css$/, '.js')])
+    assert.throws(() => attempt({ url }));
+  for (const bytes of [0, -1, 0.5, 3 * 1024 * 1024]) assert.throws(() => attempt({ bytes }));
+  assert.throws(() => attempt({ sha256: 'bad' }));
+  assert.throws(() => repositoryStyles(manifest, [{ ...pin, styles: [style, style] }]));
+  assert.throws(() => attempt({ url: style.url.replace(/[^/]*$/, 'unlisted.css') }));
 });
 
 test('store labels are tied to pinned paths, validated results and exact source identities', async () => {

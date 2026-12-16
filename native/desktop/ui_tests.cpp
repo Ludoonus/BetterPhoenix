@@ -975,6 +975,74 @@ void verifyThemeLibrary(const fs::path& exe,const fs::path& parent,const fs::pat
 
 // Opt in with check-theme-sources --zip-preview --live-urls. Only the
 // particular hosts listed by the pinned test manifest can be confirmed.
+// Optional, restricted to a pinned local entry. Confirm only a single
+// raw.githubusercontent.com origin. Every additional host is declined.
+void verifyRepositoryCss(const fs::path& exe) {
+    const auto folder=fs::canonical(fs::current_path());
+    const auto root=folder/L"theme-profile",source=folder/L"entry.theme.css";
+    require(folder.filename().wstring().starts_with(L"repository-css-") && fs::create_directory(root),
+        "Use a fresh repository CSS test folder");
+    const auto original=pluginBytes(source);
+    Model model(root);
+    OwnedApp app;
+    launch(app,exe,root,{},{},PluginWindows::Isolated,source,true,55000);
+    wait(app,[&]{return IsWindowVisible(control(app,823)) && IsWindowEnabled(control(app,823)) &&
+        send(control(app,853),LB_GETCOUNT)==1;},"Missing linked theme");
+    const auto decide=[&](const wchar_t* title,int button,bool repository) {
+        HWND dialog{};
+        wait(app,[&] {
+            HWND candidate{};
+            while ((candidate=FindWindowExW(nullptr,candidate,L"#32770",title))) {
+                DWORD pid{};
+                GetWindowThreadProcessId(candidate,&pid);
+                if (pid==app.pid && GetWindow(candidate,GW_OWNER)==app.window && IsWindowVisible(candidate)) {
+                    dialog=candidate;
+                    return true;
+                }
+            }
+            return false;
+        },"Expected the repository CSS approval",20000);
+        require(LOWORD(send(dialog,DM_GETDEFID))==IDCANCEL && GetDlgItem(dialog,button),
+            "Repository and follow-up prompts must default to Cancel");
+        std::wstring prompt;
+        HWND label{};
+        while ((label=FindWindowExW(dialog,label,L"Static",nullptr))) prompt+=text(label);
+        if (repository) {
+            const auto begin=prompt.find(L"https://");
+            require(begin!=prompt.npos && prompt.substr(begin).starts_with(L"https://raw.githubusercontent.com\n") &&
+                prompt.find(L"https://",begin+1)==prompt.npos && prompt.find(L"GitHub")!=prompt.npos,
+                "Refusing unexpected site during repository CSS verification");
+        } else require(prompt.find(L"only the files already approved")!=prompt.npos,
+            "Additional domains must be optional");
+        send(GetDlgItem(dialog,button),BM_CLICK);
+        wait(app,[&]{return !IsWindow(dialog);},"Theme prompt stayed open");
+    };
+    require(PostMessageW(control(app,823),BM_CLICK,0,0)!=FALSE,"Could not review CSS");
+    decide(L"Load linked CSS",IDCANCEL,true);
+    require(model.load().layers.empty() && pluginBytes(source)==original,"Cancel changed the profile or entry");
+    require(PostMessageW(control(app,823),BM_CLICK,0,0)!=FALSE,"Could not reload CSS");
+    decide(L"Load linked CSS",IDYES,true);
+    decide(L"Review linked sites",IDNO,false);
+    wait(app,[&]{return text(control(app,700)).find(L"approved styles only")!=std::wstring::npos &&
+        IsWindowEnabled(control(app,854));},"Declining extra sites discarded the verified copy");
+    if (text(control(app,854))==L"Enable") click(app,854);
+    save(app,model,[&](const Theme& theme) {
+        if (theme.layers.size()!=1 || !theme.layers[0].enabled) return false;
+        const auto& entry=*theme.layers[0].source;
+        return entry.original==original && entry.snapshot && entry.snapshot->find("raw.githubusercontent.com/")!=std::string::npos &&
+            entry.snapshot->find("Skipped import")!=std::string::npos;
+    });
+    const auto expected=pluginBytes(root/L".local/themes.json");
+    close(app);
+    launch(app,exe,root,{},{},PluginWindows::Isolated,{},true);
+    wait(app,[&]{return send(control(app,853),LB_GETCOUNT)==1 && IsWindowEnabled(control(app,823));},
+         "Verified theme was missing on restart");
+    require(pluginBytes(root/L".local/themes.json")==expected && pluginBytes(source)==original,
+        "Restart rewrote the original CSS or saved snapshot");
+    close(app);
+    std::puts("PASS repository CSS cancel, verified GitHub files, skip additional sites, save and offline restart");
+}
+
 void verifyOriginalUrl(const fs::path& exe) {
     const auto folder=fs::canonical(fs::current_path());
     const auto root=folder/L"url-preview";
@@ -1000,7 +1068,8 @@ void verifyOriginalUrl(const fs::path& exe) {
                 GetWindowThreadProcessId(dialog,&pid);
                 if (pid!=app.pid || GetWindow(dialog,GW_OWNER)!=app.window || !IsWindowVisible(dialog)) continue;
                 if (text(dialog)!=(confirmed.empty() ? L"Load linked CSS" : L"Review linked sites")) continue;
-                require(LOWORD(send(dialog,DM_GETDEFID))==IDNO && GetDlgItem(dialog,IDYES),"Unexpected approval defaults");
+                require(LOWORD(send(dialog,DM_GETDEFID))==(confirmed.empty() ? IDNO : IDCANCEL) &&
+                    GetDlgItem(dialog,IDYES),"Unexpected approval defaults");
                 const auto before=confirmed.size();
                 HWND label{};
                 while ((label=FindWindowExW(dialog,label,L"Static",nullptr))) {
@@ -1013,7 +1082,7 @@ void verifyOriginalUrl(const fs::path& exe) {
                     }
                 }
                 require(confirmed.size()>before,"A download needs a named site");
-                send(GetDlgItem(dialog,declineExtra && before ? IDNO : IDYES),BM_CLICK);
+                send(GetDlgItem(dialog,declineExtra && before ? IDCANCEL : IDYES),BM_CLICK);
                 return false;
             }
             // A message box briefly re-enables its owner before the next
@@ -3823,6 +3892,7 @@ int wmain(int argc, wchar_t** argv) {
             std::puts("PASS repeated launches of the same app-only profile to enabled controls");
             return 0;
         }
+        if (inputWorkspace==L"--repository-css") { verifyRepositoryCss(executable); return 0; }
         if (inputWorkspace==L"--theme-url") { verifyOriginalUrl(executable); return 0; }
         if (inputWorkspace==L"--theme-zip") { verifyOriginalTheme(executable); return 0; }
         if (inputWorkspace==L"--browse-vencord") { verifyRepositoryDownload(executable); return 0; }

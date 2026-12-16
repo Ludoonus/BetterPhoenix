@@ -19,7 +19,7 @@ inline const linked_css::Link endpoint{"api.betterdiscord.app","/v3/store/addons
 
 // Only the exact tested file can inherit a result. The live catalog can
 // change independently of this build. Results never control import or start.
-enum class Result : unsigned char { unknown, started, draft, registered, library, waiting, failed, cleanup, local, linked, empty };
+enum class Result : unsigned char { unknown, started, draft, registered, library, waiting, failed, cleanup, local, linked, empty, repository };
 enum class Panel : unsigned char { untested, controls, libraryControls, textOnly, unavailable };
 enum class Trial : unsigned char { untested, noSwitch, saved, reset, unconfirmed };
 struct Assessment {
@@ -31,7 +31,30 @@ struct Assessment {
     Trial off,on;
     std::wstring_view name{};
 };
+struct RepositoryStyle {
+    std::wstring_view entry;
+    std::string_view original,path;
+    size_t bytes;
+    std::wstring_view sha256;
+};
 #include "community_catalog.hpp"
+
+// Local files, ZIP entries and store imports all preserve the exact entry
+// bytes. A filename, title or plugin ID cannot opt another theme in.
+inline linked_css::Repository repositoryFor(const theme_library::Source& theme) {
+    linked_css::Repository copies;
+    if (!theme.url.empty() || theme.original.empty() || theme.original.size()>theme_source::maxBytes) return copies;
+    const auto digest=assetDigest({reinterpret_cast<const BYTE*>(theme.original.data()),theme.original.size()});
+    for (const auto& style:repositoryStyles) {
+        if (style.entry!=digest) continue;
+        auto target=linked_css::link("https://raw.githubusercontent.com"+std::string(style.path));
+        if (!target || target->host!="raw.githubusercontent.com" ||
+            !copies.emplace(style.original,linked_css::RepositorySheet{
+                std::move(*target),style.bytes,std::wstring(style.sha256)}).second)
+            throw std::runtime_error("Could not verify the repository CSS list.");
+    }
+    return copies;
+}
 
 inline const Assessment* assess(std::uint64_t id,std::string_view path,bool theme) {
     const auto end=std::end(assessments);
@@ -55,7 +78,7 @@ inline bool matchesFilter(Result result,bool theme,std::intptr_t index,Panel pan
         case 5: return result==Result::waiting;
         case 6: return result==Result::failed || result==Result::cleanup;
         case 7: return result==Result::local;
-        case 8: return result==Result::linked;
+        case 8: return result==Result::linked || result==Result::repository;
         case 9: return result==Result::empty;
         case 10: return result==Result::unknown;
         case 11: return !theme && (panel==Panel::controls || panel==Panel::libraryControls);
@@ -109,6 +132,7 @@ inline const wchar_t* resultLabel(Result result) {
         case Result::cleanup: return L"Stop failed";
         case Result::local: return L"Partial";
         case Result::linked: return L"Linked CSS";
+        case Result::repository: return L"GitHub CSS";
         case Result::empty: return L"No rules";
         default: return L"Untested";
     }
@@ -124,6 +148,7 @@ inline const wchar_t* resultNote(Result result) {
         case Result::cleanup: return L"Started in the test, then failed to shut down cleanly.";
         case Result::local: return L"Some local styles translated. The appearance may differ in Phoenix.";
         case Result::linked: return L"Only linked CSS produced styles. Review the links before loading them.";
+        case Result::repository: return L"Some links were unavailable. In Themes, choose Load linked CSS to use verified copies from the author.";
         case Result::empty: return L"The test found no usable styles in the available files.";
         default: return L"This revision has no test result yet.";
     }
