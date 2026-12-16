@@ -131,12 +131,26 @@ template<class Visit> inline void selectors(std::string_view list,Visit visit) {
     visit(strip(list.substr(begin)));
 }
 
-// Project two elements only: html with the selected Discord theme class, and
+// Project two elements only: html with the selected Discord theme classes, and
 // its body child. Keep specificity separate from inheritance. A matched arm
 // of :is() uses the highest specificity of the supported argument list.
 struct Scope { unsigned root{}, body{}; };
 inline bool modeClass(std::string_view s) {
-    return s==".theme-dark" || s==".theme-light" || s==".theme-darker" || s==".theme-midnight";
+    return s==".theme-dark" || s==".theme-light" || s==".theme-darker" || s==".theme-midnight" || s==".theme-amoled";
+}
+// Darker and Midnight are variants of the dark color scheme. The
+// corresponding classes coexist on the plugin document root.
+inline bool modeMatches(std::string_view name,std::string_view mode) {
+    return name==mode || (name==".theme-dark" && (mode==".theme-darker" || mode==".theme-midnight")) ||
+        (name==".theme-amoled" && mode==".theme-midnight");
+}
+inline bool excludesMode(std::string_view list,std::string_view mode) {
+    bool accepted=true;
+    selectors(list,[&](std::string_view arg) {
+        if (arg==".custom-user-profile-theme" || arg==".custom-profile-theme" || arg==".custom-theme-background") return;
+        if (!modeClass(arg) || modeMatches(arg,mode)) accepted=false;
+    });
+    return accepted;
 }
 // Theme authors gate the same document variables on the Windows layout,
 // theme mode, or absence of a profile-only theme. Only these known global
@@ -153,8 +167,7 @@ inline unsigned documentScope(std::string_view s,std::string_view mode) {
             const auto end=s.find(')');
             if (end==s.npos) return 0;
             const auto arg=strip(s.substr(5,end-5));
-            if (arg!=".custom-user-profile-theme" && arg!=".custom-profile-theme" &&
-                (!modeClass(arg) || arg==mode)) return 0;
+            if (!excludesMode(arg,mode)) return 0;
             s.remove_prefix(end+1);
         } else if (s.starts_with("[class")) {
             const auto end=s.find(']');
@@ -167,15 +180,16 @@ inline unsigned documentScope(std::string_view s,std::string_view mode) {
                 value=value.substr(1,value.size()-2);
             // Only a complete theme class or its shared prefix is a known
             // root condition. Unrelated class fragments stay component-local.
-            if (!(contains && value=="theme-") && value!=mode.substr(1)) return 0;
+            const bool active=value==mode.substr(1) ||
+                (value=="theme-dark" && modeMatches(".theme-dark",mode)) ||
+                (value=="theme-amoled" && modeMatches(".theme-amoled",mode));
+            if (!(contains && value=="theme-") && !active) return 0;
             s.remove_prefix(end+1);
         } else if (s.front()=='.') {
-            const auto end=s.find_first_of(".: \r\n\t\f",1);
+            const auto end=s.find_first_of(".:[ \r\n\t\f",1);
             const auto name=s.substr(0,end);
             const bool layout=name==".visual-refresh" || name==".platform-win";
-            if (!layout) {
-                if (name!=mode && !(name==".theme-amoled" && mode==".theme-midnight")) return 0;
-            }
+            if (!layout && !modeMatches(name,mode)) return 0;
             s.remove_prefix(name.size());
             // Some sheets put the appearance scope one level below the
             // refresh marker. Do not generalize this to arbitrary ancestors.
@@ -200,7 +214,7 @@ inline unsigned rootMatch(std::string_view s,std::string_view mode) {
     selectors(s,[&](std::string_view arm) {
         if (arm=="html") { matched=true; highest=std::max(highest,2u); }
         else if (arm==":root" || modeClass(arm)) {
-            if (arm==":root" || arm==mode) matched=true;
+            if (arm==":root" || modeMatches(arm,mode)) matched=true;
             highest=std::max(highest,101u);
         } else {
             // An ancestor branch contributes specificity, but cannot itself

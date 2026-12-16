@@ -1078,3 +1078,55 @@ test('image elements share local decode, attribute reflection, cloning and curre
   assert.deepEqual(events,[image,'error']);
   assert.deepEqual(errors,[]);
 });
+
+test('dataset is live through attributes, React updates, mutation records, selector matches and cloning', () => {
+  const { document, MutationObserver } = setup();
+  const node = document.createElement('button');
+  const view = node.dataset;
+  const watch = new MutationObserver(() => {});
+  watch.observe(node, { attributes:true, attributeOldValue:true });
+  assert.equal(node.dataset, view);
+  node.setAttribute('data-emoji-id', 42);
+  assert.equal(view.emojiId, '42');
+  assert.ok(node.matches('[data-emoji-id="42"]'));
+  view.emojiId = 43;
+  assert.equal(node.getAttribute('DATA-EMOJI-ID'), '43');
+  assert.equal(node.matches('[data-emoji-id="42"]'), false);
+  assert.ok(node.matches('[data-emoji-id="43"]'));
+  delete view.emojiId;
+  assert.equal(node.hasAttribute('data-emoji-id'), false);
+  assert.deepEqual(Array.from(watch.takeRecords(), r => [r.attributeName,r.oldValue]), [
+    ['data-emoji-id',null], ['data-emoji-id','42'], ['data-emoji-id','43']
+  ]);
+  node.setAttribute('DATA-STATE', 'first');
+  view.someBigID = null;
+  view.__proto__ = 'plain';
+  assert.equal(node.getAttribute('data-some-big-i-d'), 'null');
+  assert.equal(node.getAttribute('data-__proto__'), 'plain');
+  assert.equal(Object.getPrototypeOf(view), null);
+  assert.throws(() => { view['a-b'] = 'no'; }, /Invalid dataset/);
+  assert.throws(() => { view['with spaces'] = 'no'; }, /Invalid data/);
+  assert.deepEqual(Object.keys(view).sort(), ['__proto__','someBigID','state']);
+  const clone = node.cloneNode(true);
+  node.removeAttribute('data-state');
+  assert.equal('state' in view, false);
+  assert.notEqual(clone.dataset, view);
+  assert.equal(clone.dataset.state, 'first');
+  assert.equal(clone.dataset.__proto__, 'plain');
+  node.props = { 'data-tool-tip':false };
+  assert.equal(view.toolTip, 'false');
+  view.toolTip = 'now';
+  assert.equal(node.getAttribute('data-tool-tip'), 'now');
+  node.props = { 'data-icon': 92 };
+  assert.equal(view.toolTip, undefined);
+  assert.equal(view.icon, '92');
+  delete view.icon;
+  assert.equal(node.hasAttribute('data-icon'), false);
+  const root = document.createElement('div');
+  root.innerHTML = '<span data-key="7"></span>';
+  const item = root.firstChild;
+  item.removeAttribute('data-key');
+  assert.equal(item.dataset.key, undefined);
+  assert.equal(item.getAttribute('data-key'), null);
+  watch.disconnect();
+});

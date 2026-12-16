@@ -380,23 +380,61 @@ void Manager::cancel() noexcept { if (cancelled_) cancelled_->store(true,std::me
 Settings Manager::settings() const {
     const auto file = contained(storage_,storage_ / L"settings.json");
     if (!fs::exists(file)) return {};
-    return jsonCall([&] { const auto value = object(read(file)); if (integer(value,L"schemaVersion") != 1 || !value.HasKey(L"automatic") || value.GetNamedValue(L"automatic").ValueType() != JsonValueType::Boolean) throw std::runtime_error("Updater preferences are invalid."); return Settings{value.GetNamedBoolean(L"automatic"),integer(value,L"lastCheckUnixMs")}; });
+    return jsonCall([&] {
+        const auto value = object(read(file));
+        if (integer(value,L"schemaVersion") != 1 || !value.HasKey(L"automatic") ||
+            value.GetNamedValue(L"automatic").ValueType() != JsonValueType::Boolean ||
+            (value.HasKey(L"lastCheckFailed") && value.GetNamedValue(L"lastCheckFailed").ValueType()!=JsonValueType::Boolean))
+            throw std::runtime_error("Updater preferences are invalid.");
+        return Settings{value.GetNamedBoolean(L"automatic"),integer(value,L"lastCheckUnixMs"),
+            value.HasKey(L"lastCheckFailed") && value.GetNamedBoolean(L"lastCheckFailed")};
+    });
 }
 void Manager::saveSettings(const Settings& settings) const {
     checkCancelled(cancelled_);
     if (settings.lastCheckUnixMs > 9007199254740991ull) throw std::runtime_error("The update check timestamp is invalid.");
-    jsonCall([&] { contained(workspace_,storage_); fs::create_directories(storage_); JsonObject value;
-        value.Insert(L"schemaVersion",JsonValue::CreateNumberValue(1)); value.Insert(L"automatic",JsonValue::CreateBooleanValue(settings.automatic)); value.Insert(L"lastCheckUnixMs",JsonValue::CreateNumberValue(static_cast<double>(settings.lastCheckUnixMs)));
-        atomicWrite(storage_,storage_ / L"settings.json",narrow(value.Stringify().c_str())); });
+    jsonCall([&] {
+        contained(workspace_,storage_);
+        fs::create_directories(storage_);
+        JsonObject value;
+        value.Insert(L"schemaVersion",JsonValue::CreateNumberValue(1));
+        value.Insert(L"automatic",JsonValue::CreateBooleanValue(settings.automatic));
+        value.Insert(L"lastCheckUnixMs",JsonValue::CreateNumberValue(static_cast<double>(settings.lastCheckUnixMs)));
+        if (settings.lastCheckFailed) value.Insert(L"lastCheckFailed",JsonValue::CreateBooleanValue(true));
+        atomicWrite(storage_,storage_ / L"settings.json",narrow(value.Stringify().c_str()));
+    });
 }
-bool Manager::due(std::uint64_t timestamp) const { const auto preferences = settings(); if (!timestamp) timestamp = now(); return preferences.automatic && (!preferences.lastCheckUnixMs || timestamp >= preferences.lastCheckUnixMs + daily || preferences.lastCheckUnixMs > timestamp + 5 * 60 * 1000); }
-CheckResult Manager::check() const {
+bool Manager::due(std::uint64_t timestamp) const {
+    const auto preferences = settings();
+    if (!timestamp) timestamp = now();
+    // No timer or polling. After a failure an ordinary startup can retry
+    // in an hour, while successful checks retain the daily interval.
+    const auto interval=preferences.lastCheckFailed ? 60ull*60*1000 : daily;
+    return preferences.automatic && (!preferences.lastCheckUnixMs ||
+        timestamp >= preferences.lastCheckUnixMs + interval || preferences.lastCheckUnixMs > timestamp + 5 * 60 * 1000);
+}
+CheckResult Manager::runCheck(std::optional<Pending>* verified) const {
     checkCancelled(cancelled_);
-    auto preferences = settings(); preferences.lastCheckUnixMs = now(); saveSettings(preferences);
-    const auto response = fetch_(releaseEndpoint,jsonLimit);
+    auto preferences=settings();
+    preferences.lastCheckUnixMs=now();
+    // Record an incomplete attempt first. Closing during a download
+    // should neither suppress checks all day nor trigger a restart loop.
+    preferences.lastCheckFailed=true;
+    saveSettings(preferences);
+    const auto response=fetch_(releaseEndpoint,jsonLimit);
     checkCancelled(cancelled_);
-    if (response.body.size() > jsonLimit) throw std::runtime_error("The release response exceeds its size limit.");
-    return parseRelease(response.status,body(response),currentVersion_);
+    if (response.body.size()>jsonLimit) throw std::runtime_error("The release response exceeds its size limit.");
+    const auto result=parseRelease(response.status,body(response),currentVersion_);
+    if (verified) {
+        if (result.state==State::Available) stage(result.release);
+        auto current=pending();
+        if (result.state==State::Available && (!current || current->version!=result.release.version))
+            throw std::runtime_error("The update was downloaded but could not be verified. Check again to retry.");
+        *verified=std::move(current);
+    }
+    preferences.lastCheckFailed=false;
+    saveSettings(preferences);
+    return result;
 }
 Pending Manager::stage(const Release& release) const {
     checkCancelled(cancelled_);

@@ -99,12 +99,18 @@ async function drivePublished(action, args) {
       for (let i = 0; ; i++) {
         assert.equal(child.exitCode, null, 'Published app closed before automatic staging');
         const ready = await stat(pending).catch(error => { if (error.code !== 'ENOENT') throw error; });
-        if (ready) break;
-        if (i >= 600) throw Error('Automatic GitHub download did not stage within 150 seconds');
+        if (ready && !(await json(path.join(updates, 'settings.json'))).lastCheckFailed) break;
+        if (i >= 600) {
+          const report = await run(probe, ['update-status', String(child.pid)]).catch(() => null);
+          throw Error('Automatic GitHub download did not stage within 150 seconds. ' +
+            (report?.stdout.trim() || 'Updater status unavailable.'));
+        }
         await delay(250);
       }
       const prefs = await json(path.join(updates, 'settings.json'));
-      assert.ok(prefs.automatic && prefs.lastCheckUnixMs > 0, 'Startup check did not run');
+      assert.ok(prefs.automatic && prefs.lastCheckUnixMs > 0 && !prefs.lastCheckFailed, 'Startup check did not complete');
+      const report = await run(probe, ['update-status', String(child.pid)]);
+      console.log('Published updater reported ' + report.stdout.trim());
     }
     await run(probe, [action, String(child.pid), ...(action === 'save' ? [previous] : [])]);
     const controller = new AbortController();

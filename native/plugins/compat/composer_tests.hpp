@@ -262,7 +262,8 @@ inline bool originalLocalDrafts(HWND client) {
             const bool clean=dataReady && name=="clearURLs";
             const bool preview=name=="previewMessage", indent=name=="unindent";
             const bool search=name=="replaceGoogleSearch";
-            if (!silent && !rules && !count && !picker && !clean && !preview && !indent && !search) continue;
+            const bool userMenu=name=="copyUserURLs", emojiMenu=name=="copyEmojiMarkdown";
+            if (!silent && !rules && !count && !picker && !clean && !preview && !indent && !search && !userMenu && !emojiMenu) continue;
             const auto path=root/("local-"+name+".vencord.js");
             if (fs::exists(path)) return false;
             {
@@ -373,6 +374,51 @@ inline bool originalLocalDrafts(HWND client) {
             if (!input || !SetWindowTextW(input,L"hello\r\nworld")) return fail("input");
             SendMessageW(input,EM_SETSEL,0,5);
             runtime.tick();
+            if (userMenu || emojiMenu) {
+                // The original plugin creates and handles the item. Capture
+                // only its request to write text. Never touch the clipboard.
+                if (runtime.debugRun(R"JS(
+                    globalThis.copied=[];
+                    const capture=text=>{copied.push(text);return true;};
+                    BetterPhoenixUI.copy=capture;
+                    BetterPhoenixUI.copy===capture && !globalThis.BetterPhoenixMenus
+                )JS")!="true") return fail("capture clipboard output");
+                for (int turn=0;turn<2;++turn) {
+                    const wchar_t* token=userMenu ?
+                        (turn ? L"<@!123456789012345678>" : L"<@123456789012345678>") :
+                        (turn ? L"<a:wave:123456789012345678>" : L"<:wave:123456789012345678>");
+                    const std::wstring line=std::wstring(L"skip ")+token+L" more";
+                    if (!SetWindowTextW(input,line.c_str())) return fail("reference input");
+                    SendMessageW(input,EM_SETSEL,5,line.size()-5);
+                    const auto cancel=SetTimer(nullptr,0,800,[](HWND,UINT,UINT_PTR id,DWORD) {
+                        KillTimer(nullptr,id);
+                        EndMenu();
+                    });
+                    SendMessageW(input,WM_CONTEXTMENU,reinterpret_cast<WPARAM>(input),-1);
+                    if (cancel) KillTimer(nullptr,cancel);
+                    if (!pumpPanel(runtime,60)) return fail("reference menu frame");
+                    const auto menu=popupFor(runtime.keyboardPanel());
+                    const auto text=runtime.debugRun("String(document.popup?.textContent)");
+                    if (!menu || menu==input || text.find(userMenu ? "Copy User URL" : "Copy Emoji Markdown")==text.npos ||
+                        text.find("Google")!=text.npos || runtime.debugRun("String(copied.length)")!=std::to_string(turn)) {
+                        std::printf("Reference menu %.160s\n",text.c_str());
+                        return fail("original reference action");
+                    }
+                    SendMessageW(menu,WM_KEYDOWN,VK_DOWN,0);
+                    SendMessageW(menu,WM_KEYDOWN,VK_DOWN,0);
+                    SendMessageW(menu,WM_KEYDOWN,VK_RETURN,0);
+                    if (!pumpPanel(runtime,45) || IsWindow(menu) || !IsWindow(input)) return fail("return from reference");
+                    const auto expected=userMenu ? "<https://discord.com/users/123456789012345678>" :
+                        (turn ? "<a:wave:123456789012345678>" : "<:wave:123456789012345678>");
+                    const auto actual=runtime.debugRun("String(copied.at(-1))");
+                    if (actual!=expected || runtime.debugRun("String(copied.length)")!=std::to_string(turn+1)) {
+                        std::printf("Reference output %.160s\n",actual.c_str());
+                        return fail("original copy action");
+                    }
+                }
+                if (!SetWindowTextW(input,L"hello\r\nworld")) return fail("restore draft after reference");
+                std::printf("PASS original reference actions %s, native selection, keyboard, captured copy and return\n",name.c_str());
+            }
             if (search) {
                 // Only the external endpoint is captured. The menu, selection,
                 // command and search actions all come from the installed code.
@@ -426,6 +472,26 @@ inline bool originalLocalDrafts(HWND client) {
             if (!pumpPanel(runtime,45) || IsWindow(input) ||
                 runtime.debugRun("document.bpDialog.querySelector('textarea').value==='hello\\nworld'")!="true")
                 return fail("commit");
+            if (userMenu || emojiMenu) {
+                const auto plain=runtime.debugRun("document.bpDialog.textContent");
+                if (plain.find(userMenu ? "user mention or profile link" : "custom emoji code")==std::string::npos ||
+                    plain.find(userMenu ? "custom emoji code" : "user mention")!=std::string::npos ||
+                    plain.find("User actions")!=std::string::npos || plain.find("Emoji actions")!=std::string::npos)
+                    return fail("reference actions in plain text");
+                const std::string token=userMenu ? "https://discord.com/users/123456789012345678" :
+                    "<:hello:123456789012345678>";
+                if (!focusSetting(runtime,"Local draft")) return fail("whole reference focus");
+                dialogKey(runtime,VK_RETURN);
+                if (!typeSetting(runtime,std::wstring(token.begin(),token.end()).c_str(),VK_TAB) || !pumpPanel(runtime,45) ||
+                    !click(userMenu ? L"User actions" : L"Emoji actions")) return fail("whole reference button");
+                const auto popup=popupFor(runtime.keyboardPanel());
+                if (!popup || runtime.debugRun("document.popup?.textContent").find(
+                    userMenu ? "Copy User URL" : "Copy Emoji Markdown")==std::string::npos)
+                    return fail("whole reference menu");
+                SendMessageW(popup,WM_KEYDOWN,VK_ESCAPE,0);
+                if (!pumpPanel(runtime,35) || IsWindow(popup) || runtime.debugRun("copied.length")!="2")
+                    return fail("whole reference cancellation");
+            }
             if (rules) {
                 if (runtime.debugRun(R"JS(
                     Vencord.Plugins.plugins.TextReplace.settings.store.stringRules=[{find:"hello",replace:"hi"}];
@@ -514,7 +580,7 @@ inline bool originalLocalDrafts(HWND client) {
             ++covered;
             std::printf("PASS original local draft %s input, discard, reopen and disable\n",name.c_str());
         }
-        return covered==(dataReady ? 8u : 7u);
+        return covered==(dataReady ? 10u : 9u);
     } catch (const std::exception& error) {
         std::printf("FAIL local draft %s\n",error.what());
         return false;

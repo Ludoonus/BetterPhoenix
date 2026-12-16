@@ -5,7 +5,7 @@
 #include <iterator>
 
 namespace bp::theme_report {
-enum class Destination { none, appearance, css, theme };
+enum class Destination { none, appearance, css, theme, mode };
 // Native EDIT counts soft wraps as lines. Use UTF-16 offsets in the source
 // and the same line break semantics as the CSS reader.
 inline std::pair<size_t,size_t> selection(std::wstring_view source,unsigned line) {
@@ -34,6 +34,7 @@ struct Row {
         case Destination::appearance: return L"Appearance";
         case Destination::css: return L"Go to line";
         case Destination::theme: return L"Show theme";
+        case Destination::mode: return L"Use mode";
         default: return L"";
         }
     }
@@ -47,6 +48,9 @@ struct Report {
     size_t panelRow{};
     bool truncated{};
     std::vector<Row> selectors;
+    bool comparing{};
+    std::array<std::optional<std::array<COLORREF,8>>,4> palettes;
+    std::array<std::array<std::wstring,8>,4> codes;
 
     void finish(const panel_inspection::Query& query) {
         if (selectors.empty()) return;
@@ -124,6 +128,53 @@ inline const wchar_t* guidance(const std::string& token) {
 inline constexpr std::array<const wchar_t*, 8> colorNames = {
     L"Server rail", L"Sidebar", L"Chat", L"Cards", L"Accent", L"Borders", L"Text", L"Muted text"
 };
+
+
+// Compile only on request. Keep the user's original CSS, order, enabled
+// switches and overrides intact. No linked stylesheet or image is fetched.
+inline constexpr std::array<const wchar_t*,4> modes={L"dark",L"light",L"darker",L"midnight"};
+inline Report compareModes(Theme theme) {
+    constexpr const wchar_t* labels[]{L"Dark",L"Light",L"Darker",L"Midnight"};
+    static_assert(std::size(labels)==modes.size());
+    Report out;
+    out.comparing=true;
+    out.summary=L"Enabled themes and Quick CSS. Choose a mode to preview before saving.";
+    const auto selected=theme.cssMode;
+    const bool pendingLink=theme.useQuickCss && linked_css::stylesheet(theme.quickCss)!=theme.quickCss;
+    for (unsigned i=0;i<modes.size();++i) {
+        theme.cssMode=modes[i];
+        const bool current=theme.cssMode==selected;
+        if (current) out.initial=i;
+        Row row;
+        row.name=labels[i];
+        if (current) row.name+=L"  ·  Current";
+        try {
+            if (pendingLink) throw std::runtime_error("Review the style link in Quick CSS first.");
+            const auto css=quick_css::compileProfile(theme);
+            out.palettes[i]=css.theme.colors;
+            row.destination=Destination::mode;
+            row.value=std::to_wstring(css.activeCssColors())+L" of 8 from CSS";
+            row.source=std::to_wstring(css.panelSelectors)+L" plugin selectors";
+            row.detail=row.name+L"   ·   "+row.value+L"   ·   "+row.source;
+            if (css.panelLimited) row.detail+=L" (limited)";
+            if (css.hasImage()) row.detail+=L"   ·   Background available";
+            for (unsigned n=0;n<colorNames.size();++n) {
+                row.detail+=n%2 ? L"      " : L"\r\n";
+                row.detail+=colorNames[n];
+                out.codes[i][n]=wide(css.nativeColor(n).hex());
+                row.detail+=L"  "+out.codes[i][n];
+                if (theme.colorOverrides[n]) row.detail+=L" (custom)";
+                else if (!(css.mappedColors & (1u<<n))) row.detail+=L" (palette)";
+            }
+        } catch (const std::runtime_error& error) {
+            row.value=L"Unavailable";
+            row.source=L"Check CSS";
+            row.detail=wide(error.what());
+        }
+        out.rows.push_back(std::move(row));
+    }
+    return out;
+}
 
 inline Report inspect(const Theme& theme) {
     constexpr const wchar_t* keys[]={L"--bg-tertiary",L"--bg-secondary",L"--bg-primary",L"--bg-elevated",

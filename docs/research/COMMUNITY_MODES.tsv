@@ -1,0 +1,113 @@
+id	name	source	dark	light	darker	midnight	variants
+3	Nox	linked	2	2	2	2	1
+16	Dyslexia	linked	0	0	0	0	1
+18	EzLight	local	0	0	0	0	1
+23	ClearVision	linked	6	6	6	6	4
+32	RadialStatus	linked	0	0	0	0	1
+33	Nordic	local	6	5	3	2	4
+39	NieR: Automata - YoRHa Menu UI	local	0	0	0	0	1
+40	Frosted Glass	linked	8	8	8	8	1
+41	MaterialDiscord	linked	4	4	4	4	2
+45	BasicBackground	linked	8	8	8	8	1
+46	BlurpleRecolor	linked	1	1	1	1	1
+47	DiscordRecolor	linked	8	8	8	8	1
+48	EmojiReplace	local	-	-	-	-	0
+49	ServerColumns	linked	0	0	0	0	1
+52	Wildberry	linked	4	0	4	4	2
+53	Nord	linked	4	0	4	4	2
+56	GGO Kirito	linked	3	3	3	3	1
+112	Spotify Discord	linked	4	4	4	4	1
+124	Horizontal Server List	linked	0	0	0	0	1
+125	MinimalCord	linked	7	7	7	7	2
+144	AMOLED-Cord	linked	0	0	0	0	1
+153	SettingsModal	linked	0	0	0	0	1
+155	DiscordNight	linked	8	8	8	8	1
+156	Translucence	linked	3	3	3	3	1
+161	DTM-16	linked	7	8	8	8	3
+166	Pyrite	linked	4	4	4	4	4
+172	Materialistic	linked	4	4	4	4	1
+174	Dark Matter	linked	2	2	2	2	1
+204	SkeuoCord	linked	4	3	4	4	2
+205	DTM-08	linked	2	2	2	2	1
+209	Discord+	linked	5	5	5	5	2
+218	T1	linked	8	3	8	8	2
+226	Neutron	linked	2	2	2	2	1
+252	Discord Dark	linked	2	2	2	2	1
+256	Nocturnal	linked	5	4	5	5	2
+257	kaleidoscope	linked	7	7	7	7	1
+286	NotAnotherAnimeTheme	linked	1	1	1	1	1
+296	Spectra	local	-	-	-	-	0
+308	Vibrant Glass (31/10/2023)	linked	7	0	7	7	2
+320	Noctis Viola	linked	7	0	7	7	2
+342	Roundmoled	linked	4	1	4	4	2
+371	Eris	linked	7	7	7	7	2
+385	Simplify	local	6	6	6	6	1
+412	Dark+	linked	2	2	2	2	1
+422	Amethyst	linked	5	5	5	5	1
+439	Tokyo Night	linked	8	8	8	8	2
+468	Ocean	linked	4	4	4	4	1
+483	Moon Rabbits Dream About Virtual	linked	1	1	1	1	1
+507	midnight	linked	8	8	8	8	1
+508	Alan Walker Theme	linked	6	6	6	6	2
+515	SoftX	linked	5	5	5	5	1
+541	Ultra	linked	7	7	7	7	1
+553	OSX	linked	3	3	3	3	2
+572	piOS	linked	7	7	7	7	2
+576	Novum	linked	7	7	7	7	1
+580	Quiet	linked	2	4	2	2	2
+581	Neptune	linked	1	1	1	1	1
+601	SpotiCord	linked	6	7	6	6	2
+613	Discord 11	local	0	0	0	0	1
+636	MinimalImprovement (With Borders)	local	-	-	-	-	0
+637	MinimalImprovement (Without Borders)	local	-	-	-	-	0
+641	New BNHA Theme	local	3	3	3	3	1
+642	New Kemono Friends Theme	local	4	4	4	4	1
+653	New Rem Theme	local	3	3	3	3	1
+659	New Akame Ga Kill! Theme	local	3	3	3	3	1
+662	Fluent	linked	6	6	6	6	2
+664	Bubble Theme v2	local	2	2	2	2	1
+695	MixPack	linked	6	6	6	6	1
+713	Old-Akame_Ga_Kill-Theme	local	3	4	3	3	2
+714	Old BNHA Theme Returns	local	4	4	4	4	1
+722	Azurite	linked	2	2	2	2	1
+734	MaterialDesign	linked	5	1	5	5	2
+736	Chillax	local	6	6	6	6	2
+746	Material Blue Discord	linked	2	2	2	2	1
+752	Cyberpunk 2077	linked	7	7	7	7	1
+753	Cyan	local	2	2	2	2	4
+770	Synthesis	linked	7	7	7	7	1
+823	Exponent	linked	1	1	1	1	1
+858	Unity	linked	5	4	5	5	2
+866	Youtube Nation	local	3	3	3	3	1
+894	OperaGX Theme	local	1	1	1	1	1
+922	surCord	linked	5	5	5	5	2
+929	Glass Wave	linked	3	3	3	3	1
+933	NineX	linked	7	7	7	7	1
+973	Virtual Boy	linked	8	8	8	8	1
+1008	Tritone	linked	5	5	5	5	1
+1014	WizardUI	linked	8	8	8	8	1
+1030	Pesterchum	linked	1	1	1	1	2
+1033	FVUI	linked	3	3	3	3	2
+1098	Neobrutal	linked	7	7	7	7	2
+1125	RoundmoledV2	local	4	4	4	4	1
+1128	Rounded Discord	linked	0	0	0	0	1
+1138	RosyNight	linked	3	3	3	3	1
+1143	system24	linked	8	8	8	8	1
+1152	Discord Mica	linked	5	5	5	5	2
+1183	Alternative Vista	linked	0	0	0	0	1
+1221	Lande della Discordia	linked	8	8	8	8	1
+1232	DDEX4	linked	3	3	4	3	2
+1270	UI Refresh Refresh	local	0	0	0	0	1
+1271	VGUICord	local	5	5	5	5	1
+1274	OldCord	linked	8	7	3	3	4
+1392	Shine	linked	2	2	2	2	1
+1407	Sleekcord	linked	8	8	8	8	2
+1450	PurpleOnyx	linked	1	1	1	3	2
+1475	Discord Reborn	linked	3	4	3	3	2
+1489	Gruvbox Sharp	local	8	0	8	8	2
+1504	TheHolyOneZ-Dream	local	8	5	8	8	2
+1506	Aider	linked	1	1	1	1	2
+1511	CursedCord	linked	4	4	4	4	1
+1593	TokyoMidnight	linked	2	2	2	2	1
+1644	GXCord	linked	4	4	4	4	1
+1725	CreArts	linked	8	3	8	8	2

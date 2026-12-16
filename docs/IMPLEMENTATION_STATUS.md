@@ -20,6 +20,8 @@ Version 0.1.48 listens for window-open notifications on the selected Phoenix win
 
 ## Shared plugin and theme coverage
 
+The native [mode comparison](GETTING_STARTED.md#choose-a-theme-mode) opened inside Phoenix 2.0.101321 at 96 DPI. Using an isolated profile, the check compared four eight-color palettes, previewed Light, returned to Quick CSS and closed the pane. Its bounds matched the detected settings area. The [mode matrix](research/COMMUNITY_MODES.tsv) records a separate compiler check with the pinned community styles.
+
 Version 0.1.49 adds **Find** inside the Windows settings pane. On Phoenix 2.0.101321 at 96 DPI, a fresh profile showed the eight pages, narrowed the results for CSS, handled a search with no matches and opened Quick CSS within the detected bounds. This check used Windows controls attached to the settings area. It did not add a row to Discord’s Rust sidebar.
 
 The [BetterDiscord worker results](research/BETTERDISCORD_RUNTIME.tsv) separate code evaluation, startup, pending work and shutdown. Of 221 original plugins, 112 completed the isolated lifecycle. Fifty of those reference a separate library and may have exercised a fallback installer. Twenty-seven waited for a dependency or event, 46 failed during evaluation, 33 during startup and three during shutdown. A successful lifecycle alone says nothing about actions that need a Discord account.
@@ -247,14 +249,16 @@ The [runtime inventory](research/VENCORD_RUNTIME.tsv) uses the [same source snap
 | Evaluate entry | 168 / 168 | The worker loaded the module. |
 | Ordinary start and stop | 24 / 168 | The worker completed its lifecycle without registering a local draft, keyboard listener, voice panel or title bar button. |
 | Key listener | 2 / 168 | WebKeybinds and F8Break registered and removed listeners. F8Break needs browser DevTools. |
-| Local draft | 7 / 168 | Seven additional entries registered a draft action and stopped cleanly. |
+| Local draft | 9 / 168 | Nine additional entries registered a draft action and stopped cleanly. |
 | Voice panel | 1 / 168 | CallTimer registered a [conditional panel](#voice-panel-checks) and shut down. |
 | Title bar | 1 / 168 | VencordToolbox registered a [conditional button](#native-title-bar). |
-| Settings available | 22 / 168 | Five of the seven draft entries and 17 other running entries offered settings. |
+| Settings available | 23 / 168 | Six of the nine draft entries and 17 other running entries offered settings. |
 | Commands available | 4 / 168 | Four workers registered ten local command paths. |
 | Configure before activation | 97 / 168 | The isolated editor rendered controls. Two more editors rendered partially. |
 
-The [draft walkthrough](LOCAL_PLUGINS.md#use-a-local-draft) covers CharacterCounter, PreviewMessage, ReplaceGoogleSearch, SendTimestamps, SilentMessageToggle, TextReplace and Unindent. In a separate profile with a verified rules file, ClearURLs removed a tracking parameter while preserving a second parameter and the original input. Its offline start remains blocked.
+The [draft walkthrough](LOCAL_PLUGINS.md#use-a-local-draft) covers CharacterCounter, CopyEmojiMarkdown, CopyUserURLs, PreviewMessage, ReplaceGoogleSearch, SendTimestamps, SilentMessageToggle, TextReplace and Unindent. In a separate profile with a verified rules file, ClearURLs removed a tracking parameter while preserving a second parameter and the original input. Its offline start remains blocked.
+
+The [reference menu checks](../native/plugins/compat/composer_tests.hpp) exercise both original copy plugins. Keyboard selection and Enter produced the expected copy request for two forms of a user mention and both static and animated custom emoji. The test captured the requested string in memory. It also opened the menu from a whole draft, dismissed it with Esc and checked that plain text hid the button. Separate BetterDiscord tests exercised selection, pointer and keyboard menus, including server and channel references. These checks apply to the local editor only.
 
 On December 15 the Windows manager imported PreviewMessage from the pinned repository. One click on **Open draft** brought up the worker’s form on Phoenix. The original eye button displayed a response to sample text. The test closed and reopened the form, then disabled the worker with the form open. A separate pixel check verified both lines of a multiline reply. A stale callback could not write to a new dialog. Unindent’s original callbacks produced the same corrected code block for a proposed message and a proposed edit. Its Discord display patches remain unavailable. None of these tests read a conversation or submitted text to Discord.
 

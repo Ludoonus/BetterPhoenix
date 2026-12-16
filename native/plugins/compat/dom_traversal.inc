@@ -55,7 +55,7 @@ R"WALK(    function adjacent(node, position, make, requireParent=false) {
     }
     // Copy visible state, never React ownership, listeners, pending
     // requests, native references or arbitrary objects stored on the node.
-    const reflectedContent=/^(?:id|className|title|role|type|name|value|defaultValue|checked|defaultChecked|disabled|readOnly|required|multiple|selected|defaultSelected|label|min|max|step|width|height|alt|placeholder|hidden|tabIndex|lang|dir|size|maxLength|htmlFor|src|href|(?:aria|data)-[\w-]+)$/;
+    const reflectedContent=/^(?:id|className|title|role|type|name|value|defaultValue|checked|defaultChecked|disabled|readOnly|required|multiple|selected|defaultSelected|label|min|max|step|width|height|alt|placeholder|hidden|tabIndex|lang|dir|size|maxLength|htmlFor|src|href|aria-[\w-]+|data-.*)$/;
     function copyScalars(from,to,filter) {
         if (!from || !to) return;
         for (const key of Object.keys(from)) {
@@ -75,7 +75,6 @@ R"WALK(    function adjacent(node, position, make, requireParent=false) {
                 copyScalars(node,target,reflectedContent);
                 if (node[formBits]) for (const [key,text] of Object.entries(node[formBits]))
                     writeFlag(target,key,text);
-                copyScalars(node.dataset,target.dataset);
                 if (node.tagName==="IMG") for (const [key,value] of Object.entries(imageState.get(node)?.attrs ?? {}))
                     imageAttribute(target,key,value);
                 if (node.tagName==="OPTION") target.defaultSelected=node.selected;

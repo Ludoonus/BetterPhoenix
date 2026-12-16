@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { cacheName, communityHeader, digest, hasTranslation, importsFor, pluginRow, snapshot, table, themeRow, runtimeResult, runtimeTable, pluginFilename,
-  totals, verifyManifest, switchTable, switchModes } from '../scripts/lib/community-coverage.mjs';
+  totals, verifyManifest, switchTable, switchModes, modeRow, modeTable, modeTotals } from '../scripts/lib/community-coverage.mjs';
 
 const research = url => readFile(new URL('../docs/research/' + url, import.meta.url), 'utf8');
 const manifest = JSON.parse(await research('community-sources.json'));
@@ -183,4 +183,24 @@ test('a switch trial belongs to one exact editor and startup mode', () => {
   assert.throws(() => render(prompt, trial));
   assert.throws(() => render(verified, switchTable([{ ...addon, disabled: 'reset', running: 'persisted' }])));
   assert.throws(() => switchTable([{ ...addon, disabled: 'not tested' }]));
+});
+
+test('the mode report counts mapped roles, unavailable modes and unique palettes separately', () => {
+  const color = (roles, first, second) => ({ roles, colors: [first, second, ...Array(6).fill('#eeeeee')] });
+  const modes = {
+    dark: color(1, '#abCDEF', '#112233'), light: color(1, '#ABCDEF', '#456789'),
+    darker: null, midnight: color(3, '#abcdefff', '#01020304'),
+  };
+  const a = modeRow(example, 'linked', modes);
+  const b = modeRow(example, 'local', { ...modes, dark: color(0, '#ff0000', '#ffff00'), light: null, midnight: null });
+  assert.equal(a.variants, 2);
+  assert.equal(b.dark, 0);
+  assert.equal(b.darker, '-');
+  assert.deepEqual(modeTotals([a, b]), {
+    themes: 2, compared: 1, multiplePalettes: 1, extraColors: 1, anyPalette: 1,
+    dark: 2, light: 1, darker: 0, midnight: 1,
+  });
+  assert.match(modeTable([a]), /\tlinked\t1\t1\t-\t2\t2\n$/);
+  for (const invalid of [undefined, {}, color(256, '#111111', '#000000'), color(1, '#1', '#000000')])
+    assert.throws(() => modeRow(example, 'linked', { ...modes, light: invalid }), /Invalid theme mode/);
 });

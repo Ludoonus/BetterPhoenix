@@ -151,6 +151,69 @@ inline bool formattingContracts(HWND client,const fs::path& workspace) {
                     names.of("de")==="German" && names.of("fr-FR").includes("French"),"native formatting");
     )TS")) return false;
     std::puts("PASS independent locale formatting, display names, date styles and invalid inputs");
+    if (!moduleFixture(client,workspace,L"locale-rules",R"TS(
+                const zones=Intl.supportedValuesOf("timeZone");
+                const sample=zones.indexOf("America/New_York");
+                verify(zones.length>200 && sample>=0 && zones.includes("Asia/Tokyo") &&
+                    zones.every((v,i)=>!i || v>zones[i-1]),"distinct time zones");
+                zones.splice(sample,1);
+                verify(Intl.supportedValuesOf("timeZone").includes("America/New_York"),"independent lists");
+                const clock=(zone)=>new Intl.DateTimeFormat("en-GB",{timeStyle:"short",timeZone:zone});
+                const eastern=clock("america/new_york");
+                verify(eastern.resolvedOptions().timeZone==="America/New_York" &&
+                    eastern.format(Date.UTC(2024,2,10,6,59))==="01:59" &&
+                    eastern.format(Date.UTC(2024,2,10,7))==="03:00" &&
+                    clock("Asia/Tokyo").format(instant)==="01:20" &&
+                    new Intl.DateTimeFormat("en-US",{hour:"2-digit",minute:"2-digit",hour12:false,
+                        timeZone:"Asia/Tokyo"}).format(instant)==="01:20","IANA named date/time zones");
+                verify(new Intl.DateTimeFormat("en",{timeZone:"Etc/UTC"}).resolvedOptions().timeZone==="UTC" &&
+                    !!new Intl.DateTimeFormat().resolvedOptions().timeZone,"resolved time zones");
+                const plurals=new Intl.PluralRules("ru-RU");
+                verify([1,2,5,11,21,22,25,1.2,Infinity].map(n=>plurals.select(n)).join()===
+                    "one,few,many,many,one,few,many,other,other" &&
+                    plurals.resolvedOptions().pluralCategories.join()==="one,few,many,other","CLDR plurals");
+                const ordinal=new Intl.PluralRules("en-US",{type:"ordinal"});
+                verify([1,2,3,4,11,21].map(n=>ordinal.select(n)).join()==="one,two,few,other,other,one" &&
+                    new Intl.PluralRules("en",{maximumFractionDigits:0}).select(.9)==="one" &&
+                    new Intl.PluralRules("en",{minimumFractionDigits:2}).select(1)==="other","plural precision");
+                verify(new Intl.DisplayNames("de",{type:"language"}).of("de")==="Deutsch" &&
+                    new Intl.DisplayNames("en",{type:"region"}).of("CA")==="Canada" &&
+                    new Intl.DisplayNames("en",{type:"script"}).of("Latn")==="Latin","language, region, script");
+                for (const invalid of [()=>clock("Invalid/Zone"),()=>clock("UTC\0GMT"),()=>clock("../../local"),
+                        ()=>new Intl.PluralRules("en",{type:"bad"}),()=>new Intl.PluralRules("en",{minimumFractionDigits:2,maximumFractionDigits:1}),
+                        ()=>new Intl.DisplayNames("en",{type:"region"}).of("../")]) {
+                    let threw=false;
+                    try { invalid(); } catch(e) { threw=e instanceof RangeError; }
+                    verify(threw,"invalid locale argument");
+                }
+    )TS")) return false;
+    std::puts("PASS native time zones, daylight saving, cardinal and ordinal rules, regions and scripts");
+    if (!moduleFixture(client,workspace,L"date-fields",R"TS(
+                const input=instant+427;
+                for (const formatter of [
+                    new Intl.DateTimeFormat("en-US"),
+                    new Intl.DateTimeFormat("de-DE",{timeZone:"Europe/Berlin",dateStyle:"long",timeStyle:"long"}),
+                    new Intl.DateTimeFormat("ar-EG",{timeZone:"UTC",year:"numeric",month:"long",day:"numeric"}),
+                    new Intl.DateTimeFormat("fr-FR",{timeZone:"Asia/Tokyo",timeZoneName:"short"}),
+                    new Intl.DateTimeFormat("en-GB",{timeZone:"America/New_York",hour:"2-digit",minute:"2-digit",second:"2-digit",fractionalSecondDigits:3}),
+                ]) {
+                    const parts=formatter.formatToParts(input);
+                    verify(parts.every(p=>p.value.length && p.type!=="unknown") &&
+                        parts.map(p=>p.value).join("")===formatter.format(input),"parts round trip");
+                }
+                const time=new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Tokyo",second:"2-digit",
+                    minute:"2-digit",hour:"2-digit",hour12:false,timeZoneName:"short",fractionalSecondDigits:3});
+                const parts=time.formatToParts(input);
+                const field=key=>parts.find(p=>p.type===key)?.value;
+                verify(field("hour")==="01" && field("minute")==="20" && field("second")==="30" &&
+                    field("fractionalSecond")==="427" && field("timeZoneName") && field("literal"),"parts by type");
+                parts.length=0;
+                verify(time.formatToParts(input).length>3,"date parts escaped across requests");
+                let threw=false;
+                try { time.formatToParts(NaN); } catch(e) { threw=e instanceof RangeError; }
+                verify(threw,"invalid date parts");
+    )TS")) return false;
+    std::puts("PASS locale date/time parts rejoin formatted text including time zone names");
     if (!moduleFixture(client,workspace,L"timestamp-rendering",R"TS(
                 {
                     const container=document.body.appendChild(document.createElement("div"));
@@ -278,6 +341,7 @@ inline bool moduleSubscriptions(HWND client,const fs::path& workspace) {
                     query.matches && getTheme() === Theme.Light && document.documentElement.classList.contains("theme-light") &&
                     palette().accent === 0x173ab9 && Object.isFrozen(palette()) &&
                     ClientThemesBackgroundStore.getLinearGradient() === "linear-gradient(red, blue)", "initial appearance");
+                document.documentElement.classList.add("test-owned");
                 globalThis.themeUpdates = [];
                 ThemeStore.addChangeListener(() => themeUpdates.push([ThemeStore.theme, palette().accent,
                     ClientThemesBackgroundStore.getLinearGradient(), getTheme() === Theme.Dark]));
@@ -417,7 +481,19 @@ inline bool moduleSubscriptions(HWND client,const fs::path& workspace) {
         palette.colors[4]=0x01000000;
         runtime.setPanelAppearance(palette); // Invalid packet must be ignored.
         runtime.tick();
-        return runtime.debugRun("JSON.stringify(themeUpdates)")==R"JSON([["midnight",0,null,true],[false,true,false]])JSON";
+        if (runtime.debugRun("JSON.stringify(themeUpdates)")!=R"JSON([["midnight",0,null,true],[false,true,false]])JSON" ||
+            runtime.debugRun("document.documentElement.matches('.platform-win.visual-refresh.theme-dark.theme-midnight.theme-amoled.test-owned')")!="true")
+            return false;
+        palette.mode=PanelAppearance::darker;
+        palette.colors[4]=0;
+        runtime.setPanelAppearance(palette);
+        runtime.tick();
+        if (runtime.debugRun("document.documentElement.matches('.theme-dark.theme-darker.test-owned:not(.theme-midnight):not(.theme-amoled)')")!="true")
+            return false;
+        palette.mode=PanelAppearance::light;
+        runtime.setPanelAppearance(palette);
+        runtime.tick();
+        return runtime.debugRun("document.documentElement.matches('.theme-light.test-owned:not(.theme-dark):not(.theme-darker)')")=="true";
     };
     if (!runtime.start() || !runtime.invokeLifecycle("start") || runtime.debugRun("checked")!="true" ||
         !verifyAppearance() || !runtime.invokeLifecycle("stop")) {

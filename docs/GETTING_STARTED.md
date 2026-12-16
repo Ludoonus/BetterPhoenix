@@ -281,6 +281,8 @@ A module selector can include the original class hash or a class prefix such as 
 
 Use the **Mode** menu in **Quick CSS** to select Dark, Light, Darker or Midnight. This selects the matching Discord class in the stylesheet. It leaves Discord’s own appearance preference alone. Dark is the default for older profiles. **Save and apply** remembers your selection, and changing the mode leaves the CSS text intact.
 
+**Compare before saving.** Open **Themes** or **Quick CSS**, then choose **Details → Compare modes**. Each row shows the eight colors you would get with your current themes, personal overrides and unsaved CSS. Select a row to see the hex values, how many colors come from CSS and whether the theme offers a background. Choose **Use mode** to preview it and **Save and apply** to keep it. **Theme details** returns to the report. A pending style link needs your review first.
+
 BetterPhoenix reads supported palette variables from `html`, `:root`, `body` and the selected theme class. It understands simple `:is()` and `:where()` lists, light and dark `prefers-color-scheme` queries, and a single named `@container` style test. If a theme registers a keyword like `on` or `off` with `@property`, its default can activate that test. [See the exact coverage](IMPLEMENTATION_STATUS.md#css-modes-and-palette-coverage) and [transparency rules](#panel-and-border-transparency).
 
 ### Open a theme ZIP
@@ -396,6 +398,8 @@ The manager contacts only the listed sites. Each one can see your request. It do
 **Versions 0.1.8 and later** also handle themes that mix local files and HTTPS imports. For example, a local palette can load first, a linked stylesheet second and the author’s overrides last. Drop the original file or folder and choose **Load linked CSS** before editing the imported sections. Local and linked files share the file and nesting limits. Reopen the original to review unresolved links after restarting or changing the imports.
 
 Each linked block shows its source URL in a comment. Relative CSS paths resolve from that URL. Place imports before the first style rule. The loader allows eight sites, 64 imports and 12 levels. The combined copy must fit the 512 KiB Quick CSS editor. Use **Themes** for stylesheets up to 3 MiB. Repeated imports reuse the downloaded bytes and keep their position in the cascade.
+
+Plugin panels can size and space controls with percentages, viewport units (including `vmin` and `vmax`) and simple `calc()`, `min()`, `max()` and `clamp()` expressions. For example, `width: calc(100% - 2rem)` leaves 2 rem of room in the containing panel. These rules affect plugin elements. They cannot resize Discord’s native sidebar.
 
 Plugin panels accept up to 1,024 selectors and 96 KiB of compiled CSS. Shared root styles have a separate limit of 128 rules and 64 KiB within that budget.
 

@@ -143,7 +143,7 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false, active=(
         }
         const values = node.props && Object.hasOwn(node.props,key) ? node.props : node;
         let value = Object.hasOwn(values,key) ? values[key] : null;
-        if (value == null && key.startsWith("data-")) {
+        if (value == null && key.startsWith("data-") && Object.hasOwn(node,"dataset")) {
             const field = key.slice(5).replace(/-([a-z])/g, (_,c) => c.toUpperCase());
             if (node.dataset && Object.hasOwn(node.dataset,field)) value = node.dataset[field];
         }

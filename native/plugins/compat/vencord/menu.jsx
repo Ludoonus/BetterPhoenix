@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as React from "react";
+import { referenceMenus, referenceIn, referenceProps } from "./selection-context";
 import { addContextMenuPatch, navPatches, globalPatches, _usePatchContextMenu } from "./api-ContextMenu";
 import { MenuCheckboxItem, MenuRadioItem, MenuControlItem, MenuItem, MenuGroup, MenuSeparator, selectedText, textActions } from "./menu-root";
 export { installMenus } from "./menu-root";
@@ -58,13 +59,17 @@ export const components = {
     MenuCheckboxItem, MenuRadioItem
 };
 
-function selectionMenu(event, channel, ids) {
-    const [navId, draftAlias] = ids;
-    const text = selectedText(event);
+function selectionMenu(event, channel, ids, reviewed) {
+    const text = reviewed ?? selectedText(event);
     if (!text) return;
-    const props = { target:event.target, channel };
-    host().openContextMenu(event, () => <Menu navId={navId} draftAlias={draftAlias} contextMenuAPIArguments={[props]}>
-        <MenuGroup>{textActions(text, host().copyWithToast)}</MenuGroup>
+    const ref = referenceIn(text);
+    const typed = ref && ids.includes(ref.navId);
+    const [navId, draftAlias] = typed ? [ref.navId] :
+        ids.filter(id => !referenceMenus.includes(id));
+    if (!navId && reviewed !== undefined) return;
+    const props = typed ? referenceProps(ref, event.target) : { target:event.target, channel };
+    host().openContextMenu(event, () => <Menu navId={navId ?? "textarea-context"} draftAlias={draftAlias} contextMenuAPIArguments={[props]}>
+        <MenuGroup>{textActions(text, host().copyWithToast, typed)}</MenuGroup>
     </Menu>);
 }
 
@@ -76,14 +81,16 @@ export function registerMenus(declarations, disposers) {
     for (const [navId, callback] of Object.entries(declarations ?? {})) {
         const provider = globalThis.BetterPhoenixMenus;
         const api = host();
-        const draftMenu = navId === "textarea-context" || (navId === "message" && api.readsSelection);
+        const draftMenu = referenceMenus.includes(navId) || navId === "textarea-context" ||
+            (navId === "message" && api.readsSelection);
         if (!provider && draftMenu && !api.usesMessageStore &&
             !globalThis.BetterPhoenixComposer && typeof globalThis.BetterPhoenixCommands?.registerDraft === "function") {
             addContextMenuPatch(navId, callback);
             drafts.push(navId);
             if (drafts.length > 1) continue;
-            api.selectionMenu = (event, channel) => selectionMenu(event, channel, drafts);
-            disposers.push(() => { delete api.selectionMenu; });
+            api.selectionMenu = (event, channel, reviewed) => selectionMenu(event, channel, drafts, reviewed);
+            api.referenceMenu = id => drafts.includes(id);
+            disposers.push(() => { delete api.selectionMenu; delete api.referenceMenu; });
             continue;
         }
         if (typeof provider?.register !== "function")

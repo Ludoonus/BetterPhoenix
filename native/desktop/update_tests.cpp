@@ -232,6 +232,48 @@ void testStorage(const fs::path& root) {
     manager.saveSettings({false,0}); require(!manager.due(1000),"Disabled automatic checks must remain disabled");
     const auto checked = manager.check(); require(checked.state == State::NoRelease && requests == 1 && !manager.settings().automatic && manager.settings().lastCheckUnixMs > 0,"Manual no-release check must persist timestamp without changing preference");
     noRelease = false; require(manager.check().state == State::Available,"Manual checks must work with automatic checks disabled");
+    {
+        const auto retry=root/L"retry";
+        fs::create_directory(retry);
+        enum class Failure { Api, Download, None };
+        auto failure=Failure::Api;
+        Manager retryManager(retry,install,"0.1.0",[&](const std::string& url,std::uint64_t limit) {
+            if ((failure==Failure::Api && url==releaseEndpoint) ||
+                (failure==Failure::Download && url==good.release.manifestAssetUrl)) return response(503,"");
+            return fetch(url,limit);
+        });
+        constexpr auto hour=60ull*60*1000;
+        std::optional<Pending> verified;
+        for (auto kind:{Failure::Api,Failure::Download}) {
+            failure=kind;
+            rejects([&] { retryManager.checkAndStage(verified); },"Failed automatic check should be reported");
+            Manager reopened(retry,install,"0.1.0",fetch);
+            const auto prefs=reopened.settings();
+            require(!verified && !reopened.pending() && prefs.lastCheckFailed && prefs.lastCheckUnixMs,
+                "A failed check did not survive restart");
+            require(!reopened.due(prefs.lastCheckUnixMs+hour-1) && reopened.due(prefs.lastCheckUnixMs+hour),
+                "Failed checks need a bounded startup retry");
+        }
+        auto prefs=retryManager.settings();
+        prefs.automatic=false;
+        retryManager.saveSettings(prefs);
+        require(!retryManager.due(prefs.lastCheckUnixMs+48*hour),"A failed check ignored automatic update opt-out");
+        failure=Failure::None;
+        require(retryManager.checkAndStage(verified).state==State::Available && verified &&
+                verified->version==good.release.version && !retryManager.settings().lastCheckFailed &&
+                !retryManager.settings().automatic,"A verified manual update did not clear failure and preserve opt-out");
+        prefs=retryManager.settings();
+        prefs.automatic=true;
+        retryManager.saveSettings(prefs);
+        require(!retryManager.due(prefs.lastCheckUnixMs+hour) && retryManager.due(prefs.lastCheckUnixMs+24*hour),
+            "A successful retry must restore daily checks");
+        const auto saved=verified->stageDirectory;
+        failure=Failure::Download;
+        rejects([&]{retryManager.checkAndStage(verified);},"A second unavailable download looked successful");
+        require(verified && verified->stageDirectory==saved && retryManager.pending()->stageDirectory==saved,
+            "Failed refresh replaced a previously verified pending update");
+        std::puts("PASS retry after failed API and download, daily reset, pending retention and manual opt-out");
+    }
     // A valid payload may fit under MAX_PATH while its .pending-{GUID}
     // sibling does not. Exercise the real atomic write and pending reload.
     if (root.native().size() < 157) {

@@ -404,7 +404,7 @@ The [shared registry](../native/plugins/compat/webpack.inc) searches worker-owne
 
 The manager shows [pending component requests](LOCAL_PLUGINS.md#check-a-plugins-status) for BetterDiscord’s `waitForModule`. The worker publishes only the count. It allows up to 128 outstanding requests per plugin. Resolved, cancelled and failed subscriptions release their slots. Immediate results, synchronous searches, Vencord callbacks and lazy queries do not contribute to this status.
 
-The [Windows formatting adapter](../native/plugins/compat/intl_win32.hpp) loads only when requested. It supports decimal formatting, short numeric dates and language names in English or the Windows display language. Currency, arbitrary time zones, full locale options and a browser environment remain outside its scope.
+The [Windows formatting adapter](../native/plugins/compat/intl_win32.hpp) loads only when requested. It supports decimal formatting and selected date, time and name formats. When Windows ICU is available, plugins can list time zones, format dates in an explicit zone, use `formatToParts`, select cardinal or ordinal plural forms and display language, script and region names. Checks include a daylight saving transition in New York and Russian plural forms. Currency and the full set of browser locale options remain outside its scope.
 
 Internal Discord stores, Webpack factory source, chunk loading, declaration maps and arbitrary Discord patches remain unsupported. Module identifiers describe local adapters. They do not identify Discord build modules.
 
@@ -652,6 +652,10 @@ After a successful seek, the [timeline](../native/plugins/paused_timeline.hpp) a
 The [shared panel](../native/plugins/compat/panel_layout.inc) dispatches keydown to the focused element before applying button, range and Tab defaults. Plugins can cancel those defaults with `preventDefault()`. The adapter exposes `document.activeElement`, focus and blur handlers, and the `:focus`, `:focus-visible` and `:focus-within` selectors. The [Windows accessibility provider](../native/plugins/compat/panel_access.hpp) exposes names, roles, values and bounds from the same layout used for mouse input. Queued actions identify a specific node and expire if that node disappears.
 
 [Focus controls](LOCAL_PLUGINS.md#keyboard-controls) requests [Windows foreground activation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow) for the selected worker’s visible panel. Windows can decline the request. Standard text editing, full browser event propagation and full ARIA support remain open.
+
+### Local reference menus
+
+Both runtimes use the same [reference parser](../native/plugins/compat/vencord/selection-context.js) for explicitly selected text and whole drafts. It recognizes exact user and channel mentions, custom emoji codes and supported Discord profile, server and channel links. It passes the parsed IDs to the corresponding registered menu. Emoji metadata is local. The DOM adapter synchronizes `dataset` with `data-*` attributes. A copy action can use `DiscordNative.clipboard.copy` under the same gesture requirement as the shared clipboard writer. It cannot read the clipboard. There is no lookup of live user, guild, channel or message records. [Try a reference menu](LOCAL_PLUGINS.md#open-a-menu-for-a-mention-or-link).
 
 ### Plugin-owned context menus
 

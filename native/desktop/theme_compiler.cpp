@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Build-time tool. Uses the same parser, defaults and schema as the desktop manager.
-#include "quick_css.hpp"
+#include "theme_report.hpp"
 #include "theme_source.hpp"
 #include <iostream>
 #include <chrono>
@@ -27,15 +27,46 @@ static void benchmark(const std::string& source) {
               << " selectors=" << expected.panelSelectors << " bytes=" << expected.panelCss.size() << '\n';
 }
 
-// Compile a second time through the app's enabled-layer path. Probe both
-// ordinary selectors and a media rule, independently of the source score.
-static void verifyQuickCss(bp::theme_source::Sheet sheet) {
+static bp::Theme asProfile(bp::theme_source::Sheet sheet) {
     auto source=std::make_shared<bp::theme_library::Source>();
     source->fileName=sheet.entry.filename().wstring();
     source->original=std::move(sheet.original);
     if (sheet.css!=source->original) source->snapshot=std::move(sheet.css);
     auto profile=bp::preset(0);
     profile.layers={{std::move(source),true}};
+    return profile;
+}
+
+// Use the same profile path as Save, with no personal color overrides.
+static void inspectModes(bp::theme_source::Sheet sheet) {
+    auto profile=asProfile(std::move(sheet));
+    std::cout << '{';
+    bool first=true;
+    for (const auto* mode:bp::theme_report::modes) {
+        profile.cssMode=mode;
+        if (!first) std::cout << ',';
+        first=false;
+        std::cout << '"' << bp::utf8(profile.cssMode) << "\":";
+        try {
+            const auto compiled=bp::quick_css::compileProfile(profile);
+            std::cout << "{\"roles\":" << compiled.mappedColors << ",\"colors\":[";
+            for (size_t i=0;i<compiled.theme.colors.size();++i) {
+                if (i) std::cout << ',';
+                std::cout << '"' << compiled.nativeColor(i).hex() << '"';
+            }
+            std::cout << "]}";
+        } catch (const std::runtime_error&) {
+            // A different mode can still be valid. Keep this cell unavailable.
+            std::cout << "null";
+        }
+    }
+    std::cout << "}\n";
+}
+
+// Compile a second time through the app's enabled-layer path. Probe both
+// ordinary selectors and a media rule, independently of the source score.
+static void verifyQuickCss(bp::theme_source::Sheet sheet) {
+    auto profile=asProfile(std::move(sheet));
     profile.quickCss=".personal-probe input,.choice-probe{color:#7020ea;}"
                      "@media (min-width:420px){.narrow-probe{padding:6px;}}";
     const auto mixed=bp::quick_css::compileProfile(profile);
@@ -99,10 +130,11 @@ int wmain(int argc, wchar_t** argv) {
         const bool measure=argc>=3 && std::wstring_view(argv[1])==L"--benchmark-linked";
         const bool linkedPanel=argc>=3 && std::wstring_view(argv[1])==L"--linked-panel";
         const bool coveragePanel=argc>=3 && std::wstring_view(argv[1])==L"--coverage-panel";
-        const bool coverage=coveragePanel || (argc>=3 && std::wstring_view(argv[1])==L"--coverage");
+        const bool modes=argc>=3 && std::wstring_view(argv[1])==L"--coverage-modes";
+        const bool coverage=modes || coveragePanel || (argc>=3 && std::wstring_view(argv[1])==L"--coverage");
         const bool linkedPalette=coverage || measure || overImage || linkedPanel || (argc>=3 && std::wstring_view(argv[1])==L"--linked-palette");
         if (!panel && !wallpaper && !linkedPalette && argc!=2)
-            throw std::runtime_error("Expected [--panel | --linked-panel | --wallpaper | --wallpaper-filters | --linked-palette | --linked-wallpaper-palette | --benchmark-linked | --coverage | --coverage-panel] FILE [URL SNAPSHOT ...].");
+            throw std::runtime_error("Expected [--panel | --linked-panel | --wallpaper | --wallpaper-filters | --linked-palette | --linked-wallpaper-palette | --benchmark-linked | --coverage | --coverage-panel | --coverage-modes] FILE [URL SNAPSHOT ...].");
         auto sheet=bp::theme_source::read(argv[panel || wallpaper || linkedPalette ? 2 : 1]);
         if (wallpaper || linkedPalette) {
             // Offline verification. Only caller-supplied snapshots can satisfy
@@ -138,6 +170,7 @@ int wmain(int argc, wchar_t** argv) {
                 skippedImports=snapshot.skipped;
                 sheet.css=std::move(snapshot.css);
             }
+            if (modes) { inspectModes(std::move(sheet)); return 0; }
             if (measure) { benchmark(sheet.css); return 0; }
             auto base=bp::preset(0);
             // Inspect the colors a selected image would receive. The color

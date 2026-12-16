@@ -99,6 +99,18 @@ inline bool webWorkers(HWND client, const fs::path& workspace) {
     assert(button.tagName==="BUTTON" && button.id==="go" && button.classList.contains("test") &&
         button.dataset.value==="7" && button.getAttribute("aria-label")==="Go" &&
         !button.onclick && !button.isConnected && button.textContent==="A & B", "Detached parsed element");
+    button.setAttribute("data-menu-item",3);
+    assert(button.dataset.menuItem==="3" && button.matches('[data-menu-item="3"]'), "Dataset attribute");
+    button.dataset.menuItem=4;
+    const duplicate=button.cloneNode(true);
+    delete button.dataset.menuItem;
+    assert(!button.hasAttribute("data-menu-item") && duplicate.dataset.menuItem==="4", "Dataset clone");
+    assert(DiscordNative===window.DiscordNative && Object.isFrozen(DiscordNative.clipboard) &&
+        Object.keys(DiscordNative).join()==="clipboard" && Object.keys(DiscordNative.clipboard).join()==="copy" &&
+        !navigator.clipboard.readText,"Write only");
+    let denied=false;
+    try { DiscordNative.clipboard.copy("Not a user gesture"); } catch (e) { denied=e.name==="NotAllowedError"; }
+    assert(denied,"Unprompted copy denied");
     const parts = scoped.parseHTML("<b>1</b><b>2</b>");
     assert(parts.length===2 && parts.item(0).textContent==="1" && parts.item(2)===null, "Multiple markup nodes");
     const group = scoped.parseHTML('<span>A</span><strong title="&quot;">B</strong>',true);

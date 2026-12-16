@@ -17,7 +17,7 @@ betterSessions	pass	failed	-	-	-	controls	Could not start the plugin. TypeError:
 betterSettings	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 betterUploadButton	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 betterYoutubeEmbeds.desktop	pass	pass	pass	available	0	controls	-
-biggerStreamPreview	pass	failed	-	-	-	none	Could not start the plugin. Error: Phoenix menu unavailable: user-context. This plugin needs a Discord menu connection.
+biggerStreamPreview	pass	failed	-	-	-	none	Could not start the plugin. Error: Phoenix menu unavailable: stream-context. This plugin needs a Discord menu connection.
 blurNsfw	pass	pass	pass	available	0	controls	-
 callTimer	pass	voice	pass	available	0	controls	-
 characterCounter	pass	draft	pass	available	0	controls	-
@@ -26,9 +26,9 @@ clientTheme	pass	pass	pass	available	0	controls	-
 colorSighted	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 consoleJanitor	pass	pass	pass	available	0	controls	-
 consoleShortcuts	pass	failed	-	-	-	none	Could not start the plugin. TypeError: invalid 'in' operand
-copyEmojiMarkdown	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: expression-picker. This plugin needs a Discord menu connection.
+copyEmojiMarkdown	pass	draft	pass	available	0	controls	-
 copyFileContents	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-copyUserURLs	pass	failed	-	-	-	none	Could not start the plugin. Error: Phoenix menu unavailable: user-context. This plugin needs a Discord menu connection.
+copyUserURLs	pass	draft	pass	none	0	none	-
 crashHandler	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoenix server list connection. Server list extensions are unavailable.
 customCommands	pass	pass	pass	available	3	controls	-
 customIdle	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
@@ -39,7 +39,7 @@ devCompanion.dev	pass	failed	-	-	-	controls	Could not start the plugin. Referenc
 directFileDownload.desktop	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 disableCallIdle	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 dontRoundMyTimestamps	pass	pass	pass	none	0	none	-
-editUsers	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: user-context. This plugin needs a Discord menu connection.
+editUsers	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: user-profile-overflow-menu. This plugin needs a Discord menu connection.
 experiments	pass	failed	-	-	-	no-controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 expressionManager	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 f8break	pass	shortcut	pass	none	0	none	-
@@ -156,7 +156,7 @@ vcDoubleClick	pass	failed	-	-	-	none	Could not start the plugin. Error: No suppo
 vcNarrator	pass	pass	pass	available	0	controls	-
 vencordToolbox	pass	toolbar	pass	available	0	controls	-
 viewIcons	pass	failed	-	-	-	controls	Could not start the plugin. Error: Enable DynamicImageModalAPI first or import this plugin again to resolve dependencies.
-viewRaw	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: guild-context. This plugin needs a Discord menu connection.
+viewRaw	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: guild-settings-role-context. This plugin needs a Discord menu connection.
 voiceDownload	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 voiceMessages	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 volumeBooster	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches

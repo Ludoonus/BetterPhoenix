@@ -60,7 +60,9 @@ export function selectedText(event) {
     return text.trim() ? text : undefined;
 }
 
-export function textActions(text, copy) {
+export function textActions(text, copy, reference = false) {
+    if (reference) return [<MenuItem key="copy" id="copy-reference" label="Copy reference"
+        action={() => copy(text, "Copied")} />];
     return [
         <MenuItem key="search" id="search-google" label="Search with Google"
             action={() => open("https://www.google.com/search?q=" + encodeURIComponent(text.trim()), "_blank")} />,
@@ -83,7 +85,10 @@ export function installMenus(host) {
     }
     host.openContextMenu = (event, render, config = {}) => {
         event?.preventDefault?.();
-        pending = { render, config };
+        // Context clicks already have a native screen point. Menus opened
+        // by a button (including a keyboard click) need its layout anchor.
+        const trigger = !config.owner && event?.type === "click" ? event.currentTarget ?? event.target : null;
+        pending = { render, config, trigger };
     };
     host.cancelOwnedMenu = owner => {
         if (pending?.config?.owner === owner) pending = undefined;
@@ -106,7 +111,7 @@ export function installMenus(host) {
         pending = undefined;
         close();
         if (!request) return;
-        const { render, config } = request;
+        const { render, config, trigger } = request;
         const root = document.createElement("div");
         let unmount;
         try {
@@ -124,6 +129,11 @@ export function installMenus(host) {
                 finally { config.onClose?.(); }
             }
         };
+        if (trigger?.isConnected) {
+            const rect = trigger.getBoundingClientRect?.();
+            if (rect && rect.width > 0 && rect.height > 0)
+                root.bpAnchor = [rect.left, rect.bottom, 0];
+        }
         if (config.owner) {
             root.owner = config.owner;
             const rect = config.target?.getBoundingClientRect?.();

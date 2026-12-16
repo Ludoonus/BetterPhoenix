@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as React from "react";
+import { referenceMenus, referenceIn, referenceProps } from "./selection-context";
 import { installMenus, MenuCheckboxItem, MenuRadioItem, MenuControlItem, MenuGroup, MenuItem, MenuSeparator, selectedText, textActions } from "./menu-root";
 import { createLocalDraft } from "./local-draft";
 import { copyTree } from "./api-ContextMenu";
@@ -121,7 +122,8 @@ export function createMenus() {
             // An unbound patch can still target an add-on's own menu by
             // navId. Until one is rendered it counts as a pending component.
             group.local = !group.release && !globalThis.BetterPhoenixComposer &&
-                (matches(group, "message") || matches(group, "textarea-context")) &&
+                (matches(group, "message") || matches(group, "textarea-context") ||
+                    referenceMenus.some(id => matches(group, id))) &&
                 typeof globalThis.BetterPhoenixCommands?.registerDraft === "function";
             listeners.set(key, group);
         }
@@ -132,25 +134,30 @@ export function createMenus() {
             if (listeners.get(key) === group) subscribe(id, callback, true);
         };
     }
-    host.selectionMenu = (event, channel) => {
-        const text = selectedText(event);
+    host.referenceMenu = id => [...listeners.values()].some(group => group.local && matches(group, id));
+    host.selectionMenu = (event, channel, reviewed) => {
+        const text = reviewed ?? selectedText(event);
         if (!text) return;
-        const props = { target:event.target, channel };
+        const ref = referenceIn(text);
+        const typed = ref && host.referenceMenu(ref.navId);
+        if (!typed && reviewed !== undefined) return;
+        const props = typed ? referenceProps(ref, event.target) : { target:event.target, channel };
         const owned = new Set();
         function release() {
             for (const target of owned) bridge.retire?.(target);
             owned.clear();
         }
         host.openContextMenu(event, ({ onClose }) => {
-            const items = actions.default(text, host.copyWithToast);
+            const items = typed ? textActions(text, host.copyWithToast, true) : actions.default(text, host.copyWithToast);
             if (Array.isArray(items)) for (const child of items) {
                 if (child?.props) owned.add(child.props);
             }
             const groups = [<MenuGroup key="text">{items}</MenuGroup>];
             // This is editable text, never a fabricated account message.
-            const ids = ["message", "textarea-context"];
+            const ids = typed ? [ref.navId] : ["message", "textarea-context"];
             const message = patched || [...listeners.values()].some(group => matches(group, "message"));
-            const menu = <Surface navId={message ? "message" : "textarea-context"} onClose={onClose}>{groups}</Surface>;
+            const navId = typed ? ref.navId : message ? "message" : "textarea-context";
+            const menu = <Surface navId={navId} onClose={onClose}>{groups}</Surface>;
             return apply(menu, props, undefined, ids);
         }, { onClose:release });
     };

@@ -813,8 +813,8 @@ void testCssCascade(const fs::path& root) {
         :is(.theme-dark, .theme-light .theme-dark) { --copy: #667788; }
         .theme-dark { --copy: #010101; }
         .theme-light { --copy: #878787; }
-        .theme-darker { --copy: #aabbcc; }
-        .theme-midnight { --copy: #ddeeff; }
+        :is(.theme-darker, .theme-light .theme-darker) { --copy: #aabbcc; }
+        :is(.theme-midnight, .theme-light .theme-midnight) { --copy: #ddeeff; }
         @media (prefers-color-scheme: dark) { :root { --secondary: #778899; } }
         @media (prefers-color-scheme: light) { :root { --secondary: #998877; } }
         .theme-dark .nested { --text-muted: #bad; }
@@ -1413,6 +1413,29 @@ void testQuickCss(const fs::path& root) {
         rejects([&]{ quick_css::compile(base,".tile{"+std::string(part)+"}"); },
             "Malformed layout declaration reached a panel");
     std::puts("PASS Quick CSS flex alignment grid tracks and invalid layout containment");
+    const auto lengths=quick_css::compile(base,R"CSS(
+        :root { --space:clamp(4px, 1vw, 16px); --ratio:2; }
+        .tile { width:calc(100% - var(--space) * var(--ratio)); max-height:80vh;
+            margin:-2px calc(.5 * var(--space, 10px)); padding-inline:min(2vw, 4px) 2px;
+            top:calc((2rem + 3vmin) / 2); gap:max(1em, 2vmax) 0; }
+    )CSS");
+    require(!lengths.skipped && lengths.panelCss.find("--space:clamp(4px, 1vw, 16px);")!=std::string::npos &&
+        lengths.panelCss.find("--ratio:2;")!=std::string::npos &&
+        lengths.panelCss.find("width:calc(100% - var(--space) * var(--ratio));")!=std::string::npos &&
+        lengths.panelCss.find("gap:max(1em, 2vmax) 0;")!=std::string::npos,
+        "Responsive lengths did not reach panel layout");
+    for (const char* token:{"0","min(18rem, calc(100% - 1vw))","max(1px, .5vh, 1.2vmin)","var(--z, 12px)",
+            "calc(2 * 3rem + 5%)","clamp(2em, 12vw, 10rem)","calc(100% / (2 + 2))","calc(100% / clamp(2, 1, 0))"})
+        require(!quick_css::panel::value("width",token).empty(),"Valid length rejected");
+    for (const char* token:{"3","min(2px, 1)","calc(0)","max(1,2px)","min(10%,)","min(1px 2px)",
+            "clamp(1px, 2px)","clamp(1px,2px,3px,4px)","calc(4px+2px)","calc(2px -1px)",
+            "calc(2px / (2 - 2))","calc(8px / 0)","calc(1px / 1em)","calc(1vw * 1vh)",
+            "calc(1px + 2)","calc(12px,2px)","calc(var(foo) + 1px)","var(--x, url(bad))",
+            "calc(var(--x) + url(test))","var(--x, calc(1px * 2em))","calc(1px);color:red",
+            "calc(2px)junk","NaNpx","1e301vw","5000vh","calc((((((((((1px))))))))))",
+            "min(1px,2px,3px,4px,5px,6px,7px,8px,9px)"})
+        require(quick_css::panel::value("width",token).empty(),"Invalid size reached layout");
+    std::puts("PASS responsive panel units, variables, length arithmetic and rejected expressions");
     const auto responsive=quick_css::compile(base,R"CSS(
         .controls{height:22px}
         @media only screen and (max-width: 60rem) {
@@ -2445,6 +2468,42 @@ void testPersonalColors(const fs::path& root) {
     theme.colorOverrides[4]=RGB(0,0,0);
     theme.colorOverrides[5]=RGB(0x16,0x33,0x55);
     require(theme.overrideMask()==0x34,"Black must be a valid personal color");
+    {
+        Theme trial=theme;
+        trial.cssMode=L"darker";
+        trial.quickCss=".theme-dark{--text-muted:#567;} .theme-light{--text-muted:#abc;}"
+                       ".theme-darker{--text-muted:#111;} .theme-midnight{--text-muted:#222;}";
+        const auto saved=serializeTheme(trial);
+        const auto modes=theme_report::compareModes(trial);
+        require(modes.comparing && modes.initial==2 && modes.rows.size()==4 &&
+                modes.rows[2].name.find(L"Current")!=std::wstring::npos &&
+                modes.rows[2].detail.find(L"(custom)")!=std::wstring::npos,
+                "Missing mode or personal colors in theme comparison");
+        const std::array<COLORREF,4> muted={RGB(85,102,119),RGB(170,187,204),RGB(17,17,17),RGB(34,34,34)};
+        for (unsigned i=0;i<4;++i) {
+            auto copy=trial;
+            copy.cssMode=theme_report::modes[i];
+            const auto compiled=quick_css::compileProfile(copy);
+            require(modes.rows[i].destination==theme_report::Destination::mode && modes.palettes[i] &&
+                    (*modes.palettes[i])[7]==muted[i] && (*modes.palettes[i])[4]==RGB(0,0,0) &&
+                    *modes.palettes[i]==compiled.theme.colors,
+                    "Mode comparison diverged from Save");
+        }
+        require(serializeTheme(trial)==saved,"Comparison mutated the working profile");
+        trial.quickCss=".theme-midnight{--tone:1px;}:root{--text-muted:var(--tone,#123456);}";
+        const auto mixed=theme_report::compareModes(trial);
+        require(mixed.palettes[0] && mixed.palettes[1] && mixed.palettes[2] && !mixed.palettes[3] &&
+                !*mixed.rows[3].action(),"Invalid mode disabled other choices or exposed an invalid action");
+        trial.quickCss="https://example.com/theme.css";
+        const auto unapproved=theme_report::compareModes(trial);
+        for (const auto& row:unapproved.rows)
+            require(!*row.action() && row.detail.find(L"Review")!=std::wstring::npos,
+                    "Mode comparison accepted a link without approval");
+        trial.useQuickCss=false;
+        const auto off=theme_report::compareModes(trial);
+        require(off.palettes[3] && *off.palettes[3]==quick_css::compileProfile(trial).theme.colors,
+                "Disabled Quick CSS changed a preview");
+    }
     const auto pinned=quick_css::compileProfile(theme);
     require(pinned.activeCssColors()==3 && pinned.mapped==6 && pinned.nativeColor(2).hex()=="#214365" &&
         !pinned.blended && !pinned.sampledAccent && pinned.alpha[5]==255 &&
@@ -2516,7 +2575,7 @@ void testImportedTokens(const fs::path& root) {
         }
         html.platform-win.visual-refresh.theme-dark { --border-faint:#369; }
         .theme-light { --text-brand:#237; }
-        .theme-amoled { --text-brand:#345; }
+        .visual-refresh .theme-amoled:not(.custom-user-profile-theme) { --text-brand:#345; }
         .theme-dark:not(.unknown) { --chat-background:#f00; }
         .visual-refresh .theme-dark .channel { --chat-background:#0f0; }
         .theme-dark:hover { --chat-background:#00f; }
@@ -2526,6 +2585,35 @@ void testImportedTokens(const fs::path& root) {
         base.cssMode=mode;
         return quick_css::compile(base,scope,quick_css::Target::importedTheme);
     };
+    {
+        using quick_css::syntax::rootMatch;
+        constexpr auto midnight=".theme-midnight";
+        require(rootMatch(".theme-dark.theme-darker",".theme-darker")==201 &&
+                rootMatch(".theme-dark.theme-midnight",midnight)==201 &&
+                rootMatch(".visual-refresh .theme-dark.theme-midnight",midnight)==301 &&
+                rootMatch(".theme-dark[class~='theme-midnight']",midnight)==201 &&
+                rootMatch("[class~='theme-dark']",midnight)==101 &&
+                rootMatch(".theme-amoled",midnight)==101 &&
+                rootMatch(".theme-darker:not(.custom-theme-background)",".theme-darker")==201 &&
+                !rootMatch(".theme-darker:not(.theme-dark)",".theme-darker") &&
+                !rootMatch(".theme-dark:not(.theme-darker,.theme-midnight)",midnight) &&
+                !rootMatch(".theme-dark:not(.unknown-profile)",midnight) &&
+                !rootMatch(".theme-dark.theme-midnight",".theme-light") &&
+                !rootMatch(".theme-dark .theme-midnight",midnight),
+                "Incorrect scheme, mode or layout matching on the document");
+        auto darkMode=preset(0);
+        darkMode.cssMode=L"midnight";
+        const auto combined=quick_css::compile(darkMode,R"CSS(
+            .theme-dark { --accent-color:#123; --text-normal:#cde; }
+            .theme-dark.theme-midnight { --accent-color:#456; }
+            .theme-dark { --accent-color:#789; }
+            .theme-dark:not(.theme-midnight) { --text-normal:#d00; }
+            .theme-light { --text-normal:#eef; }
+            .theme-dark.theme-midnight .chatContent_23bcde { background-color:#234; }
+        )CSS");
+        require(combined.nativeColor(4).hex()=="#445566" && combined.nativeColor(6).hex()=="#ccddee" &&
+                combined.nativeColor(2).hex()=="#223344","Dark scheme inheritance, specific mode or surface projection");
+    }
     const auto dark=imported(L"dark");
     require(dark.nativeColor(1).hex()=="#112233" && dark.nativeColor(3).hex()=="#445566" &&
             dark.nativeColor(4).hex()=="#ddeeff" && dark.nativeColor(5).hex()=="#336699" &&

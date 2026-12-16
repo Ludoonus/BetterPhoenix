@@ -172,6 +172,7 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage) => {
     ].join("\n");
     const sides = ["top", "right", "bottom", "left"];
 )panel"
+#include "panel_lengths.inc"
 #include "panel_border.inc"
 #include "panel_shadow.inc"
 R"panel(    function declarations(entries) {
@@ -203,14 +204,20 @@ R"panel(    function declarations(entries) {
                 continue;
             }
             if (name === "margin" || name === "padding") {
-                const [t, r=t, b=t, l=r] = value.split(/\s+/);
+                const lengths=sideLengths(value);
+                if (!lengths.length || lengths.length>4) continue;
+                const [t, r=t, b=t, l=r] = lengths;
                 sides.forEach((side, i) => result[name + "-" + side] = [t,r,b,l][i]);
-            } else if (name==="gap" && !value.includes("(")) {
-                const [row,col=row]=value.split(/\s+/);
+            } else if (name==="gap") {
+                const lengths=sideLengths(value);
+                if (!lengths.length || lengths.length>2) continue;
+                const [row,col=row]=lengths;
                 result["row-gap"]=row;
                 result["column-gap"]=col;
             } else if (/^(margin|padding)-(inline|block)$/.test(name)) {
-                const [a,b=a]=value.split(/\s+/), [side,axis]=name.split("-");
+                const lengths=sideLengths(value);
+                if (!lengths.length || lengths.length>2) continue;
+                const [a,b=a]=lengths, [side,axis]=name.split("-");
                 result[side+(axis==="inline"?"-left":"-top")]=a;
                 result[side+(axis==="inline"?"-right":"-bottom")]=b;
             } else result[name] = value;
@@ -391,34 +398,23 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
         return result===invalid ? "" : result ?? "";
     }
     function pixels(v, em, basis, fallback=0) {
-        if (v?.startsWith("min(") && v.endsWith(")")) {
-            const args=v.slice(4,-1).split(",");
-            if (args.length>8 || args.some(x=>!/^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:px|rem|em|vw|vh|%)?\s*$/.test(x))) return fallback;
-            return Math.min(...args.map(x=>pixels(x.trim(),em,basis,fallback)));
+        // Most panel edges and constraints are unspecified. Avoid parsing
+        // defaults and common fixed sizes in every layout pass.
+        if (v==null || v==="" || v==="auto") return fallback;
+        if (typeof v !== "string")
+            return Number.isFinite(v) ? Math.max(-4096,Math.min(4096,v)) : fallback;
+        if (v==="0" || v==="0px") return 0;
+        if (v.endsWith("px")) {
+            const n=parseFloat(v);
+            return Number.isFinite(n) ? Math.max(-4096,Math.min(4096,n)) : fallback;
         }
-        // Evaluate a bounded sum of lengths with scalar factors. Unsupported
-        // math falls back to the property's normal default.
-        if (v?.startsWith("calc(") && v.endsWith(")")) {
-            const expr=v.slice(5,-1);
-            const term=/\s*([+-]?)\s*((?:\d+\.?\d*|\.\d+)(?:px|rem|em|vw|vh|%)?)(?:\s*([*/])\s*([+-]?(?:\d+\.?\d*|\.\d+)))?\s*/gy;
-            let total=0;
-            for(let i=0;i<16;i++) {
-                const m=term.exec(expr);
-                if(!m || (i && !m[1])) return fallback;
-                const scale=m[3]==="/" ? 1/Number(m[4]) : Number(m[4]??1);
-                total+=(m[1]==="-"?-1:1)*pixels(m[2],em,basis)*scale;
-                if(!Number.isFinite(total)) return fallback;
-                if(term.lastIndex===expr.length) return Math.max(-4096,Math.min(4096,total));
-            }
-            return fallback;
-        }
-        const n = parseFloat(v);
+        if (v.includes("(")) return mathPixels(v,em,basis) ?? fallback;
+        const n=parseFloat(v);
         if (!Number.isFinite(n)) return fallback;
-        const value = v.endsWith("vw") ? n*window.innerWidth/100 : v.endsWith("vh") ? n*window.innerHeight/100 :
-            v.endsWith("vmax") ? n*Math.max(window.innerWidth,window.innerHeight)/100 :
-            v.endsWith("vmin") ? n*Math.min(window.innerWidth,window.innerHeight)/100 :
-            v.endsWith("%") ? n*basis/100 : v.endsWith("rem") ? n*16 : v.endsWith("em") ? n*em : n;
-        return Math.max(-4096, Math.min(4096,value));
+        const unit=v.endsWith("%") ? "%" : v.endsWith("rem") ? "rem" :
+            v.endsWith("vmax") || v.endsWith("vmin") ? v.slice(-4) : v.slice(-2);
+        const value=lengthUnit(n,unit,em,basis);
+        return Math.max(-4096,Math.min(4096,value));
     }
     // Cache repeated labels across animation frames. Limit new font work per frame.
     const scrollPositions=new WeakMap();
@@ -480,13 +476,13 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
     function color(v) {
         if (!v || v.length>512) return;
         if (v==="transparent") return 0;
+        if (colors.has(v)) return colors.get(v);
+        let result;
         if (v[0]==="#") {
             if (!/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(v)) return;
             const hex = v.length<=5 ? v.slice(1).replace(/./g,"$&$&") : v.slice(1);
-            return parseInt((hex.slice(6)||"ff")+hex.slice(0,6),16);
-        }
-        if (colors.has(v)) return colors.get(v);
-        const result=/^(?:[a-z]{3,20}$|(?:rgba?|hsla?|oklab|oklch|color-mix)\()/i.test(v) ? nativeColor(v) : undefined;
+            result=parseInt((hex.slice(6)||"ff")+hex.slice(0,6),16);
+        } else result=/^(?:[a-z]{3,20}$|(?:rgba?|hsla?|oklab|oklch|color-mix)\()/i.test(v) ? nativeColor(v) : undefined;
         if (colors.size>=256) colors.clear();
         colors.set(v,result);
         return result;
@@ -885,7 +881,7 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
             offset=spacePair[0];
             stepGap+=spacePair[1];
         }
-        const lineHeight=text && /(?:px|rem|em|%)$/.test(s["line-height"]) ? px(s["line-height"],fs) : 0;
+        const lineHeight=text && /(?:px|rem|em|%|vw|vh|vmin|vmax|\))$/.test(s["line-height"]) ? Math.max(0,px(s["line-height"],fs)) : 0;
         let used=text ? lineHeight||Math.ceil((item.hint?.fs??fs)*1.3) : range ? 24 : 0;
         if (text && !h && (s["line-height"] || item.inlineRun || item.wrapMode==="wrap") &&
             !s["text-overflow"] && item.wrapMode!=="nowrap" && wrappedHeight) {

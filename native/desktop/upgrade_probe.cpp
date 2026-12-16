@@ -243,6 +243,13 @@ int wmain(int argc, wchar_t** argv) {
             desktop.close();
             return 0;
         }
+        if (action == L"update-status") {
+            // Only the updater status label in the verified test process.
+            const auto status=desktop.text(803);
+            for (const wchar_t c:status) std::putchar(c>=32 && c<=126 ? static_cast<int>(c) : '?');
+            std::putchar('\n');
+            return 0;
+        }
         if (action == L"restart") { desktop.restart(); return 0; }
         if (action == L"save") desktop.save(app, sourceVersion(3));
         else if (action == L"inspect") desktop.inspect(app);

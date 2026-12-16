@@ -168,12 +168,22 @@ Open Phoenix and wait for **Plugins ready** in BetterPhoenix. You can try a plug
 | Plugin | What to try |
 | --- | --- |
 | CharacterCounter | Select part of a multiline draft and check the count. |
+| CopyEmojiMarkdown | Paste a custom emoji code, choose **Emoji actions**, then **Copy Emoji Markdown**. |
+| CopyUserURLs | Paste a user mention or profile link, choose **User actions**, then **Copy User URL**. |
 | PreviewMessage | Type two lines, press Tab, then choose the eye button to preview your text. The button appears when the draft has content. |
 | ReplaceGoogleSearch | Select text, then [open the search menu](#search-selected-text) with Shift+F10 or right-click. |
 | SendTimestamps | Select text, choose **Insert Timestamp**, set a date and choose **Insert**. The timestamp replaces your selection. |
 | SilentMessageToggle | Turn on the silent button, then preview twice to see the one-use prefix reset. |
 | TextReplace | Configure a replacement, then compare the original and the preview. |
 | Unindent | Paste a fenced code block with indented lines. Try **Preview changes** and **Preview edit**. The plugin removes shared indentation and keeps the relative spacing. |
+
+### Open a menu for a mention or link
+
+1. Choose the installed plugin and select **Open draft**. For **CopyUserURLs**, try `<@123456789012345678>`. For **CopyEmojiMarkdown**, try `<:wave:123456789012345678>`.
+2. If the reference fills the draft, press **Tab** to finish editing. Choose the action button below the field. Inside a longer draft, select just the reference and right-click or press **Shift+F10**.
+3. Choose the plugin’s copy command. **Copy draft** copies the entire field. **Esc** dismisses the menu. For the usual Windows editing menu, hold **Ctrl** while right-clicking.
+
+A plugin only gets the information in the draft. A mention supplies an ID, without a profile lookup. Plugins that register matching actions can also use channel mentions, server links and channel links. These menus appear in the draft, outside Discord’s own right-click menus.
 
 Previews support text, code and timestamps. Attachments, Discord’s complete message formatting and changes to messages displayed in Discord remain unavailable. This window has no connection to Discord’s message history or live composer. It cannot submit, intercept, edit or delete messages. Each worker runs its own draft. A plugin that requires a real chat connection can still fail to start. The current shared host loads when you start an imported plugin. Reimport older packages if they lack the import metadata needed for a feature.
 

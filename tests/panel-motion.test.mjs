@@ -400,6 +400,42 @@ test('passive feedback uses measured text, isolated roots, theme colors and boun
   assert.equal(stacks[0], null);
 });
 
+test('responsive panel sizes honor variables, percentages and dimensional math at paint and hit test', () => {
+  const sheet = ':root{--space:clamp(4px, 1vw, 16px);--ratio:2}' +
+    '.tile{height:max(2rem, min(5vh, 8vw));width:calc(100% - var(--space) * var(--ratio));' +
+    'margin:0 calc((1vmin + 4px) / 2);background:#ed3344}';
+  const panel = create(sheet, { className: 'tile', onClick() {} });
+  const verify = (time, expected) => {
+    const [,ops,hits] = panel.paint(time);
+    assert.deepEqual([...ops[0]].slice(1,5), expected);
+    const [x,y,w,h]=expected;
+    assert.deepEqual([...hits[0]].slice(0,4), [x,y,x+w,y+h]);
+  };
+  verify(0,[6,0,296,40]);
+  panel.document.head.childNodes[0].textContent=sheet.replace('--ratio:2','--ratio:3');
+  verify(16,[6,0,284,40]);
+  const size = width => create('.tile{width:'+width+';height:24px;background:#abc}',
+    {className:'tile'}).paint(0)[1][0][3];
+  for (const [expr,px] of [['clamp(70px,3px,15px)',70],['calc(12px + 2 * 8px)',28],
+    ['calc((12px + 2px) * 8)',112],['max(10vmax, 5rem)',120],['min(12em, 100% - 4px)',192],
+    ['calc((30% + 4px) / 2)',50],['calc(100% - var(--spacing, 16px) * 2)',288],
+    ['calc(100% - clamp(1px,5vmin,100px))',280]]) assert.equal(size(expr),px,expr);
+  for (const bad of ['calc(1px / 0)','calc(2 - 1px)','calc(10px * 2px)','calc(10px*2px/2)',
+    'min(4px,2)','calc(1px+2px)','calc(7px) extra','calc(1px / (2 - 2))','clamp(40px, 2px)',
+    'calc(3px + var(--bad, 2))','calc((((((((((1px))))))))))','calc(5000px + 2px)',
+    'calc(4px / 1vw)','clamp(3,4,5)','min(1px,2px,3px,4px,5px,6px,7px,8px,9px)'])
+    assert.equal(size(bad),320,bad);
+});
+
+test('malformed shorthands leave the preceding valid sides in force', () => {
+  for (const bad of ['margin:0 0 0 0 0','margin:calc(1px) 0 0 0 0',
+    'margin-inline:0 0 0','margin-block:0 0 0']) {
+    const sheet = '.tile{margin:3px 7px;'+bad+';height:24px;background:#abc}';
+    const [,ops] = create(sheet,{className:'tile'}).paint(0);
+    assert.deepEqual([...ops[0]].slice(1,5),[7,3,306,24],bad);
+  }
+});
+
 test('a single panel uses viewport lengths and keeps the hit area local to the surface', () => {
   const panel = create(
     '.tile:not(.sidebar > .tile){position:fixed;right:1rem;bottom:2rem;width:min(40vw,370px);min-height:12vh;background:#fedabc}',

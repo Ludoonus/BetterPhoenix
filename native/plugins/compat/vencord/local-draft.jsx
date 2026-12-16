@@ -4,6 +4,7 @@ import { Modal, openModal, closeModal } from "./modals";
 import { commit } from "./renderer";
 import { TextArea } from "./inputs";
 import { parse } from "./markup";
+import { referenceIn, referenceAction, referenceMenus, referenceHint } from "./selection-context";
 
 const limit = 2000;
 const inputStyle = {
@@ -118,15 +119,25 @@ export function createLocalDraft(host, { partial, edit, send }) {
             variant:send ? "secondary" : undefined, disabled:row.pending, onClick:() => preview(row, true) });
         if (transform && (!edit || send)) actions.push({ text:row.pending ? "Previewing…" : "Preview changes",
             disabled:row.pending, onClick:() => preview(row) });
+        const targets = host.referenceMenu ? referenceMenus.filter(host.referenceMenu) : [];
+        const reference = targets.length && referenceIn(row.text);
+        const action = reference && targets.includes(reference.navId) && referenceAction(reference);
+        if (action) {
+            const reviewed = row.text;
+            actions.push({ text:action, onClick:event => {
+                if (current === row && reviewed === row.text && host.referenceMenu?.(reference.navId))
+                    host.selectionMenu?.(event, row.channel, reviewed);
+            } });
+        }
         actions.push({ text:transform ? "Copy result" : "Copy draft", disabled:!output,
-            variant:transform ? "secondary" : undefined,
+            variant:transform || action ? "secondary" : undefined,
             onClick:() => { if (row === current && output) host.copyWithToast(output, "Copied"); } });
         const refresh = () => display(row);
-        const subtitle = host.selectionMenu
+        const subtitle = referenceHint(targets) ?? (host.selectionMenu
             ? "Select text and right-click for plugin actions. Ctrl + right-click opens Windows editing options."
             : partial
             ? "Local text only. This cannot change how Discord displays messages."
-            : "Only this plugin sees your draft. Nothing is sent to Discord.";
+            : "Only this plugin sees your draft. Nothing is sent to Discord.");
         return <Modal title="Local draft" subtitle={subtitle}
             actions={actions} onClose={onClose} notice={row.error && {type:"critical", message:row.error}}>
             <TextArea aria-label="Local draft" ref={node => { row.field = node; }} value={row.text}

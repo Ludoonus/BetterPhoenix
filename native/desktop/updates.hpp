@@ -13,7 +13,7 @@ namespace bp::updates {
 namespace fs = std::filesystem;
 inline constexpr const char* releaseEndpoint = "https://api.github.com/repos/Ludoonus/BetterPhoenix/releases/latest";
 inline constexpr const char* manifestAssetName = "betterphoenix-update.json";
-struct Settings { bool automatic = true; std::uint64_t lastCheckUnixMs = 0; };
+struct Settings { bool automatic = true; std::uint64_t lastCheckUnixMs = 0; bool lastCheckFailed = false; };
 struct Asset { std::string name, url; std::uint64_t bytes = 0; };
 struct Release { std::string version, tag, manifestAssetUrl, releaseUrl; std::vector<Asset> assets; std::string archiveSha256; };
 enum class State { NoRelease, UpToDate, Available };
@@ -42,7 +42,8 @@ public:
     Settings settings() const;
     void saveSettings(const Settings&) const;
     bool due(std::uint64_t nowUnixMs = 0) const;
-    CheckResult check() const;
+    CheckResult check() const { return runCheck(nullptr); }
+    CheckResult checkAndStage(std::optional<Pending>& verified) const { return runCheck(&verified); }
     Pending stage(const Release&) const;
     std::optional<Pending> pending() const;
     // Observe once before loading the profile. Only the worker waits.
@@ -52,6 +53,7 @@ public:
     // Permanent for this instance; request before joining the updater on app close.
     void cancel() noexcept;
 private:
+    CheckResult runCheck(std::optional<Pending>* verified) const;
     struct Restart;
     std::shared_ptr<Restart> restart_;
     std::uint32_t restartPid(bool completed) const;

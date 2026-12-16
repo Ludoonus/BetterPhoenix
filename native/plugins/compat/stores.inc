@@ -362,8 +362,18 @@ R"STORES(
             if (palette) themeState=Object.freeze({theme,colors:colors && Object.freeze(colors)});
             background=gradient;
             const root=document.documentElement;
-            if (root && previous.theme!==theme) root.classList.remove("theme-"+previous.theme);
-            if (root) root.classList.add("theme-"+theme);
+            if (root) {
+                const classes = ["platform-win", "visual-refresh", theme === "light" ? "theme-light" : "theme-dark"];
+                if (theme === "darker") classes.push("theme-darker");
+                if (theme === "midnight") classes.push("theme-midnight", "theme-amoled");
+                // Publish the full state in one attribute update. Preserve
+                // unrelated classes owned by the plugin across mode changes.
+                for (const name of root.classList)
+                    if (!/^(?:platform-win|visual-refresh|theme-(?:dark|light|darker|midnight|amoled))$/.test(name))
+                        classes.push(name);
+                const next=classes.join(" ");
+                if (root.className!==next) root.setAttribute("class",next);
+            }
             if (palette || changed) {
                 for (const notify of reducers.get(appearanceChange))
                     notify({palette,background:changed});

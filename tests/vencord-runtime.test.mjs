@@ -5,6 +5,7 @@ import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { registerHostAliases } from '../scripts/vencord-aliases.mjs';
 import { catalogHeader, inventory, verifyInventory } from '../scripts/lib/vencord-runtime-probe.mjs';
+import { referenceIn, referenceProps, referenceHint } from '../native/plugins/compat/vencord/selection-context.js';
 import { formatDuration } from '../native/plugins/compat/vencord/utils-text.js';
 
 test('standalone @utils/text uses the same clock boundaries as the full repository', () => {
@@ -185,4 +186,49 @@ test('public compatibility tables agree with measured startup categories and set
   verify(status, 'Settings available', count(row => row.settings === 'available'));
   verify(status, 'Commands available', count(row => stopped(row) && Number(row.commands) > 0));
   assert.ok(readme.includes('The ' + count(stopped) + ' successful start and stop cycles'));
+});
+
+test('draft hints describe only registered reference types', () => {
+  assert.equal(referenceHint([]),undefined);
+  assert.equal(referenceHint(['unsupported-context']),undefined);
+  const user = referenceHint(['user-context']);
+  assert.match(user,/user mention or profile link/);
+  assert.doesNotMatch(user,/channel|server|emoji/);
+  const emoji = referenceHint(['expression-picker']);
+  assert.match(emoji,/custom emoji code/);
+  assert.doesNotMatch(emoji,/mention|link/);
+  const combined = referenceHint(['channel-context','guild-context']);
+  assert.match(combined,/server link or a channel mention or link/);
+  assert.doesNotMatch(combined,/user|emoji/);
+});
+
+test('only exact reviewed mentions and Discord links become reference menu arguments', () => {
+  const id = '123456789012345678', server = '234567890123456789';
+  const user = {navId:'user-context',id};
+  const channel = {navId:'channel-context',id};
+  const guild = {navId:'guild-context',id:server};
+  const target = {};
+  assert.deepEqual(referenceIn(' <@' + id + '> '),user);
+  assert.deepEqual(referenceIn('<@!' + id + '>'),user);
+  assert.deepEqual(referenceIn('<https://canary.discord.com/users/' + id + '>'),user);
+  assert.deepEqual(referenceProps(user,target),{target,user:{id}});
+  assert.deepEqual(referenceIn('<#' + id + '>'),channel);
+  assert.deepEqual(referenceIn('https://discord.com/channels/@me/' + id),channel);
+  assert.deepEqual(referenceProps(channel,target),{target,channel:{id}});
+  assert.deepEqual(referenceIn('https://ptb.discord.com/channels/' + server + '/'),guild);
+  assert.deepEqual(referenceProps(guild,target),{target,guildId:server,guild:{id:server}});
+  const messageLink = referenceIn('https://discord.com/channels/' + server + '/' + id + '/' + id);
+  assert.deepEqual(referenceProps(messageLink,target),{target,guildId:server,channel:{id,guild_id:server}});
+  for (const animated of [true,false]) {
+    const text = '<' + (animated ? 'a' : '') + ':tiny_wave:' + id + '>';
+    assert.deepEqual(referenceIn(text),{navId:'expression-picker',id,name:'tiny_wave',animated});
+  }
+  for (const value of [null, undefined, 21, {}, '', id, '@User', '<@123>', '<@&' + id + '>',
+    '<@0000000000000000000>', '<@18446744073709551616>', '<#2>', '<a::' + id + '>',
+    'look <@' + id + '>', '<@' + id + '> <#' + id + '>', ' '.repeat(300) + '<#' + id + '>',
+    'https://discord.com.other/users/' + id, 'https://user@discord.com/users/' + id,
+    'https://discord.com/users/' + id + '/12', 'https://discord.com/users/' + id + '?query=1',
+    'https://discord.com/users/@me', 'https://discord.com/channels/@me',
+    'https://discord.com/channels/' + server + '/bad', 'https://discord.com/channels/' + server + '/' + id + '/oops'])
+    assert.equal(referenceIn(value), undefined);
 });

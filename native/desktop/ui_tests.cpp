@@ -1087,14 +1087,23 @@ module.exports={start(){
             !fs::exists(profile/L"plugins"/file.filename()) && workers(app,exe).empty(),
             "Cancelled Discover review installed or ran an add-on");
     };
+    const auto waitReview=[&] {
+        // The list and cancel button can be visible while the previous
+        // page is still being hidden. Check the complete transition.
+        wait(app,[&] {
+            return IsWindowVisible(GetDlgItem(app.window,874)) &&
+                IsWindowVisible(GetDlgItem(app.window,877)) && IsWindowEnabled(control(app,877)) &&
+                !IsWindowVisible(control(app,918)) && !IsWindowVisible(control(app,919)) &&
+                !IsWindowVisible(control(app,920));
+        },"Discover did not finish switching to review");
+    };
     picker(918,{});
     clean();
     for (int id:{918,919}) {
         picker(id,id==918 ? file : incoming);
-        wait(app,[&]{return IsWindowVisible(GetDlgItem(app.window,874)) && IsWindowEnabled(control(app,877));},
-            "Discover did not open the review screen");
-        require(send(control(app,874),LB_GETCOUNT)==(id==918 ? 1 : 2) && !IsWindowVisible(control(app,918)) &&
-            !IsWindowVisible(control(app,919)) && workers(app,exe).empty(),"Discover reviewed unexpected files");
+        waitReview();
+        require(send(control(app,874),LB_GETCOUNT)==(id==918 ? 1 : 2),"Discover reviewed unexpected files");
+        require(workers(app,exe).empty(),"Add-on review started a worker");
         click(app,877);
         clean();
     }
@@ -1102,11 +1111,12 @@ module.exports={start(){
     clean();
     for (int pass=0;pass<2;++pass) {
         picker(920,config);
-        wait(app,[&]{return IsWindowVisible(GetDlgItem(app.window,874)) && IsWindowEnabled(control(app,877));},
-            "Settings review did not open");
+        waitReview();
         const auto list=control(app,874);
-        require(!IsWindowVisible(control(app,920)) && send(list,LB_GETCOUNT)==1 && send(list,LB_GETSELCOUNT)==1 &&
-            workers(app,exe).empty() && addon::Store(profile).load(L"js:PrefsDemo").empty(),"Review ran or wrote plugin settings");
+        require(send(list,LB_GETCOUNT)==1,"Settings review did not contain one row");
+        require(send(list,LB_GETSELCOUNT)==1,"Importable settings were not selected");
+        require(workers(app,exe).empty(),"Settings review started a worker");
+        require(addon::Store(profile).load(L"js:PrefsDemo").empty(),"Review wrote plugin settings before import");
         if (!pass) {
             click(app,877);
             clean();
@@ -1539,8 +1549,30 @@ module.exports=class PaletteSample {
     (void)reader.waitForChange(0);
     click(app,105);
     const auto mode=control(app,824);
-    send(mode,CB_SETCURSEL,1);
-    send(app.window,WM_COMMAND,MAKEWPARAM(824,CBN_SELCHANGE),reinterpret_cast<LPARAM>(mode));
+    click(app,859);
+    click(app,948);
+    const auto choices=control(app,860);
+    wait(app,[&]{return send(choices,LB_GETCOUNT)==4 && IsWindowEnabled(control(app,862));},
+            "Mode comparison did not finish");
+    require(send(choices,LB_GETCURSEL)==0 && text(control(app,861)).find(L"Current")!=std::wstring::npos &&
+            text(control(app,862))==L"Use mode" && reader.sample()==accent && persisted()==saved,
+            "Mode comparison changed the profile or lost the current selection");
+    RECT viewport{};
+    const auto rowHeight=send(choices,LB_GETITEMHEIGHT);
+    require(rowHeight>0 && GetClientRect(choices,&viewport) && rowHeight*4==viewport.bottom &&
+            send(choices,LB_GETTOPINDEX)==0,"Comparison palette rows did not fill the list");
+    click(app,948);
+    require(send(choices,LB_GETCOUNT)>=8 && text(control(app,948))==L"Compare modes",
+            "Could not return to theme details");
+    click(app,948);
+    wait(app,[&]{return send(choices,LB_GETCOUNT)==4 && IsWindowEnabled(control(app,862));},
+            "Mode comparison did not reopen");
+    send(choices,LB_SETCURSEL,1);
+    send(app.window,WM_COMMAND,MAKEWPARAM(860,LBN_SELCHANGE),reinterpret_cast<LPARAM>(choices));
+    require(text(control(app,861)).starts_with(L"Light") && !IsWindowVisible(mode),"Failed to inspect Light");
+    click(app,862);
+    require(IsWindowVisible(mode) && send(mode,CB_GETCURSEL)==1 && !IsWindowVisible(control(app,948)) &&
+            !IsWindowVisible(choices),"Choosing a mode did not return to Quick CSS");
     click(app,100);
     wait(app,[&]{return text(control(app,204))==L"Accent, #ABCDEF, Plugin";},
         "The plugin did not preview the light rule");

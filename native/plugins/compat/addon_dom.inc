@@ -241,7 +241,10 @@ R"DOM(    // A fragment, a text replacement and a multi-node append each represe
         for (const child of removed) { changed(parent,child); notifyChange(removals,parent,child); }
         for (const child of incoming) { changed(parent,child); notifyChange(additions,parent,child); }
     }
-    const element = {
+)DOM"
+#include "dom_dataset.inc"
+R"DOM(    const element = {
+        get dataset() { return datasetFor(this); },
         getBoundingClientRect() { return rectOf(boxOf(this)); },
         getClientRects() {
             const box=boxOf(this);
@@ -365,6 +368,7 @@ R"DOM(    // A fragment, a text replacement and a multi-node append each represe
 )DOM"
 R"DOM(        setAttribute(key, value) {
             key = String(key);
+            if (/^data-/i.test(key)) key=attributeCase(key);
             const binding=reflected.get(key);
             if (formFlag(this.tagName,key.toLowerCase())) { writeFlag(this,key.toLowerCase(),String(value)); return; }
             if (key==="style") { assignInline(this,String(value)); return; }
@@ -373,10 +377,15 @@ R"DOM(        setAttribute(key, value) {
             if (this.tagName==="CANVAS" && (key==="width" || key==="height")) { changeSize(this,key,value); return; }
             if (binding) { this[binding.field]=value; return; }
             const old = mutations.active ? matcher.attribute(this,key) : null;
-            this[key]=String(value);
+            // React attributes live on a per-render copy of props.
+            if (key.startsWith("data-") && this.props && Object.hasOwn(this.props,key)) this.props[key]=String(value);
+            else this[key]=String(value);
             if (mutations.active) mutations.attributes(this, key, old);
         },
-        getAttribute(key) { return matcher.attribute(this,String(key)); },
+        getAttribute(key) {
+            key=String(key);
+            return matcher.attribute(this,/^data-/i.test(key) ? attributeCase(key) : key);
+        },
         hasAttribute(key) { return this.getAttribute(key)!==null; },
         toggleAttribute(key, force) {
             key=String(key);
@@ -390,6 +399,7 @@ R"DOM(        setAttribute(key, value) {
         },
         removeAttribute(key) {
             key = String(key);
+            if (/^data-/i.test(key)) key=attributeCase(key);
             const old = mutations.active ? matcher.attribute(this, key) : null;
             const binding=reflected.get(key);
             if (formFlag(this.tagName,key.toLowerCase())) { writeFlag(this,key.toLowerCase(),null); return; }
@@ -407,7 +417,10 @@ R"DOM(        setAttribute(key, value) {
                 delete this[binding.slot];
                 delete this[binding.field];
                 ++collectionVersion;
-            } else delete this[key];
+            } else {
+                if (key.startsWith("data-") && this.props) delete this.props[key];
+                delete this[key];
+            }
             if (old !== null) mutations.attributes(this, key, old);
         },
         matches(selector) { return matcher.query(selector)(this); },
@@ -486,6 +499,7 @@ R"DOM(    const inputElement=Object.create(element,Object.getOwnPropertyDescript
 #include "dom_nodes.inc"
 R"DOM(    function adopt(node) {
         nodes.add(node);
+        if (Object.hasOwn(node,"dataset")) delete node.dataset;
         if (Object.hasOwn(node,"style")) {
             const previous=node.style;
             delete node.style;

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.50 — 2026-12-16
+
+- Compare four palettes from Themes or Quick CSS before applying a mode.
+- Preserve more panel sizing and spacing rules, including responsive CSS calculations.
+- Use original plugin menus for selected references in a local draft.
+- Share data attributes, time zones, localized display names and plural rules across plugin APIs.
+- Retry failed automatic checks on a later startup after one hour.
+- [Release notes and test results](docs/releases/v0.1.50.md)
+
 ## 0.1.49 — 2026-12-16
 
 - Search settings, installed plugins and themes with **Find** or **Ctrl+K** inside Discord Settings.

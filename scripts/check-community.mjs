@@ -3,14 +3,14 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { cacheName, hasTranslation, importsFor, pluginRow, snapshot, table, themeRow, totals, verifyManifest } from './lib/community-coverage.mjs';
+import { cacheName, hasTranslation, importsFor, modeRow, modeTable, modeTotals, pluginRow, snapshot, table, themeRow, totals, verifyManifest } from './lib/community-coverage.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const research = path.join(root, 'docs', 'research');
 const { values: args } = parseArgs({ options: {
   'build-dir': { type: 'string', default: path.join(root, 'build', 'desktop') },
   cache: { type: 'string', default: path.join(root, 'build', 'community') },
-  fetch: { type: 'boolean' }, record: { type: 'boolean' }, paint: { type: 'boolean' },
+  fetch: { type: 'boolean' }, record: { type: 'boolean' }, paint: { type: 'boolean' }, modes: { type: 'boolean' },
 } });
 const build = path.resolve(args['build-dir']), cache = path.resolve(args.cache);
 const manifest = JSON.parse(await readFile(path.join(research, 'community-sources.json'), 'utf8'));
@@ -62,6 +62,7 @@ if (args.fetch) {
 }
 
 const rows = [];
+const modeRows = [];
 const expected = new Map();
 const dir = await mkdtemp(path.join(build, 'community-'));
 try {
@@ -85,6 +86,13 @@ try {
     const local = inspectTheme(filename);
     const linked = sheets.length ? inspectTheme(filename, [...sheets, ...missing]) : null;
     rows.push(themeRow(entry, local, linked, unavailable));
+    if (args.modes) {
+      const useLinked = hasTranslation(linked);
+      const source = useLinked ? 'linked' : 'local';
+      const deps = useLinked ? [...sheets, ...missing] : [];
+      const modes = run('theme-compiler', ['--coverage-modes', filename, ...links(deps)]);
+      modeRows.push(modeRow(entry, source, modes));
+    }
     if (args.paint) {
       const useLinked = hasTranslation(linked);
       const result = useLinked ? linked : local;
@@ -120,3 +128,12 @@ const baseline = path.join(research, 'COMMUNITY_COVERAGE.tsv');
 if (args.record) await writeFile(baseline, actual);
 else if ((await readFile(baseline, 'utf8')).replaceAll('\r\n', '\n') !== actual)
   throw Error('Coverage changed. Use --record and review the table diff before updating the baseline.');
+
+if (args.modes) {
+  console.log('Native theme modes', modeTotals(modeRows));
+  const matrix = modeTable(modeRows);
+  const file = path.join(research, 'COMMUNITY_MODES.tsv');
+  if (args.record) await writeFile(file, matrix);
+  else if ((await readFile(file, 'utf8')).replaceAll('\r\n', '\n') !== matrix)
+    throw Error('Mode coverage changed. Review --modes --record before updating the baseline.');
+}

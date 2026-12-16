@@ -2,11 +2,13 @@
 
 BetterPhoenix checks every entry in a pinned [BetterDiscord store snapshot](https://api.betterdiscord.app/v3/store/addons). The [per-file report](COMMUNITY_COVERAGE.tsv) lists missing imports, compiler limits and empty translations alongside the results. The [source index](community-sources.json) contains public source URLs, immutable plugin and theme revisions, file sizes and hashes. The default source check never executes store plugin code.
 
-Of 112 pinned themes, 90 produced some local styles and 18 more needed linked CSS. Across those runs, 96 themes supplied 440 mapped color roles and 28 offered a wallpaper. Four produced no translated styles. These counts overlap. Image approval and the result on screen require separate checks. The additional 14 offers came from app-wide backgrounds, including generated boxes. Thirteen supplied an image and one supplied a gradient. The other 14 offers kept their original type.
+Of 112 pinned themes, 90 produced some local styles and 18 more needed linked CSS. Across those runs, 96 themes supplied 447 mapped color roles in Dark mode and 28 offered a wallpaper. Four produced no translated styles. These counts overlap. Image approval and the result on screen require separate checks. The additional 14 offers came from app-wide backgrounds, including generated boxes. Thirteen supplied an image and one supplied a gradient. The other 14 offers kept their original type.
 
 The [native check](../../native/desktop/theme_compiler.cpp) also turns on each successfully compiled layer, then adds a personal style with three ordinary selectors, including one inside a media query. Each selector must survive exactly once within the worker’s byte and selector limits. This passed for 112 local files and 87 linked copies. Four further linked copies exceeded the size limit. The probe does not contribute to the coverage table.
 
-All 33 stylesheets that reached the panel limit kept more selectors than in v0.1.48, for a total gain of 422. The compiler now keeps rules for standard controls alongside explicit add-on selectors. The [pixel test](../../native/desktop/core_tests.cpp) checks generated labels, click delivery, theme ordering, pausing and restoring personal styles on a local plugin.
+Compared with v0.1.49, 42 themes kept more plugin selectors for a total gain of 353. No theme lost selectors. Across the 108 translated stylesheets, 75 fit and 33 reached the panel limit. The compiler now keeps rules for standard controls alongside explicit add-on selectors. The [pixel test](../../native/desktop/core_tests.cpp) checks generated labels, click delivery, theme ordering, pausing and restoring personal styles on a local plugin.
+
+The [four-mode report](COMMUNITY_MODES.tsv) compares the same sources under Dark, Light, Darker and Midnight. Of 108 translated sheets, 42 produced different palettes between modes. The modes mapped 447, 398, 441 and 441 color roles respectively. A role counts once per theme and mode, with a maximum of eight. Comparing modes does not show whether the panel layout matches the original.
 
 The optional `--paint` check applies each translated stylesheet to the same native plugin settings form. Of 108 sheets, 107 matched an element and 75 changed visible pixels. The original pixels returned after removal. A theme can target elements absent from the form, or set a value the form already uses. These results cannot predict the look of the rest of Discord.
 
@@ -29,14 +31,14 @@ From a source checkout with the [build prerequisites](../../README.md), run
 npm run build:desktop
 npm run community:check -- --fetch
 npm run community:check
-npm run community:check -- --paint
+npm run community:check -- --modes --paint
 ```
 
 The first check downloads the pinned files into `build/community`. It contacts only the public hosts in the index, refuses redirects and rejects changed bytes. Mutable CSS URLs can change or disappear. Keep a verified cache for repeatable runs. No network is needed to replay it. Pass `--cache PATH` or `--build-dir PATH` after `--` to use different snapshot or native build directories.
 
 The index records 344 stylesheet links. The cache holds 315 verified responses. The other entries cover 25 missing files and four unavailable HTTP responses. The checker runs the native `theme-compiler --imports` reader to compare the original local and linked stylesheets against their recorded links, including relative URLs. A changed link requires review.
 
-The command compares every row with the checked-in baseline. After a deliberate compiler change, run `npm run community:check -- --record`, inspect the table diff for lost mappings or regressions, then rerun the check without `--record`. Never refresh hashes just to pass a changed download. Regular `npm test` validates the pinned index, reports and comparison logic offline. The source cache and test programs are excluded from the desktop app.
+The command compares every row with the checked-in baseline. After a deliberate compiler change, run `npm run community:check -- --modes --record`, inspect the table diff for lost mappings or regressions, then rerun the check without `--record`. Never refresh hashes just to pass a changed download. Regular `npm test` validates the pinned index, reports and comparison logic offline. The source cache and test programs are excluded from the desktop app.
 
 ## Optional plugin lifecycle run
 

@@ -580,12 +580,16 @@ try {
       { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
     if (!composer.stdout.includes('PASS original chat button native input keyboard multiline submit disabled cleanup reload'))
       throw Error('Unverified original composer lifecycle.');
-    for (const name of ['silentMessageToggle', 'characterCounter', 'textReplace', 'sendTimestamps', 'previewMessage', 'unindent', 'replaceGoogleSearch', ...(approvedData ? ['clearURLs'] : [])]) {
+    for (const name of ['silentMessageToggle', 'characterCounter', 'textReplace', 'sendTimestamps', 'previewMessage', 'unindent', 'replaceGoogleSearch', 'copyUserURLs', 'copyEmojiMarkdown', ...(approvedData ? ['clearURLs'] : [])]) {
       if (!composer.stdout.includes('PASS original local draft ' + name + ' input, discard, reopen and disable'))
         throw Error('Unverified local draft interaction for ' + name);
     }
     if (!composer.stdout.includes('PASS original selection menu native Unicode keyboard pointer and two captured links'))
       throw Error('Unverified original actions on a native text selection.');
+    for (const name of ['copyUserURLs', 'copyEmojiMarkdown']) {
+      if (!composer.stdout.includes('PASS original reference actions ' + name + ', native selection, keyboard, captured copy and return'))
+        throw Error('Unverified menu output for ' + name);
+    }
     console.log(composer.stdout.trim());
     const timingPage = await execute(audit, ['--test-timing-page'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });

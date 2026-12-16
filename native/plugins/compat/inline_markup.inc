@@ -41,7 +41,6 @@ R"MARKUP(
                     if (/^\d{1,6}$/.test(value)) node.maxLength=Math.min(Number(value),4096);
                 }
                 else node.setAttribute(key, value);
-                if (key.startsWith("data-")) node.dataset[key.slice(5).replace(/-([a-z])/g, (_,c)=>c.toUpperCase())] = value;
             }
         }
         function parse(input) {

@@ -52,11 +52,33 @@ R"intl((native => {
             return output(native(1, locale, integer + (decimal ? "." + decimal : ""), decimal.length, useGrouping));
         };
     }
+    let zones;
+    function supportedValuesOf(key) {
+        if (key !== "timeZone") throw RangeError("Only timeZone enumeration is available");
+        zones ??= Array.from(new Set(output(native(8, "")).split("\n"))).sort();
+        return zones.slice();
+    }
+    function timeZone(value) {
+        if (value === undefined) return undefined;
+        const raw=String(value);
+        if (raw.length>=128 || !/^[A-Za-z0-9_+\/-]+$/.test(raw)) throw RangeError("Invalid time zone");
+        if (/^(?:Etc\/)?(?:UTC|GMT)$/i.test(raw)) return "UTC";
+        let zone=native(8, "", raw);
+        if (!zone) {
+            const lower=raw.toLowerCase();
+            zone=supportedValuesOf("timeZone").find(unit=>unit.toLowerCase()===lower);
+        }
+        if (!zone) throw RangeError("Invalid time zone");
+        return zone;
+    }
+    function resolvedZone(zone) {
+        const name=zone ?? native(8, "", undefined);
+        return name ? {timeZone:name} : {};
+    }
     function DateTimeFormat(locales, options = {}) {
         if (!new.target) return new DateTimeFormat(locales, options);
-        const locale = choose(locales), utc = options.timeZone === "UTC";
+        const locale = choose(locales), zone = timeZone(options.timeZone), utc = zone === "UTC";
         if (options.dateStyle !== undefined || options.timeStyle !== undefined) {
-            if (options.timeZone !== undefined && !utc) throw RangeError("Only local time and UTC are available");
             if (Object.keys(options).some(key => !["timeZone","localeMatcher","dateStyle","timeStyle"].includes(key)))
                 throw TypeError("Do not mix date and time styles with individual fields");
             const styles = ["full","long","medium","short"];
@@ -67,16 +89,17 @@ R"intl((native => {
                 return id;
             }
             const date = style(options.dateStyle), time = style(options.timeStyle);
-            this.resolvedOptions = () => ({locale, ...(utc && {timeZone:"UTC"}),
+            this.resolvedOptions = () => ({locale, ...resolvedZone(zone),
                 ...(date >= 0 && {dateStyle:styles[date]}), ...(time >= 0 && {timeStyle:styles[time]})});
-            this.format = (value = Date.now()) => {
+            const render = (value = Date.now(), parts) => {
                 const ms = +new Date(Number(value));
                 if (!Number.isFinite(ms)) throw RangeError("Invalid time value");
-                return output(native(4, locale, ms, date, time, utc));
+                return output(native(4, locale, ms, date, time, zone, parts));
             };
+            this.format = value => render(value, false);
+            this.formatToParts = value => render(value, true);
             return;
         }
-        if (options.timeZone !== undefined && !utc) throw RangeError("Only local time and UTC are available");
         const selected = {};
         const digits = {numeric:1, "2-digit":2}, names = {short:3, long:4, narrow:5};
         const hour = options.hour12 !== undefined ? (options.hour12 ? "h" : "H")
@@ -106,28 +129,31 @@ R"intl((native => {
             fields = "yMd";
         }
         if (options.timeZoneName !== undefined) {
-            const zone = {short:"z",long:"zzzz",shortOffset:"O",longOffset:"OOOO",shortGeneric:"v",longGeneric:"vvvv"};
-            if (!Object.hasOwn(zone, options.timeZoneName)) throw RangeError("Invalid time zone name");
-            fields += zone[options.timeZoneName];
+            const names = {short:"z",long:"zzzz",shortOffset:"O",longOffset:"OOOO",shortGeneric:"v",longGeneric:"vvvv"};
+            if (!Object.hasOwn(names, options.timeZoneName)) throw RangeError("Invalid time zone name");
+            fields += names[options.timeZoneName];
             selected.timeZoneName = options.timeZoneName;
         }
         if (selected.hour) {
             if (options.hour12 !== undefined) selected.hour12 = !!options.hour12;
             else if (options.hourCycle) selected.hourCycle = options.hourCycle;
         }
-        // Numeric dates retain the small Windows NLS path. For custom field
-        // lists ask the system ICU library once for this locale's field order.
-        const pattern = fields === "yMd" ? null : output(native(6, locale, fields));
-        this.resolvedOptions = () => ({locale, ...selected, ...(utc && {timeZone:"UTC"})});
-        this.format = (value = Date.now()) => {
+        // Cache the field pattern so text and parts use the same calendar.
+        const pattern = native(6, locale, fields);
+        if (!pattern && (fields !== "yMd" || (zone && !utc))) output(pattern);
+        this.resolvedOptions = () => ({locale, ...selected, ...resolvedZone(zone)});
+        const render = (value = Date.now(), parts) => {
             const date = new Date(Number(value));
             if (!Number.isFinite(+date)) throw RangeError("Invalid time value");
-            if (pattern) return output(native(7, locale, +date, pattern, utc));
+            if (pattern) return output(native(7, locale, +date, pattern, zone, parts));
+            if (parts) throw RangeError("Date fields unavailable");
             const packed = utc
                 ? date.getUTCFullYear()*10000 + (date.getUTCMonth()+1)*100 + date.getUTCDate()
                 : date.getFullYear()*10000 + (date.getMonth()+1)*100 + date.getDate();
             return output(native(2, locale, packed));
         };
+        this.format = value => render(value, false);
+        this.formatToParts = value => render(value, true);
     }
     const relativeUnits = ["year","quarter","month","week","day","hour","minute","second"];
     class RelativeTimeFormat {
@@ -145,15 +171,48 @@ R"intl((native => {
             };
         }
     }
-    class DisplayNames {
-        constructor(locales, options) {
-            if (options?.type !== "language") throw RangeError("Only language names are available");
-            const locale = choose(locales), fallback = options.fallback ?? "code";
-            if (!/^en(-|$)/i.test(locale) && locale !== choose())
-                throw RangeError("Language names use English or the Windows display language");
-            this.resolvedOptions = () => ({locale, type:"language", fallback});
-            this.of = tag => native(3, locale, String(tag)) ?? (fallback === "code" ? String(tag) : undefined);
+    class PluralRules {
+        constructor(locales, options = {}) {
+            const locale=choose(locales);
+            const type=options.type ?? "cardinal";
+            if (!["cardinal","ordinal"].includes(type)) throw RangeError("Invalid plural type");
+            const minimumFractionDigits=Number(options.minimumFractionDigits ?? 0);
+            const maximumFractionDigits=Number(options.maximumFractionDigits ?? Math.max(minimumFractionDigits,3));
+            if (!Number.isInteger(minimumFractionDigits) || !Number.isInteger(maximumFractionDigits) ||
+                minimumFractionDigits<0 || maximumFractionDigits>20 || minimumFractionDigits>maximumFractionDigits)
+                throw RangeError("Invalid fraction digits");
+            const ordinal=type==="ordinal";
+            this.select = value => {
+                const n=+value;
+                return Number.isFinite(n) ?
+                    output(native(10,locale,ordinal,Math.abs(n),minimumFractionDigits,maximumFractionDigits)) : "other";
+            };
+            this.resolvedOptions = () => {
+                const keys=output(native(10,locale,ordinal)).split("\n");
+                const pluralCategories=["zero","one","two","few","many","other"].filter(key=>keys.includes(key));
+                return {locale,type,minimumIntegerDigits:1,minimumFractionDigits,maximumFractionDigits,pluralCategories};
+            };
         }
     }
-    return { NumberFormat, DateTimeFormat, RelativeTimeFormat, DisplayNames };
+    class DisplayNames {
+        constructor(locales, options) {
+            const type=options?.type, fallback=options?.fallback ?? "code";
+            const id=["language","region","script"].indexOf(type);
+            if (id<0 || !["code","none"].includes(fallback)) throw RangeError("Invalid display name options");
+            const locale=choose(locales);
+            this.resolvedOptions=()=>({locale,type,fallback,style:"long"});
+            this.of=value=>{
+                const code=String(value);
+                const valid=[/^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/i,/^(?:[a-z]{2}|\d{3})$/i,/^[a-z]{4}$/i][id];
+                if (code.length>84 || !valid.test(code)) throw RangeError("Invalid display name code");
+                const normalized=id===1 ? code.toUpperCase() :
+                    id===2 ? code[0].toUpperCase()+code.slice(1).toLowerCase() : code;
+                let label=native(9,locale,normalized,id);
+                if (!label && !id && (/^en(-|$)/i.test(locale) || locale===choose())) label=native(3,locale,code);
+                if (label && label.toLowerCase()!==code.toLowerCase()) return label;
+                return fallback==="code" ? normalized : undefined;
+            };
+        }
+    }
+    return { NumberFormat, DateTimeFormat, RelativeTimeFormat, DisplayNames, PluralRules, supportedValuesOf };
 }))intl"

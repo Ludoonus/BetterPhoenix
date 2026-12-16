@@ -127,7 +127,7 @@ id	name	stage	cause	pending	settings	mentions	panel
 1185	ZipPreview	waiting	none	1	-	-	absent
 1188	BetterTTS	evaluate	method	0	-	-	evaluate
 1191	ActivityFilter	completed	none	0	declared	-	controls
-1199	VoiceMessages	evaluate	global	0	-	-	evaluate
+1199	VoiceMessages	evaluate	object	0	-	-	evaluate
 1206	NotifyWhenMuted	completed	none	0	declared	-	controls
 1210	Extended Typing Sounds	completed	none	0	declared	-	rejected
 1225	ShowPing	evaluate	type	0	-	-	evaluate
@@ -137,7 +137,7 @@ id	name	stage	cause	pending	settings	mentions	panel
 1241	PeekMessageLinks	start	other	0	-	-	controls
 1243	GuildProfile	evaluate	object	0	-	-	evaluate
 1244	VoiceHub	completed	none	0	-	-	absent
-1260	ShortcutScreenshareScreen	evaluate	global	0	-	-	evaluate
+1260	ShortcutScreenshareScreen	evaluate	object	0	-	-	evaluate
 1262	BypassBlockedOrIgnored	evaluate	type	0	-	-	evaluate
 1263	FullscreenToggle	stop	method	0	declared	-	controls
 1269	NoSpotifyPause	completed	none	0	-	-	absent

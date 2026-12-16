@@ -116,6 +116,45 @@ export function hasTranslation(result) {
     result.field || result.extensionSelectors || result.controlSelectors || (result.panelSelectors && !result.panelLimited)));
 }
 
+const cssModes = ['dark', 'light', 'darker', 'midnight'];
+
+// Compare role assignments and rendered color values. An unavailable
+// compilation has no count. A valid panel-only theme has a count of zero.
+export function modeRow(entry, source, result) {
+  const row = { id: entry.id, name: entry.name, source };
+  const signatures = new Set();
+  for (const mode of cssModes) {
+    const data = result?.[mode];
+    if (data === null) { row[mode] = '-'; continue; }
+    if (!Number.isInteger(data?.roles) || data.roles < 0 || data.roles > 255 ||
+        !Array.isArray(data.colors) || data.colors.length !== roles.length ||
+        data.colors.some(value => !/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(value)))
+      throw Error('Invalid theme mode result for ' + entry.id + ' ' + mode);
+    const mapped = data.colors.map((color, i) => data.roles & (1 << i) ? color.toLowerCase() : '-');
+    signatures.add(mapped.join(','));
+    row[mode] = mapped.filter(color => color !== '-').length;
+  }
+  row.variants = signatures.size;
+  return row;
+}
+
+export function modeTable(rows) {
+  const columns = ['id', 'name', 'source', ...cssModes, 'variants'];
+  return [columns.join('\t'), ...rows.map(row => columns.map(k => row[k]).join('\t'))].join('\n') + '\n';
+}
+
+export function modeTotals(rows) {
+  const valid = (row, mode) => row[mode] !== '-';
+  return {
+    themes: rows.length,
+    compared: rows.filter(row => cssModes.filter(mode => valid(row, mode)).length >= 2).length,
+    multiplePalettes: rows.filter(row => row.variants > 1).length,
+    extraColors: rows.filter(row => valid(row, 'dark') && cssModes.some(mode => valid(row, mode) && row[mode] > row.dark)).length,
+    anyPalette: rows.filter(row => cssModes.some(mode => row[mode] > 0)).length,
+    ...Object.fromEntries(cssModes.map(mode => [mode, rows.filter(row => valid(row, mode)).length])),
+  };
+}
+
 export function themeRow(entry, local, linked, missing) {
   const useLinked = hasTranslation(linked);
   const best = useLinked ? linked : local;

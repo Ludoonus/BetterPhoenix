@@ -107,7 +107,7 @@ constexpr int kPasteImage = 402;
 constexpr int kUndoImage = 403;
 constexpr int kSave = 500;
 constexpr int kExport = 501;
-constexpr int kReport=859, kReportList=860, kReportInfo=861, kReportGo=862;
+constexpr int kReport=859, kReportList=860, kReportInfo=861, kReportGo=862, kCompareModes=948;
 constexpr int kPluginCommands=863, kCommandSearch=864, kCommandList=865;
 constexpr int kCommandInput=866, kCommandChoice=868, kCommandText=870, kCommandCopy=871, kCommandRun=872;
 constexpr int kImportFolder=873, kImportList=874, kImportAll=875, kImportNone=876, kImportCancel=877, kImportCommit=878;
@@ -150,7 +150,7 @@ constexpr std::array<int,8> kNavigationOrder={0,1,kThemes,5,2,kDiscover,3,4};
 constexpr int kLayerAdd=850, kLayerUrl=851, kLayerLink=852, kLayerList=853, kLayerToggle=854;
 constexpr int kLayerUp=855, kLayerDown=856, kLayerRemove=857, kLayerUndo=858;
 using ThemeSource = std::shared_ptr<const bp::theme_library::Source>;
-constexpr std::array<const wchar_t*,4> kCssModes={L"dark",L"light",L"darker",L"midnight"};
+constexpr auto& kCssModes=bp::theme_report::modes;
 constexpr auto& kColorNames=bp::theme_report::colorNames;
 constexpr std::array<const wchar_t*, 8> kPageNames = { L"Appearance", L"Background", L"Plugins", L"Client", L"Updates", L"Quick CSS", L"Themes", L"Discover" };
 
@@ -351,9 +351,11 @@ HICON makeIcon() {
     return icon;
 }
 
-enum class ResultKind { PluginSwitch, PluginData, ReadAddons, InstallAddons, Links, Repository, Store, StoreFile, Configure, SettingViews, Image, Scan, Refresh, Save, WatchedCss, PluginThemes, Export, Launch };
+enum class ResultKind { PluginSwitch, PluginData, ReadAddons, InstallAddons, Links, Repository, Store, StoreFile, Configure, SettingViews, Image, Scan, Refresh, Save, WatchedCss, PluginThemes, CompareModes, Export, Launch };
 struct Result {
     ResultKind kind = ResultKind::Save;
+    uint64_t reportRequest{};
+    std::optional<bp::theme_report::Report> comparison;
     bp::repository::Catalog catalog;
     bp::store::Catalog store;
     std::shared_ptr<bp::addon_import::Review> addons;
@@ -870,6 +872,7 @@ private:
     UINT dpi_ = 96;
     unsigned page_ = 0;
     std::optional<bp::theme_report::Report> report_;
+    uint64_t reportRequest_{};
     std::optional<bp::panel_inspection::Query> inspection_;
     int width_ = 1080;
     int height_ = 730;
@@ -1099,6 +1102,7 @@ private:
         button(L"Undo",kLayerUndo);
         refreshThemes(0);
         button(L"Details",kReport);
+        button(L"Compare modes",kCompareModes);
         add(L"LISTBOX",L"Theme sources",LBS_NOTIFY | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED |
             LBS_NOINTEGRALHEIGHT | WS_VSCROLL,kReportList,WS_EX_CLIENTEDGE);
         button(L"Go to line",kReportGo);
@@ -1266,8 +1270,10 @@ private:
         layoutCommands(left,content);
         move(kImportFolder,width_-304,height_-60,122,36);
         show(kImportFolder,listing);
+        // Hide the outgoing controls before showing the next page.
+        if (importReview_) layoutStore(left,content);
         layoutImport(left,content);
-        layoutStore(left,content);
+        if (!importReview_) layoutStore(left,content);
         if (report_ && !themes && page_!=5) closeReport();
         move(kReport,width_-304,height_-60,122,36);
         SetWindowTextW(control(kReport),report_ ? L"Back" : L"Details");
@@ -1275,6 +1281,9 @@ private:
         move(kReportList,left,120,content,height_-376);
         if (report_) fitReportRows();
         move(kReportInfo,left,height_-207,content,114);
+        move(kCompareModes,left+content-312,height_-249,160,34);
+        show(kCompareModes,report_.has_value());
+        if (report_) SetWindowTextW(control(kCompareModes),report_->comparing ? L"Theme details" : L"Compare modes");
         move(kReportGo,left+content-142,height_-249,142,34);
         show(kReportList,report_.has_value());
         show(kReportInfo,report_.has_value());
@@ -1842,6 +1851,16 @@ private:
         }
         try {
             switch (result->kind) {
+            case ResultKind::CompareModes: {
+                setMessage(L"");
+                if (!report_ || result->reportRequest!=reportRequest_ || !result->comparison) break;
+                cancelInspection();
+                report_=std::move(result->comparison);
+                displayReport(report_->initial);
+                layout();
+                if (GetForegroundWindow()==hwnd_) SetFocus(control(kReportList));
+                break;
+            }
             case ResultKind::PluginData:
                 setMessage(L"Verified data saved. Choose Enable to start the plugin."); break;
             case ResultKind::PluginSwitch: break; // Completed above, including transaction errors.
@@ -2072,21 +2091,21 @@ private:
     }
     void checkUpdates() {
         if (updateBusy_ || updateRestarting_ || !updatesLoaded_) return;
-        startupUpdateDue_ = false; pendingUpdate_.reset();
+        startupUpdateDue_ = false;
         setUpdateMessage(L"Checking for a new version. Available updates are downloaded and verified in the background.");
         startUpdateJob(UpdateKind::Check, [this](UpdateResult& result) {
-            result.updateCheck = updates_.check();
+            result.updateCheck = updates_.checkAndStage(result.pendingUpdate);
             result.updateSettings = updates_.settings(); result.settingsRead = true;
-            if (result.updateCheck.state == bp::updates::State::Available) updates_.stage(result.updateCheck.release);
-            result.pendingUpdate = updates_.pending();
-            if (result.updateCheck.state == bp::updates::State::Available && !result.pendingUpdate) throw std::runtime_error("The update was downloaded but could not be verified. Check again to retry.");
         });
     }
     void changeAutomaticUpdates() {
-        auto settings = updateSettings_;
-        settings.automatic = SendMessageW(control(kAutomaticUpdates), BM_GETCHECK, 0, 0) == BST_CHECKED;
-        startUpdateJob(UpdateKind::Preference, [this, settings](UpdateResult& result) {
-            updates_.saveSettings(settings); result.updateSettings = settings; result.settingsRead = true; result.updateDue = !options_.noUpdateCheck && updates_.due();
+        const bool automatic=SendMessageW(control(kAutomaticUpdates), BM_GETCHECK, 0, 0)==BST_CHECKED;
+        startUpdateJob(UpdateKind::Preference, [this, automatic](UpdateResult& result) {
+            auto settings=updates_.settings();
+            settings.automatic=automatic;
+            updates_.saveSettings(settings);
+            result.updateSettings=settings; result.settingsRead=true;
+            result.updateDue=!options_.noUpdateCheck && updates_.due();
         });
     }
     static std::wstring quoteArgument(const std::wstring& value) {
@@ -2393,16 +2412,53 @@ private:
         SetWindowTextW(control(kReportGo),row ? row->action() : L"");
         show(kReportGo,row && *row->action());
     }
+    void drawModeRow(const DRAWITEMSTRUCT& item,const bp::theme_report::Row& row,bool selected) const {
+        const auto box=item.rcItem;
+        const int height=box.bottom-box.top;
+        const int left=box.left+scale(16),right=box.right-scale(14);
+        const int start=left+scale(170);
+        const bool subtitle=height>=scale(48),source=height>=scale(72);
+        const auto ink=selected ? palette_.text : palette_.muted;
+        const auto dc=item.hDC;
+        const int title=box.top+(height-scale(22+(subtitle ? 19 : 0)+(source ? 19 : 0)))/2;
+        text(dc,row.name,{left,title,start-scale(4),title+scale(22)},strong_,selected ? palette_.accent : palette_.text);
+        if (subtitle) text(dc,row.value,{left,title+scale(22),start-scale(4),title+scale(41)},body_,ink);
+        if (source) text(dc,row.source,{left,title+scale(41),start-scale(4),title+scale(60)},small_,ink);
+        const auto& colors=report_->palettes[item.itemID];
+        if (!colors) {
+            text(dc,row.detail,{start,box.top,right,box.bottom},body_,ink);
+            return;
+        }
+        const int step=(right-start)/8;
+        const bool labels=step>=scale(54) && height>=scale(50);
+        const bool values=step>=scale(78) && height>=scale(78);
+        const int chip=std::clamp(height-scale((labels ? 22 : 0)+(values ? 21 : 0)+14),scale(14),scale(42));
+        const int y=box.top+(height-chip-scale((labels ? 22 : 0)+(values ? 21 : 0)))/2;
+        constexpr const wchar_t* compact[]{L"Rail",L"Side",L"Chat",L"Cards",L"Accent",L"Edge",L"Text",L"Muted"};
+        for (int i=0;i<8;++i) {
+            const auto x=start+i*step;
+            const int end=x+step-scale(6);
+            const auto top=y+scale(labels?22:0);
+            if (labels) text(dc,step>=scale(78) ? bp::theme_report::colorNames[i] : compact[i],
+                {x,y,end,top},small_,ink);
+            roundedRect(dc,{x,top,end,top+chip},(*colors)[i],palette_.border,scale(6));
+            if (values) text(dc,report_->codes[item.itemID][i],
+                {x,top+chip,end,top+chip+scale(21)},small_,ink);
+        }
+    }
     void fitReportRows() const {
         const HWND list=control(kReportList);
         RECT frame{},client{};
         if (!GetClientRect(list,&client) || !GetWindowRect(list,&frame) || client.bottom<scale(36)) return;
         // Leave full rows at every scale. Keep the list's outer border
         // separate from the usable height reported by the native control.
-        const int count=std::max(1,MulDiv(client.bottom,1,scale(36)));
-        const int row=client.bottom/count;
+        const bool comparison=report_ && report_->comparing;
+        const int count=comparison ? std::clamp<int>(client.bottom/scale(36),1,4)
+                                   : std::max(1,MulDiv(client.bottom,1,scale(36)));
+        const int row=std::min<int>(255,client.bottom/count);
         SendMessageW(list,LB_SETITEMHEIGHT,0,row);
-        const int remainder=client.bottom%count;
+        if (comparison && count==4) SendMessageW(list,LB_SETTOPINDEX,0,0);
+        const int remainder=client.bottom-row*count;
         if (remainder) SetWindowPos(list,nullptr,0,0,frame.right-frame.left,frame.bottom-frame.top-remainder,
             SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
     }
@@ -2440,7 +2496,25 @@ private:
         };
         displayReport(preserve(selection),preserve(top));
     }
+    void compareModes() {
+        if (!report_ || busy_ || closing_ || updateRestarting_) return;
+        if (report_->comparing) {
+            closeReport();
+            buildReport();
+            layout();
+            SetFocus(control(kReportList));
+            return;
+        }
+        // The CSS preview or navigation can invalidate this request before
+        // the worker returns. A late comparison must never reopen a report.
+        startJob(ResultKind::CompareModes,L"Comparing theme modes...",
+            [source=theme_,request=++reportRequest_](Result& result) mutable {
+                result.reportRequest=request;
+                result.comparison=bp::theme_report::compareModes(std::move(source));
+            });
+    }
     void buildReport() {
+        ++reportRequest_;
         cancelInspection();
         const auto old=report_ ? static_cast<size_t>(SendMessageW(control(kReportList),LB_GETCURSEL,0,0)) : SIZE_MAX;
         report_=bp::theme_report::inspect(theme_);
@@ -2456,6 +2530,7 @@ private:
     void closeReport() {
         if (!report_) return;
         cancelInspection();
+        ++reportRequest_;
         report_.reset();
         SendMessageW(control(kReportList),LB_RESETCONTENT,0,0);
         SetWindowTextW(control(kReportInfo),L"");
@@ -2480,6 +2555,16 @@ private:
         const auto destination=row->destination;
         const auto line=row->line, sheet=row->sheet;
         const auto role=SendMessageW(control(kReportList),LB_GETCURSEL,0,0);
+        if (destination==Destination::mode) {
+            if (!report_->comparing || busy_ || role<0 || static_cast<size_t>(role)>=kCssModes.size()) return;
+            closeReport();
+            layout();
+            const auto box=control(kCssMode);
+            SendMessageW(box,CB_SETCURSEL,role,0);
+            command(kCssMode,CBN_SELCHANGE);
+            SetFocus(box);
+            return;
+        }
         closeReport();
         page_=destination==Destination::css ? 5u : destination==Destination::theme ? kThemes : 0u;
         if (page_==kThemes && sheet) refreshThemes(sheet-1);
@@ -3762,6 +3847,7 @@ private:
             }
             return;
         }
+        if (id==kCompareModes && !busy_) { compareModes(); return; }
         if (id==kReport && !busy_) { toggleReport(); return; }
         if (id==kReportGo && !busy_) { goToReportSource(); return; }
         if (id==kReportList && report_ && !busy_) {
@@ -3978,6 +4064,11 @@ private:
             fillRect(item.hDC,bounds,pressed ? palette_.selected : palette_.control);
             if (!report_ || item.itemID>=report_->rows.size()) return;
             const auto& row=report_->rows[item.itemID];
+            if (report_->comparing && item.itemID<report_->palettes.size()) {
+                drawModeRow(item,row,pressed);
+                if (focused) DrawFocusRect(item.hDC,&bounds);
+                return;
+            }
             if (row.swatch) {
                 RECT dot=bounds;
                 dot.left+=scale(13); dot.right=dot.left+scale(18);
@@ -4218,7 +4309,7 @@ private:
     }
     void paintPage(HDC dc) {
         const int left = pageLeft(), content = pageWidth();
-        text(dc, reviewingPreferences() ? L"Review settings" : importReview_ ? L"Review add-ons" : report_ ? L"Theme details" : page_==kDiscover && storeOpen_ ? L"BetterDiscord" : page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, options_.settings ? 40 : 30, content - 215, 39), heading_, palette_.text);
+        text(dc, reviewingPreferences() ? L"Review settings" : importReview_ ? L"Review add-ons" : report_ ? (report_->comparing ? L"Compare modes" : L"Theme details") : page_==kDiscover && storeOpen_ ? L"BetterDiscord" : page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, options_.settings ? 40 : 30, content - 215, 39), heading_, palette_.text);
         const std::array<const wchar_t*, 8> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", theme_.useQuickCss ? L"Edit overrides or import a copy. Use Themes to keep the original separate." : L"Quick CSS is off. You can edit and save the code without applying it.", theme_.useQuickCss ? L"Enabled themes apply from top to bottom. Quick CSS comes last." : L"Enabled themes apply from top to bottom. Quick CSS is off.",storeOpen_ ? L"Community plugins and themes. Phoenix support varies by add-on." : L"Review add-ons before installing. You decide when to enable them." };
         if (reviewingPreferences()) label(dc,L"Import missing settings for disabled plugins. Existing values stay in place.",left,76,content);
         else if (importReview_) label(dc,L"Choose files to copy. Click a row or press Space to change your selection.",left,76,content);
@@ -4319,7 +4410,7 @@ private:
                 label(dc, native_.message, left + 170, 548, content - 180, 44);
             }
         } else if (report_) {
-            label(dc,L"Source and effect",left,height_-245,content-156,26,true,palette_.text);
+            label(dc,report_->comparing ? L"Mode colors" : L"Source and effect",left,height_-245,content-322,26,true,palette_.text);
         } else if (page_==5 || page_==kThemes) {
             if (page_==kThemes) {
                 if (theme_.layers.empty()) {

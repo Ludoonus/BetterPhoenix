@@ -3,6 +3,7 @@
 #include "../plugins/panel_limits.hpp"
 #include "../css_gradient.hpp"
 #include "../css_font.hpp"
+#include "panel_lengths.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -10,11 +11,6 @@
 #include <string_view>
 
 namespace bp::quick_css::panel {
-inline constexpr std::string_view names = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
-inline bool variable(std::string_view s) {
-    return s.starts_with("--") && s.size()>2 && s.find_first_not_of(names)==s.npos;
-}
-
 // Only emit selectors the panel matcher understands. Never turn a rejected
 // part of a compound selector into a broader match.
 struct SelectorReader {
@@ -620,16 +616,10 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     }
     if (key=="flex-basis" || key=="min-width" || key=="max-width" || key=="min-height" ||
         key=="max-height" || key=="row-gap" || key=="column-gap")
-        return (key=="flex-basis" && text=="auto") || (!text.starts_with('-') && length(text)) ? text : "";
-    if ((key=="gap" || key=="margin-inline" || key=="margin-block" ||
-         key=="padding-inline" || key=="padding-block") && !text.starts_with("var(")) {
-        std::istringstream values(text);
-        std::string token;
-        unsigned count=0;
-        while (values>>token)
-            if (++count>2 || !length(token) || (!key.starts_with("margin") && token.starts_with('-'))) return {};
-        return count ? text : "";
-    }
+        return (key=="flex-basis" && text=="auto") || LengthReader(text).list(1,false) ? text : "";
+    if (key=="gap" || key=="margin-inline" || key=="margin-block" ||
+        key=="padding-inline" || key=="padding-block")
+        return LengthReader(text).list(2,key.starts_with("margin")) ? text : "";
     if (key=="object-position") return objectPosition(text) ? text : "";
     if (key=="object-fit") return text=="fill" || text=="cover" || text=="contain" ||
         text=="none" || text=="scale-down" ? text : "";
@@ -645,7 +635,7 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
         return shadowValue(text,depth,false,key=="text-shadow") ? text : "";
     if (key.starts_with("border") && key!="border-radius") return borderValue(key,text,depth) ? text : "";
     if (key=="top" || key=="right" || key=="bottom" || key=="left")
-        return (text=="auto" || length(text)) ? text : "";
+        return (text=="auto" || LengthReader(text).list()) ? text : "";
     if (key=="position") return text=="relative" || text=="absolute" || text=="static" ? text : "";
     if (key=="overflow") return text=="hidden" || text=="clip" || text=="visible" ? text : "";
     if (key=="visibility") return text=="hidden" || text=="visible" ? text : "";
@@ -657,7 +647,7 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
         const auto result=std::from_chars(text.data(),end,n);
         return result.ec==std::errc{} && result.ptr==end && n>=-32768 && n<=32767 ? text : "";
     }
-    if (key=="line-height") return !text.starts_with('-') && length(text) ? text : "";
+    if (key=="line-height") return LengthReader(text).list(1,false) ? text : "";
     if (key=="opacity") return ratio(text,1) ? text : "";
     if (key=="text-decoration") return text=="none" || text=="underline" ? text : "";
     if (key=="filter") {
@@ -688,9 +678,10 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
         (key.ends_with("-left") || key.ends_with("-right") || key.ends_with("-top") || key.ends_with("-bottom")) &&
         key.find('-',key.find('-')+1)==key.npos;
     const bool size=spacing || edge || key=="width" || key=="height" || key=="font-size" ||
-        key=="gap" || key=="border-radius";
+        key=="border-radius";
     const bool image=key=="background-image";
     if (!custom && !content && !ink && !vectorMetric && !image && !size && key!="font-weight") return {};
+    if (size) return LengthReader(text).list(spacing ? 4 : 1,key.starts_with("margin")) ? text : "";
     if (custom && channels(text)) return text;
     if (custom && (key.find("font")!=key.npos || text.find_first_of(",\"'")!=text.npos) &&
         bp::css::fonts::Families{}.read(text,true)) return text;
@@ -723,13 +714,6 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     if (key=="font-weight")
         return text=="bold" || text=="normal" ||
             (text.size()==3 && text[0]>='1' && text[0]<='9' && text.substr(1)=="00") ? text : "";
-    if (spacing) {
-        std::istringstream list(text);
-        std::string item;
-        unsigned count=0;
-        while (list>>item) if (++count>4 || !length(item)) return {};
-        return count ? text : "";
-    }
-    return length(text) ? text : "";
+    return custom && LengthReader(text).list(1,true,true) ? text : "";
 }
 } // namespace bp::quick_css::panel

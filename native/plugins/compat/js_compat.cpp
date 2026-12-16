@@ -1603,7 +1603,6 @@ static JSValue bpCreateRealElement(JSContext* ctx, JSValueConst doc, const char*
     JS_SetPropertyStr(ctx, element, "nodeType", JS_NewInt32(ctx, 1));
     JS_SetPropertyStr(ctx, element, "tagName", JS_NewString(ctx, tag));
     JS_SetPropertyStr(ctx, element, "nodeName", JS_NewString(ctx, tag));
-    JS_SetPropertyStr(ctx, element, "dataset", JS_NewObject(ctx));
     JS_SetPropertyStr(ctx, element, "childNodes", JS_NewArray(ctx));
     JS_SetPropertyStr(ctx, element, "parentNode", JS_NULL);
     JS_SetPropertyStr(ctx, element, "ownerDocument", JS_DupValue(ctx, doc));
@@ -2445,19 +2444,23 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     // access, without starting the worker, network or media services.
     let language, languages;
     const locale = () => language ??= new Intl.NumberFormat().resolvedOptions().locale;
+    // Both clipboard spellings share the native one-action writer. Expose
+    // no read operation, general desktop IPC or privileged client handle.
+    function copyText(value) {
+        if (!globalThis.BetterPhoenixUI.copy(String(value)))
+            throw Object.assign(Error("Clipboard writes require a user action"), { name: "NotAllowedError" });
+    }
+    const desktop = Object.freeze({ clipboard: Object.freeze({ copy: copyText }) });
     const navigator = Object.freeze({
         get language() { return locale(); },
         get languages() { return languages ??= Object.freeze([locale()]); },
         platform: "Win32", userAgent: "BetterPhoenix (Windows; Win64; x64)", vendor: "",
-        clipboard: Object.freeze({
-            async writeText(value) {
-                if (!globalThis.BetterPhoenixUI.copy(String(value)))
-                    throw Object.assign(Error("Clipboard writes require a user action"), { name: "NotAllowedError" });
-            }
-        })
+        clipboard: Object.freeze({ async writeText(value) { copyText(value); } })
     });
-    for (const scope of new Set([globalThis, window]))
+    for (const scope of new Set([globalThis, window])) {
         Object.defineProperty(scope, "navigator", { configurable: true, value: navigator });
+        Object.defineProperty(scope, "DiscordNative", { configurable: true, value: desktop });
+    }
     window.requestAnimationFrame = globalThis.requestAnimationFrame;
     window.cancelAnimationFrame = globalThis.cancelAnimationFrame;
 )JS"
