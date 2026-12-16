@@ -6,6 +6,7 @@
         button(L"Browse Vencord",kStoreVencord);
         button(L"Choose files…",kStoreFiles);
         button(L"Choose folder…",kStoreFolder);
+        button(L"Import settings…",kStorePreferences);
         const auto search=add(L"EDIT",L"",ES_AUTOHSCROLL,kStoreSearch,WS_EX_CLIENTEDGE);
         SendMessageW(search,EM_SETLIMITTEXT,128,0);
         SendMessageW(search,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"Search names, authors and descriptions"));
@@ -19,7 +20,7 @@
         button(L"Download for review",kStoreReview);
         button(L"Back",kStoreBack);
         button(L"Refresh",kStoreRefresh);
-        for (int id=kStoreBrowse;id<=kStoreFolder;++id)
+        for (int id=kStoreBrowse;id<=kStorePreferences;++id)
             SendMessageW(control(id),WM_SETFONT,reinterpret_cast<WPARAM>(body_),TRUE);
         storeControls_=true;
         sizeStore();
@@ -39,8 +40,11 @@
         const int width=(content-16)/2;
         move(kStoreBrowse,left+20,258,width-40,40);
         move(kStoreVencord,left+width+36,258,content-width-56,40);
-        move(kStoreFiles,left+20,444,152,38);
-        move(kStoreFolder,left+184,444,160,38);
+        const int action=(content-64)/3;
+        move(kStoreFiles,left+20,444,action,38);
+        move(kStoreFolder,left+32+action,444,action,38);
+        move(kStorePreferences,left+44+2*action,444,content-64-2*action,38);
+        show(kStorePreferences,landing);
         show(kStoreFiles,landing);
         show(kStoreFolder,landing);
         show(kStoreBrowse,landing);
@@ -173,6 +177,8 @@
             } else if (id==kStoreFiles) {
                 reviewStoreFiles(chooseAddons(L"Choose plugins or themes",
                     L"Plugins and themes\0*.plugin.js;*.css;*.zip\0BetterDiscord plugins\0*.plugin.js\0CSS themes\0*.css\0ZIP archives\0*.zip\0\0",true));
+            } else if (id==kStorePreferences) {
+                choosePreferences();
             } else if (id==kStoreFolder) {
                 chooseAddonFolder();
             } else if (id==kStoreVencord) {
@@ -262,7 +268,7 @@
             roundedRect(dc,rect(left,335,content,166),palette_.card,palette_.border,scale(20));
             text(dc,L"From your computer",rect(left+20,352,content-40,28),section_,palette_.text);
             label(dc,L"Choose a plugin, a CSS theme or a ZIP. You can also drop files here.",left+20,384,content-40);
-            label(dc,L"Moving from BetterDiscord? Choose its folder to review both plugins and themes.",
+            label(dc,L"Already installed plugins? Import settings from BetterDiscord or Vencord JSON.",
                 left+20,406,content-40,22);
             return;
         }

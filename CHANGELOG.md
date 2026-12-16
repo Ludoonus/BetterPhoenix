@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.47 — 2026-12-16
+
+- Review selected BetterDiscord and Vencord settings files in Discover. Open Vencord Quick CSS separately for preview.
+- Translate more linked styles and choose whether to keep a theme that lost a stylesheet.
+- Reduce CSS matching work on large plugin forms while preserving live state and the execution budget.
+- [Release notes and test results](docs/releases/v0.1.47.md)
+
 ## 0.1.46 — 2026-12-16
 
 - Import files or folders directly from Discover. Switch pages from the keyboard in Discord settings.

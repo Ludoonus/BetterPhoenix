@@ -4,7 +4,7 @@ Windows x64 · 12 December 2026 · Based on commit `701810b` and the working cha
 
 ## What the user should experience
 
-Download a portable release. Open BetterPhoenix. It finds the installed native Discord Phoenix build and offers **Connect Phoenix**. Choose a photo, drag it into position, change the sidebar, paste Quick CSS and see the result in Discord. Add a theme or plugin without rebuilding anything. Turn it off and Discord immediately returns to the previous appearance and behavior. Close the editor. Keep the customization and the performance of the native client.
+Download a portable release. Open BetterPhoenix. It finds the installed native Discord Phoenix build and offers **Install and open**. Open **User Settings → BetterPhoenix** in Discord. Choose a photo, drag it into position, change the sidebar, paste Quick CSS and see the result in Discord. Add a theme or plugin without rebuilding anything. Turn it off and Discord immediately returns to the previous appearance and behavior. Close the editor. Keep the customization and the performance of the native client.
 
 **The goal is plug-and-play compatibility with the full BetterDiscord and Vencord ecosystems on native Rust Phoenix.** Install the original plugin or theme without editing it, building it by hand or asking its author for a Phoenix version. Preserve its original interface, positioning, styling, interactions, settings and behavior. BetterPhoenix supplies the shared environment the addon expects. The original addon supplies its own UI and logic.
 
@@ -144,6 +144,8 @@ The [original date and time picker](docs/VENCORD_COMPAT.md#local-date-and-time-c
 
 ### M7 · Expand coverage by common capability
 
+[Settings migration](docs/GETTING_STARTED.md#import-plugin-settings) now supports selected BetterDiscord config files and Vencord JSON backups. The original Vencord editor and a BetterDiscord test plugin verified the saved values. The [form benchmark](docs/PERFORMANCE.md#large-plugin-settings-forms) covers repeated selector work in a large editor.
+
 The [switch trials](docs/research/COMMUNITY_COVERAGE.md#test-a-setting) cover 78 original disabled editors and 27 running entries. [Canvas rendering](docs/LOCAL_PLUGINS.md#draw-local-images), grouped library settings, shared theme selectors and in-app color inheritance now have native tests. Keep lifecycle, editor, persistence and live feature results separate. The next integration checks need authoritative Phoenix menus and layout slots. Continue to expose unmet dependencies in Discover.
 
 [The installed host](docs/IMPLEMENTATION_STATUS.md#setup-and-discord-user-settings) now places the eight settings pages inside Discord User Settings on a supported Windows layout. [Component lookups](docs/LOCAL_PLUGINS.md#find-shared-components) and [layout observers](docs/LOCAL_PLUGINS.md#watch-a-plugin-document) work on the worker’s own UI. A move between test stages in the [community inventory](docs/research/BETTERDISCORD_RUNTIME.tsv) does not qualify an add-on for end-to-end support.
@@ -222,7 +224,7 @@ Alternate five stock and five modified runs on the same build, display, driver, 
 - Rehearse the upgrade from the existing eight-file updater. If necessary ship a bridge version the old updater accepts before switching manifest formats. Test altered downloads, interruption, locked binaries, restart, incompatible plugins, rollback and recovery after a Phoenix update. Keep automatic checks, manual checks, opt-out and a clear restart prompt. Verify release origin and integrity. Keep third-party addon updates separate.
 - Keep project-owned code and branding Apache-2.0. Review licenses and distribution terms for QuickJS-NG, Oneko, Vencord sources, assets and all shipped dependencies. Preserve required notices and source information. Do not represent vendored work as Apache-licensed by default.
 - Verify the actual extracted release on a clean Windows profile, including missing Phoenix, correct build selection, first connection, wallpaper, supported CSS, bundled and custom plugin discovery, disable, uninstall and normal launch. Ensure the runtime process tree and shipped files contain no web engine.
-- Generate feature claims from verified results. Update README, installation instructions, compatibility docs, troubleshooting, release notes and rollback instructions. Publish the precompiled ZIP, manifest and checksums only after the appropriate gates pass.
+- Generate feature claims from verified results. Update README, installation instructions, compatibility docs, troubleshooting, release notes and rollback instructions. Publish a single precompiled Windows ZIP after the appropriate gates pass. Keep the update manifest inside the ZIP. Verify the download against the GitHub asset digest.
 
 ### Execution checklist
 

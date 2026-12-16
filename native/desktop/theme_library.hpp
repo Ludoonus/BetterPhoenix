@@ -81,13 +81,14 @@ inline std::shared_ptr<const Source> remote(std::string_view address) {
 // Preserve the entry response before the resolver removes its BOM or
 // expands relative URLs. A new snapshot is committed only after validation.
 inline std::shared_ptr<const Source> refresh(const Source& old,const linked_css::Hosts& approved,
-                                             const linked_css::Fetch& fetch,linked_css::Hosts* pending=nullptr) {
+                                             const linked_css::Fetch& fetch,linked_css::Hosts* pending=nullptr,
+                                             linked_css::Missing* missing=nullptr) {
     auto updated=std::make_shared<Source>(old);
     auto result=linked_css::expand(old.request(),approved,[&](const linked_css::Link& link,size_t limit) {
         auto bytes=fetch(link,limit);
         if (!old.url.empty() && link.url()==old.url) updated->original=bytes;
         return bytes;
-    },old.imports);
+    },old.imports,missing);
     if (pending) *pending=std::move(result.unapproved);
     updated->snapshot=std::move(result.css);
     return updated;
@@ -104,6 +105,7 @@ struct Review {
     std::shared_ptr<const Source> source;
     linked_css::Hosts pending;
     linked_css::Hosts approved;
+    linked_css::Missing missing;
     std::map<std::string,std::string> responses;
 
     std::shared_ptr<const Source> load(const linked_css::Hosts& confirmed,const linked_css::Fetch& network) {
@@ -118,7 +120,7 @@ struct Review {
             if (bytes.size()>limit) throw std::runtime_error("Keep theme styles within 3 MiB.");
             responses.emplace(url,bytes);
             return bytes;
-        },&pending);
+        },&pending,&missing);
         if (approved.size()+pending.size()>8)
             throw std::runtime_error("A theme can load stylesheets from up to eight sites.");
         return result;

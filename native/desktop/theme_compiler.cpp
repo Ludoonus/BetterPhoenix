@@ -35,8 +35,41 @@ static void printPanel(const bp::quick_css::Result& result) {
               << result.skipped << " skipped\n";
 }
 
+// Inventory the exact leading imports a source can request. Reading raw
+// CSS here never resolves a reference against the snapshot directory.
+static void listImports(const bp::fs::path& file,const wchar_t* base) {
+    auto source=bp::theme_source::detail::Reader::localCss(file,bp::theme_source::maxBytes);
+    if (source.starts_with("\xef\xbb\xbf")) source.erase(0,3);
+    if (source.find('\0')!=source.npos) throw std::runtime_error("Invalid stylesheet.");
+    (void)bp::wide(source);
+    std::optional<bp::linked_css::Link> parent;
+    if (base) {
+        parent=bp::linked_css::link(bp::utf8(base));
+        if (!parent) throw std::runtime_error("Invalid stylesheet parent.");
+    }
+    std::set<std::string> links;
+    bp::linked_css::eachImport(source,nullptr,[&](size_t,size_t,const std::string& name,bp::css_media::Scheme scheme,size_t) {
+        if (scheme==bp::css_media::Scheme::unsupported) return;
+        if (auto url=bp::linked_css::link(name,parent ? &*parent : nullptr)) links.insert(url->url());
+        if (links.size()>64) throw std::runtime_error("Too many stylesheet imports.");
+    });
+    std::cout<<'[';
+    bool first=true;
+    for (const auto& url:links) {
+        if (!first) std::cout<<',';
+        first=false;
+        // link() admits neither quotes, backslashes nor control characters.
+        std::cout<<'"'<<url<<'"';
+    }
+    std::cout<<"]\n";
+}
+
 int wmain(int argc, wchar_t** argv) {
     try {
+        if ((argc==3 || argc==4) && std::wstring_view(argv[1])==L"--imports") {
+            listImports(argv[2],argc==4 ? argv[3] : nullptr);
+            return 0;
+        }
         const bool panel=argc==3 && std::wstring_view(argv[1])==L"--panel";
         const bool effects=argc>=3 && std::wstring_view(argv[1])==L"--wallpaper-filters";
         const bool wallpaper=effects || (argc>=3 && std::wstring_view(argv[1])==L"--wallpaper");
@@ -62,10 +95,12 @@ int wmain(int argc, wchar_t** argv) {
             }
             size_t imports=0,skippedImports=0;
             if (!files.empty()) {
+                bp::linked_css::Missing missing;
                 auto snapshot=bp::linked_css::expand(sheet.css,hosts,[&](const auto& link,size_t remaining) {
                     const auto it=files.find(link.url());
                     if (it==files.end()) throw std::runtime_error("Missing linked stylesheet snapshot.");
                     const auto& path=it->second;
+                    if (coverage && path==L"--missing") throw bp::linked_css::MissingSheet("Recorded missing CSS.");
                     if (!bp::fs::is_regular_file(path)) throw std::runtime_error("Invalid stylesheet snapshot.");
                     if (bp::fs::file_size(path)>remaining) throw std::runtime_error("Combined CSS exceeds 3 MiB.");
                     std::ifstream input(path,std::ios::binary|std::ios::ate);
@@ -75,7 +110,7 @@ int wmain(int argc, wchar_t** argv) {
                     input.seekg(0);
                     if (!input.read(text.data(),size)) throw std::runtime_error("Incomplete stylesheet snapshot.");
                     return text;
-                },sheet.imports);
+                },sheet.imports,coverage ? &missing : nullptr);
                 imports=snapshot.loaded;
                 skippedImports=snapshot.skipped;
                 sheet.css=std::move(snapshot.css);

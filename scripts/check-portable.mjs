@@ -255,6 +255,8 @@ try {
         { cwd: folder, env: environment, windowsHide: true, timeout: 40000, maxBuffer: 65536 });
       if (!result.stdout.includes('PASS Discover file and folder dialogs, mixed review, cancel without installing or starting plugins'))
         throw Error('Discover could not review local add-ons from the extracted desktop.');
+      if (!result.stdout.includes('PASS Discover reviewed disabled plugin settings, cancelled, preserved files and verified BdApi.Data after enable'))
+        throw Error('The extracted app did not preserve the reviewed plugin settings.');
       console.log(result.stdout.trim());
     }
     {
@@ -325,6 +327,14 @@ try {
       if (!configured.stdout.includes('PASS disabled original Vencord editor consent, native input, saved rules, fresh process, worker exit and unchanged source'))
         throw Error('Vencord settings-only verification failed.');
       console.log(configured.stdout.trim());
+      if (args.includes('--settings-picker')) {
+        const imported = await isolated('vc-backup', 'Vencord.zip', repository);
+        const migrated = await execute(ui, [imported.manager, '--migrate-settings'],
+          { cwd: imported.folder, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
+        if (!migrated.stdout.includes('PASS Vencord backup in original disabled editor after restart and separate Quick CSS preview and save'))
+          throw Error('Vencord backup migration verification failed.');
+        console.log(migrated.stdout.trim());
+      }
     }
     if (notificationTheme) {
       const compiler = path.join(path.dirname(ui), 'theme-compiler.exe');

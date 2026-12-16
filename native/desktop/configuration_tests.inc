@@ -16,7 +16,7 @@ HWND configurationPanel(DWORD pid,HWND owner) {
         bp::window_order::directlyBehind(sample.dialog,sample.shade) ? sample.dialog : nullptr;
 }
 
-void verifyConfiguration(const fs::path& exe) {
+void verifyConfiguration(const fs::path& exe,bool migrate=false) {
     ConfigurationApartment initialized;
     const auto root=exe.parent_path(),data=root/L"data",archive=root/L"Vencord.zip";
     require(root.filename().wstring().starts_with(L"portable-") && fs::canonical(root)==root &&
@@ -34,6 +34,28 @@ void verifyConfiguration(const fs::path& exe) {
             text(control(app,818))==L"Configure" && text(control(app,811))==L"Enable" &&
             workers(app,exe).empty();
     };
+    if (migrate) {
+        const auto backup=root/L"Backup.json";
+        std::ofstream(backup)<<R"json({"settings":{"plugins":{"TextReplace":{"enabled":true,"stringRules":[{"find":"brb","replace":"be right back","onlyIfIncludes":"","name":""}]}}},"quickCss":":root{--accent:#112233}"})json";
+        const auto bytes=pluginBytes(backup);
+        const Model model(data);
+        click(app,107);
+        chooseTestFile(app,920,backup);
+        wait(app,[&]{return IsWindowVisible(GetDlgItem(app.window,874)) && IsWindowEnabled(control(app,878));},
+            "Vencord backup did not match the installed plugin");
+        require(send(control(app,874),LB_GETSELCOUNT)==1 && workers(app,exe).empty(),"Backup started a worker");
+        click(app,878);
+        wait(app,disabled,"Import did not leave Vencord off");
+        require(model.load().quickCss.empty(),"Plugin settings changed Quick CSS");
+        click(app,105);
+        chooseTestFile(app,821,backup);
+        wait(app,[&]{return text(control(app,820))==L":root{--accent:#112233}";},"Missing Quick CSS preview");
+        require(model.load().quickCss.empty() && workers(app,exe).empty(),"Preview saved or started plugins");
+        save(app,model,[](const Theme& t){return t.quickCss==":root{--accent:#112233}";});
+        require(pluginBytes(backup)==bytes,"Original backup changed");
+        click(app,102);
+        wait(app,disabled,"Quick CSS changed plugin state");
+    }
     wait(app,disabled,"The new plugin should be configurable and off");
     answerPrompt(app,818,L"Configure plugin",source.filename().c_str(),IDNO);
     require(disabled(),"Cancelling ran the disabled module");
@@ -66,13 +88,13 @@ void verifyConfiguration(const fs::path& exe) {
             auto [reader,child]=findDialogControl(dialog,name);
             require(reader->accDoDefaultAction(child)==S_OK,"No accessible editor action");
         };
-        press(pass ? L"Rule 1 - brb" : L"Empty Rule 1");
+        press((pass || migrate) ? L"Rule 1 - brb" : L"Empty Rule 1");
         const auto type=[&](const wchar_t* label,const wchar_t* value) {
             press(label);
             typeOwnedField(app,pid,dialog,value);
             settled();
         };
-        if (!pass) {
+        if (!pass && !migrate) {
             type(L"The text to replace",L"brb");
             type(L"The text to replace the found text with",L"be right back");
         } else {
@@ -92,7 +114,8 @@ void verifyConfiguration(const fs::path& exe) {
             original==pluginBytes(source) && repository::verified(pluginBytes(archive)),"Changed module or editor close state");
         close(app);
     }
-    std::puts("PASS disabled original Vencord editor consent, native input, saved rules, fresh process, worker exit and unchanged source");
+    if (migrate) std::puts("PASS Vencord backup in original disabled editor after restart and separate Quick CSS preview and save");
+    else std::puts("PASS disabled original Vencord editor consent, native input, saved rules, fresh process, worker exit and unchanged source");
 }
 
 void verifyDisabledDemo(const fs::path& exe) {

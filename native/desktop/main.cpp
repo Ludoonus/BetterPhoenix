@@ -21,7 +21,7 @@
 #include "plugin_options.hpp"
 #include "plugin_details.hpp"
 #include "command_view.hpp"
-#include "addon_import.hpp"
+#include "plugin_preferences.hpp"
 #include "betterdiscord_catalog.hpp"
 #include <shlobj.h>
 #include <wrl/client.h>
@@ -144,7 +144,7 @@ constexpr int kToggleCss = 884, kWatchCss = 885;
 constexpr unsigned kThemes=6,kDiscover=7;
 constexpr int kStoreBrowse=910,kStoreVencord=911,kStoreSearch=912,kStoreKind=913;
 constexpr int kStoreList=914,kStoreReview=915,kStoreBack=916,kStoreRefresh=917;
-constexpr int kStoreFiles=918,kStoreFolder=919;
+constexpr int kStoreFiles=918,kStoreFolder=919,kStorePreferences=920;
 constexpr std::array<int,8> kNavigationOrder={0,1,kThemes,5,2,kDiscover,3,4};
 constexpr int kLayerAdd=850, kLayerUrl=851, kLayerLink=852, kLayerList=853, kLayerToggle=854;
 constexpr int kLayerUp=855, kLayerDown=856, kLayerRemove=857, kLayerUndo=858;
@@ -1831,6 +1831,24 @@ private:
                         reviewTheme(result->review,result->previousTheme);
                         return;
                     }
+                    if (const auto& missing=result->review->missing; !missing.empty()) {
+                        std::wstring prompt=L"Some linked stylesheets are no longer available.\n";
+                        for (const auto& url:missing) {
+                            if (prompt.size()>430 || prompt.size()+url.size()>630) {
+                                prompt+=L"\nSee the original theme for all links.";
+                                break;
+                            }
+                            prompt+=L"\n"+bp::wide(url);
+                        }
+                        prompt+=L"\n\nUse the remaining styles? Choose No to keep your current copy.";
+                        if (MessageBoxW(hwnd_,prompt.c_str(),L"Missing theme files",
+                                        MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES) {
+                            setMessage(L"Kept your current theme. No styles were replaced.");
+                            refreshEnabled();
+                            break;
+                        }
+                        if (busy_ || closing_ || updateRestarting_) return;
+                    }
                     installTheme(result->updatedTheme,result->previousTheme);
                     if (!result->previousTheme) SetWindowTextW(control(kLayerUrl),L"");
                     break;
@@ -2746,13 +2764,17 @@ private:
     void loadCss(bp::fs::path file = {},bool library=false) {
         library=library || page_==kThemes;
         if (file.empty()) {
-            const auto paths=chooseAddons(library ? L"Add themes" : L"Open Quick CSS",L"CSS themes and ZIPs\0*.css;*.zip\0\0",library);
+            const auto paths=chooseAddons(library ? L"Add themes" : L"Choose Quick CSS or a Vencord backup",
+                library ? L"CSS themes and ZIPs\0*.css;*.zip\0\0" :
+                L"Quick CSS, themes and backups\0*.css;*.zip;*.json\0Vencord backup\0*.json\0CSS themes and ZIPs\0*.css;*.zip\0\0",library);
             if (paths.empty()) return;
             if (paths.size()>1) { reviewAddons(paths); return; }
             file=paths.front();
         }
         try {
             if (!_wcsicmp(file.extension().c_str(),L".zip")) openArchive(file,bp::PluginArchive::Filter::themes,library);
+            else if (!library && !_wcsicmp(file.extension().c_str(),L".json"))
+                previewCss(bp::plugin_preferences::quickCss(file),false);
             else previewCss(bp::theme_source::read(file),library);
         } catch (const std::exception& error) { setMessage(bp::wide(error.what()), true); }
     }
@@ -3648,7 +3670,7 @@ private:
             return;
         }
         if (updateRestarting_ && id != kOpenFiles) return;
-        if (id>=kStoreBrowse && id<=kStoreFolder) { storeCommand(id,notification); return; }
+        if (id>=kStoreBrowse && id<=kStorePreferences) { storeCommand(id,notification); return; }
         if (id==kImportFolder && !busy_ && !importReview_) { chooseAddonFolder(); return; }
         if (importReview_ && id!=kOpenFiles) {
             if (busy_) return;
@@ -4121,9 +4143,10 @@ private:
             text(dc, L"DESKTOP", rect(26, 68, 158, 18), small_, palette_.muted);
         }
         const int left = pageLeft(), content = pageWidth();
-        text(dc, importReview_ ? L"Review add-ons" : report_ ? L"Theme details" : page_==kDiscover && storeOpen_ ? L"BetterDiscord" : page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, options_.settings ? 40 : 30, content - 215, 39), heading_, palette_.text);
+        text(dc, reviewingPreferences() ? L"Review settings" : importReview_ ? L"Review add-ons" : report_ ? L"Theme details" : page_==kDiscover && storeOpen_ ? L"BetterDiscord" : page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, options_.settings ? 40 : 30, content - 215, 39), heading_, palette_.text);
         const std::array<const wchar_t*, 8> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", theme_.useQuickCss ? L"Edit overrides or import a copy. Use Themes to keep the original separate." : L"Quick CSS is off. You can edit and save the code without applying it.", theme_.useQuickCss ? L"Enabled themes apply from top to bottom. Quick CSS comes last." : L"Enabled themes apply from top to bottom. Quick CSS is off.",storeOpen_ ? L"Community plugins and themes. Phoenix support varies by add-on." : L"Review add-ons before installing. You decide when to enable them." };
-        if (importReview_) label(dc,L"Choose files to copy. Click a row or press Space to change your selection.",left,76,content);
+        if (reviewingPreferences()) label(dc,L"Import missing settings for disabled plugins. Existing values stay in place.",left,76,content);
+        else if (importReview_) label(dc,L"Choose files to copy. Click a row or press Space to change your selection.",left,76,content);
         else if (report_) label(dc,report_->summary,left,76,content);
         else if (page_==5 && cssWatch_.active()) label(dc,L"Watching  "+cssWatch_.path().filename().wstring()+
             L"   ·   Save in your editor to apply changes.",left,76,content);
@@ -4461,6 +4484,14 @@ private:
             }
             if (importReview_) closeImport();
             if (report_) { closeReport(); layout(); }
+            if (page_==kDiscover && !storeOpen_ && std::all_of(paths.begin(),paths.end(),[](const auto& path) {
+                    const auto file=path.filename();
+                    return !_wcsicmp(path.extension().c_str(),L".json") && file!=L"plugin.json" &&
+                        file!=L"manifest.json" && file!=L"package.json";
+                })) { choosePreferences(std::move(paths)); return 0; }
+            if (page_==5 && paths.size()==1 && !_wcsicmp(paths.front().extension().c_str(),L".json")) {
+                loadCss(paths.front()); return 0;
+            }
             if (page_==kDiscover && (paths.size()>1 || bp::bd::script(paths.front()) ||
                 !_wcsicmp(paths.front().extension().c_str(),L".css") ||
                 !_wcsicmp(paths.front().extension().c_str(),L".zip"))) {

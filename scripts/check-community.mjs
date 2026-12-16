@@ -23,14 +23,24 @@ function run(tool, params) {
   }));
 }
 
+// Compare the offline pin list with the same leading-import reader used by
+// the app. New URLs are reported for review and never fetched automatically.
+function checkImports(pin) {
+  const file = path.join(cache, cacheName(pin));
+  const actual = run('theme-compiler', ['--imports', file, ...(pin.id ? [] : [pin.url])]);
+  const expected = pin.imports.map(i => stylesheets[i].url).sort();
+  if (expected.length !== actual.length || expected.some((url, i) => actual[i] !== url))
+    throw Error('Review the changed CSS links for ' + cacheName(pin) + ' using theme-compiler --imports.');
+}
+
 function inspectTheme(filename, dependencies = []) {
   try {
     return run('theme-compiler', ['--coverage', filename,
-      ...dependencies.flatMap(pin => [pin.url, path.join(cache, cacheName(pin))])]);
+      ...dependencies.flatMap(pin => [pin.url, pin.unavailable === 'missing' ? '--missing' : path.join(cache, cacheName(pin))])]);
   } catch (error) {
     if (error.status !== 1) throw error;
     const reason = error.stderr?.trim();
-    if (reason === 'Missing linked stylesheet snapshot.') return { error: 'missing-import' };
+    if (reason === 'Missing linked stylesheet snapshot.' || reason === 'Could not find any of the requested stylesheets.') return { error: 'missing-import' };
     if (reason === 'Combined CSS exceeds 3 MiB.') return { error: 'size-limit' };
     if (/^CSS line \d+\./.test(reason)) return { error: 'parse-error' };
     throw error;
@@ -53,7 +63,10 @@ if (args.fetch) {
 const rows = [];
 const dir = await mkdtemp(path.join(build, 'community-'));
 try {
-  for (const pin of stylesheets) if (!pin.unavailable) await snapshot(cache, pin);
+  for (const pin of stylesheets) if (!pin.unavailable) {
+    await snapshot(cache, pin);
+    checkImports(pin);
+  }
   for (const entry of sources) {
     const original = await snapshot(cache, entry);
     if (entry.type === 'plugin') {
@@ -64,9 +77,10 @@ try {
     }
     const filename = path.join(dir, entry.id + '.theme.css');
     await writeFile(filename, original, { flag: 'wx' });
-    const { sheets, unavailable } = importsFor(entry, stylesheets);
+    checkImports(entry);
+    const { sheets, unavailable, missing } = importsFor(entry, stylesheets);
     const local = inspectTheme(filename);
-    const linked = sheets.length ? inspectTheme(filename, sheets) : null;
+    const linked = sheets.length ? inspectTheme(filename, [...sheets, ...missing]) : null;
     rows.push(themeRow(entry, local, linked, unavailable));
   }
 } finally { await rm(dir, { recursive: true }); }

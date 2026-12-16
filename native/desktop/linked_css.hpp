@@ -48,9 +48,17 @@ inline std::optional<Link> link(std::string_view name,const Link* parent=nullptr
         host=parent->host;
         if (!name.starts_with('/')) path=parent->path.substr(0,parent->path.rfind('/')+1);
     }
-    if (name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/_.-~")!=name.npos)
-        return {};
-    path+=name;
+    // The authority is already checked. Theme filenames often contain
+    // spaces, a plus sign or a package revision. Permit one spelling of
+    // an escaped space without decoding arbitrary URL separators.
+    for (size_t i=0;i<name.size();++i) {
+        const char c=name[i];
+        if (c==' ') path+="%20";
+        else if (c=='%' && name.substr(i,3)=="%20") { path+="%20"; i+=2; }
+        else if ((c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') ||
+                 std::string_view("/_.-~+@&").find(c)!=name.npos) path+=c;
+        else return {};
+    }
     if (path.size()>2048 || path.ends_with('/')) return {};
     const auto suffix=[&](std::string_view ext) {
         return path.size()>ext.size() && word(std::string_view(path).substr(path.size()-ext.size()),ext);
@@ -123,6 +131,10 @@ inline Hosts origins(const std::string& source,const theme_source::ImportPlan& p
     return hosts;
 }
 
+// A review can recover from a missing public stylesheet. Cancellation,
+// transport, policy and size failures always abort the transaction.
+struct MissingSheet : std::runtime_error { using std::runtime_error::runtime_error; };
+using Missing=std::set<std::string>;
 using Fetch=std::function<std::string(const Link&,size_t)>;
 struct Snapshot {
     std::string css;
@@ -131,14 +143,14 @@ struct Snapshot {
 };
 
 inline Snapshot expand(const std::string& source,const Hosts& approved,const Fetch& fetch,
-                       const theme_source::ImportPlan& plan={}) {
+                       const theme_source::ImportPlan& plan={},Missing* missing=nullptr) {
     if (source.size()>maxBytes || approved.empty() || approved.size()>8)
         throw std::runtime_error("Choose up to eight sites and 3 MiB of CSS.");
     Snapshot result;
     std::map<std::string,std::string> cache;
     std::set<std::string> active;
     const auto localFiles=plan.matches(source) ? plan.files : 0;
-    size_t received=source.size();
+    size_t received=source.size(),attempts=0;
     auto append=[&](std::string_view part) {
         if (part.size()>maxBytes-result.css.size()) throw std::runtime_error("Combined CSS exceeds 3 MiB.");
         result.css+=part;
@@ -163,14 +175,18 @@ inline Snapshot expand(const std::string& source,const Hosts& approved,const Fet
                 }
                 return;
             }
-            if (depth+localDepth>=12 || localFiles + ++result.loaded>64)
+            if (depth+localDepth>=12 || localFiles + ++attempts>64)
                 throw std::runtime_error("Keep linked CSS within 12 levels and 64 imports.");
             const auto url=target->url();
             if (!active.insert(url).second) throw std::runtime_error("Circular stylesheet import on "+target->host+".");
             auto [it,inserted]=cache.try_emplace(url);
-            if (inserted) {
+            if (inserted && !(missing && missing->contains(url))) {
                 auto& data=it->second;
-                data=fetch(*target,maxBytes-received);
+                try { data=fetch(*target,maxBytes-received); }
+                catch (const MissingSheet&) {
+                    if (!missing) throw;
+                    missing->insert(url);
+                }
                 if (data.size()>maxBytes-received || data.find('\0')!=data.npos)
                     throw std::runtime_error("Use up to 3 MiB of UTF-8 CSS.");
                 received+=data.size();
@@ -178,6 +194,16 @@ inline Snapshot expand(const std::string& source,const Hosts& approved,const Fet
                 (void)wide(data);
             }
             append(std::string_view(text).substr(copied,start-copied));
+            if (missing && missing->contains(url)) {
+                // Discard the import token, including relative paths. A
+                // cached theme must never retry it as a local path.
+                ++result.skipped;
+                append("/* Missing stylesheet from https://"); append(target->host); append(" */\n");
+                active.erase(url);
+                copied=end;
+                return;
+            }
+            ++result.loaded;
             append("/* Begin "); append(url); append(" */\n");
             append(css_media::open(scheme));
             self(self,it->second,&*target,depth+localDepth+1);
@@ -196,6 +222,7 @@ inline Snapshot expand(const std::string& source,const Hosts& approved,const Fet
         });
     };
     visit(visit,source,nullptr,0);
+    if (!result.loaded && missing && !missing->empty()) throw MissingSheet("Could not find any of the requested stylesheets.");
     if (!result.loaded) throw std::runtime_error("No approved CSS links found.");
     return result;
 }

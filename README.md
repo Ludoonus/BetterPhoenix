@@ -30,6 +30,8 @@ BetterPhoenix brings themes, Quick CSS and a growing set of original BetterDisco
 
 Launch Discord with the shortcut or **betterphoenix.exe**. Keep the **data** folder next to the app. The tray icon keeps your plugins active after you close Settings. Right-click it for **Manage installation…** or **Quit BetterPhoenix**. With a visible plugin panel, open **Plugins** and look for **Attached to Phoenix**. If panels trail behind the window, choose **Sync panels…** and follow the [connection steps](docs/GETTING_STARTED.md#2-connect).
 
+Moving from BetterDiscord or Vencord? Add your plugins first. Use [**Discover → Import settings…**](docs/GETTING_STARTED.md#import-plugin-settings) to review existing preferences. Vencord backups can also supply Quick CSS.
+
 Already installed? Choose **Updates → Check now**, then **Restart to update**. Afterward, [reconnect once](docs/GETTING_STARTED.md#2-connect) to load the new renderer. For v0.1.4 or earlier, [move to the new ZIP once](docs/UPDATES.md#upgrade-from-v014-or-earlier).
 
 ## Make it yours
@@ -46,7 +48,7 @@ Already installed? Choose **Updates → Check now**, then **Restart to update**.
 | [Title bar](docs/LOCAL_PLUGINS.md#use-vencord-toolbox) | Enable **VencordToolbox** to change themes and plugin settings from the button beside Inbox. |
 | [Text actions](docs/LOCAL_PLUGINS.md#review-selected-text) | Open a local draft, or choose a shortcut to review a selection before a plugin receives it. |
 
-[![Discover in Discord User Settings with Quick CSS applied, showing both add-on catalogs and file import](assets/screenshots/user-settings.png)](docs/LOCAL_PLUGINS.md)
+[![Discover in Discord User Settings with Quick CSS applied, showing both catalogs and Import settings](assets/screenshots/user-settings.png)](docs/GETTING_STARTED.md#import-plugin-settings)
 
 Use a [theme’s wallpaper effects](docs/GETTING_STARTED.md#wallpaper-filters) or [give a plugin a shortcut](docs/LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut). Each approved shortcut belongs to one plugin file and works while the selected Phoenix window has focus. [Set up an original Vencord keyboard listener](docs/LOCAL_PLUGINS.md#vencord-keyboard-listeners).
 
@@ -59,7 +61,7 @@ BetterPhoenix runs original plugin code in separate QuickJS workers. New install
 **BetterDiscord** · Open **Discover → Browse BetterDiscord** to filter by test result. Results follow the exact tested revision. A changed file shows as **Untested**.
 
 - Of [221 BetterDiscord plugins](docs/research/BETTERDISCORD_RUNTIME.tsv), 61 started and stopped without a known library reference. Another 50 completed that check but may only have opened a library installer. **Settings controls** finds 78 tested editors. In [separate switch tests](docs/research/COMMUNITY_COVERAGE.md#test-a-setting), 35 plugins retained a change while off and nine while running. The groups overlap.
-- Of [112 themes](docs/research/COMMUNITY_COVERAGE.tsv), 90 produced some local styles. Another 18 needed linked CSS. The compiler mapped colors in 88 themes and found 14 wallpaper sources. See [how the checks work](docs/research/COMMUNITY_COVERAGE.md) for limits on visual coverage.
+- Of [112 themes](docs/research/COMMUNITY_COVERAGE.tsv), 90 produced some local styles. Another 18 needed linked CSS. The compiler mapped colors in 96 themes and found 14 wallpaper sources. See [how the checks work](docs/research/COMMUNITY_COVERAGE.md) for limits on visual coverage.
 
 | Pinned Vencord catalog | Result |
 | --- | ---: |

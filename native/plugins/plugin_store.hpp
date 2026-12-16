@@ -112,6 +112,37 @@ public:
         return out;
     }
 
+    // Re-read the destination under the write lock. A plugin or editor that
+    // saved a setting after preview wins. Never apply half a selection.
+    void insertMissing(const std::map<std::wstring, Values>& changes) {
+        if (changes.empty()) return;
+        exec("BEGIN IMMEDIATE");
+        try {
+            Statement put(db_, "INSERT INTO plugin_values_v1(owner,k,v) VALUES(?1,?2,?3)");
+            for (const auto& [owner, additions] : changes) {
+                const auto current=load(owner);
+                if (additions.size()>maxEntries-current.size()) throw std::runtime_error("Too many plugin settings.");
+                size_t bytes=0;
+                for (const auto& [key,value]:current) bytes+=key.size()+value.size();
+                put.owner(owner);
+                for (const auto& [key,value]:additions) {
+                    if (current.contains(key))
+                        throw std::runtime_error("A setting changed. Review the files again. Nothing was imported.");
+                    if (key.empty() || key.size()>maxKey || value.size()>maxValue ||
+                        (bytes+=key.size()+value.size())>maxBytes)
+                        throw std::runtime_error("Plugin data exceeds limits. Nothing was imported.");
+                    put.bind(2,key);
+                    put.bind(3,value);
+                    put.run();
+                }
+            }
+            exec("COMMIT");
+        } catch (...) {
+            sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
+            throw;
+        }
+    }
+
     // A failed group activation must never persist only part of the graph.
     void setSwitches(const std::vector<std::wstring>& owners, bool enabled) {
         if (owners.empty()) return;

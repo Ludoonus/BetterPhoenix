@@ -2,7 +2,7 @@
 
 BetterPhoenix checks every entry in a pinned [BetterDiscord store snapshot](https://api.betterdiscord.app/v3/store/addons). The [per-file report](COMMUNITY_COVERAGE.tsv) lists missing imports, compiler limits and empty translations alongside the results. The [source index](community-sources.json) contains public source URLs, immutable plugin and theme revisions, file sizes and hashes. The default source check never executes store plugin code.
 
-Of 112 pinned themes, 90 produced some local styles and 18 more needed linked CSS. Across those runs, 88 themes supplied 409 mapped color roles and 14 declared a usable image source. Four produced no translated styles. These counts overlap. Image approval and the result on screen require separate checks.
+Of 112 pinned themes, 90 produced some local styles and 18 more needed linked CSS. Across those runs, 96 themes supplied 440 mapped color roles and 14 declared a usable image source. Four produced no translated styles. These counts overlap. Image approval and the result on screen require separate checks.
 
 ## Reading the report
 
@@ -26,6 +26,8 @@ npm run community:check
 ```
 
 The first check downloads the pinned files into `build/community`. It contacts only the public hosts in the index, refuses redirects and rejects changed bytes. Mutable CSS URLs can change or disappear. Keep a verified cache for repeatable runs. No network is needed to replay it. Pass `--cache PATH` or `--build-dir PATH` after `--` to use different snapshot or native build directories.
+
+The index records 344 stylesheet links. The cache holds 315 verified responses. The other entries cover 25 missing files and four unavailable HTTP responses. The checker runs the native `theme-compiler --imports` reader to compare the original local and linked stylesheets against their recorded links, including relative URLs. A changed link requires review.
 
 The command compares every row with the checked-in baseline. After a deliberate compiler change, run `npm run community:check -- --record`, inspect the table diff for lost mappings or regressions, then rerun the check without `--record`. Never refresh hashes just to pass a changed download. Regular `npm test` validates the pinned index, reports and comparison logic offline. The source cache and test programs are excluded from the desktop app.
 

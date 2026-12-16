@@ -51,7 +51,11 @@ public:
         check();
         DWORD status=0, size=sizeof(status);
         if (!WinHttpQueryHeaders(request.value,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,
-                                 WINHTTP_HEADER_NAME_BY_INDEX,&status,&size,WINHTTP_NO_HEADER_INDEX) || status!=200)
+                                 WINHTTP_HEADER_NAME_BY_INDEX,&status,&size,WINHTTP_NO_HEADER_INDEX))
+            throw std::runtime_error("Could not read the response status.");
+        if (target.resource==Resource::css && (status==404 || status==410))
+            throw MissingSheet(target.host+" could not find this stylesheet (HTTP "+std::to_string(status)+").");
+        if (status!=200)
             throw std::runtime_error(target.host+" returned HTTP "+std::to_string(status)+". Use a direct link.");
         wchar_t type[256]{};
         size=sizeof(type);

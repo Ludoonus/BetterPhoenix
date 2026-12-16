@@ -99,6 +99,7 @@ Leave BetterPhoenix running in the tray. If you upgraded while Phoenix was open,
 
 1. Open **Themes**. Drop a `.theme.css` file, a plain CSS file, a local folder or a ZIP onto the list. You can also choose **Add theme** or paste a direct HTTPS stylesheet address and choose **Add link**. Try [Lagoon](../examples/Lagoon.theme.css) for a self-contained example.
 2. If the theme uses other stylesheets, choose **Load linked CSS**. Review each site. If a download refers to another site, BetterPhoenix asks again before contacting it. Choose **No** to cancel the import or refresh. A file that contains only links starts disabled until you load its styles and enable it.
+   If a site reports a missing file (HTTP 404 or 410), **Missing theme files** lets you decide whether to use the styles that did load. Choose **No** to keep the current copy. If nothing useful downloaded, the import stops. Quick CSS still requires a complete download.
 3. Select a row. Use **Enable** or **Disable**, then **Move up** or **Move down**. Enabled styles load from top to bottom. Quick CSS follows them. CSS specificity and `!important` still apply. The swatches also include personal colors from **Appearance**.
 4. For an image, choose **Use background** on the theme that provides it. Check the source and approve the image separately. A saved background is independent of theme order. Change or remove it on **Background**.
 5. Choose **Save and apply** or press **Ctrl+S**. Theme previews can already affect plugin panels and the current-page outline. The native palette needs a [connected Phoenix client](#use-the-native-windows-renderer).
@@ -614,6 +615,24 @@ Open **Quick CSS**, paste the snippet below and choose **Save and apply**. With 
 Use **Details** to check the [matching selectors](#check-plugin-selectors). The width is the Phoenix client area. Each plugin view uses the same viewport. You can also match height, portrait or landscape orientation, the selected color scheme and the Windows reduced-motion preference.
 
 A conditional rule can change the layout of a plugin panel. It cannot resize Discord’s channel list, load a remote file, choose a new wallpaper or replace the global palette as you resize the window. See [responsive panels](VENCORD_COMPAT.md#responsive-panels) for syntax and limits.
+
+### Import plugin settings
+
+In Discord **User Settings → BetterPhoenix**, open **Discover**. Add your plugins first and leave them disabled. Back up the BetterPhoenix `data` folder before moving settings.
+
+1. Select **Import settings…** or drop your JSON files onto Discover. Choose up to 128 files totaling 4 MiB. Only use backups you trust.
+2. Review the plugin names and setting counts. Click a row or press **Space** to change the selection. A dimmed row tells you why it was skipped. **Cancel** leaves your saved settings alone.
+3. Choose **Import**. The settings are saved immediately. Open **Plugins → Configure** for a plugin you trust to check its editor. Enable it separately when ready.
+
+| Moving from | What to select | What gets copied |
+| --- | --- | --- |
+| BetterDiscord | A `PluginName.config.json` file from your plugins folder | New data keys for a single-file plugin whose declared name matches the filename. Existing keys stay intact, including nested values. |
+| Vencord | A JSON backup or `settings.json` | Options for matching installed Vencord plugins. A plugin with saved Vencord preferences is skipped as a whole. |
+| Vencord Quick CSS | Open **Quick CSS → Import CSS…** and choose the same backup | Only the `quickCss` text goes to the editor. Review the preview, then choose **Save and apply**. |
+
+The importer leaves your source files alone. It ignores Vencord’s global settings, plugin activation switches and common sensitive field names. A plugin may store private information under other names. No plugin runs during review or import. Some plugins use a separate database, library-specific storage or a different name for their data. Those settings may still need to be entered in the original editor.
+
+Quick CSS accepts up to 512 KiB. A backup does not include neighboring stylesheets or images. For a multi-file theme, [add its folder](#install-and-manage-themes) separately. A linked stylesheet needs [your approval](#load-linked-css).
 
 ### Browse add-ons
 

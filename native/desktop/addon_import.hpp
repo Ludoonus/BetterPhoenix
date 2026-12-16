@@ -45,13 +45,25 @@ inline Paths chosenFiles(std::wstring_view files) {
     return result;
 }
 
+// A reviewed settings import carries only the values destined for this
+// installed plugin. Never keep the rest of an account-wide backup.
+struct Preferences {
+    std::wstring plugin;
+    fs::path entry;
+    std::map<std::string,std::string> data;
+    size_t count=0;
+};
+using Settings=std::shared_ptr<const Preferences>;
+
 struct Item {
     fs::path file;
     std::wstring name,author,version,issue;
     PluginHost::ScriptSnapshot script;
     Source theme;
+    Settings settings;
 
-    bool ready() const { return issue.empty() && (script.bytes || theme); }
+    bool settingsSource=false;
+    bool ready() const { return issue.empty() && (script.bytes || theme || settings); }
     std::wstring details() const {
         if (!ready()) return issue+L"   ·   "+file.filename().wstring();
         auto result=name;
@@ -61,6 +73,7 @@ struct Item {
         return result;
     }
     const wchar_t* type() const {
+        if (settingsSource) return L"Settings";
         return bd::script(file) ? L"Plugin" : !_wcsicmp(file.extension().c_str(),L".css") ? L"Theme" : L"File";
     }
 };
@@ -200,7 +213,8 @@ struct Selection {
     std::vector<PluginHost::ScriptSnapshot> scripts;
     std::vector<Source> themes;
     std::vector<size_t> scriptRows;
-    size_t size() const { return scripts.size()+themes.size(); }
+    std::vector<Settings> settings;
+    size_t size() const { return scripts.size()+themes.size()+settings.size(); }
     std::vector<ThemeLayer> append(std::vector<ThemeLayer> layers) const {
         for (const auto& source:themes) layers.push_back({source,false});
         theme_library::validate(layers);

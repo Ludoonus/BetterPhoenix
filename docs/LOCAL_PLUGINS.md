@@ -124,6 +124,12 @@ Choose local files totaling up to 4 MiB. The plugin’s saved data has a separat
 
 Install **ShikiCodeblocks** from the same list and choose **Configure**. The original page includes a TypeScript sample with numbered lines. The offline preview uses local syntax colors. Live message highlighting and downloadable themes remain unavailable. [See the native code preview](../assets/screenshots/code-preview.png).
 
+## Import plugin preferences
+
+Install the plugin and leave it off. Use [Discover → Import settings…](GETTING_STARTED.md#import-plugin-settings) for selected files. BetterPhoenix accepts [BetterDiscord plugin config files](https://github.com/BetterDiscord/BetterDiscord/blob/main/src/betterdiscord/stores/json.ts), Vencord settings files and [Vencord JSON backups](https://github.com/Vendicated/Vencord/blob/main/src/api/SettingsSync/offline.ts). Plugin switches, shortcut permissions and global client settings stay unchanged.
+
+BetterDiscord values are added as missing top-level `BdApi.Data` keys in the installed plugin’s store. A Vencord plugin’s saved options form one record, so an existing record skips that plugin. If a selected key changes after review, the manager cancels the whole write. Review the files again to see the new matches.
+
 ## Bring your BetterDiscord folder
 
 Use **Plugins → Import folder** in v0.1.19 or later. Choose your BetterDiscord folder, its `plugins` folder or its `themes` folder. You can also drag several files onto the app at once. The review shows the names and versions supplied by the files.

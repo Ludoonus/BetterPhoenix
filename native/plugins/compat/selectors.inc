@@ -49,7 +49,9 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false, active=(
     // key (including :is(), :not() and attributes) stays in the common set.
     // Only cache the candidates. State, ancestry and attributes stay live.
     function index(entries) {
-        if (entries.length<64) return () => entries;
+        // Even a modest form can have hundreds of elements. Only tiny
+        // rule sets are cheaper to scan than to look up by mandatory key.
+        if (entries.length<8) return () => entries;
         const byKey=new Map(), common=[], cache=new WeakMap();
         for (const entry of entries) {
             if (!entry.key) { common.push(entry); continue; }
@@ -61,8 +63,9 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false, active=(
         const order=new Map(entries.map((entry,i)=>[entry,i]));
         return node=>{
             const {id,tagName}=node, className=styleClasses(node);
+            const isRoot=hostStyles && node===root();
             const prior=cache.get(node);
-            if (prior && prior.id===id && prior.className===className && prior.tagName===tagName)
+            if (prior && prior.id===id && prior.className===className && prior.tagName===tagName && prior.isRoot===isRoot)
                 return prior.items;
             let items;
             const add=key=>{
@@ -70,7 +73,7 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false, active=(
                 if (group) (items ??= common.slice()).push(...group);
             };
             if (id) add("#"+id);
-            if (hostStyles && node===root() && id!=="app-mount") add("#app-mount");
+            if (isRoot && id!=="app-mount") add("#app-mount");
             if (tagName) add(tagName);
             if (className) {
                 const tokens=classTokens(node,className);
@@ -80,7 +83,7 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false, active=(
             }
             if (items) items.sort((a,b)=>order.get(a)-order.get(b));
             else items=common;
-            cache.set(node,{id,className,tagName,items});
+            cache.set(node,{id,className,tagName,isRoot,items});
             return items;
         };
     }

@@ -5,6 +5,7 @@
 #include "../plugins/compat/automation_start.hpp"
 #include "core.hpp"
 #include "plugin_client.hpp"
+#include "plugin_preferences.hpp"
 #include "quick_css.hpp"
 #include "settings_palette.hpp"
 #include "start_link.hpp"
@@ -317,6 +318,77 @@ void testThemeSource(const fs::path& root) {
     std::puts("PASS local CSS imports nested order repeats comments offline limits containment and cycles");
 }
 
+void testPluginPreferences(const fs::path& root) {
+    namespace prefs=bp::plugin_preferences;
+    const auto work=root/L"Imported settings",files=work/L"Backups";
+    const auto bd=files/L"Café.config.json",vc=files/L"VencordBackup.json";
+    const std::string original=R"({"show":true,"old":1,"size":10,"enabled":true,"secret":"ignore","nested":{"api_key":1},"key/\"":{"note":"♥","list":[false,null,4]}})";
+    write(bd,"\xef\xbb\xbf"+original);
+    write(vc,R"({"settings":{"plugins":{"Sunny":{"enabled":true,"tint":"blue","font":12,"cookie":"skip","other":{"sessionId":1}},"Running":{"open":1},"Absent":{"n":2}},"appearance":{"zoom":5}},"quickCss":"body{}"})");
+    const auto make=[&](std::wstring name,bool vencord) {
+        PluginInfo p;
+        p.id=p.name=name;
+        p.entryFile=work/L"plugins"/(name+(vencord ? L".vencord.js" : L".plugin.js"));
+        p.available=p.singleFile=true;
+        p.runtime=L"js";
+        return p;
+    };
+    std::vector<PluginInfo> plugins{make(L"Café",false),make(L"Sunny",true),make(L"Running",true)};
+    plugins[2].running=true;
+    addon::Store db(work);
+    const std::wstring first=L"js:Café",second=L"js:Sunny";
+    const std::string old=R"(D["Café","old"])",show=R"(D["Café","show"])";
+    db.insertMissing({{first,{{old,"11"}}}});
+    const auto review=prefs::inspect(work,{bd,vc,bd},plugins);
+    require(review.size()==4 && review[0].ready() && review[1].ready() && !review[2].ready() && !review[3].ready() &&
+        review[0].settings->count==3 && review[1].settings->count==2,"Match installed, disabled plugins once per review");
+    require(db.load(first).size()==1 && db.load(second).empty(),"Review must not save settings");
+    write(bd,R"({"show":false})");
+    const std::vector<addon_import::Settings> selected{review[0].settings,review[1].settings};
+    plugins[1].enabled=true;
+    rejects([&]{prefs::apply(work,selected,plugins);},"Changed plugin eligibility");
+    plugins[1].enabled=false;
+    require(db.load(first).size()==1,"Changing another plugin cancels the whole import");
+    prefs::apply(work,selected,plugins);
+    const auto after=db.load(first),values=db.load(second);
+    require(after.size()==4 && after.at(old)=="11" && after.at(show)=="true" && after.at(R"(D["Café","size"])")=="10" &&
+        JsonObject::Parse(wide(after.at(R"(D["Café","key/\""])"))).GetNamedString(L"note")==L"♥",
+        "Original BdApi.Data names and values match the snapshot without overwriting existing keys");
+    const auto options=JsonObject::Parse(wide(values.at(prefs::vencordKey)));
+    require(values.size()==1 && options.Size()==2 && options.GetNamedString(L"tint")==L"blue" &&
+        options.GetNamedNumber(L"font")==12 && db.load(L"js:Running").empty() && db.load(L"js:Absent").empty(),
+        "Vencord import is scoped to settings without switches, account or global preferences");
+    require(!prefs::inspect(work,{bd,vc},plugins).front().ready() && !prefs::inspect(work,{vc},plugins).front().ready(),
+        "Existing preferences win on retry");
+    const auto direct=files/L"settings.json",bad=files/L"bad.json",missing=files/L"Different.config.json";
+    write(direct,R"({"plugins":{"Running":{"enabled":false,"flag":true,"__proto__":{},"list":[{"constructor":"ignore"}]}}})");
+    write(missing,original);
+    write(bad,"{");
+    plugins[2].running=false;
+    const auto quick=prefs::quickCss(vc);
+    require(quick.css=="body{}" && quick.images.names.empty() && quick.images.root.empty() && !quick.skipped,"Quick CSS is independent of plugin preferences");
+    const auto css=files/L"Quick CSS.json";
+    write(css,R"json({"quickCss":"@import 'local.css';\n@import 'https://example.org/base.css';\n:root{--accent:#112233}"})json");
+    write(files/L"local.css","body{color:red;}");
+    auto preview=prefs::quickCss(css);
+    require(preview.skipped==2 && preview.imports.pending.size()==2 && preview.css.find("color:red")==std::string::npos &&
+        preview.imports.matches(preview.css),"A backup cannot open sibling stylesheets");
+    rejects([&]{prefs::quickCss(bd);},"Missing Quick CSS");
+    write(css,R"({"quickCss":false})");
+    rejects([&]{prefs::quickCss(css);},"Wrong Quick CSS type");
+    write(css,"{\"quickCss\":\""+std::string(theme_source::maxEditorBytes+1,'x')+"\"}");
+    rejects([&]{prefs::quickCss(css);},"Quick CSS backup byte limit");
+    auto other=prefs::inspect(work,{direct,bad,missing},plugins);
+    require(other.size()==3 && other[0].ready() && other[0].settings->count==1 && !other[1].ready() && !other[2].ready(),
+        "Direct Vencord file, nested exclusions, malformed and unmatched files");
+    write(bad,std::string(prefs::maxInput+1,' '));
+    require(!prefs::inspect(work,{bad},plugins)[0].ready(),"Oversized backup rejected");
+    rejects([&]{db.insertMissing({{first,{{"new","1"}}},{second,{{prefs::vencordKey,"{}"}}}});},"Concurrent value collision");
+    require(db.load(first)==after && db.load(second)==values,"Rollback includes earlier owners");
+    rejects([&]{db.insertMissing({{first,{{"x",std::string(addon::maxValue+1,'0')}}}});},"Preference quota");
+    require(db.load(first)==after,"Preference quota failure leaves data intact");
+}
+
 void testMixedImports(const fs::path& root) {
     namespace links=bp::linked_css;
     const auto folder=root/L"Mixed";
@@ -393,6 +465,14 @@ void testLinkedCss() {
         @import "https://other.example.org/late.css";
     )CSS";
     require(links::origins(source)==hosts,"Only supported leading imports qualify");
+    const auto named=links::link("https://example.org/gh/library@v2/theme+/blue sky&sea.css");
+    const auto encoded=links::link("https://example.org/gh/library@v2/theme+/blue%20sky&sea.css");
+    require(named && encoded && named->url()=="https://example.org/gh/library@v2/theme+/blue%20sky&sea.css" &&
+            encoded->url()==named->url(),"CSS path characters or canonical spaces");
+    for (auto invalid:{"https://a.example/a%2fb.css","https://a.example/a%5Cb.css","https://a.example/a%2520.css",
+                      "https://a.example/%2e%2e/a.css","https://a.example/a%.css","https://a.example/a%0d.css",
+                      "https://a.example/a#.css","https://a.example/ab\tc.css","https://me@a.example/ok.css"})
+        require(!links::link(invalid),"Ambiguous remote path");
     for (auto invalid : {"http://example.org/a.css","https://name@example.org/a.css","https://example.org:8080/a.css",
         "https://example.org/../a.css","https://example.org/n.txt","https://example.org/a.css?q=1",
         "https://file.local/a.css","https://127.0.0.1/theme.css","https://example.org/dir\\x.css",
@@ -2420,6 +2500,22 @@ void testImportedTokens(const fs::path& root) {
             "An incomplete block escaped validation");
     const auto escaped=importedCss("[class*=\"line\\\r\nbreak\"]{color:red}:root{--accent:#123}");
     require(escaped.nativeColor(4).hex()=="#112233","Escaped line continuation dropped valid styles");
+    for (const std::string invalid:{"!important","color:",":red","color: !important"}) {
+        const auto css=":root{--accent:#ace;"+invalid+";--bg-primary:#bea;"+invalid+"}:root{--text-normal:#def}";
+        const auto part=importedCss(css);
+        require(part.skipped>=2 && part.nativeColor(4).hex()=="#aaccee" &&
+                part.nativeColor(2).hex()=="#bbeeaa" && part.nativeColor(6).hex()=="#ddeeff",
+                "An invalid declaration escaped its boundary or hid neighboring rules");
+        rejects([&]{quick_css::compile(preset(0),css);},"Accepted an invalid declaration in Quick CSS");
+    }
+    rejects([&]{importedCss(":root{color:;!important;");},"Unclosed declaration block recovered at EOF");
+    const std::string extraClose=":root{--accent:#123;--accent:rgb(4,5,6));--bg-primary:#abc]}"
+        "@supports (display:grid){.unused{color:red);}}:root{--text-normal:#fed}";
+    const auto bounded=importedCss(extraClose);
+    require(bounded.skipped>=2 && bounded.nativeColor(4).hex()=="#112233" && !(bounded.mappedColors&(1u<<2)) &&
+            bounded.nativeColor(6).hex()=="#ffeedd","Surplus delimiters leaked a declaration or damaged later CSS");
+    rejects([&]{quick_css::compile(preset(0),extraClose);},"Extra closing delimiter in Quick CSS");
+    rejects([&]{importedCss(":root{--accent:rgb(0,0,0];}");},"Unbalanced component in imported CSS");
     std::puts("PASS malformed imported selector isolation, source retention and strict Quick CSS");
     const auto path=root/L"Switches.theme.css";
     const std::string input=R"CSS(
@@ -2641,6 +2737,48 @@ void testThemeLibrary(const fs::path& root) {
     require(calls.size()==3 && calls.back()=="https://denied.example.org/colors.css" &&
             review.pending.empty() && final->css().find("#cbdaff")!=std::string::npos &&
             final->original==remoteOriginal,"Review fetched a URL twice or lost a nested import");
+    // A failed refresh must never change the cached theme. Recovery is
+    // limited to a reviewed missing CSS file, including across approvals.
+    const std::string withMissing=
+        "@import 'gone.css';@import './gone.css';@import 'https://extras.example.org/colors.css';"
+        ":root{--accent:var(--ink)}";
+    unsigned missingCalls=0,approvedCalls=0;
+    const auto incomplete=[&](const linked_css::Link& target,size_t)->std::string {
+        ++approvedCalls;
+        if (target.url()==link->url) return withMissing;
+        if (target.path=="/dir/gone.css") {
+            ++missingCalls;
+            throw linked_css::MissingSheet("Gone");
+        }
+        return ":root{--ink:#bcd}";
+    };
+    theme_library::Review partial(downloaded);
+    const auto initial=partial.load(hosts,incomplete);
+    require(initial->original==withMissing && missingCalls==1 && approvedCalls==2 &&
+            partial.pending==linked_css::Hosts{"extras.example.org"} &&
+            partial.missing==linked_css::Missing{"https://styles.example.org/dir/gone.css"},
+            "A missing sheet was retried or hid a pending approval");
+    const auto recovered=partial.load({"extras.example.org"},incomplete);
+    require(missingCalls==1 && approvedCalls==3 && recovered->original==withMissing &&
+            recovered->css().find("gone.css")==std::string::npos &&
+            quick_css::compile(preset(0),recovered->css(),quick_css::Target::importedTheme).nativeColor(4).hex()=="#bbccdd" &&
+            downloaded->original==remoteOriginal && downloaded->css().find("gone.css")==std::string::npos,
+            "Partial recovery lost the cascade, local path isolation or previous copy");
+    rejects([&]{theme_library::refresh(*downloaded,hosts,incomplete);},"Unreviewed partial import");
+    rejects([&]{theme_library::Review only(downloaded);only.load(hosts,[](const auto&,size_t)->std::string {
+        throw linked_css::MissingSheet("Gone");
+    });},"Missing root accepted");
+    rejects([&]{theme_library::Review failed(downloaded);failed.load(hosts,[&](const auto& target,size_t)->std::string {
+        if (target.url()==link->url) return withMissing;
+        throw std::runtime_error("Interrupted transfer");
+    });},"Transport error accepted as a missing stylesheet");
+    rejects([&]{linked_css::Missing gone;std::string source=link->request();
+        for (int i=0;i<64;++i) source+="@import 'https://styles.example.org/dir/gone.css';";
+        linked_css::expand(source,hosts,[&](const auto& target,size_t)->std::string {
+            if (target.url()==link->url) return ":root{--accent:#456}";
+            throw linked_css::MissingSheet("Gone");
+        },{},&gone);
+    },"Missing imports bypassed the request budget");
     theme_library::Review many(link);
     rejects([&]{many.load(hosts,[](const auto&,size_t) {
         std::string text;
@@ -3180,6 +3318,7 @@ int wmain(int argc, wchar_t** argv) {
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
         testStartLink(testRoot);
+        testPluginPreferences(testRoot);
         testContract(fs::path(argv[2]));
         testWatchedCss(testRoot);
         testImportedTokens(testRoot);

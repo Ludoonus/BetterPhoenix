@@ -18,7 +18,7 @@ test('each pinned original has a unique baseline row, including unavailable them
     manifest.sources.map(s => [String(s.id), s.type, s.name]));
   assert.equal(manifest.sources.filter(s => s.type === 'plugin').length, 221);
   assert.equal(manifest.sources.filter(s => s.type === 'theme').length, 112);
-  assert.equal(manifest.stylesheets.filter(s => !s.unavailable).length, 248);
+  assert.equal(manifest.stylesheets.filter(s => !s.unavailable).length, 315);
 });
 
 test('community downloads require fixed, bounded pins on approved public hosts', () => {
@@ -32,6 +32,21 @@ test('community downloads require fixed, bounded pins on approved public hosts',
   ]) assert.throws(() => verify(patch));
   assert.throws(() => verifyManifest({ sources: [addon, addon], stylesheets: [] }));
   assert.throws(() => verifyManifest({ sources: [{ ...example, imports: [-1] }], stylesheets: [] }));
+});
+
+test('linked CSS inventory separates reviewed missing files from empty sheets and transport errors', () => {
+  const links = [
+    { url: 'https://example.github.io/a.css', unavailable: 'missing' },
+    { url: 'https://example.github.io/b.css', unavailable: 'http' },
+    { url: 'https://example.github.io/c.css', bytes: 0, sha256: digest(''), imports: [0] },
+  ];
+  const root = { ...example, imports: [2, 1, 0] };
+  verifyManifest({ sources: [root], stylesheets: links });
+  assert.deepEqual(importsFor(root, links), { sheets: [links[2]], unavailable: 2, missing: [links[0]] });
+  assert.throws(() => verifyManifest({ sources: [{ ...addon, bytes: 0 }], stylesheets: [] }));
+  assert.throws(() => verifyManifest({ sources: [], stylesheets: [{ ...links[2], sha256: digest('x') }] }));
+  for (const host of ['rawgit.com', 'raw.githack.com.example.com', 'other.pages.dev'])
+    assert.throws(() => verifyManifest({ sources: [], stylesheets: [{ ...links[2], imports: [], url: 'https://' + host + '/x.css' }] }));
 });
 
 test('cached bytes are checked before inspection and never overwritten', async t => {
@@ -49,7 +64,7 @@ test('cached bytes are checked before inspection and never overwritten', async t
 
 test('nested CSS snapshots preserve order, cap cycles and count missing sources once', () => {
   const pins = [{ imports: [1, 2] }, { imports: [0, 2] }, { unavailable: 'size' }];
-  assert.deepEqual(importsFor({ imports: [0, 1, 2] }, pins), { sheets: pins.slice(0, 2), unavailable: 1 });
+  assert.deepEqual(importsFor({ imports: [0, 1, 2] }, pins), { sheets: pins.slice(0, 2), unavailable: 1, missing: [] });
 });
 
 test('the report distinguishes syntactic validity, fallback, truncation and partial output', () => {

@@ -41,7 +41,7 @@ class Reader {
     }
 public:
     explicit Reader(std::string_view css):source(css) {}
-    Statement next(bool importedSelector=false) {
+    Statement next(bool imported=false) {
         Statement item;
         std::string stack;
         char quote=0;
@@ -61,7 +61,7 @@ public:
             }
             if (quote) {
                 if (c==quote) quote=0;
-                else if (importedSelector && (c=='\n' || c=='\r' || c=='\f') &&
+                else if (imported && (c=='\n' || c=='\r' || c=='\f') &&
                          stack=="]" && !item.text.empty() && item.text.front()!='@') {
                     // A raw newline terminates a bad CSS string. Discard the
                     // entire selector list at the next block boundary, never
@@ -84,18 +84,25 @@ public:
                 if (stack.size()>=64) error("Too many nested CSS components.");
                 stack+=c=='(' ? ')' : c=='[' ? ']' : '}';
             } else if (c==')' || c==']' || c=='}') {
-                if (stack.empty() || stack.back()!=c) error("Mismatched CSS delimiter.");
-                stack.pop_back();
+                // A surplus closer at depth zero does not change the next
+                // statement boundary. Discard the entire affected statement
+                // in an imported sheet. Never guess a missing close token.
+                if (imported && stack.empty() && c!='}') {
+                    if (!item.invalidLine) item.invalidLine=tokenLine;
+                } else {
+                    if (stack.empty() || stack.back()!=c) error("Mismatched CSS delimiter.");
+                    stack.pop_back();
+                }
             }
             item.text+=c;
         }
         if (quote || !stack.empty() || !item.text.empty()) error("Incomplete CSS rule.");
         return item;
     }
-    void skipBlock() {
+    void skipBlock(bool imported=false) {
         unsigned depth=1;
         while (depth) {
-            const auto part=next();
+            const auto part=next(imported);
             if (!part.end) error("Unclosed CSS block.");
             if (part.end=='{') {
                 if (++depth>64) error("Too many nested CSS blocks.");

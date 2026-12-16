@@ -9,7 +9,13 @@ const maxSheet = 3 * 1024 * 1024;
 function validatePin(pin, source) {
   const { url, bytes, sha256 } = pin;
   const link = new URL(url);
-  const allowed = link.hostname === raw || link.hostname === 'cdn.jsdelivr.net' ||
+  // Only the reviewed CSS snapshot can name these additional public hosts.
+  // Missing references are offline fixtures and are never fetched.
+  const themeSite = !source && link.pathname.toLowerCase().endsWith('.css') &&
+    (['raw.githack.com', 'lukasvh.codeberg.page', 'discord-mica.pages.dev',
+      'bd-aw-theme-pages.arch-box.net'].includes(link.hostname) ||
+      (link.hostname === 'rawgit.com' && pin.unavailable === 'missing'));
+  const allowed = themeSite || link.hostname === raw || link.hostname === 'cdn.jsdelivr.net' ||
     /^[a-z0-9-]+\.github\.io$/.test(link.hostname);
   if (link.protocol !== 'https:' || !allowed || link.port || link.username || link.password ||
       link.search || link.hash || /[\s\\]/.test(url)) throw Error('Unexpected community source URL.');
@@ -19,11 +25,12 @@ function validatePin(pin, source) {
         link.hostname !== raw || !/^\/[^/]+\/[^/]+\/[0-9a-f]{40}\/.+/.test(link.pathname))
       throw Error('Expected a commit-pinned store entry.');
   } else if (pin.unavailable) {
-    if (!['http', 'content', 'size'].includes(pin.unavailable) || sha256 || pin.imports)
+    if (!['http', 'content', 'size', 'missing'].includes(pin.unavailable) || sha256 || pin.imports)
       throw Error('Invalid unavailable stylesheet.');
     return;
   }
-  if (!Number.isInteger(bytes) || bytes < 1 || bytes > (source ? 8 * 1024 * 1024 : maxSheet) ||
+  if (!Number.isInteger(bytes) || bytes < (source ? 1 : 0) || (bytes === 0 && sha256 !== digest('')) ||
+      bytes > (source ? 8 * 1024 * 1024 : maxSheet) ||
       !/^[a-f0-9]{64}$/.test(sha256)) throw Error('Invalid community source size or SHA-256.');
 }
 
@@ -48,18 +55,22 @@ export function verifyManifest({ sources, stylesheets }) {
 }
 
 export function importsFor(entry, stylesheets) {
-  const seen = new Set(), sheets = [];
+  const seen = new Set(), sheets = [], missing = [];
   let unavailable = 0;
   function visit(i) {
     if (seen.has(i)) return;
     seen.add(i);
     const sheet = stylesheets[i];
-    if (sheet.unavailable) { unavailable++; return; }
+    if (sheet.unavailable) {
+      unavailable++;
+      if (sheet.unavailable === 'missing') missing.push(sheet);
+      return;
+    }
     sheets.push(sheet);
     sheet.imports.forEach(visit);
   }
   entry.imports.forEach(visit);
-  return { sheets, unavailable };
+  return { sheets, unavailable, missing };
 }
 
 export const cacheName = pin => pin.id ? pin.id + '.source' : digest(pin.url) + '.sheet';

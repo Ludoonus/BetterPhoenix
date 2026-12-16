@@ -15,6 +15,21 @@ The test moved the real Discord window 48 times and restored its original bounds
 
 These short samples cover only the settings host. They exclude the cost of the renderer, Discord and third-party workers. Rectangle agreement cannot establish physical drag smoothness, GPU presentation time or input latency. The [paired whole-process benchmarks](../PLAN.md#performance-gates-for-every-milestone) remain open.
 
+## Large plugin settings forms
+
+A diagnostic Windows x64 build timed the same pinned BetterDiscord settings demo before and after changing the selector index. Three fresh runs per build produced 408 dialog paints each at 560 pixels wide. The measurement starts on entry to the JavaScript panel paint and ends on its return. It excludes opening the file dialog, waiting for user input, presenting the bitmap and moving the Discord window.
+
+| Time in milliseconds | Previous index | Updated index |
+| --- | ---: | ---: |
+| Median across all paints | 17.01 | 8.04 |
+| 95th percentile | 32.61 | 18.76 |
+| Median for the form with 35 hit targets | 28.00 | 13.54 |
+| Median building the styled tree on that form | 16.87 | 4.78 |
+
+The form had 62 selectors. The old cutoff of 64 caused one paint with 319 elements to test all 19,778 combinations. The updated engine indexes sheets with at least eight rules by required ID, class or tag. It still evaluates attributes, ancestry and interaction state while painting. The execution budget is unchanged.
+
+A first check of the v0.1.46 public ZIP stopped on a layout timeout. A full repeat passed with the same bytes. After the change, ten consecutive uninstrumented runs passed the original file picker, change, restart and shutdown checks. These local timings describe one workload. They do not measure frame rate or establish a latency guarantee.
+
 ## Large theme import
 
 The v0.1.46 Windows compiler was tested on the unchanged DTM-16 entry and its 2,968,739-byte linked CSS file from the [source index](research/community-sources.json). After 50 warmups, 2,000 in-memory compilations had a median of 35.60 ms, p95 of 44.76 ms and p99 of 51.12 ms. The compiler checked that mapped colors, opacity, selector count and generated panel CSS stayed identical. This measures parsing and translation. It excludes downloads, disk reads, painting and the time to open Settings. The large file exceeds the panel output budget, so only part of it translates.

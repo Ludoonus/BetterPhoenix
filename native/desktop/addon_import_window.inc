@@ -49,6 +49,21 @@
         if (page_==kDiscover && repositoryFolder(selected)) installScript(selected);
         else reviewAddons({selected},page_==kDiscover);
     }
+    void choosePreferences(bp::addon_import::Paths files={}) {
+        if (busy_ || page_!=kDiscover || storeOpen_ || updateRestarting_) return;
+        if (files.empty()) files=chooseAddons(L"Choose plugin settings or a Vencord backup",
+            L"BetterDiscord or Vencord settings\0*.json\0BetterDiscord plugin settings\0*.config.json\0\0",true);
+        if (files.empty() || busy_ || page_!=kDiscover || storeOpen_ || updateRestarting_) return;
+        readingAddons_=true;
+        startJob(ResultKind::ReadAddons,L"Matching settings to installed plugins...",
+            [workspace=workspace_,files=std::move(files),plugins=pluginList_](Result& result) {
+                result.addons=std::make_shared<bp::addon_import::Review>(
+                    bp::plugin_preferences::inspect(workspace,files,plugins));
+            });
+    }
+    bool reviewingPreferences() const {
+        return importReview_ && !importReview_->empty() && importReview_->front().settingsSource;
+    }
     void reviewAddons(bp::addon_import::Paths inputs,bool allowThemeFolder=false) {
         if (busy_ || inputs.empty() || updateRestarting_) return;
         readingAddons_=true;
@@ -76,7 +91,7 @@
     }
     void openImport(std::shared_ptr<bp::addon_import::Review> review) {
         if (!importControls_) {
-            add(L"LISTBOX",L"Select add-ons to import",LBS_NOTIFY|LBS_HASSTRINGS|LBS_MULTIPLESEL|LBS_OWNERDRAWFIXED|
+            add(L"LISTBOX",L"Select items to import",LBS_NOTIFY|LBS_HASSTRINGS|LBS_MULTIPLESEL|LBS_OWNERDRAWFIXED|
                 LBS_NOINTEGRALHEIGHT|WS_VSCROLL,kImportList,WS_EX_CLIENTEDGE);
             button(L"Select all",kImportAll);
             button(L"Clear",kImportNone);
@@ -98,6 +113,7 @@
         for (const auto& item:*importReview_) {
             auto label=item.name+L"   ·   "+item.type()+L"   ·   "+item.file.filename().wstring();
             if (!item.ready()) label+=L"   ·   "+item.issue;
+            if (item.settings) label+=L"   ·   "+std::to_wstring(item.settings->count)+L" to import";
             const auto index=SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
             if (index<0) {
                 closeImport();
@@ -137,7 +153,8 @@
             const bool selected=item.ready() && (action==kImportAll || (action==kImportList && was));
             if (was!=selected) SendMessageW(list,LB_SETSEL,selected,i);
             if (!selected) continue;
-            if (item.theme) importSelection_.themes.push_back(item.theme);
+            if (item.settings) importSelection_.settings.push_back(item.settings);
+            else if (item.theme) importSelection_.themes.push_back(item.theme);
             else {
                 importSelection_.scripts.push_back(item.script);
                 importSelection_.scriptRows.push_back(i);
@@ -150,6 +167,7 @@
         const auto count=importSelection_.size();
         SetWindowTextW(control(kImportCommit),count ? (L"Import "+std::to_wstring(count)).c_str() : L"Import");
         if (!importError_.empty()) setMessage(importError_,true);
+        else if (reviewingPreferences()) setMessage(ready ? L"Only import backups you trust. Plugins stay off." : L"No new settings to import.");
         else setMessage(ready ? L"Original files stay in place." : L"No new add-ons to import.");
         refreshEnabled();
         invalidate();
@@ -159,6 +177,13 @@
         selectImports(kImportList);
         if (!importSelection_.size() || !importError_.empty()) return;
         installingAddons_=true;
+        if (reviewingPreferences()) {
+            startJob(ResultKind::InstallAddons,L"Importing plugin settings...",
+                [workspace=workspace_,selection=importSelection_.settings,plugins=pluginList_](Result&) {
+                    bp::plugin_preferences::apply(workspace,selection,plugins);
+                });
+            return;
+        }
         startJob(ResultKind::InstallAddons,L"Importing selected add-ons...",
             [workspace=workspace_,scripts=importSelection_.scripts](Result& result) {
                 bp::PluginHost installer(workspace);
@@ -166,6 +191,18 @@
             });
     }
     void finishImport(const std::vector<std::wstring>& errors) {
+        if (reviewingPreferences()) {
+            const auto id=importSelection_.settings.front()->plugin;
+            const auto count=importSelection_.settings.size();
+            importPage_=2;
+            SetWindowTextW(control(kPluginSearch),L"");
+            closeImport();
+            refreshPlugins(id,true);
+            SetFocus(control(kPluginList));
+            setMessage(count==1 ? L"Settings imported. The plugin is still off." :
+                L"Settings imported for "+std::to_wstring(count)+L" plugins. They are still off.");
+            return;
+        }
         const auto themes=importSelection_.themes.size();
         const auto selected=importSelection_.size();
         size_t failed=0;
@@ -212,7 +249,9 @@
         kind.left=name.right+scale(8);
         text(item.hDC,row.name,name,strong_,ready?palette_.text:palette_.muted);
         text(item.hDC,row.file.filename().wstring(),detail,small_,palette_.muted);
-        text(item.hDC,ready ? row.type() : row.issue,kind,small_,ready ? row.theme ? palette_.secondary : palette_.accent : palette_.muted,
+        const auto summary=row.settings ? std::to_wstring(row.settings->count)+(row.settings->count==1 ? L" setting" : L" settings") :
+            ready ? std::wstring(row.type()) : row.issue;
+        text(item.hDC,summary,kind,small_,ready ? row.theme ? palette_.secondary : palette_.accent : palette_.muted,
              DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
         if (focused) DrawFocusRect(item.hDC,&bounds);
     }

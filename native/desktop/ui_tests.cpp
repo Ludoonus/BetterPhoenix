@@ -8,6 +8,7 @@
 #include "theme_source.hpp"
 #include "theme_library.hpp"
 #include "addon_import.hpp"
+#include "../plugins/plugin_store.hpp"
 #include <shlobj.h>
 #include <winsqlite/winsqlite3.h>
 #pragma comment(lib,"winsqlite3.lib")
@@ -942,6 +943,56 @@ void verifyOriginalTheme(const fs::path& exe) {
     std::puts("PASS original theme preserved in the library with independent Quick CSS after restart");
 }
 
+void chooseTestFile(OwnedApp& app,int id,const fs::path& path) {
+    const auto button=control(app,id);
+    require(IsWindowVisible(button) && IsWindowEnabled(button) &&
+        PostMessageW(button,BM_CLICK,0,0),"Open Discover picker");
+    HWND dialog{},edit{};
+    ULONGLONG readyAt{};
+    wait(app,[&] {
+        HWND candidate{};
+        while ((candidate=FindWindowExW(nullptr,candidate,L"#32770",nullptr))) {
+            DWORD pid{};
+            GetWindowThreadProcessId(candidate,&pid);
+            if (pid!=app.pid || GetWindow(candidate,GW_OWNER)!=app.window || !IsWindowVisible(candidate) ||
+                !IsWindowEnabled(candidate) || !text(candidate).starts_with(L"Choose ")) continue;
+            const auto ok=GetDlgItem(candidate,IDOK);
+            if (!ok || !IsWindowVisible(ok) || !IsWindowEnabled(ok)) continue;
+            // The folder chooser exposes edt1 directly. The file chooser
+            // nests the filename field inside its visible combo box.
+            HWND field=GetDlgItem(candidate,0x0480);
+            if (!field || !IsWindowVisible(field) || !IsWindowEnabled(field)) field=nullptr;
+            if (!field) EnumChildWindows(candidate,[](HWND child,LPARAM param)->BOOL {
+                wchar_t name[40]{},parent[40]{};
+                GetClassNameW(child,name,40);
+                GetClassNameW(GetParent(child),parent,40);
+                if (!_wcsicmp(name,L"Edit") && !_wcsicmp(parent,L"ComboBox") &&
+                    IsWindowVisible(child) && IsWindowEnabled(child)) {
+                    *reinterpret_cast<HWND*>(param)=child;
+                    return FALSE;
+                }
+                return TRUE;
+            },reinterpret_cast<LPARAM>(&field));
+            if (!field) continue;
+            if (candidate!=dialog || edit!=field) {
+                dialog=candidate;
+                edit=field;
+                readyAt=GetTickCount64();
+            }
+            return GetTickCount64()-readyAt>=120;
+        }
+        return false;
+    },"Owned Discover chooser unavailable",6500);
+    require(GetWindow(dialog,GW_OWNER)==app.window && IsChild(dialog,edit),"Owned chooser changed");
+    if (!path.empty()) {
+        require(path.is_absolute() && send(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(path.c_str())),
+            "Enter an isolated add-on path");
+    }
+    require(PostMessageW(GetDlgItem(dialog,path.empty() ? IDCANCEL : IDOK),BM_CLICK,0,0),
+        "Finish owned Discover picker");
+    wait(app,[&]{return !IsWindow(dialog) && IsWindowEnabled(app.window);},"Discover chooser did not close");
+}
+
 void verifyDiscoverPicker(const fs::path& exe) {
     const auto root=fs::current_path()/L"discover-test";
     const auto incoming=root/L"BetterDiscord",file=incoming/L"plugins"/L"Desk test.plugin.js";
@@ -952,60 +1003,23 @@ void verifyDiscoverPicker(const fs::path& exe) {
     std::ofstream(theme)<<":root{--accent:#aecffe}";
     const auto profile=root/L"data";
     require(fs::create_directory(profile),"Create Discover data");
+    const auto config=root/L"PrefsDemo.config.json";
+    std::ofstream(config)<<R"({"scale":1.25,"enabled":true,"privateKey":"skip"})";
+    fs::create_directories(profile/L"plugins");
+    const auto installed=profile/L"plugins/PrefsDemo.plugin.js";
+    std::ofstream(installed)<<R"(/** @name PrefsDemo */
+module.exports={start(){
+    const scale=BdApi.Data.load("PrefsDemo","scale");
+    BdApi.Data.save("PrefsDemo","readBack",scale===1.25);
+},stop(){}};
+)";
+    const auto original=pluginBytes(installed);
     Model model(profile);
     model.save(preset(0));
     OwnedApp app;
     launch(app,exe,profile);
     click(app,107);
-    const auto picker=[&](int id,const fs::path& path) {
-        const auto button=control(app,id);
-        require(IsWindowVisible(button) && IsWindowEnabled(button) &&
-            PostMessageW(button,BM_CLICK,0,0),"Open Discover picker");
-        HWND dialog{},edit{};
-        ULONGLONG readyAt{};
-        wait(app,[&] {
-            HWND candidate{};
-            while ((candidate=FindWindowExW(nullptr,candidate,L"#32770",nullptr))) {
-                DWORD pid{};
-                GetWindowThreadProcessId(candidate,&pid);
-                if (pid!=app.pid || GetWindow(candidate,GW_OWNER)!=app.window || !IsWindowVisible(candidate) ||
-                    !IsWindowEnabled(candidate) || !text(candidate).starts_with(L"Choose ")) continue;
-                const auto ok=GetDlgItem(candidate,IDOK);
-                if (!ok || !IsWindowVisible(ok) || !IsWindowEnabled(ok)) continue;
-                // The folder chooser exposes edt1 directly. The file chooser
-                // nests the filename field inside its visible combo box.
-                HWND field=GetDlgItem(candidate,0x0480);
-                if (!field || !IsWindowVisible(field) || !IsWindowEnabled(field)) field=nullptr;
-                if (!field) EnumChildWindows(candidate,[](HWND child,LPARAM param)->BOOL {
-                    wchar_t name[40]{},parent[40]{};
-                    GetClassNameW(child,name,40);
-                    GetClassNameW(GetParent(child),parent,40);
-                    if (!_wcsicmp(name,L"Edit") && !_wcsicmp(parent,L"ComboBox") &&
-                        IsWindowVisible(child) && IsWindowEnabled(child)) {
-                        *reinterpret_cast<HWND*>(param)=child;
-                        return FALSE;
-                    }
-                    return TRUE;
-                },reinterpret_cast<LPARAM>(&field));
-                if (!field) continue;
-                if (candidate!=dialog || edit!=field) {
-                    dialog=candidate;
-                    edit=field;
-                    readyAt=GetTickCount64();
-                }
-                return GetTickCount64()-readyAt>=120;
-            }
-            return false;
-        },"Owned Discover chooser unavailable",6500);
-        require(GetWindow(dialog,GW_OWNER)==app.window && IsChild(dialog,edit),"Owned chooser changed");
-        if (!path.empty()) {
-            require(path.is_absolute() && send(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(path.c_str())),
-                "Enter an isolated add-on path");
-        }
-        require(PostMessageW(GetDlgItem(dialog,path.empty() ? IDCANCEL : IDOK),BM_CLICK,0,0),
-            "Finish owned Discover picker");
-        wait(app,[&]{return !IsWindow(dialog) && IsWindowEnabled(app.window);},"Discover chooser did not close");
-    };
+    const auto picker=[&](int id,const fs::path& path) { chooseTestFile(app,id,path); };
     const auto clean=[&] {
         require(IsWindowVisible(control(app,918)) && IsWindowVisible(control(app,919)) &&
             !IsWindowVisible(GetDlgItem(app.window,874)) && model.load().layers.empty() &&
@@ -1023,7 +1037,40 @@ void verifyDiscoverPicker(const fs::path& exe) {
         click(app,877);
         clean();
     }
+    picker(920,{});
+    clean();
+    for (int pass=0;pass<2;++pass) {
+        picker(920,config);
+        wait(app,[&]{return IsWindowVisible(GetDlgItem(app.window,874)) && IsWindowEnabled(control(app,877));},
+            "Settings review did not open");
+        const auto list=control(app,874);
+        require(!IsWindowVisible(control(app,920)) && send(list,LB_GETCOUNT)==1 && send(list,LB_GETSELCOUNT)==1 &&
+            workers(app,exe).empty() && addon::Store(profile).load(L"js:PrefsDemo").empty(),"Review ran or wrote plugin settings");
+        if (!pass) {
+            click(app,877);
+            clean();
+            continue;
+        }
+        click(app,876);
+        require(!IsWindowEnabled(control(app,878)),"Clearing preferences did not disable Import");
+        click(app,875);
+        std::ofstream(config)<<R"({"scale":99})";
+        click(app,878);
+        wait(app,[&]{return IsWindowVisible(control(app,810)) && IsWindowEnabled(control(app,811));},
+            "Imported settings did not return to Plugins");
+    }
+    const auto values=addon::Store(profile).load(L"js:PrefsDemo");
+    require(text(control(app,811))==L"Enable" && workers(app,exe).empty() && values.size()==1 &&
+        values.at(R"(D["PrefsDemo","scale"])")=="1.25" && pluginBytes(installed)==original &&
+        pluginBytes(config)==R"({"scale":99})","Import replaced files, started a plugin or lost the approved snapshot");
+    click(app,811);
+    wait(app,[&]{return text(control(app,811))==L"Disable" && workers(app,exe).size()==1;},"Imported preference owner did not start");
+    click(app,811);
+    wait(app,[&]{return text(control(app,811))==L"Enable" && workers(app,exe).empty();},"Test worker did not retire");
     close(app);
+    require(addon::Store(profile).load(L"js:PrefsDemo").at(R"(D["PrefsDemo","readBack"])")=="true",
+        "Plugin did not receive the imported value via BdApi.Data");
+    std::puts("PASS Discover reviewed disabled plugin settings, cancelled, preserved files and verified BdApi.Data after enable");
     std::puts("PASS Discover file and folder dialogs, mixed review, cancel without installing or starting plugins");
 }
 
@@ -3387,6 +3434,7 @@ int wmain(int argc, wchar_t** argv) {
         if (inputWorkspace==L"--live-plugins") { verifyLivePlugins(executable); return 0; }
         if (inputWorkspace==L"--configure-bd") { verifyDisabledDemo(executable); return 0; }
         if (inputWorkspace==L"--configure-plugins") { verifyConfiguration(executable); return 0; }
+        if (inputWorkspace==L"--migrate-settings") { verifyConfiguration(executable,true); return 0; }
         if (inputWorkspace==L"--live-commands") { verifyLiveCommands(executable); return 0; }
         if (inputWorkspace==L"--live-bd-selection") { verifyLiveTextActions(executable); return 0; }
         if (inputWorkspace==L"--live-cached-settings") { verifyLiveVencordSettings(executable,true); return 0; }
@@ -3444,6 +3492,7 @@ int wmain(int argc, wchar_t** argv) {
                 IsWindowEnabled(control(app,910)) && IsWindowEnabled(control(app,911)) &&
                 IsWindowVisible(control(app,918)) && IsWindowEnabled(control(app,918)) &&
                 IsWindowVisible(control(app,919)) && IsWindowEnabled(control(app,919)) &&
+        IsWindowVisible(control(app,920)) && IsWindowEnabled(control(app,920)) &&
                 !IsWindowVisible(control(app,701)) &&
                 !IsWindowVisible(control(app,120)) && !IsWindowVisible(control(app,914)) &&
                 send(control(app,914),LB_GETCOUNT)==0 && send(control(app,913),CB_GETCOUNT)==15 &&
@@ -3456,7 +3505,7 @@ int wmain(int argc, wchar_t** argv) {
                     reinterpret_cast<LPARAM>(label))!=CB_ERR,"Missing add-on compatibility filter");
             click(app,100);
             require(!IsWindowVisible(control(app,910)) && !IsWindowVisible(control(app,911)) &&
-                    !IsWindowVisible(control(app,918)) && !IsWindowVisible(control(app,919)) &&
+                    !IsWindowVisible(control(app,918)) && !IsWindowVisible(control(app,919)) && !IsWindowVisible(control(app,920)) &&
                     IsWindowVisible(control(app,701)) && IsWindowVisible(control(app,120)),
                     "Discover controls leaked into Appearance");
         }

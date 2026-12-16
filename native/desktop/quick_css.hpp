@@ -186,6 +186,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     if (plugin) target=Target::paletteOnly;
     if (trace) *trace=Trace{};
     unsigned activeSheet=0;
+    const auto readingTheme=[&] { return activeSheet || target==Target::importedTheme || target==Target::linkedPreview; };
     const auto origin=[&] { return trace ? trace->active : 0u; };
     Result result{};
     result.theme=base;
@@ -336,7 +337,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             subject.find_first_of(",:")==subject.npos && panel::selector(subject);
         if (!panelEligible && !match.root && !match.body && !universal && !layer && subjects.empty()) {
             gap(start,raw);
-            reader.skipBlock();
+            reader.skipBlock(readingTheme());
             return;
         }
         const bool root=!nesting && !mediaDepth && (raw==":root" || raw=="html");
@@ -358,12 +359,18 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             properties.clear();
         };
         for (;;) {
-            const auto item=reader.next();
+            const auto item=reader.next(readingTheme());
             if (!item.end) {
                 start=opening;
                 fail("Unclosed CSS rule.");
             }
             start=item.line;
+            if (item.invalidLine) {
+                if (item.end=='{') reader.skipBlock(true);
+                gap(item.invalidLine,"malformed declaration or nested selector");
+                if (item.end=='}') break;
+                continue;
+            }
             if (item.end=='{') {
                 if (panelEligible && nesting<6 && !group) {
                     const auto nested=phoenix_theme::LowerAscii(trim(item.text));
@@ -374,7 +381,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                             self(self,reader,selectors,group,nesting+1);
                         })) {
                             gap(start,nested);
-                            reader.skipBlock();
+                            reader.skipBlock(readingTheme());
                         }
                         continue;
                     }
@@ -382,7 +389,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 const auto child=panelEligible && nesting<6 ? nestedSelectors(selectors,count,item.text) : std::string{};
                 if (child.empty()) {
                     gap(start,trim(item.text));
-                    reader.skipBlock();
+                    reader.skipBlock(readingTheme());
                     continue;
                 }
                 flush();
@@ -392,7 +399,12 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             const auto text=trim(item.text);
             if (!text.empty()) {
                 const auto colon=text.find(':');
-                if (colon==text.npos) fail("Expected a property and value.");
+                if (colon==text.npos) {
+                    if (!readingTheme()) fail("Expected a property and value.");
+                    gap(start,"malformed declaration");
+                    if (item.end=='}') break;
+                    continue;
+                }
                 auto key=trim(text.substr(0,colon));
                 auto value=trim(text.substr(colon+1));
                 const auto bang=value.rfind('!');
@@ -400,7 +412,12 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 if (important) value=trim(value.substr(0,bang));
                 // An empty custom property is a valid CSS switch. It suppresses
                 // the fallback in var(--switch, ...), unlike an absent property.
-                if (key.empty() || (value.empty() && !panel::variable(key))) fail("Missing property or value.");
+                if (key.empty() || (value.empty() && !panel::variable(key))) {
+                    if (!readingTheme()) fail("Missing property or value.");
+                    gap(start,"malformed declaration");
+                    if (item.end=='}') break;
+                    continue;
+                }
                 if (!key.starts_with("--")) key=phoenix_theme::LowerAscii(key);
                 const bool custom=panel::variable(key);
                 const bool image=target!=Target::paletteOnly && (key=="background-image" || key=="background");
@@ -491,7 +508,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     const auto rules=[&](auto&& self,syntax::Reader& reader,unsigned depth,size_t group)->void {
         const auto opening=start;
         if (depth>16) fail("Too many nested CSS groups.");
-        const bool imported=activeSheet || target==Target::importedTheme || target==Target::linkedPreview;
+        const bool imported=readingTheme();
         for (;;) {
             const auto head=reader.next(imported);
             if (!head.end) {
@@ -505,7 +522,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             const auto raw=trim(head.text);
             if (head.invalidLine) {
                 if (head.end!='{') fail("Malformed selector.");
-                reader.skipBlock();
+                reader.skipBlock(readingTheme());
                 gap(head.invalidLine,"malformed selector");
                 continue;
             }
@@ -526,7 +543,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                     if (part.empty()) missing=true;
                 });
                 if (missing) {
-                    reader.skipBlock();
+                    reader.skipBlock(readingTheme());
                     gap(start,"missing selector");
                     continue;
                 }
@@ -552,7 +569,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 if (scheme!=css_media::Scheme::unsupported) {
                     if (scheme==css_media::Scheme::both || light==(scheme==css_media::Scheme::light))
                         self(self,reader,depth+1,group);
-                    else reader.skipBlock();
+                    else reader.skipBlock(readingTheme());
                     continue;
                 }
                 if (!group && underMedia(std::string_view(lower).substr(6),[&] {
@@ -563,7 +580,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 const auto key=trim(raw.substr(name.size()));
                 if (animations>=128 || !syntax::frameName(key)) {
                     gap(start,raw);
-                    reader.skipBlock();
+                    reader.skipBlock(readingTheme());
                 } else {
                     ++animations;
                     const auto frames=syntax::readKeyframes(reader);
@@ -592,7 +609,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 }
             }
             gap(start,raw);
-            reader.skipBlock();
+            reader.skipBlock(readingTheme());
         }
     };
     // Each document has its own token stream and line numbers. Share the
