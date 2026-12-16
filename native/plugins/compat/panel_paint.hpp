@@ -160,13 +160,25 @@ inline JSValue wrappedHeight(JSContext* ctx, JSValueConst, int argc, JSValueCons
     const auto face=argc>=9 ? Value(ctx,JS_DupValue(ctx,args[8])).text() : std::string{};
     const bool italic=argc>=10 && JS_ToBool(ctx,args[9])>0;
     const auto start=std::chrono::steady_clock::now();
-    Bitmap bitmap(1,1,PixelFormat32bppPARGB);
-    Graphics graphics(&bitmap);
-    graphics.SetPageUnit(UnitPixel);
-    graphics.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+    // MeasureString reads the context without drawing. Reuse one tiny
+    // surface per rendering thread, with the same hinting as the panel.
+    // Keep the two formats separate so wrapping never leaks across calls.
+    struct Measurements {
+        Bitmap pixel{1,1,PixelFormat32bppPARGB};
+        Graphics graphics{&pixel};
+        StringFormat natural{StringFormat::GenericTypographic()};
+        StringFormat wrapped{StringFormat::GenericTypographic()};
+        Measurements() {
+            graphics.SetPageUnit(UnitPixel);
+            graphics.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+            natural.SetFormatFlags(StringFormatFlagsNoWrap | StringFormatFlagsMeasureTrailingSpaces);
+            wrapped.SetFormatFlags(StringFormatFlagsLineLimit);
+        }
+    };
+    static thread_local Measurements measurements;
+    auto& graphics=measurements.graphics;
+    auto& format=intrinsic ? measurements.natural : measurements.wrapped;
     auto* font=panelFont(mono,bold,static_cast<float>(size),italic ? FontStyleItalic : FontStyleRegular,face);
-    StringFormat format(StringFormat::GenericTypographic());
-    format.SetFormatFlags(intrinsic ? StringFormatFlagsNoWrap | StringFormatFlagsMeasureTrailingSpaces : StringFormatFlagsLineLimit);
     const RectF box(0,0,static_cast<float>(width),scrollable ? 8192.f : std::min(1024.f,12*font->GetHeight(&graphics)+1));
     RectF measured{};
     int lines{};

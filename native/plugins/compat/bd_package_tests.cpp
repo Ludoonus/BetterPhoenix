@@ -122,6 +122,17 @@ int main(int argc, char** argv) try {
         suggestion(L"run.cmd")!=L"export.json" || suggestion(L".json")!=L"export.json") {
         std::puts("FAIL local JSON name isolation"); return 1;
     }
+    static_assert([] {
+        using namespace std::chrono_literals;
+        bp::compat::TextTime elapsed;
+        for (unsigned i=0;i<8;++i) {
+            if (elapsed.add(650us)!=0 || elapsed.add(350us)!=1) return false;
+        }
+        if (elapsed.add(-1ms)!=0 || elapsed.add(1500us)!=1 || elapsed.add(350ms)!=291 ||
+            elapsed.add(100ms)!=0) return false;
+        elapsed={};
+        return elapsed.add(999us)==0 && elapsed.add(1us)==1;
+    }());
     using bp::compat::TurnBudget;
     static_assert(!TurnBudget::exhausted(0,100,100));
     static_assert(!TurnBudget::exhausted(99,100,500099));

@@ -30,6 +30,22 @@ The test moved the real Discord window 48 times and restored its original bounds
 
 These short samples cover only the settings host. They exclude the cost of the renderer, Discord and third-party workers. Rectangle agreement cannot establish physical drag smoothness, GPU presentation time or input latency. The [paired whole-process benchmarks](../PLAN.md#performance-gates-for-every-milestone) remain open.
 
+## Measuring text in plugin forms
+
+A Windows build of [the first v0.1.50 candidate](https://github.com/Ludoonus/BetterPhoenix/commit/df6e12cbb927de5dd6094b5fecbccbab868f512a) interrupted layout during the editable-table dependency test. The timing code rounded each native font measurement down to whole milliseconds. The revised renderer accumulates those fractions across the frame and reuses the thread’s GDI+ measurement surface. The 50 ms script deadline and the 300 ms maximum allowance for measured native text work stay in place.
+
+Five local pairs alternated the order of those two builds. Each ran the [editable table test](../native/plugins/compat/bd_settings_tests.hpp) five times on an isolated Windows desktop. Both produced 2,625 frames, 120,450 drawing operations and 250 frames with new text measurements. The figures below are in milliseconds.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Complete frame, median | 4.73 | 4.68 |
+| Complete frame, p95 | 10.07 | 10.49 |
+| Complete frame, p99 | 16.39 | 17.79 |
+| Layout with new text measurements, p95 | 3.40 | 2.59 |
+| Layout with more than eight new measurements, p95 (50 frames) | 4.53 | 3.11 |
+
+The recorded frame includes the JavaScript layout and native drawing. Other workloads varied and available memory was low during some trials. The text-heavy layout phase improved in this sample. Whole-frame tail times increased. These timings do not establish a speedup for the entire app or measure display latency.
+
 ## Large plugin settings forms
 
 A diagnostic Windows x64 build timed the same pinned BetterDiscord settings demo before and after changing the selector index. Three fresh runs per build produced 408 dialog paints each at 560 pixels wide. The measurement starts on entry to the JavaScript panel paint and ends on its return. It excludes opening the file dialog, waiting for user input, presenting the bitmap and moving the Discord window.

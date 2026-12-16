@@ -1,8 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <windows.h>
+#include <chrono>
 
 namespace bp::compat {
+// A frame can measure dozens of short strings. Round once across all
+// trusted native measurements, never once per label. This allowance
+// cannot be increased by script callbacks or by starting a new font.
+class TextTime {
+    using Duration=std::chrono::nanoseconds;
+    Duration measured_{};
+public:
+    constexpr ULONGLONG add(Duration elapsed) noexcept {
+        using namespace std::chrono;
+        constexpr auto cap=duration_cast<Duration>(milliseconds(300));
+        if (elapsed<=Duration::zero() || measured_>=cap) return 0;
+        const auto prior=duration_cast<milliseconds>(measured_);
+        measured_+=elapsed<cap-measured_ ? elapsed : cap-measured_;
+        return static_cast<ULONGLONG>((duration_cast<milliseconds>(measured_)-prior).count());
+    }
+};
+
 // The normal dispatch deadline stays fixed. At a QuickJS interrupt only,
 // distinguish an expensive callback from a worker descheduled by Windows.
 class TurnBudget {

@@ -169,11 +169,11 @@ struct JsCompatRuntime::Impl {
     bool allowMediaControl{};
     ULONGLONG deadline = 0;
     bool interrupted = false;
-    ULONGLONG textDelay=0;
+    TextTime textTime;
     TurnBudget turn;
     void budget(DWORD ms) {
         deadline = GetTickCount64() + ms;
-        textDelay=0;
+        textTime={};
         turn.begin(ms);
     }
     JSContext* context = nullptr;
@@ -1236,14 +1236,10 @@ JSValue panel::pictureLoader(JSContext* ctx) {
 // measured GDI+ section, after converting all JS arguments, to this small
 // separate allowance. Neither callbacks nor arbitrary JS get extra time.
 void panel::accountTextTime(JSContext* ctx,std::chrono::steady_clock::duration elapsed) {
-    const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
-    if (ms<1) return;
     auto* runtime=JsCompatRuntime::fromContext(ctx);
     if (!runtime) return;
     auto* state=runtime->impl();
-    const auto credit=std::min<ULONGLONG>(300-state->textDelay,static_cast<ULONGLONG>(ms));
-    state->textDelay+=credit;
-    state->deadline+=credit;
+    state->deadline+=state->textTime.add(std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed));
 }
 
 // A new Quick CSS revision can contain 1,024 selectors. Parse it once per
