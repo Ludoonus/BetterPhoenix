@@ -8,9 +8,9 @@ Windows plugin panels follow the [open Phoenix window](GETTING_STARTED.md#start-
 
 ## Check a plugin’s status
 
-Select a plugin in **Plugins** and choose **Details**. **Waiting for components** means the plugin started and still has an open request for a component. The details show how many requests are pending. Other parts of the plugin can work while it waits.
+Select a plugin in **Plugins** and choose **Details**. **Waiting for components** means the plugin started and still has an open request for a component or menu. The details show how many requests are pending. Other parts of the plugin can work while it waits.
 
-If the component becomes available or the plugin cancels its requests, the list returns to **Running** automatically. Some components only exist in the web client. A restart won’t add them. **Running** only confirms startup, so try the feature itself before relying on it.
+When a menu first opens, a component loads, or the plugin cancels its requests, the list returns to **Running** automatically. Some components only exist in the web client. A restart won’t add them. **Running** only confirms startup, so try the feature itself before relying on it.
 
 ## Browse BetterDiscord
 
@@ -68,6 +68,10 @@ Toolbox saves a theme switch immediately when the manager has no unsaved edits. 
 ## Configure a disabled plugin
 
 As of v0.1.20, **Configure** is available for installed, disabled JavaScript plugins, including imported BetterDiscord scripts and Vencord source packages. You can use it with Phoenix closed. Some plugins only provide settings after startup or require Discord data.
+
+For BetterDiscord, choose **Discover → Browse BetterDiscord → Settings controls**. After reviewing and importing a trusted file, select it under **Plugins** and click **Configure**. The filter checks for a control beyond the window’s own Close button. Each listed revision opened and closed its settings in an isolated test. The test leaves controls untouched, so a particular action may still need a Discord component.
+
+For Vencord, try a local text replacement rule.
 
 1. Choose **Plugins → Browse Vencord**. Use **Edit while off** to see the entries with verified editor controls. **Partial editors** lists entries where a component failed but another control was available. The startup filters answer a separate question.
 2. Select **TextReplace** and choose **Install plugin**. Select the installed copy and click **Configure**. Check the filename and approve only code you trust. This evaluates the module and runs its settings code, including any initialization at the top of the file. The initial choice is **No**.
@@ -466,7 +470,7 @@ A `plugin.json` package declares its own relative JavaScript entry. A `manifest.
 - Use `require("./lib")` for local JavaScript and `require("../labels.json")` for data. The resolver tries exact paths, then `.js`, `.cjs`, `.json` and directory index files. Write paths with forward slashes and matching case. A CSS import with an explicit `.css` extension returns text for `BdApi.DOM.addStyle`.
 - A worker loads a private snapshot on activation. Repeated requests for a module share its exports. Circular dependencies can see partial exports. The host resolves dependencies when the plugin requests them, so a missing dependency can fail on enable or later.
 - The importer accepts up to 256 entries including folders, 12 levels of nesting, 8 MiB per file, 16 MiB total and a 64 KiB manifest. It copies JavaScript, JSON, CSS, common images, documentation, licenses and source maps. Dot-prefixed paths and `node_modules` are skipped. Linked files and unsupported file types can prevent import.
-- Use a built CommonJS package. Node.js system modules, npm dependency installation, external paths and remote module downloads are unavailable. Installing a folder runs no package scripts. Native DLLs require manual installation and have the full privileges of the manager.
+- Use a built CommonJS package. The worker provides its own `events` and `node:events` implementation. Other Node.js system modules, npm installation, external paths and remote module downloads are unavailable. Installing a folder runs no package scripts. Native DLLs require manual installation and have the full privileges of the manager.
 
 | API | Current behavior |
 | --- | --- |
@@ -543,6 +547,12 @@ lifetime.abort();
 
 [Windows checks](../native/plugins/compat/document_pointer_tests.hpp) include 1,000 stationary samples, a translated viewport, capture, removal and abort. To test Windows hit detection after packaging, run `npm run package:check -- --live-document-pointer` from an idle desktop. The probe needs a minute without mouse or keyboard activity. Two nonactivating test windows briefly move under the cursor.
 
+### Find shared components
+
+`BdApi.Webpack.getBulk` accepts several lookup objects and returns results in their original order. `getBulkKeyed` uses named requests. A missing single result is `undefined`, an unmatched `all` query returns an empty array and a `fatal` query throws. Use `withKey` for the object and property that own a matching export.
+
+Native component providers expose their own named bindings through `declarationFilter` and `mapDeclarations`. These are live references to worker components, so patching and unpatching use the same objects. Lookups have no access to web bundle factories or to arbitrary Rust symbols. A plugin can still wait for a component or data provider that is missing on Phoenix.
+
 ### Watch a plugin document
 
 A BetterDiscord class can implement [`observer(record)`](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/modules/pluginmanager.ts). The host calls it for each child-list change in that worker's document while the plugin is running. You can also register a [MutationObserver](https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver/observe) directly on a plugin element.
@@ -560,6 +570,25 @@ changes.observe(document.body, { childList: true, subtree: true });
 ```
 
 The worker batches records in a microtask. It supports child lists, character data and attributes changed with `setAttribute`, `removeAttribute` and `classList`. Request previous values with `attributeOldValue` or `characterDataOldValue`. Use `attributeFilter` to select names. `takeRecords()` drains pending changes. `disconnect()` removes all the observer's subscriptions and discards its remaining records.
+
+Use `new Image(width, height)` or `document.createElement("img")` for a plugin image. Both produce an `HTMLImageElement`. Assign a supported base64 image data URL or a blob URL created in the same worker. Await `image.decode()` or listen for `load` and `error`. Replacing or removing `src` discards the previous request. Remote URLs fail locally. The worker reflects `srcset` without selecting a network variant.
+
+Use a [ResizeObserver](https://developer.mozilla.org/en-US/docs/Web/API/ResizeObserver) for the size of a plugin element and an [IntersectionObserver](https://developer.mozilla.org/en-US/docs/Web/API/IntersectionObserver) for its overlap with the local panel or an ancestor. Both use measured native layout. They need no timer or extra layout pass.
+
+```js
+const size = new ResizeObserver(([entry]) => {
+    console.log(entry.contentRect.width, entry.contentRect.height);
+});
+const inView = new IntersectionObserver(([entry]) => {
+    console.log(entry.isIntersecting, entry.intersectionRatio);
+}, { threshold: [0, 0.5, 1] });
+
+size.observe(panel);
+inView.observe(panel);
+// Call size.disconnect() and inView.disconnect() when the panel closes.
+```
+
+Use `content-box`, `border-box` or `device-pixel-content-box` for size reports. Intersection thresholds range from 0 to 1. The native subset supports margins in pixels and percentages, rectangular overflow clips, up to 256 thresholds and 512 observed pairs per worker. It does not measure obscuring windows, irregular masks or pixels reaching the display.
 
 The observed document belongs to one plugin. It cannot expose Discord messages, other workers or Phoenix controls. Regular JavaScript fields, inline style objects and native window movement do not produce attribute records. Watcher registration does not start a timer. Stopping a worker retires its subscriptions.
 

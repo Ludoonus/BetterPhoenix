@@ -1,24 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as React from "react";
 import { addContextMenuPatch, navPatches, globalPatches, _usePatchContextMenu } from "./api-ContextMenu";
-import { MenuItem, MenuGroup, MenuSeparator, selectedText, textActions } from "./menu-root";
+import { MenuCheckboxItem, MenuRadioItem, MenuControlItem, MenuItem, MenuGroup, MenuSeparator, selectedText, textActions } from "./menu-root";
 export { installMenus } from "./menu-root";
 
 const host = () => globalThis.VencordHost;
 
 function Menu(props) {
     const { navId, onClose, children } = (navPatches.has(props.navId) || globalPatches.size)
-        ? _usePatchContextMenu(props) : props;
+        ? _usePatchContextMenu(props, props.draftAlias) : props;
     return <div id={navId} role="menu" aria-label={props["aria-label"]} onClose={onClose}
         className="bp-menu">{children}</div>;
-}
-
-function MenuControlItem({ id, label, control, disabled }) {
-    const ref = React.useRef(null);
-    return <div id={id} className="bp-menu-control">
-        <div>{label}</div>
-        {control({ disabled }, ref)}
-    </div>;
 }
 
 const MenuSliderControl = React.forwardRef(({ value, minValue = 0, maxValue = 100,
@@ -63,14 +55,15 @@ const MenuSearchControl = React.forwardRef(function MenuSearchControl({
 
 export const components = {
     Menu, MenuItem, MenuControlItem, MenuSliderControl, MenuSearchControl, MenuSeparator, MenuGroup,
-    MenuCheckboxItem: MenuItem, MenuRadioItem: MenuItem
+    MenuCheckboxItem, MenuRadioItem
 };
 
-function selectionMenu(event) {
+function selectionMenu(event, channel, ids) {
+    const [navId, draftAlias] = ids;
     const text = selectedText(event);
     if (!text) return;
-    const props = { target:event.target };
-    host().openContextMenu(event, () => <Menu navId="message" contextMenuAPIArguments={[props]}>
+    const props = { target:event.target, channel };
+    host().openContextMenu(event, () => <Menu navId={navId} draftAlias={draftAlias} contextMenuAPIArguments={[props]}>
         <MenuGroup>{textActions(text, host().copyWithToast)}</MenuGroup>
     </Menu>);
 }
@@ -79,13 +72,17 @@ function selectionMenu(event) {
 // also offer text actions on its own field without reading the client.
 // Dynamic patches can also target the plugin's own Menu components.
 export function registerMenus(declarations, disposers) {
+    const drafts = [];
     for (const [navId, callback] of Object.entries(declarations ?? {})) {
         const provider = globalThis.BetterPhoenixMenus;
         const api = host();
-        if (!provider && navId === "message" && api.readsSelection && !api.usesMessageStore &&
+        const draftMenu = navId === "textarea-context" || (navId === "message" && api.readsSelection);
+        if (!provider && draftMenu && !api.usesMessageStore &&
             !globalThis.BetterPhoenixComposer && typeof globalThis.BetterPhoenixCommands?.registerDraft === "function") {
             addContextMenuPatch(navId, callback);
-            api.selectionMenu = selectionMenu;
+            drafts.push(navId);
+            if (drafts.length > 1) continue;
+            api.selectionMenu = (event, channel) => selectionMenu(event, channel, drafts);
             disposers.push(() => { delete api.selectionMenu; });
             continue;
         }

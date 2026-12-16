@@ -8,6 +8,9 @@ struct DateFormats {
     template<class T> T resolve(const char* symbol) const {
         return module ? reinterpret_cast<T>(GetProcAddress(module,symbol)) : nullptr;
     }
+    decltype(&udatpg_open) patternOpen=resolve<decltype(patternOpen)>("udatpg_open");
+    decltype(&udatpg_getBestPattern) patternBest=resolve<decltype(patternBest)>("udatpg_getBestPattern");
+    decltype(&udatpg_close) patternClose=resolve<decltype(patternClose)>("udatpg_close");
     decltype(&udat_open) dateOpen=resolve<decltype(dateOpen)>("udat_open");
     decltype(&udat_format) dateFormat=resolve<decltype(dateFormat)>("udat_format");
     decltype(&udat_close) dateClose=resolve<decltype(dateClose)>("udat_close");
@@ -17,6 +20,47 @@ struct DateFormats {
     decltype(&ureldatefmt_close) relativeClose=resolve<decltype(relativeClose)>("ureldatefmt_close");
     ~DateFormats() { if (module) FreeLibrary(module); }
 };
+
+static JSValue formatDateFields(JSContext* ctx,bool patternOnly,const std::string& locale,
+                                int argc,JSValueConst* argv) {
+    static const DateFormats api;
+    UErrorCode error=U_ZERO_ERROR;
+    UChar result[256]{};
+    constexpr int32_t capacity=static_cast<int32_t>(std::size(result));
+    int32_t count{};
+    if (patternOnly) {
+        std::string requested;
+        if (argc!=3 || !readString(ctx,argv[2],requested)) return JS_EXCEPTION;
+        if (!api.patternOpen || !api.patternBest || !api.patternClose || requested.empty() ||
+            requested.size()>48 || requested.find_first_not_of("GyMEdjHhKkmsSzvO")!=requested.npos)
+            return JS_UNDEFINED;
+        auto* generator=api.patternOpen(locale.c_str(),&error);
+        if (!generator) return JS_UNDEFINED;
+        UChar fields[48]{};
+        std::copy(requested.begin(),requested.end(),fields);
+        count=api.patternBest(generator,fields,static_cast<int32_t>(requested.size()),result,capacity,&error);
+        api.patternClose(generator);
+    } else {
+        double value{};
+        std::string input;
+        if (argc!=5 || JS_ToFloat64(ctx,&value,argv[2]) || !readString(ctx,argv[3],input)) return JS_EXCEPTION;
+        if (!api.dateOpen || !api.dateClose || !api.dateFormat || !std::isfinite(value) || input.size()>1024)
+            return JS_UNDEFINED;
+        const auto pattern=narrowToWide(input);
+        if (pattern.empty() || pattern.size()>=256) return JS_UNDEFINED;
+        UChar fields[256]{};
+        std::copy(pattern.begin(),pattern.end(),fields);
+        constexpr UChar utc[]={'U','T','C',0};
+        auto* format=api.dateOpen(UDAT_PATTERN,UDAT_PATTERN,locale.c_str(),
+            JS_ToBool(ctx,argv[4]) ? utc : nullptr,-1,fields,static_cast<int32_t>(pattern.size()),&error);
+        if (!format) return JS_UNDEFINED;
+        count=api.dateFormat(format,value,result,capacity,nullptr,&error);
+        api.dateClose(format);
+    }
+    if (U_FAILURE(error) || count<1 || count>=capacity) return JS_UNDEFINED;
+    const std::wstring text(result,result+count);
+    return JS_NewString(ctx,wideToNarrow(text).c_str());
+}
 
 static JSValue formatDateStyle(JSContext* ctx,bool relative,const std::string& locale,
                                int argc,JSValueConst* argv) {

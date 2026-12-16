@@ -1,0 +1,334 @@
+id	type	name	metadata	syntax	mentions	local	linked	missing	loaded	colors	panels	image	edges	skipped
+3	theme	Nox	-	-	-	empty	partial	0	1	chat,text	693	-	-	308
+16	theme	Dyslexia	-	-	-	partial	partial	0	1	-	10	-	-	7
+18	theme	EzLight	-	-	-	partial	-	0	0	-	6	-	-	1
+23	theme	ClearVision	-	-	-	partial	partial	0	2	sidebar,chat,cards,accent,text,muted	952	image	-	186
+28	plugin	BlurNSFW	pass	pass	ZeresPluginLibrary	-	-	-	-	-	-	-	-	-
+29	plugin	PermissionsViewer	pass	pass	-	-	-	-	-	-	-	-	-	-
+30	plugin	Toggle Your Stuff	pass	pass	-	-	-	-	-	-	-	-	-	-
+32	theme	RadialStatus	-	-	-	partial	partial	0	1	-	44	-	-	52
+33	theme	Nordic	-	-	-	partial	-	0	0	rail,sidebar,chat,cards,text,muted	253	-	-	381
+39	theme	NieR: Automata - YoRHa Menu UI	-	-	-	partial	-	4	0	-	1	-	-	4
+40	theme	Frosted Glass	-	-	-	partial	missing-import	0	0	-	1	image	-	10
+41	theme	MaterialDiscord	-	-	-	partial	missing-import	1	0	-	4	-	-	2
+45	theme	BasicBackground	-	-	-	partial	partial	0	3	rail,sidebar,chat,cards,accent,border,text,muted	limited:63	-	-	1076
+46	theme	BlurpleRecolor	-	-	-	partial	partial	0	2	accent	487	-	-	260
+47	theme	DiscordRecolor	-	-	-	partial	partial	0	3	rail,sidebar,chat,cards,accent,border,text,muted	limited:57	-	-	535
+48	theme	EmojiReplace	-	-	-	empty	missing-import	2	0	-	0	-	-	1
+49	theme	ServerColumns	-	-	-	partial	partial	0	2	-	54	-	-	71
+52	theme	Wildberry	-	-	-	empty	partial	0	1	rail,sidebar,chat,cards	97	-	-	20
+53	theme	Nord	-	-	-	empty	partial	0	1	rail,sidebar,chat,text	113	-	-	13
+56	theme	GGO Kirito	-	-	-	partial	-	0	0	-	1	image	-	2
+59	plugin	BDFDB	pass	pass	BDFDB_Global,ZeresPluginLibrary	-	-	-	-	-	-	-	-	-
+60	plugin	ShowBadgesInChat	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+61	plugin	BetterFriendList	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+62	plugin	BetterNsfwTag	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+64	plugin	CharCounter	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+65	plugin	ChatAliases	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+66	plugin	ChatFilter	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+67	plugin	CompleteTimestamps	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+70	plugin	CustomQuoter	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+71	plugin	CustomStatusPresets	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+73	plugin	DisplayServersAsChannels	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+74	plugin	EditChannels	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+75	plugin	EditServers	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+76	plugin	EditUsers	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+80	plugin	GoogleSearchReplace	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+81	plugin	Translator	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+82	plugin	HideMutedCategories	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+83	plugin	ImageUtilities	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+85	plugin	LastMessageDate	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+86	plugin	FriendNotifications	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+87	plugin	MessageUtilities	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+88	plugin	NotificationSounds	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+89	plugin	OldTitlebar	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+91	plugin	PersonalPins	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+92	plugin	PinDMs	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+93	plugin	QuickMention	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+94	plugin	ReadAllNotificationsButton	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+97	plugin	RevealAllSpoilers	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+98	plugin	SplitLargeMessages	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+99	plugin	ServerCounter	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+100	plugin	ServerDetails	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+101	plugin	ServerFolders	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+102	plugin	ServerHider	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+104	plugin	SpellCheck	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+105	plugin	SpotifyControls	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+106	plugin	OpenSteamLinksInApp	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+108	plugin	TimedLightDarkMode	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+109	plugin	TopRoleEverywhere	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+110	plugin	UserNotes	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+111	plugin	WriteUppercase	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+112	theme	Spotify Discord	-	-	-	partial	partial	0	2	sidebar,chat,cards	limited:96	-	-	440
+120	plugin	GameActivityToggle	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+124	theme	Horizontal Server List	-	-	-	empty	partial	0	1	-	7	-	-	17
+125	theme	MinimalCord	-	-	-	partial	partial	0	2	rail,sidebar,chat,cards,accent,text,muted	446	-	-	91
+127	plugin	EditRoles	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+132	plugin	EmoteReplacer	pass	pass	-	-	-	-	-	-	-	-	-	-
+144	theme	AMOLED-Cord	-	-	-	partial	partial	0	1	-	532	-	-	24
+153	theme	SettingsModal	-	-	-	partial	partial	0	2	-	53	-	-	43
+155	theme	DiscordNight	-	-	-	empty	partial	0	1	rail,sidebar,chat,cards,accent,border,text,muted	limited:57	-	-	585
+156	theme	Translucence	-	-	-	partial	partial	0	1	chat,cards	limited:66	image	-	631
+158	plugin	PlatformIndicators	pass	pass	-	-	-	-	-	-	-	-	-	-
+161	theme	DTM-16	-	-	-	empty	-	1	0	-	0	-	-	1
+162	plugin	StaffTag	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+166	theme	Pyrite	-	-	-	partial	partial	0	3	sidebar,chat,cards,accent	limited	-	-	674
+171	plugin	HideEmbedLink	pass	pass	-	-	-	-	-	-	-	-	-	-
+172	theme	Materialistic	-	-	-	partial	partial	0	1	rail,sidebar,chat,accent	586	-	-	54
+174	theme	Dark Matter	-	-	-	partial	partial	0	1	sidebar,accent	165	image	-	34
+176	plugin	Copier	pass	pass	-	-	-	-	-	-	-	-	-	-
+181	plugin	BetterFolders	pass	pass	-	-	-	-	-	-	-	-	-	-
+182	plugin	VoiceEvents	pass	pass	-	-	-	-	-	-	-	-	-	-
+183	plugin	OnlineFriendCount	pass	pass	-	-	-	-	-	-	-	-	-	-
+184	plugin	BetterVolume	pass	pass	-	-	-	-	-	-	-	-	-	-
+186	plugin	DoNotTrack	pass	pass	ZeresPluginLibrary	-	-	-	-	-	-	-	-	-
+188	plugin	HideDisabledEmojis	pass	pass	ZeresPluginLibrary	-	-	-	-	-	-	-	-	-
+189	plugin	HideIconBadge	pass	pass	ZeresPluginLibrary	-	-	-	-	-	-	-	-	-
+190	plugin	RoleMembers	pass	pass	-	-	-	-	-	-	-	-	-	-
+193	plugin	BetterFormattingRedux	pass	pass	-	-	-	-	-	-	-	-	-	-
+195	plugin	ChannelTabs	pass	pass	-	-	-	-	-	-	-	-	-	-
+204	theme	SkeuoCord	-	-	-	partial	-	1	0	-	1	-	-	2
+205	theme	DTM-08	-	-	-	empty	-	1	0	-	0	-	-	1
+209	theme	Discord+	-	-	-	partial	partial	0	5	rail,sidebar,chat,cards,accent	388	-	-	198
+218	theme	T1	-	-	-	partial	partial	0	1	rail,sidebar,chat,cards,accent,border,text,muted	limited:43	-	-	532
+226	theme	Neutron	-	-	-	partial	partial	0	4	chat,cards	limited:50	image	-	530
+228	plugin	CallTimeCounter	pass	pass	-	-	-	-	-	-	-	-	-	-
+252	theme	Discord Dark	-	-	-	partial	partial	1	4	chat,accent	852	-	-	295
+256	theme	Nocturnal	-	-	-	partial	partial	0	5	rail,sidebar,chat,cards,accent	limited:24	-	-	583
+257	theme	kaleidoscope	-	-	-	empty	partial	0	4	rail,sidebar,chat,cards,accent,text,muted	634	-	-	145
+286	theme	NotAnotherAnimeTheme	-	-	-	partial	partial	0	1	accent	29	image	-	83
+291	plugin	ShowConnections	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+295	plugin	InvisibleTyping	pass	pass	-	-	-	-	-	-	-	-	-	-
+296	theme	Spectra	-	-	-	empty	-	1	0	-	0	-	-	1
+308	theme	Vibrant Glass (31/10/2023)	-	-	-	partial	-	0	0	-	3	image	-	3
+312	plugin	Right Click to Join	pass	pass	ZeresPluginLibrary	-	-	-	-	-	-	-	-	-
+320	theme	Noctis Viola	-	-	-	empty	partial	0	1	rail,sidebar,chat,cards,border,text,muted	67	-	-	28
+331	plugin	FavoriteMedia	pass	pass	-	-	-	-	-	-	-	-	-	-
+342	theme	Roundmoled	-	-	-	empty	partial	0	2	rail,sidebar,chat,cards	597	-	-	122
+352	plugin	ClickableMentions	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
+353	plugin	Hide Channels	pass	pass	-	-	-	-	-	-	-	-	-	-
+356	plugin	Hide Chat Icons	pass	pass	-	-	-	-	-	-	-	-	-	-
+366	plugin	CollapsibleUI	pass	pass	-	-	-	-	-	-	-	-	-	-
+371	theme	Eris	-	-	-	empty	partial	0	4	rail,sidebar,chat,cards,accent,text,muted	107	-	-	24
+377	plugin	BetterMediaPlayer	pass	pass	-	-	-	-	-	-	-	-	-	-
+382	plugin	ClickToChat	pass	pass	-	-	-	-	-	-	-	-	-	-
+385	theme	Simplify	-	-	-	partial	-	1	0	rail,sidebar,chat,cards,text,muted	32	-	-	38
+412	theme	Dark+	-	-	-	partial	-	0	0	-	1	-	-	2
+422	theme	Amethyst	-	-	-	empty	partial	0	3	rail,sidebar,chat,cards,accent	279	-	-	172
+439	theme	Tokyo Night	-	-	-	partial	partial	5	1	rail,sidebar,chat,cards,accent,border,text,muted	19	-	-	64
+468	theme	Ocean	-	-	-	partial	partial	0	1	sidebar,chat,cards,accent	392	-	-	24
+483	theme	Moon Rabbits Dream About Virtual	-	-	-	partial	partial	0	4	border	76	image	-	424
+489	plugin	ServerConfig	pass	pass	ZeresPluginLibrary	-	-	-	-	-	-	-	-	-
+507	theme	midnight	-	-	-	partial	partial	0	1	rail,sidebar,chat,cards,accent,border,text,muted	359	-	-	147
+508	theme	Alan Walker Theme	-	-	-	partial	-	0	0	rail,sidebar,chat,cards,text,muted	21	-	-	15
+515	theme	SoftX	-	-	-	partial	partial	0	2	rail,sidebar,chat,cards,accent	187	image	-	241
+541	theme	Ultra	-	-	-	partial	partial	1	7	rail,sidebar,chat,cards,accent,text,muted	199	-	-	129
+553	theme	OSX	-	-	-	partial	partial	1	4	cards,accent,border	137	-	-	52
+572	theme	piOS	-	-	-	partial	partial	0	1	rail,sidebar,chat,cards,border,text,muted	339	-	-	157
+576	theme	Novum	-	-	-	partial	partial	0	1	rail,sidebar,chat,cards,accent,border,text	536	image	-	160
+577	plugin	AutoIdleOnAFK	pass	pass	ZeresPluginLibrary	-	-	-	-	-	-	-	-	-
+579	plugin	AvatarSettingsButton	pass	pass	-	-	-	-	-	-	-	-	-	-
+580	theme	Quiet	-	-	-	partial	-	0	0	-	1	-	-	2
+581	theme	Neptune	-	-	-	partial	partial	0	1	cards	616	-	-	32
+592	plugin	ChannelsPreview	pass	pass	-	-	-	-	-	-	-	-	-	-
+593	plugin	TypingUsersPopouts	pass	pass	-	-	-	-	-	-	-	-	-	-
+598	plugin	InMyVoice	pass	pass	-	-	-	-	-	-	-	-	-	-
+599	plugin	RoleMentionIcons	pass	pass	-	-	-	-	-	-	-	-	-	-
+601	theme	SpotiCord	-	-	-	partial	partial	1	10	rail,sidebar,chat,cards,accent,text	166	-	-	178
+608	plugin	BetterAnimations	pass	pass	-	-	-	-	-	-	-	-	-	-
+613	theme	Discord 11	-	-	-	partial	missing-import	2	0	-	1	-	-	4
+636	theme	MinimalImprovement (With Borders)	-	-	-	empty	-	0	0	-	0	-	-	1
+637	theme	MinimalImprovement (Without Borders)	-	-	-	empty	-	0	0	-	0	-	-	1
+641	theme	New BNHA Theme	-	-	-	partial	-	0	0	sidebar,chat,cards	limited:22	-	-	128
+642	theme	New Kemono Friends Theme	-	-	-	partial	-	0	0	sidebar,chat,cards,accent	limited:20	-	-	131
+653	theme	New Rem Theme	-	-	-	partial	-	0	0	sidebar,chat,cards	limited:23	-	-	155
+659	theme	New Akame Ga Kill! Theme	-	-	-	partial	-	0	0	sidebar,chat,cards	limited:31	-	-	145
+662	theme	Fluent	-	-	-	partial	partial	0	1	rail,sidebar,chat,cards,accent,text	limited:19	-	-	987
+664	theme	Bubble Theme v2	-	-	-	partial	-	0	0	sidebar,chat	limited:18	-	-	99
+670	plugin	VoiceActivity	pass	pass	-	-	-	-	-	-	-	-	-	-
+671	plugin	PasscodeLock	pass	pass	-	-	-	-	-	-	-	-	-	-
+679	plugin	BetterChatNames	pass	pass	-	-	-	-	-	-	-	-	-	-
+695	theme	MixPack	-	-	-	empty	partial	0	1	rail,sidebar,chat,cards,border,text	180	-	-	119
+699	plugin	ReplaceTimestamps	pass	pass	-	-	-	-	-	-	-	-	-	-
+713	theme	Old-Akame_Ga_Kill-Theme	-	-	-	partial	-	0	0	sidebar,chat,accent	limited:28	-	-	103
+714	theme	Old BNHA Theme Returns	-	-	-	partial	-	0	0	sidebar,chat,cards,accent	limited:16	-	-	81
+722	theme	Azurite	-	-	-	partial	partial	0	1	cards,accent	627	-	-	74
+734	theme	MaterialDesign	-	-	-	partial	partial	1	6	rail,sidebar,chat,cards,accent	238	-	-	109
+736	theme	Chillax	-	-	-	partial	missing-import	3	0	rail,sidebar,chat,accent,text,muted	7	image	-	16
+746	theme	Material Blue Discord	-	-	-	empty	partial	0	5	chat,accent	limited:42	-	-	232
+752	theme	Cyberpunk 2077	-	-	-	partial	partial	0	1	rail,sidebar,chat,cards,accent,border,text	332	-	-	32
+753	theme	Cyan	-	-	-	partial	-	1	0	chat,accent	9	-	-	2
+770	theme	Synthesis	-	-	-	partial	partial	0	1	rail,sidebar,chat,cards,border,text,muted	442	-	-	221
+798	plugin	BetterGuildTooltip	pass	pass	-	-	-	-	-	-	-	-	-	-
+802	plugin	AutoScroll	pass	pass	-	-	-	-	-	-	-	-	-	-
+805	plugin	ViewProfilePicture	pass	pass	-	-	-	-	-	-	-	-	-	-
+807	plugin	StickerEmojiPreview	pass	pass	-	-	-	-	-	-	-	-	-	-
+819	plugin	DateViewer	pass	pass	-	-	-	-	-	-	-	-	-	-
+823	theme	Exponent	-	-	-	partial	partial	0	1	sidebar	309	-	-	277
+827	plugin	CollapseEmbeds	pass	pass	-	-	-	-	-	-	-	-	-	-
+843	plugin	Snowfall	pass	pass	-	-	-	-	-	-	-	-	-	-
+850	plugin	LastFMRichPresence	pass	pass	-	-	-	-	-	-	-	-	-	-
+858	theme	Unity	-	-	-	partial	missing-import	1	0	-	3	-	-	61
+859	plugin	RemovedConnectionAlerts	pass	pass	ZeresPluginLibrary	-	-	-	-	-	-	-	-	-
+866	theme	Youtube Nation	-	-	-	partial	-	0	0	sidebar,chat,cards	limited:33	-	-	103
+878	plugin	enhancecodeblocks	pass	pass	-	-	-	-	-	-	-	-	-	-
+881	plugin	LazyLoadChannels	pass	pass	-	-	-	-	-	-	-	-	-	-
+882	plugin	SendStickersAsLinks	pass	pass	-	-	-	-	-	-	-	-	-	-
+894	theme	OperaGX Theme	-	-	-	partial	-	1	0	accent	1	-	-	5
+922	theme	surCord	-	-	-	partial	partial	0	4	rail,sidebar,chat,cards,accent	581	-	-	656
+929	theme	Glass Wave	-	-	-	empty	partial	0	5	chat,cards,accent	1013	-	-	293
+933	theme	NineX	-	-	-	partial	partial	0	1	rail,sidebar,chat,cards,accent,text,muted	limited:102	-	-	2375
+936	plugin	Uncompressed Images	pass	pass	-	-	-	-	-	-	-	-	-	-
+938	plugin	NoReplyPing	pass	pass	-	-	-	-	-	-	-	-	-	-
+953	plugin	InsertTimestamps	pass	pass	-	-	-	-	-	-	-	-	-	-
+970	plugin	PreviewMessage	pass	pass	-	-	-	-	-	-	-	-	-	-
+971	plugin	NotificationWhitelist	pass	pass	-	-	-	-	-	-	-	-	-	-
+973	theme	Virtual Boy	-	-	-	partial	partial	1	1	rail,sidebar,chat,cards,accent,border,text,muted	155	-	-	423
+1000	plugin	Embed More Images	pass	pass	-	-	-	-	-	-	-	-	-	-
+1005	plugin	AutoSilentMessage	pass	pass	-	-	-	-	-	-	-	-	-	-
+1008	theme	Tritone	-	-	-	partial	partial	0	1	rail,sidebar,chat,cards,muted	limited:85	-	-	641
+1014	theme	WizardUI	-	-	-	partial	partial	0	3	rail,sidebar,chat,cards,accent,border,text,muted	limited:46	image	-	2558
+1023	plugin	AuroraGSI	pass	pass	-	-	-	-	-	-	-	-	-	-
+1030	theme	Pesterchum	-	-	-	partial	missing-import	0	0	-	1	-	-	1
+1033	theme	FVUI	-	-	-	partial	partial	0	10	sidebar,cards,accent	549	-	-	659
+1040	plugin	MemberCounter	pass	pass	-	-	-	-	-	-	-	-	-	-
+1044	plugin	BetterChannelList	pass	pass	-	-	-	-	-	-	-	-	-	-
+1048	plugin	LaTeX Renderer	pass	pass	-	-	-	-	-	-	-	-	-	-
+1058	plugin	ColorIndicator	pass	pass	-	-	-	-	-	-	-	-	-	-
+1063	plugin	UnicodeEmojis	pass	pass	-	-	-	-	-	-	-	-	-	-
+1066	plugin	AllCallTimeCounter	pass	pass	-	-	-	-	-	-	-	-	-	-
+1070	plugin	ImageFolder	pass	pass	-	-	-	-	-	-	-	-	-	-
+1074	plugin	GifCaptioner	pass	pass	-	-	-	-	-	-	-	-	-	-
+1075	plugin	BetterImageViewer	pass	pass	-	-	-	-	-	-	-	-	-	-
+1077	plugin	FileNameRandomization	pass	pass	-	-	-	-	-	-	-	-	-	-
+1078	plugin	open in mpv	pass	pass	-	-	-	-	-	-	-	-	-	-
+1090	plugin	NoMosaic	pass	pass	-	-	-	-	-	-	-	-	-	-
+1097	plugin	SpotifyEnhance	pass	pass	-	-	-	-	-	-	-	-	-	-
+1098	theme	Neobrutal	-	-	-	partial	partial	0	1	rail,sidebar,chat,cards,accent,text,muted	360	-	-	112
+1115	plugin	BackgroundManager	pass	pass	-	-	-	-	-	-	-	-	-	-
+1124	plugin	FriendCodes	pass	pass	-	-	-	-	-	-	-	-	-	-
+1125	theme	RoundmoledV2	-	-	-	partial	missing-import	3	0	rail,sidebar,chat,cards	512	-	-	89
+1126	plugin	GameZen	pass	pass	-	-	-	-	-	-	-	-	-	-
+1128	theme	Rounded Discord	-	-	-	partial	partial	0	1	-	58	-	-	20
+1130	plugin	MessageScanAI	pass	pass	-	-	-	-	-	-	-	-	-	-
+1132	plugin	Reminder	pass	pass	-	-	-	-	-	-	-	-	-	-
+1138	theme	RosyNight	-	-	-	partial	partial	1	1	sidebar,chat,accent	525	-	-	77
+1141	plugin	PingNotification	pass	pass	ZeresPluginLibrary	-	-	-	-	-	-	-	-	-
+1143	theme	system24	-	-	-	partial	partial	0	2	rail,sidebar,chat,cards,accent,border,text,muted	441	-	-	204
+1152	theme	Discord Mica	-	-	-	partial	-	0	0	-	1	-	-	3
+1163	plugin	MessagePeek	pass	pass	-	-	-	-	-	-	-	-	-	-
+1172	plugin	MoreRoleColors	pass	pass	-	-	-	-	-	-	-	-	-	-
+1175	plugin	GameTimeTracker	pass	pass	-	-	-	-	-	-	-	-	-	-
+1183	theme	Alternative Vista	-	-	-	empty	partial	0	2	-	301	-	-	153
+1185	plugin	ZipPreview	pass	pass	-	-	-	-	-	-	-	-	-	-
+1188	plugin	BetterTTS	pass	pass	-	-	-	-	-	-	-	-	-	-
+1191	plugin	ActivityFilter	pass	pass	-	-	-	-	-	-	-	-	-	-
+1199	plugin	VoiceMessages	pass	pass	-	-	-	-	-	-	-	-	-	-
+1206	plugin	NotifyWhenMuted	pass	pass	-	-	-	-	-	-	-	-	-	-
+1210	plugin	Extended Typing Sounds	pass	pass	-	-	-	-	-	-	-	-	-	-
+1221	theme	Lande della Discordia	-	-	-	partial	partial	0	21	rail,sidebar,chat,cards,accent,border,text,muted	464	image	-	166
+1225	plugin	ShowPing	pass	pass	-	-	-	-	-	-	-	-	-	-
+1232	theme	DDEX4	-	-	-	empty	partial	0	2	rail,chat	139	-	-	100
+1233	plugin	UnsuppressEmbeds	pass	pass	-	-	-	-	-	-	-	-	-	-
+1236	plugin	ShowSpectators	pass	pass	-	-	-	-	-	-	-	-	-	-
+1240	plugin	ADifferentSearch	pass	pass	-	-	-	-	-	-	-	-	-	-
+1241	plugin	PeekMessageLinks	pass	pass	-	-	-	-	-	-	-	-	-	-
+1243	plugin	GuildProfile	pass	pass	-	-	-	-	-	-	-	-	-	-
+1244	plugin	VoiceHub	pass	pass	-	-	-	-	-	-	-	-	-	-
+1260	plugin	ShortcutScreenshareScreen	pass	pass	-	-	-	-	-	-	-	-	-	-
+1262	plugin	BypassBlockedOrIgnored	pass	pass	-	-	-	-	-	-	-	-	-	-
+1263	plugin	FullscreenToggle	pass	pass	-	-	-	-	-	-	-	-	-	-
+1269	plugin	NoSpotifyPause	pass	pass	-	-	-	-	-	-	-	-	-	-
+1270	theme	UI Refresh Refresh	-	-	-	partial	-	0	0	-	105	-	-	35
+1271	theme	VGUICord	-	-	-	partial	-	1	0	-	2	-	-	3
+1274	theme	OldCord	-	-	-	partial	partial	0	7	accent	limited:32	-	-	905
+1277	plugin	StatusEverywhereV2	pass	pass	-	-	-	-	-	-	-	-	-	-
+1279	plugin	RoleExplorer	pass	pass	-	-	-	-	-	-	-	-	-	-
+1290	plugin	AutoDNDOnGame	pass	pass	-	-	-	-	-	-	-	-	-	-
+1298	plugin	Summarizer	pass	pass	-	-	-	-	-	-	-	-	-	-
+1301	plugin	AutoStartRichPresence	pass	pass	-	-	-	-	-	-	-	-	-	-
+1303	plugin	StartUpPage	pass	pass	-	-	-	-	-	-	-	-	-	-
+1311	plugin	TypingIndicator	pass	pass	-	-	-	-	-	-	-	-	-	-
+1312	plugin	FactOfTheDay	pass	pass	-	-	-	-	-	-	-	-	-	-
+1324	plugin	MentionFix	pass	pass	-	-	-	-	-	-	-	-	-	-
+1331	plugin	FreeEmojis	pass	pass	-	-	-	-	-	-	-	-	-	-
+1343	plugin	UserTags	pass	pass	-	-	-	-	-	-	-	-	-	-
+1346	plugin	AudioOptions	pass	pass	-	-	-	-	-	-	-	-	-	-
+1347	plugin	SimpleUserMenu	pass	pass	-	-	-	-	-	-	-	-	-	-
+1382	plugin	SendAndForget	pass	pass	-	-	-	-	-	-	-	-	-	-
+1385	plugin	Vriska'sTypingQuirk	pass	pass	-	-	-	-	-	-	-	-	-	-
+1392	theme	Shine	-	-	-	partial	partial	0	1	rail,chat	172	-	-	162
+1398	plugin	NewOldProfiles	pass	pass	-	-	-	-	-	-	-	-	-	-
+1407	theme	Sleekcord	-	-	-	partial	partial	0	3	rail,sidebar,chat,cards,accent,border,text,muted	304	-	-	85
+1410	plugin	VideoCompressor	pass	pass	-	-	-	-	-	-	-	-	-	-
+1418	plugin	Tabbys	pass	pass	-	-	-	-	-	-	-	-	-	-
+1423	plugin	LinkConverter	pass	pass	-	-	-	-	-	-	-	-	-	-
+1424	plugin	MoreQuickReacts	pass	pass	-	-	-	-	-	-	-	-	-	-
+1425	plugin	DynamicChatButtons	pass	pass	-	-	-	-	-	-	-	-	-	-
+1434	plugin	EditImageUploads	pass	pass	-	-	-	-	-	-	-	-	-	-
+1436	plugin	DiscordEffects	pass	pass	-	-	-	-	-	-	-	-	-	-
+1437	plugin	Quoter	pass	pass	-	-	-	-	-	-	-	-	-	-
+1440	plugin	MemberCount	pass	pass	-	-	-	-	-	-	-	-	-	-
+1450	theme	PurpleOnyx	-	-	-	partial	partial	0	4	border	645	-	-	389
+1451	plugin	ScrollToLatest	pass	pass	-	-	-	-	-	-	-	-	-	-
+1452	plugin	KeywordPing	pass	pass	-	-	-	-	-	-	-	-	-	-
+1453	plugin	HoldYourTongue	pass	pass	-	-	-	-	-	-	-	-	-	-
+1456	plugin	AlwaysExpandRoles	pass	pass	-	-	-	-	-	-	-	-	-	-
+1457	plugin	MoreDoubleClicks	pass	pass	-	-	-	-	-	-	-	-	-	-
+1458	plugin	TranscribeVoiceNotes	pass	pass	-	-	-	-	-	-	-	-	-	-
+1459	plugin	AutoSwitchStatus	pass	pass	-	-	-	-	-	-	-	-	-	-
+1460	plugin	PriorityDM	pass	pass	-	-	-	-	-	-	-	-	-	-
+1461	plugin	TwitchEmbeds	pass	pass	-	-	-	-	-	-	-	-	-	-
+1463	plugin	ChatButtonsBegone	pass	pass	-	-	-	-	-	-	-	-	-	-
+1464	plugin	BetterMentions	pass	pass	-	-	-	-	-	-	-	-	-	-
+1469	plugin	AutoAnimate	pass	pass	-	-	-	-	-	-	-	-	-	-
+1474	plugin	TopPagination	pass	pass	-	-	-	-	-	-	-	-	-	-
+1475	theme	Discord Reborn	-	-	-	partial	-	0	0	-	1	-	-	2
+1476	plugin	Timezones	pass	pass	-	-	-	-	-	-	-	-	-	-
+1478	plugin	Incognito	pass	pass	-	-	-	-	-	-	-	-	-	-
+1486	plugin	MobileForAll	pass	pass	-	-	-	-	-	-	-	-	-	-
+1487	plugin	ToDoList	pass	pass	-	-	-	-	-	-	-	-	-	-
+1489	theme	Gruvbox Sharp	-	-	-	partial	-	0	0	rail,sidebar,chat,cards,accent,border,text,muted	161	-	-	18
+1491	plugin	ARestoreBlockedUserList	pass	pass	-	-	-	-	-	-	-	-	-	-
+1492	plugin	LaTeX Generator	pass	pass	-	-	-	-	-	-	-	-	-	-
+1493	plugin	MiniChat	pass	pass	-	-	-	-	-	-	-	-	-	-
+1504	theme	TheHolyOneZ-Dream	-	-	-	parse-error	-	0	0	-	0	-	-	-
+1506	theme	Aider	-	-	-	empty	partial	0	1	border	214	-	-	250
+1511	theme	CursedCord	-	-	-	partial	partial	0	1	cards,accent,border,text	204	-	-	161
+1516	plugin	CssSnippetRepo	pass	pass	-	-	-	-	-	-	-	-	-	-
+1522	plugin	Oneko	pass	pass	-	-	-	-	-	-	-	-	-	-
+1523	plugin	foreignCopyHandler	pass	pass	-	-	-	-	-	-	-	-	-	-
+1525	plugin	AutoTranslate	pass	pass	-	-	-	-	-	-	-	-	-	-
+1531	plugin	SpotifyListenAlong	pass	pass	-	-	-	-	-	-	-	-	-	-
+1532	plugin	LinkCleaner	pass	pass	-	-	-	-	-	-	-	-	-	-
+1538	plugin	ShowMeYourName	pass	pass	-	-	-	-	-	-	-	-	-	-
+1543	plugin	SpotifyTitleDisplay	pass	pass	-	-	-	-	-	-	-	-	-	-
+1545	plugin	High-Res Profile Images	pass	pass	-	-	-	-	-	-	-	-	-	-
+1549	plugin	JumpToTop	pass	pass	-	-	-	-	-	-	-	-	-	-
+1556	plugin	PasteAndSend	pass	pass	-	-	-	-	-	-	-	-	-	-
+1565	plugin	ActivityFeed	pass	pass	-	-	-	-	-	-	-	-	-	-
+1573	plugin	MusicTheme	pass	pass	-	-	-	-	-	-	-	-	-	-
+1574	plugin	SpotifyKeybinds	pass	pass	-	-	-	-	-	-	-	-	-	-
+1583	plugin	BetterDoubleClickToEdit	pass	pass	-	-	-	-	-	-	-	-	-	-
+1587	plugin	DoubleClickToReply	pass	pass	-	-	-	-	-	-	-	-	-	-
+1590	plugin	ExpressionCloner	pass	pass	-	-	-	-	-	-	-	-	-	-
+1593	theme	TokyoMidnight	-	-	-	partial	partial	0	5	accent	675	-	-	321
+1628	plugin	Steam Workshop Embed	pass	pass	-	-	-	-	-	-	-	-	-	-
+1644	theme	GXCord	-	-	-	partial	parse-error	0	0	-	1	-	-	2
+1655	plugin	CakeDay	pass	pass	-	-	-	-	-	-	-	-	-	-
+1663	plugin	ShowAllMessageButtons	pass	pass	-	-	-	-	-	-	-	-	-	-
+1669	plugin	ColorTooltips	pass	pass	-	-	-	-	-	-	-	-	-	-
+1672	plugin	NoAutoUnread	pass	pass	-	-	-	-	-	-	-	-	-	-
+1673	plugin	NoF1	pass	pass	-	-	-	-	-	-	-	-	-	-
+1676	plugin	NoPushToTalk	pass	pass	-	-	-	-	-	-	-	-	-	-
+1682	plugin	NoConfirmPin	pass	pass	-	-	-	-	-	-	-	-	-	-
+1696	plugin	DeepTranslate	pass	pass	-	-	-	-	-	-	-	-	-	-
+1705	plugin	LateAttachments	pass	pass	-	-	-	-	-	-	-	-	-	-
+1711	plugin	DontMaskPastedURLs	pass	pass	-	-	-	-	-	-	-	-	-	-
+1713	plugin	AllowedMentions	pass	pass	-	-	-	-	-	-	-	-	-	-
+1715	plugin	BringBackTenor	pass	pass	-	-	-	-	-	-	-	-	-	-
+1716	plugin	QuickSwitcherPins	pass	pass	-	-	-	-	-	-	-	-	-	-
+1719	plugin	StreamingChannels	pass	pass	-	-	-	-	-	-	-	-	-	-
+1720	plugin	OpenInApp	pass	pass	-	-	-	-	-	-	-	-	-	-
+1725	theme	CreArts	-	-	-	partial	partial	0	14	rail,sidebar,chat,cards,accent,border,text,muted	388	-	-	344
+1729	plugin	PresenceForge	pass	pass	-	-	-	-	-	-	-	-	-	-

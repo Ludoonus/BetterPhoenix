@@ -3,6 +3,7 @@
 import { bundledPlugins } from './lib/bundled-plugins.mjs';
 import { portableReadme } from './lib/release.mjs';
 import { pluginZipFixtures } from './lib/plugin-zip-fixtures.mjs';
+import { desktopCommunityCatalog } from './lib/community-coverage.mjs';
 import { desktopCatalog } from './lib/vencord-runtime-probe.mjs';
 import { embedVencordTools } from './vencord-tools/embed.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -260,6 +261,7 @@ async function build(config) {
       const desktopCommon = ['/nologo', '/std:c++20', '/utf-8', '/O2', '/MT', '/W4', '/WX', '/EHsc', '/DUNICODE', '/D_UNICODE', '/DWIN32_LEAN_AND_MEAN', '/DNOMINMAX', '/DBETTERPHOENIX_VERSION="' + desktopVersion + '"'];
       await fs.writeFile(path.join(obj, 'builtin_catalog.hpp'), builtins.header, { flag: 'wx' });
       await fs.writeFile(path.join(obj, 'runtime_catalog.hpp'), await desktopCatalog(project), { flag: 'wx' });
+      await fs.writeFile(path.join(obj, 'community_catalog.hpp'), await desktopCommunityCatalog(project), { flag: 'wx' });
       // The restarted manager can refresh the two generated ZIP documents
       // even when the previous update helper only knows the eight program files.
       const setup = portableReadme(desktopVersion).toString('utf8');
@@ -681,7 +683,7 @@ async function build(config) {
         '\nVencord source importer and shared plugin host\n' + tools + '\nminiz ZIP reader\n' + archive);
       if (config.test) {
         const tests = path.join(stage, 'desktop-core-tests.exe');
-        await run('compile-desktop-core-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-core-tests.obj'), path.join(desktopSource, 'core_tests.cpp'), ...desktopObjects.slice(0, 2), ...desktopObjects.slice(4), '/Fe' + tests, ...desktopLibs]);
+        await run('compile-desktop-core-tests', cl, [...desktopCommon, '/I' + obj, '/Fo' + path.join(obj, 'desktop-core-tests.obj'), path.join(desktopSource, 'core_tests.cpp'), ...desktopObjects.slice(0, 2), ...desktopObjects.slice(4), '/Fe' + tests, ...desktopLibs]);
         const testWorkspace = await safeDirectory(stage, path.join(stage, 'desktop-test-workspace'));
         const result = await run('test-desktop-model-and-images', tests, [testWorkspace, path.join(project, 'tests', 'fixtures', 'theme-contract.json')], [0], 30000);
         if (!result.stdout.includes('PASS automation startup retries transient errors and stops on shutdown') ||

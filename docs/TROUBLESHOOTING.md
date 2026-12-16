@@ -6,6 +6,12 @@ Start with [Getting started](GETTING_STARTED.md) and [Current support](COMPATIBI
 
 Download **BetterPhoenix-windows-x64.zip** from the [official release](https://github.com/Ludoonus/BetterPhoenix/releases/latest), extract the entire ZIP and open betterphoenix.exe. Keep the renderer, launcher, helper, notices and portable.flag beside it. Developer builds use npm run build:desktop.
 
+## I cannot find BetterPhoenix in Discord
+
+Open **betterphoenix.exe** from the extracted folder and finish Setup. Open Discord’s **User Settings** gear, then look beside the close button for **BetterPhoenix**. Restore the main desktop window if it is minimized. If several Discord channels are installed, right-click the tray icon, choose **Manage installation…** and check the selected channel.
+
+If the button is still missing, quit the tray host and open `betterphoenix.exe --page appearance` from the extracted folder. The recovery editor gives access to the same profile. Include your Phoenix build and Windows display scale when reporting an unsupported layout. See [the setup guide](GETTING_STARTED.md#download-and-first-launch) for details.
+
 ## First launch or the data folder fails
 
 Extract into a folder you can write to. Portable mode creates adjacent data and rejects redirected data folders; move the app and its data together when changing location. The --workspace option deliberately overrides portable discovery. See [first launch](GETTING_STARTED.md#download-and-first-launch) for setup.
@@ -42,13 +48,13 @@ node scripts/build-native.mjs --desktop --test --out-dir build/desktop/validatio
 
 ## The selected executable is Electron or an installation bootstrap
 
-Use the manager’s **Client** page to scan or browse for the actual native candidate. Source users can also run `npm run inspect`. The small executable at the installation root launches/updates Discord; `app-*` directories can contain Electron. Native payloads use a separate versioned `phoenix-*` directory in the tested installation.
+Choose **Find again** in Setup. For manual selection, close Setup, run `betterphoenix.exe --page client` and select **Browse**. Source users can also run `npm run inspect`. The small executable at the installation root launches/updates Discord; `app-*` directories can contain Electron. Native payloads use a separate versioned `phoenix-*` directory in the tested installation.
 
-Re-run the inventory after Discord updates. A previously copied path may no longer exist. BetterPhoenix does not download a mirror client or force Phoenix access.
+The installed app finds the current version of your selected channel each time you launch. A manually copied path may change after updates. BetterPhoenix does not download a mirror client or force Phoenix access.
 
 ## Phoenix is unavailable on this account or device
 
-Confirm the client is available through Discord's own access flow. A native executable on disk, a successful dry-run or mobile Phoenix access does not establish Windows account access. The native manager can still edit and export themes independently.
+Confirm the client is available through Discord's own access flow. A native executable on disk, a successful dry-run or mobile Phoenix access does not establish Windows account access. You can still edit and export themes with `betterphoenix.exe --page appearance`.
 
 ## A saved control does not change native Discord
 
@@ -72,9 +78,9 @@ In v0.1.11 or later, open **Quick CSS → Import CSS** and select the ZIP there 
 
 ## The editor closes but BetterPhoenix is still running
 
-From v0.1.12, closing the editor keeps active plugins and the current-page outline running. Click the BetterPhoenix icon in the Windows notification area or open the same executable again. Your edits should still be there.
+Closing User Settings leaves plugins running. Reopen **Discord → User Settings → BetterPhoenix** to make changes.
 
-To exit, right-click the icon and choose **Quit BetterPhoenix**. You can also reopen the editor, press **Alt+Space** and choose **Quit BetterPhoenix**. Quit before copying your profile or replacing files manually.
+To exit, right-click the BetterPhoenix tray icon and choose **Quit BetterPhoenix**. Quit before copying your profile or replacing files manually.
 
 ## BetterPhoenix closes during plugin startup
 

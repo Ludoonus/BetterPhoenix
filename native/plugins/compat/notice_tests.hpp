@@ -29,6 +29,21 @@ inline bool betterDiscordNotices(HWND client, const fs::path& workspace) {
             start() {
                 const api = new BdApi("NoticeActions");
                 globalThis.actions = [];
+                let retired=0;
+                const n=api.UI.showNotification({id:"one",title:"Ready",content:"Now",duration:0,onClose(){retired++;}});
+                if (!n.isVisible() || !document.querySelector(".bd-notification")) throw Error("Notification not mounted");
+                const m=BdApi.UI.showNotification({id:"one",title:"Replace",content:"Updated",duration:0});
+                if (retired!==1 || n.isVisible() || !m.isVisible() ||
+                    !document.querySelector(".bd-notification-content").textContent.includes("Updated"))
+                    throw Error("Notification replacement");
+                n.close();
+                m.close();
+                m.close();
+                if (retired!==1 || m.isVisible() || document.querySelector(".bd-notification"))
+                    throw Error("Notification cleanup");
+                let rejected=false;
+                try { api.UI.showInviteModal("https://example.com/invite/123"); } catch { rejected=true; }
+                if (!rejected) throw Error("Unexpected invite destination");
                 globalThis.closeFirst = api.UI.showNotice("Unsaved changes", {
                     type: "warning",
                     buttons: [null, {}, {label:"Save", onClick(close) { actions.push("saved"); close(true); }}],

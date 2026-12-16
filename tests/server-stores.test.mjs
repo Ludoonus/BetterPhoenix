@@ -4,7 +4,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
-const source = async name => readFile(new URL('../native/plugins/compat/' + name, import.meta.url), 'utf8');
+// Match the native worker's local includes before extracting the JS strings.
+async function source(name) {
+  const text = await readFile(new URL('../native/plugins/compat/' + name, import.meta.url), 'utf8');
+  const parts = text.split(/^(#include "[a-z_]+\.inc")\s*$/m);
+  return (await Promise.all(parts.map((part, i) => i % 2 ? source(part.split('"')[1]) : part))).join('\n');
+}
 const files = await Promise.all(['stores.inc', 'server_stores.inc', 'flux.inc', 'webpack.inc'].map(source));
 const extract = files => files
   .flatMap(text => [...text.matchAll(/R"(\w+)\(([\s\S]*?)\)\1"/g)].map(m => m[2])).join('\n');
@@ -38,6 +43,31 @@ function connection() {
   };
 }
 
+test('joined threads with missing types keep the snapshot and other channel methods intact', () => {
+  const a = worker(), event = connection();
+  event.guilds[0].joinedThreads = [
+    { id: '12', parent_id: '11' },
+    { id: '13', parent_id: '11', type: 12 }
+  ];
+  a.emit(event);
+  assert.deepEqual(a.errors, []);
+  assert.equal(a.GuildStore.isReady(), true);
+  const threads = a.ActiveJoinedThreadsStore.getActiveJoinedThreadsForGuild('1')['11'];
+  for (const id of ['12', '13']) {
+    const view = a.ChannelStore.getChannel(id);
+    assert.equal(view, threads[id].channel);
+    assert.equal(view.isThread(), true);
+    assert.equal(view.getGuildId(), '1');
+    assert.equal(view.parent_id, '11');
+    assert.equal(Object.isFrozen(view), true);
+  }
+  assert.equal(threads['12'].channel.type, undefined);
+  assert.equal(threads['13'].channel.type, 12);
+  assert.equal(a.ChannelStore.getChannel('11').isThread(), false);
+  a.emit({ type: 'LOGOUT' });
+  assert.equal(a.ChannelStore.getChannel('12'), undefined);
+});
+
 test('BetterDiscord store lookup, immutable snapshots, replacement and worker isolation', () => {
   const a = worker(), b = worker();
   const store = a.webpack.getStore('GuildStore');
@@ -62,6 +92,56 @@ test('BetterDiscord store lookup, immutable snapshots, replacement and worker is
   a.emit(connection());
   assert.equal(events.length, 3);
   assert.deepEqual(a.errors, []);
+});
+
+test('shared channel, roster and permission views follow selection and reject contradictory updates', () => {
+  const a = worker(), b = worker(), first = connection();
+  const channel = first.guilds[0].channels[0];
+  Object.assign(channel, { name: 'Chat', permissions: '1024' });
+  Object.assign(first.guilds[0], {
+    permissions: '3072', roles: [{ id: '55', name: 'Guests', color: 255, permissions: '3072' }],
+    members: [{ userId: '4', roles: ['55'], nick: 'Guest' }],
+  });
+  a.emit({ ...first, channelId: '11', privateChannels: [{ id: '22', type: 1, recipients: [{ id: '4' }] }] });
+  const current = a.ChannelStore.getChannel('11');
+  assert.equal(current.getGuildId(), '1');
+  assert.equal(a.SelectedGuildStore.getGuildId(), '1');
+  assert.equal(a.SelectedChannelStore.getChannelId(), '11');
+  assert.equal(a.GuildMemberStore.getNick('1', '4'), 'Guest');
+  assert.equal(a.GuildRoleStore.getRole('1', '55').colorString, '#0000ff');
+  assert.ok(Object.isFrozen(a.GuildMemberStore.getMember('1', '4').roles));
+  channel.name = 'Changed upstream';
+  assert.equal(current.name, 'Chat');
+  const { VIEW_CHANNEL, SEND_MESSAGES } = a.webpack.getByKeys('VIEW_CHANNEL', 'SEND_MESSAGES');
+  assert.equal(a.PermissionStore.can(VIEW_CHANNEL, current), true);
+  assert.equal(a.PermissionStore.can(SEND_MESSAGES, { id: '11', permissions: '3072' }), false);
+  assert.equal(a.PermissionStore.can(VIEW_CHANNEL | SEND_MESSAGES, '1'), true);
+  assert.equal(a.PermissionStore.can(VIEW_CHANNEL, '22'), false);
+  assert.equal(b.ChannelStore.hasChannel('11'), false);
+  assert.equal(a.ChannelStore.getDMFromUserId('4'), '22');
+  a.emit({ type: 'CHANNEL_SELECT', channelId: '22' });
+  assert.equal(a.SelectedGuildStore.getGuildId(), null);
+  assert.equal(a.SelectedChannelStore.getChannelId('1'), '11');
+  a.emit({ type: 'CHANNEL_SELECT', channelId: '11', guildId: '898' });
+  assert.equal(a.SelectedChannelStore.getChannelId(), '22');
+  a.emit({ type: 'LOGOUT' });
+  assert.equal(a.ChannelStore.hasChannel('11'), false);
+  assert.equal(a.PermissionStore.can(VIEW_CHANNEL, current), false);
+  assert.equal(a.GuildMemberStore.getMember('1', '4'), undefined);
+});
+
+test('public value helpers preserve integer precision across large snowflakes', () => {
+  const { webpack } = worker();
+  const ids = webpack.getByKeys('extractTimestamp', 'fromTimestamp');
+  const when = 1797000000123;
+  const id = ids.fromTimestamp(when);
+  assert.equal(ids.extractTimestamp(String(BigInt(id) + 7n)), when);
+  assert.equal(ids.compare(id, String(BigInt(id) + 1n)), -1);
+  assert.throws(() => ids.extractTimestamp(1), /Discord ID/);
+  assert.throws(() => ids.fromTimestamp(0), /range/);
+  const users = webpack.getByKeys('getGlobalName', 'getName');
+  assert.equal(users.getName({ global_name: 'Alias', username: 'login' }), 'Alias');
+  assert.equal(users.getName({ username: 'login' }), 'login');
 });
 
 test('personal tokens are frozen, reset independently and stay in the originating worker', () => {
@@ -482,4 +562,116 @@ test('a synchronous provider or an abort during initial search leaves no stale m
   extra.subscribe = () => { throw Error('Cannot subscribe'); };
   await assert.rejects(webpack.waitForModule(() => false), /Cannot subscribe/);
   assert.deepEqual(counts, [1, 0, 1, 0]);
+});
+
+test('plugin-created stores use the same per-worker dispatcher and release subscriptions', () => {
+  const a = worker(), b = worker();
+  const { Store, connectStores } = a.webpack.getByKeys('Store', 'connectStores');
+  const dispatch = a.UserStore._dispatcher;
+  assert.equal(typeof connectStores, 'function');
+  assert.equal(dispatch, a.webpack.getByKeys('_dispatch'));
+  assert.equal(dispatch, a.ChannelStore._dispatcher);
+  assert.notEqual(dispatch, b.UserStore._dispatcher);
+  class Counter extends Store {
+    value = 0;
+    constructor() {
+      super(dispatch, {
+        COUNT(event) { this.value += event.step; },
+        MUTED() { this.value++; return false; },
+        MANUAL() { this.value++; this.emitChange(); },
+      });
+    }
+  }
+  const counter = new Counter(), seen = [];
+  const cancel = counter.addChangeListener(() => seen.push(counter.value));
+  const release = dispatch.addInterceptor(e => e.type === 'COUNT' && e.step === 99);
+  dispatch._dispatch({ type: 'COUNT', step: 99 });
+  a.emit({ type: 'COUNT', step: 4 });
+  b.emit({ type: 'COUNT', step: 8 });
+  a.emit({ type: 'MUTED' });
+  a.emit({ type: 'MANUAL' });
+  assert.deepEqual(seen, [4, 6]);
+  release();
+  a.emit({ type: 'COUNT', step: 99 });
+  cancel();
+  assert.deepEqual(seen, [4, 6, 105]);
+  counter.destroy();
+  a.emit({ type: 'COUNT', step: 1 });
+  assert.equal(counter.value, 105);
+  assert.equal(a.LocaleStore.locale, a.LocaleStore.getLocale());
+  assert.deepEqual(a.errors, []);
+});
+
+test('external store middleware handles selectors, unsubscribe, identity, and replacement', () => {
+  const { webpack } = worker();
+  const api = webpack.getByKeys('create', 'createStore', 'useStore');
+  assert.equal(webpack.getBySource('useSyncExternalStoreWithSelector', 'useDebugValue'), api);
+  const middleware = webpack.getModule(webpack.Filters.byStrings('getState', 'equalityFn', 'fireImmediately'),
+    { searchExports: true });
+  assert.equal(middleware, api.subscribeWithSelector);
+  const store = api.create()(middleware(set => ({ value: 1, extra: 0, bump() { set(s => ({value: s.value + 1})); } })));
+  const events = [], all = [];
+  const off = store.subscribe(s => s.value, (next, prev) => events.push([next, prev]),
+    { fireImmediately: true, equalityFn: (a, b) => (a % 2) === (b % 2) });
+  const finish = store.subscribe((next, prev) => all.push([next.extra, prev.extra]));
+  store.setState({ extra: 1 });
+  store.getState().bump();
+  store.setState({ value: 4 });
+  store.setState(store.getState());
+  assert.deepEqual(events, [[1, 1], [2, 1]]);
+  assert.deepEqual(all, [[1, 0], [1, 1], [1, 1]]);
+  assert.equal(store.getInitialState().value, 1);
+  off();
+  finish();
+  store.setState({ value: 5 }, true);
+  assert.equal(store.getState().extra, undefined);
+  assert.equal(events.length, 2);
+  assert.equal(all.length, 3);
+  assert.notEqual(worker().webpack.getByKeys('createStore', 'useStore'), api);
+});
+
+test('voice state updates are atomic, bounded, read-only and separate from the local call indicator', () => {
+  const a = worker(), b = worker(), store = a.VoiceStateStore;
+  const packet = connection();
+  packet.guilds[0].channels.push({ id: '12', type: 2 }, { id: '13', type: 13 });
+  packet.user = { id: '24', username: 'Listener' };
+  packet.voiceStates = [{ user_id: '24', channel_id: '12', guild_id: '1', self_mute: true, session_id: 'ignored' }];
+  let calls = 0, channelChanges = 0;
+  store.addChangeListener(() => ++calls);
+  a.SelectedChannelStore.addChangeListener(() => ++channelChanges);
+  assert.equal(store.getVoiceStateForUser('24'), undefined);
+  a.emit(packet);
+  const first = store.getVoiceStatesForChannel('12'), user = first['24'];
+  assert.equal(user.selfMute, true);
+  assert.equal(user.session_id, undefined);
+  assert.equal(store.getVoiceStates('1')['24'], user);
+  assert.equal(store.getVoiceStateForChannel('12'), user);
+  assert.equal(a.SelectedChannelStore.getVoiceChannelId(), '12');
+  assert.ok(Object.isFrozen(user) && Object.isFrozen(first));
+  assert.equal(b.VoiceStateStore.getVoiceStateForUser('24'), undefined);
+  const update = (...voiceStates) => a.emit({ type: 'VOICE_STATE_UPDATES', voiceStates });
+  for (const bad of [
+    { userId: '2', channelId: '11' }, { userId: '2', channelId: '12', guildId: '5' },
+    { userId: '2', channelId: '13', mute: 1 }, { userId: '24', channelId: '13' }
+  ]) {
+    update({ userId: '24', channelId: null }, bad);
+    assert.equal(store.getVoiceStatesForChannel('12'), first);
+  }
+  assert.equal(a.errors.length, 4);
+  assert.equal(calls, 1);
+  update({ userId: '25', channelId: '12' });
+  assert.equal(channelChanges, 1);
+  update({ userId: '24', channelId: '13', selfVideo: true });
+  assert.equal(channelChanges, 2);
+  assert.equal(store.getVoiceStateForUser('24').selfVideo, true);
+  assert.equal(store.getVoiceStateForChannel('12', '24'), undefined);
+  assert.equal(first['24'], user);
+  assert.equal(store.getVoiceStateForChannel('12', '25').userId, '25');
+  update({ userId: '24', channelId: null });
+  assert.equal(a.SelectedChannelStore.getVoiceChannelId(), null);
+  assert.equal(calls, 4);
+  a.emit({ type: 'CONNECTION_CLOSED' });
+  assert.equal(store.getVoiceStateForUser('25'), undefined);
+  assert.equal(Object.keys(store.getVoiceStates('1')).length, 0);
+  assert.equal(calls, 5);
 });

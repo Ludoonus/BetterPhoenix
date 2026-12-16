@@ -1,0 +1,137 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { cacheName, communityHeader, digest, hasTranslation, importsFor, pluginRow, snapshot, table, themeRow, runtimeResult, runtimeTable, pluginFilename,
+  totals, verifyManifest } from '../scripts/lib/community-coverage.mjs';
+
+const research = url => readFile(new URL('../docs/research/' + url, import.meta.url), 'utf8');
+const manifest = JSON.parse(await research('community-sources.json'));
+const example = manifest.sources.find(s => s.type === 'theme');
+const addon = manifest.sources.find(s => s.type === 'plugin');
+
+test('each pinned original has a unique baseline row, including unavailable themes', async () => {
+  verifyManifest(manifest);
+  const rows = (await research('COMMUNITY_COVERAGE.tsv')).trimEnd().split(/\r?\n/).slice(1);
+  assert.deepEqual(rows.map(r => r.split('\t').slice(0, 3)),
+    manifest.sources.map(s => [String(s.id), s.type, s.name]));
+  assert.equal(manifest.sources.filter(s => s.type === 'plugin').length, 221);
+  assert.equal(manifest.sources.filter(s => s.type === 'theme').length, 112);
+  assert.equal(manifest.stylesheets.filter(s => !s.unavailable).length, 237);
+});
+
+test('community downloads require fixed, bounded pins on approved public hosts', () => {
+  const verify = patch => verifyManifest({ sources: [{ ...addon, ...patch }], stylesheets: [] });
+  verify({});
+  for (const patch of [
+    { id: '../unsafe' }, { name: '=expression' }, { bytes: 1e9 }, { sha256: 'a'.repeat(63) },
+    { url: addon.url.replace(/[a-f0-9]{40}/, 'main') }, { url: addon.url.replace('https:', 'http:') },
+    { url: addon.url.replace('raw.', 'account@raw.') }, { url: addon.url.replace('.com/', '.com.invalid/') },
+    { url: addon.url + '?extra' }, { url: addon.url + '#ignored' },
+  ]) assert.throws(() => verify(patch));
+  assert.throws(() => verifyManifest({ sources: [addon, addon], stylesheets: [] }));
+  assert.throws(() => verifyManifest({ sources: [{ ...example, imports: [-1] }], stylesheets: [] }));
+});
+
+test('cached bytes are checked before inspection and never overwritten', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'source-pins-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const pin = { ...addon, bytes: 3, sha256: digest('abc') };
+  await assert.rejects(snapshot(dir, pin), /Missing/);
+  const filename = path.join(dir, cacheName(pin));
+  await writeFile(filename, 'abc');
+  assert.equal(String(await snapshot(dir, pin)), 'abc');
+  await writeFile(filename, 'bad');
+  await assert.rejects(snapshot(dir, pin, true), /differs/);
+  assert.equal(await readFile(filename, 'utf8'), 'bad');
+});
+
+test('nested CSS snapshots preserve order, cap cycles and count missing sources once', () => {
+  const pins = [{ imports: [1, 2] }, { imports: [0, 2] }, { unavailable: 'size' }];
+  assert.deepEqual(importsFor({ imports: [0, 1, 2] }, pins), { sheets: pins.slice(0, 2), unavailable: 1 });
+});
+
+test('the report distinguishes syntactic validity, fallback, truncation and partial output', () => {
+  const js = pluginRow(addon, { metadata: true, syntax: false }, 'BDFDB_Global');
+  const local = { roles: 65, panelSelectors: 1 };
+  const limited = { panelSelectors: 42, panelLimited: 1 };
+  assert.equal(hasTranslation(limited), false);
+  const retained = themeRow(example, { ...limited, extensionSelectors: 7 }, null, 0);
+  assert.equal(retained.panels, 'limited:7');
+  assert.equal(totals([retained]).retained, 1);
+  assert.equal(retained.local, 'partial');
+  const fallback = themeRow(example, local, { error: 'missing-import' }, 1);
+  assert.equal(fallback.linked, 'missing-import');
+  assert.equal(fallback.colors, 'rail,text');
+  const linked = themeRow(example, local, { ...limited, image: 1, imports: 3 }, 0);
+  assert.equal(linked.colors, '-');
+  const summary = totals([js, fallback, linked]);
+  assert.deepEqual(summary, { plugins: 1, metadata: 1, syntax: 0, themes: 2, local: 2,
+    linked: 1, partial: 2, colors: 1, roles: 2, panels: 1, limited: 1, retained: 0, images: 1 });
+  assert.match(table([js]), /pass\tfail\tBDFDB_Global/);
+});
+
+test('the isolated lifecycle table covers all plugins without confusing missing dependencies for support', async () => {
+  const rows = (await research('BETTERDISCORD_RUNTIME.tsv')).trimEnd().split(/\r?\n/).slice(1);
+  const plugins = manifest.sources.filter(source => source.type === 'plugin');
+  assert.deepEqual(rows.map(r => r.split('\t').slice(0, 2)), plugins.map(s => [String(s.id), s.name]));
+  for (const line of rows) {
+    const [, , stage, cause, pending, , , panel] = line.split('\t');
+    assert.match(panel, /^(?:evaluate|absent|rejected|layout|close|controls|text|empty)$/);
+    assert.match(stage, /^(?:evaluate|start|stop|waiting|contract|completed)$/);
+    if (stage === 'completed') assert.equal(cause + pending, 'none0');
+    if (stage === 'waiting') assert.ok(Number(pending) > 0);
+  }
+  const sample = { stage: 'completed', cause: 'none', pending: 0, settings: true, panel: 'controls' };
+  const row = runtimeResult(addon, sample, 'window.BDFDB_Global');
+  assert.equal(row.mentions, 'BDFDB_Global');
+  assert.equal(row.settings, 'declared');
+  assert.equal(row.panel, 'controls');
+  assert.throws(() => runtimeResult(addon, { ...sample, panel: 'shell-only' }, ''));
+  assert.throws(() => runtimeResult(addon, { ...sample, stage: 'compatible' }, ''));
+  assert.throws(() => runtimeResult(addon, { ...sample, cause: 'plugin\noutput' }, ''));
+  assert.equal(runtimeTable([row]).split('\n').length, 3);
+});
+
+test('the runtime probe only stages plain plugin filenames, with a safe fallback', () => {
+  const path = leaf => pluginFilename({ id: 42, url: 'https://example.org/' + leaf });
+  assert.equal(path('A%20Plugin.plugin.js'), 'A Plugin.plugin.js');
+  for (const invalid of ['con.plugin.js','dir%2ffile.plugin.js','%2e%2e%5cfile.plugin.js','X.js','-switch.plugin.js'])
+    assert.equal(path(invalid), '42.plugin.js');
+});
+
+test('store labels are tied to pinned paths, validated results and exact source identities', async () => {
+  const coverage = await research('COMMUNITY_COVERAGE.tsv');
+  const runtime = await research('BETTERDISCORD_RUNTIME.tsv');
+  const header = communityHeader(manifest, coverage, runtime);
+  const lines = header.trim().split('\n').slice(1, -1);
+  assert.equal(lines.length, manifest.sources.length);
+  const sorted = manifest.sources.slice().sort((a, b) => a.id - b.id);
+  for (const [i, line] of lines.entries()) {
+    assert.ok(line.startsWith('    {' + sorted[i].id + ', "' + new URL(sorted[i].url).pathname + '", ' +
+      (sorted[i].type === 'theme') + ', Result::'));
+    assert.match(line, /Result::(local|linked|empty|library|started|failed|waiting|cleanup), Panel::(controls|unavailable|textOnly|untested)\},$/);
+  }
+  assert.throws(() => communityHeader(manifest, coverage, runtime.replace(/\tcompleted\t/, '\tconstructor\t')));
+  assert.throws(() => communityHeader(manifest, coverage.replace('\n', '\n77'), runtime));
+  assert.throws(() => communityHeader(manifest, coverage, runtime.slice(0, -30)));
+  assert.throws(() => communityHeader(manifest, coverage, runtime.replace(/\tcontrols\r?\n/, '\tconstructor\n')));
+  const unsafe = structuredClone(manifest);
+  unsafe.sources[0].url += '"';
+  assert.throws(() => communityHeader(unsafe, coverage, runtime));
+});
+
+test('a library reference or linked-only theme is distinct from a local result', () => {
+  const subset = { sources: [addon, { ...example, imports: [] }], stylesheets: [] };
+  for (const [text, expected] of [['', 'started'], ['BDFDB_Global', 'library']]) {
+    const results = table([pluginRow(addon, { metadata: true, syntax: true }, text),
+      themeRow(example, {}, { roles: 1, imports: 1 }, 0)]);
+    const tests = runtimeTable([runtimeResult(addon,
+      { stage: 'completed', cause: 'none', pending: 0, settings: false, panel: 'controls' }, text)]);
+    const header = communityHeader(subset, results, tests);
+    const panel = expected === 'library' ? 'untested' : 'controls';
+    assert.ok(header.includes('false, Result::' + expected + ', Panel::' + panel + '}'));
+    assert.ok(header.includes('true, Result::linked, Panel::untested}'));
+  }
+});

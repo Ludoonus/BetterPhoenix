@@ -4,7 +4,7 @@ import * as React from "react";
 import { mount } from "./renderer";
 
 export function MenuItem({ id, label, icon, leadingAccessory, disabled, action, dontCloseOnAction,
-    checked, subtext, color, children }) {
+    checked, radio, subtext, color, children }) {
     const Icon = leadingAccessory?.icon || icon;
     const nested = React.Children.toArray(children).length > 0;
     const activate = event => {
@@ -16,11 +16,34 @@ export function MenuItem({ id, label, icon, leadingAccessory, disabled, action, 
         data-bp-activate={nested && typeof action === "function" ? "true" : undefined}
         style={{ color: disabled ? "#85858e" : color === "danger" ? "#ff838b" : undefined }}
         aria-disabled={disabled || undefined} onClick={disabled ? undefined : activate}>
-        {Icon && <Icon style={{ height: "18px", width: "18px" }} />}
+        {Icon && (React.isValidElement(Icon) ? Icon : <Icon style={{ height: "18px", width: "18px" }} />)}
         <div><div>{label}</div>{subtext && <div className="bp-menu-hint">{subtext}</div>}</div>
-        {typeof checked === "boolean" && <span style={{width:"16px"}}>{checked ? "✓" : ""}</span>}
+        {typeof checked === "boolean" && <span style={{width:"16px"}}>{radio ? checked ? "●" : "○" : checked ? "✓" : ""}</span>}
         {nested && <span style={{ width: "14px" }}>›</span>}
         {nested && <div role="menu" className="bp-menu">{children}</div>}
+    </div>;
+}
+
+// React owns the state for toggles described by a JSON menu. Direct component
+// users supply a controlled value and retain ownership of it.
+export function MenuCheckboxItem({ checked = false, action, toggleOnAction, ...props }) {
+    const [value, setValue] = React.useState(checked);
+    React.useLayoutEffect(() => setValue(checked), [checked]);
+    return <MenuItem {...props} checked={toggleOnAction ? value : checked} action={event => {
+        action?.(event);
+        if (toggleOnAction && !event.defaultPrevented) setValue(old => !old);
+    }} />;
+}
+
+export function MenuRadioItem({ checked = false, ...props }) {
+    return <MenuItem {...props} checked={checked} radio />;
+}
+
+export function MenuControlItem({ id, label, control, disabled }) {
+    const ref = React.useRef(null);
+    return <div id={id} className="bp-menu-control">
+        <div>{label}</div>
+        {control({ disabled }, ref)}
     </div>;
 }
 

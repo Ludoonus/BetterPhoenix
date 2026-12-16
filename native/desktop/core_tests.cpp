@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "navigation_target.hpp"
+#include "settings_target.hpp"
 #include "navigation_bounds.hpp"
 #include "../plugins/compat/automation_start.hpp"
 #include "core.hpp"
@@ -980,6 +981,18 @@ void testPaletteAlpha(const fs::path& root) {
     )CSS");
     require(!slot.mapped && slot.panelCss.find("--bp-account-surface:#11223366")!=std::string::npos,
         "account panel projection respects specificity and stays separate from sidebar color");
+    const auto layout=quick_css::compile(base,R"CSS(
+        .visual-refresh .sidebar_Ab12Cx { background:#536 }
+        .popout_ab1234 { background:#321 }
+        .visual-refresh .popout_1234ab { background:#897 }
+        .chat_ab1234 { background:#234 }
+        .visual-refresh .chat_ab1234 { background:#345 }
+        .platform-win .guilds_Ab12Cx { background:#111 }
+        .platform-win .guilds_Ab19Df { background:#222 }
+    )CSS");
+    require(layout.mapped==3 && layout.nativeColor(1).hex()=="#553366" &&
+        layout.nativeColor(2).hex()=="#334455" && layout.nativeColor(3).hex()=="#332211",
+        "Layout variants must cascade within each module and preserve the general role across modules");
     const auto different=quick_css::compile(base,R"CSS(
         .panels_Ab12Cx { background:#123; } .panels_Ab19Df { background:#321; }
     )CSS");
@@ -1957,6 +1970,29 @@ void testQuickCss(const fs::path& root) {
     require(limited.panelLimited && limited.panelSelectors==2 && limited.panelCss.find("button")==std::string::npos &&
             limited.theme.colors[4]==RGB(170,187,204) && limited.theme.colors[6]==base.colors[6],
             "Large theme must preserve the root cascade without sending partial plugin selectors");
+    {
+        const auto keptExtensions=quick_css::compile(base,
+            ":root{--tone:#abc;} .bd-action,button{color:var(--tone)}"
+            "button:not(.vc-private),[title='.vc-fake']{color:red;}" + many +
+            "@media (min-width:500px){.theme-dark #vc-panel:hover{padding:3px}}"
+            ":root{--accent:#456}.bp-card{color:#eee}");
+        require(keptExtensions.panelLimited && keptExtensions.extensionSelectors==3 && keptExtensions.panelSelectors==5 &&
+            keptExtensions.panelCss.find("button")==std::string::npos && keptExtensions.panelCss.find("fake")==std::string::npos &&
+            keptExtensions.panelCss.find(".bd-action{color:var(--tone);}")<keptExtensions.panelCss.find("#vc-panel:hover") &&
+            keptExtensions.panelCss.find("@media")<keptExtensions.panelCss.find(".theme-dark #vc-panel:hover") &&
+            keptExtensions.panelCss.find(".theme-dark #vc-panel:hover")<keptExtensions.panelCss.find("--accent:") &&
+            keptExtensions.panelCss.find("--accent:")<keptExtensions.panelCss.find(".bp-card{color:#eeeeee;}") &&
+            keptExtensions.panelCss.find(".bp-card{color:#eeeeee;}")!=std::string::npos,
+            "Complete extension rules keep order, ancestry and media without extra selector arms");
+        const auto standaloneExtension=quick_css::compile(base,many+".vc-ui{padding:3px;}");
+        require(standaloneExtension.extensionSelectors==1 && standaloneExtension.panelSelectors==1 && standaloneExtension.panelCss==".vc-ui{padding:3px;}\n",
+            "An add-on rule after the limit can stand on its own");
+        std::string excess;
+        for (unsigned i=0;i<maxPanelSelectors;++i) excess+=".bd-extension-"+std::to_string(i)+"{opacity:.5}";
+        const auto overExtensions=quick_css::compile(base,":root{--accent:#123}"+excess);
+        require(overExtensions.panelLimited && !overExtensions.extensionSelectors && overExtensions.panelSelectors==1 &&
+            overExtensions.panelCss==":root{--accent:#112233;}\n","Never truncate an extension sheet to fit");
+    }
     std::string heavy;
     for (int i=0;i<270;++i) heavy+="."+std::string(350,'x')+"{color:red;opacity:1;}";
     const auto overflow=quick_css::compile(base,heavy+":root{--accent:#123;}");
@@ -2107,6 +2143,135 @@ void testPersonalColors(const fs::path& root) {
     rejects([&]{model.save(reopened);},"Invalid personal color flags");
     require(!model.load().overrideMask(),"A rejected save changed the profile");
     std::puts("PASS personal colors theme sources CSS gradient alpha single restore save export and invalid values");
+}
+
+void testImportedTokens(const fs::path& root) {
+    auto model=preset(0);
+    const auto animations=quick_css::compile(model,R"CSS(
+        @keyframes Fade { from, 100% {opacity:.25} 50% {opacity:1;transform:translateY(3px)}
+            120% {opacity:.6} 75% {background-image:url(https://example.org/never.png);--accent:#bad} }
+        .indicator {animation: Fade 900ms ease-in-out -200ms infinite; animation-direction:alternate}
+        @media (prefers-reduced-motion: reduce) { .indicator {animation: none;} }
+    )CSS");
+    require(animations.panelCss.find("@keyframes Fade{")!=std::string::npos &&
+            animations.panelCss.find("transform:translateY(3px);")!=std::string::npos &&
+            animations.panelCss.find("animation:Fade 900ms ease-in-out -200ms infinite;")!=std::string::npos &&
+            animations.panelCss.find("120%")==std::string::npos && animations.panelCss.find("https:")==std::string::npos &&
+            animations.panelCss.find("--accent:#bad")==std::string::npos && animations.skipped,
+            "Compiled keyframes should retain bounded paint declarations only");
+    require(quick_css::panel::value("animation","url(https://example.org)").empty() &&
+            quick_css::panel::value("animation","x 1s;opacity:0").empty(),"Unsafe animation value");
+    rejects([&]{quick_css::compile(model,"@keyframes Bad{to{opacity:0}");},"Unclosed keyframes");
+    const auto scope=R"CSS(
+        :root:root { --background-secondary-alt: #123; }
+        :root { --background-secondary-alt: #fff; --modal-background:#456; --text-brand:#024; }
+        .visual-refresh .theme-dark:not(.custom-user-profile-theme) {
+            --interactive-normal:#789; --channels-default:#abc; --text-brand:#def;
+        }
+        html.platform-win.visual-refresh.theme-dark { --border-faint:#369; }
+        .theme-light { --text-brand:#237; }
+        .theme-amoled { --text-brand:#345; }
+        .theme-dark:not(.unknown) { --chat-background:#f00; }
+        .visual-refresh .theme-dark .channel { --chat-background:#0f0; }
+        .theme-dark:hover { --chat-background:#00f; }
+    )CSS";
+    auto imported=[&](const wchar_t* mode) {
+        auto base=preset(0);
+        base.cssMode=mode;
+        return quick_css::compile(base,scope,quick_css::Target::importedTheme);
+    };
+    const auto dark=imported(L"dark");
+    require(dark.nativeColor(1).hex()=="#112233" && dark.nativeColor(3).hex()=="#445566" &&
+            dark.nativeColor(4).hex()=="#ddeeff" && dark.nativeColor(5).hex()=="#336699" &&
+            dark.nativeColor(6).hex()=="#778899" && dark.nativeColor(7).hex()=="#aabbcc",
+            "Community classes, specificity and alternative token families");
+    require(!(dark.mappedColors & (1u<<2)) && imported(L"midnight").nativeColor(4).hex()=="#334455" &&
+            !(imported(L"light").mappedColors & (1u<<6)), "Profile and theme scopes must stay isolated");
+    const auto explicitColor=quick_css::compile(model,
+        ":root{--text-brand:#111;--brand-500:#222;--border-strong:#aaa;--border-normal:#333}",
+        quick_css::Target::importedTheme);
+    require(explicitColor.nativeColor(4).hex()=="#222222" && explicitColor.nativeColor(5).hex()=="#333333",
+            "Explicit role lost precedence to a fallback");
+    require(!quick_css::compile(model,":root{--text-brand:#123;--channels-default:#456;}").mappedColors,
+            "Imported role fallbacks must not reinterpret personal variables");
+    const auto importedCss=[&](const std::string& css) {
+        return quick_css::compile(model,css,quick_css::Target::importedTheme);
+    };
+    const auto family=importedCss(R"CSS(:root{
+        --ocean-background-primary:#123;--ocean-background-secondary:#234;
+        --ocean-background-tertiary:#345;--ocean-background-floating:#456;
+        --ocean-accent-color:#567;--ocean-text-normal:#678;--ocean-text-muted:#789;
+        --background-secondary:#def;--text-normal:#fed;
+    })CSS");
+    require(family.nativeColor(0).hex()=="#334455" && family.nativeColor(1).hex()=="#ddeeff" &&
+            family.nativeColor(2).hex()=="#112233" && family.nativeColor(3).hex()=="#445566" &&
+            family.nativeColor(4).hex()=="#556677" && family.nativeColor(6).hex()=="#ffeedd" &&
+            family.nativeColor(7).hex()=="#778899","Namespaced role inference or explicit precedence");
+    require(importedCss(":root{--accentcolor:17,34,51;}").nativeColor(4).hex()=="#112233" &&
+            importedCss(":root{--mainColor:#123;--accent:#456}").nativeColor(4).hex()=="#445566",
+            "Imported accent spelling, channel tuple or canonical precedence");
+    for (auto fragment:{":root{--item-background-primary:#fff;--divider:#123}",
+            ":root{--dark-background-primary:#000;--dark-accent-color:#fff;--divider:#123}",
+            ":root{--a-background-primary:#123;--a-accent-color:#abc;--b-background-primary:#456;--b-accent-color:#def;--divider:#123}"})
+        require(!(importedCss(fragment).mappedColors & ((1u<<2)|(1u<<4))),
+            "A partial, conditional or ambiguous namespace escaped its theme");
+    const auto alternate=importedCss(":root{--art:url('https://images.example/art.png');--app-bg:var(--art)}");
+    require(alternate.wallpaper && alternate.wallpaper->url()=="https://images.example/art.png" &&
+            alternate.theme.wallpaperAsset.empty() && alternate.panelCss.find("https:")==std::string::npos,
+            "Imported wallpaper alias must remain a reviewable offer");
+    require(importedCss(":root{--backgroundImage:url('./art/sky.jpg')}").localImage=="art/sky.jpg" &&
+            importedCss(":root{--bg-image:url(a.png);--background-image:url(b.png)}").localImage=="b.png",
+            "Local image alias or explicit background priority");
+    for (auto fragment:{":root{--chat:#123;--app-bg:url(a.png);--bg-image:url(b.png);--accent:#345}",
+            ":root{--wallpaper:url(file:///bad.png);--accent:#345}",
+            ":root{--main-background:url('../outside.png');--accent:#345}",
+            ":root{--app-background:url(ok.png);--background-image:none;--accent:#345}",
+            ":root{--home-button-image:url(icon.png);--accent:#345}",
+            ".card{--theme-background-image:url(icon.png)} :root{--accent:#345}"})
+        require(!importedCss(fragment).hasImage(),"An ambiguous or unsafe fallback escaped its scope");
+    const auto personal=quick_css::compile(model,
+        ":root{--a-background-primary:#123;--a-accent-color:#abc;--app-bg:url(art.png);--mainColor:#fff;--text-primary:#bbb}");
+    require(!personal.hasImage() && personal.mappedColors==(1u<<6),
+            "Theme-only wallpaper or color inference changed personal CSS");
+    std::puts("PASS imported wallpaper aliases, grouped palette, explicit roles and isolation");
+    const auto path=root/L"Switches.theme.css";
+    const std::string input=R"CSS(
+        :root {
+            --switch: ; --background: url("https://images.example/sky.png");
+            --text-normal:var(--provided-by-host); --text-default:#ddd;
+            --accent:37, 172, 232; --divider:#123;
+            --text-muted:rgba(1,2,3,.2); --text-secondary:#abc;
+            --bg-primary:var(--switch, #456);
+        }
+        .sample{color:rgb(var(--accent));}
+    )CSS";
+    write(path,input);
+    const auto entry=theme_library::imported(theme_source::read(path));
+    const auto preview=quick_css::compile(model,entry->css(),quick_css::Target::importedTheme);
+    model.layers={{entry,true}};
+    const auto installed=quick_css::compileProfile(model);
+    for (const auto* r:{&preview,&installed}) {
+        require(r->wallpaper && r->wallpaper->url()=="https://images.example/sky.png" &&
+                r->panelCss.find("images.example")==std::string::npos,"Background alias lost image isolation");
+        require(r->nativeColor(4).hex()=="#25ace8" && r->nativeColor(5).hex()=="#112233" &&
+                r->nativeColor(6).hex()=="#dddddd" && r->nativeColor(7).hex()=="#aabbcc",
+                "Imported channel lists or fallback roles were lost");
+        require(r->skipped && !(r->mappedColors & (1u<<2)) &&
+                r->panelCss.find("--switch: ;")!=std::string::npos,
+                "Empty custom properties must suppress var() fallback and survive serialization");
+    }
+    require(entry->original==input && installed.colorSheets[4]==1,"Installed source and role ownership");
+    model.quickCss=":root{--accent:#643;}";
+    const auto override=quick_css::compileProfile(model);
+    require(!override.colorSheets[4] && override.nativeColor(4).hex()=="#664433","Quick CSS precedence");
+    model.quickCss=":root{--accent:var(--missing)}";
+    rejects([&]{quick_css::compileProfile(model);},"An imported theme relaxed the editor");
+    rejects([&]{quick_css::compile(model,":root{--accent:5,10,20",quick_css::Target::importedTheme);},
+            "Incomplete imported stylesheet");
+    const auto ignored=quick_css::compile(model,":root{--accent:1,2,3,4;--bg-primary:#bcd;--background:url(file://local/a.jpg)}",
+                                          quick_css::Target::importedTheme);
+    require(!ignored.hasImage() && !(ignored.mappedColors & (1u<<4)) && ignored.nativeColor(2).hex()=="#bbccdd",
+            "Bad channels or unapproved resource became native output");
 }
 
 void testThemeLibrary(const fs::path& root) {
@@ -2319,6 +2484,10 @@ void testPluginClient() {
     const pc::Window two{reinterpret_cast<HWND>(2),200,5678,second,1000};
     require(pc::choose({a,b},{one},{},{}).target.handle==one.handle,"A late launch must work without renderer status");
     require(!pc::choose({a,b},{one},second,{}).target.handle,"Respect an explicit unavailable selection");
+    require(pc::choose({a,b},{one,two},{},{},L"Discord").target.handle==one.handle,
+        "Installed host follows the requested channel even with two clients open");
+    require(!pc::choose({a,b},{one},{},{},L"DiscordCanary").target.handle,
+        "A missing channel never attaches to the other client");
     const auto multiple=pc::choose({a,b},{one,two},{},{});
     require(multiple.ambiguous && !multiple.target.handle,"Wait for a choice when several clients are visible");
     require(pc::choose({a,b},{one,two},second,{}).target.handle==two.handle,"Select the specified channel");
@@ -2348,7 +2517,34 @@ void testPluginClient() {
     std::cout << "PASS plugin window discovery identity selection isolation restart and update\n";
 }
 
+void testSettingsFrame() {
+    settings::Frame frame{};
+    frame.dpi=96;
+    frame.viewport={1864,983};
+    frame.body={486,122,1631,910};
+    // Phoenix exposes a one-pixel title anchor. Its text never supplies a path.
+    const RECT close{1591,81,1623,113},title{506,96,507,97};
+    require(settings::locate(frame,close,title) && frame.entry.left==1427 &&
+        frame.entry.right==1579 && frame.entry.bottom<frame.body.top,"Settings entry clears the native close button");
+    require(settings::contentDpi(frame)==96,"Full-size Settings keep the system text size");
+    require(!settings::locate(frame,{599,81,631,113},title),"Ignore a close button from an unrelated pane");
+    require(!settings::locate(frame,close,{506,96,1460,97}),"Do not cover a long native title");
+    require(!settings::locate(frame,close,{506,135,507,136}),"A title in page content is not the header");
+    require(!settings::locate(frame,{1591,100,1623,132},title),"Close button cannot overlap the content");
+    frame.body.bottom=984;
+    require(!settings::locate(frame,close,title),"Reject Settings extending outside the verified window");
+    frame.body={304,126,879,565};
+    require(settings::locate(frame,{839,82,871,114},{329,96,330,97}) &&
+        settings::contentDpi(frame)>=75,"Compact display uses scrolling instead of reducing text to fit the height");
+    frame.dpi=144;
+    frame.viewport={2796,1475}; frame.body={729,183,2447,1365};
+    require(settings::locate(frame,{2387,122,2435,170},{759,144,761,146}) &&
+        frame.entry.right==2369 && settings::contentDpi(frame)==144,"Settings anchors honor monitor scale");
+    require(!frame.valid(),"Missing client handle can never open an integration");
+}
+
 void testDiscovery(const fs::path& root) {
+    testSettingsFrame();
     const auto base = root / "installs";
     require(discoverPhoenix(base, {}, {}).empty(), "Missing Phoenix should be empty");
     wchar_t exe[MAX_PATH]{};
@@ -2375,6 +2571,39 @@ void testDiscovery(const fs::path& root) {
     CharLowerBuffW(running.data(), static_cast<DWORD>(running.size()));
     const auto active = discoverPhoenix(base, old, {running});
     require(active.front().running && active.front().executable == current, "Prefer the running version");
+    Model profile(root);
+    require(profile.installedChannel().empty(),"First launch needs setup");
+    profile.installChannel(L"Discord");
+    require(Model(root).installedChannel()==L"Discord","Installation follows a channel across launches");
+    rejects([&]{profile.installChannel(old.wstring());},"Reject an executable passed as a channel");
+    require(profile.installedChannel()==L"Discord","Invalid setup cannot overwrite existing preferences");
+    auto newer=all.back();
+    newer.version=L"2.0.109";
+    newer.executable=base/L"Discord/phoenix-2.0.109/Discord.exe";
+    auto wrong=all.front();
+    wrong.kind=L"electron"; wrong.channel=L"DiscordPTB"; wrong.running=true;
+    auto list=installationChoices({active[0],all.back(),newer,wrong});
+    require(list.size()==2 && list[0].channel==L"DiscordCanary" && list[1].executable==newer.executable,
+        "Prefer open channels and resolve the newest installed version even when a saved path is older");
+    auto older=all.back(); older.running=true;
+    list=installationChoices({all.front(),newer,older});
+    require(list.size()==2 && list[0].executable==old,"An open version wins within the same channel");
+    list=installationChoices({all.front(),newer});
+    require(list[0].channel==L"Discord","First setup prefers Stable when no client is open");
+    const auto record=root/L".local/installed-channel.txt";
+    write(record,utf8(old.wstring()));
+    require(profile.installedChannel().empty(),"An edited path cannot select a client");
+    write(record,std::string(512,'A'));
+    require(profile.installedChannel().empty(),"Oversized preferences do not launch anything");
+    profile.installChannel(L"DiscordPTB");
+    const auto sentinel=root/L".local/keep-on-uninstall.txt";
+    write(sentinel,"saved");
+    profile.removeInstallation();
+    profile.removeInstallation();
+    require(!fs::exists(record) && fs::is_regular_file(sentinel),"Removal preserves other portable data");
+    fs::create_directory(record);
+    rejects([&]{profile.removeInstallation();},"A directory cannot be mistaken for the setup receipt");
+    fs::remove(record);
     fs::remove(old);
     require(discoverPhoenix(base, old, {}).front().executable == current, "Recover after an update");
 }
@@ -2724,6 +2953,7 @@ int wmain(int argc, wchar_t** argv) {
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
         testContract(fs::path(argv[2]));
         testWatchedCss(testRoot);
+        testImportedTokens(testRoot);
         testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testBetterDiscordCatalog(testRoot); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testRegisteredSwitches(testRoot); testPaletteAlpha(testRoot); testGradients(); testQuickCss(testRoot); testThemeSharing(testRoot); testThemeLibrary(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot); testShortcutProfile(testRoot);
         std::cout << "PASS: Native desktop core: " << checks << " checks passed (shared theme contract, WIC images, persistence, receipts, portable export).\n";
         // This unique task-owned directory is the only recursive cleanup target.

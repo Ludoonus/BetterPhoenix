@@ -7,6 +7,8 @@
 #include "panel_css.hpp"
 #include "navigation_css.hpp"
 #include "css_rules.hpp"
+#include "extension_css.hpp"
+#include "css_keyframes.hpp"
 #include "css_properties.hpp"
 #include "surface_css.hpp"
 #include "css_trace.hpp"
@@ -39,6 +41,7 @@ struct Result {
     std::string panelCss;
     unsigned panelSelectors = 0;
     bool panelLimited = false;
+    unsigned extensionSelectors = 0;
     unsigned translucent = 0;
     unsigned blended = 0;
     bool sampledAccent = false;
@@ -70,6 +73,7 @@ struct Declaration {
     bool shorthand = false;
     unsigned origin = 0;
     unsigned sheet = 0;
+    bool layoutOnly = false;
 };
 using Variables = std::map<std::string, Declaration>;
 inline std::string trim(const std::string& value) { return phoenix_theme::TrimAscii(value); }
@@ -140,7 +144,39 @@ inline std::string resolve(const std::string& value, const Variables& vars,const
     return expand(expand,value,0,vars);
 }
 
-enum class Target { desktop, paletteOnly, linkedPreview, pluginPalette };
+// Some imported themes group every color under one prefix. Infer a
+// family only when the same sheet supplies a primary background and a
+// second role. Never combine competing palettes or infer from personal CSS.
+struct ImportedPalette {
+    std::string prefix;
+    unsigned sheet = 0;
+};
+inline ImportedPalette importedPalette(const Variables& root,const Variables& body,bool imported) {
+    ImportedPalette result;
+    constexpr std::string_view suffix="-background-primary";
+    for (const auto* scope:{&root,&body}) {
+        for (const auto& [key,entry]:*scope) {
+            if ((!imported && !entry.sheet) || !key.starts_with("--") || !key.ends_with(suffix) ||
+                key.size()<=suffix.size()+2 || key.size()>suffix.size()+34 ||
+                (scope==&root && body.contains(key))) continue;
+            const auto prefix=key.substr(0,key.size()-suffix.size());
+            if (prefix.find('-',2)!=prefix.npos || prefix=="--dark" || prefix=="--light" ||
+                prefix=="--midnight" || prefix=="--hover" || prefix=="--disabled") continue;
+            for (auto other:{"-background-secondary","-background-tertiary","-text-normal","-accent-color"}) {
+                const auto role=prefix+other;
+                const auto& fields=body.contains(role) ? body : root;
+                const auto it=fields.find(role);
+                if (it==fields.end() || it->second.sheet!=entry.sheet) continue;
+                if (!result.prefix.empty()) return {};
+                result={prefix,entry.sheet};
+                break;
+            }
+        }
+    }
+    return result;
+}
+
+enum class Target { desktop, paletteOnly, linkedPreview, pluginPalette, importedTheme };
 inline Result compile(const Theme& base, const std::string& source, Target target=Target::desktop, bool profile=false, Trace* trace=nullptr) {
     const bool plugin=target==Target::pluginPalette;
     if (plugin) target=Target::paletteOnly;
@@ -167,8 +203,9 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     const bool light=base.cssMode==L"light";
     bool skippedImport=false;
     std::set<std::string> forwarded;
-    unsigned roots=0;
+    unsigned roots=0, animations=0;
     std::string rootCss;
+    panel::ExtensionRules extensions;
     std::map<std::string,Variables> layers;
     const std::string imageKey="background-image";
     Variables bodyVars;
@@ -214,7 +251,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             if (++roots>128 || rootCss.size()+rule.size()>maxPanelRootBytes)
                 fail("Use up to 128 root rules and 64 KiB of compiled root styles.");
             rootCss+=rule;
-        }
+        } else extensions.add(rootCss.size(),0,selectors,properties,mediaPrefix,mediaDepth,!count);
         if (result.panelLimited || result.panelSelectors+count>maxPanelSelectors || result.panelCss.size()+rule.size()>maxPanelCssBytes) {
             result.panelLimited=true;
             return;
@@ -264,7 +301,9 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             if (!nesting && !group && !mediaDepth) match.root=std::max(match.root,syntax::rootMatch(part,mode));
             if (!nesting && !mediaDepth && part=="body") match.body=2;
             if (!plugin && !nesting && !group && !mediaDepth && !surfaceLimit) {
-                if (const auto candidate=surface::match(part,mode)) {
+                if (auto candidate=surface::match(part,mode)) {
+                    candidate->layoutOnly=part.find(".visual-refresh")!=part.npos ||
+                                          part.find(".platform-win")!=part.npos;
                     if (subjects.size()<32) subjects.push_back(*candidate);
                     else { gap(start,"surface selector limit"); surfaceLimit=true; }
                 }
@@ -306,6 +345,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             }
             if (!group) emitPanel(selectors,properties,count,root);
             else {
+                extensions.add(rootCss.size(),group,selectors,properties,{},0);
                 if (pending.size()>=16384) fail("Too many conditional panel rules.");
                 pending.push_back({group,result.panelCss.size(),count,selectors+"{"+properties+"}\n"});
             }
@@ -352,7 +392,9 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 const auto bang=value.rfind('!');
                 const bool important=bang!=value.npos && phoenix_theme::LowerAscii(trim(value.substr(bang+1)))=="important";
                 if (important) value=trim(value.substr(0,bang));
-                if (key.empty() || value.empty()) fail("Missing property or value.");
+                // An empty custom property is a valid CSS switch. It suppresses
+                // the fallback in var(--switch, ...), unlike an absent property.
+                if (key.empty() || (value.empty() && !panel::variable(key))) fail("Missing property or value.");
                 if (!key.starts_with("--")) key=phoenix_theme::LowerAscii(key);
                 const bool custom=panel::variable(key);
                 const bool image=target!=Target::paletteOnly && (key=="background-image" || key=="background");
@@ -382,7 +424,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                         auto& bySubject=surfaces[static_cast<size_t>(candidate.element)];
                         auto& local=bySubject[std::string(candidate.subject)];
                         assign(local,custom ? key : "background-color",
-                            {value,start,important,false,candidate.rank,true,key=="background",origin(),activeSheet});
+                            {value,start,important,false,candidate.rank,true,key=="background",origin(),activeSheet,candidate.layoutOnly});
                     }
                 }
                 const bool global=match.root && (custom || image || layout || filter || key=="container-name");
@@ -485,6 +527,19 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 if (!group && underMedia(std::string_view(lower).substr(6),[&] {
                     self(self,reader,depth+1,group);
                 })) continue;
+            }
+            if (!group && target!=Target::paletteOnly && (name=="@keyframes" || name=="@-webkit-keyframes")) {
+                const auto key=trim(raw.substr(name.size()));
+                if (animations>=128 || !syntax::frameName(key)) {
+                    gap(start,raw);
+                    reader.skipBlock();
+                } else {
+                    ++animations;
+                    const auto frames=syntax::readKeyframes(reader);
+                    if (!frames.css.empty()) emitPanel("@keyframes "+key,frames.css,0,false);
+                    if (frames.skipped || frames.css.empty()) gap(start,raw);
+                }
+                continue;
             }
             if (!group && !mediaDepth && name=="@property") {
                 const auto key=trim(raw.substr(name.size()));
@@ -666,7 +721,23 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     // Prefer a direct image over a theme variable. A reset on the page does
     // not reset a different layer. Compiling and saving never fetch images.
     if (target!=Target::paletteOnly) {
-        for (const auto* key:{"background-image","--background-image"}) {
+        // Additional app-level wallpaper names occur in imported CSS.
+        // Keep one unambiguous candidate, below the standard properties.
+        // The normal link and image-grant checks still apply to its value.
+        const char* suggested=nullptr;
+        if (profile || target==Target::importedTheme) {
+            for (const auto* name:{"--bg-image","--bgImage","--backgroundImage","--background-image-url",
+                    "--background-url","--app-bg","--app-background","--background-app",
+                    "--main-background","--theme-background-image","--wallpaper","--wallpaper-image"}) {
+                const auto& scope=bodyVars.contains(name) ? bodyVars : vars;
+                const auto it=scope.find(name);
+                if (it==scope.end() || (!it->second.sheet && target!=Target::importedTheme)) continue;
+                if (suggested) { suggested=nullptr; break; }
+                suggested=name;
+            }
+        }
+        for (const auto* key:{"background-image","--background-image","--background",suggested}) {
+            if (!key) break;
             const bool child=bodyVars.contains(key);
             const auto& scope=child ? bodyVars : vars;
             const auto it=scope.find(key);
@@ -741,7 +812,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                     if (!item.consumed && child) gap(item.line,property,item.origin);
                 }
             }
-            else if (child) gap(decl.line,key,decl.origin);
+            else if (child && std::string_view(key)!="--background") gap(decl.line,key,decl.origin);
             if (result.hasImage() || !separate) break;
         }
     }
@@ -772,6 +843,8 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         emitPanel(":root",inherited,1,true);
     }
     const auto& aliases=bp::css::paletteAliases;
+    const auto family=(profile || target==Target::importedTheme) ?
+        importedPalette(vars,bodyVars,target==Target::importedTheme) : ImportedPalette{};
     // Named tokens remain the primary source for the portable palette.
     // A selector can fill a missing surface only when all matching CSS
     // modules agree. A plugin panel, highlight or icon is never a sample.
@@ -781,10 +854,20 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         unsigned sheet=0;
         if (surfaceLimit) return {};
         std::optional<bp::css::Color> found;
-        for (const auto& [subject,scope]:surfaces[static_cast<size_t>(element)]) {
+        const auto& subjects=surfaces[static_cast<size_t>(element)];
+        // Resolve the normal cascade within a CSS module first. A layout-
+        // specific variant from a different module is not evidence that the
+        // base role changed. Only project variants when there is no general
+        // definition. At the same level every candidate must still agree.
+        const bool general=std::any_of(subjects.begin(),subjects.end(),[](const auto& entry) {
+            const auto it=entry.second.find("background-color");
+            return it!=entry.second.end() && !it->second.layoutOnly;
+        });
+        for (const auto& [subject,scope]:subjects) {
             const auto it=scope.find("background-color");
             if (it==scope.end()) continue;
             const auto& rule=it->second;
+            if (general && rule.layoutOnly) { gap(rule.line,subject,rule.origin); continue; }
             std::optional<bp::css::Color> color;
             try {
                 auto resolved=trim(resolve(rule.value,scope,&bodyVars,&vars));
@@ -849,7 +932,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         ++result.mapped;
     };
     for (size_t slot=0;slot<std::size(aliases);++slot) {
-        const auto mapToken=[&](const std::string& key,bool channels=false) {
+        const auto mapToken=[&](const std::string& key,bool channels=false,bool importedOnly=false) {
             const bool onBody=bodyVars.contains(key);
             const auto& scope=onBody ? bodyVars : vars;
             const auto it=scope.find(key);
@@ -857,21 +940,30 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             const auto& declaration=it->second;
             start=declaration.line;
             const bool optional=key=="--main-color";
+            // A library theme may refer to tokens supplied by another client
+            // or use the same name for a different type of CSS value. Keep
+            // checking the other roles and fallbacks. Personal CSS stays strict.
+            const bool library=declaration.sheet || target==Target::importedTheme;
+            if (importedOnly && !library) return false;
             std::string value;
             try { value=resolve(declaration.value,scope,onBody ? &vars : nullptr); }
             catch (const std::runtime_error& e) {
-                if (plugin || declaration.scoped) { gap(start,key,declaration.origin); return false; }
+                if (plugin || declaration.scoped || library) { gap(start,key,declaration.origin); return false; }
                 if (optional) return false;
                 fail(e.what(),declaration.origin);
             }
-            const auto color=bp::css::parse(channels ? "hsl("+value+")" : value);
+            // Some themes store just the three channels for use inside rgb().
+            // Exclude arbitrary lists, alpha channels and CSS dimensions.
+            const bool triplet=library && !channels && std::count(value.begin(),value.end(),',')==2 &&
+                value.find_first_not_of("0123456789.%, \t\r\n")==value.npos;
+            const auto color=bp::css::parse(channels ? "hsl("+value+")" : triplet ? "rgb("+value+")" : value);
             if (plugin && (!color || !color->opaque)) return false;
             const bool surface=slot<4;
             const bool supportsAlpha=surface || slot==5;
             if (!color || (!color->opaque && !supportsAlpha)) {
                 // Text and accents need an opaque value. Scoped themes can
                 // fall through to a lower-priority alias for those roles.
-                if (declaration.scoped) {
+                if (declaration.scoped || library || (key=="--background" && declaration.consumed && result.hasImage())) {
                     if (color) ++result.translucent;
                     gap(start,key,declaration.origin);
                     return false;
@@ -887,11 +979,25 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         };
         bool mapped=false;
         for (const auto* key:aliases[slot]) if (mapToken(key)) { mapped=true; break; }
+        static_assert(std::size(bp::css::importedPaletteFallbacks)==std::size(aliases));
+        if (!mapped) for (const auto* key:bp::css::importedPaletteFallbacks[slot])
+            if (mapToken(key,false,true)) { mapped=true; break; }
         // A semantic variable takes precedence over the raw palette ramp.
         // An absent ramp entry leaves this slot available to surface rules.
         if (!mapped) if (const auto n=bp::css::neutral::number(base.cssMode,slot)) {
             const auto key="--neutral-"+std::to_string(n);
             mapped=mapToken(key) || mapToken(key+"-hsl",true);
+        }
+        if (!mapped && !family.prefix.empty()) {
+            // These are suffixes, including the separator after the namespace.
+            static constexpr const char* names[]{"-background-tertiary","-background-secondary",
+                "-background-primary","-background-floating","-accent-color","-border-subtle",
+                "-text-normal","-text-muted"};
+            static_assert(std::size(names)==std::size(aliases));
+            const auto key=family.prefix+names[slot];
+            const auto& scope=bodyVars.contains(key) ? bodyVars : vars;
+            const auto it=scope.find(key);
+            if (it!=scope.end() && it->second.sheet==family.sheet) mapped=mapToken(key,false,true);
         }
         if (plugin || slot>4 || mapped) continue;
         auto color=projected(slot==4 ? surface::Element::primaryButton : static_cast<surface::Element>(slot),slot);
@@ -913,9 +1019,10 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         }
     }
     if (result.panelLimited) {
-        if (!roots) fail("Use up to 1024 plugin selectors and 96 KiB of compiled plugin styles.");
+        result.extensionSelectors=extensions.restore(rootCss,roots,enabled);
+        if (!roots && !result.extensionSelectors) fail("Use up to 1024 plugin selectors and 96 KiB of compiled plugin styles.");
         result.panelCss=std::move(rootCss);
-        result.panelSelectors=roots;
+        result.panelSelectors=roots+result.extensionSelectors;
         gap(1,"plugin selector limit");
     }
     if (trace) {
@@ -924,7 +1031,8 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     }
     for (const auto& [key, variable] : vars)
         if (!variable.consumed && !forwarded.contains(key)) gap(variable.line,key,variable.origin);
-    if (!result.mapped && !result.hasEdges() && !result.hasImage() && result.panelCss.empty() && skippedImport && target==Target::linkedPreview) return result;
+    if (!result.mapped && !result.hasEdges() && !result.hasImage() && result.panelCss.empty() && skippedImport &&
+        (target==Target::linkedPreview || target==Target::importedTheme)) return result;
     if (!result.mapped && !result.hasEdges() && !result.hasImage() && result.panelCss.empty() && skippedImport)
         throw std::runtime_error("No local styles found. Drop the main CSS file with its imports. Remote and conditional imports are skipped.");
     if (!result.mapped && !result.hasEdges() && !result.hasImage() && result.panelCss.empty() && (!vars.empty() || result.skipped))

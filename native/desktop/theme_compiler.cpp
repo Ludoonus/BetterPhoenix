@@ -28,8 +28,8 @@ static void benchmark(const std::string& source) {
 }
 
 static void printPanel(const bp::quick_css::Result& result) {
-    if (result.panelLimited || !result.panelSelectors)
-        throw std::runtime_error("Expected a complete set of supported plugin selectors.");
+    if ((result.panelLimited && !result.extensionSelectors) || !result.panelSelectors)
+        throw std::runtime_error("Expected supported plugin selectors.");
     std::cout << result.panelCss;
     std::cerr << result.panelSelectors << " selectors, " << result.panelCss.size() << " bytes, "
               << result.skipped << " skipped\n";
@@ -43,9 +43,10 @@ int wmain(int argc, wchar_t** argv) {
         const bool overImage=argc>=3 && std::wstring_view(argv[1])==L"--linked-wallpaper-palette";
         const bool measure=argc>=3 && std::wstring_view(argv[1])==L"--benchmark-linked";
         const bool linkedPanel=argc>=3 && std::wstring_view(argv[1])==L"--linked-panel";
-        const bool linkedPalette=measure || overImage || linkedPanel || (argc>=3 && std::wstring_view(argv[1])==L"--linked-palette");
+        const bool coverage=argc>=3 && std::wstring_view(argv[1])==L"--coverage";
+        const bool linkedPalette=coverage || measure || overImage || linkedPanel || (argc>=3 && std::wstring_view(argv[1])==L"--linked-palette");
         if (!panel && !wallpaper && !linkedPalette && argc!=2)
-            throw std::runtime_error("Expected [--panel | --linked-panel | --wallpaper | --wallpaper-filters | --linked-palette | --linked-wallpaper-palette | --benchmark-linked] FILE [URL SNAPSHOT ...].");
+            throw std::runtime_error("Expected [--panel | --linked-panel | --wallpaper | --wallpaper-filters | --linked-palette | --linked-wallpaper-palette | --benchmark-linked | --coverage] FILE [URL SNAPSHOT ...].");
         auto sheet=bp::theme_source::read(argv[panel || wallpaper || linkedPalette ? 2 : 1]);
         if (wallpaper || linkedPalette) {
             // Offline verification. Only caller-supplied snapshots can satisfy
@@ -59,9 +60,12 @@ int wmain(int argc, wchar_t** argv) {
                     throw std::runtime_error("Invalid or duplicate stylesheet URL.");
                 hosts.insert(link->host);
             }
+            size_t imports=0,skippedImports=0;
             if (!files.empty()) {
                 auto snapshot=bp::linked_css::expand(sheet.css,hosts,[&](const auto& link,size_t remaining) {
-                    const auto& path=files.at(link.url());
+                    const auto it=files.find(link.url());
+                    if (it==files.end()) throw std::runtime_error("Missing linked stylesheet snapshot.");
+                    const auto& path=it->second;
                     if (!bp::fs::is_regular_file(path) || bp::fs::file_size(path)>remaining)
                         throw std::runtime_error("Invalid stylesheet snapshot.");
                     std::ifstream input(path,std::ios::binary|std::ios::ate);
@@ -72,6 +76,8 @@ int wmain(int argc, wchar_t** argv) {
                     if (!input.read(text.data(),size)) throw std::runtime_error("Incomplete stylesheet snapshot.");
                     return text;
                 },sheet.imports);
+                imports=snapshot.loaded;
+                skippedImports=snapshot.skipped;
                 sheet.css=std::move(snapshot.css);
             }
             if (measure) { benchmark(sheet.css); return 0; }
@@ -79,7 +85,26 @@ int wmain(int argc, wchar_t** argv) {
             // Inspect the colors a selected image would receive. The color
             // compiler only needs to know whether there is an image layer.
             if (overImage) base.wallpaperAsset=L"palette-test.png";
-            const auto result=bp::quick_css::compile(base,std::move(sheet.css));
+            const auto result=bp::quick_css::compile(base,std::move(sheet.css),
+                coverage ? bp::quick_css::Target::importedTheme : bp::quick_css::Target::desktop);
+            if (coverage) {
+                // Summarize the actual native translation, not the number of
+                // declarations found by a source scanner. No sheet text or URL
+                // belongs in a catalogue report.
+                std::cout << "{\"palette\":" << result.mapped
+                          << ",\"roles\":" << result.mappedColors
+                          << ",\"panelSelectors\":" << result.panelSelectors
+                          << ",\"panelLimited\":" << result.panelLimited
+                          << ",\"extensionSelectors\":" << result.extensionSelectors
+                          << ",\"image\":" << result.hasImage()
+                          << ",\"gradient\":" << !result.gradient.empty()
+                          << ",\"link\":" << result.currentLink.has_value()
+                          << ",\"field\":" << result.textField.has_value()
+                          << ",\"imports\":" << imports
+                          << ",\"skippedImports\":" << skippedImports
+                          << ",\"skipped\":" << result.skipped << "}\n";
+                return 0;
+            }
             if (linkedPanel) { printPanel(result); return 0; }
             if (linkedPalette) {
                 std::cout << result.mapped;

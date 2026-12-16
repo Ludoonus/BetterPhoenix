@@ -3,6 +3,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { publish } from '../scripts/publish-release.mjs';
+import { portableReadme, verifyPortableGuide } from '../scripts/lib/release.mjs';
+
+test('portable setup, recovery, tray and update instructions match the Windows release', () => {
+  const guide = portableReadme('1.2.3').toString('utf8');
+  verifyPortableGuide(guide, '1.2.3');
+  assert.throws(() => verifyPortableGuide(guide, '1.2.4'), /GETTING_STARTED/);
+  for (const text of ['Windows notification area', 'User Settings > BetterPhoenix', 'Restart to update']) {
+    assert.throws(() => verifyPortableGuide(guide.replaceAll(text, ''), '1.2.3'), /Missing portable guide/);
+  }
+});
 
 const zip = Buffer.from('checked ZIP');
 const sha256 = createHash('sha256').update(zip).digest('hex');

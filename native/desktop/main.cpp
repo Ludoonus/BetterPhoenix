@@ -16,6 +16,7 @@
 #include "phoenix_shortcuts.hpp"
 #include "selection_review.hpp"
 #include "phoenix_actions.hpp"
+#include "settings_entry.hpp"
 #include "plugin_options.hpp"
 #include "plugin_details.hpp"
 #include "command_view.hpp"
@@ -73,13 +74,15 @@ constexpr UINT_PTR kShortcutTimer = 6;
 constexpr UINT_PTR kInspectTimer = 7;
 constexpr UINT_PTR kSelectionTimer = 8;
 constexpr UINT_PTR kWatchTimer = 9;
-constexpr COLORREF kBackground = RGB(31, 27, 34);
+constexpr UINT_PTR kSettingsTimer = 10;
+constexpr UINT kSettingsFrame = WM_APP + 26, kSettingsToggle = WM_APP + 27;
+constexpr COLORREF kBackground = RGB(32, 32, 36);
 constexpr COLORREF kSidebar = RGB(22, 19, 26);
-constexpr COLORREF kCard = RGB(38, 33, 42);
-constexpr COLORREF kControl = RGB(46, 39, 51);
-constexpr COLORREF kBorder = RGB(65, 54, 70);
-constexpr COLORREF kText = RGB(242, 233, 239);
-constexpr COLORREF kMuted = RGB(173, 157, 177);
+constexpr COLORREF kCard = RGB(38, 38, 43);
+constexpr COLORREF kControl = RGB(47, 47, 53);
+constexpr COLORREF kBorder = RGB(65, 65, 73);
+constexpr COLORREF kText = RGB(242, 243, 245);
+constexpr COLORREF kMuted = RGB(182, 183, 193);
 constexpr COLORREF kAccent = RGB(244, 177, 139);
 constexpr COLORREF kLavender = RGB(194, 173, 244);
 constexpr COLORREF kError = RGB(244, 150, 153);
@@ -157,6 +160,11 @@ struct Options {
     bool noUpdateCheck = false;
     bool noPluginWindows = false;
     bool safeMode = false;
+    bool settings = false;
+    bool setup = false;
+    bool explicitPage = false;
+    bool justInstalled = false;
+    std::wstring channel;
     bool help = false;
 };
 
@@ -225,6 +233,8 @@ Options parseOptions() {
         for (int i = 1; i < count; ++i) {
             const std::wstring option = values[i];
             if (option == L"--help" || option == L"-h") result.help = true;
+            else if (option == L"--settings") result.settings = true;
+            else if (option == L"--setup") result.setup = true;
             else if (option == L"--no-update-check") result.noUpdateCheck = true;
             else if (option == L"--no-plugin-windows") result.noPluginWindows = true;
             else if (option == L"--safe-mode") result.safeMode = true;
@@ -248,6 +258,7 @@ Options parseOptions() {
                 if (!result.clientPath.is_absolute()) throw std::runtime_error("--client-path requires an absolute native client path.");
             }
             else if (option == L"--page" && i + 1 < count) {
+                result.explicitPage=true;
                 const std::wstring page = values[++i];
                 if (page == L"appearance") result.page = 0;
                 else if (page == L"background") result.page = 1;
@@ -256,7 +267,7 @@ Options parseOptions() {
                 else if (page == L"updates") result.page = 4;
                 else if (page == L"quick-css") result.page = 5;
                 else if (page == L"themes") result.page = kThemes;
-            else if (page == L"discover") result.page = kDiscover;
+                else if (page == L"discover") result.page = kDiscover;
                 else throw std::runtime_error("Page must be appearance, background, plugins, client, updates, themes or quick-css.");
             } else if (option == L"--quit-after-ms" && i + 1 < count) {
                 std::size_t consumed = 0;
@@ -268,6 +279,10 @@ Options parseOptions() {
         }
     } catch (...) { LocalFree(values); throw; }
     LocalFree(values);
+    if ((result.setup || result.settings) && (result.noPluginWindows || result.setup==result.settings ||
+            result.explicitPage || result.safeMode || !result.importCss.empty() || !result.importImage.empty() ||
+            !result.installPlugin.empty() || !result.clientPath.empty()))
+        throw std::runtime_error("Launch --setup or --settings on its own, without recovery or import options.");
     return result;
 }
 
@@ -423,6 +438,41 @@ bp::PanelAppearance panelAppearance(const bp::quick_css::Result& sheet, const st
     return result;
 }
 
+#include "installer.inc"
+
+bool configureLaunch(Options& options,HINSTANCE instance,bool recovery) {
+    if (options.settings || (!options.setup && (recovery || options.explicitPage || options.noPluginWindows)))
+        return true;
+    bp::Model model(options.workspace,physicalDirectory(executablePath().parent_path()));
+    options.channel=model.installedChannel();
+    bool needsSetup=options.setup || options.channel.empty();
+    if (!needsSetup) {
+        const auto choices=bp::installationChoices(model.inspectClients());
+        needsSetup=std::none_of(choices.begin(),choices.end(),[&](const auto& item){
+            return item.channel==options.channel;
+        });
+    }
+    if (needsSetup) {
+        // Older portable releases restart into Setup without a registration.
+        // Finish the verified updater handoff even if the user cancels setup.
+        bp::updates::Manager previous(model.root(),executablePath().parent_path(),BETTERPHOENIX_VERSION);
+        previous.observeRestart();
+        std::jthread finisher;
+        if (previous.observingRestart()) finisher=std::jthread([&previous] {
+            const auto hr=RoInitialize(RO_INIT_SINGLETHREADED);
+            previous.finishRestart();
+            if (SUCCEEDED(hr)) RoUninitialize();
+        });
+        Installer installer(model);
+        if (installer.run(instance,nullptr,options.quitAfterMs)!=Installer::Result::installed) return false;
+        options.channel=model.installedChannel();
+        options.justInstalled=true;
+    }
+    if (options.channel.empty()) return false;
+    options.settings=true;
+    return true;
+}
+
 class App {
 public:
     App(bp::fs::path workspace, Options options, const bp::desktop::Session& session) : session_(session), workspace_(std::move(workspace)), model_(workspace_, physicalDirectory(executablePath().parent_path())), updates_(model_.root(), executablePath().parent_path(), BETTERPHOENIX_VERSION), plugins_(workspace_), options_(std::move(options)), page_(options_.importImage.empty() ? (options_.clientPath.empty() ? options_.page : 3) : 1) {
@@ -432,6 +482,7 @@ public:
         bp::startup::mark(bp::startup::Phase::theme);
         selectedClient_ = options_.clientPath;
         manualClient_ = selectedClient_;
+        startRequested_=!options_.channel.empty();
         plugins_.isolateScripts(executablePath());
         plugins_.setClientWindowResolver([this]() -> HWND {
             return pluginClient_.target.current();
@@ -486,7 +537,8 @@ public:
         if (!RegisterClassExW(&cls)) throw std::runtime_error("Cannot register the desktop window.");
         RECT bounds{ 0, 0, scale(1080), scale(730) };
         AdjustWindowRectExForDpi(&bounds, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi_);
-        hwnd_ = CreateWindowExW(0, kWindowClass, L"BetterPhoenix", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        hwnd_ = CreateWindowExW(options_.settings ? WS_EX_TOOLWINDOW : 0, kWindowClass, L"BetterPhoenix",
+            (options_.settings ? WS_POPUP : WS_OVERLAPPEDWINDOW) | WS_CLIPCHILDREN,
             CW_USEDEFAULT, CW_USEDEFAULT, bounds.right - bounds.left, bounds.bottom - bounds.top,
             nullptr, nullptr, instance, this);
         if (!hwnd_) throw std::runtime_error("Cannot create the desktop window.");
@@ -500,7 +552,7 @@ public:
         }
         BOOL dark = TRUE; DwmSetWindowAttribute(hwnd_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
         const COLORREF caption = kSidebar; DwmSetWindowAttribute(hwnd_, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
-        const DWM_WINDOW_CORNER_PREFERENCE corners = DWMWCP_ROUND; DwmSetWindowAttribute(hwnd_, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners));
+        const DWM_WINDOW_CORNER_PREFERENCE corners = options_.settings ? DWMWCP_DONOTROUND : DWMWCP_ROUND; DwmSetWindowAttribute(hwnd_, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners));
         SetTimer(hwnd_, kStatusTimer, 1000, nullptr);
         if (options_.quitAfterMs) SetTimer(hwnd_, kQuitTimer, options_.quitAfterMs, nullptr);
         updateNativeStatus();
@@ -509,7 +561,12 @@ public:
         else if (!theme_.wallpaperAsset.empty()) loadCurrentImage();
         else scanClients();
         maybeCheckUpdates();
-        ShowWindow(hwnd_, show); UpdateWindow(hwnd_);
+        if (options_.settings) {
+            if (!tray_.add(hwnd_,icon_)) throw std::runtime_error("Cannot start BetterPhoenix in the notification area.");
+        } else {
+            ShowWindow(hwnd_, show);
+            UpdateWindow(hwnd_);
+        }
         bp::startup::mark(bp::startup::Phase::update);
         openStartupImports();
         MSG message{};
@@ -664,7 +721,19 @@ public:
                 if (std::wstring(type) == L"Button") { SendMessageW(focus, BM_CLICK, 0, 0); continue; }
                 if (focus == control(kThemeName) && !busy_) { save(); continue; }
             }
+            if (settingsOpen_ && message.message==WM_KEYDOWN && message.wParam==VK_ESCAPE &&
+                IsWindowEnabled(hwnd_) && !(GetKeyState(VK_CONTROL)&0x8000)) {
+                wchar_t name[32]{};
+                const auto focus=GetFocus();
+                GetClassNameW(focus,name,static_cast<int>(std::size(name)));
+                if (_wcsicmp(name,L"ComboBox") || !SendMessageW(focus,CB_GETDROPPEDSTATE,0,0)) {
+                    toggleSettings();
+                    continue;
+                }
+            }
+            const bool tab=scrollLimit_ && message.message==WM_KEYDOWN && message.wParam==VK_TAB;
             if (!IsDialogMessageW(hwnd_, &message)) { TranslateMessage(&message); DispatchMessageW(&message); }
+            if (tab) revealControl(GetFocus());
         }
         recovery_.finish();
         return static_cast<int>(message.wParam);
@@ -796,9 +865,9 @@ private:
     std::vector<HWND> controls_;
 
     int scale(int value) const { return MulDiv(value, static_cast<int>(dpi_), 96); }
-    RECT rect(int x, int y, int width, int height) const { return { scale(x), scale(y), scale(x + width), scale(y + height) }; }
+    RECT rect(int x, int y, int width, int height) const { return { scale(x), scale(y)-scrollY_, scale(x + width), scale(y + height)-scrollY_ }; }
     HWND control(int id) const { return GetDlgItem(hwnd_, id); }
-    void move(int id, int x, int y, int width, int height) const { MoveWindow(control(id), scale(x), scale(y), scale(width), scale(height), TRUE); }
+    void move(int id, int x, int y, int width, int height) const { MoveWindow(control(id), scale(x), scale(y)-scrollY_, scale(width), scale(height), TRUE); }
     void show(int id, bool visible) const { ShowWindow(control(id), visible ? SW_SHOW : SW_HIDE); }
     void invalidate() const { InvalidateRect(hwnd_, nullptr, FALSE); }
 
@@ -1003,19 +1072,24 @@ private:
         if (restoreFocus && IsWindowEnabled(control(kScan))) SetFocus(control(kScan));
     }
     void layout() {
+        if (adjustingScroll_) return;
         RECT client{}; GetClientRect(hwnd_, &client);
+        sizeSettings(client);
         width_ = MulDiv(client.right, 96, static_cast<int>(dpi_));
         height_ = MulDiv(client.bottom, 96, static_cast<int>(dpi_));
-        const int left = 230, content = std::max(600, width_ - 262);
-        int navTop=111;
-        for (int page:kNavigationOrder) {
-            move(kNavFirst+page,16,navTop,168,40);
-            show(kNavFirst+page,true);
-            navTop+=49;
+        const int left = pageLeft(), content = pageWidth();
+        if (options_.settings) arrangeTabs();
+        else {
+            int navTop=111;
+            for (int page:kNavigationOrder) {
+                move(kNavFirst+page,16,navTop,168,40);
+                show(kNavFirst+page,true);
+                navTop+=49;
+            }
+            move(kOpenFiles, 16, height_ - 62, 168, 34); show(kOpenFiles, true);
         }
-        move(kOpenFiles, 16, height_ - 62, 168, 34); show(kOpenFiles, true);
         const int statusWidth=page_==5 && !report_ ? std::clamp(content-480,120,198) : 198;
-        move(kConnection, width_ - 32 - statusWidth, 41, statusWidth, 22); show(kConnection, true);
+        move(kConnection, width_ - 32 - statusWidth, options_.settings ? 52 : 41, statusWidth, 22); show(kConnection, true);
         move(kMessage, left, height_ - 65, std::max(250, content - 312), 48); show(kMessage, true);
         move(kExport, width_ - 304, height_ - 60, 122, 36); show(kExport, page_ < 2);
         const bool themes=page_==kThemes;
@@ -1034,8 +1108,8 @@ private:
         if (themes) move(kLinkedCss,left+content-(hasWallpaper_ ? 356 : 172),height_-226,172,36);
         else move(kLinkedCss,left+154,120,166,36);
         show(kLinkedCss,page_==5 || (themes && (themeLinks_ || loadingLinks_)));
-        move(kToggleCss,left+156,33,160,34); show(kToggleCss,page_==5 && !report_);
-        move(kWatchCss,left+326,33,144,34); show(kWatchCss,page_==5 && !report_ && !importReview_);
+        move(kToggleCss,left+156,options_.settings ? 43 : 33,160,34); show(kToggleCss,page_==5 && !report_);
+        move(kWatchCss,left+326,options_.settings ? 43 : 33,144,34); show(kWatchCss,page_==5 && !report_ && !importReview_);
         move(kClearCss, left + 330, 120, 106, 36); show(kClearCss, page_ == 5);
         move(kCssMode, left + content - 166, 121, 166, 210); show(kCssMode, page_ == 5 || themes);
         move(kWallpaper, left + content - 174, themes ? height_-226 : height_ - 131, 174, 36);
@@ -1200,6 +1274,8 @@ private:
     }
 #include "shortcut_window.inc"
 #include "selection_window.inc"
+#include "settings_window.inc"
+#include "install_session.inc"
 #include "css_watch_window.inc"
     void sendPluginShortcut(const std::wstring& id,WORD key,LONG ticket=0) {
         // Existing workers still see the old registry until the save finishes.
@@ -1412,11 +1488,11 @@ private:
     void updatePluginWindow(bool allowRescan=false) {
         const auto before=pluginClient_.target.handle;
         const bool ambiguous=pluginClient_.ambiguous;
-        // Only inspect windows when the manager or a running addon needs one.
-        const bool needed=outline_.active() || plugins_.hasRunning() ||
+        // Settings and add-ons use the same validated Phoenix window.
+        const bool needed=options_.settings || outline_.active() || plugins_.hasRunning() ||
             ((page_==2 || page_==3) && IsWindowVisible(hwnd_));
         if (scanned_ && needed && !options_.noPluginWindows) {
-            pluginClient_=bp::plugin_client::choose(clients_,bp::plugin_client::visible(),manualClient_,native_);
+            pluginClient_=bp::plugin_client::choose(clients_,bp::plugin_client::visible(),manualClient_,native_,options_.channel);
             if (allowRescan && !quitWait_.pending() && pluginClient_.unknownBuild && !busy_ && !updateRestarting_ &&
                 GetTickCount64()>=nextInventoryCheck_) {
                 // Discord updates change the executable path. Revalidate the
@@ -1437,6 +1513,7 @@ private:
         } else pluginClient_={};
         syncNavigation();
         syncShortcuts();
+        sampleSettings(before!=pluginClient_.target.handle);
         if (before!=pluginClient_.target.handle || ambiguous!=pluginClient_.ambiguous) {
             if (page_==3) refreshEnabled();
             invalidate();
@@ -1617,7 +1694,19 @@ private:
             appliedMode_=appearanceMode(result->savedTheme);
             syncPluginColors(nullptr,true);
         }
-        if (result->kind == ResultKind::Launch) refreshUntil_ = 0;
+        if (result->kind == ResultKind::Launch) {
+            refreshUntil_ = 0;
+            if (startingInstalled_ && !result->error.empty()) {
+                const auto message=L"Could not open Phoenix. "+result->error+
+                    L"\n\nUse Manage installation from the BetterPhoenix tray icon to check your setup.";
+                MessageBoxW(hwnd_,message.c_str(),L"BetterPhoenix",MB_ICONWARNING|MB_OK);
+            }
+            startingInstalled_=false;
+        }
+        if (startRequested_ && result->kind==ResultKind::Scan && !result->error.empty()) {
+            startRequested_=false;
+            tray_.notice(L"Could not find Discord. Choose Manage installation and try Find again.");
+        }
         if (result->kind == ResultKind::Image && !scanned_)
             acceptClients(std::move(result->clients));
         if (!result->error.empty()) {
@@ -2129,7 +2218,7 @@ private:
         if (links && !source->snapshot) {
             // A different active sheet must not make an import-only theme
             // appear enabled before the user has approved its download.
-            const auto preview=bp::quick_css::compile(candidate,source->css(),bp::quick_css::Target::linkedPreview);
+            const auto preview=bp::quick_css::compile(candidate,source->css(),bp::quick_css::Target::importedTheme);
             needsDownload=!preview.mapped && !preview.hasEdges() && !preview.hasImage() && preview.panelCss.empty();
         }
         layers[target].enabled=active && !needsDownload;
@@ -2154,11 +2243,11 @@ private:
             const auto& item=*layer->source;
             try {
                 themeLinks_=!bp::linked_css::origins(item.request(),item.imports).empty();
-                const auto preview=bp::quick_css::compile(theme_,item.css(),bp::quick_css::Target::linkedPreview);
+                const auto preview=bp::quick_css::compile(theme_,item.css(),bp::quick_css::Target::importedTheme);
                 hasWallpaper_=!preview.gradient.empty() || preview.wallpaper.has_value() || item.images.contains(preview.localImage);
             } catch (const std::exception&) { /* An overlay may depend on another theme. */ }
         }
-        if (page_==kThemes) move(kLinkedCss,230+std::max(600,width_-262)-(hasWallpaper_ ? 356 : 172),height_-226,172,36);
+        if (page_==kThemes) move(kLinkedCss,pageLeft()+pageWidth()-(hasWallpaper_ ? 356 : 172),height_-226,172,36);
         show(kLinkedCss,!report_ && (page_==5 || (page_==kThemes && (themeLinks_ || loadingLinks_))));
         show(kWallpaper,!report_ && page_==kThemes && hasWallpaper_);
     }
@@ -2385,7 +2474,8 @@ private:
             if (outline_.fields.active()) cssSummary_+=L"  Text field edges enabled.";
             if (result.translucent) cssSummary_+=L"  Translucent text or accents skipped.";
             if (result.blended) cssSummary_+=L"  Panel colors blended with Appearance.";
-            if (result.panelLimited) cssSummary_+=L"  Only shared plugin colors fit.";
+            if (result.extensionSelectors) cssSummary_+=L"  Large theme. Kept add-on rules and shared colors.";
+            else if (result.panelLimited) cssSummary_+=L"  Only shared plugin colors fit.";
             else if (result.panelSelectors) cssSummary_+=L"  Plugin styles included.";
             if (!result.gradient.empty()) cssSummary_+=L"  Gradient available. Choose Use background to preview.";
             else if (result.wallpaper) cssSummary_=std::to_wstring(result.activeCssColors())+L" of 8 colors. Background from "+bp::wide(result.wallpaper->host)+L".";
@@ -2431,7 +2521,7 @@ private:
             const auto chosen=row ? row->source : ThemeSource{};
             const auto& images=chosen ? chosen->images : themeImages_;
             const auto sheet=bp::quick_css::compile(theme_,chosen ? chosen->css() : theme_.quickCss,
-                                                    bp::quick_css::Target::linkedPreview);
+                                                    chosen ? bp::quick_css::Target::importedTheme : bp::quick_css::Target::linkedPreview);
             const std::wstring effect=sheet.filters.empty() ? L"" :
                 L"\n\nEffects on the saved copy"+bp::wallpaper::describe(sheet.filters);
             if (!sheet.gradient.empty()) {
@@ -2638,13 +2728,14 @@ private:
         }
         for (size_t n=0;n<clients_.size();++n) {
             if (!manualClient_.empty() && !bp::plugin_client::samePath(manualClient_,clients_[n].executable)) continue;
+            if (manualClient_.empty() && !options_.channel.empty() && clients_[n].channel!=options_.channel) continue;
             SendMessageW(control(kClientList), LB_SETCURSEL, n, 0);
             selectedClient_ = clients_[n].executable;
             break;
         }
         SetWindowTextW(control(kClientPath), selectedClient_.c_str());
         updatePluginWindow();
-        if (page_==3 && wasMissing!=needsPhoenixSetup()) layoutClientActions(230,std::max(600,width_-262));
+        if (page_==3 && wasMissing!=needsPhoenixSetup()) layoutClientActions(pageLeft(),pageWidth());
     }
     void scanClients() {
         startJob(ResultKind::Scan, L"Looking for Phoenix...", [this](Result& result) { result.clients = model_.inspectClients(); });
@@ -3411,7 +3502,7 @@ private:
     void checkConnect() {
         using Result=bp::plugin_client::QuitWait::Result;
         if (!quitWait_.pending()) return;
-        if (page_!=3 || !IsWindowVisible(hwnd_) || closing_ || updateRestarting_ ||
+        if (page_!=3 || (!options_.settings && !IsWindowVisible(hwnd_)) || closing_ || updateRestarting_ ||
             busy_ || (pluginClient_.unknownBuild && !pluginClient_.target.handle)) { cancelConnect(); return; }
         const auto result=quitWait_.poll(pluginClient_,selectedClient_,GetTickCount64());
         if (result==Result::waiting) return;
@@ -3461,6 +3552,7 @@ private:
             closeOptions();
             if (archive_) { showArchive(nullptr); refreshPlugins(); setMessage(L""); }
             closeReport();
+            scrollSettings(0);
             page_ = static_cast<unsigned>(id - kNavFirst); layout();
             if (page_ == 1) updatePreviewAspect();
             // Publish pending edits before another page can act on old CSS.
@@ -3836,6 +3928,11 @@ private:
         COLORREF border = nav ? kSidebar : kBorder;
         COLORREF foreground = disabled ? RGB(112, 101, 119) : kText;
         if (selectedNav) { fill = RGB(56, 41, 48); border = fill; foreground = kAccent; }
+        if (options_.settings && nav) {
+            fill=selectedNav ? RGB(57,56,64) : kBackground;
+            border=fill;
+            foreground=selectedNav ? kText : kMuted;
+        }
         if (id >= kPresetFirst && id < kPresetFirst + 3 && bp::preset(static_cast<unsigned>(id - kPresetFirst)).colors == theme_.colors) { fill = RGB(56, 41, 48); border = RGB(132, 91, 76); foreground = kAccent; }
         if (!disabled && id == (theme_.framing.fit ? kFit : kFill)) {
             fill = RGB(56, 41, 48); border = RGB(132, 91, 76); foreground = kAccent;
@@ -3862,14 +3959,15 @@ private:
             const auto sourceColor=theme_.colorOverrides[index] ? kAccent : ((cssColorMask_|pluginColors_.mask) & (1u<<index)) ? kLavender : kMuted;
             text(item.hDC,colorSource(index),line(41),small_,disabled ? foreground : sourceColor);
         } else {
-            bounds.left += scale(nav ? 18 : 8); bounds.right -= scale(8);
-            text(item.hDC, label, bounds, selectedNav || primary ? strong_ : body_, foreground, (nav ? DT_LEFT : DT_CENTER) | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+            const bool side=nav && !options_.settings;
+            bounds.left += scale(side ? 18 : nav ? 3 : 8); bounds.right -= scale(nav && !side ? 3 : 8);
+            text(item.hDC, label, bounds, nav && options_.settings && width_<800 ? small_ : selectedNav || primary ? strong_ : body_, foreground, (side ? DT_LEFT : DT_CENTER) | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
     }
     void label(HDC dc, const std::wstring& value, int x, int y, int width, int height = 22, bool strong = false, COLORREF color = kMuted) const {
         text(dc, value, rect(x, y, width, height), strong ? strong_ : body_, color);
     }
-    RECT previewBounds() const { return rect(230, 115, std::max(600, width_ - 262), 211); }
+    RECT previewBounds() const { return rect(pageLeft(), 115, pageWidth(), 211); }
     RECT imageBounds() const {
         auto bounds = previewBounds();
         InflateRect(&bounds, -scale(10), -scale(10));
@@ -3923,12 +4021,15 @@ private:
         RECT client{}; GetClientRect(hwnd_, &client);
         HDC dc = CreateCompatibleDC(target); HBITMAP bitmap = CreateCompatibleBitmap(target, client.right, client.bottom);
         const auto previous = SelectObject(dc, bitmap);
-        fillRect(dc, client, kBackground); fillRect(dc, rect(0, 0, 200, height_), kSidebar);
-        phoenix(dc, scale(22), scale(31), scale(28), kSidebar);
-        text(dc, L"BetterPhoenix", rect(57, 31, 132, 28), strong_, kText);
-        text(dc, L"DESKTOP", rect(26, 68, 158, 18), small_, kMuted);
-        const int left = 230, content = std::max(600, width_ - 262);
-        text(dc, importReview_ ? L"Review add-ons" : report_ ? L"Theme details" : page_==kDiscover && storeOpen_ ? L"BetterDiscord" : page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, 30, content - 215, 39), heading_, kText);
+        fillRect(dc, client, kBackground);
+        if (!options_.settings) {
+            fillRect(dc, rect(0, 0, 200, height_), kSidebar);
+            phoenix(dc, scale(22), scale(31), scale(28), kSidebar);
+            text(dc, L"BetterPhoenix", rect(57, 31, 132, 28), strong_, kText);
+            text(dc, L"DESKTOP", rect(26, 68, 158, 18), small_, kMuted);
+        }
+        const int left = pageLeft(), content = pageWidth();
+        text(dc, importReview_ ? L"Review add-ons" : report_ ? L"Theme details" : page_==kDiscover && storeOpen_ ? L"BetterDiscord" : page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, options_.settings ? 40 : 30, content - 215, 39), heading_, kText);
         const std::array<const wchar_t*, 8> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", theme_.useQuickCss ? L"Edit overrides or import a copy. Use Themes to keep the original separate." : L"Quick CSS is off. You can edit and save the code without applying it.", theme_.useQuickCss ? L"Enabled themes apply from top to bottom. Quick CSS comes last." : L"Enabled themes apply from top to bottom. Quick CSS is off.",storeOpen_ ? L"Community plugins and themes. Phoenix support varies by add-on." : L"Choose a source to browse. New imports start disabled." };
         if (importReview_) label(dc,L"Choose files to copy. Click a row or press Space to change your selection.",left,76,content);
         else if (report_) label(dc,report_->summary,left,76,content);
@@ -4005,7 +4106,7 @@ private:
                             : L"Drop files, a ZIP or your BetterDiscord folder here.", left, 542, content - 164, 24);
             if (IsWindowVisible(control(kReviewPlugin)))
                 label(dc,L"This plugin wants to change an installed plugin.",left+172,578,content-172,24);
-            else if (!recovery_.paused()) label(dc, L"Close to tray while plugins run. Native DLLs have full app access.", left, 570, content, 24);
+            else if (!recovery_.paused()) label(dc, options_.settings ? L"Plugins stay active when you leave Settings. Native DLLs have full app access." : L"Close to tray while plugins run. Native DLLs have full app access.", left, 570, content, 24);
         } else if (page_ == 3) {
             roundedRect(dc, rect(left, 118, content, 178), kCard, kBorder, scale(14));
             std::wstring title = !scanned_ && selectedClient_.empty() ? L"Looking for Phoenix..." :
@@ -4064,7 +4165,7 @@ private:
             label(dc, pendingUpdate_ ? L"Version " + bp::wide(pendingUpdate_->version) + L" is ready to install" : L"Update status", left + 20, 324, content - 40, 28, true, kText);
             label(dc, dirty_ ? L"Save your theme changes before restarting to update." : L"Your themes and background files stay in your workspace.", left + 20, 523, content - 40, 22, false, dirty_ ? kAccent : kMuted);
         }
-        fillRect(dc, rect(216, height_ - 81, width_ - 232, 1), kBorder);
+        fillRect(dc, rect(left, height_ - 81, content, 1), kBorder);
         BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
         SelectObject(dc, previous); DeleteObject(bitmap); DeleteDC(dc); EndPaint(hwnd_, &painting);
     }
@@ -4098,6 +4199,7 @@ private:
             theme_.layers.empty() ? kLayerAdd : kLayerList));
     }
     void showEditor() {
+        if (options_.settings) { openSettings(); return; }
         tray_.remove();
         ShowWindow(hwnd_, IsIconic(hwnd_) ? SW_RESTORE : SW_SHOW);
         SetForegroundWindow(GetLastActivePopup(hwnd_));
@@ -4111,14 +4213,23 @@ private:
         switch (message) {
         case bp::desktop::reopen:
             if (!closing_.load() && !updateRestarting_) {
-                showEditor();
+                if (lparam) manageInstallation();
+                else if (options_.settings) reopenInstalled();
+                else showEditor();
                 if (wparam) setMessage(L"Already running. Drop your file here, or quit BetterPhoenix before changing startup options.", true);
             }
             return 0;
+        case kSettingsFrame:
+            if (options_.settings && !closing_) receiveSettings();
+            return 0;
+        case kSettingsToggle:
+            toggleSettings();
+            return 0;
         case bp::desktop::trayEvent:
-            tray_.event(hwnd_, wparam, lparam);
+            tray_.event(hwnd_, wparam, lparam,options_.settings);
             return 0;
         case WM_SYSCOMMAND:
+            if (settingsOpen_ && (wparam&0xfff0)==SC_CLOSE) { toggleSettings(); return 0; }
             if ((wparam & 0xfff0) == SC_CLOSE) cancelConnect();
             if ((wparam & 0xfff0) == bp::desktop::quitCommand) {
                 PostMessageW(hwnd_, WM_CLOSE, 0, 0);
@@ -4144,9 +4255,11 @@ private:
         case WM_CREATE: createControls(); layout(); return 0;
         case WM_SIZE: if (wparam != SIZE_MINIMIZED) layout(); return 0;
         case WM_GETMINMAXINFO: {
+            if (options_.settings) break;
             auto info = reinterpret_cast<MINMAXINFO*>(lparam); info->ptMinTrackSize = { scale(920), scale(720) }; return 0;
         }
         case WM_DPICHANGED: {
+            if (options_.settings) { sampleSettings(); return 0; }
             dpi_ = HIWORD(wparam); refreshFonts();
             const auto bounds = reinterpret_cast<RECT*>(lparam);
             SetWindowPos(hwnd_, nullptr, bounds->left, bounds->top, bounds->right - bounds->left, bounds->bottom - bounds->top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -4179,6 +4292,17 @@ private:
         case WM_DRAWITEM: drawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(lparam)); return TRUE;
         case WM_HOTKEY: receiveShortcut(wparam,lparam); return 0;
         case WM_COMMAND: command(LOWORD(wparam), HIWORD(wparam)); return 0;
+        case WM_VSCROLL:
+            if (!lparam && scrollMessage(LOWORD(wparam))) return 0;
+            break;
+        case WM_MOUSEWHEEL:
+            if (scrollLimit_ && !(LOWORD(wparam)&(MK_CONTROL|MK_SHIFT))) {
+                wheelRemainder_+=GET_WHEEL_DELTA_WPARAM(wparam);
+                scrollSettings(scrollY_-scale(84)*(wheelRemainder_/WHEEL_DELTA));
+                wheelRemainder_%=WHEEL_DELTA;
+                return 0;
+            }
+            break;
         case WM_HSCROLL: {
             if (updating_ || updateRestarting_) return 0;
             const HWND sliderWindow = reinterpret_cast<HWND>(lparam);
@@ -4265,10 +4389,12 @@ private:
             return 0;
         case kWorkerResult:
             complete(std::unique_ptr<Result>(reinterpret_cast<Result*>(lparam)));
+            startInstalled();
             openStartupImports();
             return 0;
         case kUpdateResult: completeUpdate(std::unique_ptr<UpdateResult>(reinterpret_cast<UpdateResult*>(lparam))); return 0;
         case WM_TIMER:
+            if (wparam==kSettingsTimer) { sampleSettings(); return 0; }
             if (wparam == kInspectTimer) { pollInspection(); return 0; }
             if (wparam == kSelectionTimer) { pollSelectedText(); return 0; }
             if (wparam == kWatchTimer) { updateWatchedCss(); return 0; }
@@ -4286,7 +4412,7 @@ private:
             }
             if (wparam == kStatusTimer) {
                 recovery_.tick(GetTickCount64());
-                updateNativeStatus(); checkConnect(); maybeCheckUpdates();
+                updateNativeStatus(); checkConnect(); startInstalled(); maybeCheckUpdates();
                 if (configuration_ && !configuration_->healthy(hwnd_))
                     endConfiguration(L"The settings editor stopped responding. The plugin is still off.");
                 auto warning = plugins_.stopTimedOut();
@@ -4325,12 +4451,16 @@ private:
                 refreshEnabled();
                 return 0;
             }
-            if (dirty_ && !options_.quitAfterMs && !IsWindowVisible(hwnd_)) showEditor();
+            if (dirty_ && !options_.settings && !options_.quitAfterMs && !IsWindowVisible(hwnd_)) showEditor();
             if (dirty_ && !options_.quitAfterMs && MessageBoxW(hwnd_, L"There are unsaved theme changes. Close without saving?", L"BetterPhoenix", MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) != IDYES) return 0;
             closing_.store(true); cancelLinks_.store(true); updates_.cancel();
             if (updateWorker_.joinable()) updateWorker_.join();
             if (worker_.joinable()) worker_.join(); DestroyWindow(hwnd_); return 0;
         case WM_DESTROY: {
+            settingsMonitor_.stop();
+            settingsEntry_.reset();
+            settingsMotion_.reset();
+            settingsAction_.cancel();
             stopCssWatch();
             cancelShortcutRequest();
             shortcutRouter_.clear();
@@ -4389,7 +4519,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR commandLine, i
         } else {
             Options options = parseOptions();
             if (options.help) {
-                std::fwprintf(stdout, L"BetterPhoenix native desktop manager\nUsage: betterphoenix.exe [--workspace <folder>] [--page appearance|background|themes|plugins|discover|client|updates|quick-css] [--install-plugin <absolute-path>] [--import-image <absolute-path>] [--import-css <absolute-path>] [--client-path <absolute-exe>] [--no-update-check] [--safe-mode] [--no-plugin-windows] [--quit-after-ms <100..3600000>]\nWithout --workspace, packaged apps use their adjacent data folder. --client-path selects a client without starting it. --safe-mode pauses plugin startup without changing saved switches. --no-plugin-windows hides plugin windows only. --no-update-check skips automatic checks. Check now remains available.\n");
+                std::fwprintf(stdout, L"BetterPhoenix for native Discord Phoenix\nUsage: betterphoenix.exe [--setup | --settings] [--workspace <folder>] [--page appearance|background|themes|plugins|discover|client|updates|quick-css] [--install-plugin <absolute-path>] [--import-image <absolute-path>] [--import-css <absolute-path>] [--client-path <absolute-exe>] [--no-update-check] [--safe-mode] [--no-plugin-windows] [--quit-after-ms <100..3600000>]\nFirst launch opens setup. Open BetterPhoenix again to start Discord. --setup repairs or removes the installation. --settings runs only the background host for an already open client. --page and --safe-mode open recovery tools. Without --workspace, packaged apps use their adjacent data folder. --client-path selects a client without starting it. --safe-mode pauses plugin startup without changing saved switches. --no-plugin-windows hides plugin windows only. --no-update-check skips automatic checks. Check now remains available.\n");
                 result = 0;
             } else {
                 if (options.workspace.empty()) options.workspace = findWorkspace();
@@ -4397,10 +4527,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR commandLine, i
                 bp::desktop::Session session(physicalDirectory(options.workspace));
                 const bool hasRequest = !options.importImage.empty() || !options.installPlugin.empty() ||
                     !options.importCss.empty() || !options.clientPath.empty() || options.safeMode;
-                if (session.acquire(hasRequest)) {
+                if (session.acquire(hasRequest,options.setup)) {
                     bp::startup::mark(bp::startup::Phase::workspace);
-                    App app(options.workspace, options, session);
-                    result = app.run(instance, show);
+                    if (configureLaunch(options,instance,hasRequest)) {
+                        App app(options.workspace, options, session);
+                        result = app.run(instance, show);
+                    } else result=0;
                 } else result = hasRequest ? 2 : 0;
             }
         }

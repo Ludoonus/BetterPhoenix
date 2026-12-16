@@ -144,6 +144,8 @@ The [original date and time picker](docs/VENCORD_COMPAT.md#local-date-and-time-c
 
 ### M7 · Expand coverage by common capability
 
+[The installed host](docs/IMPLEMENTATION_STATUS.md#setup-and-discord-user-settings) now places the eight settings pages inside Discord User Settings on a supported Windows layout. [Component lookups](docs/LOCAL_PLUGINS.md#find-shared-components) and [layout observers](docs/LOCAL_PLUGINS.md#watch-a-plugin-document) work on the worker’s own UI. A move between test stages in the [community inventory](docs/research/BETTERDISCORD_RUNTIME.tsv) does not qualify an add-on for end-to-end support.
+
 The [moving account test](docs/PERFORMANCE.md#moving-panels-and-changing-controls) measures original plugin placement while native controls grow and shrink. Physical drag latency, mixed-DPI movement and reserving channel list space in Phoenix remain open.
 
 The [panel connection shortcut](docs/IMPLEMENTATION_STATUS.md#panel-connection-status) helps locate a separate window after an update. The [original player test](docs/IMPLEMENTATION_STATUS.md#original-player-and-theme-check) checks the three metadata rows with local media. The [theme check](docs/GETTING_STARTED.md#original-themes-on-a-plugin) exercises the original switch with imported colors and motion settings.
@@ -158,7 +160,7 @@ The [Vencord catalogue](https://vencord.dev/plugins/) and [pinned research](docs
 
 `entry_signals` records literal patterns in the pinned entry file for patch declarations, webpack imports, Flux, settings, styles, document access, menus or commands. The scan found `patches:` in 130 of 168 top-level entries. Comments, dynamic code and transitive imports can affect this heuristic. Inspect the actual behavior before assigning a port. Empty means no signal detected by this scan.
 
-The [worker results](docs/research/VENCORD_RUNTIME.tsv) measure 168 compilations, 168 loaded entries, 23 ordinary start and stop cycles, seven local draft cycles, two [keyboard listeners](docs/LOCAL_PLUGINS.md#vencord-keyboard-listeners), one conditional [voice panel](docs/LOCAL_PLUGINS.md#show-call-duration), one conditional [title bar button](docs/LOCAL_PLUGINS.md#use-vencord-toolbox), 22 running settings surfaces and 10 command paths across four plugins. The manager shows these outcomes in the tested catalog. Keep the feature checklist independent of module loading and lifecycle counts.
+The [worker results](docs/research/VENCORD_RUNTIME.tsv) measure 168 compilations, 168 loaded entries, 24 ordinary start and stop cycles, seven local draft cycles, two [keyboard listeners](docs/LOCAL_PLUGINS.md#vencord-keyboard-listeners), one conditional [voice panel](docs/LOCAL_PLUGINS.md#show-call-duration), one conditional [title bar button](docs/LOCAL_PLUGINS.md#use-vencord-toolbox), 22 running settings surfaces and 10 command paths across four plugins. The manager shows these outcomes in the tested catalog. Keep the feature checklist independent of module loading and lifecycle counts.
 
 The [custom settings page check](docs/IMPLEMENTATION_STATUS.md#custom-settings-pages) opens the original StartupTimings page with measured BetterPhoenix events. Discord startup events, shortcut removal and idle behavior remain separate M7g checks.
 

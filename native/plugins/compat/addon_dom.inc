@@ -20,6 +20,7 @@ R"DOM(    const create = document.createElement.bind(document);
     function changed(parent,node) {
         attachments.delete(node);
         ++collectionVersion;
+        layoutObservers.changed();
         if ((parent===document.head && node.tagName==="STYLE") ||
             (parent?.tagName==="STYLE" && parent.parentNode===document.head)) invalidateStyle?.();
     }
@@ -151,44 +152,48 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
             set(value) { handler=typeof value==="function" ? value : null; updateMove(); }
         });
     }
-    const captureFor = (type,options) =>
-        (type==="keydown" || moveTypes.includes(type)) && (options===true || !!options?.capture);
+    const captureFor = (target,type,options) =>
+        (standalone.has(target) || type==="keydown" || moveTypes.includes(type)) && (options===true || !!options?.capture);
     const registrations = new WeakMap();
-    function addListener(target, type, fn, options) {
-        if (typeof fn !== "function" || options?.signal?.aborted) return;
-        const capture = captureFor(type,options);
+    function addListener(target, type, fn, options, interactive=true) {
+        const object = fn !== null && typeof fn === "object";
+        if ((!object && typeof fn !== "function") || options?.signal?.aborted) return;
+        const capture = captureFor(target,type,options);
         const key = capture ? "captures" : "listeners";
-        const list = ((target[key] ??= Object.create(null))[type] ??= []);
+        const list = ((eventState(target)[key] ??= Object.create(null))[type] ??= []);
         if (list.some(item => (registrations.get(item)?.fn ?? item) === fn)) return;
         if (list.length >= 1024) throw RangeError("Listener limit reached");
         const { signal, once } = options ?? {};
         let listener = fn;
-        if (signal || once) {
+        if (signal || once || object) {
             const remove = () => removeListener(target, type, fn, capture);
             listener = function(event) {
                 if (once) remove();
-                return fn.call(this, event);
+                return object ? fn.handleEvent(event) : fn.call(this, event);
             };
             registrations.set(listener, { fn, signal, remove });
             signal?.addEventListener("abort", remove, { once: true });
         }
         list.push(listener);
+        if (!interactive || standalone.has(target)) return;
         if (moveTypes.includes(type)) updateMove();
         else if (!["beforeunload","selectionchange","resize","visibilitychange","transitionend","transitioncancel"].includes(type) &&
             !(target===window && (type==="focus" || type==="blur"))) document.interactive = true;
     }
     function removeListener(target, type, fn, options) {
-        const capture = captureFor(type,options);
-        const list = (capture ? target.captures : target.listeners)?.[type];
+        const capture = captureFor(target,type,options);
+        const state = eventState(target);
+        const list = (capture ? state.captures : state.listeners)?.[type];
         const i = list?.findIndex(item => (registrations.get(item)?.fn ?? item) === fn) ?? -1;
         if (i < 0) return;
         const [removed] = list.splice(i, 1);
         const row = registrations.get(removed);
         row?.signal?.removeEventListener("abort", row.remove);
-        if (moveTypes.includes(type)) updateMove();
+        if (moveTypes.includes(type) && !standalone.has(target)) updateMove();
     }
 )DOM"
 #include "dom_geometry.inc"
+#include "layout_observers.inc"
 #include "field_selection.inc"
 #include "inline_markup.inc"
 #include "dom_watch.inc"
@@ -362,6 +367,7 @@ R"DOM(        setAttribute(key, value) {
             key = String(key);
             const binding=reflected.get(key);
             if (key==="style") { assignInline(this,String(value)); return; }
+            if (this.tagName==="IMG" && imageField(key)) { imageAttribute(this,key,String(value)); return; }
             if (binding) { this[binding.field]=value; return; }
             const old = mutations.active ? matcher.attribute(this,key) : null;
             this[key]=String(value);
@@ -384,6 +390,10 @@ R"DOM(        setAttribute(key, value) {
             const old = mutations.active ? matcher.attribute(this, key) : null;
             const binding=reflected.get(key);
             if (key==="style") { inlineChange(this,null); return; }
+            if (this.tagName==="IMG" && imageField(key)) {
+                if (this[imageKey](key)!=null) imageAttribute(this,key,null);
+                return;
+            }
             if (binding) {
                 delete this[binding.slot];
                 delete this[binding.field];
@@ -407,9 +417,9 @@ R"DOM(        setAttribute(key, value) {
         },
         dispatchEvent,
         addEventListener(type, fn, options) {
-            if (!["click","contextmenu","input","change","cancel","focus","blur","select","keydown","mouseenter","mouseleave",
-                  "dragstart","dragenter","dragleave","dragover","drop","dragend","transitionend","transitioncancel"].includes(type) || typeof fn !== "function") return;
-            addListener(this, type, fn, options);
+            const native = ["click","contextmenu","input","change","cancel","focus","blur","select","keydown","mouseenter","mouseleave",
+                  "dragstart","dragenter","dragleave","dragover","drop","dragend","transitionend","transitioncancel"].includes(type);
+            addListener(this, String(type), fn, options, native);
         },
         removeEventListener(type, fn, options) {
             removeListener(this, type, fn, options);
@@ -463,15 +473,17 @@ R"DOM(    const inputElement=Object.create(element,Object.getOwnPropertyDescript
             setRange(this,start,end,direction);
         }
     }));
-    function adopt(node) {
+)DOM"
+#include "dom_nodes.inc"
+R"DOM(    function adopt(node) {
         nodes.add(node);
         if (Object.hasOwn(node,"style")) {
             const previous=node.style;
             delete node.style;
             if (previous && Object.keys(previous).length) assignInline(node,previous);
         }
-        const input=node.tagName==="INPUT" || node.tagName==="TEXTAREA";
-        return Object.setPrototypeOf(node,input ? inputElement : element);
+        const type=node.nodeType===11 ? DocumentFragment : elementTypes[node.tagName] ?? HTMLElement;
+        return Object.setPrototypeOf(node,type.prototype);
     }
     adopt(document.head);
     adopt(document.body);
@@ -494,6 +506,7 @@ R"DOM(    const inputElement=Object.create(element,Object.getOwnPropertyDescript
     };
     document.createTextNode = text => {
         const node = document.createElement("span");
+        Object.setPrototypeOf(node,Text.prototype);
         node.nodeType = 3;
         node.nodeName = "#text";
         Object.defineProperty(node,"data",characterData);
@@ -518,6 +531,7 @@ R"DOM(    document.querySelector = selector => search(root,selector,true);
         const visibilityChanged=visible!==next, focusChanged=focused!==focus;
         visible=next;
         focused=focus;
+        layoutObservers.visibility(next);
         function send(target,type,bubbles=false) {
             try { target.dispatchEvent(new Event(type,{bubbles})); }
             catch (error) { console.error(type,String(error)); }
@@ -562,11 +576,13 @@ R"DOM(    document.querySelector = selector => search(root,selector,true);
                 type === "visibilitychange" || type === "transitionend" || type === "transitioncancel" ||
                 (target === window && ["beforeunload","resize","focus","blur"].includes(type)))
                 addListener(target, type, fn, options);
+            else addListener(target, String(type), fn, options, false);
         };
         target.removeEventListener = function(type, fn, options) {
             removeListener(target, type, fn, options);
         };
     }
+    globalThis.dispatchEvent = event => window.dispatchEvent(event);
     globalThis.addEventListener = window.addEventListener;
     globalThis.removeEventListener = window.removeEventListener;
     document.bpShortcutEvent = shortcutEvent;
@@ -633,6 +649,7 @@ R"DOM(    const styles = new Map();
     }
     return {
         scope, createTooltip, shortcut, updateWindow,
+        installImageDecoder(decoder) { decodeLocal=decoder; },
         activate(plugin) { this.attachThemeSheet(); mutations.attach(plugin); },
         deactivate() { mutations.stop(); },
         installThemeSheet(address, changed) {
@@ -725,6 +742,9 @@ R"DOM(    const styles = new Map();
             return args.every(n => Number.isFinite(n) && Math.abs(n) <= 1048576) ? args : null;
         },
         dispose() {
+            imagesClosed=true;
+            decodeLocal=undefined;
+            layoutObservers.dispose();
             mutations.dispose();
             additions.clear();
             removals.clear();

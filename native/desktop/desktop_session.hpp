@@ -34,7 +34,7 @@ public:
         if (owner_) ReleaseMutex(mutex_.get());
     }
 
-    bool acquire(bool hasRequest) {
+    bool acquire(bool hasRequest,bool setup=false) {
         const auto deadline = GetTickCount64() + 8000;
         for (;;) {
             const auto result = WaitForSingleObject(mutex_.get(), 40);
@@ -47,7 +47,7 @@ public:
                 DWORD pid{};
                 GetWindowThreadProcessId(window, &pid);
                 if (pid) AllowSetForegroundWindow(pid);
-                if (PostMessageW(window, reopen, hasRequest, 0)) return false;
+                if (PostMessageW(window, reopen, hasRequest, setup)) return false;
             }
         }
     }
@@ -91,7 +91,16 @@ public:
         if (visible_) Shell_NotifyIconW(NIM_DELETE, &item_);
         visible_ = false;
     }
-    void event(HWND window, WPARAM position, LPARAM notification) const {
+    void notice(const wchar_t* message) const {
+        if (!visible_) return;
+        auto notice=item_;
+        notice.uFlags=NIF_INFO;
+        notice.dwInfoFlags=NIIF_INFO|NIIF_RESPECT_QUIET_TIME;
+        wcscpy_s(notice.szInfoTitle,L"BetterPhoenix");
+        wcsncpy_s(notice.szInfo,message,_TRUNCATE);
+        Shell_NotifyIconW(NIM_MODIFY,&notice);
+    }
+    void event(HWND window, WPARAM position, LPARAM notification,bool installed=false) const {
         if (!visible_ || HIWORD(notification) != item_.uID) return;
         switch (LOWORD(notification)) {
         case NIN_SELECT:
@@ -101,7 +110,8 @@ public:
         case WM_CONTEXTMENU: {
             const auto menu = CreatePopupMenu();
             if (!menu) { PostMessageW(window, reopen, 0, 0); break; }
-            AppendMenuW(menu, MF_STRING, 1, L"&Open BetterPhoenix");
+            AppendMenuW(menu, MF_STRING, 1, installed ? L"&Open Discord settings" : L"&Open BetterPhoenix");
+            if (installed) AppendMenuW(menu,MF_STRING,2,L"&Manage installation…");
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(menu, MF_STRING, quitCommand, L"&Quit BetterPhoenix");
             SetMenuDefaultItem(menu, 1, FALSE);
@@ -112,7 +122,7 @@ public:
                 pt.x, pt.y, 0, window, nullptr);
             DestroyMenu(menu);
             PostMessageW(window, WM_NULL, 0, 0);
-            if (command == 1) PostMessageW(window, reopen, 0, 0);
+            if (command == 1 || command == 2) PostMessageW(window, reopen, 0, command==2);
             if (command == quitCommand) PostMessageW(window, WM_CLOSE, 0, 0);
             break;
         }

@@ -1,0 +1,238 @@
+import { createHash } from 'node:crypto';
+import { readFile, lstat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+export const digest = value => createHash('sha256').update(value).digest('hex');
+const raw = 'raw.githubusercontent.com';
+const maxSheet = 512 * 1024;
+
+function validatePin(pin, source) {
+  const { url, bytes, sha256 } = pin;
+  const link = new URL(url);
+  const allowed = link.hostname === raw || link.hostname === 'cdn.jsdelivr.net' ||
+    /^[a-z0-9-]+\.github\.io$/.test(link.hostname);
+  if (link.protocol !== 'https:' || !allowed || link.port || link.username || link.password ||
+      link.search || link.hash || /[\s\\]/.test(url)) throw Error('Unexpected community source URL.');
+  if (source) {
+    if (!Number.isSafeInteger(pin.id) || pin.id < 1 || !['theme', 'plugin'].includes(pin.type) ||
+        typeof pin.name !== 'string' || !pin.name || /[\r\n\t]|^[=+@-]/.test(pin.name) ||
+        link.hostname !== raw || !/^\/[^/]+\/[^/]+\/[0-9a-f]{40}\/.+/.test(link.pathname))
+      throw Error('Expected a commit-pinned store entry.');
+  } else if (pin.unavailable) {
+    if (!['http', 'content', 'size'].includes(pin.unavailable) || sha256 || pin.imports)
+      throw Error('Invalid unavailable stylesheet.');
+    return;
+  }
+  if (!Number.isInteger(bytes) || bytes < 1 || bytes > (source ? 8 * 1024 * 1024 : maxSheet) ||
+      !/^[a-f0-9]{64}$/.test(sha256)) throw Error('Invalid community source size or SHA-256.');
+}
+
+export function verifyManifest({ sources, stylesheets }) {
+  const ids = new Set(), urls = new Set();
+  for (const entry of sources) {
+    validatePin(entry, true);
+    if (ids.has(entry.id) || entry.unavailable || (entry.type === 'plugin' && entry.imports))
+      throw Error('Invalid or duplicate store ID.');
+    ids.add(entry.id);
+  }
+  for (const sheet of stylesheets) {
+    validatePin(sheet, false);
+    if (urls.has(sheet.url)) throw Error('Duplicate stylesheet.');
+    urls.add(sheet.url);
+  }
+  for (const entry of [...sources, ...stylesheets]) {
+    if (entry.type === 'plugin' || entry.unavailable) continue;
+    if (!Array.isArray(entry.imports) || entry.imports.some(i => !Number.isInteger(i) || !stylesheets[i]))
+      throw Error('Invalid stylesheet reference.');
+  }
+}
+
+export function importsFor(entry, stylesheets) {
+  const seen = new Set(), sheets = [];
+  let unavailable = 0;
+  function visit(i) {
+    if (seen.has(i)) return;
+    seen.add(i);
+    const sheet = stylesheets[i];
+    if (sheet.unavailable) { unavailable++; return; }
+    sheets.push(sheet);
+    sheet.imports.forEach(visit);
+  }
+  entry.imports.forEach(visit);
+  return { sheets, unavailable };
+}
+
+export const cacheName = pin => pin.id ? pin.id + '.source' : digest(pin.url) + '.sheet';
+
+function verifyBytes(bytes, pin) {
+  if (bytes.length !== pin.bytes || digest(bytes) !== pin.sha256)
+    throw Error('Snapshot differs from pin for ' + cacheName(pin));
+  return bytes;
+}
+
+// The manifest is validated before any reads. Never follow a URL found in an
+// addon, import a script, or pass unverified source to a compiler.
+export async function snapshot(dir, pin, download = false) {
+  const file = path.join(dir, cacheName(pin));
+  let stat;
+  try { stat = await lstat(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  if (stat) {
+    if (!stat.isFile() || stat.size !== pin.bytes) throw Error('Invalid cached file ' + cacheName(pin));
+    return verifyBytes(await readFile(file), pin);
+  }
+  if (!download) throw Error('Missing snapshot ' + cacheName(pin) + '. Run again with --fetch.');
+  const res = await fetch(pin.url, { redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(20000) });
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw Error('HTTP ' + res.status + ' for ' + cacheName(pin));
+  }
+  let bytes = 0;
+  const pieces = [];
+  for await (const chunk of res.body) {
+    bytes += chunk.length;
+    if (bytes > pin.bytes) throw Error('Snapshot exceeds pin for ' + cacheName(pin));
+    pieces.push(chunk);
+  }
+  const content = verifyBytes(Buffer.concat(pieces), pin);
+  await writeFile(file, content, { flag: 'wx' });
+  return content;
+}
+
+export const roles = ['rail', 'sidebar', 'chat', 'cards', 'accent', 'border', 'text', 'muted'];
+
+export function hasTranslation(result) {
+  return !!(result && !result.error && (result.roles || result.image || result.link ||
+    result.field || result.extensionSelectors || (result.panelSelectors && !result.panelLimited)));
+}
+
+export function themeRow(entry, local, linked, missing) {
+  const useLinked = hasTranslation(linked);
+  const best = useLinked ? linked : local;
+  const colors = roles.filter((_, i) => best.roles & (1 << i)).join(',');
+  const status = result => !result ? '-' : result.error || (hasTranslation(result) ? 'partial' : 'empty');
+  return {
+    id: entry.id, type: entry.type, name: entry.name,
+    local: status(local), linked: status(linked), missing,
+    colors: colors || '-', panels: best.extensionSelectors ? 'limited:' + best.extensionSelectors
+      : best.panelLimited ? 'limited' : best.panelSelectors ?? 0,
+    image: best.gradient ? 'gradient' : best.image ? 'image' : '-',
+    edges: ['link', 'field'].filter(key => best[key]).join(',') || '-',
+    loaded: linked?.imports ?? 0, skipped: best.skipped ?? '-',
+  };
+}
+
+export function pluginRow(entry, result, text) {
+  // Text matches help prioritize shared dependencies. They never count as API support.
+  const libraries = ['BDFDB_Global', 'ZeresPluginLibrary'].filter(name => text.includes(name));
+  return {
+    id: entry.id, type: entry.type, name: entry.name,
+    metadata: result.metadata ? 'pass' : 'fail', syntax: result.syntax ? 'pass' : 'fail',
+    mentions: libraries.join(',') || '-',
+  };
+}
+
+export function table(rows) {
+  const columns = ['id', 'type', 'name', 'metadata', 'syntax', 'mentions', 'local', 'linked',
+    'missing', 'loaded', 'colors', 'panels', 'image', 'edges', 'skipped'];
+  return [columns.join('\t'), ...rows.map(row => columns.map(k => row[k] ?? '-').join('\t'))].join('\n') + '\n';
+}
+
+export function totals(rows) {
+  const plugins = rows.filter(row => row.type === 'plugin');
+  const themes = rows.filter(row => row.type === 'theme');
+  return {
+    plugins: plugins.length,
+    metadata: plugins.filter(row => row.metadata === 'pass').length,
+    syntax: plugins.filter(row => row.syntax === 'pass').length,
+    themes: themes.length,
+    local: themes.filter(row => row.local === 'partial').length,
+    linked: themes.filter(row => row.linked === 'partial').length,
+    partial: themes.filter(row => row.local === 'partial' || row.linked === 'partial').length,
+    colors: themes.filter(row => row.colors !== '-').length,
+    roles: themes.reduce((n, row) => n + (row.colors === '-' ? 0 : row.colors.split(',').length), 0),
+    panels: themes.filter(row => row.panels > 0).length,
+    limited: themes.filter(row => String(row.panels).startsWith('limited')).length,
+    retained: themes.filter(row => String(row.panels).startsWith('limited:')).length,
+    images: themes.filter(row => row.image !== '-').length,
+  };
+}
+
+export function pluginFilename(entry) {
+  const name = decodeURIComponent(new URL(entry.url).pathname.split('/').at(-1));
+  // Native test arguments must be single filenames on every Windows code page.
+  if (/^[A-Za-z0-9_][A-Za-z0-9_. (+)-]{0,139}\.plugin\.js$/.test(name) &&
+      !/^(con|prn|aux|nul|(?:com|lpt)[0-9])\./i.test(name)) return name;
+  return entry.id + '.plugin.js';
+}
+
+const panelResults = ['evaluate', 'absent', 'rejected', 'layout', 'close', 'controls', 'text', 'empty'];
+
+export function runtimeResult(entry, result, text) {
+  const { stage, cause, pending, settings, panel } = result;
+  if (!panelResults.includes(panel)) throw Error('Invalid settings panel result.');
+  if (!['evaluate', 'contract', 'start', 'waiting', 'completed', 'stop'].includes(stage) ||
+      !/^[a-z-]{1,24}$/.test(cause) || !Number.isInteger(pending) || pending < 0 || pending > 128 ||
+      typeof settings !== 'boolean') throw Error('Invalid lifecycle result.');
+  // A working library installer or error dialog is not the add-on's functionality.
+  const mentions = pluginRow(entry, {}, text).mentions;
+  return { id: entry.id, name: entry.name, stage, cause, pending,
+    settings: settings ? 'declared' : '-', mentions, panel };
+}
+
+export function runtimeTable(rows) {
+  const fields = ['id', 'name', 'stage', 'cause', 'pending', 'settings', 'mentions', 'panel'];
+  return [fields.join('\t'), ...rows.map(row => fields.map(key => row[key]).join('\t'))].join('\n') + '\n';
+}
+
+// The manager bundles only a source identity and a test outcome. No add-on
+// code, remote description or report text belongs in a generated C++ file.
+function reportRows(text, header, entries) {
+  const [first, ...lines] = text.trimEnd().split(/\r?\n/);
+  if (first !== header.trimEnd() || lines.length !== entries.length)
+    throw Error('Community report needs to be regenerated.');
+  const keys = first.split('\t');
+  return entries.map((entry, i) => {
+    const fields = lines[i].split('\t');
+    const row = Object.fromEntries(keys.map((k, n) => [k, fields[n]]));
+    if (fields.length !== keys.length || row.id !== String(entry.id) || row.name !== entry.name ||
+        ('type' in row && row.type !== entry.type)) throw Error('Outdated community report row.');
+    return row;
+  });
+}
+
+export function communityHeader(manifest, coverage, runtime) {
+  verifyManifest(manifest);
+  const { sources } = manifest;
+  const results = reportRows(coverage, table([]), sources);
+  const tests = reportRows(runtime, runtimeTable([]), sources.filter(s => s.type === 'plugin'));
+  const stages = { evaluate: 'failed', contract: 'failed', start: 'failed',
+    waiting: 'waiting', completed: 'started', stop: 'cleanup' };
+  let next = 0;
+  const entries = sources.map(({ id, type, url }, i) => {
+    const row = results[i];
+    const link = new URL(url);
+    if (url !== link.href || !/^\/(?:[a-z0-9._()+/-]|%20)+$/i.test(link.pathname))
+      throw Error('Unsupported catalog path.');
+    const theme = type === 'theme';
+    let state, panel = 'untested';
+    if (theme) {
+      state = row.local === 'partial' ? 'local' : row.linked === 'partial' ? 'linked' : 'empty';
+    } else {
+      const test = tests[next++];
+      if (!Object.hasOwn(stages, test.stage) || test.mentions !== row.mentions || !panelResults.includes(test.panel))
+        throw Error('Invalid plugin test outcome.');
+      state = test.stage === 'completed' && test.mentions !== '-' ? 'library' : stages[test.stage];
+      // An external library prompt can expose its own buttons. Do not promote it as a plugin editor.
+      if (test.mentions === '-') panel = test.panel === 'controls' ? 'controls' : test.panel === 'text' ? 'textOnly' : 'unavailable';
+    }
+    return { id, line: '    {' + id + ', "' + link.pathname + '", ' + theme + ', Result::' + state + ', Panel::' + panel + '},' };
+  });
+  entries.sort((a, b) => a.id - b.id);
+  return ['inline constexpr Assessment assessments[] = {', ...entries.map(e => e.line), '};', ''].join('\n');
+}
+
+export async function desktopCommunityCatalog(project) {
+  const load = filename => readFile(path.join(project, 'docs/research', filename), 'utf8');
+  return communityHeader(JSON.parse(await load('community-sources.json')),
+    await load('COMMUNITY_COVERAGE.tsv'), await load('BETTERDISCORD_RUNTIME.tsv'));
+}

@@ -15,4 +15,19 @@ inline const std::initializer_list<const char*> paletteAliases[] = {
     {"--text-normal","--text-default","--text-primary","--header-primary","--foreground","--normal-text"},
     {"--text-muted","--text-secondary","--header-secondary","--muted","--muted-text"}
 };
+
+// Less specific Discord tokens used by community sheets. Keep these below
+// explicit surface roles. A theme that only sets an alternate interactive
+// color must not change the meaning of a personal Quick CSS declaration.
+inline const std::initializer_list<const char*> importedPaletteFallbacks[] = {
+    {},
+    {"--background-secondary-alt"},
+    {"--chat-background"},
+    {"--background-surface-higher","--background-surface-highest","--modal-background"},
+    {"--button-filled-brand-background","--control-brand-foreground","--text-brand","--main-theme-color",
+        "--accentColor","--accentcolor","--mainColor","--custom-accent","--accent-color-1"},
+    {"--border-faint","--border-strong"},
+    {"--interactive-text-default","--text-strong","--interactive-normal"},
+    {"--text-subtle","--text-tertiary","--channels-default","--interactive-muted"}
+};
 } // namespace bp::css

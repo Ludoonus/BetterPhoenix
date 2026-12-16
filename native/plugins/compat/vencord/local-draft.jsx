@@ -23,7 +23,12 @@ export function createLocalDraft(host, { partial, edit, send }) {
         return !!current?.field?.isConnected && current.channel.id === channelId;
     }
     function getDraft(channelId, type) {
-        return type === 0 && owns(channelId) ? current.text : "";
+        if (type !== 0 || !owns(channelId)) return "";
+        // A context menu opens while the native field still owns its edits.
+        // Only that field can supply an uncommitted draft, and only while active.
+        if (current.caret && document.getSelection()?.anchorNode === current.field)
+            return current.caret.text;
+        return current.text;
     }
     function sendBotMessage(channelId, message) {
         if (!owns(channelId)) throw Error("This local draft has closed.");
@@ -126,7 +131,7 @@ export function createLocalDraft(host, { partial, edit, send }) {
             actions={actions} onClose={onClose} notice={row.error && {type:"critical", message:row.error}}>
             <TextArea aria-label="Local draft" ref={node => { row.field = node; }} value={row.text}
                 placeholder="Write a message…" maxLength={limit} style={inputStyle}
-                onContextMenu={host.selectionMenu}
+                onContextMenu={host.selectionMenu && (event => host.selectionMenu(event, row.channel))}
                 onChange={value => change(row, value)} onFocus={refresh} onBlur={refresh} />
             {bindings.editor && <div ref={node => { row.extension = node; }}
                 style={{width:"100%",height:30,position:"relative"}} />}

@@ -76,14 +76,53 @@ R"intl((native => {
             };
             return;
         }
-        if ((options.timeZone && !utc) || Object.keys(options).some(key =>
-            !["timeZone","localeMatcher","year","month","day"].includes(key) ||
-            (["year","month","day"].includes(key) && options[key] !== "numeric")))
-            throw RangeError("Only numeric calendar dates are available");
-        this.resolvedOptions = () => ({locale, year:"numeric", month:"numeric", day:"numeric", ...(utc && {timeZone:"UTC"})});
+        if (options.timeZone !== undefined && !utc) throw RangeError("Only local time and UTC are available");
+        const selected = {};
+        const digits = {numeric:1, "2-digit":2}, names = {short:3, long:4, narrow:5};
+        const hour = options.hour12 !== undefined ? (options.hour12 ? "h" : "H")
+            : {h11:"K", h12:"h", h23:"H", h24:"k"}[options.hourCycle] ?? "j";
+        if (options.hourCycle != null && !["h11","h12","h23","h24"].includes(options.hourCycle))
+            throw RangeError("Invalid hour cycle");
+        let fields = "";
+        for (const [key, letter, widths] of [
+            ["weekday","E",names], ["era","G",names], ["year","y",digits],
+            ["month","M",{...digits,...names}], ["day","d",digits],
+            ["hour",hour,digits], ["minute","m",digits], ["second","s",digits]
+        ]) {
+            if (options[key] === undefined) continue;
+            const value = String(options[key]);
+            if (!Object.hasOwn(widths, value)) throw RangeError("Invalid date field " + key);
+            selected[key] = value;
+            fields += letter.repeat(widths[value]);
+        }
+        if (options.fractionalSecondDigits !== undefined) {
+            const digits = Number(options.fractionalSecondDigits);
+            if (!Number.isInteger(digits) || digits < 1 || digits > 3) throw RangeError("Invalid fractional seconds");
+            fields += "S".repeat(digits);
+            selected.fractionalSecondDigits = digits;
+        }
+        if (!fields || fields === "yMd") {
+            Object.assign(selected,{year:"numeric",month:"numeric",day:"numeric"});
+            fields = "yMd";
+        }
+        if (options.timeZoneName !== undefined) {
+            const zone = {short:"z",long:"zzzz",shortOffset:"O",longOffset:"OOOO",shortGeneric:"v",longGeneric:"vvvv"};
+            if (!Object.hasOwn(zone, options.timeZoneName)) throw RangeError("Invalid time zone name");
+            fields += zone[options.timeZoneName];
+            selected.timeZoneName = options.timeZoneName;
+        }
+        if (selected.hour) {
+            if (options.hour12 !== undefined) selected.hour12 = !!options.hour12;
+            else if (options.hourCycle) selected.hourCycle = options.hourCycle;
+        }
+        // Numeric dates retain the small Windows NLS path. For custom field
+        // lists ask the system ICU library once for this locale's field order.
+        const pattern = fields === "yMd" ? null : output(native(6, locale, fields));
+        this.resolvedOptions = () => ({locale, ...selected, ...(utc && {timeZone:"UTC"})});
         this.format = (value = Date.now()) => {
             const date = new Date(Number(value));
             if (!Number.isFinite(+date)) throw RangeError("Invalid time value");
+            if (pattern) return output(native(7, locale, +date, pattern, utc));
             const packed = utc
                 ? date.getUTCFullYear()*10000 + (date.getUTCMonth()+1)*100 + date.getUTCDate()
                 : date.getFullYear()*10000 + (date.getMonth()+1)*100 + date.getDate();

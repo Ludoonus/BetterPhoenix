@@ -2,6 +2,22 @@
 
 The goal is plug-and-play support for original BetterDiscord and Vencord addons on native Phoenix. Only unchanged addons that meet the [compatibility requirements](../PLAN.md#what-counts-as-compatible) count as supported. The [plan](../PLAN.md) defines the milestones. The [Vencord inventory](COMPATIBILITY_BACKLOG.csv) and [BetterDiscord inventory](BETTERDISCORD_BACKLOG.csv) are worklists.
 
+## Setup and Discord User Settings
+
+Version 0.1.44 separates setup from everyday customization. Setup locates a complete Phoenix build, remembers the channel and offers repair and removal. The tray host places a **BetterPhoenix** button beside **Close** in Discord User Settings. A native Windows pane covers the settings content while leaving the Discord sidebar available. The button becomes **Back to Discord** while the pane is open. [Setup and recovery](GETTING_STARTED.md#download-and-first-launch) cover an absent button, a running Discord client and an unsupported layout.
+
+The host reads public accessibility landmarks on a background thread. The button and pane are owned Windows controls outside the Rust widget tree. The host withdraws them when the dialog goes away. A future Phoenix layout may require a new adapter. There is no browser engine in this workflow.
+
+On native Windows Phoenix 2.0.101321, the desktop check used a separate portable profile. It found the running client, opened all eight pages, saved and reloaded a theme name and Quick CSS, returned to Discord settings and checked dismissal when the user switched to Discord Appearance or closed Settings. Installer checks covered rescan, cancellation, registration, repair and removal. See [window movement and host cost](PERFORMANCE.md#discord-user-settings).
+
+## Shared plugin and theme coverage
+
+The [BetterDiscord worker results](research/BETTERDISCORD_RUNTIME.tsv) separate code evaluation, startup, pending work and shutdown. Of 221 original plugins, 111 completed the isolated lifecycle. Fifty of those reference a separate library and may have exercised a fallback installer. Twenty-seven waited for a dependency or event, 47 failed during evaluation, 33 during startup and three during shutdown. A successful lifecycle alone says nothing about actions that need a Discord account.
+
+In a separate check, 44 plugins without a known external library reference opened a settings dialog with an accessible target beyond Close and dismissed it while disabled. Of those, 25 also completed startup and shutdown. Nine had pending requests, nine failed during startup and one failed during shutdown. The check left all plugin controls untouched.
+
+The worker supports grouped and keyed module queries, shared event listeners, local menu patches and read-only server snapshots. Original server-list add-ons drew their controls, reacted to local updates and reconnected in an isolated fixture. Live guild data and message history remain unavailable. The [Vencord results](research/VENCORD_RUNTIME.tsv) and [theme checks](research/COMMUNITY_COVERAGE.md) track separate capabilities.
+
 ## Editing CSS in a separate app
 
 The [file watcher](../native/desktop/css_watch.hpp) uses one Windows directory notification for the selected file’s parent folder. It listens while the manager is running, filters by filename, and opens the file on a worker after saves settle. Opening the picker alone grants no access. The [native tests](../native/desktop/core_tests.cpp) check atomic replacement, sibling files, folder changes, stale callbacks, invalid text and 100 cancellation cycles.
@@ -217,7 +233,7 @@ The [runtime inventory](research/VENCORD_RUNTIME.tsv) uses the [same source snap
 | --- | ---: | --- |
 | Compile source | 168 / 168 | The original entry and its resolved modules passed the importer. |
 | Evaluate entry | 168 / 168 | The worker loaded the module. |
-| Ordinary start and stop | 23 / 168 | The worker completed its lifecycle without registering a local draft, keyboard listener, voice panel or title bar button. |
+| Ordinary start and stop | 24 / 168 | The worker completed its lifecycle without registering a local draft, keyboard listener, voice panel or title bar button. |
 | Key listener | 2 / 168 | WebKeybinds and F8Break registered and removed listeners. F8Break needs browser DevTools. |
 | Local draft | 7 / 168 | Seven additional entries registered a draft action and stopped cleanly. |
 | Voice panel | 1 / 168 | CallTimer registered a [conditional panel](#voice-panel-checks) and shut down. |

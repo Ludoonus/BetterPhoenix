@@ -6,9 +6,17 @@ Download the precompiled Windows app, extract it, and open BetterPhoenix. See [C
 
 1. **[Download BetterPhoenix-windows-x64.zip](https://github.com/Ludoonus/BetterPhoenix/releases/latest/download/BetterPhoenix-windows-x64.zip)** from the [official releases](https://github.com/Ludoonus/BetterPhoenix/releases). The release page includes checksums and notes.
 2. Extract the **entire ZIP** into a folder you can write to, on the drive where you want to keep the app and settings.
-3. Open **betterphoenix.exe** in that extracted folder.
+3. Open **betterphoenix.exe**. Setup shows your native Discord channel and Phoenix version. Use **Change** if you have more than one channel. Choose **Install and open**.
+4. In Discord, open the **User Settings** gear. Choose **BetterPhoenix** beside the close button. Use the tabs for **Appearance**, **Background**, **Themes**, **Quick CSS**, **Plugins**, **Discover**, **Client** and **Updates**. **Back to Discord** returns to the underlying settings page.
+5. If Discord was already running, plugin settings are available immediately. For live themes and attached panels, quit Discord from the tray and open **betterphoenix.exe** again. Use this copy to start Discord on future runs.
 
-BetterPhoenix is portable. It runs without an installer, Node.js, Git, developer tools or an embedded browser. First launch creates an adjacent **data** folder. Keep all extracted program files together and preserve data when moving or updating the app.
+![Setup showing the detected Discord channel, Phoenix build and Install and open button](../assets/screenshots/setup-windows.png)
+
+**Where things live.** Setup stores the channel in `data/.local/installed-channel.txt`. Each launch locates the current native build for that channel. Keep the whole extracted folder together, including **data**, when moving or updating. BetterPhoenix runs from that folder and leaves the Discord installation unchanged. It requires no Node.js, Git, developer tools or embedded browser.
+
+**If the button is missing.** Make sure the BetterPhoenix tray icon is present. Restore Discord, open User Settings and allow a moment for detection. The integration uses native Windows controls positioned over the Settings content area. It depends on the window layout exposed by Phoenix. On an unsupported build, quit BetterPhoenix from the tray and run `betterphoenix.exe --page appearance` to access the recovery editor. Hold **Shift** at startup to pause plugins.
+
+**Repair or uninstall.** Right-click the BetterPhoenix tray icon and choose **Manage installation…**, or run `betterphoenix.exe --setup`. Save changes first. **Repair and open** checks the selected channel again. **Uninstall** removes the registration and stops the host. Restart Discord normally to finish. Your **data** folder remains available for backup or reuse.
 
 The preview binaries are unsigned. Review the official release and its published checksum before deciding to run a downloaded executable.
 
@@ -28,11 +36,11 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\BetterPhoenix-windows-x64.zip
 
 | Use | Requirements |
 | --- | --- |
-| Open the portable manager | Windows 10/11 x64 and a writable extracted app folder |
+| Run Setup | Windows 10/11 x64 and a writable extracted app folder |
 | Apply appearance to Discord | Your existing native Windows Phoenix client and account access; compatible rendering is still experimental |
 | Build from source | Git, Node.js 22+, installed x64 MSVC C++ tools and a Windows SDK with C++/WinRT headers |
 
-The manager can edit and export themes independently of Discord. Phoenix mobile access does not establish Windows availability. The app uses your installed client and does not download a replacement Discord build or change account eligibility.
+For offline theme editing, close Setup or quit the host and run `betterphoenix.exe --page appearance`. Phoenix mobile access does not establish Windows availability. The app uses your installed client and does not download a replacement Discord build or change account eligibility.
 
 ## Make it yours
 
@@ -111,6 +119,8 @@ In v0.1.18 or later, choose **Details** on **Themes** or **Quick CSS**. The list
 ![The native theme details list shows the source of each color and explains the sampled accent](../assets/screenshots/theme-details.png)
 
 ### Check plugin selectors
+
+Large themes can exceed the panel budget. **Add-on rules and shared colors** means the compiler kept rules targeting add-on classes and IDs, including their media conditions. **Shared colors only** means those extra rules also exceeded the limit.
 
 Keep the plugin panel visible in Phoenix. In BetterPhoenix, open **Quick CSS** or **Themes**, choose **Details**, then scroll to **Plugin styles**. The list checks the current stylesheet against open plugin panels. You can try an unsaved change before choosing **Save and apply**.
 
@@ -294,17 +304,17 @@ Use one `linear-gradient()` or `radial-gradient()` in `background-image`, a grad
 
 ### See palette changes in plugins
 
-An edited palette slot supplies the corresponding color names for plugin panels. For example, **Accent** supplies `--brand-500` and **Chat** supplies both `--background-primary` and `--background-base-low`. Explicit rules in the plugin and Quick CSS take precedence. A plugin that paints a fixed color or an image can still look different. Plugin workers see the selected mode, resolved display colors and the chosen gradient when present. The appearance API excludes file paths and account preferences.
+For imported themes, BetterPhoenix also recognizes older accent names such as `--mainColor` and `--accentcolor` when a standard accent is absent. An edited palette slot supplies the corresponding color names for plugin panels. For example, **Accent** supplies `--brand-500` and **Chat** supplies both `--background-primary` and `--background-base-low`. Explicit rules in the plugin and Quick CSS take precedence. A plugin that paints a fixed color or an image can still look different. Plugin workers see the selected mode, resolved display colors and the chosen gradient when present. The appearance API excludes file paths and account preferences.
 
 ### Use a theme background
 
-Available in v0.1.7 and later.
-
-1. Drop the original theme into **Quick CSS**. If the background lives in a separate stylesheet, [load linked CSS](#load-linked-css) first.
-2. Choose **Use background…** below the editor. Review the full path or URL before choosing **Yes**. A local image stays on your computer. For a web image the site sees one download request. Approving a stylesheet never approves an image.
+1. Select an imported theme in **Themes** or drop the file into **Quick CSS**. If a separate stylesheet supplies the image, [load linked CSS](#load-linked-css) first.
+2. Choose **Use background…** on that page. Review the full path or URL before choosing **Yes**. A local image stays on your computer. For a web image the site sees one download request. Approving a stylesheet never approves an image.
 3. Open **Background** to preview, crop or undo the change. **Save and apply** keeps a local PNG. Reopening the app uses that copy offline. Clearing CSS leaves the chosen image in place. Use **Background → Remove** to clear it.
 
-For file and URL backgrounds, the button appears for one supported JPEG, PNG or WebP image in a global `background-image`, a URL-only `background` or the `--background-image` variable. The editor resolves supported variables and the selected theme mode. Changing modes never replaces the saved image automatically. Images are limited to 20 MiB and 32 megapixels. Redirects, query strings, animated backgrounds, gradients as wallpaper and multiple image layers are unsupported.
+For file and URL backgrounds, use one JPEG, PNG or WebP image in a global `background-image`, a URL-only `background` or `--background-image`. The editor resolves variables in the selected mode. Imported themes can also supply a single fallback such as `--app-bg` or `--bg-image` when the standard names are absent. If multiple fallback names compete, set `background-image` explicitly. Changing modes never replaces the saved image automatically.
+
+Images are limited to 20 MiB and 32 megapixels. Redirects, query strings, animated backgrounds and multiple image layers are unsupported. A single supported gradient renders to a local image.
 
 #### Wallpaper filters
 
@@ -588,9 +598,9 @@ A conditional rule can change the layout of a plugin panel. It cannot resize Dis
 ### Browse add-ons
 
 1. Open **Discover**. Choose **Browse BetterDiscord** to search plugins and themes, or **Browse Vencord** to [filter plugins by startup result](LOCAL_PLUGINS.md#browse-vencord).
-2. In BetterDiscord, type a name, author or description. Select **Plugins** or **Themes** to narrow the list. Check the filename, GitHub project and revision below the list.
+2. In BetterDiscord, type a name, author or description. Select **Plugins** or **Themes** to narrow the list. Choose **Settings controls** to find plugins that showed controls while disabled in an isolated test. Check the filename, GitHub project and revision below the list.
 3. Choose **Download for review**. Check the author and name read from the file. Choose **Cancel** to return to the list or **Import 1** to keep your selection. New items start disabled.
-4. For a plugin, open **Plugins → Details** and review its access before enabling it. For a theme, choose **Enable** in **Themes**, then **Save and apply**. A theme with imports may also need [linked styles](#install-and-manage-themes).
+4. For a plugin, open **Plugins → Details** and review its access. Choose **Configure** to open [settings while disabled](LOCAL_PLUGINS.md#configure-a-disabled-plugin) for a script you trust. For a theme, choose **Enable** in **Themes**, then **Save and apply**. A theme with imports may also need [linked styles](#install-and-manage-themes).
 
 To see how long you’ve been in a call, [install a call timer](LOCAL_PLUGINS.md#show-call-duration). You can use either plugin format.
 
@@ -608,9 +618,9 @@ Enable a plugin from **Plugins**. For themes, open **Themes**, choose which ones
 
 ### Start a plugin
 
-1. Start Discord Phoenix normally and leave its window visible. You can also open BetterPhoenix first.
+1. Open **betterphoenix.exe**, then open **User Settings → BetterPhoenix** in Discord.
 2. Open **Plugins**. When you see **Plugins ready** or an existing panel status, [browse Vencord](LOCAL_PLUGINS.md#browse-vencord) or [import your own files](LOCAL_PLUGINS.md#bring-your-betterdiscord-folder). Plugins work without **Connect Phoenix**. For smoother movement, [connect the native renderer](#2-connect).
-3. Select a plugin you trust, review its permissions and choose **Enable**. Use **Settings** if available. You can close the editor to the system tray while the plugin runs.
+3. Select a plugin you trust, review its permissions and choose **Enable**. Use **Settings** if available. Close User Settings when you’re done. The tray icon stays visible while plugins run.
 
 For a quick visual check, enable the bundled Oneko and move the pointer inside Phoenix. The cat should follow without blocking clicks.
 
@@ -640,9 +650,7 @@ In v0.1.13 and later, drop a trusted `.plugin.js` file on **Plugins** and enable
 
 **Closing and reopening BetterPhoenix**
 
-In v0.1.12 and later, with active plugins or native CSS edges, **×** and **Alt+F4** hide the editor in the Windows notification area. Click its icon or run the same copy again to return to your edits. Right-click the icon and choose **Quit BetterPhoenix** to stop the plugins. You can also press **Alt+Space** in the editor and choose **Quit BetterPhoenix**. With no active plugins or outline, closing the editor exits normally.
-
-If Windows has no notification area, the editor minimizes instead. Each data folder runs one manager. To open a file in an existing session, drop it onto the editor. Quit first if you need to relaunch with different command-line options.
+Close Settings to leave active plugins running. The BetterPhoenix icon stays in the Windows notification area. Right-click it for **Quit BetterPhoenix** or **Manage installation…**. Each data folder runs one host. Drop files on the appropriate Settings tab to import them. Quit before using a recovery command.
 
 If several clients are open, use **Client → Advanced** to select one. If the same build has two active processes, leave just one visible. **Find again** clears a manual selection. After an update, BetterPhoenix checks for the new installation when it sees the new window. To troubleshoot, restore minimized windows and check the selected version.
 
@@ -662,15 +670,13 @@ You can also drop a Vencord plugin folder onto the manager or use **Plugins → 
 
 ### 1. Find your installed native client
 
-Open **Client**. BetterPhoenix looks for complete Windows x64 Phoenix installations at startup. It prefers an open copy, then a previously connected version, then the newest usable version. Choose **Find again** after an update. Open **Advanced** to select another installation or locate the application manually.
+Setup detects complete native Windows x64 builds and ignores Electron, temporary installation folders and damaged packages. It prefers a running client. When no client is open, it offers Stable first. After installation, BetterPhoenix follows the selected channel and chooses its running build or the newest available version. **Manage installation… → Change** selects a different channel.
 
-If you see **Phoenix not found on this PC**, open **Discord on Windows → User Settings**. Search for **Phoenix** or go to **System → Phoenix**. Choose **Switch to Phoenix** and let Discord restart. Return to **BetterPhoenix → Client** and choose **Find again**. Switching on a phone only changes the mobile app.
+If Setup shows **Phoenix not found**, check Discord on Windows for a Phoenix option in User Settings. If available, switch to Phoenix, let it restart, and choose **Find again**. Switching on a phone only changes the mobile app.
 
-If **Find again** still shows no installation, choose **Browse** on the setup card and select the installed Phoenix copy of **Discord.exe**. If the app already found a copy and you need a different one, choose **Advanced**.
+If you have an installation outside the detected folders, close Setup and use `betterphoenix.exe --page client`. Use **Browse** to select the native executable for manual connection. Automatic attachment still requires a recognized installation.
 
-If Discord doesn't offer the switch on this desktop, check [Discord's Phoenix access guide](https://support.discord.com/hc/en-us/articles/45653406599575-How-to-Try-Discord-Phoenix-with-Nitro-Early-Access). BetterPhoenix can still edit and export themes. It cannot grant early access or install Phoenix for you.
-
-![The Windows setup card when no Phoenix installation is found](../assets/screenshots/phoenix-setup.png)
+If Discord doesn't offer the switch on this desktop, check [Discord's Phoenix access guide](https://support.discord.com/hc/en-us/articles/45653406599575-How-to-Try-Discord-Phoenix-with-Nitro-Early-Access). You can still edit and export themes with `betterphoenix.exe --page appearance`. BetterPhoenix cannot grant early access or install Phoenix for you.
 
 ### 2. Connect
 
@@ -678,7 +684,7 @@ Use the action shown under **Client** in the copy of BetterPhoenix that runs you
 
 | Discord status | What to do |
 | --- | --- |
-| Closed | Choose **Connect Phoenix**. |
+| Closed | Run the installed **betterphoenix.exe**. In the recovery editor, choose **Connect Phoenix**. |
 | Open and visible | Choose **Connect after quit**. Right-click Discord in the system tray and choose **Quit Discord**. |
 | Already connected, including after an update | Choose **Reconnect on quit**, then quit Discord from the tray. |
 | Minimized or hidden | Restore the Discord window first so BetterPhoenix can identify it. |

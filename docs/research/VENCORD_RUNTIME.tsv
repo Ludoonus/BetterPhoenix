@@ -65,7 +65,7 @@ imageZoom	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix 
 implicitRelationships	pass	failed	-	-	-	controls	Could not start the plugin. TypeError: cannot set property 'IMPLICIT' of undefined
 ircColors	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 jumpToTop	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-keepCurrentChannel	pass	failed	-	-	-	none	Could not start the plugin. TypeError: cannot read property 'getGuildId' of undefined
+keepCurrentChannel	pass	pass	pass	none	0	none	-
 loadingQuotes	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 memberCount	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 mentionAvatars	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches

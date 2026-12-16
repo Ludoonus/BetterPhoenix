@@ -11,6 +11,7 @@ struct Match {
     Element element;
     std::string_view subject;
     unsigned rank;
+    bool layoutOnly=false;
 };
 
 inline bool hashSuffix(std::string_view suffix) {

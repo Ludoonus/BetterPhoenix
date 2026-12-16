@@ -2,6 +2,19 @@
 
 The developer build includes a [read-only process sampler](../native/probe/manager_idle.cpp). It measures processes you select. It does not restart Discord, enable a plugin, change the theme or send input. The sampler and these scripts are development tools. Users of the portable ZIP do not need them.
 
+## Discord User Settings
+
+A Windows x64 development build ran against native Phoenix 2.0.101321 with a separate portable profile, Quick CSS and no enabled plugin workers. At 96 DPI the detected content pane measured 1,145 × 788 pixels. Each of the eight tabs fit. Smaller panes were also checked with scripted geometry and scrolling tests.
+
+| Foreground view | Wall time | Host CPU time | Share of one core | Final host private memory |
+| --- | ---: | ---: | ---: | ---: |
+| Discord chat, Settings closed | 48.044 s | Below counter resolution | Below counter resolution | 4.07 MiB |
+| BetterPhoenix settings pane open | 25.043 s | 187.5 ms | 0.749% | 4.51 MiB |
+
+The test moved the real Discord window 48 times and restored its original bounds. From the move request to matching window rectangles, p95 was 1.395 ms for the pane and 1.960 ms for the button. The slowest button result was 19.622 ms, including 19.069 ms in the Windows move call. All 48 pairs matched within 0.83 ms of the call returning.
+
+These short samples cover only the settings host. They exclude the cost of the renderer, Discord and third-party workers. Rectangle agreement cannot establish physical drag smoothness, GPU presentation time or input latency. The [paired whole-process benchmarks](../PLAN.md#performance-gates-for-every-milestone) remain open.
+
 ## Native field styling
 
 A development build on Phoenix 2.0.101321 used two Quick CSS rules to draw edges on the current page and a text field. All 24 control checks found both targets. The manager averaged 0.129% of one logical core and 3.86 MiB median private memory over 302 seconds after a 60-second warmup. This reading includes the Windows accessibility queries. The sampler counted 5,589,528 bytes of process writes. That counter includes communication between processes and cannot establish how much data reached disk. This run excluded Discord and did not use a paired stock baseline.

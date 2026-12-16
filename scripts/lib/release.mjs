@@ -95,6 +95,15 @@ export function portableZip(entries) {
   end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(offset, 16);
   return Buffer.concat([...local, directory, end]);
 }
+export function verifyPortableGuide(guide, version) {
+  for (const phrase of ['Install and open', 'User Settings > BetterPhoenix',
+    'Windows notification area', 'Manage installation', 'Quit BetterPhoenix',
+    'betterphoenix.exe --setup', 'betterphoenix.exe --page appearance',
+    'Restart to update', '/blob/v' + version + '/docs/GETTING_STARTED.md']) {
+    if (!guide.includes(phrase)) throw Error('Missing portable guide instruction — ' + phrase);
+  }
+}
+
 export function portableReadme(version) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('Expected a stable version.');
   const docs = 'https://github.com/Ludoonus/BetterPhoenix/blob/v' + version + '/docs/';
@@ -103,12 +112,24 @@ export function portableReadme(version) {
     '',
     'Get started',
     '1. Extract the whole ZIP to a writable folder and open betterphoenix.exe.',
-    '2. Keep the data folder beside the app. It contains your settings, plugins and images.',
-    '3. BetterPhoenix looks for the native Discord Phoenix desktop client automatically.',
-    '   If multiple copies are open, select one under Client > Advanced.',
+    '2. Confirm the detected Discord channel and choose Install and open.',
+    '3. In Discord, open User Settings > BetterPhoenix beside the close button.',
+    '4. Use betterphoenix.exe to start Discord on future runs. Keep the adjacent data',
+    '   folder with your app. It contains your settings, plugins and images.',
+    '5. If Discord was already open, quit it from the tray and reopen BetterPhoenix',
+    '   to connect themes and synchronize plugin panels.',
+    '',
+    'Setup and recovery',
+    '- BetterPhoenix looks for the native Discord Phoenix desktop client automatically.',
+    '  Choose Change to switch channels when several are installed.',
+    '- In the Windows notification area, right-click the BetterPhoenix icon.',
+    '  Choose Manage installation, or run betterphoenix.exe --setup.',
+    '  Uninstall keeps your data folder.',
+    '- Missing Settings button? Quit BetterPhoenix from the tray and run',
+    '  betterphoenix.exe --page appearance. Hold Shift on launch to pause plugins.',
     '',
     'Plugins',
-    '- For synced movement, quit Discord from the tray. Choose Client > Connect Phoenix.',
+    '- Choose Discover for the BetterDiscord and Vencord catalogs.',
     '- Open Plugins. Plugins ready means Phoenix is available. Attached to Phoenix means',
     '  the connected renderer has confirmed the visible plugin surfaces.',
     '- If you see Separate windows, reconnect from this copy of BetterPhoenix.',
@@ -118,18 +139,17 @@ export function portableReadme(version) {
     '  first for BetterDiscord panels. Press Esc to close a panel or cancel an edit.',
     '- To run a shortcut, focus the selected plugin in the list and press a function key',
     '  or Ctrl+Shift+letter. Choose Review request to approve a plugin switch or reload.',
-    '- Close the editor to keep active plugins running in the Windows notification area.',
-    '  Open the app again to return. To stop plugins, right-click its notification icon',
-    '  and choose Quit BetterPhoenix, or press Alt+Space in the editor and choose Quit BetterPhoenix.',
+    '- Plugins stay active after you close Settings. Right-click the BetterPhoenix',
+    '  tray icon and choose Quit BetterPhoenix to stop the host.',
     '',
     'Appearance',
-    '- Quit Discord from its tray icon. In Client, choose Connect Phoenix.',
+    '- Already running? In Client, choose Connect after quit and quit Discord from its tray icon.',
     '- In Background, paste or drop a picture and choose Fit or Fill. Lower panel opacity',
     '  to see the picture through chat. Choose Save and apply.',
     '- Drop a theme ZIP, folder or CSS file on Themes, or choose Add link for HTTPS CSS.',
     '  Review linked sites and images before loading them. Enable and reorder your themes.',
     '  Quick CSS applies last. Choose Save and apply to keep the changes.',
-    '- To turn off the theme, quit Discord from the tray and choose Open Discord normally.',
+    '- To turn off the theme, quit both applications and open Discord normally.',
     '',
     'Updates',
     '- Save your edits, quit both apps and back up the entire portable folder first.',

@@ -17,18 +17,18 @@
   <p><a href="docs/GETTING_STARTED.md">Setup</a> · <a href="docs/LOCAL_PLUGINS.md">Plugins</a> · <a href="docs/COMPATIBILITY.md">Compatibility</a> · <a href="docs/UPDATES.md">Updates</a> · <a href="https://github.com/Ludoonus/BetterPhoenix/releases">Release notes</a></p>
 </div>
 
-BetterPhoenix brings themes, Quick CSS and a growing set of original BetterDiscord and Vencord plugins to Discord’s native Phoenix client on Windows. The portable manager uses native Windows controls. It runs without Electron, a WebView or a Node.js installation.
+BetterPhoenix brings themes, Quick CSS and a growing set of original BetterDiscord and Vencord plugins to Discord’s native Phoenix client on Windows. Setup detects your installation. Open BetterPhoenix from Discord’s User Settings to manage everything with native Windows controls. It runs without Electron, a WebView or a Node.js installation.
 
 ## Download and run
 
 1. **[Download the Windows x64 ZIP](https://github.com/Ludoonus/BetterPhoenix/releases/latest/download/BetterPhoenix-windows-x64.zip)** and extract the entire archive to a writable folder.
-2. Open **betterphoenix.exe**. Keep the adjacent **data** folder with your app. It contains your settings, images and plugins.
-3. Open **Client**. BetterPhoenix finds Phoenix automatically. Choose **Connect Phoenix** if it is closed. If it is open, choose **Connect after quit**, then quit Discord from the tray. [Connection help](docs/GETTING_STARTED.md#2-connect) covers updates and multiple installations.
+2. Run **betterphoenix.exe**. Check the detected channel and choose **Install and open**. If Phoenix is already open, you can go straight to Settings. To connect themes, quit Discord from the tray and open BetterPhoenix again.
+3. In Discord, select the **User Settings** gear, then **BetterPhoenix** beside the close button. Choose **Discover** for add-ons or **Background** for a picture. [Setup and recovery](docs/GETTING_STARTED.md#download-and-first-launch) cover multiple installations, updates and removal.
 
 > [!IMPORTANT]
 > This unsigned Windows 10/11 x64 preview requires the native Discord Phoenix desktop client. Mobile access alone is insufficient. [Verify the download](docs/GETTING_STARTED.md#verify-the-download) before running it.
 
-Keep BetterPhoenix running in the tray for plugins. With a visible plugin panel, open **Plugins** and look for **Attached to Phoenix**. If panels trail behind the window, choose **Sync panels…** and follow the [connection steps](docs/GETTING_STARTED.md#2-connect).
+Keep the **data** folder next to the app. The tray icon keeps your plugins active after you close Settings. Right-click it for **Manage installation…** or **Quit BetterPhoenix**. With a visible plugin panel, open **Plugins** and look for **Attached to Phoenix**. If panels trail behind the window, choose **Sync panels…** and follow the [connection steps](docs/GETTING_STARTED.md#2-connect).
 
 Already installed? Choose **Updates → Check now**, then **Restart to update**. Afterward, [reconnect once](docs/GETTING_STARTED.md#2-connect) to load the new renderer. For v0.1.4 or earlier, [move to the new ZIP once](docs/UPDATES.md#upgrade-from-v014-or-earlier).
 
@@ -46,7 +46,7 @@ Already installed? Choose **Updates → Check now**, then **Restart to update**.
 | [Title bar](docs/LOCAL_PLUGINS.md#use-vencord-toolbox) | Enable **VencordToolbox** to change themes and plugin settings from the button beside Inbox. |
 | [Text actions](docs/LOCAL_PLUGINS.md#review-selected-text) | Open a local draft, or choose a shortcut to review a selection before a plugin receives it. |
 
-[![Vencord catalog in BetterPhoenix, with startup results and the install button](assets/screenshots/plugin-browser.png)](docs/LOCAL_PLUGINS.md#browse-vencord)
+[![The Plugins tab inside Discord User Settings, showing the Vencord catalog and startup results](assets/screenshots/user-settings.png)](docs/LOCAL_PLUGINS.md#browse-vencord)
 
 Use a [theme’s wallpaper effects](docs/GETTING_STARTED.md#wallpaper-filters) or [give a plugin a shortcut](docs/LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut). Each approved shortcut belongs to one plugin file and works while the selected Phoenix window has focus. [Set up an original Vencord keyboard listener](docs/LOCAL_PLUGINS.md#vencord-keyboard-listeners).
 
@@ -56,18 +56,23 @@ Try [a pressed button with a focus ring](docs/GETTING_STARTED.md#show-a-pressed-
 
 BetterPhoenix runs original plugin code in separate QuickJS workers. New installs start disabled. [Opening a settings editor](docs/LOCAL_PLUGINS.md#configure-a-disabled-plugin) also runs the plugin’s code, so only open add-ons you trust.
 
+**BetterDiscord** · Open **Discover → Browse BetterDiscord** to filter by test result. Results follow the exact tested revision. A changed file shows as **Untested**.
+
+- [221 plugins](docs/research/BETTERDISCORD_RUNTIME.tsv) passed the syntax check. In an isolated worker, 61 started and stopped without a known library reference. Another 50 completed the test but mention a library and may only have opened its installer. The independent **Settings controls** filter finds 44 revisions with controls available while disabled.
+- [112 themes](docs/research/COMMUNITY_COVERAGE.tsv) went through the native CSS compiler. 89 produced some local styles and another 16 needed linked CSS. The compiler mapped colors in 80 themes and found 14 wallpaper sources. [What the checks cover](docs/research/COMMUNITY_COVERAGE.md) explains why the results can differ from what appears in Phoenix.
+
 | Pinned Vencord catalog | Result |
 | --- | ---: |
 | Compiled | 168 / 168 |
 | Loaded | 168 / 168 |
-| Ordinary startup and shutdown | 23 / 168 |
+| Ordinary startup and shutdown | 24 / 168 |
 | Title bar buttons that need a [free slot](docs/LOCAL_PLUGINS.md#use-vencord-toolbox) | 1 / 168 |
 | Starts when a [voice control is visible](docs/LOCAL_PLUGINS.md#show-call-duration) | 1 / 168 |
 | Registered and removed a [keyboard listener](docs/LOCAL_PLUGINS.md#vencord-keyboard-listeners) | 2 / 168 |
 | Additional entries with a [local draft](docs/LOCAL_PLUGINS.md#use-a-local-draft) | 7 / 168 |
 | Settings editors with controls, tested separately | 97 / 168 |
 
-The 34 successful start and stop cycles include seven local drafts, two keyboard listeners, one voice panel and one title bar button. Individual actions still need a working Phoenix connection. [See each plugin’s result](docs/research/VENCORD_RUNTIME.tsv), [verified behavior](docs/IMPLEMENTATION_STATUS.md) and [compatibility goals](PLAN.md#what-counts-as-compatible).
+The 35 successful start and stop cycles include seven local drafts, two keyboard listeners, one voice panel and one title bar button. Individual actions still need a working Phoenix connection. [See each plugin’s result](docs/research/VENCORD_RUNTIME.tsv), [verified behavior](docs/IMPLEMENTATION_STATUS.md) and [compatibility goals](PLAN.md#what-counts-as-compatible).
 
 - [SpotifyControls](docs/LOCAL_PLUGINS.md#choose-a-music-source) uses the original component. [A local Windows player](docs/IMPLEMENTATION_STATUS.md#playlist-controls) confirmed pause, seek, resume, next, both Previous actions, shuffle and repeat. Real Spotify playback remains unverified. The panel can still cover channels or appear above voice controls [during a call](docs/VENCORD_COMPAT.md#placement-in-phoenix).
 - [Original settings](docs/LOCAL_PLUGINS.md#try-the-original-color-and-voice-editors) include [ClientTheme’s color picker](docs/GETTING_STARTED.md#use-an-original-plugin-to-change-colors) and VcNarrator’s voice list. [File prompts](docs/LOCAL_PLUGINS.md#share-files-with-a-plugin) tell you which plugin requested a file and what it will receive.

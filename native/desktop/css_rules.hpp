@@ -119,11 +119,45 @@ struct Scope { unsigned root{}, body{}; };
 inline bool modeClass(std::string_view s) {
     return s==".theme-dark" || s==".theme-light" || s==".theme-darker" || s==".theme-midnight";
 }
+// Theme authors gate the same document variables on the Windows layout,
+// theme mode, or absence of a profile-only theme. Only these known global
+// conditions can affect the native palette. Leave descendant rules, unknown
+// classes and dynamic states to the normal selector engine.
+inline unsigned documentScope(std::string_view s,std::string_view mode) {
+    unsigned weight=1;
+    if (s.starts_with("html")) { s.remove_prefix(4); ++weight; }
+    while (!s.empty()) {
+        if (weight>1602) return 0;
+        if (s.starts_with(":root")) {
+            s.remove_prefix(5);
+        } else if (s.starts_with(":not(")) {
+            const auto end=s.find(')');
+            if (end==s.npos) return 0;
+            const auto arg=strip(s.substr(5,end-5));
+            if (arg!=".custom-user-profile-theme" && arg!=".custom-profile-theme" &&
+                (!modeClass(arg) || arg==mode)) return 0;
+            s.remove_prefix(end+1);
+        } else if (s.front()=='.') {
+            const auto end=s.find_first_of(".: \r\n\t\f",1);
+            const auto name=s.substr(0,end);
+            const bool layout=name==".visual-refresh" || name==".platform-win";
+            if (!layout) {
+                if (name!=mode && !(name==".theme-amoled" && mode==".theme-midnight")) return 0;
+            }
+            s.remove_prefix(name.size());
+            // Some sheets put the appearance scope one level below the
+            // refresh marker. Do not generalize this to arbitrary ancestors.
+            if (layout && !s.empty() && s.find_first_of(" \r\n\t\f")==0) {
+                s=strip(s);
+                if (!s.starts_with(".theme-")) return 0;
+            }
+        } else return 0;
+        weight+=100;
+    }
+    return weight==1 ? 0 : weight;
+}
 inline unsigned rootMatch(std::string_view s,std::string_view mode) {
-    if (s=="html") return 2;
-    if (s==":root" || s==mode) return 101;
-    if (s.starts_with("html") && s.substr(4)==mode) return 102;
-    if (s.starts_with(":root") && s.substr(5)==mode) return 201;
+    if (const auto weight=documentScope(s,mode)) return weight;
     const bool where=s.starts_with(":where(");
     if ((!where && !s.starts_with(":is(")) || !s.ends_with(')')) return 0;
     s.remove_prefix(where?7:4);

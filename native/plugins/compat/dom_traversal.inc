@@ -71,6 +71,8 @@ R"WALK(    function adjacent(node, position, make, requireParent=false) {
                 copyScalars(node.props,target,reflectedContent);
                 copyScalars(node,target,reflectedContent);
                 copyScalars(node.dataset,target.dataset);
+                if (node.tagName==="IMG") for (const [key,value] of Object.entries(imageState.get(node)?.attrs ?? {}))
+                    imageAttribute(target,key,value);
                 if (node[inlineText]!==null) assignInline(target,node[inlineKey]);
             }
             if (deep) for (const child of node.childNodes) {

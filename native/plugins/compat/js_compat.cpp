@@ -2136,14 +2136,14 @@ static JSValue requestFiles(JSContext* ctx, JSValueConst, int argc, JSValueConst
 static JSValue loadWorkerApi(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     static const char source[] =
 R"JS(
-((startWorker, postWorker, stopWorker, detach, decodeBytes, decodeImage) => {
+((startWorker, postWorker, stopWorker, detach, decodeBytes, decodeImage, copyData) => {
 )JS"
 #include "web_text.inc"
 #include "worker_events.inc"
 #include "worker_api.inc"
 #include "local_reader.inc"
 R"JS(
-    return { TextEncoder, TextDecoder, Blob, File, FileList, fileList, FileReader, Image, inlineBlob, panelImage, Worker, AbortController, AbortSignal, createObjectURL, revokeObjectURL,
+    return { structuredClone, TextEncoder, TextDecoder, Blob, File, FileList, fileList, FileReader, imageSource, inlineBlob, panelImage, Worker, AbortController, AbortSignal, createObjectURL, revokeObjectURL,
         contents: blob => blobData.get(blob).slice().buffer,
         encoded: blob => blobData.get(blob)?.toBase64(),
         lookup: url => objectURLs.get(url), receiveWorker, disposeWorkers };
@@ -2157,7 +2157,8 @@ R"JS(
         JS_NewCFunction(ctx, stopWorker, "stopWorker", 1),
         JS_NewCFunction(ctx, web::detach, "detach", 1),
         JS_NewCFunction(ctx, web::decodeBytes, "decodeBytes", 4),
-        JS_NewCFunction(ctx, web::decodeLocalImage, "decodeImage", 1)
+        JS_NewCFunction(ctx, web::decodeLocalImage, "decodeImage", 1),
+        JS_NewCFunction(ctx, web::copyData, "copyData", 1)
     };
     JSValue result = JS_Call(ctx, factory.v, JS_UNDEFINED, int(std::size(args)), args);
     for (auto arg : args) JS_FreeValue(ctx, arg);
@@ -2300,7 +2301,8 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     // During feature detection the library must see the original empty realm.
     let urlApi, loadingUrls = false, workerApi, intl, speechApi;
     const localWorkers = () => workerApi ??= loadWorkerApi();
-    for (const name of ["URL", "URLSearchParams", "Intl", "TextEncoder", "TextDecoder", "Blob", "File", "FileList", "FileReader", "Image", "Worker", "AbortController", "AbortSignal",
+    dom.installImageDecoder(url => localWorkers().imageSource(url));
+    for (const name of ["URL", "URLSearchParams", "Intl", "structuredClone", "TextEncoder", "TextDecoder", "Blob", "File", "FileList", "FileReader", "Worker", "AbortController", "AbortSignal",
         "speechSynthesis", "SpeechSynthesis", "SpeechSynthesisVoice", "SpeechSynthesisUtterance"]) {
         for (const scope of new Set([globalThis, window])) {
             Object.defineProperty(scope, name, {
@@ -2328,6 +2330,25 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
         }
     }
 
+    // Expose the same locale the native formatters use. Resolve it on first
+    // access, without starting the worker, network or media services.
+    let language, languages;
+    const locale = () => language ??= new Intl.NumberFormat().resolvedOptions().locale;
+    const navigator = Object.freeze({
+        get language() { return locale(); },
+        get languages() { return languages ??= Object.freeze([locale()]); },
+        platform: "Win32", userAgent: "BetterPhoenix (Windows; Win64; x64)", vendor: "",
+        clipboard: Object.freeze({
+            async writeText(value) {
+                if (!globalThis.BetterPhoenixUI.copy(String(value)))
+                    throw Object.assign(Error("Clipboard writes require a user action"), { name: "NotAllowedError" });
+            }
+        })
+    });
+    for (const scope of new Set([globalThis, window]))
+        Object.defineProperty(scope, "navigator", { configurable: true, value: navigator });
+    window.requestAnimationFrame = globalThis.requestAnimationFrame;
+    window.cancelAnimationFrame = globalThis.cancelAnimationFrame;
 )JS"
 #include "indexeddb.inc"
 R"JS(
@@ -2368,8 +2389,10 @@ R"JS(
         delete(name, key) { put(scoped('S', name, key)); }
     };
     // Resolve the renderer only when an add-on actually uses menus.
-    const menu = Object.fromEntries(["buildItem", "buildMenu", "open", "close", "patch", "unpatch"]
+    const menu = Object.fromEntries(["buildItem", "buildMenuChildren", "buildMenu", "open", "close", "patch", "unpatch"]
         .map(name => [name, (...args) => react().menus.api[name](...args)]));
+    for (const name of ["Menu", "Item", "CheckboxItem", "RadioItem", "ControlItem", "Separator", "Group"])
+        Object.defineProperty(menu, name, {enumerable:true, get:() => react().menus.api[name]});
 )JS"
 #include "toasts.inc"
 #include "file_inputs.inc"
@@ -2378,6 +2401,16 @@ R"JS(
         createTooltip: dom.createTooltip,
         showToast,
         showNotice(...args) { return react().showNotice(...args); },
+        showNotification(...args) { return react().showNotification(...args); },
+        showInviteModal(code) {
+            const match = typeof code === "string" &&
+                /^(?:https:\/\/(?:discord\.gg\/|discord\.com\/invite\/))?([a-zA-Z0-9_-]{1,64})\/?$/.exec(code);
+            if (!match) throw TypeError("Expected a Discord invite code");
+            const link = "https://discord.gg/" + match[1];
+            return react().showConfirmationModal("Open Discord invite?", link, {
+                confirmText:"Open invite", onConfirm: () => openLink(link)
+            });
+        },
         showChangelogModal(...args) { return react().showChangelogModal(...args); },
         buildSettingsPanel(...args) { return react().buildSettingsPanel(...args); },
         buildSettingItem(...args) { return react().buildSettingItem(...args); },
@@ -2490,6 +2523,7 @@ R"JS(
         get: () => commandWindow().composer
     });
     function Api(name) {
+        if (new.target && arguments.length === 0) return Api;
         if (!new.target || typeof name !== 'string' || !name) throw new TypeError('Use new BdApi(pluginName)');
         this.Data = {
             load: key => data.load(name, key),
@@ -2521,7 +2555,15 @@ R"JS(
     const react = () => {
         if (!renderer) {
             renderer = globalThis.VencordHost?.loadReact?.() ?? loadReact();
-            if (renderer.menus) renderer.menus.retire = patches.retire;
+            if (renderer.menus) {
+                renderer.menus.retire = patches.retire;
+                renderer.menus.pending = count => {
+                    if (menuWaiters === count) return;
+                    menuWaiters = count;
+                    updatePending();
+                };
+                stores.draft = renderer.menus.getDraft;
+            }
             // The bundler's namespace contains read-only getters. Expose
             // the actual worker-local module to Patcher and Webpack lookups.
             const exports = renderer.React.default;

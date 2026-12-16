@@ -8,10 +8,10 @@ namespace bp::test {
 // Run the locale and parser contracts in their own fresh runtimes. Native
 // locale initialization and first React mount should not share a plugin
 // startup deadline with the module registry checks below.
-inline bool formattingFixture(HWND client,const fs::path& workspace,const wchar_t* id,const char* body) {
+inline bool moduleFixture(HWND client,const fs::path& workspace,const wchar_t* id,const char* body,std::string_view imports={}) {
     const auto dir=workspace/id;
     if (!fs::create_directory(dir)) return false;
-    std::ofstream(dir/L"index.ts",std::ios::binary)<<R"TS(
+    std::ofstream(dir/L"index.ts",std::ios::binary)<<imports<<R"TS(
         import definePlugin from "@utils/types";
         import { React, Parser, moment } from "@webpack/common";
         export default definePlugin({
@@ -41,8 +41,83 @@ inline bool formattingFixture(HWND client,const fs::path& workspace,const wchar_
     return true;
 }
 
+inline bool sharedStoreContracts(HWND client,const fs::path& workspace) {
+    if (!moduleFixture(client,workspace,L"shared-stores",R"TS(
+                const s = new BdApi("Shared").Webpack;
+                verify(s.getByKeys("GUILD_TEXT","GUILD_VOICE") === ChannelTypes && ChannelTypes.GUILD_STAGE_VOICE === 13 &&
+                    ChannelTypes.PUBLIC_THREAD === 11 && Object.isFrozen(ChannelTypes), "channel types");
+                verify(s.Stores.ChannelStore === ChannelStore && api.getStore("GuildRoleStore") === GuildRoleStore &&
+                    api.getByKeys("getChannel","hasChannel") === ChannelStore &&
+                    api.getByKeys("getMember","getSelfMember") === GuildMemberStore &&
+                    api.getByKeys("getChannelId","getVoiceChannelId") === SelectedChannelStore &&
+                    !ChannelStore.hasChannel("10") && getCurrentChannel() == null && !getCurrentGuild(), "empty registry");
+                const id = SnowflakeUtils.fromTimestamp(instant);
+                verify(api.getByKeys("fromTimestamp","extractTimestamp") === SnowflakeUtils &&
+                    SnowflakeUtils.extractTimestamp(String(BigInt(id) + 4194303n)) === instant &&
+                    SnowflakeUtils.compare(id,String(BigInt(id)+1n)) === -1 &&
+                    SnowflakeUtils.fromTimestamp(1420070400000) === "0", "lossless snowflakes");
+                const original = {
+                    type:"CONNECTION_OPEN", user:{id:"6",username:"rain",global_name:"Rain"},
+                    channelId:"100", guilds:[{id:"10", name:"Workshop", permissions:"3072",
+                        channels:[{id:"100",type:0,name:"craft",permissions:"1024"}, {id:"101",type:2}],
+                        joinedThreads:[{id:"102",type:11,parent_id:"100"}],
+                        roles:[{id:"41",position:1,name:"One"}, {id:"42",position:2,name:"Two",color:123,permissions:"2048"}],
+                        members:[{userId:"6",roles:["42"],nick:"Guest"}]}],
+                    privateChannels:[{id:"103",type:1,last_message_id:"200",recipients:[{id:"7"}]},
+                        {id:"104",type:3,last_message_id:"201",recipients:["7","8"]}],
+                    guildJoinRequests:[], relationships:[], presences:[], readStates:[]
+                };
+                let channels=0,guilds=0;
+                const select=()=>channels++;
+                SelectedChannelStore.addChangeListener(select);
+                SelectedGuildStore.addChangeListener(()=>guilds++);
+                FluxDispatcher.dispatch(original);
+                const ch = getCurrentChannel();
+                verify(ch?.name==="craft" && ch.getGuildId()==="10" && ch===ChannelStore.getGuildChannels()["100"] &&
+                    ch===GuildChannelStore.getChannels("10").SELECTABLE[0].channel &&
+                    getCurrentGuild().id==="10" && !ch.isPrivate() && Object.isFrozen(ch) &&
+                    ChannelStore.getChannel("101").isGuildVocal() && ChannelStore.getChannel("102").isThread() &&
+                    ChannelStore.getChannel("102").parent_id==="100", "channel index or helper");
+                verify(UsernameUtils.getName(UserStore.getCurrentUser())==="Rain" &&
+                    UsernameUtils.getName({username:"plain"})==="plain", "display names");
+                const role=GuildRoleStore.getRole("10","42");
+                const member=GuildMemberStore.getSelfMember("10");
+                original.guilds[0].members[0].roles[0]="41";
+                verify(Object.isFrozen(member.roles) && member.roles[0]==="42" && member.nick==="Guest" &&
+                    GuildMemberStore.getNick("10","6")==="Guest" && GuildMemberStore.isMember("10","6") &&
+                    GuildMemberStore.getMembers("10")[0]===member && GuildMemberStore.getMemberIds("10")[0]==="6" &&
+                    GuildRoleStore.getRolesSnapshot("10")["42"]===role && GuildRoleStore.getSortedRoles("10")[0]===role &&
+                    role.colorString==="#00007b" && role.permissions===PermissionsBits.SEND_MESSAGES, "member or role view");
+                verify(PermissionStore.can(PermissionsBits.VIEW_CHANNEL,ch) &&
+                    !PermissionStore.can(PermissionsBits.SEND_MESSAGES,{id:"100",permissions:"3072"}) &&
+                    PermissionStore.can(PermissionsBits.SEND_MESSAGES,getCurrentGuild()) &&
+                    !PermissionStore.can(PermissionsBits.VIEW_CHANNEL,ChannelStore.getChannel("101")), "display permission scope");
+                FluxDispatcher.dispatch({type:"CHANNEL_SELECT",channelId:"101",guildId:"10"});
+                FluxDispatcher.dispatch({type:"CHANNEL_SELECT",channelId:"101",guildId:"10"});
+                verify(channels===2 && guilds===1 && SelectedChannelStore.getCurrentlySelectedChannelId()==="101",
+                    "selection subscription");
+                FluxDispatcher.dispatch({type:"CHANNEL_SELECT",channelId:"103"});
+                verify(channels===3 && guilds===2 && !getCurrentGuild() && getCurrentChannel().isDM() &&
+                    ChannelStore.getDMFromUserId("7")==="103" && ChannelStore.getDMChannelFromUserId("7")===getCurrentChannel() &&
+                    ChannelStore.getSortedPrivateChannels()[0].isGroupDM() && SelectedChannelStore.getChannelId("10")==="101",
+                    "private channel selection");
+                SelectedChannelStore.removeChangeListener(select);
+                FluxDispatcher.dispatch({type:"LOGOUT"});
+                verify(channels===3 && guilds===3 && !ChannelStore.getChannel("103") && !getCurrentChannel() &&
+                    !GuildMemberStore.getSelfMember("10") && !GuildRoleStore.getRole("10","42") &&
+                    !PermissionStore.can(PermissionsBits.VIEW_CHANNEL,ch), "disconnect or retired subscription");
+    )TS",R"TS(
+        import { ChannelStore, GuildMemberStore, GuildRoleStore, SelectedChannelStore, SelectedGuildStore,
+            GuildChannelStore, ChannelTypes, PermissionsBits, PermissionStore, SnowflakeUtils, UsernameUtils, UserStore, FluxDispatcher }
+            from "@webpack/common";
+        import { getCurrentChannel, getCurrentGuild } from "@utils/discord";
+    )TS")) return false;
+    std::puts("PASS shared BD and Vencord channel, selection, member, role, display permissions, name and snowflake APIs");
+    return true;
+}
+
 inline bool formattingContracts(HWND client,const fs::path& workspace) {
-    if (!formattingFixture(client,workspace,L"locale-formatting",R"TS(
+    if (!moduleFixture(client,workspace,L"locale-formatting",R"TS(
                 const format = new Intl.NumberFormat("en-US", {minimumFractionDigits:2, maximumFractionDigits:2}).format;
                 const date = new Intl.DateTimeFormat("en-US", {year:"numeric",month:"numeric",day:"numeric",timeZone:"UTC"});
                 const names = new Intl.DisplayNames(["en"], {type:"language"});
@@ -53,7 +128,18 @@ inline bool formattingContracts(HWND client,const fs::path& workspace) {
                     combined.resolvedOptions().timeStyle==="medium" && relative.format(-1,"day")==="yesterday" &&
                     relative.format(2,"hours")==="in 2 hours" &&
                     new Intl.RelativeTimeFormat("en").format(-1,"day")==="1 day ago","native date styles");
+                const fullMonth={month:"long",day:"numeric",year:"numeric",timeZone:"UTC"};
+                const us = new Intl.DateTimeFormat("en-US",fullMonth);
+                const de = new Intl.DateTimeFormat("de-DE",fullMonth);
+                const clock=new Intl.DateTimeFormat("en-US",{hour:"2-digit",minute:"2-digit",hour12:false,timeZone:"UTC"});
+                verify(us.format(instant)==="April 20, 2021" && de.format(instant)==="20. April 2021" &&
+                    clock.format(instant)==="16:20" && us.resolvedOptions().month==="long" &&
+                    new Intl.DateTimeFormat("en-US",{weekday:"long",timeZone:"UTC"}).format(instant)==="Tuesday" &&
+                    new Intl.DateTimeFormat("en-US",{month:"2-digit",day:"2-digit",timeZone:"UTC"})
+                        .format(Date.UTC(2021,3,8))==="04/08","calendar and clock fields");
                 for (const invalid of [()=>new Intl.DateTimeFormat("en",{dateStyle:"huge"}),
+                    ()=>new Intl.DateTimeFormat("en",{month:"forever"}),()=>new Intl.DateTimeFormat("en",{hourCycle:"h66"}),
+                    ()=>new Intl.DateTimeFormat("en",{fractionalSecondDigits:6}),
                     ()=>combined.format(NaN),()=>relative.format(Infinity,"day"),()=>relative.format(1,"millennium")]) {
                     let threw=false;
                     try { invalid(); } catch(e) { threw=e instanceof RangeError; }
@@ -65,7 +151,7 @@ inline bool formattingContracts(HWND client,const fs::path& workspace) {
                     names.of("de")==="German" && names.of("fr-FR").includes("French"),"native formatting");
     )TS")) return false;
     std::puts("PASS independent locale formatting, display names, date styles and invalid inputs");
-    if (!formattingFixture(client,workspace,L"timestamp-rendering",R"TS(
+    if (!moduleFixture(client,workspace,L"timestamp-rendering",R"TS(
                 {
                     const container=document.body.appendChild(document.createElement("div"));
                     const root=BdApi.ReactDOM.createRoot(container);
@@ -104,7 +190,7 @@ inline bool formattingContracts(HWND client,const fs::path& workspace) {
                 }
     )TS")) return false;
     std::puts("PASS independent timestamp parser, absolute labels, shared relative timer and disposal");
-    if (!formattingFixture(client,workspace,L"timestamp-boundaries",R"TS(
+    if (!moduleFixture(client,workspace,L"timestamp-boundaries",R"TS(
         const source=api.getByKeys("relativeTimeRounding");
         verify(source === moment && moment.relativeTimeRounding() === Math.round,"default rounding");
         verify(!moment.relativeTimeRounding(null) && !moment.relativeTimeRounding(x => x) &&
@@ -227,7 +313,43 @@ inline bool moduleSubscriptions(HWND client,const fs::path& workspace) {
                 verify(first !== second && first.signal instanceof AbortSignal && !second.signal.aborted &&
                     first.signal.reason==="stopped" && cancels===2 && await never === undefined && await fatal==="rejected",
                     "abort isolation");
+                const bound = new BdApi("Registry fixture").Webpack;
+                const mappedOptions = Object.freeze({raw:true});
+                const mappers = { render: api.Filters.byStrings("fixture function marker") };
+                const lateProxy = bound.getProxy(api.Filters.byKeys("localExample"), {typeofIsObject:true});
+                const lateMapped = api.getMangledProxy(api.Filters.byKeys("localExample"), mappers);
+                const view = bound.modules;
+                verify(!("fixture" in view) && !bound.getById("fixture") &&
+                    !Object.keys(bound.getMangled("missing source", mappers)).length, "absent module");
+                let missing = false;
+                try { api.getById("absent", { fatal:true }); } catch { missing = true; }
+                verify(missing, "fatal lookup");
                 registry.set("fixture", {localExample:example, wrapped});
+                const moduleObject = api.getById("fixture");
+                const mapped = bound.getMangled(api.Filters.byKeys("localExample"), mappers, mappedOptions);
+                verify(moduleObject === view.fixture.exports && view.fixture === api.getById("fixture", mappedOptions) &&
+                    Object.keys(view).includes("fixture") && !Object.hasOwn(view, "__proto__") &&
+                    lateProxy.localExample === example && lateMapped.render === example &&
+                    mapped.render === example && !("wrapped" in mapped), "live module lookup or proxy");
+                const undo = BdApi.Patcher.after("registry-test", mapped, "render", (_, args, value) => value + "!");
+                verify(moduleObject.localExample() === "fixture function marker!" &&
+                    lateMapped.render() === "fixture function marker!", "patch did not reach mapped owner");
+                undo();
+                verify(moduleObject.localExample === example, "mapped patch did not restore the source");
+                registry.set(7452, { k:example });
+                verify(api.getMangled(7452, mappers).render === example &&
+                    api.getById("7452") === view[7452].exports, "numeric module identity");
+                registry.delete(7452);
+                const fakeSource = /fixture function marker/g;
+                registry.set("test-exports", example);
+                example.fn = example;
+                try {
+                    verify(api.getMangled([fakeSource,"function"], mappers).render === example &&
+                        fakeSource.lastIndex === 0, "source filter array");
+                } finally {
+                    delete example.fn;
+                    registry.delete("test-exports");
+                }
                 verify(hits===1 && await pending===example && local()==="fixture function marker", "deferred resolution");
                 const pattern = /fixture function marker/g;
                 verify(findByCode(pattern)===example && findByCode(pattern)===example && pattern.lastIndex===0 &&
@@ -243,7 +365,8 @@ inline bool moduleSubscriptions(HWND client,const fs::path& workspace) {
                 verify(hits===2 && api.getByKeys("localExample").localExample===React.createElement &&
                     !registry.listeners.size, "retired subscription");
                 registry.delete("fixture");
-                verify(!api.getByKeys("localExample") && !findByCode("fixture function marker"), "removed provider");
+                verify(!api.getById("fixture") && !("fixture" in view) && !Object.keys(view).includes("fixture") &&
+                    !api.getByKeys("localExample") && !findByCode("fixture function marker"), "removed provider");
 
                 const button=document.createElement("button");
                 let clicks=0, motion=0, keys=0;

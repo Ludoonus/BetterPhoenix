@@ -15,6 +15,13 @@ R"JS(
         for (const buffer of transfers) detach(buffer);
     }
 
+    function structuredClone(value, options) {
+        if (!arguments.length) throw TypeError("A value is required");
+        let copy;
+        sendClone(data => { copy = copyData(data); }, value, options);
+        return copy;
+    }
+
     function events(target, abortOnly = false) {
         const listeners = new Map();
         if (!abortOnly) target.onmessage = target.onmessageerror = target.onerror = null;

@@ -69,6 +69,11 @@ inline bool originalTextActions(HWND client) {
             menuCalls++;
             menu.props.children.push(BdApi.ContextMenu.buildItem({id:"probe",label:"Added action"}));
         };
+        globalThis.draftCalls=0;
+        globalThis.cancelDraft=BdApi.ContextMenu.patch("textarea-context", (tree,props) => {
+            const text=BdApi.Webpack.getStore("DraftStore").getDraft(props.channel.id,0);
+            if (text.includes("A B ✨") && props.target.tagName.toLowerCase()==="textarea") draftCalls++;
+        });
         globalThis.regexCalls=0;
         globalThis.onMatch=()=>{regexCalls++;};
         globalThis.cancelPattern=BdApi.ContextMenu.patch("mess*",appendAction);
@@ -80,8 +85,10 @@ inline bool originalTextActions(HWND client) {
         const bool pointer=index%2!=0;
         if (index==2 && runtime.debugRun(R"JS(
             cancelPattern();
+            cancelDraft();
             BdApi.ContextMenu.unpatch(/^message$/gi,onMatch);
-            menuCalls===2 && regexCalls===2
+            if (menuCalls!==2 || regexCalls!==2 || draftCalls!==2) console.error("menu callback counts",menuCalls,regexCalls,draftCalls);
+            menuCalls===2 && regexCalls===2 && draftCalls===2
         )JS")!="true") return fail("unpatch");
         if (!SetWindowTextW(input,L"off\r\nA B ✨ tail")) return fail("text");
         SendMessageW(input,EM_SETSEL,5,10);

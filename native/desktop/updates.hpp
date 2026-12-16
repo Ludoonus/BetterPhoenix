@@ -47,6 +47,7 @@ public:
     std::optional<Pending> pending() const;
     // Observe once before loading the profile. Only the worker waits.
     void observeRestart() noexcept;
+    bool observingRestart() const noexcept { return restart_!=nullptr; }
     void finishRestart() noexcept;
     // Permanent for this instance; request before joining the updater on app close.
     void cancel() noexcept;

@@ -17,11 +17,89 @@ inline constexpr size_t maxListings=2048;
 inline constexpr size_t maxScriptBytes=8*1024*1024;
 inline const linked_css::Link endpoint{"api.betterdiscord.app","/v3/store/addons",linked_css::Resource::jsonData};
 
+// Only the exact tested file can inherit a result. The live catalog can
+// change independently of this build. Results never control import or start.
+enum class Result : unsigned char { unknown, started, library, waiting, failed, cleanup, local, linked, empty };
+enum class Panel : unsigned char { untested, controls, textOnly, unavailable };
+struct Assessment {
+    std::uint64_t id;
+    std::string_view path;
+    bool theme;
+    Result result;
+    Panel panel;
+};
+#include "community_catalog.hpp"
+
+inline const Assessment* assess(std::uint64_t id,std::string_view path,bool theme) {
+    const auto end=std::end(assessments);
+    const auto found=std::lower_bound(std::begin(assessments),end,id,
+        [](const Assessment& entry,std::uint64_t key){ return entry.id<key; });
+    return found!=end && found->id==id && found->theme==theme && found->path==path ? found : nullptr;
+}
+
+inline constexpr const wchar_t* filters[]={
+    L"All add-ons", L"Plugins", L"Themes", L"Started in test", L"Library mentioned",
+    L"Still waiting", L"Failed test", L"Local theme rules", L"Needs linked CSS", L"No theme rules", L"Untested",
+    L"Settings controls"
+};
+inline bool matchesFilter(Result result,bool theme,std::intptr_t index,Panel panel=Panel::untested) {
+    switch (index) {
+        case 1: return !theme;
+        case 2: return theme;
+        case 3: return result==Result::started;
+        case 4: return result==Result::library;
+        case 5: return result==Result::waiting;
+        case 6: return result==Result::failed || result==Result::cleanup;
+        case 7: return result==Result::local;
+        case 8: return result==Result::linked;
+        case 9: return result==Result::empty;
+        case 10: return result==Result::unknown;
+        case 11: return !theme && panel==Panel::controls;
+        default: return true;
+    }
+}
+inline const wchar_t* panelLabel(Panel panel) {
+    switch (panel) {
+        case Panel::controls: return L"Settings controls found while off";
+        case Panel::textOnly: return L"Settings showed text only";
+        case Panel::unavailable: return L"No verified settings controls";
+        default: return L"";
+    }
+}
+inline const wchar_t* resultLabel(Result result) {
+    switch (result) {
+        case Result::started: return L"Started";
+        case Result::library: return L"Library";
+        case Result::waiting: return L"Waiting";
+        case Result::failed: return L"Failed";
+        case Result::cleanup: return L"Stop failed";
+        case Result::local: return L"Partial";
+        case Result::linked: return L"Linked CSS";
+        case Result::empty: return L"No rules";
+        default: return L"Untested";
+    }
+}
+inline const wchar_t* resultNote(Result result) {
+    switch (result) {
+        case Result::started: return L"Started and stopped in isolation. In-app features still need testing.";
+        case Result::library: return L"Mentions a library. The test may have started only its installer.";
+        case Result::waiting: return L"Started, then waited for a component or menu. Other actions may work.";
+        case Result::failed: return L"This revision failed to load or start in the test.";
+        case Result::cleanup: return L"Started in the test, then failed to shut down cleanly.";
+        case Result::local: return L"Some local styles translated. The appearance may differ in Phoenix.";
+        case Result::linked: return L"Only linked CSS produced styles. Review the links before loading them.";
+        case Result::empty: return L"The test found no usable styles in the available files.";
+        default: return L"This revision has no test result yet.";
+    }
+}
+
 struct Listing {
     std::string id;
     std::wstring name,description,file,version,author;
     std::string url;
     bool theme{};
+    Result result{};
+    Panel panel{};
 };
 struct Catalog {
     std::vector<Listing> entries;
@@ -118,7 +196,12 @@ inline Catalog parse(const std::string& bytes) {
                 row.id=std::to_string(static_cast<std::uint64_t>(id));
                 row.file=item.GetNamedString(L"file_name");
                 row.url=winrt::to_string(item.GetNamedString(L"latest_source_url"));
-                if (!source(row)) continue;
+                const auto link=source(row);
+                if (!link) continue;
+                if (const auto* check=assess(static_cast<std::uint64_t>(id),link->path,row.theme)) {
+                    row.result=check->result;
+                    row.panel=check->panel;
+                }
                 row.name=label(item.GetNamedString(L"name"),100);
                 if (row.name.empty() || ids.contains(row.id) || links.contains(row.url)) continue;
                 row.description=label(item.GetNamedString(L"description",L""),512);

@@ -132,6 +132,24 @@ inline bool reactUtilities(HWND client,const fs::path& workspace) {
                 expect(mark.parentNode===null && prose.firstChild.nodeValue==="single","replace descendants");
                 prose.textContent=null;
                 expect(!prose.firstChild && prose.textContent==="","clear contents");
+                const {Tooltip:Hint, Spinner} = new BdApi("LocalComponents").Components;
+                let received;
+                const caption=h("span",null,"Queued ",h("b",null,3),h("br"),"items");
+                live.render(h(Hint,{text:caption,position:"right"}, props => {
+                    received=props;
+                    return h("button",props,"Status");
+                }));
+                expect(received.title==="Queued 3\nitems" &&
+                    container.firstChild.props.title===received.title &&
+                    container.firstChild.props["data-tooltip-position"]==="right", "rich tooltip");
+                live.render(h(Hint,{text:"hidden",hide:true},h("button",{title:"fallback"},"Status")));
+                expect(container.firstChild.props.title==="fallback","hidden tooltip");
+                live.render(h(Spinner,{type:Spinner.Type.SPINNING_CIRCLE_SIMPLE,className:"busy"}));
+                expect(Spinner===BdApi.Components.Spinner && container.querySelectorAll(".bd-spinner-item").length===8 &&
+                    container.firstChild.props.role==="status" && container.firstChild.className.includes("busy"),
+                    "shared spinner");
+                live.render(h(Spinner,{type:Spinner.Type.LOW_MOTION}));
+                expect(container.querySelector(".bd-spinner-item").props.style.animation==="none", "quiet indicator");
                 live.render(h("div",null,"plain"));
                 live.render(h("div",null,h("b",null,"bold")," plus ",h("i",null,"italic")));
                 expect(container.firstChild.textContent==="bold plus italic" &&

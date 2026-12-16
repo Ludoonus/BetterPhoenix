@@ -180,8 +180,11 @@ inline Report inspect(const Theme& theme) {
             Row row;
             row.name=L"Plugin styles";
             row.value=std::to_wstring(result.panelSelectors)+L" selectors";
-            row.source=result.panelLimited ? L"Shared colors only" : L"Available to plugins";
-            row.detail=L"These selectors reach plugin panels. A selector only changes matching elements in an open panel.";
+            row.source=result.extensionSelectors ? L"Add-on rules and shared colors" :
+                result.panelLimited ? L"Shared colors only" : L"Available to plugins";
+            row.detail=result.extensionSelectors ?
+                L"This large theme exceeded the panel limit. Only shared styles and rules for add-on classes or IDs fit." :
+                L"These selectors reach plugin panels. A selector only changes matching elements in an open panel.";
             out.panelRow=out.rows.size();
             out.truncated=trace.panelTruncated;
             out.selectorCount=result.panelSelectors;

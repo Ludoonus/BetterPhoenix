@@ -315,8 +315,11 @@ inline bool originalVoiceCounter() {
         return false;
     };
     runtime.tick();
-    if (runtime.debugRun("BdApi.Patcher.getPatchesByCaller('CallTimeCounter').length")!="1" ||
-        !pumpPanel(runtime,800) || !text().empty() || panelFor(peer.window)) return fail("patch and inactive");
+    if (runtime.debugRun("BdApi.Patcher.getPatchesByCaller('CallTimeCounter').length")!="1")
+        return fail("patch registration");
+    if (!pumpPanel(runtime,800)) return fail("initial worker pump");
+    if (!text().empty()) return fail("unexpected inactive text");
+    if (panelFor(peer.window)) return fail("unexpected inactive panel");
     if (!change(1)) return fail("connection");
     const auto first=frame();
     const auto id=selected();

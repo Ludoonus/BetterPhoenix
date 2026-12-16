@@ -11,7 +11,12 @@ R"BD(((source, tags, filename, size, added, modified) => {
         runAt: tags.runAt === "idle" ? "idle" : "connection"
     };
     const module = { filename, exports: {} };
-    function require() {
+)BD"
+#include "node_events.inc"
+R"BD(
+    let events;
+    function require(id) {
+        if (id === "events" || id === "node:events") return events ??= eventsModule();
         throw new TypeError("Node modules are unavailable in a BetterDiscord plugin worker.");
     }
     // Legacy settings can refer to literal event attributes in the plugin

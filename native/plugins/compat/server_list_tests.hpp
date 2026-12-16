@@ -18,7 +18,7 @@ inline bool originalServerList(HWND client) {
             return false;
         };
         if (!worker.start()) return fail("load");
-        if (worker.debugRun(R"JS(
+        const auto snapshot=worker.debugRun(R"JS(
             globalThis.emitList = event => VencordHost.dispatch(event);
             globalThis.openList = () => emitList({
                 type:"CONNECTION_OPEN",
@@ -40,7 +40,12 @@ inline bool originalServerList(HWND client) {
                 document.querySelector("#"+id)?.childNodes.map(node=>node.textContent).join("")??"").join("|");
             openList();
             storeByName("GuildStore").isReady()
-        )JS")!="true" || !worker.invokeLifecycle("start")) return fail("start");
+        )JS");
+        if (snapshot!="true") {
+            std::printf("FAIL server list fixture readiness %s\n",snapshot.c_str());
+            return fail("connection snapshot");
+        }
+        if (!worker.invokeLifecycle("start")) return fail("start");
         worker.tick();
         const auto surface=[&](std::vector<uint8_t>& image,int rows=1) {
             int w{},h{};

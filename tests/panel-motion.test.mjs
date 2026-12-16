@@ -38,6 +38,32 @@ function create(css, props = {}, children = [], parseColor = () => assert.fail("
   };
 }
 
+test('replacing plugin styles keeps cascade, local variables and selector limits independent', () => {
+  const base = ':root{--accent:#123456}.tile{height:22px;background:var(--accent)}';
+  const ui = create(base, { className: 'tile' });
+  const styles = ui.document.head.childNodes;
+  const tab = { tagName: 'STYLE', textContent: '.tile{--accent:#abcdef;height:30px!important}' };
+  const frame = time => {
+    const [height, ops] = ui.paint(time);
+    return [height, ops.find(op => op[0] === 0)[5] & 0xffffff];
+  };
+  assert.deepEqual(frame(0), [22, 0x123456]);
+  styles.push(tab);
+  assert.deepEqual(frame(1), [30, 0xabcdef]);
+  tab.textContent = '.other{--accent:#abcdef;height:30px!important}';
+  assert.deepEqual(frame(2), [22, 0x123456]);
+  tab.textContent = '@media (max-width:500px){.tile{--accent:#abcdef;height:30px!important}}';
+  assert.deepEqual(frame(3), [22, 0x123456]);
+  tab.textContent = tab.textContent.replace('max-width', 'min-width');
+  assert.deepEqual(frame(4), [30, 0xabcdef]);
+  tab.textContent = '.tile{height:1px}'.repeat(512);
+  assert.throws(() => ui.paint(5), /Too many/);
+  styles.pop();
+  assert.deepEqual(frame(6), [22, 0x123456]);
+  styles[0].textContent = base.replace('22px', '28px');
+  assert.deepEqual(frame(7), [28, 0x123456]);
+});
+
 test('personal colors override root declarations, leave local colors intact and restore on the next paint', () => {
   const css = ':root{--background-primary:#bbaadd!important}' +
     '.box{height:32px;background:var(--background-primary)}' +

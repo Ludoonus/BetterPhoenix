@@ -188,7 +188,7 @@ enum class PluginWindows { Isolated, Automatic, MissingSelection, Safe };
 ULONGLONG launch(OwnedApp& app, const fs::path& executable, const fs::path& workspace = {}, const fs::path& image = {}, const fs::path& plugin = {},
                  PluginWindows mode=PluginWindows::Isolated, const fs::path& themeSource={}, bool library=false) {
     require(!app.process, "Close the previous owned desktop process before relaunching");
-    auto command = quote(executable.wstring()) + L" --no-update-check --quit-after-ms 25000";
+    auto command = quote(executable.wstring()) + L" --page appearance --no-update-check --quit-after-ms 25000";
     if (mode==PluginWindows::Isolated || mode==PluginWindows::Safe) command+=L" --no-plugin-windows";
     if (mode==PluginWindows::Safe) command+=L" --safe-mode";
     if (mode==PluginWindows::MissingSelection)
@@ -262,6 +262,48 @@ void close(OwnedApp& app, UINT command = 0) {
     require(WaitForSingleObject(app.process, 4000) == WAIT_OBJECT_0, "The owned desktop app did not close cleanly");
     DWORD exit = 1; GetExitCodeProcess(app.process, &exit); require(exit == 0, "The owned desktop app returned an error");
     CloseHandle(app.process); app.process = nullptr; app.window = nullptr; app.pid = 0;
+}
+// Exercise the shipping start route. Neither test presses Install nor
+// launches Discord, even on a workstation with a valid installation.
+void verifySetup(const fs::path& exe,const fs::path& parent) {
+    const auto profile=parent/L"setup-only";
+    require(fs::create_directory(profile),"Setup needs an isolated test folder");
+    Model model(profile);
+    for (const bool repair:{false,true}) {
+        if (repair) model.installChannel(L"Discord");
+        OwnedApp app;
+        auto command=quote(exe.wstring())+L" --workspace "+quote(profile.wstring())+
+            L" --no-update-check --quit-after-ms 15000"+(repair ? L" --setup" : L"");
+        STARTUPINFOW startup{sizeof(startup)};
+        startup.dwFlags=STARTF_USESHOWWINDOW;
+        startup.wShowWindow=SW_SHOWNOACTIVATE;
+        PROCESS_INFORMATION info{};
+        require(CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,profile.c_str(),
+            &startup,&info)!=FALSE,"Could not launch the setup-only fixture");
+        CloseHandle(info.hThread);
+        app.pid=info.dwProcessId;
+        app.process=info.hProcess;
+        wait(app,[&] {
+            HWND w{};
+            while ((w=FindWindowExW(nullptr,w,L"BetterPhoenix.Install",nullptr))) {
+                DWORD owner{};
+                if (GetWindowThreadProcessId(w,&owner) && owner==app.pid && IsWindowVisible(w) &&
+                    IsWindowVisible(GetDlgItem(w,953))) { app.window=w; return true; }
+            }
+            return false;
+        },"The installation window did not open");
+        require(!GetDlgItem(app.window,100) && !GetDlgItem(app.window,810) && !GetDlgItem(app.window,820),
+            "The installer must not expose application settings");
+        require((IsWindowVisible(control(app,952))!=FALSE)==repair,"Uninstall belongs only to an existing installation");
+        require(workers(app,exe).empty(),"Setup must not start plugin workers");
+        send(control(app,951),BM_CLICK);
+        require(!text(control(app,955)).empty() && !text(control(app,957)).empty(),
+            "The installer needs a client selection or recovery advice");
+        close(app);
+        require(model.installedChannel()==(repair ? L"Discord" : L""),"Cancel changed the selected channel");
+    }
+    model.removeInstallation();
+    std::cout<<"PASS installer: clean first run, rescan, repair, cancel, no settings or plugin workers\n";
 }
 // Test the wait independently from installation discovery. The only process
 // that exits is this test's own desktop manager. No Discord action is sent.
@@ -3258,6 +3300,7 @@ int wmain(int argc, wchar_t** argv) {
         const auto parent = fs::canonical(inputWorkspace);
         const auto workspace = parent / (L"owned-ui-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
         require(fs::create_directory(workspace), "The isolated owned-app workspace already exists");
+        verifySetup(executable,workspace);
         Model model(workspace);
         updates::Manager updateManager(workspace, executable.parent_path(), BETTERPHOENIX_VERSION);
         updates::Settings updateSettings; updateSettings.automatic = false; updateManager.saveSettings(updateSettings);
@@ -3302,8 +3345,13 @@ int wmain(int argc, wchar_t** argv) {
                 IsWindowVisible(control(app,911)) && text(control(app,911))==L"Browse Vencord" &&
                 IsWindowEnabled(control(app,910)) && IsWindowEnabled(control(app,911)) &&
                 !IsWindowVisible(control(app,120)) && !IsWindowVisible(control(app,914)) &&
-                send(control(app,914),LB_GETCOUNT)==0 && send(control(app,913),CB_GETCOUNT)==3 &&
+                send(control(app,914),LB_GETCOUNT)==0 && send(control(app,913),CB_GETCOUNT)==12 &&
+                send(control(app,913),CB_GETCURSEL)==0 &&
                 !IsWindowEnabled(control(app,915)),"Discover should stay offline until a source is selected");
+            for (const auto* label:{L"All add-ons",L"Plugins",L"Themes",L"Started in test",L"Library mentioned",
+                    L"Still waiting",L"Failed test",L"Local theme rules",L"Needs linked CSS",L"No theme rules",L"Untested",L"Settings controls"})
+                require(send(control(app,913),CB_FINDSTRINGEXACT,static_cast<WPARAM>(-1),
+                    reinterpret_cast<LPARAM>(label))!=CB_ERR,"Missing add-on compatibility filter");
             click(app,100);
             require(!IsWindowVisible(control(app,910)) && !IsWindowVisible(control(app,911)) &&
                     IsWindowVisible(control(app,120)),"Discover controls leaked into Appearance");

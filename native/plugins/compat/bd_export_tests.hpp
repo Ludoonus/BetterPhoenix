@@ -23,6 +23,25 @@ inline bool betterDiscordExports(HWND client,const fs::path& workspace) {
         let unavailable=false;
         try {require("fs")} catch {unavailable=true}
         if (!unavailable) throw Error("unexpected module");
+        const E=require("events");
+        if (E!==require("node:events") || E.EventEmitter!==E) throw Error("events identity");
+        class Changes extends E {}
+        const bus=new Changes(), order=[], signal=Symbol("change");
+        function after(value) { order.push("after"+value); }
+        bus.on(signal,after).prependOnceListener(signal,function before(value) {
+            if (this!==bus) throw Error("listener receiver");
+            this.off(signal,after);
+            order.push("first"+value);
+            if (this.emit(signal,2)) throw Error("once reentry");
+        });
+        if (!bus.emit(signal,1) || order.join()!=="first1,after1" || bus.eventNames().length)
+            throw Error("in-flight event changes");
+        bus.on("x",after).once("x",after).removeListener("x",after);
+        if (bus.listenerCount("x",after)!==1 || bus.rawListeners("x")[0]!==after) throw Error("duplicates");
+        bus.removeAllListeners();
+        let failure;
+        try { bus.emit("error",new Error("test")); } catch (e) { failure=e.message; }
+        if (failure!=="test") throw Error("unhandled error");
         globalThis.events=[];
         function verify(meta) {
             if (meta.name!=="Factory Example" || meta.id!==meta.name || meta.version!=="4.2.1" ||

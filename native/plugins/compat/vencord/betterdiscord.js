@@ -4,7 +4,7 @@ import * as React from "react";
 import { statusSurfaces } from "./status-surfaces";
 import { createMenus } from "./bd-menu";
 import { spacing } from "./spacing";
-import { showNotice, clearNotices } from "./notices";
+import { showNotice, showNotification, clearNotices } from "./notices";
 import { alert, showConfirmationModal, clearModals } from "./modals";
 import { openSettings, buildSettingItem, buildSettingsPanel, showChangelogModal } from "./bd-settings";
 import { Components } from "./bd-components";
@@ -65,7 +65,7 @@ export function load(installEventHandler = true) {
     const menus = createMenus();
     const margins = surfaces ? spacing() : undefined;
     if (surfaces) {
-        surfaces.modules.push(menus.module, ["spacing", margins.names, spacing],
+        surfaces.modules.push(menus.module, ["menu-components", menus.components], ["spacing", margins.names, spacing],
             ["typography", { E:Components.Text }, Components.Text]);
     }
     if (installEventHandler) document.commitEvent = (node, prop, value) => {
@@ -73,7 +73,7 @@ export function load(installEventHandler = true) {
         return true;
     };
     return {
-        React, ReactDOM, hooks, showNotice, alert, showConfirmationModal, surfaces, menus,
+        React, ReactDOM, hooks, showNotice, showNotification, alert, showConfirmationModal, surfaces, menus,
         get ReactUtils() { return require("./bd-react").ReactUtils; },
         openSettings, buildSettingItem, buildSettingsPanel, showChangelogModal, Components,
         dispose() {

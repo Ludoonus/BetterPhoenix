@@ -1,6 +1,6 @@
 {
   "name": "betterphoenix",
-  "version": "0.1.43",
+  "version": "0.1.44",
   "private": true,
   "license": "Apache-2.0",
   "repository": {
@@ -29,7 +29,9 @@
     "studio": "node scripts/cli.mjs studio",
     "inspect": "node scripts/cli.mjs inspect",
     "export": "node scripts/cli.mjs export",
-    "test": "node --test tests/theme.test.mjs tests/integration.test.mjs tests/native-status.test.mjs tests/native-controls.test.mjs tests/theme-contract.test.mjs tests/panel-motion.test.mjs tests/plugin-settings.test.mjs tests/plugin-storage.test.mjs tests/server-stores.test.mjs tests/speech.test.mjs tests/release-publisher.test.mjs tests/upgrade-progress.test.mjs tests/bundled-plugins.test.mjs tests/vencord-runtime.test.mjs tests/idle-metrics.test.mjs tests/editor-insertion.test.mjs tests/dom-mutations.test.mjs tests/application-timing.test.mjs",
+    "test": "node --test tests/theme.test.mjs tests/integration.test.mjs tests/native-status.test.mjs tests/native-controls.test.mjs tests/theme-contract.test.mjs tests/panel-motion.test.mjs tests/plugin-settings.test.mjs tests/plugin-storage.test.mjs tests/server-stores.test.mjs tests/worker-events.test.mjs tests/speech.test.mjs tests/release-publisher.test.mjs tests/upgrade-progress.test.mjs tests/bundled-plugins.test.mjs tests/vencord-runtime.test.mjs tests/idle-metrics.test.mjs tests/editor-insertion.test.mjs tests/dom-mutations.test.mjs tests/application-timing.test.mjs tests/community-coverage.test.mjs",
+    "community:check": "node scripts/check-community.mjs",
+    "community:runtime": "node scripts/check-community-runtime.mjs",
     "check": "node scripts/check.mjs",
     "docs:check": "node scripts/check-docs.mjs",
     "build:native": "node scripts/build-native.mjs --test",

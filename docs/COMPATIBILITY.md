@@ -6,7 +6,8 @@ BetterPhoenix is a **Windows desktop preview**. Its Windows desktop app runs nat
 
 [Watch a local file](GETTING_STARTED.md#watch-a-css-file) while editing Quick CSS in another app. Use [Quick CSS on edit controls](GETTING_STARTED.md#style-text-fields) without granting a plugin any access to their contents. A [separate shortcut](LOCAL_PLUGINS.md#review-selected-text) asks before sharing a selected excerpt with a local draft. The live Discord composer and message history are unavailable.
 
-- **Desktop manager:** precompiled portable Windows 10/11 x64 app from [Releases](https://github.com/Ludoonus/BetterPhoenix/releases); adjacent data is created on first launch. Developer builds use installed MSVC/SDK tools.
+**Windows app.** Get the portable x64 build for Windows 10 or 11 from [Releases](https://github.com/Ludoonus/BetterPhoenix/releases). Setup selects a Phoenix channel. The background host adds a native button beside Close and hosts the eight settings tabs over the content area. The Discord sidebar stays available. This uses owned Win32 windows and public accessibility landmarks observed on Phoenix 2.0.101321. The controls are external to Discord’s Rust widget tree. If those landmarks change, [use recovery mode](GETTING_STARTED.md#download-and-first-launch).
+
 - **Native renderer:** Windows x64 with an available Phoenix client and compatible D3D11 rendering path.
 - **Observed native build:** Phoenix `2.0.101321`; Ember palette observed on its signed-in Friends screen. This does not establish support for every screen or subsequent update.
 - **Other platforms:** not implemented. Electron, browser Discord and mobile use different adapters.

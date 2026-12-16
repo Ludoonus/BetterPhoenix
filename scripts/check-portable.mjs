@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { readFile, realpath, lstat, mkdir, mkdtemp, rm, statfs, writeFile } from 'node:fs/promises';
+import { readFile, readdir, realpath, lstat, mkdir, mkdtemp, rm, statfs, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
-import { root, distribution, outputDirectory, sha256, verifyDistribution } from './lib/release.mjs';
+import { root, distribution, outputDirectory, sha256, verifyDistribution, verifyPortableGuide } from './lib/release.mjs';
 import { bundledPlugins } from './lib/bundled-plugins.mjs';
 import { compileFile } from './lib/theme-compiler.mjs';
 import { checkComponents } from './lib/vencord-component-probe.mjs';
@@ -70,6 +70,18 @@ try {
     if (content.length !== file.bytes || sha256(content) !== file.sha256) throw new Error('Extracted payload hash differs: ' + file.name);
   }
   await verifyDistribution(temporary);
+  const guide = await readFile(path.join(temporary, 'README-PORTABLE.txt'), 'utf8');
+  verifyPortableGuide(guide, receipt.version);
+  // The default path of an extracted copy must stay in Setup until a user
+  // opts in. No connection, worker or bundled add-on is needed for this.
+  await execute(path.join(temporary, 'betterphoenix.exe'), ['--no-update-check', '--quit-after-ms', '650'],
+    { cwd: base, env: environment, windowsHide: false, timeout: 15000, maxBuffer: 65536 });
+  const setupData = path.join(temporary, 'data');
+  const setupAttributes = await lstat(setupData);
+  if (!setupAttributes.isDirectory() || setupAttributes.isSymbolicLink() ||
+      path.dirname(await realpath(setupData)) !== await realpath(temporary) ||
+      (await readdir(setupData)).length !== 0) throw Error('Cancelled Setup must leave an empty portable profile.');
+  console.log('PASS extracted first run and setup cancellation');
   const originalPath = path.join(project, '.local', 'theme.json');
   const original = await readFile(originalPath).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
   if (args.includes('--live-document-pointer')) {
@@ -880,10 +892,6 @@ try {
     throw Error('The portable importer must use the shared app runtime.');
   if (!imported.includes('@source Vencord') || !imported.includes('vc-spotify-player') ||
       !imported.includes('PlayerComponent.tsx')) throw Error('Portable source import failed.');
-  const guide = await readFile(path.join(temporary, 'README-PORTABLE.txt'), 'utf8');
-  if (!guide.includes('Windows notification area') || !guide.includes('Quit BetterPhoenix') ||
-      !guide.includes('Restart to update') || !guide.includes('/blob/v' + receipt.version + '/docs/GETTING_STARTED.md'))
-    throw Error('The portable guide lacks setup, tray or update instructions for this version.');
   const notice = (await readFile(path.join(temporary, 'NOTICE-BetterPhoenix.txt'), 'utf8')).replaceAll('\r\n', '\n');
   if (!notice.includes(builtins.notices.replaceAll('\r\n', '\n'))) throw Error('Missing bundled plugin license.');
   for (const license of ['vendor/quickjs-ng/LICENSE', 'scripts/vencord-tools/NOTICE.txt', 'vendor/miniz/LICENSE']) {

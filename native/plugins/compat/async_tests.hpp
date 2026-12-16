@@ -191,6 +191,26 @@ inline bool webWorkers(HWND client, const fs::path& workspace) {
     image.src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     await image.decode();
     assert(image.complete && image.naturalWidth===1 && image.naturalHeight===1,"Local image size");
+    assert(image instanceof HTMLImageElement && image instanceof HTMLElement &&
+        image instanceof Node && image.ownerDocument===document,"Image identity");
+    const img=document.createElement("img");
+    let loaded=0;
+    img.addEventListener("load",event=>{ if (event.target===img) ++loaded; });
+    const src=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,"src");
+    const setter=Element.prototype.setAttribute;
+    assert(src?.get && src?.set && setter===img.setAttribute,"Image properties");
+    img.setAttribute("width","31");
+    img.setAttribute("src",image.src);
+    await img.decode();
+    assert(loaded===1 && img.complete && img.width===31 && img.naturalWidth===1 &&
+        src.get.call(img)===image.src && img.getAttribute("src")===image.src,"DOM image decode");
+    const local=URL.createObjectURL(new Blob([Uint8Array.fromBase64(image.src.split(",")[1])],{type:"image/png"}));
+    src.set.call(img,local);
+    URL.revokeObjectURL(local);
+    await img.decode();
+    assert(loaded===2 && img.naturalHeight===1 && img.currentSrc===local,"Revoked image link");
+    img.removeAttribute("src");
+    assert(!img.hasAttribute("src") && img.complete && img.naturalWidth===0,"Cleared image");
     image.src="data:image/png;base64,SGVsbG8=";
     assert(await image.decode().then(()=>false,()=>true),"Invalid image must fail");
     image.src="https://example.invalid/icon.png";

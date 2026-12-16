@@ -101,6 +101,54 @@ export function showNotice(content, { type, buttons = [], timeout = 0, onClose }
     return close;
 }
 
+const notifications = new Map();
+export function showNotification({ id, title, content, type = "info", duration = 5000,
+    icon: Icon, onClick, onClose, actions = [] } = {}) {
+    const key = id ?? Symbol();
+    notifications.get(key)?.close();
+    const color = colors[kinds[type]] ?? colors.DEFAULT;
+    let timer, closed = false;
+    function remove() {
+        if (closed) return;
+        closed = true;
+        clearTimeout(timer);
+        pending.delete(remove);
+        if (notifications.get(key) === handle) notifications.delete(key);
+        detach();
+    }
+    function close() {
+        if (closed) return;
+        remove();
+        onClose?.();
+    }
+    const handle = { close, isVisible: () => !closed };
+    const buttons = Array.isArray(actions) ? actions.filter(a => a?.label && typeof a.onClick === "function") : [];
+    const detach = attach(
+        <div className={"bd-notification bd-notification-" + type} role="status"
+            style={{ display:"flex", alignItems:"center", gap:"8px", padding:"10px",
+                background:"var(--background-floating,#25272e)", color:"var(--text-default)",
+                borderLeft:"3px solid " + color, borderRadius:"6px", "--color":color }}>
+            {typeof Icon === "function" && <Icon width={20} height={20} color={color} />}
+            <div className="bd-notification-content" onClick={typeof onClick === "function" ? onClick : undefined}
+                style={{ flex:"1", display:"flex", flexDirection:"column", gap:"4px" }}>
+                {title && <strong style={{ fontWeight:600 }}>{title}</strong>}
+                {content}
+                {buttons.map((action, i) => <NoticeButton key={i} onClick={e => {
+                    e.stopPropagation();
+                    action.onClick(close);
+                }}>{action.label}</NoticeButton>)}
+            </div>
+            <NoticeCloseButton className="bd-notification-close" onClick={close} />
+        </div>);
+    notifications.set(key, handle);
+    pending.add(remove);
+    if (Number.isFinite(duration) && duration > 0) {
+        try { timer = setTimeout(close, Math.min(duration, 60000)); }
+        catch (error) { remove(); throw error; }
+    }
+    return handle;
+}
+
 export function clearNotices() {
     for (const remove of [...pending]) remove();
 }

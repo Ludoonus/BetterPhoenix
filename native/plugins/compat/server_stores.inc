@@ -79,21 +79,30 @@ R"SERVERLIST(
     }
     // Build the next snapshot separately. A listener must never observe
     // a new guild list together with the previous account's read states.
+)SERVERLIST"
+#include "guild_views.inc"
+#include "voice_views.inc"
+R"SERVERLIST(
     function snapshotList(event) {
-        const guilds=Object.create(null), channels=new Map(), threads=new Map();
+        const guilds=Object.create(null), channels=new Map(), threads=new Map(), rosters=new Map();
         const last=new Map(), read=new Map(), types=new Map(), presence=new Map();
-        const seen=new Set();
-        function channelRecord(raw,guildId) {
-            const id=snowflake(raw.id);
-            if (seen.has(id) || seen.size>=8192) throw RangeError("Invalid channel list");
-            seen.add(id);
+        const byId=new Map(), dms=new Map(), guildChannels=Object.create(null);
+        const limits={members:0,roles:0,links:0}, channelBits=new Map(), guildBits=new Map();
+        function channelRecord(raw,guildId,thread=false) {
+            const channel=channelView(raw,guildId,thread), id=channel.id;
+            if (byId.has(id) || byId.size>=8192) throw RangeError("Invalid channel list");
+            byId.set(id,channel);
+            if (raw.permissions!=null) channelBits.set(id,bits(raw.permissions));
+            if (guildId) guildChannels[id]=channel;
             if (raw.last_message_id!=null) last.set(id,snowflake(raw.last_message_id));
-            return Object.freeze({channel:Object.freeze({id,guild_id:guildId,type:raw.type})});
+            return Object.freeze({channel});
         }
         for (const guild of list(event.guilds,512)) {
             const id=snowflake(guild.id);
             if (guilds[id]) throw TypeError("Duplicate guild");
             guilds[id]=Object.freeze({id,name:typeof guild.name==="string" ? guild.name.slice(0,128) : ""});
+            rosters.set(id,roster(guild,limits));
+            if (guild.permissions!=null) guildBits.set(id,bits(guild.permissions));
             const SELECTABLE=[], VOCAL=[], groups=Object.create(null);
             for (const raw of list(guild.channels)) {
                 const row=channelRecord(raw,id);
@@ -102,13 +111,21 @@ R"SERVERLIST(
             }
             for (const raw of list(guild.joinedThreads)) {
                 const parent=snowflake(raw.parent_id);
-                const row=channelRecord(raw,id);
+                const row=channelRecord(raw,id,true);
                 (groups[parent]??=Object.create(null))[row.channel.id]=row;
             }
             for (const group of Object.values(groups)) Object.freeze(group);
             channels.set(id,Object.freeze({SELECTABLE:Object.freeze(SELECTABLE),VOCAL:Object.freeze(VOCAL)}));
             threads.set(id,Object.freeze(groups));
         }
+        const privateChannels=list(event.privateChannels ?? []).map(raw=>{
+            const {channel}=channelRecord(raw,null);
+            if (channel.isDM() && channel.getRecipientId()) dms.set(channel.getRecipientId(),channel);
+            return channel;
+        }).sort((a,b)=>{
+            const x=BigInt(last.get(a.id) ?? a.id),y=BigInt(last.get(b.id) ?? b.id);
+            return x===y ? 0 : x>y ? -1 : 1;
+        });
         const requests=Object.freeze(list(event.guildJoinRequests,512).map(r=>snowflake(r.guild_id)));
         for (const r of list(event.relationships)) {
             if (!Number.isInteger(r.type)) throw TypeError("Invalid relationship");
@@ -119,10 +136,26 @@ R"SERVERLIST(
             const id=snowflake(item.id);
             if (last.has(id)) read.set(id,snowflake(item.last_message_id??"0"));
         }
-        return {...displayData(event),guilds:Object.freeze(guilds),count:event.guilds.length,channels,threads,last,read,
+        const state={...displayData(event),guilds:Object.freeze(guilds),count:event.guilds.length,
+            guildList:Object.freeze(Object.values(guilds)),channels,threads,last,read,byId,rosters,dms,
+            guildChannels:Object.freeze(guildChannels),privateChannels:Object.freeze(privateChannels),
+            guild:null,channel:null,recent:new Map(),guildBits,channelBits,
             requests,types,friends:friendIds(types),presence};
+        if (event.voiceStates!=null) state.voice=voiceView(state,event.voiceStates);
+        selection(state,event);
+        return state;
     }
     function reduce(account,type,event) {
+        if (type==="CHANNEL_SELECT") return selection(account,event);
+        if (type==="VOICE_STATE_UPDATES" || type==="VOICE_STATE_UPDATE") {
+            const rows=type==="VOICE_STATE_UPDATES" ? event.voiceStates : [event.voiceState??event];
+            const next=voiceView(account,rows,account.voice);
+            const changed=new Set(["VoiceStateStore"]);
+            if (next.users.get(account.current)?.channelId!==account.voice?.users.get(account.current)?.channelId)
+                changed.add("SelectedChannelStore");
+            account.voice=next;
+            return changed;
+        }
         if (type==="USER_UPDATE") {
             const id=snowflake(event.user.id), previous=account.users.get(id);
             if (!previous && account.users.size>=513) throw RangeError("Too many users");

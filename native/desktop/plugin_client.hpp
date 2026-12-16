@@ -70,7 +70,7 @@ struct Choice {
 // The inventory has already checked the packaging manifest, x64 image,
 // version directory and Electron markers. Never trust the window class alone.
 inline Choice choose(const std::vector<ClientInfo>& installs,const std::vector<Window>& windows,
-                     const fs::path& manual,const NativeStatus& renderer) {
+                     const fs::path& manual,const NativeStatus& renderer,const std::wstring& channel={}) {
     Choice choice;
     for (const auto& w:windows) {
         if (!w.handle || !w.pid || !w.created || w.area<=0) continue;
@@ -84,6 +84,7 @@ inline Choice choose(const std::vector<ClientInfo>& installs,const std::vector<W
             if (w.executable.parent_path().filename().native().starts_with(L"phoenix-")) choice.unknownBuild=true;
             continue;
         }
+        if (manual.empty() && !channel.empty() && match->channel!=channel) continue;
         if (choice.target.handle && (w.pid!=choice.target.pid || w.created!=choice.target.created)) {
             choice.ambiguous=true;
             continue;

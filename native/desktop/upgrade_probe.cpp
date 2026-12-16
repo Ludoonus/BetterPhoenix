@@ -60,6 +60,7 @@ struct Desktop {
     DWORD pid;
     HANDLE process;
     HWND window = nullptr;
+    bool setupExpected=false;
     ~Desktop() { if (process) CloseHandle(process); }
     static BOOL CALLBACK find(HWND candidate, LPARAM parameter) {
         auto& app = *reinterpret_cast<Desktop*>(parameter);
@@ -68,7 +69,7 @@ struct Desktop {
         if (owner != app.pid || !IsWindowVisible(candidate)) return TRUE;
         wchar_t name[128]{};
         GetClassNameW(candidate, name, 128);
-        if (std::wstring(name) != L"BetterPhoenix.Desktop") return TRUE;
+        if (std::wstring(name) != (app.setupExpected ? L"BetterPhoenix.Install" : L"BetterPhoenix.Desktop")) return TRUE;
         app.window = candidate;
         return FALSE;
     }
@@ -88,8 +89,8 @@ struct Desktop {
                 fs::canonical(image) == app / L"betterphoenix.exe", "Wrong desktop process");
         wait([&] {
             EnumWindows(find, reinterpret_cast<LPARAM>(this));
-            return window && GetDlgItem(window, 500);
-        }, "No visible desktop window");
+            return window && GetDlgItem(window, setupExpected ? 953 : 500);
+        }, setupExpected ? "No installer after upgrading a legacy profile" : "No visible desktop window");
     }
     HWND control(int id) const {
         DWORD owner{};
@@ -234,7 +235,14 @@ int wmain(int argc, wchar_t** argv) {
         require(argc == (action == L"save" ? 4 : 3), "Missing owned PID or version");
         const DWORD pid = std::stoul(argv[2]);
         Desktop desktop{pid, OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid)};
+        desktop.setupExpected=action==L"migration" || action==L"close-setup";
         desktop.connect(app);
+        if (desktop.setupExpected) {
+            require(!GetDlgItem(desktop.window,100) && !IsWindowVisible(desktop.control(952)),
+                "Legacy migration must offer first installation without silently opting in");
+            desktop.close();
+            return 0;
+        }
         if (action == L"restart") { desktop.restart(); return 0; }
         if (action == L"save") desktop.save(app, sourceVersion(3));
         else if (action == L"inspect") desktop.inspect(app);

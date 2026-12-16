@@ -18,7 +18,7 @@ R"DOM(    // Coordinates are local to the native plugin surface, in CSS pixels.
         }
     }
     globalThis.DOMRect=window.DOMRect=DOMRect;
-    Object.defineProperty(document,Symbol.for("betterphoenix.box"),{value(node,surface,x,y,w,h,item,background) {
+    Object.defineProperty(document,Symbol.for("betterphoenix.box"),{value(node,surface,x,y,w,h,item,background,clip) {
         let box=measured.get(node);
         if (!box) measured.set(node,box={});
         box.surface=surface;
@@ -26,6 +26,9 @@ R"DOM(    // Coordinates are local to the native plugin surface, in CSS pixels.
         box.x=x; box.y=y; box.w=w; box.h=h;
         // Keep resolved declarations and scalars only. Retaining the item
         // would keep its descendant layout tree alive after this frame.
+        box.insets=item?.insets;
+        box.edges=item?.border?.sizes;
+        box.clip=clip;
         box.style=item?.style;
         box.vars=item?.vars;
         box.fs=item?.fs;

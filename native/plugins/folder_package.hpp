@@ -3,7 +3,7 @@
 #include "host.hpp"
 #include "package_files.hpp"
 #include "version_range.hpp"
-#include "../../vendor/quickjs-ng/quickjs.h"
+#include "commonjs_check.hpp"
 #include <memory>
 #include <string_view>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -127,26 +127,8 @@ inline void checkEntry(const std::vector<File>& files, const fs::path& name) {
     std::string_view body=found->bytes;
     if (body.starts_with("\xef\xbb\xbf")) body.remove_prefix(3);
     if (body.starts_with("#!")) body=body.substr((std::min)(body.find('\n'),body.size()));
-    std::string source="(function(exports,require,module,__filename,__dirname){\n";
-    source.append(body);
-    source+="\n})";
-    auto deadline=GetTickCount64()+1000;
-    std::unique_ptr<JSRuntime,decltype(&JS_FreeRuntime)> rt(JS_NewRuntime(),JS_FreeRuntime);
-    if (!rt) throw std::runtime_error("Could not check the plugin entry.");
-    JS_SetMemoryLimit(rt.get(),64u*1024*1024);
-    JS_SetMaxStackSize(rt.get(),512u*1024);
-    JS_SetInterruptHandler(rt.get(),[](JSContext*,void* data)->int {
-        return GetTickCount64()>=*static_cast<ULONGLONG*>(data);
-    },&deadline);
-    std::unique_ptr<JSContext,decltype(&JS_FreeContext)> ctx(JS_NewContext(rt.get()),JS_FreeContext);
-    if (!ctx) throw std::runtime_error("Could not create the syntax checker.");
-    JSValue parsed=JS_Eval(ctx.get(),source.data(),source.size(),"<package entry>",
-        JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
-    if (JS_IsException(parsed)) {
-        JS_FreeValue(ctx.get(),JS_GetException(ctx.get()));
+    if (!parses(body,CommonJs::folder))
         throw std::runtime_error("The entry could not be compiled. Use a built CommonJS .js or .cjs file.");
-    }
-    JS_FreeValue(ctx.get(),parsed);
 }
 
 inline fs::path staging(const fs::path& workspace) {

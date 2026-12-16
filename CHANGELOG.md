@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.44 — 2026-12-16
+
+- [Install once](docs/GETTING_STARTED.md#download-and-first-launch), then open BetterPhoenix in Discord’s User Settings. The launcher follows the selected channel across Phoenix versions.
+- Use the tray icon to repair the installation or remove it while keeping portable data.
+- Filter community plugins and themes by the test result for the exact catalog revision. Find settings available while a plugin is disabled.
+- Reuse unchanged selectors and declarations across plugin tab changes.
+- Add grouped module lookups, shared events, channel types and local menu patches for original plugins. Keep joined threads available when a snapshot omits the channel type.
+- Notify original plugins when their native controls resize or scroll into view. Expose named bindings for worker-owned components.
+- Support original image elements and local image decoding in plugin panels.
+- Recognize more imported accent colors and wallpapers. Retain supported panel styles from large sheets that exceed the native compilation budget.
+
 ## 0.1.43 — 2026-12-15
 
 - Keep plugin panels clear of expanding voice controls while Windows checks open menus. Hidden windows no longer break the stack.

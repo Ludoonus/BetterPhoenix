@@ -544,6 +544,7 @@ inline bool shadowValue(std::string_view input,unsigned depth,bool fragment=fals
 }
 
 inline std::string value(const std::string& key,const std::string& text,unsigned depth) {
+    if (text.empty() && variable(key)) return " ";
     if (text.empty() || text.size()>512 || depth>12) return {};
     // Only solid local paint is accepted. SVG references would require a
     // separate resource scope and must never reach the panel as URLs.
@@ -616,6 +617,18 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
         if (text=="none") return text;
         return text.starts_with("brightness(") && text.ends_with(')') &&
             ratio(std::string_view(text).substr(11,text.size()-12),8) ? text : "";
+    }
+    if (key=="animation" || key=="animation-name" || key=="animation-duration" ||
+            key=="animation-delay" || key=="animation-direction" || key=="animation-fill-mode" ||
+            key=="animation-iteration-count" || key=="animation-play-state" || key=="animation-timing-function") {
+        // The worker resolves inherited custom properties and consumes at most
+        // eight animations. Do not forward functions that can load resources.
+        if (std::count(text.begin(),text.end(),',')>=8 ||
+            text.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_., \t\n\r()")!=text.npos)
+            return {};
+        for (size_t i=0;(i=text.find('(',i))!=text.npos;++i)
+            if (i<3 || text.compare(i-3,3,"var")!=0) return {};
+        return text;
     }
     if (key=="transform") return translation(text) ? text : "";
     if (key=="transition" || key.starts_with("transition-")) return transition(key,text) ? text : "";

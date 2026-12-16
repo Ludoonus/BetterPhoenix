@@ -131,6 +131,7 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage) => {
     }
     const inlineStyleKey=Symbol.for("betterphoenix.inline");
     const recordBox=globalThis.document?.[Symbol.for("betterphoenix.box")];
+    const finishLayout=globalThis.document?.[Symbol.for("betterphoenix.layout")];
     const surface={revision:0,dx:0,dy:0,root:null};
     let dropTargets=[];
     function translate(ops,dx,dy) {
@@ -176,8 +177,9 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage) => {
 R"panel(    function declarations(entries) {
         const normal=Object.create(null), important=Object.create(null);
         for (let [name, value] of entries) {
-            if (value == null || value === "") continue;
+            if (value == null) continue;
             name = name.trim();
+            if (value === "" && !name.startsWith("--")) continue;
             if (!name.startsWith("--")) name=name.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
             value = String(value).trim();
             const result=/!important$/i.test(value) ? important : normal;
@@ -232,18 +234,35 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
         const field=matcher.compile(!subject || /[\s>+~]$/.test(subject) ? subject+"*" : subject);
         return field && {...field,score:field.score+1,placeholder:true};
     }
-    function parse(css,limit=512) {
+    function parse(css,limit=512,previous) {
         const result = [], cache = new Map();
+        // A plugin may add or remove a style element on each tab change.
+        // Retain just this sheet's static selectors and declaration blocks.
+        // Rebuild the cascade and media conditions, including all limits.
+        const blocks=previous && new Map();
+        if (previous) result.reuse={selectors:cache,blocks};
+        function selector(raw) {
+            if (!cache.has(raw)) cache.set(raw,previous?.selectors?.has(raw) ?
+                previous.selectors.get(raw) : styleRule(raw));
+            return cache.get(raw);
+        }
+        let definition=null, offsets=null;
         function emit(selectors, body) {
+            if (definition) {
+                if (offsets && body.length) addFrame(definition,offsets,body);
+                return;
+            }
             if (!selectors.length || !body.length) return;
-            const props = declarations(body.filter(d => d.includes(":")).map(d => {
+            const key=blocks && JSON.stringify(body);
+            let props=blocks && (blocks.get(key) ?? previous.blocks?.get(key));
+            if (!props) props=declarations(body.filter(d => d.includes(":")).map(d => {
                 const i = d.indexOf(":");
                 return [d.slice(0,i), d.slice(i+1)];
             }));
+            if (blocks) blocks.set(key,props);
             for (const raw of selectors) {
                 if (result.length >= limit) throw Error("Too many panel selectors");
-                if (!cache.has(raw)) cache.set(raw,styleRule(raw));
-                const rule=cache.get(raw);
+                const rule=selector(raw);
                 if (rule) result.push({...rule,props,media});
             }
         }
@@ -264,11 +283,22 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
             emit(selectors,body);
             body=[];
             if (ch==="}") {
-                ({selectors, media, depth}=stack.pop() ?? {selectors:[],media:null,depth:0});
+                ({selectors, media, depth, definition, offsets}=stack.pop() ?? {selectors:[],media:null,depth:0});
                 continue;
             }
             if (stack.length>=16) throw Error("Panel CSS nesting is too deep");
-            stack.push({selectors,media,depth});
+            stack.push({selectors,media,depth,definition,offsets});
+            if (definition) {
+                offsets=offsets ? [] : frameOffsets(part);
+                continue;
+            }
+            const frameName=depth===0 && /^@(?:-webkit-)?keyframes\s+([-_a-z][-\w]{0,127})$/i.exec(part);
+            if (frameName) {
+                definition={name:frameName[1],media,count:0,tracks:Object.create(null)};
+                const frames=result.frames??=[];
+                if (frames.length<128) frames.push(definition);
+                continue;
+            }
             if (/^@media(?:\s|\()/i.test(part)) {
                 // Desktop compilation preserves order by wrapping individual
                 // rules. Do not charge the same condition as a selector.
@@ -295,11 +325,15 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
                 }
                 const full=!nested ? child : child.startsWith("&") ? scope+child.slice(1) : scope+" "+child;
                 if (++expanded>limit || full.length>2048) throw Error("Too many or oversized panel selectors");
-                if (nested && !cache.has(full)) cache.set(full,styleRule(full));
-                if (nested && !cache.get(full)) { next.length=0; break; }
+                if (nested && !selector(full)) { next.length=0; break; }
                 next.push(full);
             }
             selectors=next;
+        }
+        for (const definition of result.frames??[]) {
+            definition.keys=Object.keys(definition.tracks);
+            for (const key of definition.keys)
+                definition.tracks[key]=Array.from(definition.tracks[key]).sort((a,b)=>a[0]-b[0]);
         }
         return result;
     }
@@ -460,6 +494,7 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
     }
 )panel"
 #include "panel_motion.inc"
+#include "panel_keyframes.inc"
 #include "panel_date.inc"
 R"panel(    const hostText=new Set(["color","font-family","font-size","font-weight","font-style","line-height","text-align","text-transform","text-shadow"]);
     // Only rules that match through the virtual host class are restricted
@@ -538,7 +573,8 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         if (hiddenNode(node)) return;
         const style = Object.create(parent?.vars ?? defaults);
         if (node.tagName==="SVG" || node.tagName==="IMG") for (const dim of ["width","height"]) {
-            if (node.props?.[dim]!=null) style[dim]=String(node.props[dim]);
+            const value=node.props?.[dim] ?? (node.tagName==="IMG" ? node[Symbol.for("betterphoenix.imageAttribute")]?.(dim) : null);
+            if (value!=null) style[dim]=String(value);
         }
         if (node.props?.opacity!=null && ["SVG","PATH","G","RECT","CIRCLE"].includes(node.tagName))
             style.opacity=String(node.props.opacity);
@@ -563,15 +599,22 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
             assignRule(style,r.props.normal,host);
             if (r.props.important) assignRule(priority ??= Object.create(null),r.props.important,host);
         }
-        const inline=declarations(Object.entries(node[inlineStyleKey]??node.style??{}));
-        Object.assign(style,inline.normal,priority,inline.important);
+        const entries=Object.entries(node[inlineStyleKey]??node.style??{});
+        if (entries.length) {
+            const inline=declarations(entries);
+            Object.assign(style,inline.normal,priority,inline.important);
+        } else if (priority) Object.assign(style,priority);
         // A personal choice wins on the root only. Local variables on
         // descendants still belong to the original theme or component.
         if (!parent && colorOverrides) Object.assign(style,colorOverrides);
         if (style.display==="none") return;
-        const vars = Object.create(parent?.vars ?? defaults);
+        // Unchanged inherited variables share their parent's read-only
+        // lookup chain. Only a local declaration needs a fresh scope.
+        const inherited=parent?.vars ?? defaults;
+        let vars=inherited;
         for (const k of Object.keys(style)) {
             if (k.startsWith("--")) {
+                if (vars===inherited) vars=Object.create(inherited);
                 const value=vars[k]=resolve(style,style[k],k) || null;
                 const peer=colorPeer[k];
                 if (peer && !Object.hasOwn(style,peer)) vars[peer]=value;
@@ -590,6 +633,7 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         inheritVector(item,parent?.vector);
         if (hint) item.hint=hintText(item,hint,hintPriority);
         applyMotion(item,parent);
+        if (style.animation || style["animation-name"] || animationStates.has(node)) animateItem(item);
         item.border=borders(item);
         if (item.tag==="IMG" && !item.hidden) {
             const src=item.props.src ?? node.src;
@@ -719,7 +763,8 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         const {node,tag,style:s,fs,children,props}=item;
         const px=(v,basis=width,fallback=0)=>pixels(v,fs,basis,fallback);
         const [mt,mr,mb,ml]=sides.map(k=>px(s["margin-"+k]));
-        const [pt,pr,pb,pl]=sides.map((k,i)=>px(s["padding-"+k])+(item.border?.sizes[i]??0));
+        item.insets=sides.map((k,i)=>px(s["padding-"+k])+(item.border?.sizes[i]??0));
+        const [pt,pr,pb,pl]=item.insets;
         const flex=s.display==="flex" || s.display==="inline-flex";
         const grid=s.display==="grid" || s.display==="inline-grid";
         const row=flex ? s["flex-direction"]!=="column" :
@@ -925,7 +970,10 @@ R"panel(    function orderedChildren({children,style}) {
         return children.slice().sort((a,b)=>level(a)-level(b));
     }
     function blend(ops,group,opacity) {
-        if(opacity===0) ops.length=group;
+        if(opacity===0) {
+            if (ops.length>group) ops.faded=true;
+            ops.length=group;
+        }
         else if(ops.length>group) {
             const first=ops[group];
             // A stroked path has two paint passes. Apply opacity to the combined result.
@@ -950,7 +998,7 @@ R"panel(    function orderedChildren({children,style}) {
         const x=left+item.x,y=top+item.y;
         const rect=[x,y,w,h], path=[node,...ancestors];
         const background=item.background ?? surfaceColor(s["background-color"],item.fg);
-        if (recordBox && node.nodeType===1) recordBox(node,surface,x,y,w,h,item,background);
+        if (recordBox && node.nodeType===1) recordBox(node,surface,x,y,w,h,item,background,clip);
         if (item.hidden) {
             // Invisible boxes still participate in measurement. A child can
             // explicitly restore visibility and receive pointer events.
@@ -1226,25 +1274,31 @@ R"panel(    // The native painter rotates around the text box center. Include
         if (typeof label!=="string" || !label.trim()) return;
         const area=hits.find(h=>h.node===target);
         if (!area) return;
-        return [area.x,area.y,area.w,area.h,label.slice(0,1024),tip?.side??"top",
+        const requested=(target.props||target)["data-tooltip-position"];
+        const side=["left","right","bottom","top"].includes(requested) ? requested : "top";
+        return [area.x,area.y,area.w,area.h,label.slice(0,1024),tip?.side??side,
             tip?.style??"primary",tip?.preventFlip?1:0,tip?0:1];
     }
     // The host can prepare an approved sheet before starting the frame.
     // Keep selector closures local to this renderer (hover, focus, root).
     // Built-in keyboard semantics apply to plain HTML and both module
     // APIs. Keep the plugin's entire CSS budget and its cascade order.
-    const keyRules=parse(".bp-key-combo{display:inline-flex;align-items:center;gap:4px}"+
+    const keyRules=parse("@keyframes bp-loading{0%,100%{opacity:.25}50%{opacity:1}}"+
+        ".bp-key-combo{display:inline-flex;align-items:center;gap:4px}"+
         "kbd,.bp-keycap{padding:2px 5px;border-radius:4px;background-color:#ffffff1a;"+
         "color:var(--text-default);font-size:12px;font-weight:600;line-height:16px;white-space:nowrap}");
-    let preparedCss="", preparedRules=[];
-    let compiled=[], conditions=[], mediaNeeds=0, mediaW,mediaH,mediaLight,mediaReduced;
+    let preparedCss="", preparedRules=[], frameDefinitions=[], animationRevision=0;
+    let pluginRules, compiled=[], conditions=[], mediaNeeds=0, mediaW,mediaH,mediaLight,mediaReduced;
     function useRules(css,overrides,reduced) {
         const changed=css!==sheet || overrides!==userSheet;
         if (changed) {
             prepare(overrides);
-            compiled=keyRules.concat(parse(css),preparedRules).sort((a,b)=>a.score-b.score);
+            if (css!==sheet || !pluginRules) pluginRules=parse(css,512,pluginRules?.reuse ?? {});
+            compiled=keyRules.concat(pluginRules,preparedRules).sort((a,b)=>a.score-b.score);
+            frameDefinitions=[...keyRules.frames,...(pluginRules.frames??[]),...(preparedRules.frames??[])];
             const seen=new Set();
             for (const rule of compiled) if (rule.media) seen.add(rule.media);
+            for (const rule of frameDefinitions) if (rule.media) seen.add(rule.media);
             conditions=Array.from(seen);
             mediaNeeds=0;
             for (const condition of conditions) mediaNeeds|=condition.needs;
@@ -1266,6 +1320,10 @@ R"panel(    // The native painter rotates around the text box center. Include
             condition.active=active;
         }
         if (!update) return;
+        animations.clear();
+        ++animationRevision;
+        for (const def of frameDefinitions)
+            if (!def.media || def.media.active) animations.set(def.name,def);
         const sorted=conditions.length ? compiled.filter(r=>!r.media || r.media.active) : compiled;
         rules=matcher.index(sorted);
         activeRules=sorted.some(r=>r.active);
@@ -1318,7 +1376,7 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         const retained=clockOnly && !reduceMotion && !dialog ? advancePassive() : undefined;
         if (!retained) passiveFrame=undefined;
         let root=retained ?? tree(styleRoot,null,0,{nodes:2048});
-        if (!root) return [0,[],[],0];
+        if (!root) { finishLayout?.(surface,0,0); return [0,[],[],0]; }
         // A single viewport-anchored surface only needs a bitmap of its own size.
         // Keep mixed content, named slots and positioned ancestors in normal layout.
         let passive=!!retained, placement=retained ? [window.innerWidth,0,0] : undefined;
@@ -1447,6 +1505,9 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
             }
             surfaceHeight=scroll.page;
         }
+        // A panel can start or end a fade with no visible ink. Preserve
+        // its measured region and the scheduled frame through zero opacity.
+        if (!passive && !ops.length && ops.faded) ops.push([0,0,0,1,1,0,0]);
         if (passive && !hits.length) {
             if (!moving) passiveFrame=undefined;
             else if (!retained) retainPassive(root);
@@ -1455,6 +1516,7 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
             surfaceHeight=h;
         }
         if (ops.some(op=>op[0]===4)) boundGroups(ops);
+        finishLayout?.(surface,placement?.[0] ?? width,surfaceHeight);
         const visibleHits=popup && menuBoxes.some(box=>box.limit) ? hits.map(menuRegion).filter(Boolean) : hits;
         return [Math.ceil(surfaceHeight),ops,visibleHits.map(r=>[r.x,r.y,r.x+r.w,r.y+r.h,r.range,
             r.id,r.label,r.role,r.value,focused===r.node?1:0,r.hand?1:0,r.dragId||0,r.preview?1:0,

@@ -21,6 +21,7 @@
 #include "runtime_heap_tests.hpp"
 #include "turn_budget.hpp"
 #include "../package_files.hpp"
+#include "../commonjs_check.hpp"
 #include "../panel_limits.hpp"
 #include "js_compat.hpp"
 #include "source_import.hpp"
@@ -90,6 +91,7 @@ void pumpFor(std::chrono::milliseconds duration) {
 #include "voice_status_tests.hpp"
 #include "panel_identity_tests.hpp"
 #include "bd_config_tests.hpp"
+#include "bd_runtime_probe.hpp"
 
 int main(int argc, char** argv) try {
     if (argc==2 && std::strcmp(argv[1],"--account-client")==0) return bp::test::motionClient(true);
@@ -141,6 +143,16 @@ int main(int argc, char** argv) try {
         trailer[20] = static_cast<char>(length);
         trailer.back() = '"';
         if (!archiveRevision(trailer).empty()) return 1;
+    }
+    if (argc==3 && std::strcmp(argv[1],"--check-bd-source")==0) {
+        // Use exactly the same immutable bytes for both checks. The staged
+        // filename has no effect on plugin code, which is never evaluated.
+        const auto bytes=std::make_shared<const std::string>(bp::package::readFile(
+            bp::fs::absolute(argv[2]).lexically_normal(),8u*1024*1024));
+        const auto info=bp::PluginHost::inspectScript({L"entry.plugin.js",bytes});
+        const bool syntax=bp::package::parses(*bytes,bp::package::CommonJs::betterDiscord);
+        std::printf("{\"metadata\":%s,\"syntax\":%s}\n",info.available?"true":"false",syntax?"true":"false");
+        return 0;
     }
     if (argc == 2 && std::strcmp(argv[1],"--audit-vencord-zip")==0) {
         // The portable check verifies the digest before using this directory.
@@ -234,6 +246,14 @@ int main(int argc, char** argv) try {
         DestroyWindow(client);
         CoUninitialize();
         return ok ? 0 : 1;
+    }
+    if (argc==3 && (std::strcmp(argv[1],"--inspect-bd-runtime")==0 || std::strcmp(argv[1],"--inspect-bd-settings")==0)) {
+        const auto file=bp::fs::absolute(argv[2]).lexically_normal();
+        const int result=std::strcmp(argv[1],"--inspect-bd-settings")==0 ?
+            bp::test::inspectBetterDiscordSettings(client,file) : bp::test::inspectBetterDiscord(client,file);
+        DestroyWindow(client);
+        CoUninitialize();
+        return result;
     }
     if (argc==2 && std::strcmp(argv[1],"--inspect-vencord-runtime")==0) {
         const int result=bp::test::inspectOriginalRuntime(client);
@@ -342,7 +362,7 @@ int main(int argc, char** argv) try {
     if (argc>=3 && !bp::test::themeWorker(client,workspace,bp::fs::path(argv[2]))) {
         std::puts("FAIL theme worker contract"); return 1;
     }
-    if (!bp::test::formattingContracts(client,workspace)) return 1;
+    if (!bp::test::formattingContracts(client,workspace) || !bp::test::sharedStoreContracts(client,workspace)) return 1;
     if (!bp::test::moduleSubscriptions(client,workspace) || !bp::test::speechLifecycle(client,workspace)) return 1;
     if (!bp::test::spriteStyles(client,workspace)) {
         std::puts("FAIL CSS sprite style contract"); return 1;
@@ -431,6 +451,114 @@ int main(int argc, char** argv) try {
                 marks.join(",")==="other-ONE,first-ONE,other-TWO,first-TWO";
         })())JS")!="true") { std::puts("FAIL local Flux registration and token dependencies"); return 1; }
         std::puts("PASS Flux dispatch tokens, dependencies, cycles, nested actions and removal");
+        if (probe.debugRun(R"JS((() => {
+            const W=BdApi.Webpack;
+            const filter=W.Filters.byKeys("dispatch","subscribe");
+            const none=()=>false;
+            const [dispatchers,missing,aliases,scalar]=W.getBulk(
+                {filter,all:true,raw:true},{filter:none,all:true},
+                {filter:none,map:{foo:()=>true}},{filter:none});
+            const bus=W.getByKeys("dispatch","subscribe");
+            if (dispatchers.length!==1 || dispatchers[0].exports!==bus ||
+                !Array.isArray(missing) || missing.length || Object.keys(aliases).length || scalar!==undefined)
+                return "shape";
+            const keyed=W.getBulkKeyed({
+                callback:{filter:m=>m===bus.dispatch,searchExports:true,withKey:true},
+                mapped:{filter,map:{send:v=>v===bus.dispatch}},
+                parameter:{filter:()=>true,firstId:"channel-types",raw:true},
+                many:{filter:()=>true,all:true}
+            });
+            const [owner,key]=keyed.callback;
+            if (owner!==bus || key!=="dispatch" || keyed.mapped.send!==bus.dispatch ||
+                keyed.parameter.id!=="channel-types" || keyed.many.length<2) return "keyed";
+            const target={first:1,second:2};
+            const [container,name]=W.getWithKey(value=>value===2,{target});
+            if (container!==target || name!=="second" ||
+                W.getModule(()=>true,{firstId:"react"})!==BdApi.React ||
+                W.getModule(filter,{declarationFilter:()=>true})!==undefined ||
+                W.getBulk({filter,firstId:"not-available"})[0]!==bus) return "selection";
+            const zero=W.getBulk();
+            if (zero.length || Object.keys(W.getBulkKeyed({})).length) return "empty";
+            let failures=0;
+            for (const method of [
+                ()=>W.getBulk({filter:none,all:true,fatal:true}),
+                ()=>W.getBulkKeyed({a:{filter:none,map:{},fatal:true}}),
+                ()=>W.getModules(none,{fatal:true})])
+                try { method(); } catch { ++failures; }
+            return failures===3;
+        })())JS")!="true") { std::puts("FAIL Webpack module collections"); return 1; }
+        std::puts("PASS Webpack bulk lists, keyed mappings, targeted exports, missing and fatal results");
+        if (probe.debugRun(R"JS((() => {
+            const W=BdApi.Webpack;
+            const owner=W.getById("routing",{raw:true});
+            if (!owner?.exports.Link || owner.declarations.Link!==owner.exports.Link) return false;
+            const target=owner.exports.Link;
+            const filter=value=>value===target;
+            const declarationFilter=m=>m?.render===target.render;
+            const query={filter,searchExports:true,declarationFilter};
+            const [found,keys,absent]=W.getBulk(query,{...query,withKey:true},
+                {...query,declarationFilter:()=>false});
+            const mapped=W.getMangled(x=>x===owner.exports,{component:filter},{mapDeclarations:true});
+            return found===target && keys[0]===owner.declarations && keys[1]==="Link" &&
+                mapped.component===target && absent===undefined &&
+                W.getModule(x=>x===owner.exports,{declarationFilter})===target &&
+                W.getModules(filter,{searchExports:true,declarationFilter}).length===1 &&
+                W.getModule(filter,{searchExports:true,declarationFilter:()=>{throw Error("ignore");}})===undefined;
+        })())JS")!="true") { std::puts("FAIL native component bindings"); return 1; }
+        std::puts("PASS native component binding identity, declared alias mappings, keyed selection and missing bindings");
+        const auto renderStore=probe.debugRun(R"JS((() => {
+            const { React, ReactDOM, Webpack }=BdApi;
+            const {create, subscribeWithSelector}=Webpack.getByKeys("createStore","useStore","subscribeWithSelector");
+            const useCount=create(subscribeWithSelector(set=>({
+                count:3, other:0, increment:()=>set(current=>({count:current.count+1}))
+            })));
+            const host=document.createElement("div"), root=ReactDOM.createRoot(host);
+            let renders=0;
+            function Counter() {
+                renders++;
+                const state=useCount(value=>({value:value.count}), (a,b)=>a.value===b.value);
+                return React.createElement("button", {onClick:useCount.getState().increment}, String(state.value));
+            }
+            root.render(React.createElement(Counter));
+            ReactDOM.flushSync(()=>useCount.setState({other:1}));
+            if (renders!==1 || host.textContent!=="3") return "selection";
+            ReactDOM.flushSync(()=>useCount.getState().increment());
+            if (renders!==2 || host.textContent!=="4" || useCount.getInitialState().count!==3) return "update";
+            root.unmount();
+            ReactDOM.flushSync(()=>useCount.getState().increment());
+            return renders===2 && host.childNodes.length===0 ? "ok" : "cleanup";
+        })())JS");
+        if (renderStore!="ok") { std::printf("FAIL external store %.120s\n",renderStore.c_str()); return 1; }
+        std::puts("PASS worker-local store selector, equality, React re-render and unmount");
+
+        if (probe.debugRun(R"JS((() => {
+            if (typeof structuredClone!=="function" || structuredClone!==window.structuredClone) return false;
+            const bytes = new Uint8Array([7,11,12]);
+            const state = { label:"原", bytes, more:bytes.subarray(1) };
+            state.loop=state;
+            const copy=structuredClone(state,{transfer:[bytes.buffer]});
+            if (bytes.buffer.byteLength || copy===state || copy.loop!==copy || copy.label!=="原" ||
+                copy.bytes.join()!=="7,11,12" || copy.more[1]!==12 || copy.more.buffer!==copy.bytes.buffer) return false;
+            const kept = new Uint8Array([21]);
+            try { structuredClone({bad:()=>{}},{transfer:[kept.buffer]}); return false; }
+            catch(e) { if (e.name!=="DataCloneError" || kept[0]!==21) return false; }
+            const bus=new EventTarget(), messages=[];
+            const controller=new AbortController();
+            bus.addEventListener("data", {handleEvent:e=>messages.push(e.detail)}, {signal:controller.signal});
+            bus.addEventListener("data", e=>{messages.push(e.detail+1);e.preventDefault();},{once:true});
+            const event=new CustomEvent("data",{detail:4,cancelable:true});
+            if (bus.dispatchEvent(event) || messages.join()!=="4,5" || event.target!==bus || event.currentTarget) return false;
+            controller.abort();
+            bus.dispatchEvent(new Event("data"));
+            const { LocaleStore, UserStore }=BdApi.Webpack.Stores;
+            return messages.length===2 && window.navigator===navigator && !!navigator.language &&
+                navigator.language===LocaleStore.locale && navigator.languages[0]===LocaleStore.getLocale() &&
+                Object.isFrozen(navigator.languages) && !navigator.clipboard.readText &&
+                !BetterPhoenixUI.copy("no gesture") && UserStore._dispatcher===BdApi.Webpack.getByKeys("dispatch","subscribe") &&
+                new BdApi().Data===BdApi.Data && new BdApi("scoped").Data!==BdApi.Data;
+        })())JS")!="true") { std::puts("FAIL shared events, clone, locale or action scope"); return 1; }
+        std::puts("PASS shared event bus, transfers, worker locale, unbound API and action scope");
+
         const auto urlResult = probe.debugRun(R"JS((() => {
             if (location!==document.location || location!==window.location || String(location)!=="about:blank" ||
                 document.URL!==location.href || document.documentURI!==document.URL ||
@@ -1869,6 +1997,28 @@ int main(int argc, char** argv) try {
             testCounterStyle.backgroundColor==="rgb(170, 187, 204)")JS")!="true") return 1;
         std::puts("PASS original inline CSS declarations, variable cascade, native computed style, pixels and removal");
         {
+            // Reuse the already mounted counter. Observe its actual measured
+            // geometry, including changes from an imported style sheet.
+            if (probe.debugRun(R"JS((() => {
+                const node = document.querySelector("#counter-root .counter");
+                const state = globalThis.observedBox = { widths:[], visibility:[] };
+                state.size = new ResizeObserver(([row]) => {
+                    if (row.target===node) state.widths.push(row.borderBoxSize[0].inlineSize);
+                });
+                state.view = new IntersectionObserver(([row]) => {
+                    if (row.target===node) state.visibility.push(row.isIntersecting);
+                });
+                state.size.observe(node,{box:"border-box"});
+                state.view.observe(node);
+                return node.getBoundingClientRect().width;
+            })())JS")!="320") { std::puts("FAIL initial observed native box"); return 1; }
+            probe.tick();
+            if (probe.debugRun("observedBox.widths.join()+'|'+observedBox.visibility.join()")!="320|true") {
+                std::puts("FAIL initial native layout delivery");
+                return 1;
+            }
+        }
+        {
             // A decorated auto-sized container must move an existing button,
             // shrink its hit box and push its following sibling down. The
             // button's own explicit height remains border-box.
@@ -1902,6 +2052,19 @@ int main(int argc, char** argv) try {
                  {5,15,0xff5818ed},{6,15,0xffaabbcc},{295,39,0xffaabbcc},
                  {295,40,0xffde580a},{295,41,0xffde580a},{295,42,0xff0000ff},
                  {295,45,0xff0000ff},{295,46,0xff334455}})) return 1;
+            probe.tick();
+            const auto delivered = probe.debugRun(R"JS((() => {
+                const state = globalThis.observedBox;
+                state.size.disconnect();
+                state.view.disconnect();
+                delete globalThis.observedBox;
+                return state.widths.join()+"|"+state.visibility.join();
+            })())JS");
+            if (delivered!="320,310|true") {
+                std::printf("FAIL changed native observed box %.90s\n",delivered.c_str());
+                return 1;
+            }
+            std::puts("PASS native resize, intersection, border reflow and stable observer delivery");
             const auto hit=[&](int x,int y) {
                 auto panel=bp::test::panelFor(client);
                 POINT pt{x,y};
@@ -2079,6 +2242,57 @@ int main(int argc, char** argv) try {
 
     if (!bp::test::documentPointer(client,workspace)) return 1;
     if (!bp::test::passiveViewport(client,workspace)) return 1;
+
+    // Compare actual BGRA at fixed times. No real-time tolerances and no
+    // per-plugin callback should be needed to animate a CSS declaration.
+    {
+        const auto file=workspace/L"Keyframes.plugin.js";
+        std::ofstream(file)<<R"JS(/** @name Keyframes */
+            module.exports = {
+                start() {
+                    const {DOM}=new BdApi("Frames");
+                    DOM.addStyle("@keyframes Fade{from{opacity:0}to{opacity:1}}" +
+                        "#box{height:32px;background:#ff0000;animation:Fade 1s linear 2 alternate both}");
+                    document.body.append(DOM.createElement("div",{id:"box"}));
+                },stop() {}
+            };
+        )JS";
+        double now=1000;
+        bool reduced=false;
+        bp::compat::JsCompatRuntime probe(client,{},file);
+        probe.enableNativePanel();
+        probe.setAnimationClock([&]{return now;});
+        probe.setMotionPreference([&]{return reduced;});
+        if (!probe.start() || !probe.invokeLifecycle("start")) return 1;
+        const auto check=[&](double stamp,int alpha,bool tick=false) {
+            now=stamp;
+            std::vector<uint8_t> out;
+            int w{},h{};
+            if (!probe.paintCompositorSurface(out,w,h,tick) || w<12 || h<12) {
+                std::printf("FAIL keyframe paint %f %ls\n",now,probe.lastError().c_str());
+                return false;
+            }
+            const auto px=&out[4*(w*6+6)];
+            if (std::abs(int(px[3])-alpha)>1 || px[2]!=px[3]) {
+                std::printf("FAIL keyframe at %.0f ms got %d instead of %d\n",now,px[3],alpha);
+                return false;
+            }
+            return true;
+        };
+        if (!check(1000,0) || !check(1250,64,true) || !check(2000,255,true) ||
+            !check(2700,77,true) || !check(3200,0,true) || probe.animationPending()) return 1;
+        // A newly selected sheet can override an existing keyframe by name.
+        probe.setPanelCss("@keyframes Fade{0%,100%{opacity:1}50%{opacity:0}}"
+                          "#box{animation:Fade 2s linear -1s infinite}");
+        if (!check(3300,0) || !probe.animationPending() || !check(3800,128,true)) return 1;
+        reduced=true;
+        if (!check(3900,255) || probe.animationPending()) return 1;
+        reduced=false;
+        probe.setPanelCss("#box{animation:Missing 1s infinite}");
+        if (!check(4000,255) || probe.animationPending()) return 1;
+        probe.stop();
+        std::puts("PASS native keyframes, alternate, negative delay, stylesheet replacement, reduced motion and idle");
+    }
 
     // An unrelated BetterDiscord plugin animates nested, overlapping
     // backgrounds. The outer fade must apply once across the group.
@@ -2443,36 +2657,72 @@ int main(int argc, char** argv) try {
                 this.el = document.createElement("div");
                 this.el.textContent = "Independent menu";
                 this.el.style.padding = "10px";
+                const menu = api.ContextMenu;
+                const mod = api.Webpack.getByKeys("Menu", "MenuItem", "MenuControlItem");
+                if (!mod || menu.Menu !== mod.Menu || menu.Item !== mod.MenuItem ||
+                    menu.CheckboxItem !== mod.MenuCheckboxItem || menu.RadioItem !== mod.MenuRadioItem ||
+                    menu.Group !== mod.MenuGroup || menu.Separator !== mod.MenuSeparator ||
+                    menu.ControlItem !== mod.MenuControlItem || menu.Item !== BdApi.ContextMenu.Item)
+                    throw Error("Menu components have different identities");
+                const built = menu.buildMenuChildren([false, null, {type:"group", items:[]},
+                    {type:"item", label:"Remove item", danger:true}, {type:"radio", label:"Choice", active:true},
+                    {type:"control", label:"Slider", control:()=>null}]);
+                if (built.length!==3 || built[0].type!==menu.Item || built[0].props.id!=="Remove-item" ||
+                    built[0].props.color!=="danger" || built[1].type!==menu.RadioItem ||
+                    !built[1].props.checked || built[2].type!==menu.ControlItem)
+                    throw Error("Bad menu descriptor conversion");
                 const items = api.ContextMenu.buildMenu([
                     {type:"group",items:[
                         {type:"text",label:"Disabled",disabled:true,action:()=>globalThis.result="wrong"},
                         {type:"separator"},
                         {type:"toggle",id:"select-row",label:"Mark read",active:true,action:()=>globalThis.result="read"},
-                        {type:"submenu",label:"More",items:[
+                        {type:"submenu",label:"More",render:[
                             {type:"text",label:"Unavailable",disabled:true,action:()=>globalThis.result="wrong"},
                             {type:"submenu",label:"Folder",items:[
-                                {type:"text",label:"Move",action:()=>globalThis.result="moved"}
+                                {type:"item",label:"Move",onClick:()=>globalThis.result="moved"}
                             ]}
                         ]}
                     ]}
                 ]);
-                this.open = e => api.ContextMenu.open(e,items,{onClose(){globalThis.closed=true;}});
+                const own = { count:0, secondary:0 };
+                globalThis.own = own;
+                this.cancel = menu.patch("probe-*", (tree, props) => {
+                    if (props.navId !== "probe-menu" || tree.props.children.length !== 1) return;
+                    own.count++;
+                    tree.props.children.push(menu.buildItem({type:"item",label:"From extension",disabled:true}));
+                });
+                const observe = (tree) => {
+                    if (tree.props.children.length === 2) own.secondary++;
+                };
+                this.observe = menu.patch(/^probe-menu$/gi,observe);
+                const Wrapper = props => {
+                    const [show] = api.React.useState(true);
+                    return show && api.React.createElement(items, {...props, navId:"probe-menu"});
+                };
+                this.open = e => api.ContextMenu.open(e,Wrapper,{onClose(){globalThis.closed=true;}});
                 this.el.addEventListener("contextmenu",this.open);
                 document.body.appendChild(this.el);
             },
             stop() {
+                this.cancel(); this.observe();
                 this.el.removeEventListener("contextmenu",this.open);
                 this.el.remove();
             }
         };
         )JS";
         ShowWindow(client, SW_SHOWNOACTIVATE);
+        unsigned pendingMenus=0;
         bp::compat::JsCompatRuntime probe(client, {}, source);
+        probe.setPendingModules([&](unsigned count){pendingMenus=count;});
         probe.enableNativePanel();
         if (!probe.start() || !probe.invokeLifecycle("start")) return 1;
+        if (pendingMenus!=2) { std::puts("FAIL pending menu count"); return 1; }
         probe.tick();
         probe.setPanelCss("#select-row{background-color:#0b4c7b!important}#select-row:active{background-color:#cb2690!important}");
         const auto popup = bp::test::openMenu(probe,client,22,14);
+        if (pendingMenus || probe.debugRun("own.count===1 && own.secondary===1 && document.popup?.textContent.includes('From extension')")!="true") {
+            std::puts("FAIL scoped menu patch matching"); return 1;
+        }
         if (!popup || !bp::test::heldMenu(probe,popup)) { std::puts("FAIL independent context menu press"); return 1; }
         SendMessageW(popup,WM_KEYDOWN,VK_DOWN,0);
         SendMessageW(popup,WM_KEYDOWN,VK_RETURN,0);
@@ -2509,7 +2759,7 @@ int main(int argc, char** argv) try {
         SendMessageW(nested,WM_KEYDOWN,VK_RETURN,0);
         probe.tick();
         if (IsWindow(nested) || !menuFrames.reader->closed() || probe.debugRun("result")!="moved") return 1;
-        std::puts("PASS BetterDiscord submenu two levels disabled skip left right enter close");
+        std::puts("PASS BetterDiscord submenu two levels disabled skip left right enter close, components and hooks");
         const auto second = bp::test::openMenu(probe,client,22,14);
         if (!second) return 1;
         ShowWindow(client,SW_HIDE);
@@ -2517,6 +2767,40 @@ int main(int argc, char** argv) try {
         if (IsWindow(second) || probe.debugRun("typeof document.popup")!="undefined") return 1;
         ShowWindow(client,SW_SHOWNOACTIVATE);
         probe.tick();
+        if (probe.debugRun(R"JS((() => {
+            let registered=0, retired=0, calls=0, show;
+            globalThis.BetterPhoenixMenus={register(id,callback) {
+                if (id!=="channel-context") throw Error("wrong provider key");
+                ++registered;
+                show=callback;
+                return () => retired++;
+            }};
+            const api=BdApi.ContextMenu;
+            const first=api.patch("channel-context",(menu,props,owner) => {
+                if (props.channel.id!=="123" || owner!==api) throw Error("lost menu arguments");
+                menu.props.children[0].props.label="Edited";
+                calls++;
+            });
+            const second=api.patch("channel-context",tree => {
+                if (tree.props.children[0].props.label==="Edited") calls++;
+            });
+            const item=api.buildItem({label:"Original",id:"native"});
+            const render=()=>show(null,{children:item, contextMenuAPIArguments:[{channel:{id:"123"}},api]});
+            render();
+            const edited=document.popup?.textContent.includes("Edited");
+            api.close();
+            first(); first();
+            if (!edited || registered!==1 || retired || item.props.label!=="Original") return false;
+            render();
+            const clean=document.popup?.textContent.includes("Original");
+            api.close();
+            second();
+            render();
+            delete globalThis.BetterPhoenixMenus;
+            return clean && !document.popup && calls===2 && retired===1;
+        })())JS")!="true" || pendingMenus) {
+            std::puts("FAIL BetterDiscord provider menu registration, source isolation or stale callback"); return 1;
+        }
         const auto third = bp::test::openMenu(probe,client,22,14);
         if (!third || !probe.invokeLifecycle("stop")) return 1;
         probe.stop();

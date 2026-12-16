@@ -86,37 +86,14 @@ R"FILE(
         for (const [name,value] of [["EMPTY",0],["LOADING",1],["DONE",2]])
             Object.defineProperty(target,name,{value,enumerable:true});
 
-    class Image {
-        #emit = events(this);
-        #src = "";
-        #pending;
-        complete = true;
-        naturalWidth = 0;
-        naturalHeight = 0;
-        constructor(width=0,height=0) { this.width=width; this.height=height; }
-        get src() { return this.#src; }
-        set src(value) {
-            const url = this.#src = String(value);
-            const local = objectURLs.get(url);
-            this.complete=false;
-            this.naturalWidth=this.naturalHeight=0;
-            const pending = this.#pending = Promise.resolve().then(() => {
-                if (pending !== this.#pending) throw Error("Image source changed");
-                const image = local ?? inlineBlob(url);
-                if (!image) throw TypeError("Only local images can be decoded");
-                const [width,height] = decodeImage(blobData.get(image).buffer);
-                this.naturalWidth=width;
-                this.naturalHeight=height;
-                if (!this.width) this.width=width;
-                if (!this.height) this.height=height;
-            });
-            const finish = (event,error) => {
-                if (pending !== this.#pending) return;
-                this.complete=true;
-                this.#emit(event,error);
-            };
-            pending.then(() => finish("load"),e => finish("error",e));
-        }
-        decode() { return this.#pending ?? Promise.reject(TypeError("Set an image source first")); }
+    // Retain a registered blob only until this decode runs. This permits
+    // synchronous revokeObjectURL and skips superseded work.
+    function imageSource(url) {
+        const local = objectURLs.get(url);
+        return () => {
+            const image = local ?? inlineBlob(url);
+            if (!image) throw TypeError("Only local images can be decoded");
+            return decodeImage(blobData.get(image).buffer);
+        };
     }
 )FILE"

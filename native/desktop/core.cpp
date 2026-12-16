@@ -783,6 +783,63 @@ fs::path Model::exportTheme(const Theme& base) const {
 }
 // Automatic discovery is deliberately narrow. Match finished Phoenix packages,
 // never profile directories, download caches, app-* (Electron), or bootstrap EXEs.
+// Store a channel only. Neither the portable profile nor an old version
+// folder can provide a command or executable path on a subsequent launch.
+static bool knownChannel(const std::wstring& channel) {
+    return channel==L"Discord" || channel==L"DiscordCanary" ||
+        channel==L"DiscordPTB" || channel==L"DiscordPhoenix";
+}
+static fs::path installationFile(const fs::path& root) {
+    const auto path=root/L".local"/L"installed-channel.txt";
+    if (checkedPath(root,path)!=path)
+        throw std::runtime_error("The installation record must be a regular file in your profile.");
+    return path;
+}
+std::wstring Model::installedChannel() const {
+    const auto path=installationFile(root_);
+    if (!fs::is_regular_file(path)) return {};
+    try {
+        auto channel=wide(readBytes(path,64));
+        if (knownChannel(channel)) return channel;
+    } catch (const std::exception&) {}
+    return {};
+}
+void Model::installChannel(const std::wstring& channel) const {
+    if (!knownChannel(channel)) throw std::runtime_error("Choose a detected Discord channel.");
+    atomicWrite(root_,installationFile(root_),utf8(channel));
+}
+void Model::removeInstallation() const {
+    const auto file=installationFile(root_);
+    // Never remove a directory or follow a link, even inside the profile.
+    if (fs::exists(file) && (!fs::is_regular_file(file) || !DeleteFileW(extendedFilePath(file).c_str())))
+        throw std::runtime_error("Could not remove the installation record. Check the folder permissions.");
+}
+
+static std::vector<unsigned long long> versionParts(const std::wstring& version) {
+    std::wistringstream input(version);
+    std::vector<unsigned long long> parts;
+    unsigned long long n;
+    while (input >> n) { parts.push_back(n); input.ignore(1); }
+    return parts;
+}
+std::vector<ClientInfo> installationChoices(const std::vector<ClientInfo>& inventory) {
+    std::vector<ClientInfo> result;
+    for (const auto& client:inventory) {
+        if (!client.x64 || client.kind!=L"native-candidate" || !knownChannel(client.channel) ||
+            !client.executable.is_absolute() || client.version.empty()) continue;
+        const auto match=std::find_if(result.begin(),result.end(),
+            [&](const auto& item){return item.channel==client.channel;});
+        if (match==result.end()) result.push_back(client);
+        else if (client.running!=match->running ? client.running :
+            versionParts(client.version)>versionParts(match->version)) *match=client;
+    }
+    std::stable_sort(result.begin(),result.end(),[](const auto& a,const auto& b) {
+        if (a.running!=b.running) return a.running;
+        return a.channel<b.channel;
+    });
+    return result;
+}
+
 std::vector<ClientInfo> discoverPhoenix(const fs::path& local, const fs::path& saved,
                                         const std::set<std::wstring>& running) {
     std::vector<ClientInfo> result;
@@ -818,20 +875,13 @@ std::vector<ClientInfo> discoverPhoenix(const fs::path& local, const fs::path& s
         }
     }
     const auto preferred = lower(saved.wstring());
-    const auto numbers = [](const std::wstring& value) {
-        std::wistringstream input(value);
-        std::vector<unsigned long long> parts;
-        unsigned long long n;
-        while (input >> n) { parts.push_back(n); input.ignore(1); }
-        return parts;
-    };
     std::sort(result.begin(), result.end(), [&](const ClientInfo& a, const ClientInfo& b) {
         if (a.running != b.running) return a.running;
         const bool first = lower(a.executable.wstring()) == preferred;
         const bool second = lower(b.executable.wstring()) == preferred;
         if (first != second) return first;
         if (a.version != b.version) {
-            const auto av = numbers(a.version), bv = numbers(b.version);
+            const auto av = versionParts(a.version), bv = versionParts(b.version);
             if (av != bv) return av > bv;
         }
         return a.channel < b.channel;
@@ -930,6 +980,8 @@ void Model::openNormally(const fs::path& executable) const {
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
 }
+
+void Model::verifyRenderer() const { (void)rendererFiles(root_,installRoot_); }
 
 void Model::launchClient(const fs::path& executable, bool dryRun) const {
     if (!executable.is_absolute() || !candidateName(executable)) throw std::runtime_error("Select the absolute native Discord executable path from the inventory.");

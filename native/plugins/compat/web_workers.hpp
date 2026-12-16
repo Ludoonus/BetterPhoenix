@@ -126,6 +126,15 @@ inline JSValue decode(JSContext* ctx, const Message& packet) {
     return JS_ReadObject(ctx, packet.bytes.data(), packet.bytes.size(), JS_READ_OBJ_REFERENCE);
 }
 
+// Reuse the bounded, data-only message codec, including references. The
+// JS wrapper detaches validated transfers only after a successful read.
+inline JSValue copyData(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc!=1) return JS_ThrowTypeError(ctx,"A value is required");
+    Message packet;
+    if (!encode(ctx,argv[0],packet)) return JS_EXCEPTION;
+    return decode(ctx,packet);
+}
+
 class Dedicated {
     uint32_t id_;
     Mailbox& out_;
@@ -157,7 +166,7 @@ class Dedicated {
         if (JS_IsException(factory.v)) return JS_EXCEPTION;
         JSValue args[] = { JS_NewCFunction(ctx, send, "postMessage", 1), JS_NewCFunction(ctx, shutdown, "close", 0),
             JS_NewCFunction(ctx, detach, "detach", 1), JS_NewCFunction(ctx, decodeBytes, "decodeBytes", 4),
-            JS_NewStringLen(ctx, name.data(), name.size()) };
+            JS_NewStringLen(ctx, name.data(), name.size()), JS_NewCFunction(ctx, copyData, "copyData", 1) };
         JSValue result = JS_Call(ctx, factory.v, JS_UNDEFINED, int(std::size(args)), args);
         for (auto arg : args) JS_FreeValue(ctx, arg);
         return result;

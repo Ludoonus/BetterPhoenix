@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import React from "react";
+import { Tooltip, Spinner } from "./feedback";
 import ErrorBoundary from "./components-ErrorBoundary";
 import { input, RadioInput, SettingItem, SettingGroup } from "./bd-settings";
 
@@ -71,7 +72,7 @@ Text.Colors = Object.freeze({ ...names("bd-text-", "MUTED ERROR BRAND LINK"), ST
 Text.Sizes = Object.freeze(Object.fromEntries([10, 12, 14, 16, 20, 24, 32].map(n => ["SIZE_" + n, "bd-text-" + n])));
 
 export const Components = Object.freeze({
-    SettingItem, SettingGroup, Button, ErrorBoundary, Text, Flex,
+    SettingItem, SettingGroup, Button, ErrorBoundary, Text, Flex, Tooltip, Spinner,
     ColorInput: input("color"), DropdownInput: input("dropdown"), KeybindInput: input("keybind"),
     NumberInput: input("number"), RadioInput, SearchInput: input("text"),
     SliderInput: input("slider"), SwitchInput: input("switch"), TextInput: input("text"), TextArea: input("textarea"),

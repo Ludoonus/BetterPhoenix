@@ -64,20 +64,21 @@ export function findGroupChildrenByChildId(id, children, matchSubstring = false)
     return search(children);
 }
 
-function copyTree(child) {
+export function copyTree(child) {
     if (Array.isArray(child)) return child.map(copyTree);
     if (!isValidElement(child)) return child;
     const nested = child.props.children;
     return nested == null ? cloneElement(child) : cloneElement(child, {}, copyTree(nested));
 }
 
-export function _usePatchContextMenu(props) {
+export function _usePatchContextMenu(props, alias) {
     const { navId } = props;
     const children = copyTree(Array.isArray(props.children) ? props.children : [props.children]);
     const args = props.contextMenuAPIArguments ?? [];
     // A callback may change the registry. Apply those changes on the next
     // render and let the remaining callbacks run if one of them fails.
-    const local = Array.from(navPatches.get(navId) ?? []);
+    const local = new Set(navPatches.get(navId));
+    if (alias) for (const callback of navPatches.get(alias) ?? []) local.add(callback);
     const global = Array.from(globalPatches);
     for (const callback of local) {
         try { callback(children, ...args); }

@@ -84,6 +84,8 @@ struct ClientInfo {
 std::vector<ClientInfo> discoverPhoenix(const fs::path& local, const fs::path& saved,
                                         const std::set<std::wstring>& running);
 
+std::vector<ClientInfo> installationChoices(const std::vector<ClientInfo>& inventory);
+
 void requireStoppedClient(const std::vector<ClientInfo>& clients, const fs::path& executable);
 
 struct NativeStatus {
@@ -123,6 +125,10 @@ public:
     ImageInfo imageInfo(const std::wstring& asset) const;
     fs::path exportTheme(const Theme& theme) const;
     std::vector<ClientInfo> inspectClients() const;
+    std::wstring installedChannel() const;
+    void installChannel(const std::wstring& channel) const;
+    void removeInstallation() const;
+    void verifyRenderer() const;
     NativeStatus nativeStatus() const;
     void openNormally(const fs::path& executable) const;
     void launchClient(const fs::path& executable, bool dryRun) const;

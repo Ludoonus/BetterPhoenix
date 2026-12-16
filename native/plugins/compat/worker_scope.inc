@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 R"JS(
-((send, shutdown, detach, decodeBytes, name) => {
+((send, shutdown, detach, decodeBytes, name, copyData) => {
 )JS"
 #include "web_text.inc"
 #include "worker_events.inc"
@@ -16,7 +16,7 @@ R"JS(
     }
     const cancel = id => { timers.delete(id); };
     Object.assign(globalThis, {
-        name, self: globalThis, TextEncoder, TextDecoder, AbortController, AbortSignal,
+        name, self: globalThis, TextEncoder, TextDecoder, AbortController, AbortSignal, structuredClone,
         close: shutdown,
         postMessage(data, options) { sendClone(send, data, options); },
         queueMicrotask(fn) { Promise.resolve().then(fn); },

@@ -23,6 +23,26 @@ void testBetterDiscordCatalog(const fs::path& parent) {
         catalog.entries[0].name==L"alpha" && catalog.entries[0].theme,"Sort and skip malformed or duplicate rows");
     const auto& style=catalog.entries[0];
     const auto& script=catalog.entries[1];
+    require(script.result==store::Result::unknown && style.result==store::Result::unknown &&
+        script.panel==store::Panel::untested && style.panel==store::Panel::untested,
+        "A listed ID must not confer a tested result on a different revision");
+    for (const auto& test:store::assessments) {
+        const auto state=test.result;
+        require(store::assess(test.id,test.path,test.theme)==&test && state!=store::Result::unknown &&
+            !store::assess(test.id,test.path,!test.theme) &&
+            !store::assess(test.id,test.path.substr(1),test.theme) &&
+            !store::assess(0,test.path,test.theme),"Match only the tested store revision");
+        require(store::matchesFilter(state,test.theme,11,test.panel)==(test.panel==store::Panel::controls) &&
+            (!test.theme || test.panel==store::Panel::untested) &&
+            (test.panel==store::Panel::untested || *store::panelLabel(test.panel)),
+            "Settings while disabled remain independent of the startup result");
+        require(store::matchesFilter(state,test.theme,0) && store::matchesFilter(state,test.theme,test.theme?2:1) &&
+            !store::matchesFilter(state,test.theme,test.theme?1:2),"Type filters remain independent of status");
+        unsigned matches=0;
+        for (std::intptr_t i=3;i<static_cast<std::intptr_t>(std::size(store::filters));++i)
+            if (store::matchesFilter(state,test.theme,i)) ++matches;
+        require(matches==1 && *store::resultLabel(state) && *store::resultNote(state),"One outcome filter per result");
+    }
     const auto download=store::source(style);
     require(script.name==L"Zeta" && script.version==L"4" && script.author==L"Owner" && script.description==L"A B C" &&
         script.id=="3" && download && download->resource==Resource::css &&

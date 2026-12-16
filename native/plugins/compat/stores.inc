@@ -51,24 +51,39 @@ R"STORES(
             const listeners = new Set();
             Object.defineProperties(store, {
                 getName: { value: () => name },
+                _dispatcher: { get: () => flux.dispatcher },
                 addChangeListener: { value(fn) {
                     if (typeof fn !== "function") throw TypeError("Expected a change listener");
                     if (listeners.size >= 4096 && !listeners.has(fn)) throw RangeError("Too many store listeners");
                     listeners.add(fn);
                 }},
-                removeChangeListener: { value(fn) { listeners.delete(fn); } }
+                removeChangeListener: { value(fn) { listeners.delete(fn); } },
+                addReactChangeListener: { value(fn) {
+                    this.addChangeListener(fn);
+                    return () => this.removeChangeListener(fn);
+                } },
+                removeReactChangeListener: { value(fn) { this.removeChangeListener(fn); } }
             });
             entries[name] = store;
-            if (!reducers.has(type)) reducers.set(type, []);
-            reducers.get(type).push(event => {
-                if (!apply(event)) return;
+            const update = (event, source) => {
+                if (!apply(event, source)) return;
                 for (const fn of [...listeners]) {
                     try { fn(); }
                     catch (error) { console.error("Store " + name, String(error)); }
                 }
-            });
+            };
+            for (const source of Array.isArray(type) ? type : [type]) {
+                if (!reducers.has(source)) reducers.set(source, []);
+                reducers.get(source).push(event => update(event, source));
+            }
             cleanups.push(() => { listeners.clear(); reset(); });
         }
+
+        const locale = () => globalThis.navigator?.language ?? new Intl.NumberFormat().resolvedOptions().locale;
+        register("LocaleStore", [], {
+            get locale() { return locale(); },
+            getLocale: locale
+        }, () => false, () => {});
 
         // The notification invalidates reads. Its payload is never a source
         // of account settings or authority to update them.
@@ -79,10 +94,10 @@ R"STORES(
 
 )STORES"
 R"STORES(
-        // The local connection is the only selection visible to this worker.
+        // Local voice status is independent of the optional channel snapshot.
         // Give it a per-connection identity for equality checks. A host-local
         // handle is deliberately not a Discord snowflake or a join timestamp.
-        const voiceChange=Symbol();
+        const voiceChange=Symbol(),serverChange=Symbol();
         let voiceSession, connectionNumber=0;
         function voice(active) {
             const changed=!!active !== !!voiceSession;
@@ -94,26 +109,33 @@ R"STORES(
             return { changed, id: voiceSession?.channelId ?? null };
         }
         const resetVoice=()=>{ voiceSession=null; };
-        register("SelectedChannelStore", voiceChange, {
-            getVoiceChannelId() { return voiceSession?.channelId ?? null; }
-        }, () => true, resetVoice);
-        register("VoiceStateStore", voiceChange, {
+        register("SelectedChannelStore", [voiceChange, serverChange], {
+            getVoiceChannelId() { return voiceUser()?.channelId ?? voiceSession?.channelId ?? null; },
+            getCurrentlySelectedChannelId: () => account?.channel ?? null,
+            getChannelId: guild => guild===undefined ? account?.channel ?? null : account?.recent.get(guild)
+        }, (changed, source) => source===voiceChange || !changed || changed.has("SelectedChannelStore"), resetVoice);
+        const voiceUser = id => account?.voice?.users.get(id ?? account?.current);
+        register("VoiceStateStore", [voiceChange, serverChange], {
             getVoiceStateForChannel(channelId, userId) {
+                const user = voiceUser(userId);
+                if (user && user.channelId === channelId) return user;
                 if (voiceSession && channelId === voiceSession.channelId && userId == null)
                     return voiceSession;
-            }
-        }, () => true, resetVoice);
+            },
+            getVoiceStateForUser: voiceUser,
+            getVoiceStatesForChannel: id => account?.voice?.channels.get(id) ?? empty,
+            getVoiceStates: id => account?.voice?.guilds.get(id) ?? empty
+        }, (changed, source) => source===voiceChange || !changed || changed.has("VoiceStateStore"), resetVoice);
 
         // A draft belongs to one mounted composer. Read it on demand so
     // that store subscribers retain no text after the dialog closes.
     register("DraftStore", "DRAFT_CHANGE", {
         getDraft(channelId, type) {
             const owner = globalThis.BetterPhoenixComposer ?? globalThis.VencordHost?.localDraft;
-            return owner?.getDraft?.(channelId, type) ?? "";
+            return owner?.getDraft?.(channelId, type) ?? stores.draft?.(channelId, type) ?? "";
         }
     }, () => true, () => {});
 
-    const serverChange=Symbol();
         let account;
         function serverStore(name, store) {
             register(name,serverChange,store,changes=>!changes || changes.has(name),()=>{account=undefined;});
@@ -137,7 +159,50 @@ R"STORES(
             getGuildMemberProfile:(id,guild)=>typeof id==="string" && !id.includes(":") &&
                 typeof guild==="string" && guild ? account?.profiles.entries.get(id+":"+guild)??null : null
         });
+)STORES"
+R"STORES(
+        const none = Object.freeze([]);
+        serverStore("SelectedGuildStore", { getGuildId: () => account?.guild ?? null });
+        serverStore("ChannelStore", {
+            getChannel: id => account?.byId.get(id),
+            hasChannel: id => account?.byId.has(id) ?? false,
+            getGuildChannels: () => connected().guildChannels,
+            getSortedPrivateChannels: () => connected().privateChannels,
+            getDMChannelFromUserId: id => account?.dms.get(id),
+            getDMFromUserId: id => account?.dms.get(id)?.id
+        });
+        // Use only effective permissions included by the provider. Never
+        // infer a channel grant from a role, a guild, or a plugin's object.
+        const objectId = value => typeof value === "string" ? value : value?.id;
+        serverStore("PermissionStore", {
+            getChannelPermissions: channel => account?.channelBits.get(objectId(channel)),
+            getGuildPermissions: guild => account?.guildBits.get(objectId(guild)),
+            can(mask, subject) {
+                const id = objectId(subject);
+                const value = account?.byId.has(id) ? account.channelBits.get(id) : account?.guildBits.get(id);
+                if (value === undefined || (typeof mask !== "bigint" && !Number.isSafeInteger(mask))) return false;
+                const bits = BigInt(mask);
+                return bits > 0n && (value & bits) === bits;
+            }
+        });
+        serverStore("GuildRoleStore", {
+            getRole: (guild, id) => account?.rosters.get(guild)?.roles[id],
+            getRoles: guild => connected().rosters.get(guild)?.roles ?? empty,
+            getRolesSnapshot: guild => connected().rosters.get(guild)?.roles ?? empty,
+            getSortedRoles: guild => connected().rosters.get(guild)?.sorted ?? none
+        });
+        const member = (guild, id) => account?.rosters.get(guild)?.members[id];
+        serverStore("GuildMemberStore", {
+            getMember: member,
+            getMembers: guild => connected().rosters.get(guild)?.allMembers ?? none,
+            getMemberIds: guild => connected().rosters.get(guild)?.memberIds ?? none,
+            getNick: (guild, id) => member(guild, id)?.nick,
+            getSelfMember: guild => member(guild, account?.current),
+            isMember: (guild, id) => !!member(guild, id)
+        });
         serverStore("GuildStore",{
+            getGuildsArray:()=>connected().guildList,
+            getRoles:id=>connected().rosters.get(id)?.roles??empty,
             isReady:()=>!!account,
             getGuilds:()=>connected().guilds,
             getGuild:id=>connected().guilds[id],

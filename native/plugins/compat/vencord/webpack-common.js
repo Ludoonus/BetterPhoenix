@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Tooltip, Spinner } from "./feedback";
 import { applicationTiming } from "./application-timing";
 import React from "react";
 import { composer } from "./api-Commands";
@@ -76,12 +77,17 @@ export const SettingsRouter = Object.freeze({
             throw Error("Open User Settings from an approved Phoenix shortcut.");
     }
 });
+export const LocaleStore = globalThis.BdApi.Webpack.getStore("LocaleStore");
 export const UserSettingsProtoStore = globalThis.BdApi.Webpack.getStore("UserSettingsProtoStore");
 export const AuthenticationStore = globalThis.BdApi.Webpack.getStore("AuthenticationStore");
 export const UserStore = globalThis.BdApi.Webpack.getStore("UserStore");
 export const DraftStore = globalThis.BdApi.Webpack.getStore("DraftStore");
 export const UserProfileStore = globalThis.BdApi.Webpack.getStore("UserProfileStore");
 export const GuildStore = globalThis.BdApi.Webpack.getStore("GuildStore");
+export const ChannelStore = globalThis.BdApi.Webpack.getStore("ChannelStore");
+export const SelectedGuildStore = globalThis.BdApi.Webpack.getStore("SelectedGuildStore");
+export const GuildMemberStore = globalThis.BdApi.Webpack.getStore("GuildMemberStore");
+export const GuildRoleStore = globalThis.BdApi.Webpack.getStore("GuildRoleStore");
 export const RelationshipStore = globalThis.BdApi.Webpack.getStore("RelationshipStore");
 export const SelectedChannelStore = globalThis.BdApi.Webpack.getStore("SelectedChannelStore");
 export const VoiceStateStore = globalThis.BdApi.Webpack.getStore("VoiceStateStore");
@@ -93,6 +99,11 @@ export const ReadStateStore = globalThis.BdApi.Webpack.getStore("ReadStateStore"
 export const ThemeStore = globalThis.BdApi.Webpack.getStore("ThemeStore");
 export const ClientThemesBackgroundStore = globalThis.BdApi.Webpack.getStore("ClientThemesBackgroundStore");
 export const WindowStore = globalThis.BdApi.Webpack.getStore("WindowStore");
+export const PermissionStore = globalThis.BdApi.Webpack.getStore("PermissionStore");
+export const SnowflakeUtils = globalThis.BdApi.Webpack.getById("snowflakes");
+export const UsernameUtils = globalThis.BdApi.Webpack.getById("usernames");
+export const ChannelTypes = globalThis.BdApi.Webpack.getById("channel-types");
+export const PermissionsBits = globalThis.BdApi.Webpack.getById("permission-bits");
 export const FluxDispatcher = globalThis.BdApi.Webpack.getByKeys("dispatch", "subscribe");
 
 export const SpotifyStore = globalThis.BdApi.Webpack.getStore("SpotifyStore");
@@ -104,18 +115,7 @@ export const MessageActions = {
     getSendMessageOptionsForReply: reply => composer().getSendMessageOptionsForReply(reply)
 };
 
-export const Flux = {
-    Store: class {
-        listeners = new Set();
-        constructor(dispatcher, handlers) {
-            for (const [type, handler] of Object.entries(handlers))
-                dispatcher.subscribe(type, handler.bind(this));
-        }
-        addChangeListener(fn) { this.listeners.add(fn); }
-        removeChangeListener(fn) { this.listeners.delete(fn); }
-        emitChange() { for (const fn of [...this.listeners]) fn(); }
-    }
-};
+export const Flux = globalThis.BdApi.Webpack.getById("flux");
 
 export { useStateFromStores };
 
@@ -171,11 +171,7 @@ export function Clickable({ tag = "div", disabled, onClick, ...props }) {
     });
 }
 
-export function Tooltip({ text, children }) {
-    const child = typeof children === "function" ? children({}) : children;
-    if (!React.isValidElement(child) || typeof text !== "string") return child;
-    return React.cloneElement(child, { title: text });
-}
+export { Tooltip, Spinner };
 
 export const ContextMenuApi = {
     openContextMenu(...args) { globalThis.VencordHost.openContextMenu(...args); },
@@ -214,12 +210,11 @@ modules.set("modals", { Modal, openModal, closeModal, openModalLazy, closeAllMod
 modules.set("keyboard-classes", { key: "bp-keycap", combo: "bp-key-combo" });
 modules.set("code-classes", { markup: "bp-markup", codeContainer: "bp-code-block" });
 modules.set("parser", Parser);
-modules.set("flux", Flux);
 modules.set("context-menu", ContextMenuApi);
 modules.set("menu-components", Menu);
 modules.set("header-components", { HeaderBarIcon, Popout });
 modules.set("profile-utils", DisplayProfileUtils);
-modules.set("common", { showToast, Clickable, Tooltip, Slider, ColorPicker, Checkbox, SearchableSelect, Select, TabBar, TextArea, TextInput, useStateFromStores });
+modules.set("common", { showToast, Clickable, Tooltip, Spinner, Slider, ColorPicker, Checkbox, SearchableSelect, Select, TabBar, TextArea, TextInput, useStateFromStores });
 modules.set("button-classes", {
     button: "bp-button", buttonWrapper: "bp-button-wrapper", notificationDot: "bp-notification-dot"
 });

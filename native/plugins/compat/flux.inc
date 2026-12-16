@@ -50,6 +50,14 @@ R"FLUX(
                 for (let i = 0; i < queue.length; i++) {
                     const {type, event, after} = queue[i];
                     if (after) { call("wait", after); continue; }
+                    if (dispatcher._interceptors.length) {
+                        let cancelled = false;
+                        for (const fn of dispatcher._interceptors.slice(0, 1024)) {
+                            try { if (fn(event) === true) { cancelled = true; break; } }
+                            catch (error) { report(type, error); }
+                        }
+                        if (cancelled) continue;
+                    }
                     const callbacks = registered.size ? new Map(registered) : null;
                     const group = listeners.get(type);
                     const targets = group ? [...group] : [];
@@ -68,6 +76,17 @@ R"FLUX(
             }
         }
         const dispatcher = {
+            _interceptors: [],
+            addInterceptor(fn) {
+                if (typeof fn !== "function") throw TypeError("Expected a Flux interceptor");
+                if (this._interceptors.length >= 1024) throw RangeError("Too many interceptors");
+                this._interceptors.push(fn);
+                return () => {
+                    const i = this._interceptors.indexOf(fn);
+                    if (i >= 0) this._interceptors.splice(i, 1);
+                };
+            },
+            _dispatch(event) { return dispatcher.dispatch(event); },
             register(callback) {
                 if (typeof callback !== "function") throw TypeError("Expected a dispatch callback");
                 if (registered.size >= 4096) throw RangeError("Too many Flux callbacks");
@@ -110,9 +129,60 @@ R"FLUX(
                 return Promise.resolve();
             }
         };
+        // Per-worker store constructors share the same dispatcher and tokens
+        // as the built-in stores. A store can defer a notification by returning
+        // false, or emit it explicitly without causing a second update.
+        class Store {
+            listeners = new Set();
+            #token;
+            #revision = 0;
+            constructor(bus = dispatcher, handlers = {}) {
+                this._dispatcher = bus;
+                const actions = new Map(Object.entries(handlers));
+                for (const fn of actions.values()) if (typeof fn !== "function")
+                    throw TypeError("Expected a Flux action handler");
+                this.#token = bus.register(event => {
+                    const fn = actions.get(event.type ?? event.eventType);
+                    if (!fn) return;
+                    const revision = this.#revision;
+                    if (fn.call(this, event) !== false && this.#revision === revision) this.emitChange();
+                });
+            }
+            initialize() {}
+            getName() { return this.constructor.displayName ?? this.constructor.name; }
+            getDispatchToken() { return this.#token; }
+            addChangeListener(fn) {
+                if (typeof fn !== "function") throw TypeError("Expected a change listener");
+                if (this.listeners.size >= 4096 && !this.listeners.has(fn)) throw RangeError("Too many store listeners");
+                this.listeners.add(fn);
+                return () => this.removeChangeListener(fn);
+            }
+            removeChangeListener(fn) { this.listeners.delete(fn); }
+            addReactChangeListener(fn) { return this.addChangeListener(fn); }
+            removeReactChangeListener(fn) { this.removeChangeListener(fn); }
+            emitChange() {
+                ++this.#revision;
+                for (const fn of [...this.listeners]) call(this.getName(), fn);
+            }
+            destroy() {
+                this.listeners.clear();
+                if (this.#token !== undefined) {
+                    this._dispatcher.unregister(this.#token);
+                    this.#token = undefined;
+                }
+            }
+        }
+        function connectStores(sources, select) {
+            const list = Array.from(sources);
+            return Component => function Connected(props) {
+                const api = react();
+                const state = api.hooks.useStateFromStores(list, () => select(props), [props]);
+                return api.React.createElement(Component, {...props, ...state});
+            };
+        }
         return {
-            dispatcher,
-            clear() { stores.clear(); listeners.clear(); registered.clear(); queue.length = 0; count = 0; },
+            dispatcher, api: { Store, connectStores },
+            clear() { dispatcher._interceptors = []; stores.clear(); listeners.clear(); registered.clear(); queue.length = 0; count = 0; },
             voice(active) {
                 const current=stores.voice(active);
                 if (current.changed) emit({

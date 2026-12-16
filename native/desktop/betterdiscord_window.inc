@@ -9,7 +9,7 @@
         SendMessageW(search,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"Search names, authors and descriptions"));
         const auto filter=add(L"COMBOBOX",L"Type",CBS_DROPDOWNLIST | CBS_HASSTRINGS |
             CBS_OWNERDRAWFIXED | WS_VSCROLL,kStoreKind);
-        for (auto name:{L"All add-ons",L"Plugins",L"Themes"})
+        for (auto name:bp::store::filters)
             SendMessageW(filter,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name));
         SendMessageW(filter,CB_SETCURSEL,0,0);
         add(L"LISTBOX",L"BetterDiscord add-ons",LBS_NOTIFY | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED |
@@ -39,7 +39,7 @@
         show(kStoreBrowse,landing);
         show(kStoreVencord,landing);
         move(kStoreSearch,left,122,content-196,36);
-        move(kStoreKind,left+content-184,122,184,180);
+        move(kStoreKind,left+content-184,122,184,354);
         const int actions=storeActionsTop();
         move(kStoreList,left,174,content,std::max(52,actions-270));
         if (listing) {
@@ -83,10 +83,11 @@
         SendMessageW(list,LB_RESETCONTENT,0,0);
         for (size_t i=0;i<store_.entries.size();++i) {
             const auto& item=store_.entries[i];
-            if ((filter==1 && item.theme) || (filter==2 && !item.theme)) continue;
+            if (!bp::store::matchesFilter(item.result,item.theme,filter,item.panel)) continue;
             if (*search && !matches(item.name) && !matches(item.author) && !matches(item.description) &&
                 !matches(item.file) && (compact.empty() || searchName(item.name).find(compact)==std::wstring::npos)) continue;
-            const auto value=item.name+(item.theme ? L"   ·   Theme" : L"   ·   Plugin")+
+            const auto value=item.name+(item.theme ? L"   ·   Theme · " : L"   ·   Plugin · ")+bp::store::resultLabel(item.result)+
+                (item.panel==bp::store::Panel::untested ? L"" : L"   ·   "+std::wstring(bp::store::panelLabel(item.panel)))+
                 (item.author.empty()?L"":L"   ·   "+item.author)+L"   "+item.description;
             const auto row=SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(value.c_str()));
             if (item.id==keep) selected=row;
@@ -109,7 +110,7 @@
         if (GetForegroundWindow()==hwnd_) SetFocus(control(kStoreSearch));
         const auto skipped=store_.skipped;
         setMessage(skipped ? std::to_wstring(skipped)+L" invalid or duplicate listings skipped." :
-            L"Review an add-on before importing it.");
+            L"Only the selected file is downloaded. Imports start disabled.");
     }
     void loadStore() {
         if (busy_ || closing_ || updateRestarting_ || page_!=kDiscover) return;
@@ -201,7 +202,7 @@
         if (!row) return;
         auto name=bounds,detail=bounds,kind=bounds;
         name.left+=scale(14);
-        name.right-=scale(100);
+        name.right-=scale(176);
         name.bottom=name.top+scale(29);
         detail.left=name.left;
         detail.right-=scale(14);
@@ -215,7 +216,7 @@
         kind.bottom=name.bottom;
         text(item.hDC,row->name+(row->author.empty()?L"":L"    ·    "+row->author),name,strong_,selected?kAccent:kText);
         text(item.hDC,row->description,detail,small_,kMuted);
-        text(item.hDC,row->theme?L"Theme":L"Plugin",kind,small_,kLavender,
+        text(item.hDC,std::wstring(row->theme?L"Theme · ":L"Plugin · ")+bp::store::resultLabel(row->result),kind,small_,kLavender,
             DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);
         if (focus) DrawFocusRect(item.hDC,&bounds);
     }
@@ -227,7 +228,7 @@
                 label(dc,line,left+20,y+42,content-242,22);
                 text(dc,host,rect(left+20,y+67,content-240,22),small_,kLavender);
             };
-            card(120,L"BetterDiscord",L"Find original plugins and themes.",L"Catalog from api.betterdiscord.app");
+            card(120,L"BetterDiscord",L"Filter original plugins and themes by test result.",L"Catalog from api.betterdiscord.app");
             card(244,L"Vencord",L"Browse plugins by compatibility.",L"Verified source from GitHub");
             label(dc,L"Already have files?",left,386,content,26,true,kText);
             label(dc,L"Drop a plugin, a theme or your BetterDiscord folder here to review it.",left,414,content);
@@ -248,8 +249,10 @@
         if (link) {
             const auto revision=link->path.find('/',link->path.find('/',1)+1);
             const auto origin=link->path.substr(1,revision-1)+" @ "+link->path.substr(revision+1,10);
-            text(dc,L"GitHub   ·   "+bp::wide(origin),rect(left,detailTop+26,content,22),small_,kMuted);
+            std::wstring line=bp::store::panelLabel(item->panel);
+            if (!line.empty()) line+=L"   ·   ";
+            text(dc,line+L"GitHub   ·   "+bp::wide(origin),rect(left,detailTop+26,content,22),small_,kMuted);
         }
-        text(dc,L"Only the selected file is downloaded. Imports start disabled.",
+        text(dc,bp::store::resultNote(item->result),
              rect(left,detailTop+51,content,22),small_,kMuted);
     }

@@ -310,9 +310,13 @@ try {
       for (let i = 0; i < 100 && await digest(file) !== hash; ++i) await delay(50);
       assert.equal(await digest(file), hash, 'Stale portable document ' + path.basename(file));
     }
-    await run(probe, ['inspect', String(pid)]);
+    // A legacy profile has no installed channel. Verify the real restart
+    // presents setup, then run all the original state checks explicitly.
+    await run(probe, ['migration', String(pid)]);
+    await absent(path.join(local, 'installed-channel.txt'));
+    await drivePublished('inspect', ['--page', 'appearance', '--no-plugin-windows']);
   } catch (error) {
-    await run(probe, ['close', String(pid)]).catch(() => {});
+    await run(probe, ['close-setup', String(pid)]).catch(() => {});
     throw error;
   }
   if (zipMode) {

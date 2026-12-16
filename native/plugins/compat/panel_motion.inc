@@ -222,10 +222,10 @@ R"motion(
     const shifted=(values,axis,span)=>values
         ? Math.max(-4096,Math.min(4096,values[axis]+values[axis+1]*span)) : 0;
     function retainPassive(root) {
-        if (motion.has(root.node) || root.children.length>512) return;
+        if (motion.has(root.node) || animationStates.has(root.node) || root.children.length>512) return;
         const tracks=[];
         for (const item of root.children) {
-            if (item.children.length || item.image || item.cover || item.vector || !item.text) return;
+            if (item.children.length || item.image || item.cover || item.vector || !item.text || animationStates.has(item.node)) return;
             const state=motion.get(item.node);
             if (!state) continue;
             for (const key of Object.keys(state.spec))

@@ -8,8 +8,11 @@ R"events(
             this.cancelable = !!options.cancelable;
             this.defaultPrevented = this.cancelBubble = this.immediate = false;
             this.target = this.currentTarget = null;
+            this.eventPhase = 0;
+            this.composed = !!options?.composed;
             this.isTrusted = false;
         }
+        composedPath() { return paths.get(this)?.slice() ?? []; }
         preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
         stopPropagation() { this.cancelBubble = true; }
         stopImmediatePropagation() { this.immediate = this.cancelBubble = true; }
@@ -64,7 +67,32 @@ R"events(
             this.repeat = !!options.repeat;
         }
     }
-    const eventTypes = {Event, MouseEvent, PointerEvent, KeyboardEvent, TransitionEvent};
+    // Standalone targets are used as event buses by libraries. They do not
+    // subscribe to native pointer input or make a passive panel interactive.
+    const standalone = new WeakMap();
+    const eventState = target => standalone.get(target) ?? target;
+    class EventTarget {
+        constructor() { standalone.set(this, Object.create(null)); }
+        addEventListener(type, fn, options) { addListener(this, String(type), fn, options); }
+        removeEventListener(type, fn, options) { removeListener(this, String(type), fn, options); }
+        dispatchEvent(event) { return dispatchEvent.call(this, event); }
+        static [Symbol.hasInstance](value) {
+            if (this !== EventTarget) return Function.prototype[Symbol.hasInstance].call(this, value);
+            return standalone.has(value) || value === document || value === window || nodes.has(value);
+        }
+    }
+    class CustomEvent extends Event {
+        constructor(type, options = {}) {
+            super(type, options);
+            this.detail = options?.detail ?? null;
+        }
+        initCustomEvent(type, bubbles, cancelable, detail = null) {
+            if (this.currentTarget) return;
+            Object.assign(this, new CustomEvent(type, { bubbles, cancelable, detail }));
+        }
+    }
+    const paths = new WeakMap();
+    const eventTypes = {EventTarget, Event, CustomEvent, MouseEvent, PointerEvent, KeyboardEvent, TransitionEvent};
     Object.assign(window,eventTypes);
     Object.assign(globalThis,eventTypes);
     function dispatchEvent(event) {
@@ -73,12 +101,16 @@ R"events(
         event.target = this;
         event.cancelBubble = event.immediate = false;
         const path = [];
-        for (let node = this; node && path.length < 2048; node = node.parentNode) path.push(node);
+        if (standalone.has(this)) path.push(this);
+        else for (let node = this; node && path.length < 2048; node = node.parentNode) path.push(node);
         if (path.at(-1) === document.body || path.at(-1) === document.head) path.push(document);
         if (path.at(-1) === document) path.push(window);
+        paths.set(event, path);
         const run = (node, capture) => {
             event.currentTarget = node;
-            const list = (capture ? node.captures : node.listeners)?.[event.type] || [];
+            event.eventPhase = node === this ? 2 : capture ? 1 : 3;
+            const state = eventState(node);
+            const list = (capture ? state.captures : state.listeners)?.[event.type] || [];
             if (!capture && typeof node["on" + event.type] === "function" &&
                 node["on" + event.type](event) === false) event.preventDefault();
             for (const fn of [...list]) {
@@ -94,7 +126,7 @@ R"events(
             }
             if (event.bubbles)
                 for (let i = 1; i < path.length && !event.cancelBubble; ++i) run(path[i], false);
-        } finally { event.currentTarget = null; }
+        } finally { event.currentTarget = null; event.eventPhase = 0; paths.delete(event); }
         return !event.defaultPrevented;
     }
     const keyNames = {8:"Backspace",9:"Tab",13:"Enter",27:"Escape",32:"Space",

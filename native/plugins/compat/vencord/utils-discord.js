@@ -24,6 +24,15 @@ export function confirmAction({ title, subtitle, variant, confirmText, cancelTex
 }
 
 export const Theme = Object.freeze({ Dark: 1, Light: 2 });
+export function getCurrentChannel() {
+    const stores = globalThis.BdApi.Webpack.Stores;
+    return stores.ChannelStore.getChannel(stores.SelectedChannelStore.getChannelId());
+}
+export function getCurrentGuild() {
+    const stores = globalThis.BdApi.Webpack.Stores;
+    const id = stores.SelectedGuildStore.getGuildId();
+    return id ? stores.GuildStore.getGuild(id) : undefined;
+}
 export function getTheme() {
     const theme = globalThis.BdApi.Webpack.getStore("ThemeStore").theme;
     return theme === "light" ? Theme.Light : Theme.Dark;

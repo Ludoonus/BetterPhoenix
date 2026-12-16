@@ -15,6 +15,7 @@ static JSValue localFormat(JSContext* ctx, JSValueConst, int argc, JSValueConst*
         if (!GetUserDefaultLocaleName(locale,capacity)) return JS_UNDEFINED;
     } else if (!ResolveLocaleName(narrowToWide(tag).c_str(),locale,capacity)) return JS_UNDEFINED;
     if (!kind) return JS_NewString(ctx,wideToNarrow(locale).c_str());
+    if (kind==6 || kind==7) return formatDateFields(ctx,kind==6,wideToNarrow(locale),argc,argv);
     if (kind==4 || kind==5) return formatDateStyle(ctx,kind==5,wideToNarrow(locale),argc,argv);
     wchar_t result[1024]{};
     constexpr int count=static_cast<int>(std::size(result));
