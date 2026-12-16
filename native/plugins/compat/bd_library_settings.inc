@@ -25,6 +25,16 @@ R"BDCFG(((meta) => {
         const read = name => Data.load(meta.id, scope(name));
         const store = (name,data) => Data.save(meta.id, scope(name), data);
         const DataUtils = {
+            get(plugin, name, key) {
+                const schema=owned(plugin).defaults;
+                if (name==null) return readSettings(schema);
+                const section=field(name);
+                if (schema==null || !Object.hasOwn(schema,section)) return key==null ? {} : null;
+                const values=readSettings({[section]:schema[section]})[section];
+                if (key==null) return values ?? {};
+                const id=field(key);
+                return values && Object.hasOwn(values,id) ? values[id] : null;
+            },
             load(plugin, name, key) {
                 owned(plugin);
                 const value = read(name);
@@ -330,8 +340,75 @@ R"BDCFG(        // One entry per accepted native edit. Keep punctuation and whit
             createSettingsPanel(plugin,source) { return element(Panel,{plugin:owned(plugin),source}); },
             refreshSettingsPanel(plugin) { refresh.get(owned(plugin))?.(); }
         };
-        const LanguageStrings=Object.freeze({RESET:"Reset",ADD:"Add",DELETE:"Delete",REMOVE:"Remove",HELP:"Help",
-            SAVE:"Save",NONE:"None",ALL:"All",UNPIN:"Unpin",ENABLE:"Enable",DISABLE:"Disable",NOTHING:"Nothing",CONNECT:"Connect"});
+)BDCFG"
+R"BDCFG(        // Basic editor labels only. Unknown identifiers must fail a
+        // lookup so the original plugin can use its own translated copy.
+        const dictionary=entries=>Object.freeze(Object.assign(Object.create(null),entries));
+        const available=entries=>new Proxy(Object.create(null),{
+            get:(_,name)=>Object.hasOwn(entries,name)
+        });
+        const LanguageStrings=dictionary({
+            RESET:"Reset",ADD:"Add",DELETE:"Delete",REMOVE:"Remove",HELP:"Help",SAVE:"Save",
+            NONE:"None",ALL:"All",UNPIN:"Unpin",ENABLE:"Enable",DISABLE:"Disable",NOTHING:"Nothing",
+            CONNECT:"Connect",SETTINGS:"Settings",FRIENDS:"Friends",BLOCKED:"Blocked",GROUPS:"Groups",
+            CHANNELS:"Channels",MEMBERS:"Members",ROLES:"Roles",DIRECT_MESSAGES:"Direct Messages",
+            SERVERS:"Servers",SERVER_OWNER:"Server owner",UNKNOWN_USER:"Unknown user",USERNAME:"Username",
+            HOME:"Home",FAVORITES:"Favorites",USER_PROFILE:"User profile",MESSAGES:"Messages",
+            FOLDER:"Folder",FOLDER_NAME:"Folder name",LANGUAGE:"Language",PRIMARY:"Primary",ACCENT:"Accent",
+            LINK_COPIED:"Link copied",COPY_LINK:"Copy link",OPEN_LINK:"Open link",COPY:"Copy",
+            DATE:"Date",NEVER:"Never",TODAY:"Today",CLOSE:"Close",DONE:"Done",CLEAR:"Clear",OKAY:"Okay"
+        });
+        const LibraryStrings=dictionary({
+            ascending:"Ascending",descending:"Descending",sort_by:"Sort by",order:"Order",from:"From",to:"To",
+            guildicon:"Server icon",guildbanner:"Server banner",status:"Status",server:"Server",please_wait:"Please wait"
+        });
+        const LanguageUtils={
+            LanguageStrings,LanguageStringsCheck:available(LanguageStrings),
+            LibraryStrings,LibraryStringsCheck:available(LibraryStrings),
+            getLanguage:()=>({id:"en",name:"English"}),
+            getName:locale=>String(locale?.name ?? locale?.nativeName ?? locale?.id ?? locale ?? "")
+        };
+        const record=value=>value!=null && !Array.isArray(value) && !(value instanceof Set) &&
+            (typeof value==="object" || typeof value==="function");
+        const ObjectUtils={
+            is:record,
+            isEmpty:value=>!record(value) || !Object.getOwnPropertyNames(value).length,
+            get(source,path) {
+                if (!record(source) || !path || typeof path!=="string") return null;
+                let cur=source.nodeType ? BdApi.ReactUtils.getInternalInstance(source) : source;
+                for (const part of path.split(".")) {
+                    if (!part) continue;
+                    if (cur==null || part==="__proto__" || part==="constructor" || part==="prototype") return null;
+                    cur=cur[part];
+                }
+                return cur;
+            },
+            toArray:value=>record(value) ? Object.values(value) : [],
+            map(value,mapper) {
+                if (!record(value)) return {};
+                if (typeof mapper!=="function" && typeof mapper!=="string") return value;
+                const pairs=[];
+                for (const [key,item] of Object.entries(value)) if (record(item))
+                    pairs.push([key,typeof mapper==="string" ? item[mapper] : mapper(item,key)]);
+                return Object.fromEntries(pairs);
+            },
+            filter(value,keep,byKey=false) {
+                if (!record(value)) return {};
+                if (typeof keep!=="function") return value;
+                return Object.fromEntries(Object.entries(value).filter(([k,v])=>keep(byKey ? k : v)));
+            },
+            extract(value,...keys) {
+                if (!record(value)) return {};
+                const chosen=keys.flat(10).filter(k=>k && Object.hasOwn(value,k) && value[k]!=null);
+                return Object.fromEntries(chosen.map(k=>[k,value[k]]));
+            },
+            exclude(value,...keys) {
+                const copy={...value};
+                for (const key of keys.flat(10)) if (key) delete copy[key];
+                return copy;
+            },
+            copy:value=>record(value) ? Object.fromEntries(Object.getOwnPropertyNames(value).map(k=>[k,value[k]])) : value
+        };
         const classes=(prefix,suffix)=>new Proxy(Object.create(null),{
             get(_,key) {
                 if (typeof key==="string" && /^[A-Za-z_][A-Za-z0-9_-]*$/.test(key))
@@ -359,13 +436,7 @@ R"BDCFG(        // One entry per accepted native edit. Keep punctuation and whit
                     if (plugins.has(component)) refresh.get(component)?.();
                     else if (component instanceof React.Component) component.forceUpdate();
                 }},
-            LanguageUtils:{LanguageStrings,getLanguage:()=>({id:"en",name:"English"}),
-                getName:locale=>String(locale?.name ?? locale?.nativeName ?? locale?.id ?? locale ?? "")},
-            ObjectUtils:{
-                isEmpty:obj=>!obj || !Object.keys(obj).length,
-                toArray:obj=>Object.values(obj),
-                map:(obj,fn)=>Object.fromEntries(Object.entries(obj).map(([key,val])=>[key,fn(val,key)]))
-            },
+            LanguageUtils,ObjectUtils,
             ModalUtils:{confirm:(plugin,body,onConfirm)=>UI.showConfirmationModal(owned(plugin).name,body,{onConfirm})},
             disCN:classes("",""), disCNS:classes(""," "), dotCN:classes(".",""),
             dotCNS:classes("."," "), notCN:classes(":not(.",")")

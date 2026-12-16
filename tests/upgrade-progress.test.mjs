@@ -12,9 +12,12 @@ test('pinned upgrade sources keep live, local and older ZIP evidence separate', 
   assert.equal(upgradeSource().receipt, 'upgrade-receipt.json');
   const last = upgradeSource({ zip: true });
   assert.equal(last.receipt, 'zip-upgrade-receipt.json');
-  assert.equal(last.previous, '0.1.49');
-  assert.equal(last.archiveSize, 3124742);
-  assert.equal(last.archiveDigest, '8bd1c3c6c631274f35ff2f0b759842b6316a1e4705b9b05611cc79d9f9db907b');
+  assert.equal(last.previous, '0.1.51');
+  assert.equal(last.archiveSize, 3182425);
+  assert.equal(last.archiveDigest, '0b6eae0194c377328afbc95297729c456c91eaa270a4531ca17b07e102825256');
+  const previous = upgradeSource({ zip: true, from: '0.1.49' });
+  assert.equal(previous.archiveSize, 3124742);
+  assert.equal(previous.archiveDigest, '8bd1c3c6c631274f35ff2f0b759842b6316a1e4705b9b05611cc79d9f9db907b');
   assert.equal(upgradeSource({ zip: true, from: '0.1.48' }).archiveSize, 3102507);
   assert.equal(upgradeSource({ zip: true, from: '0.1.47' }).archiveSize, 3073299);
   assert.equal(upgradeSource({ zip: true, from: '0.1.46' }).archiveSize, 3054527);

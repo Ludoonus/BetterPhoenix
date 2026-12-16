@@ -49,6 +49,7 @@ struct PluginInfo {
     std::vector<std::wstring> dependencies;
     std::map<std::wstring,std::wstring> versionRules;
     bool singleFile = false;
+    bool librarySettings = false; // Uses the BDFDB settings contract
     bool folderPackage = false;
     bool removable() const { return available && (singleFile || folderPackage); }
     bool canConfigure() const { return available && singleFile && runtime==L"js" && !enabled && !running; }

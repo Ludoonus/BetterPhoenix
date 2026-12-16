@@ -52,6 +52,9 @@ struct Preferences {
     std::wstring plugin;
     fs::path entry;
     std::map<std::string,std::string> data;
+    // Vencord stores a plugin's settings in one record. A reviewed merge
+    // applies only if that record still has exactly these bytes.
+    std::optional<std::string> priorVencord;
     size_t count=0;
 };
 using Settings=std::shared_ptr<const Preferences>;
@@ -66,12 +69,17 @@ struct Item {
     struct Vencord {
         std::shared_ptr<PluginArchive> source;
         size_t index{};
-        std::wstring label,summary;
+        std::wstring label,summary,description;
         bool passed{};
     };
     std::optional<Vencord> vencord;
     bool settingsSource=false;
+    bool chooseProfile=false;
     bool ready() const { return issue.empty() && (script.bytes || theme || settings || (vencord && vencord->source)); }
+    std::wstring subtitle() const {
+        if (vencord && !vencord->description.empty()) return vencord->description;
+        return file.filename().wstring();
+    }
     std::wstring details() const {
         if (!ready()) return issue+L"   ·   "+file.filename().wstring();
         if (vencord) return vencord->summary;

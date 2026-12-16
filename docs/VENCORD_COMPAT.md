@@ -608,6 +608,12 @@ The [desktop mapper](../native/desktop/surface_css.hpp) can use an unambiguous f
 
 ### Panel motion and visual effects
 
+The [native image path](../native/plugins/compat/panel_paint.hpp) can clip artwork, canvases and cover images to rounded or elliptical corners. The same corner geometry applies to panel fills, shadows, gradients and borders. The [filter parser](../native/css_filters.hpp) accepts up to eight color effects on artwork. Use `brightness`, `contrast`, `grayscale`, `hue-rotate`, `invert`, `opacity`, `saturate` or `sepia`. Unsupported lists leave the image unfiltered. Blur is available on [wallpaper](GETTING_STARTED.md#wallpaper-filters).
+
+The painter combines colors into one matrix per image draw. It clamps the final channels, so a chain with intermediate oversaturation can differ from browser rendering. Compatible lists animate in order. Changing the order switches the list at the midpoint. These controls do not create a page-wide filter or resample the Discord window.
+
+Plugin labels support `text-transform: capitalize` and inherited unitless `line-height`. Logical padding and margins use horizontal left-to-right flow. Vertical writing modes and bidirectional layout remain outside this subset.
+
 The [shared transition code](../native/plugins/compat/panel_motion.inc) animates numeric heights, opacity, brightness, text color, solid backgrounds, SVG fill and stroke, and translations on plugin elements. It mixes colors in premultiplied sRGB. A child that inherits animated paint follows its parent without an extra fade. The same translated box drives paint and hit testing.
 
 Quick CSS accepts one `translateX()`, `translateY()` or `translate()` with plain lengths in px, em, rem, percentages or zero. Percentages use the element's own width and height. Rotation, chained transforms and interpolation between SVG path geometries are outside this subset.

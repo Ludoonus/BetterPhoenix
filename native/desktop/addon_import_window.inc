@@ -114,7 +114,7 @@
         const auto list=control(kImportList);
         SendMessageW(list,LB_RESETCONTENT,0,0);
         for (const auto& item:*importReview_) {
-            auto label=item.name+L"   ·   "+item.type()+L"   ·   "+item.file.filename().wstring();
+            auto label=item.name+L"   ·   "+item.type()+L"   ·   "+item.subtitle();
             if (!item.ready()) label+=L"   ·   "+item.issue;
             else if (item.vencord) label+=L"   ·   "+item.vencord->label;
             if (item.settings) label+=L"   ·   "+std::to_wstring(item.settings->count)+L" to import";
@@ -149,16 +149,27 @@
         importError_.clear();
         const auto caret=SendMessageW(list,LB_GETCARETINDEX,0,0);
         const auto top=SendMessageW(list,LB_GETTOPINDEX,0,0);
-        size_t ready=0;
+        size_t ready=0,blocked=0;
+        bool profiles=false;
+        const auto current=static_cast<size_t>(caret);
+        const auto* choice=action==kImportList && current<importReview_->size() &&
+            (*importReview_)[current].chooseProfile && SendMessageW(list,LB_GETSEL,current,0)>0 ?
+            (*importReview_)[current].settings.get() : nullptr;
         for (size_t i=0;i<importReview_->size();++i) {
             const auto& item=(*importReview_)[i];
             if (item.ready()) ++ready;
             const bool was=SendMessageW(list,LB_GETSEL,i,0)>0;
             const bool recommended=action==0 && item.vencord && item.vencord->passed;
-            const bool selected=item.ready() && (recommended || action==kImportAll || (action==kImportList && was));
+            // A bulk action cannot decide which account a backup belongs
+            // to. Selecting a profile replaces just that plugin's selection.
+            if (item.ready() && item.chooseProfile) profiles=true;
+            const bool selectAll=action==kImportAll && (!item.chooseProfile || was);
+            const bool changed=choice && item.settings && i!=current && choice->plugin==item.settings->plugin;
+            const bool selected=item.ready() && (recommended || selectAll || (action==kImportList && was && !changed));
             if (was!=selected) SendMessageW(list,LB_SETSEL,selected,i);
             if (!selected) continue;
             if (item.vencord) {
+                if (!item.vencord->passed) ++blocked;
                 importSelection_.archive=item.vencord->source;
                 importSelection_.entries.push_back({item.vencord->index,item.name});
                 importSelection_.scriptRows.push_back(i);
@@ -176,7 +187,10 @@
         const auto count=importSelection_.size();
         SetWindowTextW(control(kImportCommit),count ? (L"Import "+std::to_wstring(count)).c_str() : L"Import");
         if (!importError_.empty()) setMessage(importError_,true);
-        else if (reviewingVencord()) setMessage(ready ? L"Select originals to install. They will stay off." : L"No new plugins to install.");
+        else if (blocked) setMessage(std::to_wstring(blocked)+(blocked==1 ?
+            L" selected plugin failed its startup test." : L" selected plugins failed their startup tests."),true);
+        else if (reviewingVencord()) setMessage(ready ? L"Click a row or press Space to change your selection." : L"No new plugins to install.");
+        else if (profiles) setMessage(L"Choose one profile per plugin. Select all keeps your profile choices.");
         else if (reviewingPreferences()) setMessage(ready ? L"Only import backups you trust. Plugins stay off." : L"No new settings to import.");
         else setMessage(ready ? L"Original files stay in place." : L"No new add-ons to import.");
         refreshEnabled();
@@ -267,10 +281,12 @@
         kind.right-=scale(16);
         kind.left=name.right+scale(8);
         text(item.hDC,row.name,name,strong_,ready?palette_.text:palette_.muted);
-        text(item.hDC,row.file.filename().wstring(),detail,small_,palette_.muted);
+        text(item.hDC,row.subtitle(),detail,small_,palette_.muted);
         const auto summary=row.settings ? std::to_wstring(row.settings->count)+(row.settings->count==1 ? L" setting" : L" settings") :
             ready ? (row.vencord ? row.vencord->label : std::wstring(row.type())) : row.issue;
-        text(item.hDC,summary,kind,small_,ready ? row.theme ? palette_.secondary : palette_.accent : palette_.muted,
+        const auto ink=!ready ? palette_.muted : row.vencord ? (row.vencord->passed ? palette_.secondary : palette_.accent) :
+            row.theme ? palette_.secondary : palette_.accent;
+        text(item.hDC,summary,kind,small_,ink,
              DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
         if (focused) DrawFocusRect(item.hDC,&bounds);
     }
@@ -286,7 +302,7 @@
             const auto& row=(*importReview_)[index];
             label(dc,row.details(),left,height_-140,content,23);
         }
-        label(dc,reviewingVencord() ? L"Plugins install disabled. Use Import settings separately for their preferences." :
+        label(dc,reviewingVencord() ? L"New plugins start disabled. Use Import settings to bring over your preferences." :
             reviewingPreferences() ? L"Existing values stay in place. Your plugins stay off." :
             L"New add-ons start disabled. Use Save and apply to keep themes.",left,height_-114,content,23);
     }

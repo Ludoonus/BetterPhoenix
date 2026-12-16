@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.52 — 2026-12-16
+
+- Open installed plugin editors from **Find** in Discord User Settings with **Ctrl+Enter**. Disabled plugins still ask before running.
+- Bring in missing Vencord options, BetterDiscord filename-based preferences and individual BDFDB profiles. Preserve existing settings and cancel the full import on a conflicting edit.
+- Navigate radio groups by keyboard, use more HTML inputs and open two more original BetterDiscord library editors.
+- Apply color filters to plugin artwork, round individual corners, and style text and spacing across plugin panels.
+
+[Download and compatibility](docs/releases/v0.1.52.md).
+
 ## 0.1.51 — 2026-12-16
 
 - Search the installed library and both add-on catalogs in Discord User Settings. Find explains what worked in the tested version.

@@ -46,7 +46,73 @@ R"panel(    const borderMark=Symbol("border");
         const [t,r=t,b=t,l=r]=values;
         return single ? [t,t,t,t] : [t,r,b,l];
     }
+    // Expand into independent cascade slots. Resolve variables after each
+    // rule, inline style and !important declaration has found its element.
+    const cornerNames=["top-left","top-right","bottom-right","bottom-left"].map(s=>"border-"+s+"-radius");
+    const cornerKeys=cornerNames.map(key=>Symbol(key)), separateCorners=Symbol("separate corners");
+    function setCorner(target,name,raw) {
+        if (name==="border-radius") {
+            target[name]=raw;
+            target[separateCorners]=false;
+            for (const key of cornerKeys) target[key]=undefined;
+            return true;
+        }
+        const i=cornerNames.indexOf(name);
+        if (i<0) return false;
+        target[cornerKeys[i]]=raw;
+        target[separateCorners]=true;
+        return true;
+    }
+    function cornerRadii(s,fs,w,h) {
+        const raw=s["border-radius"];
+        if (!raw && !s[separateCorners]) return 0;
+        const spec=raw||"0";
+        // Keep the original scalar operation for ordinary circular corners.
+        if (!s[separateCorners] && !/[\s%/]/.test(raw)) return Math.max(0,pixels(raw,fs,w));
+        let slash=-1;
+        if (spec.includes("/")) {
+            let depth=0;
+            for (let i=0;i<spec.length;i++) {
+                if (spec[i]==="(") depth++;
+                else if (spec[i]===")") depth--;
+                else if (!depth && spec[i]==="/") {
+                    if (slash>=0) return 0;
+                    slash=i;
+                }
+            }
+        }
+        const sides=axis=>{
+            const list=sideLengths(axis.trim());
+            if (!list.length || list.length>4 || list.includes("")) return;
+            const [a,b=a,c=a,d=b]=list;
+            return [a,b,c,d];
+        };
+        const horizontal=sides(slash<0 ? spec : spec.slice(0,slash));
+        const vertical=slash<0 ? horizontal : sides(spec.slice(slash+1));
+        if (!horizontal || !vertical) return 0;
+        const result=[];
+        for (let i=0;i<4;i++) {
+            let x=horizontal[i],y=vertical[i];
+            const override=s[cornerKeys[i]];
+            if (override) {
+                const value=resolve(s,override);
+                const pair=value && sideLengths(value.trim());
+                if (!pair?.length || pair.length>2) { result.push(0,0); continue; }
+                x=pair[0];
+                y=pair[1]??x;
+            }
+            result.push(Math.max(0,pixels(x,fs,w)),Math.max(0,pixels(y,fs,h)));
+        }
+        return result;
+    }
+    function insetRadii(corners,t,r,b,l) {
+        if (!corners) return 0;
+        if (!Array.isArray(corners) && t===r && b===l && t===b) return Math.max(0,corners-t);
+        const offsets=[l,t,r,t,r,b,l,b];
+        return offsets.map((edge,i)=>Math.max(0,(Array.isArray(corners)?corners[i]:corners)-edge));
+    }
     function setBorder(target,name,raw) {
+        if (name.endsWith("-radius") && setCorner(target,name,raw)) return true;
         const m=/^border(?:-(top|right|bottom|left))?(?:-(width|style|color))?$/.exec(name);
         if (!m) return false;
         const side=sides.indexOf(m[1]);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Included inside App. Typing uses installed add-ons and the built-in test index.
-// A result is a navigation target. It never invokes an add-on or changes its state.
+// Search, selection and navigation never run an add-on. Only an explicit
+// Configure request follows the normal Plugins page consent path.
     struct SettingTarget {
         unsigned page;
         int focus;
@@ -40,8 +41,22 @@
         const auto i=static_cast<size_t>(SendMessageW(control(kFindResults),LB_GETCURSEL,0,0));
         return i<results_.size() && results_[i].listing() ? &results_[i] : nullptr;
     }
+    bool canEditPlugin(const bp::PluginInfo* plugin) {
+        return !recovery_.paused() && plugin && ((plugin->canConfigure() && !options_.noPluginWindows) ||
+            (plugin->running && plugins_.hasSettings(plugin->id)));
+    }
+    bool canEditFoundPlugin() {
+        const auto i=static_cast<size_t>(SendMessageW(control(kFindResults),LB_GETCURSEL,0,0));
+        if (i>=results_.size() || results_[i].plugin.empty()) return false;
+        const auto it=std::find_if(pluginList_.begin(),pluginList_.end(),
+            [&](const auto& item){return item.id==results_[i].plugin;});
+        return it!=pluginList_.end() && canEditPlugin(&*it);
+    }
     void updateFinderAction() {
-        SetWindowTextW(control(kFindOpen),catalogSelected() ? L"View catalog" : L"Go to setting");
+        const bool edit=canEditFoundPlugin();
+        show(kFindConfigure,edit);
+        EnableWindow(control(kFindConfigure),edit && canFind());
+        SetWindowTextW(control(kFindOpen),catalogSelected() ? L"View catalog" : edit ? L"Go to plugin" : L"Go to setting");
         invalidate();
     }
     void filterSettings() {
@@ -117,7 +132,8 @@
             offer(4,kCheckUpdates,L"Check for updates",L"version release");
             for (const auto& item:pluginList_) {
                 const auto& name=item.name.empty() ? item.id : item.name;
-                offer(2,kPluginList,name,item.id+L" "+item.author,item.id);
+                offer(2,kPluginList,name,item.id+L" "+item.author+
+                    (canEditPlugin(&item) ? L" configure settings" : L""),item.id);
             }
             for (const auto& layer:theme_.layers) {
                 const auto& source=layer.source;
@@ -161,8 +177,9 @@
             add(L"LISTBOX",L"Search results",LBS_NOTIFY | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED |
                 LBS_NOINTEGRALHEIGHT | WS_VSCROLL,kFindResults);
             button(L"Back",kFindBack);
+            button(L"Configure…",kFindConfigure);
             button(L"Go to setting",kFindOpen);
-            for (int id=kFindQuery;id<=kFindOpen;++id)
+            for (int id=kFindQuery;id<=kFindConfigure;++id)
                 SendMessageW(control(id),WM_SETFONT,reinterpret_cast<WPARAM>(body_),TRUE);
         }
         findOrigin_=GetFocus();
@@ -181,6 +198,7 @@
         move(kFindQuery,left,76,width,36);
         move(kFindResults,left,128,width,height_-232);
         SendMessageW(control(kFindResults),LB_SETITEMHEIGHT,0,scale(42));
+        move(kFindConfigure,left+width-368,height_-60,120,36);
         move(kFindBack,left+width-238,height_-60,90,36);
         move(kFindOpen,left+width-138,height_-60,138,36);
         for (int id=kFindQuery;id<=kFindOpen;++id) show(id,id!=kFindResults || !results_.empty());
@@ -190,7 +208,7 @@
     void hideFinder(bool restore) {
         if (!finding_) return;
         finding_=false;
-        for (int id=kFindQuery;id<=kFindOpen;++id) show(id,false);
+        for (int id=kFindQuery;id<=kFindConfigure;++id) show(id,false);
         SendMessageW(control(kFindResults),LB_RESETCONTENT,0,0);
         SetWindowTextW(control(kFindQuery),L"");
         results_.clear();
@@ -204,9 +222,10 @@
         findOrigin_=nullptr;
     }
 
-    void visitSetting() {
+    void visitSetting(bool edit=false) {
         const auto index=static_cast<size_t>(SendMessageW(control(kFindResults),LB_GETCURSEL,0,0));
         if (!finding_ || !canFind() || index>=results_.size()) return;
+        if (edit && !canEditFoundPlugin()) return;
         const auto target=results_[index];
         hideFinder(false);
         command(kNavFirst+target.page,BN_CLICKED);
@@ -245,6 +264,12 @@
         if (!dest || !IsWindowVisible(dest) || !IsWindowEnabled(dest)) dest=control(kNavFirst+page_);
         SetFocus(dest);
         revealControl(dest);
+        if (edit && !target.plugin.empty() && IsWindowVisible(control(kPluginSettings)) &&
+            IsWindowEnabled(control(kPluginSettings)) && canEditPlugin(selectedPlugin())) {
+            SetFocus(control(kPluginSettings));
+            revealControl(control(kPluginSettings));
+            command(kPluginSettings,BN_CLICKED);
+        }
     }
 
     bool findKey(const MSG& event) {
@@ -260,8 +285,13 @@
             }
             return true;
         }
-        if (!finding_ || ctrl) return false;
+        if (!finding_) return false;
         const int id=GetDlgCtrlID(event.hwnd);
+        if (ctrl) {
+            if (key!=VK_RETURN || (id!=kFindQuery && id!=kFindResults)) return false;
+            if (!(event.lParam&(1LL<<30))) visitSetting(true);
+            return true;
+        }
         if (key==VK_ESCAPE) {
             if (!(event.lParam&(1LL<<30))) hideFinder(true);
             return true;
@@ -291,6 +321,10 @@
             const auto info=std::wstring(L"In the tested version  ·  ")+listing->detail();
             text(dc,info,rect(left,height_-66,width-253,61),small_,palette_.muted,
                  DT_WORDBREAK|DT_NOPREFIX|DT_WORD_ELLIPSIS);
+            return;
+        }
+        if (IsWindowVisible(control(kFindConfigure))) {
+            label(dc,L"Ctrl + Enter  Configure",left,height_-55,width-380);
             return;
         }
         const std::wstring status=matchCount_>results_.size() ?
@@ -324,6 +358,7 @@
         else if (id==kFindQuery && notification==EN_CHANGE) filterSettings();
         else if (id==kFindResults && notification==LBN_SELCHANGE) updateFinderAction();
         else if (id==kFindBack && notification==BN_CLICKED) hideFinder(true);
+        else if (id==kFindConfigure && notification==BN_CLICKED) visitSetting(true);
         else if ((id==kFindOpen && notification==BN_CLICKED) ||
                  (id==kFindResults && notification==LBN_DBLCLK)) visitSetting();
         return true;

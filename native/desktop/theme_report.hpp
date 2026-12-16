@@ -243,7 +243,7 @@ inline Report inspect(const Theme& theme) {
                 result.extensionSelectors ? L"Add-on rules and shared colors" :
                 result.panelLimited ? L"Shared colors only" : L"Available to plugins";
             row.detail=result.decorationsOmitted ?
-                L"Imported rules with ::before or ::after did not fit. Regular styles and Quick CSS keep their priority." :
+                L"Some decorative rules didn’t fit. Regular styles and Quick CSS take priority." :
                 result.quickSelectors ?
                 L"The imported theme exceeds the panel limit. All supported Quick CSS selectors fit." :
                 result.controlSelectors ?

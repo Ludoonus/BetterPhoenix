@@ -50,7 +50,7 @@ inline addon_import::Review review(const Names& names,repository::Catalog catalo
         auto& row=rows.emplace_back();
         row.name=entry.name;
         row.file=wide(archive->entries()[i].label);
-        row.vencord=Item::Vencord{archive,i,result.label(),result.summary(),result.passed()};
+        row.vencord=Item::Vencord{archive,i,result.label(),result.summary(),entry.description,result.passed()};
         if (std::any_of(installed.begin(),installed.end(),[&](const auto& p){return !_wcsicmp(p.id.c_str(),row.name.c_str());}))
             row.issue=L"Already installed";
     }

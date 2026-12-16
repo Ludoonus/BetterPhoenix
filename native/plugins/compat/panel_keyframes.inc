@@ -91,9 +91,7 @@ R"KEYFRAMES(
             const shift=translation(value,item.fs);
             if (shift && (!shift[4] || item.pointer==="none")) return shift;
         } else if (key==="filter") {
-            const m=/^brightness\((\d*\.?\d+)(%)?\)$/.exec(value);
-            if (m) return Math.min(8,Number(m[1])/(m[2]?100:1));
-            if (value==="none") return 1;
+            if (item.tag==="IMG" || item.tag==="CANVAS") return imageFilter(value);
         } else if (key==="color" || key==="background-color") {
             return surfaceColor(value,item.fg);
         }
@@ -126,7 +124,7 @@ R"KEYFRAMES(
             const running=paused===null && elapsed<spec.delay+spec.time*spec.count;
             for (const key of def.keys) {
                 const field=key==="color"?"fg":key==="background-color"?"background":
-                    key==="filter"?"brightness":key==="transform"?"shift":key;
+                    key==="filter"?"imageFilter":key==="transform"?"shift":key;
                 const base=item[field] ?? (key==="transform" ? identity : surfaceColor(s["background-color"],item.fg) ?? 0);
                 let left=base,right=base,from=0,to=1,valid=false;
                 for (const [at,value] of def.tracks[key]) {
@@ -141,7 +139,7 @@ R"KEYFRAMES(
                 if (running) moving=true;
                 if (phase===undefined) continue;
                 const t=to===from ? 0 : progress((phase-from)/(to-from),spec.curve);
-                const mix=key==="transform" ? move : key.endsWith("color") ? mixArgb : scalar;
+                const mix=key==="transform" ? move : key==="filter" ? mixFilters : key.endsWith("color") ? mixArgb : scalar;
                 item[field]=mix(left,right,t);
                 if (key==="color" && running) item.colorMoving=true;
             }

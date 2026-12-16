@@ -68,6 +68,23 @@ inline bool localImages(compat::JsCompatRuntime& probe) {
         !show("object-fit:fill;object-position:100px 0") || !at(10,40,bg) ||
         !show("object-fit:none") || !at(10,22,bg) || !at(36,32,green) ||
         !show("object-fit:scale-down") || !at(10,22,bg) || !at(36,32,green)) return false;
+    const auto nearColor=[&](int x,int y,uint32_t expected) {
+        uint32_t actual{};
+        std::memcpy(&actual,frame.data()+4*(y*320+x),4);
+        for (unsigned shift:{0,8,16,24})
+            if (std::abs(int((actual>>shift)&255)-int((expected>>shift)&255))>1) return at(x,y,expected);
+        return true;
+    };
+    if (!show("filter:invert(1)") || !at(10,10,0xff00dfff) || !at(70,40,bg) ||
+        !show("filter:grayscale(100%)") || !nearColor(10,10,0xff4d4d4d) ||
+        !show("filter:sepia()") || !nearColor(10,10,0xff7d6f57) ||
+        !show("filter:brightness(0) invert()") || !at(50,55,0xffffffff) ||
+        !show("filter:invert() brightness(0)") || !at(50,55,0xff000000) ||
+        !show("filter:opacity(0)") || !at(10,10,bg) ||
+        !show("--tone:invert(100%);filter:var(--tone) saturate(1) hue-rotate(0turn) contrast(100%);object-fit:cover;border-radius:35%") ||
+        !at(1,1,bg) || !at(10,40,0xffee22cc) ||
+        !show("filter:brightness(0) blur(2px)") || !at(10,10,red)) return false;
+    std::puts("PASS native image filters, rounded textures, alpha, variables, order and unsupported-list fallback");
     if (probe.debugRun("imageProbe.revoke();true")!="true" || !show("") || !at(30,40,bg) ||
         probe.debugRun("imageProbe.data();true")!="true" || !show("") || !at(30,40,green) ||
         probe.debugRun("imageProbe.broken();true")!="true" || !show("") || !at(30,40,bg) ||

@@ -141,8 +141,11 @@ R"STYLE(    const declarationsByView=new WeakMap();
         "maxWidth maxHeight opacity transform transition transitionProperty transitionDuration transitionTimingFunction "+
         "transitionDelay color background backgroundColor backgroundImage backgroundSize backgroundPosition "+
         "backgroundPositionX backgroundPositionY border borderWidth borderRadius borderColor boxShadow "+
+        "borderTopLeftRadius borderTopRightRadius borderBottomRightRadius borderBottomLeftRadius "+
         "padding paddingLeft paddingRight paddingTop paddingBottom margin marginLeft marginRight marginTop marginBottom "+
-        "fontSize fontWeight lineHeight textAlign overflow pointerEvents zIndex flex flexDirection alignItems "+
+        "paddingBlock paddingInline paddingBlockStart paddingBlockEnd paddingInlineStart paddingInlineEnd "+
+        "marginBlock marginInline marginBlockStart marginBlockEnd marginInlineStart marginInlineEnd "+
+        "fontSize fontWeight lineHeight textAlign textTransform overflow pointerEvents zIndex flex flexDirection alignItems "+
         "justifyContent gap filter").split(" "));
     class CSSStyleDeclaration {
         constructor(node,computed=false) {

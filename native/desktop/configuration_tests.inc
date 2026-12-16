@@ -36,7 +36,10 @@ void verifyConfiguration(const fs::path& exe,bool migrate=false) {
     };
     if (migrate) {
         const auto backup=root/L"Backup.json";
-        std::ofstream(backup)<<R"json({"settings":{"plugins":{"TextReplace":{"enabled":true,"stringRules":[{"find":"brb","replace":"be right back","onlyIfIncludes":"","name":""}]}}},"quickCss":":root{--accent:#112233}"})json";
+        const std::string key="Lvencord.settings.v1";
+        const std::wstring owner=L"js:TextReplace";
+        addon::Store(data).insertMissing({{owner,{{key,R"({"regexRules":[]})"}}}});
+        std::ofstream(backup)<<R"json({"settings":{"plugins":{"TextReplace":{"enabled":true,"regexRules":[{"find":"wrong"}],"stringRules":[{"find":"brb","replace":"be right back","onlyIfIncludes":"","name":""}]}}},"quickCss":":root{--accent:#112233}"})json";
         const auto bytes=pluginBytes(backup);
         const Model model(data);
         click(app,107);
@@ -46,6 +49,9 @@ void verifyConfiguration(const fs::path& exe,bool migrate=false) {
         require(send(control(app,874),LB_GETSELCOUNT)==1 && workers(app,exe).empty(),"Backup started a worker");
         click(app,878);
         wait(app,disabled,"Import did not leave Vencord off");
+        const auto record=addon::Store(data).load(owner).at(key);
+        require(record.starts_with(R"({"regexRules":[],)") && record.find("wrong")==std::string::npos &&
+            record.find("be right back")!=std::string::npos,"Vencord merge lost local settings or missing rules");
         require(model.load().quickCss.empty(),"Plugin settings changed Quick CSS");
         click(app,105);
         chooseTestFile(app,821,backup);
@@ -116,6 +122,98 @@ void verifyConfiguration(const fs::path& exe,bool migrate=false) {
     }
     if (migrate) std::puts("PASS Vencord backup in original disabled editor after restart and separate Quick CSS preview and save");
     else std::puts("PASS disabled original Vencord editor consent, native input, saved rules, fresh process, worker exit and unchanged source");
+}
+
+void verifyLibraryProfiles(const fs::path& exe) {
+    ConfigurationApartment initialized;
+    const auto root=fs::current_path()/L"library-profiles",data=root/L"data";
+    const auto backup=root/L"Groups.config.json",source=data/L"plugins/Groups.plugin.js";
+    require(fs::create_directory(root) && fs::create_directories(source.parent_path()),"Use an empty profile test folder");
+    std::ofstream(source)<<R"JS(/** @name Groups */
+if (!window.BDFDB_Global || !window.BDFDB_Global.started) throw Error("Missing settings provider");
+const [Plugin,lib]=window.BDFDB_Global.PluginUtils.buildPlugin({});
+module.exports=class extends Plugin {
+    onLoad(){this.defaults={display:{compact:{value:false}}};}
+    onStart(){throw Error("A settings import must not start a plugin");}
+    getSettingsPanel() {
+        return lib.PluginUtils.createSettingsPanel(this,{children:()=>[
+            lib.ReactUtils.createElement(lib.LibraryComponents.SettingsSaveItem,{
+                type:"Switch",plugin:this,keys:["display","compact"],label:"Compact rows",value:this.settings.display.compact})
+        ]});
+    }
+};
+)JS";
+    std::ofstream(backup)<<R"({"all":{"display":{"compact":false}},"10000000000000004321":{"display":{"compact":true,"future":42}}})";
+    const auto original=pluginBytes(source),saved=pluginBytes(backup);
+    Model(data).save(preset(0));
+    OwnedApp app;
+    launch(app,exe,data,{},{},PluginWindows::Automatic);
+    click(app,107);
+    chooseTestFile(app,920,backup);
+    wait(app,[&]{return IsWindowVisible(GetDlgItem(app.window,874)) && IsWindowEnabled(control(app,877)) &&
+        !IsWindowVisible(control(app,920));},"No account profile review");
+    const auto list=control(app,874);
+    require(send(list,LB_GETCOUNT)==2 && !send(list,LB_GETSELCOUNT) && !IsWindowEnabled(control(app,878)) &&
+        workers(app,exe).empty(),"A profile was selected automatically or a worker was started");
+    click(app,875);
+    require(!send(list,LB_GETSELCOUNT),"Select all picked an account");
+    const auto choose=[&](int index) {
+        send(list,LB_SETCARETINDEX,index,FALSE);
+        send(list,LB_SETSEL,TRUE,index);
+        send(app.window,WM_COMMAND,MAKEWPARAM(874,LBN_SELCHANGE),reinterpret_cast<LPARAM>(list));
+        require(send(list,LB_GETSELCOUNT)==1 && send(list,LB_GETSEL,index)>0 && IsWindowEnabled(control(app,878)),
+            "Choosing a profile must replace the other selection");
+    };
+    const auto length=send(list,LB_GETTEXTLEN,0);
+    require(length>0 && length<512,"Missing profile label");
+    std::wstring label(static_cast<size_t>(length)+1,wchar_t{});
+    require(send(list,LB_GETTEXT,0,reinterpret_cast<LPARAM>(label.data()))==length &&
+        label.find(L"10000000000000004321")==label.npos,"Profile label must mask the identifier");
+    const int account=label.find(L"4321")!=label.npos ? 0 : 1;
+    choose(1-account);
+    choose(account);
+    click(app,875);
+    require(send(list,LB_GETSELCOUNT)==1 && send(list,LB_GETSEL,account)>0,"Lost the chosen profile");
+    click(app,878);
+    const auto inactive=[&]{return IsWindowVisible(control(app,818)) && IsWindowEnabled(control(app,818)) &&
+        text(control(app,811))==L"Enable" && workers(app,exe).empty();};
+    wait(app,inactive,"The import did not leave the plugin disabled");
+    const auto findEditor=[&] {
+        click(app,104);
+        searchSettings(app,L"Groups configure");
+        require(IsWindowVisible(control(app,891)) && IsWindowEnabled(control(app,891)) &&
+            text(control(app,890))==L"Go to plugin" && workers(app,exe).empty(),
+            "Find did not offer a safe shortcut to the installed editor");
+    };
+    findEditor();
+    answerPrompt(app,891,L"Configure plugin",source.filename().c_str(),IDNO);
+    wait(app,inactive,"Declining Configure from Find changed the disabled plugin");
+    require(!IsWindowVisible(control(app,891)),"Find action leaked onto the Plugins page");
+    findEditor();
+    answerPrompt(app,891,L"Configure plugin",source.filename().c_str(),IDYES);
+    std::vector<ProcessRef> children;
+    wait(app,[&]{children=workers(app,exe);return children.size()==1;},"No settings-only worker");
+    const auto pid=GetProcessId(children.front().get());
+    HWND dialog{};
+    wait(app,[&]{return (dialog=configurationPanel(pid,app.window)) &&
+        text(control(app,700))==L"Editing settings. The plugin is still off.";},"No library settings window");
+    auto [reader,child]=findDialogControl(dialog,L"Compact rows");
+    const auto checked=[&](bool value) {
+        VARIANT state{};
+        return reader->get_accState(child,&state)==S_OK && state.vt==VT_I4 && !!(state.lVal&STATE_SYSTEM_CHECKED)==value;
+    };
+    require(checked(true) && reader->accDoDefaultAction(child)==S_OK,"Configure did not read the selected profile");
+    wait(app,[&]{return checked(false);},"Imported option did not change");
+    reader.Reset();
+    send(dialog,WM_CLOSE);
+    wait(app,[&]{return !IsWindow(dialog) && inactive() && WaitForSingleObject(children.front().get(),0)==WAIT_OBJECT_0;},
+        "The library settings worker did not exit");
+    close(app);
+    const auto values=addon::Store(data).load(L"js:Groups");
+    const auto updated=winrt::Windows::Data::Json::JsonObject::Parse(wide(values.at(R"(D["Groups","BDFDB/display"])")));
+    require(!updated.GetNamedBoolean(L"compact") && updated.GetNamedNumber(L"future")==42 &&
+        pluginBytes(source)==original && pluginBytes(backup)==saved,"A settings change lost a sibling or changed the originals");
+    std::puts("PASS shared and account settings, exclusive choice, imported disabled switch, update and preserved originals");
 }
 
 void verifyDisabledDemo(const fs::path& exe) {

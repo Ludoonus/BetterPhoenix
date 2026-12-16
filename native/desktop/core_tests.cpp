@@ -362,6 +362,9 @@ void testLocalLibraries(const fs::path& root) {
         rows[3].kind==Kind::quickCss && rows[3].name.ends_with(L"canary"),"Incorrect BetterDiscord file grouping");
     require(rows[4].files==lib::Paths{vc/L"themes/alpha.css",vc/L"themes/Winter.theme.css"} &&
         rows[5].kind==Kind::enabled && rows[6].kind==Kind::preferences && rows[7].kind==Kind::quickCss,"Vencord files or ordering incorrect");
+    require(rows[0].name.ends_with(L"(1)") && rows[4].name.ends_with(L"(2)") &&
+        !rows[5].name.ends_with(L"(1)") && !rows[6].name.ends_with(L"(1)"),
+        "A single settings file is not a count of plugins");
     for (const auto& row:rows) lib::validate(row.files);
     require(read(script)=="not executable","Discovery modified a plugin");
     fs::remove(script);
@@ -418,6 +421,39 @@ void testPluginPreferences(const fs::path& root) {
         "Vencord import is scoped to settings without switches, account or global preferences");
     require(!prefs::inspect(work,{bd,vc},plugins).front().ready() && !prefs::inspect(work,{vc},plugins).front().ready(),
         "Existing preferences win on retry");
+    const auto lib=files/L"Sections.config.json",plain=files/L"Direct.config.json";
+    auto sections=make(L"Sections",false);
+    sections.librarySettings=true;
+    plugins.push_back(sections);
+    plugins.push_back(make(L"Direct",false));
+    const std::string display=R"(D["Sections","BDFDB/display"])";
+    write(lib,R"({"display":{"compact":true,"future":5}})");
+    const auto legacy=prefs::inspect(work,{lib},plugins);
+    require(legacy.size()==1 && legacy[0].ready() && legacy[0].settings->data.contains(display) &&
+        !legacy[0].chooseProfile,"Legacy library sections need the editor namespace");
+    write(lib,R"({"all":{"display":{"compact":true},"enabled":true,"auth":{"password":"ignore"}}})");
+    write(plain,read(lib));
+    const auto shared=prefs::inspect(work,{lib,plain},plugins);
+    require(shared.size()==2 && shared[0].ready() && shared[0].settings->data.size()==1 &&
+        shared[0].settings->data.contains(display) && !shared[0].chooseProfile && !shared[1].ready(),
+        "Unsafe nested sections or switches escaped filtering");
+    write(plain,R"({"all":{"compact":true}})");
+    const auto directAll=prefs::inspect(work,{plain},plugins);
+    require(directAll[0].ready() && directAll[0].settings->data.contains(R"(D["Direct","all"])"),
+        "An ordinary plugin's key named all was unwrapped");
+    write(lib,R"({"10000000000000001234":{"display":{"compact":false}},"all":{"display":{"compact":true}}})");
+    const auto scoped=prefs::inspect(work,{lib,lib},plugins);
+    require(scoped.size()==3 && scoped[0].chooseProfile && scoped[1].chooseProfile &&
+        scoped[0].ready() && scoped[1].ready() && !scoped[2].ready() &&
+        scoped[0].name.find(L"10000000000000001234")==std::wstring::npos &&
+        scoped[1].name.find(L"10000000000000001234")==std::wstring::npos,"Profile choice and masked labels");
+    rejects([&]{prefs::apply(work,{scoped[0].settings,scoped[1].settings},plugins);},"Merging two profiles");
+    require(db.load(L"js:Sections").empty(),"A partial profile was committed");
+    const size_t chosen=scoped[0].name.ends_with(L"1234") ? 0u : 1u;
+    prefs::apply(work,{scoped[chosen].settings},plugins);
+    const auto selectedProfile=db.load(L"js:Sections");
+    require(selectedProfile.size()==1 && selectedProfile.at(display)==R"({"compact":false})" &&
+        !prefs::inspect(work,{lib},plugins).front().ready(),"The selected profile or the existing settings changed");
     const auto direct=files/L"settings.json",bad=files/L"bad.json",missing=files/L"Different.config.json";
     write(direct,R"({"plugins":{"Running":{"enabled":false,"flag":true,"__proto__":{},"list":[{"constructor":"ignore"}]}}})");
     write(missing,original);
@@ -445,6 +481,72 @@ void testPluginPreferences(const fs::path& root) {
     require(db.load(first)==after && db.load(second)==values,"Rollback includes earlier owners");
     rejects([&]{db.insertMissing({{first,{{"x",std::string(addon::maxValue+1,'0')}}}});},"Preference quota");
     require(db.load(first)==after,"Preference quota failure leaves data intact");
+
+    auto alias=make(L"Display name",false);
+    alias.entryFile=work/L"plugins/On  Disk.plugin.js";
+    const auto named=files/L"On--Disk.config.json";
+    write(named,R"({"sort":"custom","enabled":true})");
+    const auto imported=prefs::inspect(work,{named},{alias});
+    const auto key=R"(D["On--Disk","sort"])";
+    require(imported.front().ready() && imported.front().settings->count==1 &&
+        imported.front().settings->plugin==alias.id && imported.front().settings->data.at(key)==R"("custom")",
+        "Match BdApi.Data(meta.slug, key) using the exact filename slug");
+    auto conflict=make(L"On--Disk",false);
+    require(!prefs::inspect(work,{named},{alias,conflict}).front().ready() &&
+        !prefs::inspect(work,{named},{conflict,alias}).front().ready(),"Do not guess between plugin names and slugs");
+    conflict.id=L"Another name";
+    require(!prefs::inspect(work,{named},{alias,conflict}).front().ready(),"Ambiguous filename slug");
+    alias.librarySettings=true;
+    require(!prefs::inspect(work,{named},{alias}).front().ready(),"Library profile keys use the declared identity");
+    alias.librarySettings=false;
+    prefs::apply(work,{imported.front().settings},{alias});
+    require(db.load(L"js:Display name").at(key)==R"("custom")" && db.load(L"js:On--Disk").empty(),
+        "Slug determines the key but never the owner");
+
+    const auto existing=std::string(R"({ "tint": "kept", "extra":9007199254740993, "x":"\u0026", "choice":null })")+"\r\n";
+    const auto merged=files/L"More.json";
+    write(merged,R"({"plugins":{"Sunny":{"tint":"new","choice":3,"font":25,"enabled":true,"apiKey":"skip","view":{"left":true}}}})");
+    const auto replace=[&](std::string value) {
+        const auto current=db.load(second);
+        addon::Values next;
+        if (!value.empty()) next.emplace(prefs::vencordKey,std::move(value));
+        require(db.save(second,current,next),"Prepare an existing Vencord settings record");
+    };
+    replace(existing);
+    const auto changes=prefs::inspect(work,{merged},plugins);
+    const auto more=changes[0].settings;
+    require(changes.size()==1 && changes[0].ready() && more->count==2 && more->priorVencord==existing,
+        "Only absent top-level Vencord options are offered");
+    const auto before=db.load(first);
+    write(bd,R"({"never":true})");
+    const auto extra=prefs::inspect(work,{bd},plugins).front().settings;
+    for (auto changed:{"{}", ""}) {
+        replace(changed);
+        const auto current=db.load(second);
+        rejects([&]{prefs::apply(work,{extra,more},plugins);},"Stale or deleted Vencord settings must cancel the whole import");
+        require(db.load(first)==before && db.load(second)==current,"Stale reviewed merge rolled back earlier plugins");
+    }
+    for (auto invalid:{"[]","null","0","{","{\"a\":1}junk"}) {
+        replace(invalid);
+        require(!prefs::inspect(work,{merged},plugins).front().ready(),"Never overwrite an invalid saved record");
+    }
+    replace(existing);
+    prefs::apply(work,{more},plugins);
+    const auto saved=db.load(second).at(prefs::vencordKey);
+    const auto obj=JsonObject::Parse(wide(saved));
+    require(saved.starts_with(existing.substr(0,existing.rfind('}'))) && saved.ends_with("}\r\n") &&
+        obj.Size()==6 && obj.GetNamedNumber(L"font")==25 && obj.GetNamedObject(L"view").GetNamedBoolean(L"left") &&
+        obj.GetNamedString(L"tint")==L"kept" && obj.GetNamedValue(L"choice").ValueType()==JsonValueType::Null &&
+        !prefs::inspect(work,{merged},plugins).front().ready(),"Save missing fields once and preserve all prior bytes");
+    replace(" {  } ");
+    const auto blank=prefs::inspect(work,{merged},plugins).front().settings;
+    prefs::apply(work,{blank},plugins);
+    require(JsonObject::Parse(wide(db.load(second).at(prefs::vencordKey))).Size()==4,
+        "Merge into an empty Vencord object without a leading comma");
+    replace("{\"pad\":\""+std::string(addon::maxValue-10,'a')+"\"}");
+    require(!prefs::inspect(work,{merged},plugins).front().ready(),"Merged record respects the 64 KiB quota");
+    rejects([&]{db.writeReviewed({{first,{{"new","x"}}}},{{first,{{"different","y"}}}});},
+        "A comparison key must be part of the reviewed write");
 }
 
 void testMixedImports(const fs::path& root) {
@@ -2167,7 +2269,47 @@ void testQuickCss(const fs::path& root) {
             borders.panelCss.find("border-left-color:#123!important")!=std::string::npos &&
             borders.panelCss.find("border-color:currentColor transparent #abc rgba(")!=std::string::npos,
             "Border shorthand, functional colors, per-side cascade and hover rule");
-    for (auto bad : {"border:2px 1px solid","border:none solid","border:solid red blue","border:solid -1px",
+    const auto artwork=quick_css::compile(base,R"CSS(
+        :root{--tone:saturate(.5) hue-rotate(.5turn);--strength:60%}
+        img{filter:var(--tone) grayscale(var(--strength,75%)) invert(.4) opacity(.5)}
+        canvas{filter:sepia() contrast(calc(1 + .2)) brightness(125%);transition:filter .2s}
+    )CSS");
+    require(!artwork.skipped && !artwork.panelLimited && artwork.panelSelectors==3 &&
+        artwork.panelCss.find("--tone:saturate(.5) hue-rotate(.5turn);")!=std::string::npos &&
+        artwork.panelCss.find("filter:var(--tone) grayscale(var(--strength,75%))")!=std::string::npos,
+        "Shared CSS image effects lost a list, variable or unit");
+    for (auto bad:{"sepia() url(external)","blur(3px)","saturate(-2)","invert(20deg)","contrast(9)",
+                  "var(--tone,url(external))","hue-rotate(50%)","brightness(var(--x,))",
+                  "sepia() invert() invert() invert() invert() invert() invert() invert() invert()"})
+        rejects([&]{quick_css::compile(base,std::string("img{filter:")+bad+"}");},"Invalid filter list");
+    const auto textFlow=quick_css::compile(base,R"CSS(
+        .row{margin-inline-start:-2px;margin-inline-end:1em;padding-inline-start:7px;padding-inline-end:var(--space);
+             padding-block-start:2px;padding-block-end:3px;margin-block-start:1%;margin-block-end:4px;
+             line-height:1.4;text-transform:capitalize;text-align:end}
+        .row em{line-height:normal;text-align:start}
+    )CSS");
+    require(!textFlow.panelLimited && !textFlow.skipped && textFlow.panelSelectors==2 &&
+        textFlow.panelCss.find("line-height:1.4;")!=std::string::npos &&
+        textFlow.panelCss.find("padding-inline-end:var(--space);")!=std::string::npos &&
+        textFlow.panelCss.find("text-transform:capitalize;")!=std::string::npos,
+        "Logical longhands, inherited number, capitalization and horizontal flow");
+    for (auto bad:{"line-height:-1","line-height:18","line-height:1.2.4","margin-inline-start:1px 2px",
+                  "padding-block-end:-2px","padding-inline-top:3px","text-transform:title","text-align:auto"})
+        rejects([&]{quick_css::compile(base,std::string(".item{")+bad+"}");},"Invalid logical spacing or line box");
+    const auto corners=quick_css::compile(base,R"CSS(
+        :root{--corners: 6px 2px 0 4px / 12px 3px}
+        .item{border-radius:var(--corners);border-top-left-radius:5% 17px!important;
+            border-bottom-right-radius:calc(20px / 2);border-top-right-radius:0}
+    )CSS");
+    require(!corners.panelLimited && !corners.skipped && corners.panelSelectors==2 &&
+        corners.panelCss.find("border-radius:var(--corners)")!=std::string::npos &&
+        corners.panelCss.find("border-top-left-radius:5% 17px!important")!=std::string::npos &&
+        corners.panelCss.find("border-bottom-right-radius:calc(20px / 2)")!=std::string::npos,
+        "CSS corner shorthand and per-axis lengths");
+    for (auto bad : {"border-radius:1px 2px 3px 4px 5px","border-radius:12px /","border-radius:/ 4px",
+                     "border-radius:2px / 4px / 6px","border-radius:1px -1px","border-top-right-radius:2px 8px 4px",
+                     "border-top-left-radius:4px / 2px","border-bottom-left-radius:url(foo)","border-radius:var(radius)",
+                     "border:2px 1px solid","border:none solid","border:solid red blue","border:solid -1px",
                      "border-right:solid 12%","border-width:solid","border-left-width:1px 3px",
                      "border-style:dotted","border-color:red green blue red blue","border-color:url(foo)",
                      "border-top-color:#000 solid","border-top:var(--broken, 1px broken)",
@@ -2276,6 +2418,9 @@ void testQuickCss(const fs::path& root) {
             theme.layers={{theme_library::imported(theme_source::read(source)),true}};
             return quick_css::compileProfile(theme);
         };
+        const auto compact=apply(".a,.a,:is(.a,.b),.b, :is(.a,.b) {color:red;} .a{color:blue;}");
+        require(compact.panelSelectors==5 && compact.panelCss.find(".a,:is(.a,.b),.b{color:#ff0000;}\n.a{color:#0000ff;}")!=std::string::npos,
+            "Repeated theme arms consumed a slot, split a function, or collapsed separate cascade rules");
         const auto fit=apply(first+badge+middle+last);
         const auto& all=fit.panelCss;
         require(!fit.panelLimited && !fit.decorationsOmitted && fit.panelSelectors==6 &&
@@ -2296,6 +2441,20 @@ void testQuickCss(const fs::path& root) {
             view.selectors[0].name==L".first" && view.selectors[1].name==L".extra0" &&
             view.selectors.back().name==L".own::after" && view.sheet==panel_inspection::revision(clipped.panelCss),
             "Decoration omission shifted live inspection positions");
+        const auto nearLimit=fullDecorated.substr(0,fullDecorated.rfind(".extra"));
+        const auto rounded=apply(nearLimit+".round{border-radius:2px 8px;}"+middle+last);
+        require(!rounded.panelLimited && rounded.decorationsOmitted && rounded.panelSelectors==maxPanelSelectors &&
+            rounded.panelCss.find(".round")==std::string::npos &&
+            rounded.panelCss.find(".item:empty")!=std::string::npos && rounded.panelCss.find(".own::after")!=std::string::npos,
+            "An optional corner rule displaced generated content or Quick CSS");
+        const auto inspected=theme_report::inspect(theme);
+        require(inspected.selectorCount==maxPanelSelectors && inspected.selectors.size()==maxPanelSelectors &&
+            inspected.selectors[1].name==L".item:empty::before" && inspected.selectors.back().name==L".own::after" &&
+            inspected.sheet==panel_inspection::revision(rounded.panelCss),"Incorrect inspector order after trimming corners");
+        const auto nested=apply(".tile{border-radius:5px 10px;& .child{padding:1px;}color:#fff;}");
+        require(!nested.decorationsOmitted && nested.panelSelectors==4 &&
+            nested.panelCss.find("border-radius:")<nested.panelCss.find(".tile .child") &&
+            nested.panelCss.find(".tile .child")<nested.panelCss.find("color:#fff"),"Mixed rule order changed");
         std::string large=first;
         for (unsigned n=0;n<250;++n) large+=".stamp:after{content:'"+std::string(410,'x')+"';}";
         const auto bytes=apply(large+last);

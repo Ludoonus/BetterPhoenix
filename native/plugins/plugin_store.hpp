@@ -114,19 +114,32 @@ public:
 
     // Re-read the destination under the write lock. A plugin or editor that
     // saved a setting after preview wins. Never apply half a selection.
-    void insertMissing(const std::map<std::wstring, Values>& changes) {
+    using Batch = std::map<std::wstring, Values>;
+    void insertMissing(const Batch& changes) { writeReviewed(changes,{}); }
+    void writeReviewed(const Batch& changes,const Batch& expected) {
+        for (const auto& [owner,before]:expected) {
+            const auto pending=changes.find(owner);
+            for (const auto& entry:before)
+                if (pending==changes.end() || !pending->second.contains(entry.first))
+                    throw std::runtime_error("Review the settings again.");
+        }
         if (changes.empty()) return;
         exec("BEGIN IMMEDIATE");
         try {
-            Statement put(db_, "INSERT INTO plugin_values_v1(owner,k,v) VALUES(?1,?2,?3)");
+            Statement put(db_, "INSERT OR REPLACE INTO plugin_values_v1(owner,k,v) VALUES(?1,?2,?3)");
+            const Values empty;
             for (const auto& [owner, additions] : changes) {
                 const auto current=load(owner);
-                if (additions.size()>maxEntries-current.size()) throw std::runtime_error("Too many plugin settings.");
+                const auto it=expected.find(owner);
+                const auto& before=it==expected.end() ? empty : it->second;
+                if (additions.size()-before.size()>maxEntries-current.size()) throw std::runtime_error("Too many plugin settings.");
                 size_t bytes=0;
-                for (const auto& [key,value]:current) bytes+=key.size()+value.size();
+                for (const auto& [key,value]:current)
+                    if (!before.contains(key)) bytes+=key.size()+value.size();
                 put.owner(owner);
                 for (const auto& [key,value]:additions) {
-                    if (current.contains(key))
+                    const auto old=before.find(key),now=current.find(key);
+                    if (old==before.end() ? now!=current.end() : (now==current.end() || now->second!=old->second))
                         throw std::runtime_error("A setting changed. Review the files again. Nothing was imported.");
                     if (key.empty() || key.size()>maxKey || value.size()>maxValue ||
                         (bytes+=key.size()+value.size())>maxBytes)

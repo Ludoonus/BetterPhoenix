@@ -2,6 +2,7 @@
 #pragma once
 #include "../plugins/panel_limits.hpp"
 #include "../css_gradient.hpp"
+#include "../css_filters.hpp"
 #include "../css_font.hpp"
 #include "panel_lengths.hpp"
 #include <algorithm>
@@ -627,6 +628,65 @@ inline bool generatedContent(std::string_view text) {
     return parts!=0;
 }
 
+// Only a top-level slash separates the horizontal and vertical radii.
+// Division inside calc() stays part of its original length expression.
+inline bool artworkFilter(const std::string& text) {
+    if (text.find("var(")==text.npos) return background_css::imageFilters(text).has_value();
+    // Validate placeholders before export and the actual list after resolving
+    // custom properties at the element. No external resources are accepted.
+    std::string sample;
+    std::string_view s=text;
+    unsigned count=0,depth=0;
+    while (!s.empty()) {
+        if (s.starts_with("var(")) {
+            if (++count>16) return false;
+            s.remove_prefix(4);
+            const auto end=s.find_first_of(",)");
+            if (end==s.npos || !variable(bp::css::trimToken(s.substr(0,end)))) return false;
+            s.remove_prefix(end);
+            if (s.front()==',') {
+                const auto begin=s;
+                unsigned nested=0;
+                while (!s.empty()) {
+                    if (s.front()=='(') ++nested;
+                    if (s.front()==')') {
+                        if (!nested) break;
+                        --nested;
+                    }
+                    s.remove_prefix(1);
+                }
+                if (s.empty()) return false;
+                auto fallback=bp::css::trimToken(begin.substr(1,begin.size()-s.size()-1));
+                if (fallback.empty() || fallback.find("var(")!=fallback.npos) return false;
+                sample+=fallback;
+            } else sample+=depth ? "0" : "brightness(1)";
+            s.remove_prefix(1);
+            continue;
+        }
+        if (s.front()=='(') ++depth;
+        if (s.front()==')') { if (!depth) return false; --depth; }
+        sample+=s.front();
+        s.remove_prefix(1);
+    }
+    return !depth && background_css::imageFilters(sample).has_value();
+}
+
+inline bool cornerLengths(std::string_view text) {
+    unsigned depth=0;
+    for (size_t i=0;i<text.size();++i) {
+        if (text[i]=='(') ++depth;
+        else if (text[i]==')') {
+            if (!depth) return false;
+            --depth;
+        } else if (!depth && text[i]=='/') {
+            const auto x=phoenix_theme::TrimAscii(std::string(text.substr(0,i)));
+            const auto y=phoenix_theme::TrimAscii(std::string(text.substr(i+1)));
+            return LengthReader(x).list(4,false) && LengthReader(y).list(4,false);
+        }
+    }
+    return !depth && LengthReader(text).list(4,false);
+}
+
 inline std::string value(const std::string& key,const std::string& text,unsigned depth) {
     if (text.empty() && variable(key)) return " ";
     if (text.empty() || text.size()>512 || depth>12) return {};
@@ -664,8 +724,10 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     if (key=="object-position") return objectPosition(text) ? text : "";
     if (key=="object-fit") return text=="fill" || text=="cover" || text=="contain" ||
         text=="none" || text=="scale-down" ? text : "";
-    if (key=="text-align") return text=="center" || text=="right" || text=="left" ? text : "";
-    if (key=="text-transform") return text=="uppercase" || text=="lowercase" || text=="none" ? text : "";
+    if (key=="text-align") return text=="center" || text=="right" || text=="left" ||
+        text=="start" || text=="end" ? text : "";
+    if (key=="text-transform") return text=="uppercase" || text=="lowercase" ||
+        text=="capitalize" || text=="none" ? text : "";
     if (key=="text-wrap" || key=="text-wrap-mode") return text=="wrap" || text=="nowrap" ? text : "";
     if (key=="white-space")
         return text=="normal" || text=="nowrap" || text=="pre" || text=="pre-wrap" ||
@@ -674,7 +736,11 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     if (key=="font-style") return text=="normal" || text=="italic" || text=="oblique" ? text : "";
     if (key=="box-shadow" || key=="text-shadow")
         return shadowValue(text,depth,false,key=="text-shadow") ? text : "";
-    if (key.starts_with("border") && key!="border-radius") return borderValue(key,text,depth) ? text : "";
+    if (key=="border-radius") return cornerLengths(text) ? text : "";
+    if (key=="border-top-left-radius" || key=="border-top-right-radius" ||
+        key=="border-bottom-left-radius" || key=="border-bottom-right-radius")
+        return LengthReader(text).list(2,false) ? text : "";
+    if (key.starts_with("border")) return borderValue(key,text,depth) ? text : "";
     if (key=="top" || key=="right" || key=="bottom" || key=="left")
         return (text=="auto" || LengthReader(text).list()) ? text : "";
     if (key=="position") return text=="relative" || text=="absolute" || text=="static" ? text : "";
@@ -688,14 +754,11 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
         const auto result=std::from_chars(text.data(),end,n);
         return result.ec==std::errc{} && result.ptr==end && n>=-32768 && n<=32767 ? text : "";
     }
-    if (key=="line-height") return LengthReader(text).list(1,false) ? text : "";
+    if (key=="line-height") return text=="normal" || decimal(text,16) ||
+        LengthReader(text).list(1,false) ? text : "";
     if (key=="opacity") return ratio(text,1) ? text : "";
     if (key=="text-decoration") return text=="none" || text=="underline" ? text : "";
-    if (key=="filter") {
-        if (text=="none") return text;
-        return text.starts_with("brightness(") && text.ends_with(')') &&
-            ratio(std::string_view(text).substr(11,text.size()-12),8) ? text : "";
-    }
+    if (key=="filter") return artworkFilter(text) ? text : "";
     if (key=="animation" || key=="animation-name" || key=="animation-duration" ||
             key=="animation-delay" || key=="animation-direction" || key=="animation-fill-mode" ||
             key=="animation-iteration-count" || key=="animation-play-state" || key=="animation-timing-function") {
@@ -718,12 +781,16 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     const bool edge=(key.starts_with("padding-") || key.starts_with("margin-")) &&
         (key.ends_with("-left") || key.ends_with("-right") || key.ends_with("-top") || key.ends_with("-bottom")) &&
         key.find('-',key.find('-')+1)==key.npos;
-    const bool size=spacing || edge || key=="width" || key=="height" || key=="font-size" ||
-        key=="border-radius";
+    const bool logical=key=="margin-block-start" || key=="margin-block-end" ||
+        key=="margin-inline-start" || key=="margin-inline-end" ||
+        key=="padding-block-start" || key=="padding-block-end" ||
+        key=="padding-inline-start" || key=="padding-inline-end";
+    const bool size=spacing || edge || logical || key=="width" || key=="height" || key=="font-size";
     const bool image=key=="background-image";
     if (!custom && !content && !ink && !vectorMetric && !image && !size && key!="font-weight") return {};
     if (size) return LengthReader(text).list(spacing ? 4 : 1,key.starts_with("margin")) ? text : "";
     if (custom && channels(text)) return text;
+    if (custom && text.find('(')!=text.npos && !text.starts_with("var(") && artworkFilter(text)) return text;
     if (custom && (key.find("font")!=key.npos || text.find_first_of(",\"'")!=text.npos) &&
         bp::css::fonts::Families{}.read(text,true)) return text;
     if (text.starts_with("var(") && text.ends_with(')')) {
@@ -755,6 +822,6 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     if (key=="font-weight")
         return text=="bold" || text=="normal" ||
             (text.size()==3 && text[0]>='1' && text[0]<='9' && text.substr(1)=="00") ? text : "";
-    return custom && LengthReader(text).list(1,true,true) ? text : "";
+    return custom && (LengthReader(text).list(1,true,true) || cornerLengths(text)) ? text : "";
 }
 } // namespace bp::quick_css::panel

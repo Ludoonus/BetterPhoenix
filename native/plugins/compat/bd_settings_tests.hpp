@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "panel_access.hpp"
 #include <commctrl.h>
 #include <oleacc.h>
 #include <wrl/client.h>
@@ -10,7 +11,7 @@ struct SettingControl {
     RECT box{};
     long role{}, state{};
 };
-inline bool findSetting(compat::JsCompatRuntime& runtime, const wchar_t* name, SettingControl& control) {
+inline bool findSetting(compat::JsCompatRuntime& runtime, const wchar_t* name, SettingControl& control, bool activate=false) {
     const auto window=runtime.keyboardPanel();
     Microsoft::WRL::ComPtr<IAccessible> reader;
     if (!window || FAILED(AccessibleObjectFromWindow(window,static_cast<DWORD>(OBJID_CLIENT),IID_PPV_ARGS(&reader)))) return false;
@@ -31,6 +32,20 @@ inline bool findSetting(compat::JsCompatRuntime& runtime, const wchar_t* name, S
             role.vt!=VT_I4 || state.vt!=VT_I4 || reader->accLocation(&x,&y,&w,&h,child)!=S_OK)
             return false;
         control={{x-offset.left,y-offset.top,x-offset.left+w,y-offset.top+h},role.lVal,state.lVal};
+        if (activate) {
+            RECT client{};
+            if (!GetClientRect(window,&client)) return false;
+            // The first native action brings an off-screen choice into view.
+            const int actions=control.box.top<0 || control.box.bottom>client.bottom ? 2 : 1;
+            for (int i=0;i<actions;++i) {
+                if (reader->accDoDefaultAction(child)!=S_OK) return false;
+                MSG message{};
+                const auto action=compat::panel::accessAction;
+                if (!PeekMessageW(&message,window,action,action,PM_REMOVE)) return false;
+                DispatchMessageW(&message);
+                runtime.tick();
+            }
+        }
         return true;
     }
     return false;
@@ -561,6 +576,7 @@ if (!group || group.Heading!==Fields.Heading || !Slider || Slider!==Fields.Slide
     throw Error("missing component source or exported identity");
 function Panel(){
     const [active,set]=r.useState(()=>Data.load("enabled")??false);
+    const [selected,select]=r.useState(1);
     return h(Fields.FieldSet,{label:"Editor",contentGap:4},
         h(Forms.FormItem,{title:"System colors",required:true},
             h(Fields.Switch,{checked:active,onChange:value=>{
@@ -573,8 +589,8 @@ function Panel(){
         h(Fields.SwitchItem,{disabled:true,value:true,note:"Inherited",hideBorder:true},"Pinned"),
         h(Slider,{minValue:0,maxValue:4,initialValue:2,markers:[0,2,4],stickToMarkers:true,
             "aria-label":"Spacing",onMarkerRender:n=>"Level "+n,onValueChange:n=>{globalThis.spacing=n}}),
-        h(Fields.RadioGroup,{value:1,options:[{name:"Left",value:1},{name:"Right",value:2}],
-            onChange:option=>{globalThis.selected=option.value;}}),
+        h(Fields.RadioGroup,{value:selected,options:[{name:"Left",value:1},{name:"Middle",value:0,disabled:true},{name:"Right",value:2}],
+            onChange:option=>{select(option.value); (globalThis.changes??=[]).push(option.value);}}),
         h(Flex,{justify:Flex.Justify.END},
             h(Button.Link,{"aria-label":"Apply",onClick:()=>{globalThis.applied=true;}},"Apply")));
 }
@@ -607,7 +623,25 @@ module.exports={
             return true;
         };
         if (!press("System colors") || !switchState(runtime,L"System colors",pass==0)) return fail("toggle");
-        if (!press("Right") || runtime.debugRun("selected===2")!="true") return fail("option");
+        const auto here=[&](const char* label) {
+            return runtime.debugRun("String(document.activeElement?.props?.['aria-label'])")==label;
+        };
+        if (!focusSetting(runtime,"Left")) return fail("selected radio tab stop");
+        dialogKey(runtime,VK_RIGHT);
+        SettingControl left,right;
+        if (!here("Right") || !findSetting(runtime,L"Right",right) || !findSetting(runtime,L"Left",left) ||
+            right.role!=ROLE_SYSTEM_RADIOBUTTON || !(right.state&STATE_SYSTEM_CHECKED) ||
+            (left.state&STATE_SYSTEM_CHECKED)) return fail("radio selection or accessibility");
+        dialogKey(runtime,VK_DOWN);
+        if (!here("Left")) return fail("radio wrap down");
+        dialogKey(runtime,VK_UP);
+        if (!here("Right")) return fail("radio wrap up");
+        dialogKey(runtime,VK_LEFT);
+        if (!here("Left") || runtime.debugRun("changes.join(',')")!="2,1,2,1") return fail("radio callback count");
+        dialogKey(runtime,VK_TAB);
+        if (!here("Apply")) return fail("single radio group tab stop");
+        if (!findSetting(runtime,L"Right",right,true) || runtime.debugRun("changes.join(',')")!="2,1,2,1,2")
+            return fail("explicit accessible radio activation");
         if (runtime.debugRun(R"JS((()=>{
                 const box=document.bpDialog;
                 const heading=box.querySelector(".bp-heading");
@@ -639,6 +673,8 @@ if (!globalThis.BDFDB_Global?.started) {
         onLoad() {
             globalThis.instance=this;
             globalThis.data=L.DataUtils;
+            globalThis.lang=L.LanguageUtils;
+            globalThis.obj=L.ObjectUtils;
             this.defaults={display:{compact:{value:false},tools:{nested:{value:true}}},keys:{open:{value:[]}}};
         }
         onStart(){throw Error("Disabled plugins must not start");}
@@ -674,6 +710,12 @@ if (!globalThis.BDFDB_Global?.started) {
             ordinary.debugRun("ordinary && !globalThis.BDFDB_Global")!="true" || !ordinary.invokeLifecycle("stop"))
             return false;
     }
+    // The importer must write the same key the original library editor
+    // reads. A direct BdApi record of the same name remains independent.
+    addon::Store(workspace).insertMissing({{L"js:section-case",{
+        {R"(D["Sections","BDFDB/display"])",R"({"compact":false,"tools":{"other":4},"future":27})"},
+        {R"(D["Sections","display"])",R"({"compact":true})"}
+    }}});
     for (int pass=0;pass!=3;++pass) {
         compat::JsCompatRuntime runtime(client,{},source);
         runtime.enableSettingsOnly();
@@ -697,9 +739,23 @@ if (!globalThis.BDFDB_Global?.started) {
                 try { data.save(1,instance,"display",key); } catch { ++denied; }
             }
             try { data.save(1,{},"display"); } catch { ++denied; }
-            data.save({tools:{other:4},future:27},instance,"display");
-            return denied===4;
+            return denied===4 && data.load(instance,"display","future")===27 &&
+                data.get(instance,"display","compact")===false && data.get(instance,"display").tools.nested &&
+                data.get(instance).display.tools.nested && data.get(instance,"missing","name")===null &&
+                BdApi.Data.load("Sections","display").compact===true;
         })())JS")) return fail("ownership");
+        if (!pass && !check(R"JS((()=>{
+            const input={x:{value:false},y:{value:3},z:null};
+            return lang.LanguageStringsCheck.FRIENDS && !lang.LanguageStringsCheck.UNSUPPORTED &&
+                !lang.LanguageStringsCheck.toString && lang.LibraryStringsCheck.ascending &&
+                lang.LibraryStrings.descending==="Descending" && lang.LanguageStrings.GROUPS==="Groups" &&
+                obj.is(input) && !obj.is([]) && !obj.is(new Set()) && obj.isEmpty(null) &&
+                obj.get({data:[input]},"data.0.x.value")===false && obj.get(input,"a.b")===null &&
+                obj.get(input,"constructor.name")===null && obj.map(input,"value").y===3 &&
+                obj.filter(input,k=>k==="x",true).x===input.x && obj.filter(input,v=>v?.value===3).y===input.y &&
+                Object.keys(obj.extract(input,["z","x"])).join()==="x" && obj.copy(input)!==input &&
+                !obj.exclude(input,["x"]).x && input.x.value===false;
+        })())JS")) return fail("language and object lookups");
         if (runtime.editSettings({}).find("\"dialog\":true")==std::string::npos) return fail("open");
         runtime.tick();
         if (!switchState(runtime,L"Compact view",pass==1)) return fail("initial state");
@@ -788,6 +844,15 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
                     '<textarea aria-label="Notes" onchange="events.push(event.target.value)">First&#10;&lt;line&gt;</textarea>' +
                     '<button onclick="events.push(this.parentNode.id)">Confirm</button>' +
                     '<select name="Speed"><option value="10">Slow</option><option selected value="25">Fast</option></select></div>';
+                if (mode==="radios") return '<form><fieldset><legend>Size</legend>' +
+                    '<label><input type="radio" name="size" id="small" checked value="small" onchange="events.push(this.value)">Small</label>' +
+                    '<label><input type="radio" name="size" checked id="large" value="large">Large</label>' +
+                    '<label><input type="radio" name="size" disabled>Locked</label>' +
+                    '<label><input type="radio" name="size" id="other" onclick="event.preventDefault()" onchange="events.push(404)">Other</label>' +
+                    '</fieldset><fieldset disabled><input type="search" name="Unused"></fieldset></form>' +
+                    '<form><label><input type="radio" name="size" id="separate" checked>Separate</label>' +
+                    '<input type="search" name="Filter" onchange="events.push(this.value)">' +
+                    '<input type="date" name="Day" value="2026-01-20" onchange="events.push(this.value)"></form>';
                 if (mode==="dynamic") return '<button onclick="' + ['events','push(12)'].join('.') + '">Test</button>';
                 if (mode==="invalid") return "<div><script>events.push(42)</script></div>";
                 if (mode==="broken") return "<div><input type='checkbox'>";
@@ -1107,8 +1172,27 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
             !check("!document.bpDialog && (document.head.childNodes.length===1 && document.head.firstChild.tagName==='LINK') && events.at(-1)==='form'"))
             return fail("unsupported HTML setting");
     }
+    runtime.debugRun("mode='radios'");
+    if (!open() || !check("!document.querySelector('#small').checked && document.querySelector('#large').checked") ||
+        findSetting(runtime,L"Locked",control) || findSetting(runtime,L"Unused",control) ||
+        !focusSetting(runtime,"Large")) return fail("HTML form radio defaults");
+    dialogKey(runtime,VK_RIGHT);
+    if (!check("document.activeElement.id==='other' && !document.activeElement.checked && "
+        "document.querySelector('#large').checked && events.at(-1)==='form'")) return fail("cancel radio input");
+    dialogKey(runtime,VK_DOWN);
+    if (!check("document.activeElement.id==='small' && document.activeElement.checked && "
+        "!document.querySelector('#large').checked && document.querySelector('#separate').checked && "
+        "events.at(-1)==='small'")) return fail("radio forms and change event");
+    dialogKey(runtime,VK_SPACE);
+    if (!check("events.at(-2)==='form' && document.activeElement.checked")) return fail("repeated radio activation");
+    dialogKey(runtime,VK_TAB);
+    if (!check("document.activeElement.id==='separate'") ||
+        !activate("Filter") || !typeSetting(runtime,L"query",VK_RETURN) || !check("events.at(-1)==='query'") ||
+        !findSetting(runtime,L"Day",control) || control.role!=ROLE_SYSTEM_TEXT) return fail("other HTML form controls");
+    dialogKey(runtime,VK_ESCAPE);
+    std::puts("PASS HTML radio scope, defaults, disabled fields, canceled choice, single change, search and date fields");
     runtime.debugRun("mode='custom'");
-    if (!open() || !check("count===11") || !switchState(runtime,L"Custom switch",false) ||
+    if (!open() || !check("count===12") || !switchState(runtime,L"Custom switch",false) ||
         !activate("Custom switch") || !switchState(runtime,L"Custom switch",true) ||
         !activate("Checkbox") || !check("events.at(-1)==='box:true'")) return fail("components");
     if (!activate("Custom number") || !typeSetting(runtime,L"99",VK_RETURN) ||

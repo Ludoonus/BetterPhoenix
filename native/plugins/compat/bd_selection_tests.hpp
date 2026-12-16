@@ -191,19 +191,20 @@ inline bool originalTextActions(HWND client) {
         }
         if (!pass) {
             if (!saveDialog(settings,rect,root/L"bd-text-settings.png")) return fail("original component image");
-            const auto choose=[&](const char* label) {
-                if (!focusSetting(settings,label)) return false;
-                dialogKey(settings,VK_RETURN);
-                return true;
+            const auto choose=[&](const wchar_t* label) {
+                // A nonselected radio option is addressable by name without
+                // activating every intermediate engine on the way to it.
+                SettingControl control;
+                return findSetting(settings,label,control,true);
             };
-            if (!choose("duckduckgo") || settings.debugRun(R"JS(
+            if (!choose(L"duckduckgo") || settings.debugRun(R"JS(
                 document.bpDialog.textContent.includes("Try full option") &&
                 BdApi.Data.load("ADifferentSearch","settings")?.searchEngineName==="startpage"
             )JS")!="true") return fail("preset requires explicit retry");
-            if (!choose("Try full option") || settings.debugRun(R"JS(
+            if (!choose(L"Try full option") || settings.debugRun(R"JS(
                 !document.bpDialog.textContent.includes("Try full option") &&
                 BdApi.Data.load("ADifferentSearch","settings")?.searchEngineName==="duckduckgo"
-            )JS")!="true" || !choose("brave") ||
+            )JS")!="true" || !choose(L"brave") ||
                 settings.debugRun("BdApi.Data.load('ADifferentSearch','settings')?.searchEngineName")!="brave")
                 return fail("full radio option");
             const auto enter=[&](const char* label,const wchar_t* text) {

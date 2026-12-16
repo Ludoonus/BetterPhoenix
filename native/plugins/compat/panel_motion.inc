@@ -80,7 +80,7 @@ R"motion(
         return shift;
     }
     function same(a,b) {
-        return a===b || (Array.isArray(a) && Array.isArray(b) && a.every((v,i)=>v===b[i]));
+        return a===b || (Array.isArray(a) && Array.isArray(b) && a.length===b.length && a.every((v,i)=>v===b[i]));
     }
     const scalar=(a,b,t)=>a+(b-a)*t;
     const move=(a,b,t)=>a.map((v,i)=>scalar(v,b[i],t));
@@ -152,6 +152,35 @@ R"motion(
         moving=true;
         return mix(track.from,track.to,phase(track));
     }
+    const imageFilters=new Map();
+    function imageFilter(value) {
+        if (!value || value==="none") return 1;
+        if (value.length>512) return;
+        const light=/^brightness\((\d*\.?\d+)(%)?\)$/.exec(value);
+        if (light) return Math.min(8,Number(light[1])/(light[2]?100:1));
+        if (!nativeFilter) return;
+        if (imageFilters.has(value)) return imageFilters.get(value);
+        const parsed=nativeFilter(value);
+        if (imageFilters.size>=32) imageFilters.delete(imageFilters.keys().next().value);
+        imageFilters.set(value,parsed);
+        return parsed;
+    }
+    function mixFilters(left,right,t) {
+        if (typeof left==="number" && typeof right==="number") return scalar(left,right,t);
+        if (t<=0 || t>=1) return t<=0 ? left : right;
+        const expand=v=>Array.isArray(v) ? v : v===1 ? [] : nativeFilter("brightness("+v+")");
+        const a=expand(left),b=expand(right);
+        if (!a || !b) return t<.5 ? left : right;
+        // Pad a shorter compatible list with each function's no-op value.
+        // Different function orders are discrete, not interchangeable.
+        const out=[];
+        for (let i=0;i<Math.max(a.length,b.length);i+=3) {
+            if (a[i]!=null && b[i]!=null && a[i]!==b[i]) return t<.5 ? left : right;
+            const neutral=a[i+2]??b[i+2];
+            out.push(a[i]??b[i],scalar(a[i+1]??neutral,b[i+1]??neutral,t),neutral);
+        }
+        return out;
+    }
     function surfaceColor(value,fg) {
         if(!value || value==="none") return 0;
         return /^currentcolor$/i.test(value) ? fg : color(value);
@@ -167,8 +196,7 @@ R"motion(
         if(parent?.colorMoving && (!s.color || /^(?:inherit|unset|currentcolor)$/i.test(s.color))) item.colorMoving=true;
         const opacity=s.opacity?.endsWith("%") ? parseFloat(s.opacity)/100 : Number(s.opacity);
         item.opacity=Number.isFinite(opacity) ? Math.max(0,Math.min(1,opacity)) : 1;
-        const light=/^brightness\((\d*\.?\d+)(%)?\)$/.exec(s.filter);
-        item.brightness=light ? Math.min(8,Number(light[1])/(light[2]?100:1)) : 1;
+        item.imageFilter=s.filter && (item.tag==="IMG" || item.tag==="CANVAS") ? imageFilter(s.filter)??1 : 1;
         if(!s.transition && !s["transition-duration"]) {
             discardTransitions(node,motion.get(node));
             motion.delete(node);
@@ -187,7 +215,7 @@ R"motion(
         const h=interpolate(node,state,"height",size);
         if(h!==null && h!==size) s.height=h+"px";
         item.opacity=interpolate(node,state,"opacity",item.opacity);
-        item.brightness=interpolate(node,state,"filter",item.brightness);
+        item.imageFilter=interpolate(node,state,"filter",item.imageFilter,mixFilters);
         if(state.spec.transform || state.transform || item.shift)
             item.shift=interpolate(node,state,"transform",s.transform ? item.shift : identity,move);
         if(state.spec.color || state.color) {

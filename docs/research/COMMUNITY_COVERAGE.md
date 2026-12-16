@@ -6,7 +6,7 @@ Of 112 pinned themes, 90 produced some local styles and 18 more needed linked CS
 
 The [native check](../../native/desktop/theme_compiler.cpp) also turns on each successfully compiled layer, then adds a personal style with three ordinary selectors, including one inside a media query. Each selector must survive exactly once within the worker’s byte and selector limits. This passed for 112 local files and 87 linked copies. Four further linked copies exceeded the size limit. The probe does not contribute to the coverage table.
 
-Compared with v0.1.49, 68 themes kept more plugin selectors for a total gain of 2,586. No theme lost selectors. Across the 108 translated stylesheets, 75 fit and 33 reached the panel limit. The compiler keeps rules for standard controls, shared component classes and explicit add-on selectors when they fit. The extra classes accounted for 2,233 more selectors across 31 themes. The [pixel test](../../native/desktop/core_tests.cpp) checks generated labels, click delivery, theme ordering, pausing and restoring personal styles on a local plugin.
+In the v0.1.52 comparison, 48 themes retained more rule blocks for plugin panels. The 108 translated stylesheets kept all 21,259 blocks from v0.1.51 in order and added 195. This comparison counts a selector once per comma-separated list and preserves repeated rules elsewhere in the cascade. The raw selector count can fall when the same selector appeared twice in one list. Of those 108 stylesheets, 75 fit and 33 reached the panel limit. The [pixel test](../../native/desktop/core_tests.cpp) checks generated labels, click delivery, theme ordering, pausing and restoring personal styles on a local plugin.
 
 The [four-mode report](COMMUNITY_MODES.tsv) compares the same sources under Dark, Light, Darker and Midnight. Of 108 translated sheets, 42 produced different palettes between modes. The modes mapped 447, 398, 441 and 441 color roles respectively. A role counts once per theme and mode, with a maximum of eight. Comparing modes does not show whether the panel layout matches the original.
 
@@ -60,13 +60,13 @@ The [settings report](BETTERDISCORD_SETTINGS.tsv) records the store ID, name, so
 
 | One switch per eligible editor | Disabled | Running |
 | --- | ---: | ---: |
-| Retained the change | 37 | 11 |
+| Retained the change | 39 | 11 |
 | No eligible switch | 30 | 20 |
 | Reset after reopening | 11 | 3 |
 | Did not show the change | 4 | 1 |
 | Startup dialog remained open | 0 | 2 |
 | Editor rejected | 0 | 5 |
-| Total | 82 | 42 |
+| Total | 84 | 42 |
 
 A dash means that mode was ineligible. The columns overlap. A reset can mean that a plugin loads data only on startup or exits early when a Discord service is missing. A passed switch tells you about one interaction on that revision. Other controls and live behavior require independent verification.
 

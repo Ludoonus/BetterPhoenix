@@ -22,6 +22,16 @@ inline bool shadowEdges() {
             if (x>=-300 && std::abs(blurred.mask[600+x]-expected)>.001) return false;
         }
     }
+    Radii corners;
+    corners.corner[0]={80,32};
+    corners.corner[1]={20,12};
+    const Box fitted{0,0,50,48,corners};
+    const auto& first=fitted.radii.corner[0];
+    const auto& second=fitted.radii.corner[1];
+    if (first.x!=40 || first.y!=16 || second.x!=10 || second.y!=6 ||
+        fitted.row(0).left<=20 || fitted.row(20).left!=0 || fitted.row(47).right!=50) return false;
+    const auto spread=fitted.cast(0,0,4);
+    if (spread.radii.corner[3].x!=0 || spread.row(49).left!=-4) return false;
     Frame frame;
     std::array<uint8_t,32*32*4> scratch{};
     frame.layer(scratch.data(),32,{0,0,32,32},{8,8,12,12,4},0x80402010,0,0,0,3,false);
@@ -135,6 +145,13 @@ inline bool panelShadows(HWND client,compat::JsCompatRuntime& probe) {
     };
     if (!paint("")) return false;
     const auto original=frame;
+    if (!paint("#shadow-check .tile{border-radius:32px 0 / 16px 0!important;box-shadow:0 0 0 2px #00ff00}") ||
+        pixel(49,25)!=0xff101010 || pixel(142,70)!=0xff101010 || pixel(143,24)!=0xffffffff ||
+        pixel(48,71)!=0xffffffff || pixel(145,24)!=0xff00ff00 || pixel(52,67)!=0xff334455) {
+        std::printf("FAIL corner clipping %08x %08x %08x %08x %08x %08x\n",
+            pixel(49,25),pixel(142,70),pixel(143,24),pixel(48,71),pixel(145,24),pixel(52,67));
+        return false;
+    }
     if (!paint("#shadow-check{--ring:0 0 0 3px #07ef88}"
                "#shadow-check .tile{box-shadow:var(--ring),0 0 0 6px #e342af,inset 0 0 0 4px #2255d0}")) return false;
     if (pixel(41,48)!=0xff101010 || pixel(42,48)!=0xffe342af || pixel(46,48)!=0xff07ef88 ||

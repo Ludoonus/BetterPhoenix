@@ -10,6 +10,7 @@
 #include "addon_import.hpp"
 #include "../plugins/plugin_store.hpp"
 #include <shlobj.h>
+#include <winrt/Windows.Data.Json.h>
 #include <winsqlite/winsqlite3.h>
 #pragma comment(lib,"winsqlite3.lib")
 #include <ColorDlg.h>
@@ -730,7 +731,8 @@ void searchSettings(const OwnedApp& app,const wchar_t* term) {
     click(app,886);
     const auto query=control(app,887);
     require(IsWindowVisible(query) && IsWindowVisible(control(app,502)) && !IsWindowVisible(control(app,100)) &&
-        send(control(app,888),LB_GETCOUNT)==8,"Find should open with all pages and no other controls behind it");
+        send(control(app,888),LB_GETCOUNT)==8 && !IsWindowVisible(control(app,891)),
+        "Find should open with all pages and no other controls behind it");
     send(query,WM_SETTEXT,0,reinterpret_cast<LPARAM>(term));
     const auto count=send(control(app,888),LB_GETCOUNT);
     if (count!=(std::wstring_view(term)==L"Edit Quick CSS" ? 2 : 1) || !IsWindowEnabled(control(app,890)))
@@ -1825,10 +1827,21 @@ void verifyVencordBackup(const fs::path& exe) {
         return list;
     };
     const auto list=review();
+    const auto n=send(list,LB_GETTEXTLEN,0);
+    require(n>0 && n<2048,"Missing plugin description in the review list");
+    std::wstring label(static_cast<size_t>(n)+1,wchar_t{});
+    require(send(list,LB_GETTEXT,0,reinterpret_cast<LPARAM>(label.data()))==n &&
+        label.starts_with(L"CopyEmojiMarkdown") && label.find(L"copy emojis")!=label.npos &&
+        label.find(L"copyEmojiMarkdown")==label.npos,"The accessible list should show the original description");
     require(send(list,LB_GETSELCOUNT)==2 && send(list,LB_GETSEL,0)>0 && send(list,LB_GETSEL,1)>0 &&
         !send(list,LB_GETSEL,2) && !send(list,LB_GETSEL,3),"Startup results must determine the initial selection");
     click(app,875);
     require(send(list,LB_GETSELCOUNT)==3,"A renamed plugin should match by exported name. Unknown names cannot install.");
+    require(text(control(app,700)).find(L"1 selected plugin failed")!=std::wstring::npos,
+        "Select all should explain the blocked selection");
+    click(app,876);
+    require(!send(list,LB_GETSELCOUNT) && !IsWindowEnabled(control(app,878)) &&
+        text(control(app,700)).find(L"press Space")!=std::wstring::npos,"Clear should remove the warning and selection");
     click(app,877);
     const auto dir=profile/L"plugins",first=dir/L"vc-CopyUserURLs.vencord.js",second=dir/L"vc-CopyEmojiMarkdown.vencord.js";
     require(!fs::exists(first) && !fs::exists(second) && IsWindowVisible(found),"Cancel installed a plugin");
@@ -3679,7 +3692,11 @@ int wmain(int argc, wchar_t** argv) {
         if (inputWorkspace==L"--theme-zip") { verifyOriginalTheme(executable); return 0; }
         if (inputWorkspace==L"--browse-vencord") { verifyRepositoryDownload(executable); return 0; }
         if (inputWorkspace==L"--vencord-palette") { verifyPluginPalette(executable); return 0; }
-        if (inputWorkspace==L"--discover-picker") { verifyDiscoverPicker(executable); return 0; }
+        if (inputWorkspace==L"--discover-picker") {
+            verifyDiscoverPicker(executable);
+            verifyLibraryProfiles(executable);
+            return 0;
+        }
         if (inputWorkspace==L"--plugin-recovery") { verifyRecovery(executable); return 0; }
         if (inputWorkspace==L"--fetch-draft-data") { verifyRuleDownload(executable); return 0; }
         if (inputWorkspace==L"--vencord-backup") { verifyVencordBackup(executable); return 0; }

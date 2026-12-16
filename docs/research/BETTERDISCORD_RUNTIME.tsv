@@ -25,8 +25,8 @@ id	name	stage	cause	pending	settings	mentions	panel
 87	MessageUtilities	completed	none	0	declared	BDFDB_Global	library-controls
 88	NotificationSounds	completed	none	0	declared	BDFDB_Global	library-controls
 89	OldTitlebar	completed	none	0	declared	BDFDB_Global	library-controls
-91	PersonalPins	completed	none	0	declared	BDFDB_Global	rejected
-92	PinDMs	completed	none	0	declared	BDFDB_Global	rejected
+91	PersonalPins	completed	none	0	declared	BDFDB_Global	library-controls
+92	PinDMs	completed	none	0	declared	BDFDB_Global	library-controls
 93	QuickMention	completed	none	0	declared	BDFDB_Global	absent
 94	ReadAllNotificationsButton	completed	none	0	declared	BDFDB_Global	rejected
 97	RevealAllSpoilers	completed	none	0	declared	BDFDB_Global	absent

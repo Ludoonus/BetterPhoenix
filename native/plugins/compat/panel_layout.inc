@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Evaluated once per styled document. Only the runtime holds this closure.
-R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage) => {
+R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage,nativeFilter) => {
     let defaults = {
         "--background-base-low": "#242429", "--background-base-lower": "#1c1c1f", "--brand-500": "#5865f2",
         "--text-strong": "#f2f3f5", "--text-default": "#dbdee1",
@@ -222,12 +222,16 @@ R"panel(    function declarations(entries) {
                 const [row,col=row]=lengths;
                 result["row-gap"]=row;
                 result["column-gap"]=col;
-            } else if (/^(margin|padding)-(inline|block)$/.test(name)) {
+            } else if (/^(margin|padding)-(inline|block)(?:-(start|end))?$/.test(name)) {
+                // Native panels currently use horizontal, left-to-right flow.
+                // Resolve before merging so physical and logical declarations
+                // share the same source-order and !important slots.
                 const lengths=sideLengths(value);
-                if (!lengths.length || lengths.length>2) continue;
-                const [a,b=a]=lengths, [side,axis]=name.split("-");
-                result[side+(axis==="inline"?"-left":"-top")]=a;
-                result[side+(axis==="inline"?"-right":"-bottom")]=b;
+                const [side,axis,part]=name.split("-");
+                if (!lengths.length || lengths.length>(part?1:2)) continue;
+                const [a,b=a]=lengths;
+                if (part!=="end") result[side+(axis==="inline"?"-left":"-top")]=a;
+                if (part!=="start") result[side+(axis==="inline"?"-right":"-bottom")]=b;
             } else result[name] = value;
         }
         return {normal, important:Reflect.ownKeys(important).length ? important : null};
@@ -513,6 +517,19 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         const base=parent?.fs ?? 16;
         const face=typeface(style,vars,tag,parent);
         to.fs=Math.max(1,Math.min(128,pixels(style["font-size"],base,base,base)));
+        // A unitless line height is inherited as a factor. Percentages
+        // and relative lengths resolve once, against the declaring font.
+        const height=style["line-height"];
+        if (height==null || height==="inherit" || height==="unset") {
+            if (parent?.lineScale!=null) to.lineScale=parent.lineScale;
+            else if (parent?.lineSize!=null) to.lineSize=parent.lineSize;
+        } else if (/^(?:\d*\.)?\d+$/.test(height)) {
+            const factor=Number(height);
+            if (factor<=16) to.lineScale=factor;
+        } else if (/(?:px|rem|em|%|vw|vh|vmin|vmax|\))$/.test(height)) {
+            const length=pixels(height,to.fs,to.fs,-1);
+            if (length>=0) to.lineSize=length;
+        }
         to.fg=color(style.color) ?? parent?.fg ?? color(defaults["--text-default"]);
         if (style["text-shadow"] || parent?.textShadows)
             to.textShadows=textShadows(style["text-shadow"],to.fs,parent);
@@ -572,7 +589,18 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         const axis=v=>v==="center" ? [.5,0] : x(v) || y(v) ? [+(v==="right" || v==="bottom"),0] : pair(v);
         return [...axis(a),...axis(b)];
     }
-    function tree(node, parent, depth, budget, generated) {
+    // Transform only the display run. Both intrinsic measurement and
+    // painting must see the same glyphs without changing plugin DOM text.
+    function displayRun(text,transform) {
+        if (!text || !transform || transform==="none") return text;
+        if (transform==="uppercase") return text.toUpperCase().slice(0,2048);
+        if (transform==="lowercase") return text.toLowerCase().slice(0,2048);
+        if (transform==="capitalize") return text.replace(/(\p{L})[\p{L}\p{M}\p{N}'’]*/gu,
+            (word,first)=>first.toUpperCase()+word.slice(first.length)).slice(0,2048);
+        return text;
+    }
+)panel"
+R"panel(    function tree(node, parent, depth, budget, generated) {
         if (depth>48 || --budget.nodes<0) throw Error("Panel tree limit");
         if (hiddenNode(node)) return;
         const style = generated ?? Object.create(parent?.vars ?? defaults);
@@ -636,8 +664,9 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
             wrapMode:style["text-wrap-mode"] ?? parent?.wrapMode,
             hidden:style.visibility==="hidden" || (style.visibility!=="visible" && parent?.hidden),
             inert:parent?.inert || !!(node.props||node).inert,
-            align:style["text-align"]==="center" ? 1 : style["text-align"]==="right" ? 2 :
-                style["text-align"]==="left" ? 0 : parent?.align ?? 0};
+            align:style["text-align"]==="center" ? 1 :
+                style["text-align"]==="right" || style["text-align"]==="end" ? 2 :
+                style["text-align"]==="left" || style["text-align"]==="start" ? 0 : parent?.align ?? 0};
         textStyle(item,style,vars,item.tag,parent);
         item.transform=style["text-transform"] ?? parent?.transform;
         inheritVector(item,parent?.vector);
@@ -656,12 +685,13 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         if (item.tag==="SELECT" && node.options) {
             if ((budget.nodes-=node.options.length)<0) throw Error("Panel option limit");
             item.run=(Array.from(node.selectedOptions,option=>option.label).join(", ").slice(0,512)||" ")+"  \u25be";
+            item.run=displayRun(item.run,item.transform);
             item.choice=true;
             return item;
         }
         // A label such as {count} followed by a literal is a single text
         // run. Keep the DOM intact for queries and React reconciliation.
-        if (generated) { item.run=node.textContent; return item; }
+        if (generated) { item.run=displayRun(node.textContent,item.transform); return item; }
         const before=leading && decoration(item,"before",leading,depth,budget);
         const after=trailing && decoration(item,"after",trailing,depth,budget);
         if (before) item.children.push(before);
@@ -675,6 +705,7 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
                 item.run+=String(child.textContent??"").slice(0,2048-item.run.length);
                 if (item.run.length===2048) break;
             }
+            item.run=displayRun(item.run,item.transform);
             if (after) item.children.push(after);
             return item;
         }
@@ -702,6 +733,7 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
             const c=tree(child,item,depth+1,budget);
             if (c) item.children.push(c);
         }
+        item.run=displayRun(item.run,item.transform);
         if (after) item.children.push(after);
         return item;
     }
@@ -803,10 +835,9 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
             !grid && (!!item.columns || (children.length>0 && children.every(inlineChild)));
         const gap=px(s[row?"column-gap":"row-gap"]??s.gap??props.gap?.toString());
         let text=item.run;
-        if (item.transform==="uppercase") text=text.toUpperCase();
-        else if (item.transform==="lowercase") text=text.toLowerCase();
         const img=tag==="IMG"||tag==="SVG"||tag==="CANVAS";
         const range=tag==="INPUT"&&props.type==="range";
+        const radio=tag==="INPUT"&&props.type==="radio";
         const dateKind=dialog && tag==="INPUT" && dateKinds.get(props.type);
         if (dateKind) {
             const value=String(props.value??node.value??props.defaultValue??"");
@@ -818,7 +849,7 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
             const clock=hasSeconds ? "hh:mm:ss" : "hh:mm";
             text=valid ? value.replace("T"," ") : dateKind===1?"yyyy-mm-dd":dateKind===2?clock:"yyyy-mm-dd "+clock;
             if (!props.readOnly && (!value || valid)) item.field=value;
-        } else if (dialog && (tag==="TEXTAREA" || (tag==="INPUT" && ["text","number","hotkey"].includes(props.type??"text")))) {
+        } else if (dialog && (tag==="TEXTAREA" || (tag==="INPUT" && ["text","search","url","tel","email","number","hotkey"].includes(props.type??"text")))) {
             const value=String(props.value??item.node.value??props.defaultValue??"");
             text=(value||props.placeholder||"").slice(0,2048);
             if (!props.readOnly && props.maxLength!==0 && value.length<=4096) item.field=value;
@@ -827,8 +858,8 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
             item.file=true;
             text=String(props.placeholder||"Choose a file…").slice(0,120);
         }
-        let h=px(s.height,height,stretch??0);
-        let w=cellWidth ?? px(s.width,width,img&&h ? h : width-ml-mr);
+        let h=px(s.height,height,stretch??(radio ? 18 : 0));
+        let w=cellWidth ?? px(s.width,width,radio ? 18 : img&&h ? h : width-ml-mr);
         if (item.image) {
             const [nw,nh]=item.image;
             const intrinsic=h ? Math.max(0,h-pt-pb)*nw/nh : nw;
@@ -889,14 +920,15 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
             offset=spacePair[0];
             stepGap+=spacePair[1];
         }
-        const lineHeight=text && /(?:px|rem|em|%|vw|vh|vmin|vmax|\))$/.test(s["line-height"]) ? Math.max(0,px(s["line-height"],fs)) : 0;
-        let used=text ? lineHeight||Math.ceil((item.hint?.fs??fs)*1.3) : range ? 24 : 0;
-        if (text && !h && (s["line-height"] || item.inlineRun || item.wrapMode==="wrap") &&
+        const glyph=item.hint||item;
+        const lineHeight=glyph.lineScale!=null ? Math.ceil(glyph.fs*glyph.lineScale) : glyph.lineSize;
+        let used=text ? lineHeight??Math.ceil(glyph.fs*1.3) : range ? 24 : 0;
+        if (text && !h && (lineHeight!=null || item.inlineRun || item.wrapMode==="wrap") &&
             !s["text-overflow"] && item.wrapMode!=="nowrap" && wrappedHeight) {
             const measured=wrap(item.hint||item,text,inside);
             if (measured) {
                 item.wrap=true;
-                used=Math.max(lineHeight,measured);
+                used=Math.max(lineHeight??0,measured);
             }
         }
         // A flex container's direct text is an anonymous flex item. Its
@@ -1023,6 +1055,18 @@ R"panel(    function orderedChildren({children,style}) {
         const label=props.title;
         return typeof label==="string" && !!label.trim();
     }
+    // A radio name is local to a form. Use object keys, never concatenate
+    // the name into a selector. Keep only this layout's group identities.
+    let radioGroups;
+    function radioRoot(name,ancestors) {
+        if (!name) return;
+        const form=ancestors.find(n=>n.tagName==="FORM") || document;
+        const fields=radioGroups??=new Map();
+        if (!fields.has(form)) fields.set(form,new Map());
+        const groups=fields.get(form);
+        if (!groups.has(name)) groups.set(name,{});
+        return groups.get(name);
+    }
     function draw(item,left,top,ops,ancestors,legend,dragId=0,dropParent=false,clip=null) {
         const {node,tag,style:s,props,fs,children,text,w,h}=item;
         if (!(w>0&&h>0)) return;
@@ -1037,7 +1081,7 @@ R"panel(    function orderedChildren({children,style}) {
             drawChildren(item,x,y,ops,path,legend,dragId,dropParent,clip);
             return;
         }
-        const radius=pixels(s["border-radius"],fs,w);
+        const radius=cornerRadii(s,fs,w,h);
         const shadows=s["box-shadow"] && shadowParts(s["box-shadow"]);
         if (shadows?.length) drawShadows(shadows,false,item,rect,radius,ops);
         if (background) ops.push([0,...rect,background,radius]);
@@ -1050,13 +1094,17 @@ R"panel(    function orderedChildren({children,style}) {
         if (item.border && item.border.inks.some(Boolean))
             ops.push([7,...rect,radius,...item.border.sizes,...item.border.inks]);
         const field=item.field!==undefined || item.file;
+        const radio=tag==="INPUT" && props.type==="radio";
+        const inputCheck=radio || (tag==="INPUT" && props.type==="checkbox");
         const action=!!(props.onClick||node.onclick||node.listeners?.click?.length||item.range||field||item.choice||
-            (tag==="INPUT" && props.type==="checkbox" && !props.readOnly));
+            (inputCheck && !props.readOnly));
         const context=!!(props.onContextMenu||node.oncontextmenu||node.listeners?.contextmenu?.length);
         const tab=Number(props.tabIndex??0);
         const enabled=!formDisabled(node) && String(props["aria-disabled"])!=="true";
-        const tabList=props.role==="tab" && ancestors.find(n=>(n.props||n).role==="tablist");
-        const focusable=!popupRoot && enabled && (tab>=0 || tabList) &&
+        const container=props.role==="tab" ? "tablist" : props.role==="radio" ? "radiogroup" : null;
+        const groupRoot=radio ? radioRoot(props.name,ancestors) :
+            container && ancestors.find(n=>(n.props||n).role===container);
+        const focusable=!popupRoot && enabled && (tab>=0 || groupRoot) &&
             (action||context||tag==="BUTTON"||props.tabIndex!=null) &&
             !path.some(n => { const p=n.props||n; return p.inert || String(p["aria-hidden"])==="true"; });
         // An explicit empty title suppresses an inherited label. A missing
@@ -1085,11 +1133,10 @@ R"panel(    function orderedChildren({children,style}) {
             if (!controlIds.has(node)) controlIds.set(node,nextControlId++);
             if (dragSource) dragId=controlIds.get(node);
             const id=focusable ? controlIds.get(node) : 0;
-            const inputCheck=tag==="INPUT" && props.type==="checkbox";
             const check=inputCheck || props.role==="switch" || props.role==="checkbox" || props.role==="radio";
             const expanded=props["aria-expanded"]!=null;
             const role=item.file ? "file" : field ? (props.type==="hotkey" || node.bpKeyInput ? "hotkey" : "textbox") :
-                item.range ? "slider" : inputCheck ? "checkbox" : check ? props.role : props.role==="tab" ? "tab" :
+                item.range ? "slider" : inputCheck ? props.type : check ? props.role : props.role==="tab" ? "tab" :
                 props.role==="link" || tag==="A" ? "link" : expanded ? "disclosure" : "button";
             const value=field ? item.field??"" : item.range ? String(props["aria-valuetext"]??props.value??props.min??0).slice(0,128)
                 : check ? String(inputCheck ? !!(props.checked??node.checked??props.defaultChecked) : props["aria-checked"]??false).slice(0,8)
@@ -1099,7 +1146,7 @@ R"panel(    function orderedChildren({children,style}) {
                 String(props["aria-label"]||props.title||legend?.text||dateLabels[item.dateKind]).slice(0,256) :
                 controlName(item)||legend?.text||"") : "";
             const hit={x,y,w,h,node,path,column,choice:item.choice,order:item.order,branch:item.branch,submenu:item.submenu,
-                activateBranch:item.branch && props["data-bp-activate"]==="true",action:enabled&&action,context:enabled&&context,tab,tabList,id,role,value,
+                activateBranch:item.branch && props["data-bp-activate"]==="true",action:enabled&&action,context:enabled&&context,tab,groupRoot,id,role,value,
                 dragId,pointerId:enabled ? controlIds.get(node) : 0,
                 hand:enabled && (action || dragSource || s.cursor==="pointer"),label,inputCheck,range:enabled&&item.range?controlIds.get(node):0};
             if (visible) {
@@ -1123,7 +1170,17 @@ R"panel(    function orderedChildren({children,style}) {
             }
             hits.push(hit);
         }
-        if (tag==="SVG") {
+        if (radio && s.appearance!=="none") {
+            const d=Math.min(w,h),cx=x+w/2,cy=y+h/2;
+            const checked=!!(props.checked??node.checked??props.defaultChecked);
+            const ring=checked ? color(item.accent) ?? color(item.vars["--brand-500"]) ?? color("#5865f2") :
+                color(item.vars["--text-muted"]) ?? color("#9a9da5");
+            const middle=color(item.vars["--background-secondary"]) ?? color("#26272b");
+            for (const [part,ink] of [[1,ring],[.77,middle],[.5,checked ? ring : null]]) {
+                const r=part*d/2;
+                if (ink!=null) ops.push([0,cx-r,cy-r,2*r,2*r,ink,r]);
+            }
+        } else if (tag==="SVG") {
             const scale=Math.min(8,Math.max(0,Number(s.scale??1)));
             const bounds=Number.isFinite(scale) && scale!==1 ?
                 [x+w*(1-scale)/2,y+h*(1-scale)/2,w*scale,h*scale] : rect;
@@ -1131,9 +1188,9 @@ R"panel(    function orderedChildren({children,style}) {
         } else if (tag==="IMG" || tag==="CANVAS") {
             if (item.cover || item.image) {
                 const [dx,dy,width,height]=item.content ?? [0,0,w,h];
-                const inner=Math.max(0,radius-Math.min(dx,dy));
+                const inner=insetRadii(radius,dy,w-width-dx,h-height-dy,dx);
                 const fit=Math.max(0,imageFit.indexOf(s["object-fit"]));
-                ops.push([item.cover?3:8,x+dx,y+dy,width,height,0,inner,item.brightness,fit,item.image,
+                ops.push([item.cover?3:8,x+dx,y+dy,width,height,0,inner,item.imageFilter,fit,item.image,
                     imagePosition(s["object-position"],fs)]);
             }
         } else if (item.range && s.appearance!=="none") {
@@ -1378,6 +1435,7 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         moving=false;
         reduceMotion=reduced || popup || !!detached;
         hits=[];
+        radioGroups=undefined;
         dropTargets=[];
         matcher.beginPass();
         ++surface.revision;
@@ -1574,24 +1632,43 @@ R"panel(    function clickCheck(node, event) {
         const props=node.props||node;
         if (!node.isConnected || formDisabled(node) || props.readOnly) return false;
         const previous=!!(props.checked??node.checked??props.defaultChecked);
-        node.checked=!previous;
+        const radio=props.type==="radio",changed=!radio || !previous;
+        const others=[];
+        if (radio && props.name && changed) {
+            const form=node.closest("form");
+            for (const peer of (form || document).querySelectorAll("input")) {
+                const data=peer.props||peer;
+                if (peer!==node && data.type==="radio" && data.name===props.name && peer.closest("form")===form &&
+                    (data.checked??peer.checked??data.defaultChecked)) others.push(peer);
+            }
+        }
+        const cancel=()=>{
+            node.checked=previous;
+            for (const peer of others) peer.checked=true;
+            return true;
+        };
+        for (const peer of others) peer.checked=false;
+        node.checked=radio || !previous;
         try {
             if (!node.props) {
                 const action=new Event("click",{bubbles:true,cancelable:true});
                 for (const key of ["button","clientX","clientY","detail"]) action[key]=event[key];
-                if (!node.dispatchEvent(action)) { node.checked=previous; return true; }
+                if (!node.dispatchEvent(action)) return cancel();
+                if (!changed) return true;
                 if (node.isConnected) node.dispatchEvent(new Event("input",{bubbles:true}));
                 if (node.isConnected) node.dispatchEvent(new Event("change",{bubbles:true}));
                 return true;
             }
             send(node,"onClick",event);
-            if (event.defaultPrevented) { node.checked=previous; return true; }
+            if (event.defaultPrevented) return cancel();
+            if (!changed) return true;
             if (node.isConnected) send(node,"onInput",{...event,type:"input"});
             if (node.isConnected) send(node,"onChange",{...event,type:"change"});
             return true;
         } finally {
             // Controlled React inputs get their final value back from props.
             if (node.props?.checked!=null) node.checked=!!node.props.checked;
+            for (const peer of others) if (peer.props?.checked!=null) peer.checked=!!peer.props.checked;
         }
     }
     const isField=hit=>hit.role==="textbox" || hit.role==="hotkey" || hit.role==="file";
@@ -1744,14 +1821,14 @@ R"panel(    function keyboard(key,id) {
             if (key==="Escape") { dialog.dismiss(); return true; }
             if (scrollKey(key)) return true;
         }
-        // Keep every enabled tab addressable by accessibility clients. Only one
-        // tab per group participates in sequential keyboard focus.
+        // Keep every enabled option addressable by accessibility clients.
+        // A tab strip or radio group consumes just one sequential focus stop.
         const controls=hits.filter(h=>h.id && h.node.isConnected && !formDisabled(h.node));
         const hit=controls.find(h=>id ? h.id===id : h.node===focused);
         const groups=new Map();
-        for (const h of controls) if (h.tabList) {
-            let group=groups.get(h.tabList);
-            if (!group) groups.set(h.tabList,group=[]);
+        for (const h of controls) if (h.groupRoot) {
+            let group=groups.get(h.groupRoot);
+            if (!group) groups.set(h.groupRoot,group=[]);
             group.push(h);
         }
         const stops=new Set();
@@ -1759,7 +1836,7 @@ R"panel(    function keyboard(key,id) {
             group.sort((a,b)=>a.order-b.order);
             stops.add(group.find(h=>h.value==="true") || group.find(h=>h.tab>=0) || group[0]);
         }
-        const choices=controls.filter(h=>!h.tabList || stops.has(h))
+        const choices=controls.filter(h=>!h.groupRoot || stops.has(h))
             .sort((a,b)=>(a.tab>0?a.tab:Infinity)-(b.tab>0?b.tab:Infinity) || a.order-b.order);
         if (id && !hit) return false;
         if (dialog && hit && (key==="Enter" || key===" " || key==="ContextMenu") &&
@@ -1789,23 +1866,28 @@ R"panel(    function keyboard(key,id) {
         }
         if (hit?.choice && !id && ["Home","End","ArrowDown","ArrowUp","ArrowLeft","ArrowRight"].includes(key))
             return choiceKey(node,key);
-        if (hit?.tabList && !id) {
-            const group=groups.get(hit.tabList), list=hit.tabList.props||hit.tabList;
+        if (hit?.groupRoot && !id) {
+            const group=groups.get(hit.groupRoot), list=hit.groupRoot.props||hit.groupRoot;
             const vertical=list["aria-orientation"]==="vertical";
-            const previous=vertical ? "ArrowUp" : "ArrowLeft", next=vertical ? "ArrowDown" : "ArrowRight";
-            if (key===previous || key===next || key==="Home" || key==="End") {
+            const radio=hit.role==="radio";
+            const previous=((vertical || radio) && key==="ArrowUp") || ((!vertical || radio) && key==="ArrowLeft");
+            const next=((vertical || radio) && key==="ArrowDown") || ((!vertical || radio) && key==="ArrowRight");
+            if (previous || next || key==="Home" || key==="End") {
                 const index=key==="Home" ? 0 : key==="End" ? group.length-1 :
-                    (group.indexOf(hit)+(key===previous?-1:1)+group.length)%group.length;
+                    (group.indexOf(hit)+(previous?-1:1)+group.length)%group.length;
                 const target=group[index], node=target.node;
                 focus(node);
-                if (node.isConnected && target.action && !formDisabled(node) && target.value!=="true")
-                    send(node,"onClick",{...e,type:"click",target:node,currentTarget:node,button:0,detail:0,
-                        clientX:target.x+target.w/2,clientY:target.y+target.h/2});
+                if (node.isConnected && target.action && !formDisabled(node) && target.value!=="true") {
+                    const click={...e,type:"click",target:node,currentTarget:node,button:0,detail:0,
+                        clientX:target.x+target.w/2,clientY:target.y+target.h/2};
+                    if (target.inputCheck) return clickCheck(node,click);
+                    send(node,"onClick",click);
+                }
                 return true;
             }
         }
         if (key==="Tab" || backwards) {
-            const at=hit?.tabList ? choices.findIndex(h=>h.tabList===hit.tabList) : choices.indexOf(hit);
+            const at=hit?.groupRoot ? choices.findIndex(h=>h.groupRoot===hit.groupRoot) : choices.indexOf(hit);
             const next=!backwards ? at+1 : at<=0 ? choices.length-1 : at-1;
             return focus(choices[next%choices.length].node);
         }
@@ -1957,7 +2039,7 @@ R"panel(    function keyboard(key,id) {
         const context=type==="context";
         if (hit.branch && (type==="enter" || type==="click") &&
             (!hit.activateBranch || (type==="click" && x>=hit.x+hit.w-24))) return enterBranch(hit);
-        if (!context && type==="click" && hit.tabList) focus(node);
+        if (!context && type==="click" && hit.groupRoot) focus(node);
         if (!context && type==="click" && isField(hit)) return beginEdit(hit);
         if(!context && hit.range) return type!=="enter" && moveRange(hit,x,type);
         if(type==="drag") return false;

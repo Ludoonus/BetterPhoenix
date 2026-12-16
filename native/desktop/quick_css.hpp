@@ -229,9 +229,9 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     // can enable an earlier @container. Keep body declarations in source order.
     struct BodyRule { size_t group; std::string key; Declaration declaration; };
     std::vector<BodyRule> body;
-    struct Conditional { size_t group,offset; unsigned count; std::string css; bool decoration; };
-    size_t decorationBytes=0;
-    bool decorationOverflow=false;
+    struct Conditional { size_t group,offset; unsigned count; std::string css; PanelTier tier; };
+    std::array<size_t,panelTiers> staged{};
+    std::array<bool,panelTiers> omit{};
     std::vector<Conditional> pending;
     std::vector<syntax::Query> queries(1);
     std::map<std::string,syntax::KeywordProperty> registered;
@@ -315,8 +315,14 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         std::map<size_t,unsigned> canvasRanks;
         bool panelEligible=target!=Target::paletteOnly;
         bool generated=false;
+        // Expanded community selectors often repeat an identical arm. Keep
+        // its first occurrence in this list only. Never merge rules across
+        // the cascade or split a nested :is(), attribute or quoted value.
+        const bool compact=readingTheme() && raw.find(',')!=raw.npos;
+        std::set<std::string_view> arms;
         syntax::selectors(raw,[&](std::string_view part) {
             if (part.empty()) fail("Missing selector.");
+            if (compact && arms.size()<maxPanelSelectors && !arms.insert(part).second) return;
             if (!nesting && !group && !mediaDepth) match.root=std::max(match.root,syntax::rootMatch(part,mode));
             if (!nesting && !mediaDepth && part=="body") match.body=2;
             if (!nesting && !group && !mediaDepth && part=="*") universal=true;
@@ -360,33 +366,37 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             reader.skipBlock(readingTheme());
             return;
         }
-        const bool decoration=generated && (activeSheet || (!profile && readingTheme()));
+        const bool imported=activeSheet || (!profile && readingTheme());
+        bool detailsOnly=true;
         const bool root=!nesting && !mediaDepth && (raw==":root" || raw=="html");
         auto flush=[&] {
             if (properties.empty()) return;
+            const auto tier=!imported || root ? regularStyle :
+                generated ? generatedStyle : detailsOnly ? detailStyle : regularStyle;
+            detailsOnly=true;
             Trace::Item mark;
             if (trace) {
                 mark={owner,propertyLine,Trace::label(propertyNames),0};
                 if (!result.panelLimited && !trace->panelTruncated) {
                     trace->panelBytes+=selectors.size()+propertyNames.size();
                     trace->panelTruncated=trace->panelBytes>2*maxPanelCssBytes;
-                    if (!trace->panelTruncated) trace->panels.push_back({mark,group,selectors,decoration});
+                    if (!trace->panelTruncated) trace->panels.push_back({mark,group,selectors,tier});
                 }
                 propertyNames.clear();
             }
-            if (!group && !decoration) emitPanel(selectors,properties,count,root,trace ? &mark : nullptr);
+            if (!group && tier==regularStyle) emitPanel(selectors,properties,count,root,trace ? &mark : nullptr);
             else {
                 extensions.add(rootCss.size(),group,selectors,properties,mediaPrefix,mediaDepth,count,trace ? &mark : nullptr,
                     activeSheet || (!profile && readingTheme()));
-                if (!result.panelLimited && !(decoration && decorationOverflow)) {
+                if (!result.panelLimited && !omit[tier]) {
                     const auto rule=mediaPrefix+selectors+"{"+properties+"}"+std::string(mediaDepth,'}')+"\n";
                     // Bound the extra staging space even for a multi-megabyte
                     // sheet. Conditional groups use the existing query limit.
-                    if (decoration && !group && (decorationBytes+=rule.size())>maxPanelCssBytes) {
-                        decorationOverflow=true;
+                    if (tier!=regularStyle && !group && (staged[tier]+=rule.size())>maxPanelCssBytes) {
+                        omit[tier]=true;
                     } else {
                         if (pending.size()>=16384) fail("Too many conditional panel rules.");
-                        pending.push_back({group,result.panelCss.size(),count,rule,decoration});
+                        pending.push_back({group,result.panelCss.size(),count,rule,tier});
                     }
                 }
             }
@@ -549,6 +559,10 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                             propertyNames+=key;
                         }
                     }
+                    // A new rule containing only per-corner radii must not
+                    // displace previously usable layout, colors or controls.
+                    if (detailsOnly) detailsOnly=key.starts_with("border-") && key.ends_with("-radius") &&
+                        (key!="border-radius" || !panel::LengthReader(normalized).list(1,false));
                     properties+=key+":"+normalized+(important ? "!important;" : ";");
                     if (root) forwarded.insert(key);
                 } else if (!nativeEdge && !global && !onBody && (subjects.empty() || (!custom && !surfaceColor))) gap(start,key);
@@ -1222,31 +1236,36 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     }
     // Insert selected groups at the original offsets, including across theme
     // files. Budget every ordinary rule and the user's full Quick CSS first.
-    // A generated selector list is atomic. Never cut a list in the middle or
-    // let optional theme decorations displace an existing panel stylesheet.
-    if (!result.panelLimited && (!pending.empty() || decorationOverflow)) {
-        size_t bytes=result.panelCss.size(),extraBytes=0;
-        unsigned count=result.panelSelectors,extraCount=0;
+    // Keep entire decoration groups in priority order. No partial selector
+    // lists, no changes to specificity and no loss of the user's Quick CSS.
+    if (!result.panelLimited && (!pending.empty() || omit[generatedStyle] || omit[detailStyle])) {
+        std::array<size_t,panelTiers> bytes{result.panelCss.size()};
+        std::array<unsigned,panelTiers> counts{result.panelSelectors};
         for (const auto& block:pending) if (enabled[block.group]) {
-            if (block.decoration) {
-                extraCount+=block.count;
-                extraBytes+=block.css.size();
-            } else {
-                count+=block.count;
-                bytes+=block.css.size();
-            }
+            counts[block.tier]+=block.count;
+            bytes[block.tier]+=block.css.size();
         }
-        const bool omit=decorationOverflow || count+extraCount>maxPanelSelectors ||
-                        bytes+extraBytes>maxPanelCssBytes;
-        if (count>maxPanelSelectors || bytes>maxPanelCssBytes || (omit && count==roots)) {
+        for (const auto tier:{generatedStyle,detailStyle}) {
+            if (omit[tier] || counts[regularStyle]+counts[tier]>maxPanelSelectors ||
+                bytes[regularStyle]+bytes[tier]>maxPanelCssBytes) {
+                omit[tier]=true;
+                continue;
+            }
+            counts[regularStyle]+=counts[tier];
+            bytes[regularStyle]+=bytes[tier];
+        }
+        const bool clipped=omit[generatedStyle] || omit[detailStyle];
+        if (counts[regularStyle]>maxPanelSelectors || bytes[regularStyle]>maxPanelCssBytes ||
+            (clipped && counts[regularStyle]==roots)) {
             result.panelLimited=true;
         } else {
-            result.decorationsOmitted=omit;
-            if (omit) gap(1,"generated content limit");
+            result.decorationsOmitted=clipped;
+            if (omit[generatedStyle]) gap(1,"generated content limit");
+            if (omit[detailStyle]) gap(1,"theme detail limit");
             std::string merged;
             size_t from=0;
             for (const auto& block:pending) {
-                if (!enabled[block.group] || (omit && block.decoration)) continue;
+                if (!enabled[block.group] || omit[block.tier]) continue;
                 merged.append(result.panelCss,from,block.offset-from);
                 merged+=block.css;
                 from=block.offset;
@@ -1255,7 +1274,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 merged.append(result.panelCss,from);
                 result.panelCss=std::move(merged);
             }
-            result.panelSelectors=count+(omit ? 0 : extraCount);
+            result.panelSelectors=counts[regularStyle];
         }
     }
     if (result.panelLimited) {
@@ -1270,7 +1289,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     }
     if (trace && !result.panelLimited)
         std::erase_if(trace->panels,[&](const auto& entry) {
-            return !enabled[entry.group] || (result.decorationsOmitted && entry.decoration);
+            return !enabled[entry.group] || omit[entry.tier];
         });
     for (const auto& [key, variable] : vars)
         if (!variable.consumed && !forwarded.contains(key)) gap(variable.line,key,variable.origin);

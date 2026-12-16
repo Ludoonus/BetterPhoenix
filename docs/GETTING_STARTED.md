@@ -10,7 +10,7 @@ Download the precompiled Windows app, extract it, and open BetterPhoenix. See [C
 4. In Discord, open the **User Settings** gear. Choose **BetterPhoenix** beside the close button. Use the tabs for **Appearance**, **Background**, **Themes**, **Quick CSS**, **Plugins**, **Discover**, **Client** and **Updates**. **Back to Discord** returns to the underlying settings page.
 5. If Discord was already running, plugin settings are available immediately. For live themes and attached panels, quit Discord from the tray and open **betterphoenix.exe** again. Use the **Discord with BetterPhoenix** shortcut or **betterphoenix.exe** for future launches.
 
-Choose **Find** or press **Ctrl+K** with focus inside BetterPhoenix. Type a setting or an add-on name. Use **↑** and **↓** to choose a match, then **Enter** to open it. For installed plugins and themes this selects the item and leaves its enabled state alone. **Esc** or **Back** returns to your previous control and preserves unsaved Quick CSS. On a narrow pane, open Find to reach the data folder.
+Choose **Find** or press **Ctrl+K** with focus inside BetterPhoenix. Type a setting or an add-on name. Use **↑** and **↓** to choose a match, then **Enter** to open it. For installed plugins and themes this selects the item and leaves its enabled state alone. To open an installed plugin’s editor directly, select its result and choose **Configure…** or press **Ctrl+Enter**. A disabled plugin prompts before running any code. Declining returns to **Plugins** with that plugin selected. **Esc** or **Back** returns to your previous control and preserves unsaved Quick CSS. On a narrow pane, open Find to reach the data folder.
 
 After two characters, Find also searches the included catalog index. Try **bd permissions viewer**, **radial-status** or **vc copy user urls**. Check the source and the test result at the bottom. Typing stays offline. **View catalog** can fetch the current BetterDiscord list or the pinned Vencord archive. A verified local Vencord copy works offline. If the item has disappeared, search again. [Review and install](#browse-add-ons) is a separate step. Imports start disabled.
 
@@ -598,6 +598,19 @@ To round the cover and keep its top edge when cropped, use the following rule. F
 }
 ```
 
+### Style plugin artwork
+
+For a softer look, try this in **Quick CSS**. It applies to plugin images, including artwork that plugins load locally. To target one image, replace `img` with a selector from the plugin’s stylesheet. Use [**Quick CSS → Details → Plugin styles**](#check-plugin-selectors) to check matches while the panel is open.
+
+```css
+img {
+    border-radius: 16px 4px / 12px 4px;
+    filter: saturate(75%) contrast(110%) sepia(12%);
+}
+```
+
+The first pair sets opposite corner widths. The second pair sets their heights. Use `border-radius: 50%` for an oval or a circle. You can also adjust individual corners and use percentages. [Panel effects and limits](VENCORD_COMPAT.md#panel-motion-and-visual-effects) explain which images, filters and transitions work.
+
 ### Show a pressed button
 
 To try this with the original [SpotifyControls](LOCAL_PLUGINS.md#choose-a-music-source), pause playback and open **Quick CSS**. This rule adds a mint ring to the Play button. Hold the button to see the amber inset. Move away from it before releasing to cancel.
@@ -669,9 +682,13 @@ In Discord **User Settings → BetterPhoenix**, open **Discover**. Add your plug
 
 | Moving from | What to select | What gets copied |
 | --- | --- | --- |
-| BetterDiscord | A `PluginName.config.json` file from your plugins folder | New data keys for a single-file plugin whose declared name matches the filename. Existing keys stay intact, including nested values. |
-| Vencord | A JSON backup or `settings.json` | Options for matching installed Vencord plugins. A plugin with saved Vencord preferences is skipped as a whole. |
+| BetterDiscord | A `PluginName.config.json` file from your plugins folder | New data keys for a single-file plugin. The filename can match the declared name or the plugin filename with spaces changed to hyphens. Ambiguous matches are skipped. Existing keys stay intact. |
+| Vencord | A JSON backup or `settings.json` | Missing top-level options for matching installed Vencord plugins. Existing values, including whole lists and nested objects, stay intact. |
 | Vencord Quick CSS | Open **Quick CSS → Import CSS…** and choose the same backup | Only the `quickCss` text goes to the editor. Review the preview, then choose **Save and apply**. |
+
+For a BetterDiscord library plugin that uses BDFDB, the review can show **Shared** and numbered profiles with the last four digits of each ID. Choose one profile per plugin. Selecting all leaves that choice to you. BetterPhoenix reads the selected sections without changing accounts or combining profiles.
+
+If a destination setting changes after review, the entire import is canceled. Review the backup again to see what is still missing.
 
 The importer leaves your source files alone. It ignores Vencord’s global settings, plugin activation switches and common sensitive field names. A plugin may store private information under other names. No plugin runs during review or import. Some plugins use a separate database, library-specific storage or a different name for their data. Those settings may still need to be entered in the original editor.
 

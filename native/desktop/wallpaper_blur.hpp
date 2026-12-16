@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "../css_filters.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -8,7 +9,6 @@
 #include <vector>
 
 namespace bp::wallpaper {
-inline constexpr double maxBlur = 32;
 
 // Approximate a Gaussian with three running box averages per axis. Choose
 // the two adjacent odd kernel widths whose combined variance is closest

@@ -89,7 +89,7 @@ R"panel(    function shadowParts(raw,text=false) {
             const [t,r,b,l]=item.border.sizes;
             x+=l; y+=t; w-=l+r; h-=t+b;
             if (!(w>0 && h>0)) return;
-            radius=Math.max(0,radius-Math.max(t,r,b,l));
+            radius=insetRadii(radius,t,r,b,l);
         }
         for (let n=shadows.length-1;n>=0;n--) {
             const s=shadows[n];

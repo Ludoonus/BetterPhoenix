@@ -64,7 +64,7 @@ inline void add(Found& result,Kind kind,const std::wstring& name,Paths files) {
         auto title=name;
         if (files.size()>addon_import::maxRows)
             title+=L"  ("+std::to_wstring(from+1)+L"–"+std::to_wstring(end)+L" of "+std::to_wstring(files.size())+L")";
-        else if (kind!=Kind::quickCss)
+        else if (kind==Kind::files || (kind==Kind::preferences && files.size()>1))
             title+=L"  ("+std::to_wstring(files.size())+L")";
         result.sources.push_back({kind,std::move(title),Paths(files.begin()+from,files.begin()+end)});
     }

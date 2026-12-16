@@ -143,7 +143,7 @@ constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOp
 constexpr int kOptionAction = 840, kOptionText = 843, kOptionChoice = 846;
 constexpr int kCss = 820, kImportCss = 821, kClearCss = 822, kLinkedCss = 823, kCssMode = 824, kWallpaper = 834;
 constexpr int kToggleCss = 884, kWatchCss = 885;
-constexpr int kFind=886,kFindQuery=887,kFindResults=888,kFindBack=889,kFindOpen=890;
+constexpr int kFind=886,kFindQuery=887,kFindResults=888,kFindBack=889,kFindOpen=890,kFindConfigure=891;
 constexpr unsigned kThemes=6,kDiscover=7;
 constexpr int kStoreBrowse=910,kStoreVencord=911,kStoreSearch=912,kStoreKind=913;
 constexpr int kStoreList=914,kStoreReview=915,kStoreBack=916,kStoreRefresh=917;
@@ -903,7 +903,7 @@ private:
     HWND control(int id) const { return GetDlgItem(hwnd_, id); }
     void move(int id, int x, int y, int width, int height) const { MoveWindow(control(id), scale(x), scale(y)-scrollY_, scale(width), scale(height), TRUE); }
     void show(int id, bool visible) const {
-        if (finding_ && id!=kOpenFiles && (id<kFindQuery || id>kFindOpen)) return;
+        if (finding_ && id!=kOpenFiles && (id<kFindQuery || id>kFindConfigure)) return;
         ShowWindow(control(id), visible ? SW_SHOW : SW_HIDE);
     }
     void invalidate() const { InvalidateRect(hwnd_, nullptr, FALSE); }
@@ -1480,6 +1480,7 @@ private:
             if (id==kFind) enabled=canFind();
             if (id==kFindOpen) enabled=canFind() && !results_.empty();
             if (id==kFindBack) enabled=true;
+            if (id==kFindConfigure) enabled=finding_ && canFind() && canEditFoundPlugin();
             if (id==kImportCommit) enabled=enabled && importSelection_.size() && importError_.empty();
             if (id==kImportNone) enabled=enabled && importSelection_.size();
             if (installingAddons_ && id>=kNavFirst && id<kNavFirst+static_cast<int>(kPageNames.size())) enabled=false;
@@ -1504,7 +1505,7 @@ private:
             if (id == kPluginSettings) {
                 const auto* plugin = selectedPlugin();
                 const bool configure=plugin && plugin->canConfigure() && !options_.noPluginWindows;
-                enabled = enabled && plugin && (configure || (plugin->running && plugins_.hasSettings(plugin->id)));
+                enabled = enabled && canEditPlugin(plugin);
                 caption(child, configure ? L"Configure" : L"Settings");
             }
             if (id >= kOptionAction && id < kOptionChoice+3) {
@@ -2736,7 +2737,7 @@ private:
             if (outline_.fields.active()) cssSummary_+=L"  Text field edges enabled.";
             if (result.translucent) cssSummary_+=L"  Translucent text or accents skipped.";
             if (result.blended) cssSummary_+=L"  Panel colors blended with Appearance.";
-            if (result.decorationsOmitted) cssSummary_+=L"  Large theme. Skipped its before and after decorations.";
+            if (result.decorationsOmitted) cssSummary_+=L"  Large theme. Some decorative styles didn’t fit.";
             else if (result.controlSelectors) cssSummary_+=result.quickSelectors ?
                 L"  Large theme. Kept Quick CSS and shared control styles." :
                 L"  Large theme. Kept shared control styles.";
@@ -4358,7 +4359,7 @@ private:
         text(dc, reviewingPreferences() ? L"Review settings" : reviewingVencord() ? L"Review Vencord plugins" : importReview_ ? L"Review add-ons" : report_ ? (report_->comparing ? L"Compare modes" : L"Theme details") : page_==kDiscover && storeOpen_ ? L"BetterDiscord" : page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, options_.settings ? 40 : 30, content - 215, 39), heading_, palette_.text);
         const std::array<const wchar_t*, 8> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", theme_.useQuickCss ? L"Edit overrides or import a copy. Use Themes to keep the original separate." : L"Quick CSS is off. You can edit and save the code without applying it.", theme_.useQuickCss ? L"Enabled themes apply from top to bottom. Quick CSS comes last." : L"Enabled themes apply from top to bottom. Quick CSS is off.",storeOpen_ ? L"Community plugins and themes. Phoenix support varies by add-on." : L"Review add-ons before installing. You decide when to enable them." };
         if (reviewingPreferences()) label(dc,L"Import missing settings for disabled plugins. Existing values stay in place.",left,76,content);
-        else if (reviewingVencord()) label(dc,L"Matched by name. Only plugins that passed startup are selected to begin with.",left,76,content);
+        else if (reviewingVencord()) label(dc,L"Plugins that passed the startup test are preselected.",left,76,content);
         else if (importReview_) label(dc,L"Choose files to copy. Click a row or press Space to change your selection.",left,76,content);
         else if (report_) label(dc,report_->summary,left,76,content);
         else if (page_==5 && cssWatch_.active()) label(dc,L"Watching  "+cssWatch_.path().filename().wstring()+

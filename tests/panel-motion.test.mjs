@@ -20,13 +20,13 @@ const upstream = 'plugins/spotify-controls-js/upstream/';
 const player = await file(upstream + 'spotifyStyles.css');
 const controls = await file(upstream + 'hoverOnly.css');
 
-function create(css, props = {}, children = [], parseColor = () => assert.fail("unexpected native color"), measure, picture) {
+function create(css, props = {}, children = [], parseColor = () => assert.fail("unexpected native color"), measure, picture, filter) {
   const target = { tagName: 'DIV', ...props, childNodes: children };
   for (const child of children) child.parentNode = target;
   const body = { tagName: 'BODY', childNodes: [target] };
   target.parentNode = body;
   const document = { body, head: { childNodes: [{ tagName: 'STYLE', textContent: css }] } };
-  const renderer = runInNewContext(source(layout), { document, window: { innerWidth: 1200, innerHeight: 800 } }, { timeout: 1000 })(parseColor,measure,undefined,picture);
+  const renderer = runInNewContext(source(layout), { document, window: { innerWidth: 1200, innerHeight: 800 } }, { timeout: 1000 })(parseColor,measure,undefined,picture,filter);
   return {
     document,
     paint(time, reduced = false) { return renderer.paint(320, false, '', time, reduced); },
@@ -160,6 +160,53 @@ test('flex children inherit wrapping in cascade order and grow the enclosing but
     assert.ok(compact[0]<54);
     assert.equal(compact[1].find(op=>op[0]===1)[12],0);
   }
+});
+
+test('logical and physical panel edges use the same cascade slots and keep their axes', () => {
+  const box = create('.tile{margin:3px;margin-block-start:6px;margin-inline:8px 10px;'+
+    'margin-right:1px;padding:2px;padding-inline-end:12px!important;padding-block:4px 5px;'+
+    'padding-block-start:7px;padding-inline-start:var(--start);--start:9px;'+
+    'font-size:10px;line-height:2;text-align:end}', {
+    className:'tile',textContent:'Panel',style:{marginInlineStart:'5px',paddingRight:'15px'}
+  }).paint(0);
+  const op=box[1].find(row=>row[0]===1);
+  assert.deepEqual([op[1],op[2],op[3],op[4],op[10]], [14,13,293,20,2]);
+  assert.equal(box[0],41);
+});
+
+test('line-height inherits a factor or a resolved length and normal starts a new line box', () => {
+  const paint=(height,extra='')=>{
+    const child={tagName:'DIV',className:'label',childNodes:[],textContent:'Hello'};
+    const [h,ops]=create('.group{font-size:16px;text-align:end;line-height:'+height+'}'+
+      '.label{font-size:12px;text-align:start;'+extra+'}',{className:'group'},[child]).paint(0);
+    const op=ops.find(x=>x[0]===1);
+    assert.equal(op[10],0);
+    assert.equal(op[4],h);
+    return h;
+  };
+  assert.equal(paint('2'),24);
+  assert.equal(paint('150%'),24);
+  assert.equal(paint('1.5em'),24);
+  assert.equal(paint('2em'),32);
+  assert.equal(paint('24px','line-height:normal'),16);
+  assert.equal(paint('normal','--leading:1.5;line-height:var(--leading)'),18);
+});
+
+test('capitalization and intrinsic text measurement use the same string without mutating the original', () => {
+  const sample="élan vital — we're re-opening now", expected="Élan Vital — We're Re-Opening Now";
+  const child={tagName:'SPAN',textContent:sample,childNodes:[]};
+  const seen=[];
+  const ui=create('.box{display:flex;width:fit-content;text-transform:capitalize}',{className:'box'},[child],()=>null,
+    (text,width,size,mono,bold,intrinsic)=>{if(intrinsic) seen.push(text);return intrinsic ? Math.min(width,text.length*6) : 16;});
+  const label=()=>ui.paint(0)[1].find(x=>x[0]===1)[6];
+  assert.equal(label(),expected);
+  assert.ok(seen.includes(expected));
+  assert.ok(!seen.includes(sample));
+  assert.equal(child.textContent,sample);
+  child.style={textTransform:'none'};
+  assert.equal(label(),sample);
+  child.style={textTransform:'uppercase'};
+  assert.equal(label(),sample.toUpperCase());
 });
 
 test('nested SVG groups inherit fill and fill rules without constructing a second viewport', () => {
@@ -1555,6 +1602,29 @@ test('tab groups keep one tab stop, preserve disabled items and respect the plug
     assert.deepEqual(clicks,['Last','Last','Three','Three']);
 });
 
+test('color filter transitions pad matching lists with identity values and retire when reduced', () => {
+    const parsed=[];
+    const convert=s=>{
+        parsed.push(s);
+        if (s==='invert(1) saturate(2)') return [5,1,0,7,2,1];
+        if (s==='invert(1)') return [5,1,0];
+    };
+    const ui=create('img{width:40px;height:40px;transition:filter 100ms linear}'+
+        'img:hover{filter:invert(1) saturate(2)}',{tagName:'IMG',props:{src:'blob:null/test'}},[],
+        ()=>0,undefined,()=>[32,32],convert);
+    const paint=(t,reduced=false)=>ui.paint(t,reduced)[1].find(op=>op[0]===8)[7];
+    assert.equal(paint(0),1);
+    ui.hover(true);
+    paint(10);
+    assert.deepEqual(Array.from(paint(60)),[5,.5,0,7,1.5,1]);
+    assert.deepEqual(Array.from(paint(110)),[5,1,0,7,2,1]);
+    assert.deepEqual(parsed,['invert(1) saturate(2)']);
+    ui.document.body.childNodes[0].style={filter:'invert(1)'};
+    paint(120);
+    assert.deepEqual(Array.from(paint(170)),[5,1,0,7,1.5,1]);
+    assert.deepEqual(Array.from(paint(180,true)),[5,1,0]);
+});
+
 test('image positioning preserves percentages and edge offsets until object-fit is resolved', () => {
     const image={tagName:'IMG',isConnected:true,childNodes:[],props:{src:'blob:null/pos'}};
     const position=value=>{
@@ -1743,6 +1813,33 @@ test('missing and blank title properties leave passive panels click-through', ()
   for (const label of [undefined,null,'','  ']) assert.equal(row(label).length,0);
   assert.equal(row('Details').length,1);
   assert.equal(create('div{height:40px}',{title:'',onMouseEnter(){}}).paint(0)[2].length,1);
+});
+
+test('individual corner cascade keeps CSS axes, variables, borders and shadows together', () => {
+  const tile = {tagName:'BUTTON', className:'tile', childNodes:[], onclick() {}};
+  const paint = css => {
+    const [h,ops,areas] = create('.tile{width:80px;height:40px;background-color:#123456;' +
+      'border:2px solid #fff;box-shadow:2px 2px #fff,inset 0 0 0 2px #000;' + css + '}',{},[tile]).paint(0);
+    const draws = Array.from(ops);
+    const fill = draws.find(op=>op[0]===0 && op[5]===0xff123456);
+    const edge = draws.find(op=>op[0]===7);
+    const shadows = draws.filter(op=>op[0]===11);
+    return {h,areas:JSON.stringify(areas),corners:fill[6],w:fill[3],height:fill[4],edge:edge[5],
+      outer:shadows[0][6],inner:shadows[1][6]};
+  };
+  const base=paint('border-radius:7px');
+  assert.equal(base.corners,7);
+  const mixed=paint('--shape:20px 4px 10px / calc(24px / 2) 8px 6px;' +
+    'border-top-left-radius:5px 9px!important;border-radius:var(--shape);border-bottom-left-radius:0');
+  assert.equal(mixed.h,base.h);
+  assert.equal(mixed.areas,base.areas);
+  for(const part of [mixed.corners,mixed.edge,mixed.outer])
+    assert.deepEqual(Array.from(part),[5,9,4,8,10,6,0,0]);
+  assert.deepEqual(Array.from(mixed.inner),[3,7,2,6,8,4,0,0]);
+  const reset=paint('border-top-right-radius:8px;border-radius:3px 6px');
+  assert.deepEqual(Array.from(reset.corners),[3,3,6,6,3,3,6,6]);
+  const pct=paint('border-radius:50%;border-bottom-right-radius:0 0');
+  assert.deepEqual(Array.from(pct.corners),[pct.w/2,pct.height/2,pct.w/2,pct.height/2,0,0,pct.w/2,pct.height/2]);
 });
 
 test('box shadows sit on the correct side of a fill and border without changing layout or input', () => {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // A small form reader for older getSettingsPanel() results. It builds the
 // same private nodes as BdApi.DOM. No browser, remote resources or scripts.
-const elements = new Set("div span form section p b strong small em i h1 h2 h3 h4 h5 h6 br hr style label button input textarea select option optgroup".split(" "));
+const elements = new Set("div span form fieldset legend section p b strong small em i h1 h2 h3 h4 h5 h6 br hr style label button input textarea select option optgroup".split(" "));
 const empty = new Set(["br", "hr", "input"]);
 const entities = {amp:"&", lt:"<", gt:">", quot:'"', apos:"'", nbsp:"\u00a0"};
 function decode(text) {
@@ -52,15 +52,15 @@ function prepare(control) {
     if (title) control["aria-label"] ??= group ? group + " · " + title : title;
     if (control.tagName === "BUTTON" || control.tagName === "TEXTAREA" || control.tagName === "SELECT") return;
     const type = control.type = (control.type || "text").toLowerCase();
-    control.value ??= "";
+    control.value ??= type === "radio" || type === "checkbox" ? "on" : "";
     if (type === "hidden") { control.style.display = "none"; return; }
-    if (["text", "number", "range"].includes(type)) return;
-    if (type !== "checkbox") throw TypeError("This form needs an unsupported input type.");
+    if (["text", "search", "url", "tel", "email", "number", "range", "date", "time", "datetime-local"].includes(type)) return;
+    if (type !== "checkbox" && type !== "radio") throw TypeError("This form needs an unsupported input type.");
     control.checked ??= false;
-    control.role = "checkbox";
+    control.role = type;
     Object.defineProperties(control, {
         "aria-checked": {get() { return control.checked; }},
-        textContent: {get() { return control.checked ? "✓" : ""; }}
+        textContent: {get() { return control.checked && type === "checkbox" ? "✓" : ""; }}
     });
 }
 
@@ -70,6 +70,8 @@ const base = [
     ".bd-html-form input,.bd-html-form select,.bd-html-form button{height:32px;padding:5px 9px;margin:3px 0;background-color:var(--input-background-default);border-radius:5px;line-height:21px}",
     ".bd-html-form input[type=checkbox]{width:21px;height:21px;padding:0;text-align:center;background-color:var(--background-mod-strong)}",
     ".bd-html-form input[aria-checked=true]{background-color:var(--brand-500);color:white}",
+    ".bd-html-form input[type=radio]{width:20px;height:20px;padding:0;border-radius:50%}",
+    ".bd-html-form fieldset{padding:8px;gap:6px}.bd-html-form legend{font-weight:600}",
     ".bd-html-form button{background-color:var(--background-mod-strong);text-align:center;cursor:pointer}",
     ".bd-html-form hr{height:1px;background-color:var(--background-mod-strong)}",
     ".bd-html-form br{height:5px}"
@@ -148,6 +150,17 @@ export function readForm(html) {
         } else stack.push(node);
     }
     if (stack.length !== 1) malformed();
-    for (const control of controls) prepare(control);
+    const checked = new Map();
+    for (const control of controls) {
+        prepare(control);
+        if (control.type !== "radio" || !control.checked || !control.name) continue;
+        // The last checked radio wins, independently for each form and name.
+        const scope = control.closest("form") || root;
+        if (!checked.has(scope)) checked.set(scope, new Map());
+        const group = checked.get(scope);
+        const previous = group.get(control.name);
+        if (previous) previous.checked = false;
+        group.set(control.name, control);
+    }
     return {node:root, sheet};
 }

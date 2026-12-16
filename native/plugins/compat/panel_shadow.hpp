@@ -6,20 +6,60 @@
 #include <vector>
 
 namespace bp::compat::panel::shadow {
+// CSS radii start at the upper left and follow the outline clockwise.
+// Reducing all axes by the same factor preserves the shape of ellipses.
+struct Radii {
+    struct Pair { float x{},y{}; } corner[4]{};
+    Radii()=default;
+    Radii(float radius) {
+        for (auto& c:corner) c={radius,radius};
+    }
+    bool rounded() const {
+        for (const auto& c:corner) if (c.x>0 && c.y>0) return true;
+        return false;
+    }
+    void fit(float w,float h) {
+        for (auto& c:corner) if (!(c.x>0 && c.y>0)) c={};
+        const float wide=std::max(corner[0].x+corner[1].x,corner[2].x+corner[3].x);
+        const float tall=std::max(corner[0].y+corner[3].y,corner[1].y+corner[2].y);
+        if (wide<=w && tall<=h) return;
+        const auto factor=std::min(wide>w && wide>0 ? std::max(0.f,w)/wide : 1.f,
+                                   tall>h && tall>0 ? std::max(0.f,h)/tall : 1.f);
+        for (auto& c:corner) { c.x*=factor; c.y*=factor; }
+    }
+    Radii inset(float top,float right,float bottom,float left) const {
+        auto result=*this;
+        for (int i=0;i<4;++i) {
+            auto& c=result.corner[i];
+            c.x-=i==0 || i==3 ? left : right;
+            c.y-=i<2 ? top : bottom;
+        }
+        return result;
+    }
+    Radii spread(float distance) const {
+        // Preserve square corners, including on broad focus rings.
+        const auto axis=[distance](float value) {
+            if (value<=0) return 0.f;
+            if (distance<=value) return std::max(0.f,value+distance);
+            const float k=value/distance-1.f;
+            return value+distance*(1.f+k*k*k);
+        };
+        Radii result;
+        for (int i=0;i<4;++i) result.corner[i]={axis(corner[i].x),axis(corner[i].y)};
+        return result;
+    }
+};
+
 // Device-space geometry. Edges are half-open, like CSS box edges.
 struct Box {
-    float x{},y{},w{},h{},r{};
+    float x{},y{},w{},h{};
+    Radii radii{};
+    Box()=default;
+    Box(float left,float top,float width,float height,Radii corners={})
+        : x(left),y(top),w(width),h(height),radii(corners) { radii.fit(w,h); }
     bool empty() const { return !(w>0 && h>0); }
-    float radius() const { return std::max(0.f,std::min({r,w*.5f,h*.5f})); }
     Box cast(float dx,float dy,float spread) const {
-        float corner=radius(), adjustment=spread;
-        // The CSS spread adjustment preserves a square corner and avoids
-        // turning a narrow radius into a semicircle on a large focus ring.
-        if (spread>corner) {
-            const auto k=corner/spread-1.f;
-            adjustment*=1.f+k*k*k;
-        }
-        return {x+dx-spread,y+dy-spread,w+2*spread,h+2*spread,std::max(0.f,corner+adjustment)};
+        return {x+dx-spread,y+dy-spread,w+2*spread,h+2*spread,radii.spread(spread)};
     }
     struct Span {
         float left{},right{},height{};
@@ -31,10 +71,16 @@ struct Box {
     Span row(int line) const {
         const float b=static_cast<float>(line),top=std::max(b,y),bottom=std::min(b+1,y+h);
         if (top>=bottom || w<=0) return {};
-        const float mid=(top+bottom)*.5f,corner=radius();
-        const float dy=corner-std::min(mid-y,y+h-mid);
-        const float edge=dy<=0 ? 0.f : corner-std::sqrt(std::max(0.f,corner*corner-dy*dy));
-        return {x+edge,x+w-edge,bottom-top};
+        const float mid=(top+bottom)*.5f;
+        const auto edge=[&](int upper,int lower) {
+            const auto& a=radii.corner[upper];
+            const auto& c=mid<y+a.y ? a : radii.corner[lower];
+            const auto distance=mid<y+a.y ? mid-y : y+h-mid;
+            if (c.y<=distance || c.y<=0) return 0.f;
+            const auto fraction=1-distance/c.y;
+            return c.x*(1-std::sqrt(std::max(0.f,1-fraction*fraction)));
+        };
+        return {x+edge(0,3),x+w-edge(1,2),bottom-top};
     }
 };
 
@@ -86,9 +132,9 @@ struct Frame {
         if (area>512*1024) return false;
         mask.assign(area,0.f);
         row.resize(r-l);
-        const float corner=source.radius();
-        const int flatTop=static_cast<int>(std::ceil(source.y+corner));
-        const int flatBottom=static_cast<int>(std::floor(source.y+source.h-corner));
+        const auto& corners=source.radii.corner;
+        const int flatTop=static_cast<int>(std::ceil(source.y+std::max(corners[0].y,corners[1].y)));
+        const int flatBottom=static_cast<int>(std::floor(source.y+source.h-std::max(corners[2].y,corners[3].y)));
         const int end=std::min(b+kernel.pad,static_cast<int>(std::ceil(source.y+source.h)));
         int start=std::max(t-kernel.pad,static_cast<int>(std::floor(source.y)));
         while (start<end) {

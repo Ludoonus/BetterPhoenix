@@ -10,6 +10,7 @@
 #include <gdiplus.h>
 #include "js_compat.hpp"
 #include "../../css_gradient.hpp"
+#include "../../css_filters.hpp"
 #include "../../local_font.hpp"
 #include "panel_tooltip.hpp"
 #include "panel_shadow.hpp"
@@ -190,6 +191,30 @@ inline JSValue wrappedHeight(JSContext* ctx, JSValueConst, int argc, JSValueCons
     return JS_NewFloat64(ctx,std::ceil(measured.Height+1));
 }
 
+// Parse a resolved declaration once, then cache the compact numeric list in
+// this layout. The third field is the identity used for animation from none.
+inline JSValue parseImageFilters(JSContext* ctx,JSValueConst,int argc,JSValueConst* args) {
+    if (argc!=1 || !JS_IsString(args[0])) return JS_UNDEFINED;
+    Value input(ctx,JS_DupValue(ctx,args[0]));
+    const auto list=background_css::imageFilters(input.text());
+    if (!list) return JS_UNDEFINED;
+    using wallpaper::Effect;
+    JSValue values=JS_NewArray(ctx);
+    if (JS_IsException(values)) return values;
+    unsigned index=0;
+    for (const auto& [kind,n]:*list) {
+        const bool unit=kind==Effect::brightness || kind==Effect::contrast ||
+                        kind==Effect::opacity || kind==Effect::saturate;
+        if (JS_SetPropertyUint32(ctx,values,index++,JS_NewInt32(ctx,static_cast<int>(kind)))<0 ||
+            JS_SetPropertyUint32(ctx,values,index++,JS_NewFloat64(ctx,n))<0 ||
+            JS_SetPropertyUint32(ctx,values,index++,JS_NewInt32(ctx,unit ? 1 : 0))<0) {
+            JS_FreeValue(ctx,values);
+            return JS_EXCEPTION;
+        }
+    }
+    return values;
+}
+
 JSValue pictureLoader(JSContext* ctx);
 inline JSValue createLayout(JSContext* ctx,const char* name) {
     Value factory(ctx,JS_Eval(ctx,layout,sizeof(layout)-1,name,JS_EVAL_TYPE_GLOBAL));
@@ -202,8 +227,10 @@ inline JSValue createLayout(JSContext* ctx,const char* name) {
     if (JS_IsException(family.v)) return JS_EXCEPTION;
     Value image(ctx,pictureLoader(ctx));
     if (JS_IsException(image.v)) return JS_EXCEPTION;
-    JSValue args[]{convert.v,measure.v,family.v,image.v};
-    return JS_Call(ctx,factory.v,JS_UNDEFINED,4,args);
+    Value filter(ctx,JS_NewCFunction(ctx,parseImageFilters,"parseImageFilters",1));
+    if (JS_IsException(filter.v)) return JS_EXCEPTION;
+    JSValue args[]{convert.v,measure.v,family.v,image.v,filter.v};
+    return JS_Call(ctx,factory.v,JS_UNDEFINED,5,args);
 }
 
 // SVG path data. Unsupported commands discard the path instead of drawing
@@ -288,14 +315,28 @@ inline bool geometry(std::string_view d, Gdiplus::GraphicsPath& path) {
     return d.empty() && path.GetPointCount() > 0;
 }
 
-inline void rounded(Gdiplus::GraphicsPath& shape, Gdiplus::RectF r, float radius) {
-    const float d = std::min({2*radius, r.Width, r.Height});
-    if (d <= 0) { shape.AddRectangle(r); return; }
-    const float x = r.GetRight() - d, y = r.GetBottom() - d;
-    shape.AddArc(r.X, r.Y, d, d, 180.f, 90.f);
-    shape.AddArc(x, r.Y, d, d, 270.f, 90.f);
-    shape.AddArc(x, y, d, d, 0.f, 90.f);
-    shape.AddArc(r.X, y, d, d, 90.f, 90.f);
+inline shadow::Radii radii(const Value& op,uint32_t index,float scale=1.f) {
+    const auto value=op.at(index);
+    if (JS_IsArray(value.v)) {
+        shadow::Radii result;
+        for (uint32_t i=0;i<4;++i) result.corner[i]={value.number(i*2)*scale,value.number(i*2+1)*scale};
+        return result;
+    }
+    double n{};
+    if (!JS_IsNumber(value.v) || JS_ToFloat64(value.c,&n,value.v) || !std::isfinite(n)) return {};
+    return static_cast<float>(std::clamp(n,0.,16384.))*scale;
+}
+
+inline void rounded(Gdiplus::GraphicsPath& shape,Gdiplus::RectF r,shadow::Radii corners) {
+    corners.fit(r.Width,r.Height);
+    if (!corners.rounded()) { shape.AddRectangle(r); return; }
+    for (int i=0;i<4;++i) {
+        const auto& c=corners.corner[i];
+        const bool right=i==1 || i==2;
+        const auto x=right ? r.GetRight() : r.X,y=i>=2 ? r.GetBottom() : r.Y;
+        if (c.x<=0 || c.y<=0) shape.AddLine(x,y,x,y);
+        else shape.AddArc(x-(right ? 2*c.x : 0),y-(i>=2 ? 2*c.y : 0),2*c.x,2*c.y,180.f+i*90.f,90.f);
+    }
     shape.CloseFigure();
 }
 
@@ -303,7 +344,8 @@ inline void rounded(Gdiplus::GraphicsPath& shape, Gdiplus::RectF r, float radius
 // A transparent side still consumes space. Never erase its background.
 inline void fillBorder(Gdiplus::Graphics& g,const Gdiplus::RectF& r,const Value& op) {
     using namespace Gdiplus;
-    const float radius=std::clamp(op.number(5),0.f,std::min(r.Width,r.Height)/2);
+    auto radius=radii(op,5);
+    radius.fit(r.Width,r.Height);
     const float t=std::clamp(op.number(6),0.f,r.Height);
     const float right=std::clamp(op.number(7),0.f,r.Width);
     const float b=std::clamp(op.number(8),0.f,r.Height-t);
@@ -317,18 +359,7 @@ inline void fillBorder(Gdiplus::Graphics& g,const Gdiplus::RectF& r,const Value&
     rounded(ring,r,radius);
     if (inner.Width>0 && inner.Height>0) {
         ring.StartFigure();
-        if (radius<=0) ring.AddRectangle(inner);
-        else {
-            for (int i=0;i<4;++i) {
-                const auto p=inset[i];
-                const float rx=std::clamp(radius-widths[i==0 || i==3 ? 3 : 1],0.f,inner.Width/2);
-                const float ry=std::clamp(radius-widths[i<2 ? 0 : 2],0.f,inner.Height/2);
-                if (rx<=0 || ry<=0) ring.AddLine(p,p);
-                else ring.AddArc(p.X-(i==1 || i==2 ? 2*rx : 0),p.Y-(i>=2 ? 2*ry : 0),
-                                 2*rx,2*ry,180.f+i*90.f,90.f);
-            }
-            ring.CloseFigure();
-        }
+        rounded(ring,inner,radius.inset(t,right,b,left));
     }
     uint32_t ink[4]{};
     bool uniform=true;
@@ -360,7 +391,7 @@ inline void fillBorder(Gdiplus::Graphics& g,const Gdiplus::RectF& r,const Value&
 
 RadialCache* radialCache(JSContext* ctx);
 
-inline void fillRadial(Gdiplus::Graphics& g,const Gdiplus::RectF& rect,float radius,RadialCache::Image& tile) {
+inline void fillRadial(Gdiplus::Graphics& g,const Gdiplus::RectF& rect,const shadow::Radii& radius,RadialCache::Image& tile) {
     using namespace Gdiplus;
     const auto w=static_cast<INT>(tile.width),h=static_cast<INT>(tile.height);
     Bitmap image(w,h,w*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(tile.pixels.data()));
@@ -380,7 +411,7 @@ inline void fillRadial(Gdiplus::Graphics& g,const Gdiplus::RectF& rect,float rad
 
 // GDI+ interpolates straight colors. Split alpha-varying segments using
 // premultiplied CSS samples and preserve both sides of a hard color stop.
-inline void fillGradient(Gdiplus::Graphics& g,const Gdiplus::RectF& rect,float radius,const bp::css::Gradient& gradient) {
+inline void fillGradient(Gdiplus::Graphics& g,const Gdiplus::RectF& rect,const shadow::Radii& radius,const bp::css::Gradient& gradient) {
     using namespace Gdiplus;
     const auto [dx,dy]=gradient.vector(rect.Width,rect.Height);
     const PointF center(rect.X+rect.Width*.5f,rect.Y+rect.Height*.5f);
@@ -420,12 +451,54 @@ inline void fillGradient(Gdiplus::Graphics& g,const Gdiplus::RectF& rect,float r
     g.FillPath(&brush,&shape);
 }
 
+// GDI+ multiplies row vectors. Append each CSS operation on the right and
+// apply the composed matrix during the existing image draw, including
+// rounded texture fills. There is no intermediate screen-sized bitmap.
+inline void filterImage(Gdiplus::ImageAttributes& attr,const Value& op) {
+    using wallpaper::Effect;
+    const auto list=op.at(7);
+    if (!JS_IsArray(list.v)) {
+        const float light=std::clamp(op.number(7),0.f,8.f);
+        if (light==1.f) return;
+        Gdiplus::ColorMatrix matrix{};
+        for (int i=0;i<5;++i) matrix.m[i][i]=i<3 ? light : 1.f;
+        attr.SetColorMatrix(&matrix);
+        return;
+    }
+    const auto size=list.get("length").u32();
+    if (!size || size%3 || size>3*wallpaper::maxFilters) return;
+    Gdiplus::ColorMatrix matrix{};
+    for (int i=0;i<5;++i) matrix.m[i][i]=1;
+    for (unsigned i=0;i<size;i+=3) {
+        const auto kind=static_cast<Effect>(list.at(i).u32());
+        const float n=list.number(i+1);
+        if (kind==Effect::opacity) {
+            matrix.m[3][3]*=std::clamp(n,0.f,1.f);
+        } else if (kind==Effect::brightness || kind==Effect::contrast || kind==Effect::invert) {
+            const auto amount=std::clamp(n,0.f,kind==Effect::invert ? 1.f : 8.f);
+            const float gain=kind==Effect::invert ? 1-2*amount : amount;
+            const float bias=kind==Effect::invert ? amount : kind==Effect::contrast ? .5f*(1-amount) : 0;
+            for (auto& row:matrix.m) for (int j=0;j<3;++j) row[j]*=gain;
+            for (int j=0;j<3;++j) matrix.m[4][j]+=bias;
+        } else if (kind==Effect::hue || kind==Effect::saturate || kind==Effect::grayscale || kind==Effect::sepia) {
+            const auto mix=wallpaper::detail::colorMatrix(kind,kind==Effect::hue ? n :
+                std::clamp(n,0.f,kind==Effect::saturate ? 8.f : 1.f));
+            for (auto& row:matrix.m) {
+                const auto r=row[0],g=row[1],b=row[2];
+                for (int j=0;j<3;++j)
+                    row[j]=static_cast<float>(r*mix[j][0]+g*mix[j][1]+b*mix[j][2]);
+            }
+        } else return;
+    }
+    attr.SetColorMatrix(&matrix);
+}
+
 inline void imageBox(Gdiplus::Graphics& g,const Gdiplus::RectF& box,const Value& op,
                      Gdiplus::Bitmap& image,float naturalWidth,float naturalHeight) {
     using namespace Gdiplus;
     if (!(naturalWidth>0 && naturalHeight>0)) return;
     const auto state=g.Save();
-    const float radius=op.number(6);
+    const auto radius=radii(op,6);
     // Use intrinsic CSS pixels for sizing, even if the cache uses a smaller
     // bitmap. Crop the source rectangle to avoid a very large destination.
     float width=box.Width,height=box.Height;
@@ -451,13 +524,8 @@ inline void imageBox(Gdiplus::Graphics& g,const Gdiplus::RectF& box,const Value&
         const float sw=iw*(to.Width/width),sh=ih*(to.Height/height);
         ImageAttributes attr;
         attr.SetWrapMode(WrapModeTileFlipXY);
-        const float brightness=std::clamp(op.number(7),0.f,8.f);
-        if (brightness!=1.f) {
-            ColorMatrix matrix{};
-            for (int i=0;i<5;++i) matrix.m[i][i]=i<3 ? brightness : 1.f;
-            attr.SetColorMatrix(&matrix);
-        }
-        if (radius>0) {
+        filterImage(attr,op);
+        if (radius.rounded()) {
             // Region clips have hard, one-bit edges. Sample the image as a
             // texture inside the same antialiased CSS path used by fills.
             // Clip only the rectangular letterbox so the brush cannot tile.
@@ -505,7 +573,7 @@ inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cove
         const auto key=op.at(7).text();
         const auto fill=bp::css::gradient(key);
         if (!fill) return;
-        const auto radius=op.number(6);
+        const auto radius=radii(op,6);
         if (!fill->radial) fillGradient(g,rect,radius,*fill);
         else if (radialBudget) {
             if (auto cache=radialCache(op.c))
@@ -522,7 +590,7 @@ inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cove
         // fills meet without a translucent seam, including at high DPI.
         const auto previous=g.GetPixelOffsetMode();
         g.SetPixelOffsetMode(PixelOffsetModeHalf);
-        rounded(path, rect, op.number(6));
+        rounded(path,rect,radii(op,6));
         g.FillPath(&brush, &path);
         g.SetPixelOffsetMode(previous);
     } else if (kind == 1) {
@@ -794,7 +862,7 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
         } else if (kind==11) {
             const auto px=[&](uint32_t n){return op.number(n)*scale;};
             g.Flush(Gdiplus::FlushIntentionSync);
-            shadows.layer(out.data(),width,visible,{px(1),px(2),px(3),px(4),px(6)},op.at(5).u32(),
+            shadows.layer(out.data(),width,visible,{px(1),px(2),px(3),px(4),radii(op,6,scale)},op.at(5).u32(),
                           px(7),px(8),px(9),px(10),op.at(11).u32()!=0);
         } else if (kind == 4) {
             // Include a physical pixel on each side for antialiasing. Copy

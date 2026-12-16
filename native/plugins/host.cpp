@@ -100,6 +100,12 @@ PluginInfo scriptInfo(const fs::path& file, const std::string* packaged = nullpt
         info.version=narrowToWide(tags.first("version"));
         info.author=narrowToWide(tags.first("author"));
         info.description=narrowToWide(tags.first("description"));
+        // Reuse the bounded metadata read. A settings import must never
+        // need to execute a plugin, its dependency or its installer.
+        const auto prefix=std::string_view(header).substr(end+2);
+        info.librarySettings=prefix.find("BDFDB_Global.started")!=prefix.npos ||
+            prefix.find("BDFDB_Global.loaded")!=prefix.npos ||
+            prefix.find("BDFDB_Global.PluginUtils.buildPlugin")!=prefix.npos;
     } else {
         info.id = field("@name ");
         info.version = field("@version ");

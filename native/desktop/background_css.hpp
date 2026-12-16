@@ -2,7 +2,7 @@
 #pragma once
 #include "theme_source.hpp"
 #include "wallpaper_filters.hpp"
-#include "../css_color.hpp"
+#include "../css_filters.hpp"
 #include "../../vendor/phoenix-themes/src/theme_css.hpp"
 #include <charconv>
 #include <optional>
@@ -14,59 +14,6 @@ struct Layer {
     struct Position { double x, y; };
     std::optional<Position> position;
 };
-
-// The whole declaration must be supported. In particular a valid prefix
-// before an unknown function cannot be applied on its own.
-inline std::optional<wallpaper::Filters> filters(std::string text) {
-    using wallpaper::Effect;
-    static constexpr std::pair<std::string_view,Effect> functions[]{
-        {"blur",Effect::blur},{"brightness",Effect::brightness},{"contrast",Effect::contrast},
-        {"grayscale",Effect::grayscale},{"hue-rotate",Effect::hue},{"invert",Effect::invert},
-        {"opacity",Effect::opacity},{"saturate",Effect::saturate},{"sepia",Effect::sepia}
-    };
-    if (text.size()>2048) return {};
-    text=phoenix_theme::LowerAscii(phoenix_theme::TrimAscii(text));
-    if (text=="none") return wallpaper::Filters{};
-    std::string_view s=text;
-    if (s.empty()) return {};
-    wallpaper::Filters result;
-    while (!s.empty()) {
-        const auto open=s.find('(');
-        if (open==s.npos || result.size()>=wallpaper::maxFilters) return {};
-        const auto it=std::find_if(std::begin(functions),std::end(functions),
-            [&](const auto& entry) { return entry.first==s.substr(0,open); });
-        if (it==std::end(functions)) return {};
-        auto kind=it->second;
-        s.remove_prefix(open+1);
-        css::space(s);
-        double n=kind==Effect::hue || kind==Effect::blur ? 0 : 1;
-        if (!s.starts_with(')')) {
-            css::ColorChannels math;
-            math.pixels=kind==Effect::blur;
-            css::Channel value;
-            if (!math.component(s,value)) return {};
-            css::space(s);
-            if (kind==Effect::blur) {
-                if (value.unit!="px" && (!value.unit.empty() || value.n!=0)) return {};
-                n=value.n;
-            } else if (kind==Effect::hue) {
-                if (value.unit=="%" || (value.unit.empty() && value.n!=0)) return {};
-                n=css::hueTurns(value)*360;
-            } else {
-                if (!value.unit.empty() && value.unit!="%") return {};
-                n=value.unit=="%" ? value.n/100 : value.n;
-                if (kind==Effect::invert || kind==Effect::opacity || kind==Effect::grayscale ||
-                    kind==Effect::sepia) n=std::min(n,1.);
-            }
-        }
-        if (!s.starts_with(')')) return {};
-        s.remove_prefix(1);
-        css::space(s);
-        result.push_back({kind,n});
-    }
-    if (!wallpaper::valid(result)) return {};
-    return result;
-}
 
 inline std::optional<bool> parseSize(std::string_view word) {
     if (word=="cover") return false;

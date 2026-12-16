@@ -6,6 +6,10 @@
 #include <vector>
 
 namespace bp::quick_css {
+// Imported cosmetic rules can be omitted independently when a large sheet
+// fills the bounded panel stylesheet. Keep inspector and output in lockstep.
+enum PanelTier : unsigned { regularStyle,generatedStyle,detailStyle,panelTiers };
+
 // Built only when opening the inspector. A declaration carries an index,
 // never a view into the parser's temporary selector strings.
 struct Trace {
@@ -26,7 +30,7 @@ struct Trace {
         Item item;
         size_t group{};
         std::string selectors;
-        bool decoration{};
+        PanelTier tier{};
     };
     std::vector<PanelBlock> panels;
     size_t panelBytes{};
