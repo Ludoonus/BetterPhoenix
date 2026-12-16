@@ -290,7 +290,7 @@
             if (count>2) summary+=L"   ·   "+std::to_wstring(view.first+1)+L"–"+
                 std::to_wstring(std::min<size_t>(count,view.first+2))+L" of "+std::to_wstring(count);
         }
-        text(dc,summary,rect(left,174,content-(count>2?230:0),52),body_,view.reason.empty()?kText:kAccent,
+        text(dc,summary,rect(left,174,content-(count>2?230:0),52),body_,view.reason.empty()?palette_.text:palette_.accent,
             DT_LEFT|DT_WORDBREAK|DT_END_ELLIPSIS|DT_NOPREFIX);
         if (!view.reason.empty()) return;
         for (int slot=0;slot<2;++slot) {
@@ -298,10 +298,10 @@
             if (!field) continue;
             const auto suffix=field->required ? L"   ·   Required" : L"   ·   Optional";
             const auto title=field->name+suffix;
-            label(dc,title,left,234+86*slot,content,24,true,kText);
+            label(dc,title,left,234+86*slot,content,24,true,palette_.text);
         }
         const int top=234+86*static_cast<int>(std::min<size_t>(2,count));
-        if (!view.text.empty()) label(dc,view.draft?L"Local draft":L"Plugin reply",left,top,content,24,true,kText);
+        if (!view.text.empty()) label(dc,view.draft?L"Local draft":L"Plugin reply",left,top,content,24,true,palette_.text);
         else if (!view.ran) label(dc,L"Ctrl+Enter runs the selected command.",left,top,content);
         else if (view.dialog) label(dc,L"The plugin opened a form in Phoenix.",left,top,content);
     }

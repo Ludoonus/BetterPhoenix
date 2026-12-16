@@ -50,10 +50,11 @@ std::wstring guideDigest(std::string text,const std::string& release) {
 }
 bool generatedGuide(const std::string& text,const std::string& previous) {
     const auto digest=guideDigest(text,previous);
-    // Setup templates from the pinned 0.1.20 and 0.1.31 ZIPs. A changed
-    // copy stays in place. The newly built template is the source of truth.
+    // Normalized guide templates from pinned ZIPs through 0.1.44.
+    // Accept the current template too, but keep every user edit.
     return !digest.empty() && (digest==L"9f590320e1fe72674478f0532503feb1a33ff8b70db05eb2247e407dbc792a6e" ||
         digest==L"a5d61ed20392dc134a36e3ec8ea90a157af7aa05fa2bf638d9c56187a25c8e9f" ||
+        digest==L"a0481acaec50449144c077ba71742cbdd9bb565ac0939f55a7691f9eb6121fc4" ||
         digest==guideDigest(portableSetup,BETTERPHOENIX_VERSION));
 }
 

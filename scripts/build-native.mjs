@@ -592,6 +592,7 @@ async function build(config) {
             !bd.stdout.includes('PASS linked versions compare, reject before startup, confirm, restart and retire incompatible reload') ||
             !bd.stdout.includes('PASS repository folder sibling discovery and linked source rejection') ||
             !bd.stdout.includes('PASS same-tick removal backups preserve prior directories and files') ||
+            !bd.stdout.includes('PASS inactive library editor changes, reset, shortcut, date, list, rollback and storage isolation') ||
             !bd.stdout.includes('PASS disabled worker settings persisted without activation, stop, commands or shortcut bindings') ||
             !bd.stdout.includes('PASS BetterDiscord ReactUtils current ownership, portals, hooks, wrapper identity, targeted refresh and teardown') ||
             !bd.stdout.includes('PASS installed plugin metadata aliases immutable list disabled discovery and removal') ||
@@ -630,6 +631,8 @@ async function build(config) {
             !bd.stdout.includes('PASS native SVG paint inherited stroke scale fill rule opacity labels and removal') ||
             !bd.stdout.includes('PASS dialog order ignores a hidden neighbor and rejects a visible neighbor') ||
             !bd.stdout.includes('PASS shared CSS overflow paint pointer and restoration') ||
+            !bd.stdout.includes('PASS canvas native font metrics, alignment, alpha, transform, outline, reset and bounds') ||
+        !bd.stdout.includes('PASS canvas native pixels crop transforms RGBA clipping PNG bitmap transfer resize React repaint and cleanup') ||
             !bd.stdout.includes('PASS local image pixels object URL revoke data URI aspect ratio clipping alpha and removal') ||
             !bd.stdout.includes('PASS responsive panel shared CSS and media events resize move motion and cleanup') ||
             !bd.stdout.includes('PASS native plugin fonts named families fallback italic measurement and click reflow') ||
@@ -696,6 +699,10 @@ async function build(config) {
             !result.stdout.includes('PASS native CSS alpha surfaces borders slider solid fallback export and reset') ||
             !result.stdout.includes('PASS radial gradient geometry, radii, extent, positions, CSS variables and invalid inputs') ||
             !result.stdout.includes('PASS native geometry cache, idle pointer, movement, immediate focus and observer fallback') ||
+            !result.stdout.includes('PASS opt-in Start menu link, normal launch, repair, collision, user edits and removal') ||
+            !result.stdout.includes('PASS universal properties, theme classes, HSL channels, source boundaries and Quick CSS precedence') ||
+            !result.stdout.includes('PASS native settings colors, light and dark, contrast fallback, alpha and reset') ||
+            !result.stdout.includes('PASS malformed imported selector isolation, source retention and strict Quick CSS') ||
             !result.stdout.includes('PASS native CSS cascade theme modes container inheritance alpha and renderer colors') ||
             !result.stdout.includes('PASS native keyword registrations defaults inheritance layer order invalid input and query isolation') ||
             !result.stdout.includes('PASS linked CSS explicit hosts relative cache limits denial and offline palette') ||

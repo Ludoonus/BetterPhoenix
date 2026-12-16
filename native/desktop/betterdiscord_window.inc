@@ -38,8 +38,8 @@
         move(kStoreVencord,left+content-214,277,194,38);
         show(kStoreBrowse,landing);
         show(kStoreVencord,landing);
-        move(kStoreSearch,left,122,content-196,36);
-        move(kStoreKind,left+content-184,122,184,354);
+        move(kStoreSearch,left,122,content-220,36);
+        move(kStoreKind,left+content-208,122,208,354);
         const int actions=storeActionsTop();
         move(kStoreList,left,174,content,std::max(52,actions-270));
         if (listing) {
@@ -83,11 +83,11 @@
         SendMessageW(list,LB_RESETCONTENT,0,0);
         for (size_t i=0;i<store_.entries.size();++i) {
             const auto& item=store_.entries[i];
-            if (!bp::store::matchesFilter(item.result,item.theme,filter,item.panel)) continue;
+            if (!bp::store::matchesFilter(item.result,item.theme,filter,item.panel,item.off,item.on)) continue;
             if (*search && !matches(item.name) && !matches(item.author) && !matches(item.description) &&
                 !matches(item.file) && (compact.empty() || searchName(item.name).find(compact)==std::wstring::npos)) continue;
             const auto value=item.name+(item.theme ? L"   ·   Theme · " : L"   ·   Plugin · ")+bp::store::resultLabel(item.result)+
-                (item.panel==bp::store::Panel::untested ? L"" : L"   ·   "+std::wstring(bp::store::panelLabel(item.panel)))+
+                (item.panel==bp::store::Panel::untested ? L"" : L"   ·   "+bp::store::editorNote(item.panel,item.off,item.on))+
                 (item.author.empty()?L"":L"   ·   "+item.author)+L"   "+item.description;
             const auto row=SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(value.c_str()));
             if (item.id==keep) selected=row;
@@ -196,7 +196,7 @@
     }
     void drawStore(const DRAWITEMSTRUCT& item,bool selected,bool focus) {
         auto bounds=item.rcItem;
-        fillRect(item.hDC,bounds,selected ? RGB(62,46,52) : kControl);
+        fillRect(item.hDC,bounds,selected ? palette_.selected : palette_.control);
         if (item.itemID==static_cast<UINT>(-1)) return;
         const auto* row=storeEntry(item.itemID);
         if (!row) return;
@@ -214,23 +214,23 @@
         kind.left=name.right;
         kind.right=detail.right;
         kind.bottom=name.bottom;
-        text(item.hDC,row->name+(row->author.empty()?L"":L"    ·    "+row->author),name,strong_,selected?kAccent:kText);
-        text(item.hDC,row->description,detail,small_,kMuted);
-        text(item.hDC,std::wstring(row->theme?L"Theme · ":L"Plugin · ")+bp::store::resultLabel(row->result),kind,small_,kLavender,
+        text(item.hDC,row->name+(row->author.empty()?L"":L"    ·    "+row->author),name,strong_,selected?palette_.accent:palette_.text);
+        text(item.hDC,row->description,detail,small_,palette_.muted);
+        text(item.hDC,std::wstring(row->theme?L"Theme · ":L"Plugin · ")+bp::store::resultLabel(row->result),kind,small_,palette_.secondary,
             DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);
         if (focus) DrawFocusRect(item.hDC,&bounds);
     }
     void paintStore(HDC dc,int left,int content) {
         if (!storeOpen_) {
             const auto card=[&](int y,const wchar_t* title,const wchar_t* line,const wchar_t* host) {
-                roundedRect(dc,rect(left,y,content,106),kCard,kBorder,scale(14));
-                label(dc,title,left+20,y+14,content-242,24,true,kText);
+                roundedRect(dc,rect(left,y,content,106),palette_.card,palette_.border,scale(14));
+                label(dc,title,left+20,y+14,content-242,24,true,palette_.text);
                 label(dc,line,left+20,y+42,content-242,22);
-                text(dc,host,rect(left+20,y+67,content-240,22),small_,kLavender);
+                text(dc,host,rect(left+20,y+67,content-240,22),small_,palette_.secondary);
             };
             card(120,L"BetterDiscord",L"Filter original plugins and themes by test result.",L"Catalog from api.betterdiscord.app");
             card(244,L"Vencord",L"Browse plugins by compatibility.",L"Verified source from GitHub");
-            label(dc,L"Already have files?",left,386,content,26,true,kText);
+            label(dc,L"Already have files?",left,386,content,26,true,palette_.text);
             label(dc,L"Drop a plugin, a theme or your BetterDiscord folder here to review it.",left,414,content);
             return;
         }
@@ -242,17 +242,17 @@
         }
         const auto count=std::to_wstring(SendMessageW(control(kStoreList),LB_GETCOUNT,0,0));
         const auto version=item->version.empty()?std::wstring{}:L"   ·   v"+item->version;
-        label(dc,item->file+version,left,detailTop,content-132,24,true,kText);
-        text(dc,count+L" found",rect(left+content-130,detailTop,130,24),small_,kMuted,
+        label(dc,item->file+version,left,detailTop,content-132,24,true,palette_.text);
+        text(dc,count+L" found",rect(left+content-130,detailTop,130,24),small_,palette_.muted,
              DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);
         const auto link=bp::store::source(*item);
         if (link) {
             const auto revision=link->path.find('/',link->path.find('/',1)+1);
             const auto origin=link->path.substr(1,revision-1)+" @ "+link->path.substr(revision+1,10);
-            std::wstring line=bp::store::panelLabel(item->panel);
+            auto line=bp::store::editorNote(item->panel,item->off,item->on);
             if (!line.empty()) line+=L"   ·   ";
-            text(dc,line+L"GitHub   ·   "+bp::wide(origin),rect(left,detailTop+26,content,22),small_,kMuted);
+            text(dc,line+L"GitHub   ·   "+bp::wide(origin),rect(left,detailTop+26,content,22),small_,palette_.muted);
         }
         text(dc,bp::store::resultNote(item->result),
-             rect(left,detailTop+51,content,22),small_,kMuted);
+             rect(left,detailTop+51,content,22),small_,palette_.muted);
     }

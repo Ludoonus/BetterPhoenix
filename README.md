@@ -22,13 +22,13 @@ BetterPhoenix brings themes, Quick CSS and a growing set of original BetterDisco
 ## Download and run
 
 1. **[Download the Windows x64 ZIP](https://github.com/Ludoonus/BetterPhoenix/releases/latest/download/BetterPhoenix-windows-x64.zip)** and extract the entire archive to a writable folder.
-2. Run **betterphoenix.exe**. Check the detected channel and choose **Install and open**. If Phoenix is already open, you can go straight to Settings. To connect themes, quit Discord from the tray and open BetterPhoenix again.
+2. Run **betterphoenix.exe**. Confirm the detected channel, choose whether to add **Discord with BetterPhoenix** to the Start menu, then select **Install and open**. If Discord was already running, quit it from the tray and open BetterPhoenix again to connect themes.
 3. In Discord, select the **User Settings** gear, then **BetterPhoenix** beside the close button. Choose **Discover** for add-ons or **Background** for a picture. [Setup and recovery](docs/GETTING_STARTED.md#download-and-first-launch) cover multiple installations, updates and removal.
 
 > [!IMPORTANT]
 > This unsigned Windows 10/11 x64 preview requires the native Discord Phoenix desktop client. Mobile access alone is insufficient. [Verify the download](docs/GETTING_STARTED.md#verify-the-download) before running it.
 
-Keep the **data** folder next to the app. The tray icon keeps your plugins active after you close Settings. Right-click it for **Manage installation…** or **Quit BetterPhoenix**. With a visible plugin panel, open **Plugins** and look for **Attached to Phoenix**. If panels trail behind the window, choose **Sync panels…** and follow the [connection steps](docs/GETTING_STARTED.md#2-connect).
+Launch Discord with the shortcut or **betterphoenix.exe**. Keep the **data** folder next to the app. The tray icon keeps your plugins active after you close Settings. Right-click it for **Manage installation…** or **Quit BetterPhoenix**. With a visible plugin panel, open **Plugins** and look for **Attached to Phoenix**. If panels trail behind the window, choose **Sync panels…** and follow the [connection steps](docs/GETTING_STARTED.md#2-connect).
 
 Already installed? Choose **Updates → Check now**, then **Restart to update**. Afterward, [reconnect once](docs/GETTING_STARTED.md#2-connect) to load the new renderer. For v0.1.4 or earlier, [move to the new ZIP once](docs/UPDATES.md#upgrade-from-v014-or-earlier).
 
@@ -46,7 +46,7 @@ Already installed? Choose **Updates → Check now**, then **Restart to update**.
 | [Title bar](docs/LOCAL_PLUGINS.md#use-vencord-toolbox) | Enable **VencordToolbox** to change themes and plugin settings from the button beside Inbox. |
 | [Text actions](docs/LOCAL_PLUGINS.md#review-selected-text) | Open a local draft, or choose a shortcut to review a selection before a plugin receives it. |
 
-[![The Plugins tab inside Discord User Settings, showing the Vencord catalog and startup results](assets/screenshots/user-settings.png)](docs/LOCAL_PLUGINS.md#browse-vencord)
+[![Discover in Discord User Settings with Quick CSS applied, showing both add-on catalogs and file import](assets/screenshots/user-settings.png)](docs/LOCAL_PLUGINS.md)
 
 Use a [theme’s wallpaper effects](docs/GETTING_STARTED.md#wallpaper-filters) or [give a plugin a shortcut](docs/LOCAL_PLUGINS.md#switch-themes-and-plugins-with-a-shortcut). Each approved shortcut belongs to one plugin file and works while the selected Phoenix window has focus. [Set up an original Vencord keyboard listener](docs/LOCAL_PLUGINS.md#vencord-keyboard-listeners).
 
@@ -58,8 +58,8 @@ BetterPhoenix runs original plugin code in separate QuickJS workers. New install
 
 **BetterDiscord** · Open **Discover → Browse BetterDiscord** to filter by test result. Results follow the exact tested revision. A changed file shows as **Untested**.
 
-- [221 plugins](docs/research/BETTERDISCORD_RUNTIME.tsv) passed the syntax check. In an isolated worker, 61 started and stopped without a known library reference. Another 50 completed the test but mention a library and may only have opened its installer. The independent **Settings controls** filter finds 44 revisions with controls available while disabled.
-- [112 themes](docs/research/COMMUNITY_COVERAGE.tsv) went through the native CSS compiler. 89 produced some local styles and another 16 needed linked CSS. The compiler mapped colors in 80 themes and found 14 wallpaper sources. [What the checks cover](docs/research/COMMUNITY_COVERAGE.md) explains why the results can differ from what appears in Phoenix.
+- Of [221 BetterDiscord plugins](docs/research/BETTERDISCORD_RUNTIME.tsv), 61 started and stopped without a known library reference. Another 50 completed that check but may only have opened a library installer. **Settings controls** finds 71 tested editors. In [separate switch tests](docs/research/COMMUNITY_COVERAGE.md#test-a-setting), 33 plugins retained a change while off and nine while running. The groups overlap.
+- Of [112 themes](docs/research/COMMUNITY_COVERAGE.tsv), 90 produced some local styles. Another 16 needed linked CSS. The compiler mapped colors in 85 themes and found 14 wallpaper sources. See [how the checks work](docs/research/COMMUNITY_COVERAGE.md) for limits on visual coverage.
 
 | Pinned Vencord catalog | Result |
 | --- | ---: |
@@ -77,6 +77,7 @@ The 35 successful start and stop cycles include seven local drafts, two keyboard
 - [SpotifyControls](docs/LOCAL_PLUGINS.md#choose-a-music-source) uses the original component. [A local Windows player](docs/IMPLEMENTATION_STATUS.md#playlist-controls) confirmed pause, seek, resume, next, both Previous actions, shuffle and repeat. Real Spotify playback remains unverified. The panel can still cover channels or appear above voice controls [during a call](docs/VENCORD_COMPAT.md#placement-in-phoenix).
 - [Original settings](docs/LOCAL_PLUGINS.md#try-the-original-color-and-voice-editors) include [ClientTheme’s color picker](docs/GETTING_STARTED.md#use-an-original-plugin-to-change-colors) and VcNarrator’s voice list. [File prompts](docs/LOCAL_PLUGINS.md#share-files-with-a-plugin) tell you which plugin requested a file and what it will receive.
 - [Local drafts](docs/LOCAL_PLUGINS.md#use-a-local-draft) run the original CharacterCounter, PreviewMessage, ReplaceGoogleSearch, SendTimestamps, SilentMessageToggle, TextReplace and Unindent actions. Choose **Open draft** to try one in a private window. You decide what to copy into Discord.
+- **Plugin graphics** support [local images and Canvas 2D](docs/LOCAL_PLUGINS.md#draw-local-images) through the native renderer. Settings follow your theme colors and keep labels readable.
 - [BetterDiscord visuals](docs/LOCAL_PLUGINS.md#plugin-documents-and-animation) can follow window focus and visibility, animate text and respond to CSS transitions.
 - [Notices](docs/VENCORD_COMPAT.md#notices), [toasts](docs/VENCORD_COMPAT.md#toast-messages) and [in-app notifications](docs/VENCORD_COMPAT.md#in-app-notifications) support a subset of both plugin APIs.
 - Most Discord layout selectors and plugins that depend on unavailable Discord internals, including SpotifyCrack, remain unsupported.

@@ -572,8 +572,8 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         if (depth>48 || --budget.nodes<0) throw Error("Panel tree limit");
         if (hiddenNode(node)) return;
         const style = Object.create(parent?.vars ?? defaults);
-        if (node.tagName==="SVG" || node.tagName==="IMG") for (const dim of ["width","height"]) {
-            const value=node.props?.[dim] ?? (node.tagName==="IMG" ? node[Symbol.for("betterphoenix.imageAttribute")]?.(dim) : null);
+        if (node.tagName==="SVG" || node.tagName==="IMG" || node.tagName==="CANVAS") for (const dim of ["width","height"]) {
+            const value=node.tagName==="CANVAS" ? node[dim] : node.props?.[dim] ?? (node.tagName==="IMG" ? node[Symbol.for("betterphoenix.imageAttribute")]?.(dim) : null);
             if (value!=null) style[dim]=String(value);
         }
         if (node.props?.opacity!=null && ["SVG","PATH","G","RECT","CIRCLE"].includes(node.tagName))
@@ -635,6 +635,7 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         applyMotion(item,parent);
         if (style.animation || style["animation-name"] || animationStates.has(node)) animateItem(item);
         item.border=borders(item);
+        if (item.tag==="CANVAS" && !item.hidden && localImage) item.image=localImage(node,imageFrame??={});
         if (item.tag==="IMG" && !item.hidden) {
             const src=item.props.src ?? node.src;
             if (src==="betterphoenix:media/cover") item.cover=true;
@@ -688,7 +689,7 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         // its contents with the same bounded pass used for flex bases.
         if (s.display==="inline-flex" && !s.width && s["flex-direction"]!=="column" &&
             item.children.length && item.children.every(c=>!c.style.width?.includes("%") &&
-                !((c.tag==="IMG" || c.tag==="SVG") && !c.style.width))) {
+                !((c.tag==="IMG" || c.tag==="SVG" || c.tag==="CANVAS") && !c.style.width))) {
             const width=naturalWidth(item,available,false,depth);
             if (width>0) return Math.min(available,width);
         }
@@ -773,7 +774,7 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         let text=item.run;
         if (item.transform==="uppercase") text=text.toUpperCase();
         else if (item.transform==="lowercase") text=text.toLowerCase();
-        const img=tag==="IMG"||tag==="SVG";
+        const img=tag==="IMG"||tag==="SVG"||tag==="CANVAS";
         const range=tag==="INPUT"&&props.type==="range";
         const dateKind=dialog && tag==="INPUT" && dateKinds.get(props.type);
         if (dateKind) {
@@ -845,7 +846,7 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
                 const fixedHeight=pixels(cs.height,c.fs,h,-1);
                 return fixedHeight<0 ? Math.min(inside,c.image[0]) : fixedHeight*c.image[0]/c.image[1];
             }
-            if (c.tag==="IMG"||c.tag==="SVG") return pixels(cs.height,c.fs,h,-1);
+            if (c.tag==="IMG"||c.tag==="SVG"||c.tag==="CANVAS") return pixels(cs.height,c.fs,h,-1);
             return -1;
         });
         const total=fixed.reduce((a,b)=>a+Math.max(0,b),0)+Math.max(0,flow.length-1)*gap;
@@ -1096,7 +1097,7 @@ R"panel(    function orderedChildren({children,style}) {
             const bounds=Number.isFinite(scale) && scale!==1 ?
                 [x+w*(1-scale)/2,y+h*(1-scale)/2,w*scale,h*scale] : rect;
             svg(item,bounds,ops);
-        } else if (tag==="IMG") {
+        } else if (tag==="IMG" || tag==="CANVAS") {
             if (item.cover || item.image) {
                 const [dx,dy,width,height]=item.content ?? [0,0,w,h];
                 const inner=Math.max(0,radius-Math.min(dx,dy));
@@ -1633,7 +1634,12 @@ R"panel(    function send(node,prop,value) {
         node.value=value;
         if (p.type==="number") node.valueAsNumber=value.trim() ? Number(value) : NaN;
         send(node,"onInput",{type:"input",target:node,currentTarget:node});
-        if (node.isConnected) send(node,"onChange",{type:"change",target:node,currentTarget:node});
+        if (node.isConnected) {
+            const change={type:"change",target:node,currentTarget:node};
+            // Preserve numeric key codes as well as the localized caption.
+            if (p.type==="hotkey" && shortcut) change.shortcut=document.bpShortcutEvent(shortcut);
+            send(node,"onChange",change);
+        }
         return true;
     }
     function rangeValue(hit,x,type) {

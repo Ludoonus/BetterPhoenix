@@ -86,7 +86,8 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false, active=(
     }
 
     function attribute(node, key) {
-        if (node.tagName==="IMG" && ["src","srcset","width","height"].includes(key)) {
+        if ((node.tagName==="IMG" && ["src","srcset","width","height"].includes(key)) ||
+            (node.tagName==="CANVAS" && (key==="width" || key==="height"))) {
             const value=node[Symbol.for("betterphoenix.imageAttribute")]?.(key);
             if (value!=null) return String(value);
         }

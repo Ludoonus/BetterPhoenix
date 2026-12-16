@@ -116,14 +116,27 @@ export function openSettings(plugin, name) {
     </Modal>, { modalKey: settingsKey });
 }
 
-function initialValues(settings) {
-    return new Map(settings.map(item => [item.id, item.value]));
+// Plugins sometimes reuse an id in the same group. The id belongs to
+// their callback protocol. Give each occurrence independent UI state.
+function fieldKeys(items) {
+    const counts = new Map();
+    return items.map(({ id }) => {
+        const count = counts.get(id) ?? 0;
+        counts.set(id, count + 1);
+        return JSON.stringify([typeof id, String(id), count]);
+    });
 }
 
 // Avoid converting option values to text. An option can hold an object,
 // including two different objects with the same string representation.
 function Group({ items, category, onChange, onDrawerToggle, getDrawerState, children: extra }) {
-    const [values, setValues] = useState(() => initialValues(items));
+    const keys = fieldKeys(items);
+    const [values, setValues] = useState(() => new Map());
+    const current = i => values.has(keys[i]) ? values.get(keys[i]) : items[i].value;
+    const enabled = id => {
+        const index = items.findIndex(item => item.id === id && item.type === "switch");
+        return index >= 0 && !!current(index);
+    };
     const [open, setOpen] = useState(() => {
         if (!category) return true;
         const initial = category.shown ?? true;
@@ -133,23 +146,22 @@ function Group({ items, category, onChange, onDrawerToggle, getDrawerState, chil
         setOpen(!open);
         onDrawerToggle?.(category.id, !open);
     }
-    function change(item, next) {
-        setValues(previous => new Map(previous).set(item.id, next));
+    function change(item, index, next) {
         item.onChange?.(next);
         onChange?.(category?.id ?? null, item.id, next);
+        setValues(previous => new Map(previous).set(keys[index], next));
     }
-    const children = items.map(item => {
+    const children = items.map((item, index) => {
         if (item.hidden) return null;
-        if (item.type === "category") return <Group key={item.id} category={item} items={item.settings}
+        if (item.type === "category") return <Group key={keys[index]} category={item} items={item.settings}
             onChange={onChange} onDrawerToggle={onDrawerToggle} getDrawerState={getDrawerState} />;
         let disabled = !!item.disabled;
         // The pinned SettingsBuilderUI interprets group dependencies in
         // the opposite direction from the root. Only switches participate.
-        const enabled = id => items.some(option => option.id === id && option.type === "switch") && !!values.get(id);
         if (item.enableWith) disabled = category ? enabled(item.enableWith) : !enabled(item.enableWith);
         if (item.disableWith) disabled = category ? !enabled(item.disableWith) : enabled(item.disableWith);
-        return <Setting key={item.id} item={item} disabled={disabled}
-            value={values.get(item.id)} change={next => change(item, next)} />;
+        return <Setting key={keys[index]} item={item} disabled={disabled}
+            value={current(index)} change={next => change(item, index, next)} />;
     });
     if (!category) return <div className="bd-settings-panel">{children}</div>;
     const expandable = category.collapsible !== false;
@@ -176,7 +188,7 @@ function Single({ item }) {
     useStyle();
     const [value, setValue] = useState(() => item.value);
     return <Setting item={item} value={value} disabled={!!item.disabled}
-        change={next => { setValue(() => next); item.onChange?.(next); }} />;
+        change={next => { item.onChange?.(next); setValue(() => next); }} />;
 }
 export function buildSettingItem(item) {
     if (!item?.type) throw TypeError("A setting type is required");
@@ -483,11 +495,21 @@ function Setting({ item, value, disabled, change, bare }) {
             </div>}
         </div>;
     } else if (type === "keybind") {
+        const labels = item.numericKeys ? value?.map(key => {
+            const modifier = {16:"Shift", 17:"Control", 18:"Alt", 91:"Meta"}[key];
+            if (modifier) return modifier;
+            const {code} = document.bpShortcutEvent(key);
+            return code === "Unidentified" ? String(key) : code.replace(/^(?:Digit|Key)/, "");
+        }) : value;
         right = <div className="bd-setting-input bd-setting-row">
             <input type="hotkey" aria-label={name} className="bd-setting-control"
-                value={value?.join(" + ") ?? ""} disabled={disabled} placeholder="Set shortcut"
+                value={labels?.join(" + ") ?? ""} disabled={disabled} placeholder="Set shortcut"
                 onChange={event => {
-                    const keys = event.target.value.split(" + ");
+                    const chord = event.shortcut;
+                    if (item.numericKeys && !chord) return setError("Choose a key combination.");
+                    const keys = item.numericKeys ? [
+                        chord.ctrlKey && 17, chord.altKey && 18, chord.shiftKey && 16, chord.keyCode
+                    ].filter(Boolean) : event.target.value.split(" + ");
                     const max = item.max ?? 4;
                     if (keys.length > max) setError("Choose at most " + max + " keys.");
                     else update(keys);

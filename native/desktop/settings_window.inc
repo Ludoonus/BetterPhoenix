@@ -82,17 +82,17 @@
         show(kOpenFiles,true);
     }
 
-    static void drawSettingsEntry(const DRAWITEMSTRUCT& item,UINT dpi,bool selected) {
+    static void drawSettingsEntry(const DRAWITEMSTRUCT& item,UINT dpi,bool selected,const bp::settings::Palette& palette) {
         const auto px=[&](int v){ return MulDiv(v,static_cast<int>(dpi),96); };
-        const auto bg=(item.itemState&ODS_SELECTED) ? RGB(65,60,72) :
-            selected ? RGB(58,54,64) : RGB(47,47,53);
+        const auto bg=(item.itemState&ODS_SELECTED) ? palette.pressed :
+            selected ? palette.nav : palette.control;
         fillRect(item.hDC,item.rcItem,bg);
         phoenix(item.hDC,px(9),(item.rcItem.bottom-px(20))/2,px(20),bg);
         const HFONT face=CreateFontW(-px(14),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
         RECT caption=item.rcItem;
         caption.left+=px(33); caption.right-=px(6);
-        text(item.hDC,selected ? L"Back to Discord" : L"BetterPhoenix",caption,face,kText,
+        text(item.hDC,selected ? L"Back to Discord" : L"BetterPhoenix",caption,face,palette.text,
             DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_NOPREFIX);
         if (face) DeleteObject(face);
     }

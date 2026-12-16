@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: Apache-2.0
+// Installed only in the worker opened by Configure. Provide BDFDB's editor
+// interfaces from native BetterDiscord services. Never run dependency installers,
+// fetch library code, call onStart or register runtime patches in this mode.
+R"BDCFG(((meta) => {
+    let provider, prepare;
+    function load() {
+        if (provider) return provider;
+        const {React, UI, Data} = BdApi;
+        const element = React.createElement;
+        const plugins = new WeakSet();
+        const field = key => {
+            if ((typeof key !== "string" && typeof key !== "number") || !String(key) ||
+                ["__proto__","constructor","prototype"].includes(String(key)))
+                throw TypeError("Invalid settings key");
+            return String(key);
+        };
+        function owned(plugin) {
+            if (!plugins.has(plugin)) throw TypeError("Unknown settings owner");
+            return plugin;
+        }
+        // The native data store limits each worker to its own profile. Keep
+        // library records distinct from any pre-existing direct BdApi data.
+        const scope = name => "BDFDB/" + field(name);
+        const read = name => Data.load(meta.id, scope(name));
+        const store = (name,data) => Data.save(meta.id, scope(name), data);
+        const DataUtils = {
+            load(plugin, name, key) {
+                owned(plugin);
+                const value = read(name);
+                return key == null ? value ?? {} : value?.[field(key)];
+            },
+            save(value, plugin, name, key) {
+                owned(plugin);
+                if (key == null) store(name, value);
+                else store(name, {...read(name), [field(key)]:value});
+            },
+            remove(plugin, name, key) {
+                owned(plugin);
+                if (key == null) Data.delete(meta.id,scope(name));
+                else {
+                    const value=read(name);
+                    if (value) {
+                        delete value[field(key)];
+                        store(name,value);
+                    }
+                }
+            }
+        };
+        function defaults(schema,saved,depth=0) {
+            if (depth>12) throw RangeError("Settings are nested too deeply");
+            const values=Object.create(null);
+            for (const [key,definition] of Object.entries(schema ?? {})) {
+                field(key);
+                if (!definition || typeof definition!=="object") continue;
+                if (Object.hasOwn(definition,"value"))
+                    values[key]=saved && Object.hasOwn(saved,key) ? saved[key] : definition.value;
+                else values[key]=defaults(definition,saved?.[key],depth+1);
+            }
+            return values;
+        }
+        // SettingsSaveItem groups options by the first path segment. Read
+        // and write that section through the same API as direct DataUtils
+        // calls so a reset or a custom control is visible on the next open.
+        function readSettings(schema) {
+            const source=Object.create(null);
+            for (const key of Object.keys(schema ?? {})) {
+                const value=read(key);
+                if (value!==undefined) source[field(key)]=value;
+            }
+            return defaults(schema,source);
+        }
+        function save(plugin,keys,value) {
+            owned(plugin);
+            if (!Array.isArray(keys) || !keys.length || keys.length>12)
+                throw TypeError("Missing settings path");
+            const path=keys.map(field);
+            let dest=plugin.settings;
+            for (const k of path.slice(0,-1)) {
+                if (!Object.hasOwn(dest,k) || !dest[k] || typeof dest[k]!=="object")
+                    throw TypeError("Unknown settings path");
+                dest=dest[k];
+            }
+            const last=path.at(-1);
+            if (!Object.hasOwn(dest,last)) throw TypeError("Unknown setting");
+            // Persist just the changed leaf, retaining unknown siblings from
+            // older versions and any writes made by other original controls.
+            const section=path[0];
+            const update=(obj,index)=>{
+                if (index===path.length) return value;
+                const k=path[index], next=Array.isArray(obj) ? obj.slice() : {...obj};
+                next[k]=update(obj?.[k],index+1);
+                return next;
+            };
+            store(section,update(read(section),1));
+            dest[last]=value;
+            plugin.SettingsUpdated=true;
+        }
+        const types={Switch:"switch",Checkbox:"checkbox",TextInput:"text",NumberInput:"number",
+            Slider:"slider",Select:"dropdown",RadioGroup:"radio",Button:"button",ColorPicker:"color"};
+        function Setting(props, persist) {
+            const {plugin,keys,label,note,type,children,onChange,onClick,buttonProps}=props;
+            if (!Object.hasOwn(types,type)) throw TypeError("Unsupported settings field: "+String(type));
+            const input=props.inputProps ?? {};
+            const control=type==="TextInput" && input.type==="number" ? "number" : types[type];
+            const options=props.options?.map(o => ({...o,label:o.label ?? o.name ?? String(o.value)}));
+            const id=Array.isArray(keys) ? keys.map(field).join(".") : props.id;
+            return UI.buildSettingItem({
+                ...props,...input,id,options,type:control,name:label ?? input.placeholder ?? id,
+                children:buttonProps?.children ?? children,label:undefined,note,disabled:!!(props.disabled || input.disabled || buttonProps?.disabled),
+                onClick:buttonProps?.onClick ?? onClick,
+                onChange(next) {
+                    if (persist) save(plugin,keys,next);
+                    onChange?.(next);
+                }
+            });
+        }
+        const SettingsSaveItem=props => Setting(props,true);
+        const SettingsItem=props => Setting(props,false);
+        function Button({children,onClick,disabled,color,style}) {
+            return element("button",{className:"bd-setting-action",onClick,disabled,style:{...style,backgroundColor:color}},children);
+        }
+        Button.Colors={RED:"var(--button-danger-background)",GREEN:"var(--button-positive-background)",PRIMARY:"var(--brand-500)"};
+        Button.Sizes={TINY:"tiny",SMALL:"small",MEDIUM:"medium"};
+        const Flex=({children,align,direction="row",justify,style}) =>
+            element("div",{style:{display:"flex",flexDirection:direction,alignItems:align,justifyContent:justify,gap:8,...style}},children);
+        Flex.Direction={HORIZONTAL:"row",VERTICAL:"column"};
+        Flex.Align={START:"flex-start",END:"flex-end",CENTER:"center",STRETCH:"stretch"};
+        Flex.Child=({children,style})=>element("div",{style},children);
+        const FormTitle=({children,tag="h3"})=>element(tag,null,children);
+        FormTitle.Title=FormTitle;
+        FormTitle.Tags={H2:"h2",H3:"h3",H4:"h4",H5:"h5"};
+        const FormText=({children})=>element("div",{className:"bd-setting-note"},children);
+        FormText.Text=FormText;
+        FormText.Types={DESCRIPTION:"description"};
+        const section=({title,children})=>element("div",null,title && element(FormTitle,null,title),children);
+        function CollapseContainer({title,children,collapseStates,collapsed}) {
+            const [open,set]=React.useState(()=>!(collapseStates?.[title] ?? collapsed));
+            return element("div",{className:"bd-settings-group"},
+                element("button",{"aria-expanded":open,className:"bd-setting-control",onClick:()=>{
+                    if (collapseStates && title) collapseStates[field(title)]=open;
+                    set(!open);
+                }},title),open && children);
+        }
+        const TextInput=props=>Setting({...props,type:"TextInput",inputProps:{type:props.type}},false);
+        TextInput.Sizes={MINI:"mini",SMALL:"small"};
+)BDCFG"
+R"BDCFG(        function Switch(props) {
+            return Setting({...props,type:"Switch",value:props.value ?? props.checked},false);
+        }
+        function Slider(props) {
+            return Setting({...props,type:"Slider",value:props.value ?? props.defaultValue,
+                step:props.step ?? 10**-(props.digits || 0),
+                onChange:props.onValueChange ?? props.onChange},false);
+        }
+        function KeybindRecorder({label,value,disabled,onChange,reset}) {
+            return UI.buildSettingItem({type:"keybind",name:label || "Key combination",
+                value,disabled,onChange,numericKeys:true,clearable:!!reset});
+        }
+        function Card({children,onRemove,noRemove,disabled,cardId,style}) {
+            return element("div",{style},children,onRemove && !noRemove &&
+                element(Button,{disabled,onClick:e=>onRemove(e,{props:{cardId}})},"Remove"));
+        }
+        function SettingsList(props) {
+            const {data,settings,title,renderLabel,onCheckboxChange,getCheckboxValue}=props;
+            if (!data?.length) return null;
+            const list={props};
+            return element("div",null,title && element(FormTitle,null,title),
+                data.map(row=>element(Card,{...props,key:row.key,cardId:row.key,disabled:row.disabled},
+                    renderLabel ? renderLabel(row,list) : row.label,
+                    settings.map(id=>{
+                        const name=field(id);
+                        const cell={props:{cardId:row.key,settingId:id,value:row[name],disabled:row.disabled}};
+                        const value=getCheckboxValue ? getCheckboxValue(row[name],null,cell) : row[name];
+                        return element(SettingsItem,{key:name,type:"Checkbox",label:name,
+                            value,disabled:row.disabled || !onCheckboxChange,
+                            onChange:next=>onCheckboxChange(next,cell)});
+                    }))));
+        }
+
+        // DateInput exposes these five fields as one object. Keep the author's
+        // tokens intact, including tokens the local preview cannot expand.
+        function sampleDate(data,when) {
+            const {formatString,dateString,timeString,timeOffset,language}=data;
+            const offset=timeOffset == null ? 0 : (timeOffset+when.getTimezoneOffset()/60)*3600000;
+            const date=new Date(+when+offset);
+            const local=options=>new Intl.DateTimeFormat(language,options).format(date);
+            const pad=n=>String(n).padStart(2,"0");
+            const replace=(format,fields)=>format.replace(/\$([a-zA-Z0-9]+)/g,(all,key)=>
+                Object.hasOwn(fields,key) ? fields[key] : all);
+            const month={month:local({month:"long"}),monthS:local({month:"short"})};
+            const d=date.getDate(),m=date.getMonth()+1,y=date.getFullYear();
+            const stamp=dateString ? replace(dateString,{...month,d,dd:pad(d),m,mm:pad(m),
+                yyyy:y,yy:pad(y%100)}) : local({dateStyle:"short"});
+            function clock(hour12) {
+                if (!timeString) return local({hour:"numeric",minute:"2-digit",second:"2-digit",hour12});
+                const hours=date.getHours(),h=hour12 ? hours%12||12 : hours;
+                const m=date.getMinutes(),s=date.getSeconds();
+                return replace(timeString,{h,hh:pad(h),m,mm:pad(m),s,ss:pad(s)})+
+                    (hour12 ? hours<12 ? " AM" : " PM" : "");
+            }
+            return replace(formatString || "$date $time",{...month,date:stamp,time:clock(false),time12:clock(true),
+                day:local({weekday:"long"}),dayS:local({weekday:"short"})});
+        }
+        function DateInput(props) {
+            const {label,disabled,noPreview,onChange}=props;
+            const [data,setData]=React.useState(()=>{
+                const {formatString,dateString,timeString,timeOffset,language}=props;
+                return {formatString,dateString,timeString,timeOffset,language};
+            });
+            const [at]=React.useState(()=>new Date());
+            function input(key,name,placeholder) {
+                return element(SettingsItem,{key,type:"TextInput",label:name,disabled,placeholder,
+                    value:String(data[key] ?? ""),onChange:value=>{
+                        if (key==="timeOffset" && value!=="") {
+                            value=Number(value);
+                            if (!Number.isFinite(value) || value< -12 || value>14)
+                                throw RangeError("Use a UTC offset between -12 and +14 hours.");
+                        }
+                        const next={...data,[key]:value==="" ? undefined : value};
+                        if (key==="language") new Intl.DateTimeFormat(next.language);
+                        onChange?.(next);
+                        setData(next);
+                    }});
+            }
+            let preview;
+            if (!noPreview) {
+                try { preview=sampleDate(data,at); }
+                catch { preview="Preview unavailable for this date format"; }
+            }
+            return element("div",null,element(FormTitle,null,label),
+                input("formatString","Format","$date $time"),input("dateString","Date","$yyyy-$mm-$dd"),
+                input("timeString","Time","$hh:$mm:$ss"),input("language","Language","System default"),
+                input("timeOffset","UTC offset in hours","Local time"),preview && element(FormText,null,preview));
+        }
+        const LibraryComponents={SettingsSaveItem,SettingsItem,Button,Flex,FormTitle,FormText,CollapseContainer,
+            DateInput,SettingsList,KeybindRecorder,Switch,Slider,Card,
+            SettingsPanelList:section,FormItem:section,TextInput,Select:props=>Setting({...props,type:"Select"},false),
+            FormDivider:()=>element("div",{style:{height:1,backgroundColor:"var(--border-subtle)"}}),
+            SettingsLabel:({label,children})=>element(FormTitle,null,label ?? children),
+            TextScroller:section,Clickable:Button,Anchor:({href,children})=>element("a",{href},children)};
+        const refresh=new WeakMap();
+        function Panel({plugin,source}) {
+            const [,render]=React.useReducer(n=>n+1,0);
+            React.useLayoutEffect(()=>{
+                refresh.set(plugin,render);
+                return ()=>refresh.delete(plugin);
+            },[plugin]);
+            const children=Array.isArray(source) ? source : source?.children;
+            return element("div",{className:"bd-settings-panel"},
+                typeof children==="function" ? children() : children);
+        }
+        class Plugin {
+            constructor() {
+                plugins.add(this);
+                this.name=meta.name || meta.id;
+                this.version=meta.version;
+                this.description=meta.description;
+                this.author=meta.author;
+            }
+            getName() { return this.name; }
+            getVersion() { return this.version; }
+            getDescription() { return this.description; }
+            getAuthor() { return this.author; }
+            start() { throw Error("This BDFDB provider is only available while configuring a disabled plugin."); }
+            stop() { refresh.delete(this); }
+        }
+        const PluginUtils={
+            buildPlugin() { return [Plugin,library]; },
+            createSettingsPanel(plugin,source) { return element(Panel,{plugin:owned(plugin),source}); },
+            refreshSettingsPanel(plugin) { refresh.get(owned(plugin))?.(); }
+        };
+        const LanguageStrings=Object.freeze({RESET:"Reset",ADD:"Add",DELETE:"Delete",REMOVE:"Remove",HELP:"Help",
+            SAVE:"Save",NONE:"None",ALL:"All",UNPIN:"Unpin",ENABLE:"Enable",DISABLE:"Disable",NOTHING:"Nothing",CONNECT:"Connect"});
+        const classes=(prefix,suffix)=>new Proxy(Object.create(null),{
+            get(_,key) {
+                if (typeof key==="string" && /^[A-Za-z_][A-Za-z0-9_-]*$/.test(key))
+                    return prefix+key+suffix;
+            }
+        });
+        const library={
+            PluginUtils, LibraryComponents, DataUtils,
+            BDUtils:{isPluginEnabled:name=>BdApi.Plugins.isEnabled(name)},
+            StringUtils:{upperCaseFirstChar:s=>s.charAt(0).toUpperCase()+s.slice(1)},
+            NotificationUtils:{toast:(text,options)=>UI.showToast(text,options)},
+            DOMUtils:{formatClassName:(...args)=>args.flat().filter(Boolean).join(" ")},
+            DiscordConstants:{Colors:Object.freeze({
+                RED:"#ed4245",GREEN:"#57f287",YELLOW:"#fee75c",BLURPLE:"#5865f2",
+                WHITE:"#ffffff",BLACK:"#000000",SPOTIFY:"#1db954"
+            })},
+            ArrayUtils:{
+                removeCopies:a=>Array.from(new Set(a)),
+                sum:a=>a.reduce((total,value)=>total+Number(value),0),
+                remove(a,value) { const index=a.indexOf(value); if (index!==-1) a.splice(index,1); return a; }
+            },
+            ReactUtils:{createElement:element,createRef:React.createRef},
+            LanguageUtils:{LanguageStrings,getLanguage:()=>({id:"en",name:"English"})},
+            ObjectUtils:{
+                isEmpty:obj=>!obj || !Object.keys(obj).length,
+                toArray:obj=>Object.values(obj),
+                map:(obj,fn)=>Object.fromEntries(Object.entries(obj).map(([key,val])=>[key,fn(val,key)]))
+            },
+            ModalUtils:{confirm:(plugin,body,onConfirm)=>UI.showConfirmationModal(owned(plugin).name,body,{onConfirm})},
+            disCN:classes("",""), disCNS:classes(""," "), dotCN:classes(".",""),
+            dotCNS:classes("."," "), notCN:classes(":not(.",")")
+        };
+        prepare=plugin=>{
+            if (!plugins.has(plugin) || typeof plugin.getSettingsPanel!=="function") return;
+            plugin.onLoad?.();
+            plugin.settings=readSettings(plugin.defaults);
+            if (typeof plugin.setLabelsByLanguage==="function") plugin.labels=plugin.setLabelsByLanguage();
+            return true;
+        };
+        return provider=Object.freeze({started:true,PluginUtils});
+    }
+    for (const target of new Set([globalThis,window])) {
+        if (!Object.hasOwn(target,"BDFDB_Global"))
+            Object.defineProperty(target,"BDFDB_Global",{get:load,configurable:true});
+    }
+    return plugin=>prepare?.(plugin);
+}))BDCFG"

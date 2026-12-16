@@ -18,6 +18,7 @@ struct Statement {
     std::string text;
     unsigned line{};
     char end{};
+    unsigned invalidLine{};
 };
 
 struct ParseError final : std::runtime_error {
@@ -40,11 +41,12 @@ class Reader {
     }
 public:
     explicit Reader(std::string_view css):source(css) {}
-    Statement next() {
+    Statement next(bool importedSelector=false) {
         Statement item;
         std::string stack;
         char quote=0;
         while (pos<source.size()) {
+            const auto tokenLine=line;
             const char c=take();
             if (item.text.empty()) {
                 if (c==' ' || c=='\n' || c=='\t' || c=='\r' || c=='\f') continue;
@@ -54,10 +56,20 @@ public:
                 if (pos==source.size()) error("Unfinished escape.");
                 item.text+=c;
                 item.text+=take();
+                if (item.text.back()=='\r' && pos<source.size() && source[pos]=='\n') item.text+=take();
                 continue;
             }
             if (quote) {
                 if (c==quote) quote=0;
+                else if (importedSelector && (c=='\n' || c=='\r' || c=='\f') &&
+                         stack=="]" && !item.text.empty() && item.text.front()!='@') {
+                    // A raw newline terminates a bad CSS string. Discard the
+                    // entire selector list at the next block boundary, never
+                    // treating a later selector as part of the broken string.
+                    if (!item.invalidLine) item.invalidLine=tokenLine;
+                    quote=0;
+                    stack.clear();
+                }
             } else if (c=='/' && pos<source.size() && source[pos]=='*') {
                 const auto end=source.find("*/",pos+1);
                 if (end==source.npos) error("Unclosed comment.");
@@ -137,6 +149,19 @@ inline unsigned documentScope(std::string_view s,std::string_view mode) {
             if (arg!=".custom-user-profile-theme" && arg!=".custom-profile-theme" &&
                 (!modeClass(arg) || arg==mode)) return 0;
             s.remove_prefix(end+1);
+        } else if (s.starts_with("[class")) {
+            const auto end=s.find(']');
+            if (end==s.npos) return 0;
+            const auto test=strip(s.substr(6,end-6));
+            const bool contains=test.starts_with("*=");
+            if (!contains && !test.starts_with("~=")) return 0;
+            auto value=strip(test.substr(2));
+            if (value.size()>=2 && (value.front()=='\'' || value.front()=='"') && value.front()==value.back())
+                value=value.substr(1,value.size()-2);
+            // Only a complete theme class or its shared prefix is a known
+            // root condition. Unrelated class fragments stay component-local.
+            if (!(contains && value=="theme-") && value!=mode.substr(1)) return 0;
+            s.remove_prefix(end+1);
         } else if (s.front()=='.') {
             const auto end=s.find_first_of(".: \r\n\t\f",1);
             const auto name=s.substr(0,end);
@@ -157,6 +182,7 @@ inline unsigned documentScope(std::string_view s,std::string_view mode) {
     return weight==1 ? 0 : weight;
 }
 inline unsigned rootMatch(std::string_view s,std::string_view mode) {
+    if (s.size()>1 && s.front()=='*' && (s[1]=='.' || s[1]==':' || s[1]=='[')) s.remove_prefix(1);
     if (const auto weight=documentScope(s,mode)) return weight;
     const bool where=s.starts_with(":where(");
     if ((!where && !s.starts_with(":is(")) || !s.ends_with(')')) return 0;

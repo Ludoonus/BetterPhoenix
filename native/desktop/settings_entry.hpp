@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "settings_target.hpp"
+#include "settings_palette.hpp"
 #include "../plugins/compat/layer_motion.hpp"
 
 namespace bp::settings {
@@ -17,7 +18,8 @@ inline HWND aboveClient(HWND client,HWND layer) {
 // button keeps Windows hit testing, accessibility and z-order without editing
 // the client's window procedure or reserving a global keyboard shortcut.
 class Entry {
-    using Paint=void(*)(const DRAWITEMSTRUCT&,UINT,bool);
+    using Paint=void(*)(const DRAWITEMSTRUCT&,UINT,bool,const Palette&);
+    Palette palette_{};
     HWND window_{},button_{},manager_{};
     HWND client_{};
     compat::panel::LayerMotion motion_;
@@ -38,7 +40,7 @@ class Entry {
             return 0;
         case WM_DRAWITEM:
             if (wp==1 && lp && self->paint_) {
-                self->paint_(*reinterpret_cast<const DRAWITEMSTRUCT*>(lp),self->dpi_,self->selected_);
+                self->paint_(*reinterpret_cast<const DRAWITEMSTRUCT*>(lp),self->dpi_,self->selected_,self->palette_);
                 return TRUE;
             }
             break;
@@ -56,6 +58,10 @@ public:
     Entry(const Entry&)=delete;
     ~Entry() { reset(); }
     HWND handle() const { return window_; }
+    void setPalette(const Palette& value) {
+        palette_=value;
+        if (button_) InvalidateRect(button_,nullptr,FALSE);
+    }
     void reset() {
         motion_.reset();
         if (window_) DestroyWindow(window_);

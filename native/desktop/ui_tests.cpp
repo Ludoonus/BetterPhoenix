@@ -97,8 +97,19 @@ BOOL CALLBACK findWindow(HWND window, LPARAM parameter) {
 }
 LRESULT send(HWND window, UINT message, WPARAM wparam = 0, LPARAM lparam = 0) {
     DWORD_PTR result = 0;
-    if (!SendMessageTimeoutW(window, message, wparam, lparam, SMTO_ABORTIFHUNG | SMTO_BLOCK, 2500, &result))
-        throw std::runtime_error("The owned desktop window did not respond");
+    const auto started=GetTickCount64();
+    SetLastError(ERROR_SUCCESS);
+    const auto sent=SendMessageTimeoutW(window,message,wparam,lparam,SMTO_ABORTIFHUNG | SMTO_BLOCK,2500,&result);
+    const auto error=GetLastError();
+    const auto elapsed=GetTickCount64()-started;
+    if (!sent || elapsed>=500) {
+        // Record identifiers only. Never copy control text or plugin data into test logs.
+        const auto detail="control "+std::to_string(GetDlgCtrlID(window))+", message "+
+            std::to_string(message)+", "+std::to_string(elapsed)+" ms";
+        if (!sent) throw std::runtime_error("The owned desktop window did not respond ("+detail+
+            ", error "+std::to_string(error)+")");
+        std::cout<<"Slow desktop response ("<<detail<<")\n";
+    }
     return static_cast<LRESULT>(result);
 }
 HWND control(const OwnedApp& app, int id) {
@@ -295,6 +306,7 @@ void verifySetup(const fs::path& exe,const fs::path& parent) {
         require(!GetDlgItem(app.window,100) && !GetDlgItem(app.window,810) && !GetDlgItem(app.window,820),
             "The installer must not expose application settings");
         require((IsWindowVisible(control(app,952))!=FALSE)==repair,"Uninstall belongs only to an existing installation");
+        require(!GetDlgItem(app.window,958),"Setup for a custom workspace must not edit Start menu shortcuts");
         require(workers(app,exe).empty(),"Setup must not start plugin workers");
         send(control(app,951),BM_CLICK);
         require(!text(control(app,955)).empty() && !text(control(app,957)).empty(),
@@ -3345,11 +3357,12 @@ int wmain(int argc, wchar_t** argv) {
                 IsWindowVisible(control(app,911)) && text(control(app,911))==L"Browse Vencord" &&
                 IsWindowEnabled(control(app,910)) && IsWindowEnabled(control(app,911)) &&
                 !IsWindowVisible(control(app,120)) && !IsWindowVisible(control(app,914)) &&
-                send(control(app,914),LB_GETCOUNT)==0 && send(control(app,913),CB_GETCOUNT)==12 &&
+                send(control(app,914),LB_GETCOUNT)==0 && send(control(app,913),CB_GETCOUNT)==15 &&
                 send(control(app,913),CB_GETCURSEL)==0 &&
                 !IsWindowEnabled(control(app,915)),"Discover should stay offline until a source is selected");
             for (const auto* label:{L"All add-ons",L"Plugins",L"Themes",L"Started in test",L"Library mentioned",
-                    L"Still waiting",L"Failed test",L"Local theme rules",L"Needs linked CSS",L"No theme rules",L"Untested",L"Settings controls"})
+                    L"Still waiting",L"Failed test",L"Local theme rules",L"Needs linked CSS",L"No theme rules",L"Untested",L"Settings controls",
+                    L"Switch saved (off)",L"Switch saved (on)",L"Switch problems"})
                 require(send(control(app,913),CB_FINDSTRINGEXACT,static_cast<WPARAM>(-1),
                     reinterpret_cast<LPARAM>(label))!=CB_ERR,"Missing add-on compatibility filter");
             click(app,100);

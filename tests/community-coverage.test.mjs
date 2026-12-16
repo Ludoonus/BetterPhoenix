@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { cacheName, communityHeader, digest, hasTranslation, importsFor, pluginRow, snapshot, table, themeRow, runtimeResult, runtimeTable, pluginFilename,
-  totals, verifyManifest } from '../scripts/lib/community-coverage.mjs';
+  totals, verifyManifest, switchTable, switchModes } from '../scripts/lib/community-coverage.mjs';
 
 const research = url => readFile(new URL('../docs/research/' + url, import.meta.url), 'utf8');
 const manifest = JSON.parse(await research('community-sources.json'));
@@ -78,7 +78,7 @@ test('the isolated lifecycle table covers all plugins without confusing missing 
   assert.deepEqual(rows.map(r => r.split('\t').slice(0, 2)), plugins.map(s => [String(s.id), s.name]));
   for (const line of rows) {
     const [, , stage, cause, pending, , , panel] = line.split('\t');
-    assert.match(panel, /^(?:evaluate|absent|rejected|layout|close|controls|text|empty)$/);
+    assert.match(panel, /^(?:evaluate|absent|rejected|layout|close|controls|library-controls|text|empty)$/);
     assert.match(stage, /^(?:evaluate|start|stop|waiting|contract|completed)$/);
     if (stage === 'completed') assert.equal(cause + pending, 'none0');
     if (stage === 'waiting') assert.ok(Number(pending) > 0);
@@ -104,14 +104,18 @@ test('the runtime probe only stages plain plugin filenames, with a safe fallback
 test('store labels are tied to pinned paths, validated results and exact source identities', async () => {
   const coverage = await research('COMMUNITY_COVERAGE.tsv');
   const runtime = await research('BETTERDISCORD_RUNTIME.tsv');
-  const header = communityHeader(manifest, coverage, runtime);
+  const switches = await research('BETTERDISCORD_SETTINGS.tsv');
+  const header = communityHeader(manifest, coverage, runtime, switches);
+  assert.throws(() => communityHeader(manifest, coverage, runtime, switches.replace(/\t[a-f0-9]{64}\t/, '\twrong-hash\t')));
+  assert.throws(() => communityHeader(manifest, coverage, runtime, switches.replace('persisted', 'constructor')));
+  assert.throws(() => communityHeader(manifest, coverage, runtime, switches.slice(0, -55)));
   const lines = header.trim().split('\n').slice(1, -1);
   assert.equal(lines.length, manifest.sources.length);
   const sorted = manifest.sources.slice().sort((a, b) => a.id - b.id);
   for (const [i, line] of lines.entries()) {
     assert.ok(line.startsWith('    {' + sorted[i].id + ', "' + new URL(sorted[i].url).pathname + '", ' +
       (sorted[i].type === 'theme') + ', Result::'));
-    assert.match(line, /Result::(local|linked|empty|library|started|failed|waiting|cleanup), Panel::(controls|unavailable|textOnly|untested)\},$/);
+    assert.match(line, /Result::(local|linked|empty|library|started|failed|waiting|cleanup), Panel::(controls|libraryControls|unavailable|textOnly|untested)(?:, Trial::(?:untested|noSwitch|saved|reset|unconfirmed)){2}\},$/);
   }
   assert.throws(() => communityHeader(manifest, coverage, runtime.replace(/\tcompleted\t/, '\tconstructor\t')));
   assert.throws(() => communityHeader(manifest, coverage.replace('\n', '\n77'), runtime));
@@ -131,7 +135,29 @@ test('a library reference or linked-only theme is distinct from a local result',
       { stage: 'completed', cause: 'none', pending: 0, settings: false, panel: 'controls' }, text)]);
     const header = communityHeader(subset, results, tests);
     const panel = expected === 'library' ? 'untested' : 'controls';
-    assert.ok(header.includes('false, Result::' + expected + ', Panel::' + panel + '}'));
-    assert.ok(header.includes('true, Result::linked, Panel::untested}'));
+    assert.ok(header.includes('false, Result::' + expected + ', Panel::' + panel + ', Trial::untested, Trial::untested}'));
+    assert.ok(header.includes('true, Result::linked, Panel::untested, Trial::untested, Trial::untested}'));
+    if (expected === 'library') {
+      const editor = communityHeader(subset, results, tests.replace('\tcontrols\n', '\tlibrary-controls\n'));
+      assert.ok(editor.includes('false, Result::library, Panel::libraryControls, Trial::untested, Trial::untested}'));
+    }
   }
+});
+
+test('a switch trial belongs to one exact editor and startup mode', () => {
+  const manifest = { sources: [addon], stylesheets: [] };
+  const source = 'window.BDFDB_Global';
+  const results = table([pluginRow(addon, { metadata: true, syntax: true }, source)]);
+  const data = { stage: 'completed', cause: 'none', pending: 0, settings: true, panel: 'controls' };
+  const prompt = runtimeResult(addon, data, source);
+  assert.deepEqual(switchModes(prompt), []);
+  const verified = { ...prompt, panel: 'library-controls' };
+  assert.deepEqual(switchModes(verified), ['disabled']);
+  assert.deepEqual(switchModes({ ...prompt, mentions: '-' }), ['disabled', 'running']);
+  const trial = switchTable([{ ...addon, disabled: 'persisted' }]);
+  const render = (row, text) => communityHeader(manifest, results, runtimeTable([row]), text);
+  assert.match(render(verified, trial), /Panel::libraryControls, Trial::saved, Trial::untested/);
+  assert.throws(() => render(prompt, trial));
+  assert.throws(() => render(verified, switchTable([{ ...addon, disabled: 'reset', running: 'persisted' }])));
+  assert.throws(() => switchTable([{ ...addon, disabled: 'not tested' }]));
 });

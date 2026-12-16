@@ -78,6 +78,7 @@ public:
     bool hasSettings();
     void enableSettingsOnly();
     bool settingsOnly() const;
+    bool usesEditorLibrary() const;
     void enableSpeechOutput();
     std::uint64_t speechBytesProduced() const;
     bool settingsDialogOpen() const;

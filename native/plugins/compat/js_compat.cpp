@@ -46,6 +46,7 @@
 #include "client_layer.hpp"
 #include "web_workers.hpp"
 #include "web_images.hpp"
+#include "web_canvas.hpp"
 #include "sprite_frame.hpp"
 
 
@@ -1202,7 +1203,7 @@ struct JsCompatRuntime::Impl {
     ULONGLONG checkMotionAt=0;
     JSValue lifecycle = JS_UNDEFINED;
     bool hasLifecycle = false;
-    bool settingsOnly = false, requestedDialog = false;
+    bool settingsOnly = false, requestedDialog = false, libraryEditor = false;
     bool betterDiscord = false;
 };
 
@@ -2133,6 +2134,25 @@ static JSValue requestFiles(JSContext* ctx, JSValueConst, int argc, JSValueConst
 
 // Resolve the optional APIs only when an add-on asks for them. Plugins
 // without worker or byte APIs need no second realm, JS classes or URL table.
+// Keep drawing code out of workers until the first canvas operation.
+static JSValue canvasChanged(JSContext* ctx,JSValueConst,int,JSValueConst*) {
+    if (auto* owner=JsCompatRuntime::fromContext(ctx)) owner->impl()->panelDirty=true;
+    return JS_UNDEFINED;
+}
+static JSValue loadCanvasApi(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
+    if (argc!=1 || !JS_IsFunction(ctx,argv[0])) return JS_ThrowTypeError(ctx,"Expected image provider");
+    static constexpr char source[] =
+#include "web_canvas.inc"
+    ;
+    panel::Value factory(ctx,JS_Eval(ctx,source,sizeof(source)-1,"<local-canvas>",JS_EVAL_TYPE_GLOBAL));
+    if (JS_IsException(factory.v)) return JS_EXCEPTION;
+    panel::Value draw(ctx,JS_NewCFunction(ctx,web::canvas::call,"draw",1));
+    panel::Value changed(ctx,JS_NewCFunction(ctx,canvasChanged,"changed",0));
+    if (JS_IsException(draw.v) || JS_IsException(changed.v)) return JS_EXCEPTION;
+    JSValue args[]{draw.v,argv[0],changed.v};
+    return JS_Call(ctx,factory.v,JS_UNDEFINED,3,args);
+}
+
 static JSValue loadWorkerApi(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     static const char source[] =
 R"JS(
@@ -2146,6 +2166,7 @@ R"JS(
     return { structuredClone, TextEncoder, TextDecoder, Blob, File, FileList, fileList, FileReader, imageSource, inlineBlob, panelImage, Worker, AbortController, AbortSignal, createObjectURL, revokeObjectURL,
         contents: blob => blobData.get(blob).slice().buffer,
         encoded: blob => blobData.get(blob)?.toBase64(),
+        bitmap: blob => blobData.has(blob) ? decodeImage(blobData.get(blob).buffer,2) : undefined,
         lookup: url => objectURLs.get(url), receiveWorker, disposeWorkers };
 })
 )JS";
@@ -2267,7 +2288,7 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     pluginTree = JS_DupValue(ctx, dom);
     static const char source[] = R"JS(
 ((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls, loadServerList, pluginCatalog, themeAction, requestPlugin,
-  loadWorkerApi, loadIntl, loadCommands, localCommands, loadSpeech, requestFiles, loadSyntax, watchMotion, sheetAddress, stylesChanged, roundingChanged, reportPending) => {
+  loadWorkerApi, loadIntl, loadCommands, localCommands, loadSpeech, requestFiles, loadSyntax, watchMotion, sheetAddress, stylesChanged, roundingChanged, reportPending, loadCanvas) => {
     dom.installThemeSheet(sheetAddress,stylesChanged);
     const stringify = JSON.stringify, parse = JSON.parse;
     const scoped = (type, name, key) => type + stringify([String(name), String(key)]);
@@ -2302,6 +2323,20 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     let urlApi, loadingUrls = false, workerApi, intl, speechApi;
     const localWorkers = () => workerApi ??= loadWorkerApi();
     dom.installImageDecoder(url => localWorkers().imageSource(url));
+    let canvasApi;
+    const drawing = create => {
+        if (!canvasApi && create) canvasApi=loadCanvas(image=>dom.bitmap(image) ?? workerApi?.bitmap(image));
+        return canvasApi;
+    };
+    dom.installCanvas(drawing);
+    const drawingTypes = new Set(["ImageData","ImageBitmap","CanvasRenderingContext2D","createImageBitmap","OffscreenCanvas"]);
+    for (const name of drawingTypes) for (const scope of new Set([globalThis,window])) {
+        Object.defineProperty(scope,name,{
+            configurable:true,
+            get() { return drawing(true)[name]; },
+            set(value) { Object.defineProperty(this,name,{value,configurable:true,writable:true}); }
+        });
+    }
     for (const name of ["URL", "URLSearchParams", "Intl", "structuredClone", "TextEncoder", "TextDecoder", "Blob", "File", "FileList", "FileReader", "Worker", "AbortController", "AbortSignal",
         "speechSynthesis", "SpeechSynthesis", "SpeechSynthesisVoice", "SpeechSynthesisUtterance"]) {
         for (const scope of new Set([globalThis, window])) {
@@ -2619,7 +2654,7 @@ R"JS(
             workerApi?.disposeWorkers(); dataListeners.clear(); patches.clear(); flux.clear(); dom.dispose();
         }
     };
-    dispose.image = (url,frame) => localWorkers().panelImage(url,frame);
+    dispose.image = (url,frame) => typeof url==="string" ? localWorkers().panelImage(url,frame) : canvasApi?.frame(url);
     dispose.worker = (id, type, data) => workerApi?.receiveWorker(id, type, data);
     dispose.media = flux.media;
     dispose.shortcut = dom.shortcut;
@@ -2694,7 +2729,8 @@ R"JS(
         JS_NewStringLen(ctx,bp::css::neutral::address.data(),bp::css::neutral::address.size()),
         JS_NewCFunction(ctx,bpStylesChanged,"stylesChanged",0),
         JS_NewCFunction(ctx,bpRoundingChanged,"roundingChanged",1),
-        JS_NewCFunction(ctx,reportPending,"reportPending",1)
+        JS_NewCFunction(ctx,reportPending,"reportPending",1),
+        JS_NewCFunction(ctx,loadCanvasApi,"loadCanvas",1)
     };
     JSValue result = JS_Call(ctx, factory, JS_UNDEFINED, static_cast<int>(std::size(args)), args);
     for (auto& arg : args) JS_FreeValue(ctx, arg);
@@ -2938,9 +2974,24 @@ static JSValue evaluateBetterDiscord(JSContext* ctx,const std::filesystem::path&
         ticks.HighPart=t.dwHighDateTime;
         return static_cast<double>(ticks.QuadPart)/10000.0-11644473600000.0;
     };
+    // Running plugins never acquire the disabled-editor library provider.
+    static constexpr char configure[] =
+#include "bd_library_settings.inc"
+    ;
+    const auto* owner=JsCompatRuntime::fromContext(ctx);
+    panel::Value setup(ctx,owner && owner->settingsOnly() ?
+        JS_Eval(ctx,configure,sizeof(configure)-1,"<settings libraries>",JS_EVAL_TYPE_GLOBAL) : JS_UNDEFINED);
+    if (JS_IsException(setup.v)) return JS_EXCEPTION;
     JSValue args[]{body.v,tags.v,name.v,JS_NewUint32(ctx,static_cast<uint32_t>(source.size())),
-        JS_NewFloat64(ctx,milliseconds(attrs.ftLastAccessTime)),JS_NewFloat64(ctx,milliseconds(attrs.ftLastWriteTime))};
-    return JS_Call(ctx,run.v,JS_UNDEFINED,static_cast<int>(std::size(args)),args);
+        JS_NewFloat64(ctx,milliseconds(attrs.ftLastAccessTime)),JS_NewFloat64(ctx,milliseconds(attrs.ftLastWriteTime)),setup.v};
+    auto result=JS_Call(ctx,run.v,JS_UNDEFINED,static_cast<int>(std::size(args)),args);
+    if (!owner || !owner->settingsOnly() || JS_IsException(result)) return result;
+    // Only the private loader knows if the original instance was constructed
+    // through the editor library. A dependency prompt can also have buttons.
+    panel::Value pair(ctx,result), used(ctx,JS_GetPropertyUint32(ctx,result,1));
+    if (JS_IsException(used.v)) return JS_EXCEPTION;
+    owner->impl()->libraryEditor=JS_IsBool(used.v) && JS_ToBool(ctx,used.v)>0;
+    return JS_GetPropertyUint32(ctx,result,0);
 }
 
 static JSValue evaluatePackage(JSContext* ctx,JSValue global,const std::filesystem::path& root,
@@ -4306,6 +4357,7 @@ void JsCompatRuntime::enableSettingsOnly() {
 }
 uint32_t JsCompatRuntime::requestedData() const { return impl_ ? impl_->requestedData : 0; }
 bool JsCompatRuntime::settingsOnly() const { return impl_->settingsOnly; }
+bool JsCompatRuntime::usesEditorLibrary() const { return impl_->settingsOnly && impl_->libraryEditor; }
 bool JsCompatRuntime::fileDialogOpen() const { return impl_->files.active(); }
 bool JsCompatRuntime::settingsDialogOpen() const { return impl_->dialogId!=0; }
 

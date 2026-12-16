@@ -90,10 +90,11 @@ R"FILE(
     // synchronous revokeObjectURL and skips superseded work.
     function imageSource(url) {
         const local = objectURLs.get(url);
-        return () => {
+        return pixels => {
             const image = local ?? inlineBlob(url);
             if (!image) throw TypeError("Only local images can be decoded");
-            return decodeImage(blobData.get(image).buffer);
+            const buffer=blobData.get(image).buffer;
+            return pixels ? decodeImage(buffer,2) : decodeImage(buffer);
         };
     }
 )FILE"

@@ -21,13 +21,13 @@ inline const std::initializer_list<const char*> paletteAliases[] = {
 // color must not change the meaning of a personal Quick CSS declaration.
 inline const std::initializer_list<const char*> importedPaletteFallbacks[] = {
     {},
-    {"--background-secondary-alt"},
-    {"--chat-background"},
+    {"--background-secondary-alt","--custom-secondary-bg"},
+    {"--chat-background","--custom-bg"},
     {"--background-surface-higher","--background-surface-highest","--modal-background"},
     {"--button-filled-brand-background","--control-brand-foreground","--text-brand","--main-theme-color",
-        "--accentColor","--accentcolor","--mainColor","--custom-accent","--accent-color-1"},
+        "--accentColor","--accentcolor","--mainColor","--custom-accent","--accent-color-1","--brand-experiment-500"},
     {"--border-faint","--border-strong"},
-    {"--interactive-text-default","--text-strong","--interactive-normal"},
-    {"--text-subtle","--text-tertiary","--channels-default","--interactive-muted"}
+    {"--interactive-text-default","--text-strong","--interactive-normal","--custom-text"},
+    {"--text-subtle","--text-tertiary","--channels-default","--interactive-muted","--custom-secondary-text"}
 };
 } // namespace bp::css

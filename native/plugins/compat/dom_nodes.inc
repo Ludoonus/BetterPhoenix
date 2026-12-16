@@ -52,12 +52,13 @@ R"NODES(
     Object.setPrototypeOf(DocumentFragment.prototype,element);
 )NODES"
 #include "dom_image.inc"
+#include "dom_canvas.inc"
 R"NODES(
     const elementTypes = Object.assign(Object.create(null), {
         A:HTMLAnchorElement, DIV:HTMLDivElement, SPAN:HTMLSpanElement, BUTTON:HTMLButtonElement,
-        INPUT:HTMLInputElement, TEXTAREA:HTMLTextAreaElement, STYLE:HTMLStyleElement, IMG:HTMLImageElement
+        INPUT:HTMLInputElement, TEXTAREA:HTMLTextAreaElement, STYLE:HTMLStyleElement, IMG:HTMLImageElement, CANVAS:HTMLCanvasElement
     });
-    const domTypes = { Node,Element,HTMLElement,Text,DocumentFragment,Image,HTMLImageElement,
+    const domTypes = { Node,Element,HTMLElement,Text,DocumentFragment,Image,HTMLImageElement,HTMLCanvasElement,
         HTMLAnchorElement,HTMLDivElement,HTMLSpanElement,HTMLButtonElement,HTMLStyleElement,
         HTMLInputElement,HTMLTextAreaElement };
     Object.assign(window,domTypes);

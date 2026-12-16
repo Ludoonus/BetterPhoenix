@@ -291,6 +291,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         unsigned propertyLine{};
         std::string propertyNames;
         syntax::Scope match;
+        bool universal=false;
         std::string selectors,properties;
         unsigned count=0;
         navigation::Ranks linkRanks,fieldRanks;
@@ -300,6 +301,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             if (part.empty()) fail("Missing selector.");
             if (!nesting && !group && !mediaDepth) match.root=std::max(match.root,syntax::rootMatch(part,mode));
             if (!nesting && !mediaDepth && part=="body") match.body=2;
+            if (!nesting && !group && !mediaDepth && part=="*") universal=true;
             if (!plugin && !nesting && !group && !mediaDepth && !surfaceLimit) {
                 if (auto candidate=surface::match(part,mode)) {
                     candidate->layoutOnly=part.find(".visual-refresh")!=part.npos ||
@@ -328,7 +330,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         const auto subject=std::string_view(raw).substr(0,pseudo ? raw.rfind("::") : raw.size());
         const bool layer=!nesting && !group && !mediaDepth && target!=Target::paletteOnly && raw.size()<=512 &&
             subject.find_first_of(",:")==subject.npos && panel::selector(subject);
-        if (!panelEligible && !match.root && !match.body && !layer && subjects.empty()) {
+        if (!panelEligible && !match.root && !match.body && !universal && !layer && subjects.empty()) {
             gap(start,raw);
             reader.skipBlock();
             return;
@@ -427,14 +429,14 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                             {value,start,important,false,candidate.rank,true,key=="background",origin(),activeSheet,candidate.layoutOnly});
                     }
                 }
-                const bool global=match.root && (custom || image || layout || filter || key=="container-name");
-                const bool onBody=match.body && (custom || image || layout || filter || key=="container-name");
+                const bool global=(universal && custom) || match.root && (custom || image || layout || filter || key=="container-name");
+                const bool onBody=(universal && custom) || match.body && (custom || image || layout || filter || key=="container-name");
                 const bool shorthand=image && key=="background";
                 const auto store=[&](const std::string& name) {
-                    if (global) assign(vars,name,{value,start,important,false,match.root,!root,shorthand,origin(),activeSheet});
+                    if (global) assign(vars,name,{value,start,important,false,std::max(1u,match.root),!root,shorthand,origin(),activeSheet});
                     if (onBody) {
                         if (body.size()>=16384) fail("Too many body variables.");
-                        body.push_back({group,name,{value,start,important,false,match.body,true,shorthand,origin(),activeSheet}});
+                        body.push_back({group,name,{value,start,important,false,std::max(1u,match.body),true,shorthand,origin(),activeSheet}});
                     }
                 };
                 store(image ? imageKey : key);
@@ -484,8 +486,9 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     const auto rules=[&](auto&& self,syntax::Reader& reader,unsigned depth,size_t group)->void {
         const auto opening=start;
         if (depth>16) fail("Too many nested CSS groups.");
+        const bool imported=activeSheet || target==Target::importedTheme || target==Target::linkedPreview;
         for (;;) {
-            const auto head=reader.next();
+            const auto head=reader.next(imported);
             if (!head.end) {
                 if (depth) {
                     start=opening;
@@ -495,7 +498,17 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             }
             start=head.line;
             const auto raw=trim(head.text);
+            if (head.invalidLine) {
+                if (head.end!='{') fail("Malformed selector.");
+                reader.skipBlock();
+                gap(head.invalidLine,"malformed selector");
+                continue;
+            }
             if (head.end=='}') {
+                if (!depth && imported && raw.empty()) {
+                    gap(start,"extra closing brace");
+                    continue;
+                }
                 if (!depth || !raw.empty()) fail("Unexpected closing brace.");
                 return;
             }
@@ -998,6 +1011,42 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             const auto& scope=bodyVars.contains(key) ? bodyVars : vars;
             const auto it=scope.find(key);
             if (it!=scope.end() && it->second.sheet==family.sheet) mapped=mapToken(key,false,true);
+        }
+        if (!mapped && slot==4 && (profile || target==Target::importedTheme)) {
+            // A theme can supply HSL as a tuple or as separate properties.
+            // Never assemble a synthetic color from multiple theme files.
+            const auto channels=[&](std::string prefix,bool shortNames) {
+                std::array<const Declaration*,3> parts{};
+                const char* names[]{"-hue","-saturation","-lightness"};
+                std::string values;
+                for (unsigned i=0;i<3;++i) {
+                    auto key=prefix+names[i];
+                    if (shortNames) key.resize(prefix.size()+2);
+                    const bool child=bodyVars.contains(key);
+                    const auto& scope=child ? bodyVars : vars;
+                    const auto it=scope.find(key);
+                    if (it==scope.end() || (!it->second.sheet && target!=Target::importedTheme) ||
+                        (i && it->second.sheet!=parts.front()->sheet) ||
+                        (prefix!="--accent" && it->second.sheet!=family.sheet)) return false;
+                    parts[i]=&it->second;
+                    try {
+                        const auto part=trim(resolve(it->second.value,scope,child ? &vars : nullptr));
+                        if (part.empty() || part.size()>48 || part.find_first_of(" ,/\t\r\n()")!=part.npos) return false;
+                        if (i) values+=",";
+                        values+=part;
+                    } catch (const std::runtime_error&) { return false; }
+                }
+                const auto color=bp::css::parse("hsl("+values+")");
+                if (!color || !color->opaque) return false;
+                for (const auto* part:parts) part->consumed=true;
+                apply(slot,*color);
+                const auto& first=*parts.front();
+                result.colorSheets[slot]=first.sheet;
+                if (trace) trace->colors[slot]={first.origin,first.line,prefix+(shortNames ? "-h" : "-hue"),1};
+                return true;
+            };
+            mapped=mapToken("--accent-hsl",true,true) || channels("--accent",false) || channels("--accent",true) ||
+                (!family.prefix.empty() && (channels(family.prefix+"-accent",false) || channels(family.prefix+"-accent",true)));
         }
         if (plugin || slot>4 || mapped) continue;
         auto color=projected(slot==4 ? surface::Element::primaryButton : static_cast<surface::Element>(slot),slot);

@@ -96,7 +96,7 @@ export function portableZip(entries) {
   return Buffer.concat([...local, directory, end]);
 }
 export function verifyPortableGuide(guide, version) {
-  for (const phrase of ['Install and open', 'User Settings > BetterPhoenix',
+  for (const phrase of ['Install and open', 'User Settings > BetterPhoenix', 'Discord with BetterPhoenix',
     'Windows notification area', 'Manage installation', 'Quit BetterPhoenix',
     'betterphoenix.exe --setup', 'betterphoenix.exe --page appearance',
     'Restart to update', '/blob/v' + version + '/docs/GETTING_STARTED.md']) {
@@ -112,10 +112,11 @@ export function portableReadme(version) {
     '',
     'Get started',
     '1. Extract the whole ZIP to a writable folder and open betterphoenix.exe.',
-    '2. Confirm the detected Discord channel and choose Install and open.',
+    '2. Check the detected Discord channel. For a Start menu shortcut, check',
+    '   Add Discord with BetterPhoenix to the Start menu. Choose Install and open.',
     '3. In Discord, open User Settings > BetterPhoenix beside the close button.',
-    '4. Use betterphoenix.exe to start Discord on future runs. Keep the adjacent data',
-    '   folder with your app. It contains your settings, plugins and images.',
+    '4. Start Discord with that shortcut or betterphoenix.exe on future runs.',
+    '   Keep the app and its data folder together. It holds settings and add-ons.',
     '5. If Discord was already open, quit it from the tray and reopen BetterPhoenix',
     '   to connect themes and synchronize plugin panels.',
     '',
@@ -124,7 +125,7 @@ export function portableReadme(version) {
     '  Choose Change to switch channels when several are installed.',
     '- In the Windows notification area, right-click the BetterPhoenix icon.',
     '  Choose Manage installation, or run betterphoenix.exe --setup.',
-    '  Uninstall keeps your data folder.',
+    '  Uninstall keeps your data folder and removes this copy’s Start menu link.',
     '- Missing Settings button? Quit BetterPhoenix from the tray and run',
     '  betterphoenix.exe --page appearance. Hold Shift on launch to pause plugins.',
     '',
@@ -135,8 +136,8 @@ export function portableReadme(version) {
     '- If you see Separate windows, reconnect from this copy of BetterPhoenix.',
     '- Drop a Vencord repository ZIP, source folder or BetterDiscord .plugin.js onto Plugins.',
     '  Review permissions and enable only plugins you trust. Support varies by plugin.',
-    '- For a plugin with settings, select its name and choose Settings. Open Phoenix',
-    '  first for BetterDiscord panels. Press Esc to close a panel or cancel an edit.',
+    '- Select a trusted plugin and choose Configure while off or Settings while on.',
+    '  Open Phoenix first. Press Esc to close a panel or cancel an edit.',
     '- To run a shortcut, focus the selected plugin in the list and press a function key',
     '  or Ctrl+Shift+letter. Choose Review request to approve a plugin switch or reload.',
     '- Plugins stay active after you close Settings. Right-click the BetterPhoenix',

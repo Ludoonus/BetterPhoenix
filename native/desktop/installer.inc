@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Included in main.cpp after the native drawing helpers. Setup stores only a
-// channel preference. It never edits a Discord installation or starts add-ons.
+// Setup stores the chosen channel and can create a per-user Start menu link.
+// It never edits a Discord installation or starts add-ons.
 class Installer {
 public:
     enum class Result { cancelled, installed, removed };
@@ -22,7 +22,11 @@ public:
         icon_=makeIcon();
         dpi_=GetDpiForSystem();
         constexpr DWORD style=WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_CLIPCHILDREN;
-        RECT r{0,0,px(514),px(336)},work{};
+        link_=bp::setup::StartLink::portable(executablePath(),model_.root());
+        const auto state=link_.status();
+        hasLink_=state==bp::setup::StartLink::Status::installed;
+        showLink_=state!=bp::setup::StartLink::Status::unavailable;
+        RECT r{0,0,px(514),px(showLink_ ? 368 : 336)},work{};
         AdjustWindowRectExForDpi(&r,style,FALSE,0,dpi_);
         SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
         const int w=r.right-r.left,h=r.bottom-r.top;
@@ -36,6 +40,14 @@ public:
         DwmSetWindowAttribute(window_,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
         DwmSetWindowAttribute(window_,DWMWA_CAPTION_COLOR,&kBackground,sizeof(kBackground));
         dpi_=GetDpiForWindow(window_);
+        if (showLink_) {
+            const auto box=CreateWindowExW(0,L"BUTTON",L"Add Discord with BetterPhoenix to the Start menu",
+                WS_TABSTOP|WS_VISIBLE|WS_CHILD|BS_AUTOCHECKBOX,0,0,1,1,window_,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(shortcut)),instance,nullptr);
+            if (!box) throw std::runtime_error("Cannot create the shortcut option.");
+            SetWindowTheme(box,L"",L"");
+            SendMessageW(box,BM_SETCHECK,hasLink_ ? BST_CHECKED : BST_UNCHECKED,0);
+        }
         for (const auto id:{change,refresh,remove,install}) {
             const wchar_t* label=id==change ? L"Change" : id==refresh ? L"Find again" :
                 id==remove ? L"Uninstall" : L"Install and open";
@@ -73,7 +85,9 @@ public:
     }
 
 private:
-    enum Id { change=950,refresh,remove,install,title,client,details,help };
+    enum Id { change=950,refresh,remove,install,title,client,details,help,shortcut };
+    bp::setup::StartLink link_;
+    bool hasLink_{},showLink_{};
     bp::Model& model_;
     std::wstring saved_;
     std::vector<bp::ClientInfo> choices_;
@@ -106,10 +120,12 @@ private:
         move(client,44,125,312,22,strong_);
         move(details,44,150,312,22,body_);
         move(change,377,131,93,34,body_);
-        move(help,27,204,459,66,body_);
-        move(refresh,26,275,106,38,body_);
-        move(remove,142,275,100,38,body_);
-        move(install,300,275,188,38,strong_);
+        move(help,27,204,459,52,body_);
+        if (showLink_) move(shortcut,27,261,459,26,body_);
+        const int actions=showLink_ ? 307 : 275;
+        move(refresh,26,actions,106,38,body_);
+        move(remove,142,actions,100,38,body_);
+        move(install,300,actions,188,38,strong_);
     }
     static std::wstring channelName(const std::wstring& channel) {
         if (channel==L"DiscordCanary") return L"Discord Canary";
@@ -136,6 +152,7 @@ private:
             L"After installation, open Discord with BetterPhoenix. Your themes, plugins and updates are in Discord’s User Settings.");
         SetWindowTextW(control(install),repair ? L"Repair and open" :
             saved_.empty() ? L"Install and open" : L"Switch and open");
+        if (showLink_) EnableWindow(control(shortcut),chosen!=nullptr);
         EnableWindow(control(install),chosen!=nullptr);
         ShowWindow(control(refresh),SW_SHOW);
         ShowWindow(control(change),choices_.size()>1 ? SW_SHOW : SW_HIDE);
@@ -146,6 +163,14 @@ private:
     void finish(Result value) {
         result_=value;
         DestroyWindow(window_);
+    }
+    void applyLink(bool want) {
+        if (!showLink_ || want==hasLink_) return;
+        if (want ? link_.install() : link_.remove()) { hasLink_=want; return; }
+        MessageBoxW(window_,want ?
+            L"Setup finished, but Windows couldn’t add the Start menu shortcut. You can still open betterphoenix.exe." :
+            L"Windows couldn’t remove the Start menu shortcut. Check the shortcut before removing it yourself.",
+            L"BetterPhoenix Setup",MB_OK|MB_ICONWARNING);
     }
     void act(int id) {
         if (id==refresh) {
@@ -167,6 +192,7 @@ private:
             if (MessageBoxW(window_,L"Uninstall BetterPhoenix? Your themes, plugins and preferences will stay in the data folder. Restart Discord to finish.",
                 L"Uninstall BetterPhoenix",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES) {
                 model_.removeInstallation();
+                applyLink(false);
                 finish(Result::removed);
             }
         } else if (id==install && !choices_.empty()) {
@@ -176,6 +202,7 @@ private:
                 throw std::runtime_error("Discord changed during setup. Check the new selection and try again.");
             model_.verifyRenderer();
             model_.installChannel(pick.channel);
+            applyLink(showLink_ && SendMessageW(control(shortcut),BM_GETCHECK,0,0)==BST_CHECKED);
             finish(Result::installed);
         }
     }
@@ -197,13 +224,14 @@ private:
             InvalidateRect(w,nullptr,TRUE);
             return 0;
         }
+        case WM_CTLCOLORBTN:
         case WM_CTLCOLORSTATIC: {
             const auto dc=reinterpret_cast<HDC>(wp);
             const auto id=GetDlgCtrlID(reinterpret_cast<HWND>(lp));
             const auto bg=id==client || id==details ? kCard : kBackground;
             SetDCBrushColor(dc,bg);
             SetBkColor(dc,bg);
-            SetTextColor(dc,id==title || id==client ? kText : kMuted);
+            SetTextColor(dc,id==title || id==client || id==shortcut ? kText : kMuted);
             return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
         }
         case WM_DRAWITEM: {

@@ -247,6 +247,24 @@ int main(int argc, char** argv) try {
         CoUninitialize();
         return ok ? 0 : 1;
     }
+    if (argc==3 && std::strcmp(argv[1],"--test-configured-switch")==0) {
+        const int result=bp::test::probeConfiguredSwitch(client,bp::fs::absolute(argv[2]).lexically_normal());
+        DestroyWindow(client);
+        CoUninitialize();
+        return result;
+    }
+    if (argc==3 && std::strcmp(argv[1],"--test-running-switch")==0) {
+        const int result=bp::test::probeConfiguredSwitch(client,bp::fs::absolute(argv[2]).lexically_normal(),true);
+        DestroyWindow(client);
+        CoUninitialize();
+        return result;
+    }
+    if (argc==3 && std::strcmp(argv[1],"--test-artwork-palette")==0) {
+        const int result=bp::test::probeArtwork(client,bp::fs::absolute(argv[2]).lexically_normal());
+        DestroyWindow(client);
+        CoUninitialize();
+        return result;
+    }
     if (argc==3 && (std::strcmp(argv[1],"--inspect-bd-runtime")==0 || std::strcmp(argv[1],"--inspect-bd-settings")==0)) {
         const auto file=bp::fs::absolute(argv[2]).lexically_normal();
         const int result=std::strcmp(argv[1],"--inspect-bd-settings")==0 ?
@@ -400,7 +418,8 @@ int main(int argc, char** argv) try {
     if (!bp::test::betterDiscordDialogs(client,workspace)) {
         std::puts("FAIL BetterDiscord modal UI"); return 1;
     }
-    if (!bp::test::calendarFields(client) || !bp::test::betterDiscordSettings(client,workspace)) return 1;
+    if (!bp::test::calendarFields(client) || !bp::test::betterDiscordSettings(client,workspace) ||
+        !bp::test::librarySettings(client,workspace)) return 1;
     if (!bp::test::localCommandApi(client,workspace)) return 1;
     if (!bp::test::reactUtilities(client,workspace)) return 1;
     if (!bp::test::panelDrag(client,workspace)) return 1;
@@ -2092,6 +2111,8 @@ int main(int argc, char** argv) try {
         if (!bp::test::panelFonts(client,probe)) { std::puts("FAIL native font test"); return 1; }
         if (!bp::test::panelVectorPaint(client,probe)) return 1;
         if (!bp::test::localImages(probe)) { std::puts("FAIL shared local images"); return 1; }
+        if (!bp::test::canvasLabels(probe)) { std::puts("FAIL shared canvas text"); return 1; }
+        if (!bp::test::canvasImages(probe)) { std::puts("FAIL shared canvas"); return 1; }
         if (!bp::test::panelOverflow(client,probe)) return 1;
         if (!bp::test::panelPress(client,probe)) { std::puts("FAIL panel button activation"); return 1; }
         if (!bp::test::panelTextShadows(client,probe)) return 1;

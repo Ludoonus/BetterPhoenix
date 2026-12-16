@@ -6,17 +6,21 @@ Download the precompiled Windows app, extract it, and open BetterPhoenix. See [C
 
 1. **[Download BetterPhoenix-windows-x64.zip](https://github.com/Ludoonus/BetterPhoenix/releases/latest/download/BetterPhoenix-windows-x64.zip)** from the [official releases](https://github.com/Ludoonus/BetterPhoenix/releases). The release page includes checksums and notes.
 2. Extract the **entire ZIP** into a folder you can write to, on the drive where you want to keep the app and settings.
-3. Open **betterphoenix.exe**. Setup shows your native Discord channel and Phoenix version. Use **Change** if you have more than one channel. Choose **Install and open**.
+3. Open **betterphoenix.exe**. Setup shows your native Discord channel and Phoenix version. Use **Change** if you have more than one channel. For a shortcut, check **Add Discord with BetterPhoenix to the Start menu**. Choose **Install and open**.
 4. In Discord, open the **User Settings** gear. Choose **BetterPhoenix** beside the close button. Use the tabs for **Appearance**, **Background**, **Themes**, **Quick CSS**, **Plugins**, **Discover**, **Client** and **Updates**. **Back to Discord** returns to the underlying settings page.
-5. If Discord was already running, plugin settings are available immediately. For live themes and attached panels, quit Discord from the tray and open **betterphoenix.exe** again. Use this copy to start Discord on future runs.
+5. If Discord was already running, plugin settings are available immediately. For live themes and attached panels, quit Discord from the tray and open **betterphoenix.exe** again. Use the **Discord with BetterPhoenix** shortcut or **betterphoenix.exe** for future launches.
 
 ![Setup showing the detected Discord channel, Phoenix build and Install and open button](../assets/screenshots/setup-windows.png)
 
 **Where things live.** Setup stores the channel in `data/.local/installed-channel.txt`. Each launch locates the current native build for that channel. Keep the whole extracted folder together, including **data**, when moving or updating. BetterPhoenix runs from that folder and leaves the Discord installation unchanged. It requires no Node.js, Git, developer tools or embedded browser.
 
+**Start menu shortcut.** This option is off by default. To add or remove it later, open **Manage installation…**, change the checkbox and choose **Repair and open**. If a shortcut with the same name belongs to another copy, Setup leaves it alone and hides the option. The shortcut points to the folder you extracted. Remove it before moving that folder and add it again afterward.
+
+**Settings colors.** Enabled themes, Quick CSS and supported plugin colors can change the Settings pane. When labels would be hard to read, the pane adjusts their contrast locally. The colors saved in your theme stay unchanged.
+
 **If the button is missing.** Make sure the BetterPhoenix tray icon is present. Restore Discord, open User Settings and allow a moment for detection. The integration uses native Windows controls positioned over the Settings content area. It depends on the window layout exposed by Phoenix. On an unsupported build, quit BetterPhoenix from the tray and run `betterphoenix.exe --page appearance` to access the recovery editor. Hold **Shift** at startup to pause plugins.
 
-**Repair or uninstall.** Right-click the BetterPhoenix tray icon and choose **Manage installation…**, or run `betterphoenix.exe --setup`. Save changes first. **Repair and open** checks the selected channel again. **Uninstall** removes the registration and stops the host. Restart Discord normally to finish. Your **data** folder remains available for backup or reuse.
+**Repair or uninstall.** Right-click the BetterPhoenix tray icon and choose **Manage installation…**, or run `betterphoenix.exe --setup`. Save changes first. **Repair and open** checks the selected channel again. **Uninstall** removes the registration, removes the matching Start menu shortcut if present and stops the host. A shortcut that points to a different copy or has custom arguments is left alone. Restart Discord normally to finish. Your **data** folder remains available for backup or reuse.
 
 The preview binaries are unsigned. Review the official release and its published checksum before deciding to run a downloaded executable.
 
@@ -598,7 +602,7 @@ A conditional rule can change the layout of a plugin panel. It cannot resize Dis
 ### Browse add-ons
 
 1. Open **Discover**. Choose **Browse BetterDiscord** to search plugins and themes, or **Browse Vencord** to [filter plugins by startup result](LOCAL_PLUGINS.md#browse-vencord).
-2. In BetterDiscord, type a name, author or description. Select **Plugins** or **Themes** to narrow the list. Choose **Settings controls** to find plugins that showed controls while disabled in an isolated test. Check the filename, GitHub project and revision below the list.
+2. In BetterDiscord, type a name, author or description. Select **Plugins** or **Themes** to narrow the list. Choose **Settings controls** to find plugins that showed controls while disabled in an isolated test. Choose **Switch saved (off)** or **Switch saved (on)** to find plugins where one tested switch survived a restart. **Switch problems** shows failed or inconclusive trials. Check the filename, GitHub project and revision below the list.
 3. Choose **Download for review**. Check the author and name read from the file. Choose **Cancel** to return to the list or **Import 1** to keep your selection. New items start disabled.
 4. For a plugin, open **Plugins → Details** and review its access. Choose **Configure** to open [settings while disabled](LOCAL_PLUGINS.md#configure-a-disabled-plugin) for a script you trust. For a theme, choose **Enable** in **Themes**, then **Save and apply**. A theme with imports may also need [linked styles](#install-and-manage-themes).
 

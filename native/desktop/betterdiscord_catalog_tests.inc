@@ -24,7 +24,8 @@ void testBetterDiscordCatalog(const fs::path& parent) {
     const auto& style=catalog.entries[0];
     const auto& script=catalog.entries[1];
     require(script.result==store::Result::unknown && style.result==store::Result::unknown &&
-        script.panel==store::Panel::untested && style.panel==store::Panel::untested,
+        script.panel==store::Panel::untested && style.panel==store::Panel::untested &&
+        script.off==store::Trial::untested && script.on==store::Trial::untested,
         "A listed ID must not confer a tested result on a different revision");
     for (const auto& test:store::assessments) {
         const auto state=test.result;
@@ -32,12 +33,24 @@ void testBetterDiscordCatalog(const fs::path& parent) {
             !store::assess(test.id,test.path,!test.theme) &&
             !store::assess(test.id,test.path.substr(1),test.theme) &&
             !store::assess(0,test.path,test.theme),"Match only the tested store revision");
-        require(store::matchesFilter(state,test.theme,11,test.panel)==(test.panel==store::Panel::controls) &&
+        require(store::matchesFilter(state,test.theme,11,test.panel)==
+                (test.panel==store::Panel::controls || test.panel==store::Panel::libraryControls) &&
             (!test.theme || test.panel==store::Panel::untested) &&
             (test.panel==store::Panel::untested || *store::panelLabel(test.panel)),
             "Settings while disabled remain independent of the startup result");
         require(store::matchesFilter(state,test.theme,0) && store::matchesFilter(state,test.theme,test.theme?2:1) &&
             !store::matchesFilter(state,test.theme,test.theme?1:2),"Type filters remain independent of status");
+        const auto matchesTrial=[&](unsigned n) {
+            return store::matchesFilter(state,test.theme,n,test.panel,test.off,test.on);
+        };
+        const auto note=store::editorNote(test.panel,test.off,test.on);
+        require(matchesTrial(12)==(test.off==store::Trial::saved) &&
+                matchesTrial(13)==(test.on==store::Trial::saved) &&
+                matchesTrial(14)==(test.off==store::Trial::reset || test.on==store::Trial::reset ||
+                                   test.off==store::Trial::unconfirmed || test.on==store::Trial::unconfirmed) &&
+                (test.off==store::Trial::untested ? !matchesTrial(11) : (!note.empty() && matchesTrial(11))) &&
+                (test.on==store::Trial::untested || (state==store::Result::started && test.panel==store::Panel::controls)),
+                "Switch trials distinguish disabled and running without crediting libraries");
         unsigned matches=0;
         for (std::intptr_t i=3;i<static_cast<std::intptr_t>(std::size(store::filters));++i)
             if (store::matchesFilter(state,test.theme,i)) ++matches;

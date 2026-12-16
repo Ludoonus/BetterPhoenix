@@ -6,6 +6,8 @@
 #include "core.hpp"
 #include "plugin_client.hpp"
 #include "quick_css.hpp"
+#include "settings_palette.hpp"
+#include "start_link.hpp"
 #include "plugin_palette.hpp"
 #include "theme_report.hpp"
 #include "linked_css.hpp"
@@ -2076,6 +2078,83 @@ void testThemeSharing(const fs::path& root) {
     std::puts("PASS concurrent theme reader, bounded retry, unchanged files, rollback and recovery");
 }
 
+void testStartLink(const fs::path& root) {
+    using Link=bp::setup::StartLink;
+    const auto menu=root/L"Test programs";
+    const auto one=root/L"Application A"/L"betterphoenix.exe";
+    const auto two=root/L"Application B"/L"betterphoenix.exe";
+    const auto file=menu/L"Discord with BetterPhoenix.lnk";
+    fs::create_directory(menu);
+    write(one,"non-executable fixture");
+    write(two,"other copy");
+    Link owner(menu,one),other(menu,two);
+    require(Link::portable(one,root).status()==Link::Status::unavailable,"Unpackaged workspace shortcut");
+    require(owner.status()==Link::Status::absent && !fs::exists(file),"Shortcut must be opt-in");
+    require(owner.install() && fs::is_regular_file(file),"Create an actual Windows shortcut");
+    const auto bytes=read(file);
+    require(owner.status()==Link::Status::installed && owner.install() && read(file)==bytes,
+        "Repair leaves an existing owned shortcut untouched");
+    require(other.status()==Link::Status::unavailable && !other.install() && !other.remove() && read(file)==bytes,
+        "One installation cannot replace or uninstall another copy");
+    {
+        Microsoft::WRL::ComPtr<IShellLinkW> shell;
+        Microsoft::WRL::ComPtr<IPersistFile> saved;
+        wchar_t path[MAX_PATH]{},arguments[256]{};
+        require(SUCCEEDED(CoCreateInstance(CLSID_ShellLink,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&shell))) &&
+            SUCCEEDED(shell.As(&saved)) && SUCCEEDED(saved->Load(file.c_str(),STGM_READ)) &&
+            shell->GetPath(path,MAX_PATH,nullptr,SLGP_RAWPATH)==S_OK && fs::equivalent(one,path) &&
+            SUCCEEDED(shell->GetArguments(arguments,256)) && !*arguments,"Windows can read the regular launch target");
+        require(SUCCEEDED(shell->SetArguments(L"--setup")) && SUCCEEDED(saved->Save(file.c_str(),TRUE)),
+            "Edit the fixture shortcut");
+    }
+    require(!owner.install() && !owner.remove() && fs::exists(file),"Keep a user-edited shortcut");
+    write(file,"user file");
+    require(!owner.install() && !owner.remove() && read(file)=="user file","Leave unrelated files alone");
+    write(file,bytes);
+    require(owner.remove() && !fs::exists(file) && owner.remove() && read(one)=="non-executable fixture",
+        "Uninstall removes only the matching shortcut");
+    std::puts("PASS opt-in Start menu link, normal launch, repair, collision, user edits and removal");
+}
+
+void testSettingsPalette() {
+    using namespace bp::settings;
+    bp::PanelAppearance theme{};
+    require(palette(theme)==Palette{},"Default native settings colors");
+    theme.hasColors=1;
+    theme.colors={0x0c0a18,0x13121b,0x161522,0x262334,0x7cffea,0x78698c,0xfaffff,0xd9d7ed};
+    require(palette(theme)==Palette{},"No custom colors means no palette change");
+    theme.custom=255;
+    const auto picked=palette(theme);
+    require(picked.background==RGB(22,21,34) && picked.card==RGB(38,35,52) &&
+            picked.accent==RGB(124,255,234) && picked.text==RGB(250,255,255),"Theme RGB channel order");
+    theme.alpha[2]=0;
+    require(palette(theme).background==Palette{}.background,"Transparent panels need an opaque fallback");
+    theme.alpha[2]=255;
+    theme.colors[2]=0xf8fafb;
+    auto light=palette(theme);
+    require(light.background==RGB(248,250,251) && contrast(light.background,light.text)>=4.5,
+        "Light themes keep a readable text color");
+    // A mixture of light, dark, matching and translucent input roles.
+    unsigned seed=317;
+    for (int i=0;i<160;++i) {
+        for (size_t slot=0;slot<theme.colors.size();++slot) {
+            seed=1664525u*seed+1013904223u;
+            theme.colors[slot]=seed>>8;
+            theme.alpha[slot]=static_cast<unsigned char>(slot<4 && i%2 ? seed : 255);
+        }
+        if (i%3==0) theme.colors[6]=theme.colors[4]=theme.colors[2];
+        const auto p=palette(theme);
+        bool readable=contrast(p.onAccent,p.accent)>=4.5 && contrast(p.onAccent,p.primaryPressed)>=4.5;
+        for (auto bg:{p.background,p.card,p.control,p.selected,p.nav,p.pressed,p.sidebar,p.well})
+            for (auto fg:{p.text,p.muted,p.accent,p.secondary,p.success,p.error})
+                readable=readable && contrast(bg,fg)>=4.5;
+        require(readable,"Low-contrast palette recovery");
+    }
+    theme.custom=0;
+    require(palette(theme)==Palette{},"Removing a theme restores the settings colors");
+    std::puts("PASS native settings colors, light and dark, contrast fallback, alpha and reset");
+}
+
 void testPersonalColors(const fs::path& root) {
     const auto dir=root/L"Personal colors", file=root/L"Source colors.theme.css";
     const std::string original=":root{--bg-primary:#ffffff80;--text-normal:#facade!important;}\n"
@@ -2197,6 +2276,43 @@ void testImportedTokens(const fs::path& root) {
     const auto importedCss=[&](const std::string& css) {
         return quick_css::compile(model,css,quick_css::Target::importedTheme);
     };
+    const auto global=importedCss(R"CSS(
+        * { --custom-bg:#102030; --custom-secondary-bg:#213141; --custom-text:#dedede;
+            --custom-secondary-text:#bfbfbf; --divider:#334455; }
+        body { --divider:#667788; }
+        *[class*="theme-"] { --accent-h:120; --accent-s:100%; --accent-l:50%; }
+        *.theme-dark { --background-floating:#123456; }
+        *[class~='theme-light'] { --accent:#000; }
+        .theme-dark * { --accent:#111; }
+        *.theme-dark:hover { --accent:#222; }
+        *[class*=theme] { --accent:#333; }
+        *[class*=theme-] .button { --text-normal:#444; }
+    )CSS");
+    require(global.nativeColor(1).hex()=="#213141" && global.nativeColor(2).hex()=="#102030" &&
+        global.nativeColor(3).hex()=="#123456" && global.nativeColor(4).hex()=="#00ff00" &&
+        global.nativeColor(5).hex()=="#667788" && global.nativeColor(6).hex()=="#dedede" &&
+        global.nativeColor(7).hex()=="#bfbfbf","Universal custom properties and precise theme selectors");
+    require(importedCss("*[class~=theme-dark]{--brand-experiment-500:#629;}").nativeColor(4).hex()=="#662299" &&
+        importedCss("*:root{--accent-hsl:240 100% 50%;}").nativeColor(4).hex()=="#0000ff",
+        "Whole theme classes, imported brand role and HSL tuple");
+    const auto hue=importedCss(R"CSS(*.theme-dark {
+        --river-background-primary:#123; --river-background-secondary:#234;
+        --river-accent-hue:var(--h); --river-accent-saturation:100%; --river-accent-lightness:50%; --h:60;
+    })CSS");
+    require(hue.nativeColor(4).hex()=="#ffff00","Namespaced HSL components lost their scope");
+    require(!(importedCss(":root{--divider:#123;--accent-hue:0;--accent-s:100%;--accent-lightness:50%}").mappedColors&(1u<<4)) &&
+        !(quick_css::compile(model,":root{--divider:#123;--custom-bg:#123;--accent-h:0;--accent-s:100%;--accent-l:50%}").mappedColors&0x14),
+        "Mixed spellings or personal properties must not form inferred roles");
+    auto separate=model;
+    const auto huePath=root/L"warm.theme.css",restPath=root/L"cool.theme.css";
+    write(huePath,":root{--divider:#123;--accent-hue:120;--accent-saturation:100%}");
+    write(restPath,":root{--accent-lightness:50%}");
+    separate.layers={{theme_library::imported(theme_source::read(huePath)),true},
+                     {theme_library::imported(theme_source::read(restPath)),true}};
+    require(!(quick_css::compileProfile(separate).mappedColors&(1u<<4)),"Cannot combine channels from separate files");
+    separate.quickCss=":root { --accent:#bd6; }";
+    require(quick_css::compileProfile(separate).nativeColor(4).hex()=="#bbdd66","Explicit personal accent wins");
+    std::puts("PASS universal properties, theme classes, HSL channels, source boundaries and Quick CSS precedence");
     const auto family=importedCss(R"CSS(:root{
         --ocean-background-primary:#123;--ocean-background-secondary:#234;
         --ocean-background-tertiary:#345;--ocean-background-floating:#456;
@@ -2234,6 +2350,31 @@ void testImportedTokens(const fs::path& root) {
     require(!personal.hasImage() && personal.mappedColors==(1u<<6),
             "Theme-only wallpaper or color inference changed personal CSS");
     std::puts("PASS imported wallpaper aliases, grouped palette, explicit roles and isolation");
+    // A typo in one imported selector list must discard the entire rule.
+    // Keep strict errors in the editable Quick CSS layer and for incomplete blocks.
+    const std::string malformed=":root{--bg-primary:#456}\r\n}\r\n"
+        ":root,[class*=entry_\"]\r\n,:root{--accent:#f00;--background-image:url(hidden.png)}\r\n"
+        ":root{--text-normal:#9ab}";
+    const auto broken=root/L"Recover.theme.css";
+    write(broken,malformed);
+    Theme recoveredModel{};
+    const auto saved=theme_library::imported(theme_source::read(broken));
+    recoveredModel.layers={{saved,true}};
+    const auto recoveredPreview=importedCss(malformed);
+    const auto recoveredInstalled=quick_css::compileProfile(recoveredModel);
+    for (const auto* result:{&recoveredPreview,&recoveredInstalled}) {
+        require(!result->hasImage() && result->skipped>=2 && !(result->mappedColors & (1u<<4)) &&
+                result->nativeColor(2).hex()=="#445566" && result->nativeColor(6).hex()=="#99aabb",
+                "Invalid selector contributed a style or blocked later rules");
+    }
+    require(saved->original==malformed,"Recovering a CSS rule changed the original");
+    recoveredModel.quickCss=malformed;
+    rejects([&]{quick_css::compileProfile(recoveredModel);},"Quick CSS must still reject extra braces");
+    rejects([&]{importedCss(":root{--accent:#999}\n[class*=bad_\"]\n{x:y;");},
+            "An incomplete block escaped validation");
+    const auto escaped=importedCss("[class*=\"line\\\r\nbreak\"]{color:red}:root{--accent:#123}");
+    require(escaped.nativeColor(4).hex()=="#112233","Escaped line continuation dropped valid styles");
+    std::puts("PASS malformed imported selector isolation, source retention and strict Quick CSS");
     const auto path=root/L"Switches.theme.css";
     const std::string input=R"CSS(
         :root {
@@ -2275,6 +2416,7 @@ void testImportedTokens(const fs::path& root) {
 }
 
 void testThemeLibrary(const fs::path& root) {
+    testSettingsPalette();
     testPersonalColors(root);
     const auto folder=root/L"Library source 雪",dir=root/L"Library profile";
     const auto first=folder/L"First.theme.css",second=folder/L"Second.css";
@@ -2951,6 +3093,7 @@ int wmain(int argc, wchar_t** argv) {
         if (!workspace.is_absolute()) throw std::runtime_error("Pass an absolute project-owned fixture directory");
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
+        testStartLink(testRoot);
         testContract(fs::path(argv[2]));
         testWatchedCss(testRoot);
         testImportedTokens(testRoot);

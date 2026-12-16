@@ -10,11 +10,15 @@ The host reads public accessibility landmarks on a background thread. The button
 
 On native Windows Phoenix 2.0.101321, the desktop check used a separate portable profile. It found the running client, opened all eight pages, saved and reloaded a theme name and Quick CSS, returned to Discord settings and checked dismissal when the user switched to Discord Appearance or closed Settings. Installer checks covered rescan, cancellation, registration, repair and removal. See [window movement and host cost](PERFORMANCE.md#discord-user-settings).
 
+Version 0.1.45 adds an optional **Discord with BetterPhoenix** Start menu entry. Tests created an actual Shell link in an isolated directory and read it back with the Windows Shell. They verified the target and arguments, repair, removal and preservation of a conflicting file, another copy’s link and user-edited arguments. The attached settings pane now shares the compiled panel colors. A separate test checks text and button contrast on 160 mixed palettes.
+
 ## Shared plugin and theme coverage
 
 The [BetterDiscord worker results](research/BETTERDISCORD_RUNTIME.tsv) separate code evaluation, startup, pending work and shutdown. Of 221 original plugins, 111 completed the isolated lifecycle. Fifty of those reference a separate library and may have exercised a fallback installer. Twenty-seven waited for a dependency or event, 47 failed during evaluation, 33 during startup and three during shutdown. A successful lifecycle alone says nothing about actions that need a Discord account.
 
-In a separate check, 44 plugins without a known external library reference opened a settings dialog with an accessible target beyond Close and dismissed it while disabled. Of those, 25 also completed startup and shutdown. Nine had pending requests, nine failed during startup and one failed during shutdown. The check left all plugin controls untouched.
+In a separate check, 44 plugins without a known external library reference opened a settings dialog with an accessible target beyond Close and dismissed it while disabled. Of those, 25 also completed startup and shutdown. Nine had pending requests, nine failed during startup and one failed during shutdown. A further 27 library-based plugins opened editors through the settings-only BDFDB provider. The two groups give 71 eligible editors. The [switch report](research/COMMUNITY_COVERAGE.md#test-a-setting) records separate save and restart trials.
+
+The shared Canvas 2D implementation draws local bitmaps, pixels and text. With two local test events, the original pinned MusicTheme plugin generated a green palette and a blue palette from different images. Four native palette slots changed, and stopping the plugin removed its style. This exercises the plugin and color translation with fixture data. It does not test real Spotify presence, artwork downloads or live account events.
 
 The worker supports grouped and keyed module queries, shared event listeners, local menu patches and read-only server snapshots. Original server-list add-ons drew their controls, reacted to local updates and reconnected in an isolated fixture. Live guild data and message history remain unavailable. The [Vencord results](research/VENCORD_RUNTIME.tsv) and [theme checks](research/COMMUNITY_COVERAGE.md) track separate capabilities.
 

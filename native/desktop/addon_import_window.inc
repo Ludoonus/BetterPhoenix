@@ -190,14 +190,14 @@
     }
     void drawImport(const DRAWITEMSTRUCT& item,bool selected,bool focused) {
         const auto bounds=item.rcItem;
-        fillRect(item.hDC,bounds,selected ? RGB(62,46,52) : kControl);
+        fillRect(item.hDC,bounds,selected ? palette_.selected : palette_.control);
         if (!importReview_ || item.itemID>=importReview_->size()) return;
         const auto& row=(*importReview_)[item.itemID];
         const bool ready=row.ready();
         RECT box{bounds.left+scale(15),bounds.top+scale(16),bounds.left+scale(34),bounds.top+scale(35)};
         if (ready) {
-            roundedRect(item.hDC,box,selected ? kAccent : kCard,selected ? kAccent : kMuted,scale(5));
-            if (selected) text(item.hDC,L"✓",box,strong_,kBackground,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
+            roundedRect(item.hDC,box,selected ? palette_.accent : palette_.card,selected ? palette_.accent : palette_.muted,scale(5));
+            if (selected) text(item.hDC,L"✓",box,strong_,palette_.onAccent,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
         }
         RECT name=bounds,kind=bounds,detail=bounds;
         name.left+=scale(48);
@@ -208,9 +208,9 @@
         detail.top+=scale(24);
         kind.right-=scale(16);
         kind.left=name.right+scale(8);
-        text(item.hDC,row.name,name,strong_,ready?kText:kMuted);
-        text(item.hDC,row.file.filename().wstring(),detail,small_,kMuted);
-        text(item.hDC,ready ? row.type() : row.issue,kind,small_,ready ? row.theme ? kLavender : kAccent : kMuted,
+        text(item.hDC,row.name,name,strong_,ready?palette_.text:palette_.muted);
+        text(item.hDC,row.file.filename().wstring(),detail,small_,palette_.muted);
+        text(item.hDC,ready ? row.type() : row.issue,kind,small_,ready ? row.theme ? palette_.secondary : palette_.accent : palette_.muted,
              DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
         if (focused) DrawFocusRect(item.hDC,&bounds);
     }
@@ -218,7 +218,7 @@
         const auto plugins=importSelection_.scripts.size(), themes=importSelection_.themes.size();
         const auto summary=std::to_wstring(plugins)+(plugins==1 ? L" plugin" : L" plugins")+L"   ·   "+
             std::to_wstring(themes)+(themes==1 ? L" theme" : L" themes");
-        text(dc,summary,rect(left+209,height_-190,content-209,36),strong_,kText,DT_SINGLELINE|DT_RIGHT|DT_VCENTER);
+        text(dc,summary,rect(left+209,height_-190,content-209,36),strong_,palette_.text,DT_SINGLELINE|DT_RIGHT|DT_VCENTER);
         const auto index=static_cast<size_t>(SendMessageW(control(kImportList),LB_GETCARETINDEX,0,0));
         if (index<importReview_->size()) {
             const auto& row=(*importReview_)[index];

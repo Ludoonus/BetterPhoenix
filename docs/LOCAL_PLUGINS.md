@@ -23,7 +23,7 @@ A script that needs other files or a theme that imports a local stylesheet may r
 Available in v0.1.16 and later. On earlier versions, use [Install from a ZIP](#install-from-a-zip).
 
 1. Choose **Plugins → Browse Vencord**. The first visit downloads about 1.3 MB from GitHub. BetterPhoenix verifies the [tested source archive](https://github.com/Vendicated/Vencord/tree/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2) and reads its plugin names and descriptions. It runs no plugin code while browsing.
-2. Search for a name or a phrase, such as **Spotify Controls**. Name matches come first. Select a row to read its full description. Descriptions come from Vencord and may mention features that are unavailable in Phoenix.
+2. Search for a name or a phrase, such as **Spotify Controls**. Name matches come first. Select a row to read its full description. Filters beginning with **Needs** identify missing layout, menu, account, message, server list, dependency or network support. Descriptions come from Vencord and may mention features that are unavailable in Phoenix.
 3. Choose **Install plugin** to import just that entry and its dependencies. The original plugin stays disabled until you review it and choose **Enable**. For the player, start playback and [choose a music source](#choose-a-music-source). For Oneko, disable any other copy first.
 4. **Back** returns to your library. **Ctrl+F** focuses search. **Enter** or **↓** moves to a list of matches. **Enter** on a selected row or a unique search installs it. **Esc** clears the search, then goes back.
 
@@ -65,11 +65,19 @@ In this example, **Hover Controls** is on. The original menu and the player run 
 
 Toolbox saves a theme switch immediately when the manager has no unsaved edits. If you already have a draft, review it in BetterPhoenix and choose **Save and apply** to keep the combined changes.
 
+## Draw local images
+
+Plugins can use `canvas.getContext("2d")`, `ImageData`, `OffscreenCanvas` and `createImageBitmap` for local artwork. Supported operations include rectangle drawing, image cropping and scaling, RGBA pixel access, transforms, alpha, text measurement, filled or outlined text, and PNG export. Canvas elements can repaint inside plugin-owned React components.
+
+Each surface allows up to 4,194,304 pixels and 4,096 pixels on either side. The worker loads the drawing API on first use. Text uses installed Windows fonts, with fallback for missing families. Drawing, measurement and font metrics can differ from Chromium. WebGL, path drawing, filters and downloaded fonts remain unsupported on this canvas. A local image test does not confer permission to fetch external artwork.
+
 ## Configure a disabled plugin
 
 As of v0.1.20, **Configure** is available for installed, disabled JavaScript plugins, including imported BetterDiscord scripts and Vencord source packages. You can use it with Phoenix closed. Some plugins only provide settings after startup or require Discord data.
 
-For BetterDiscord, choose **Discover → Browse BetterDiscord → Settings controls**. After reviewing and importing a trusted file, select it under **Plugins** and click **Configure**. The filter checks for a control beyond the window’s own Close button. Each listed revision opened and closed its settings in an isolated test. The test leaves controls untouched, so a particular action may still need a Discord component.
+For BetterDiscord, choose **Discover → Browse BetterDiscord → Settings controls**. After reviewing and importing a trusted file, select it under **Plugins** and click **Configure**. The filter checks for a control beyond the window’s own Close button. Each listed revision opened and closed its settings in an isolated test. Use **Switch saved (off)** or **Switch saved (on)** for [a separate restart check](research/COMMUNITY_COVERAGE.md#test-a-setting). Some plugins read their saved values only at startup. If a change resets, check the plugin’s status before relying on it.
+
+For some library-based plugins, BetterPhoenix opens the original settings panel with a local implementation of the BDFDB settings APIs. It can save grouped options, shortcuts, dates and list choices. This does not install the external library. Running the plugin may still require it or other Discord services.
 
 For Vencord, try a local text replacement rule.
 

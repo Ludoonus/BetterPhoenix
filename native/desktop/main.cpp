@@ -17,6 +17,7 @@
 #include "selection_review.hpp"
 #include "phoenix_actions.hpp"
 #include "settings_entry.hpp"
+#include "start_link.hpp"
 #include "plugin_options.hpp"
 #include "plugin_details.hpp"
 #include "command_view.hpp"
@@ -76,16 +77,16 @@ constexpr UINT_PTR kSelectionTimer = 8;
 constexpr UINT_PTR kWatchTimer = 9;
 constexpr UINT_PTR kSettingsTimer = 10;
 constexpr UINT kSettingsFrame = WM_APP + 26, kSettingsToggle = WM_APP + 27;
-constexpr COLORREF kBackground = RGB(32, 32, 36);
-constexpr COLORREF kSidebar = RGB(22, 19, 26);
-constexpr COLORREF kCard = RGB(38, 38, 43);
-constexpr COLORREF kControl = RGB(47, 47, 53);
-constexpr COLORREF kBorder = RGB(65, 65, 73);
-constexpr COLORREF kText = RGB(242, 243, 245);
-constexpr COLORREF kMuted = RGB(182, 183, 193);
-constexpr COLORREF kAccent = RGB(244, 177, 139);
-constexpr COLORREF kLavender = RGB(194, 173, 244);
-constexpr COLORREF kError = RGB(244, 150, 153);
+constexpr COLORREF kBackground = bp::settings::Palette{}.background;
+constexpr COLORREF kSidebar = bp::settings::Palette{}.sidebar;
+constexpr COLORREF kCard = bp::settings::Palette{}.card;
+constexpr COLORREF kControl = bp::settings::Palette{}.control;
+constexpr COLORREF kBorder = bp::settings::Palette{}.border;
+constexpr COLORREF kText = bp::settings::Palette{}.text;
+constexpr COLORREF kMuted = bp::settings::Palette{}.muted;
+constexpr COLORREF kAccent = bp::settings::Palette{}.accent;
+constexpr COLORREF kLavender = bp::settings::Palette{}.secondary;
+constexpr COLORREF kError = bp::settings::Palette{}.error;
 constexpr int kNavFirst = 100;
 constexpr int kThemeName = 120;
 constexpr int kPresetFirst = 130;
@@ -551,7 +552,7 @@ public:
             AppendMenuW(menu, MF_STRING, bp::desktop::quitCommand, L"&Quit BetterPhoenix");
         }
         BOOL dark = TRUE; DwmSetWindowAttribute(hwnd_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
-        const COLORREF caption = kSidebar; DwmSetWindowAttribute(hwnd_, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
+        const COLORREF caption = palette_.sidebar; DwmSetWindowAttribute(hwnd_, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
         const DWM_WINDOW_CORNER_PREFERENCE corners = options_.settings ? DWMWCP_DONOTROUND : DWMWCP_ROUND; DwmSetWindowAttribute(hwnd_, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners));
         SetTimer(hwnd_, kStatusTimer, 1000, nullptr);
         if (options_.quitAfterMs) SetTimer(hwnd_, kQuitTimer, options_.quitAfterMs, nullptr);
@@ -916,7 +917,7 @@ private:
     }
     void createControls() {
         updating_ = true;
-        backgroundBrush_ = CreateSolidBrush(kBackground); controlBrush_ = CreateSolidBrush(kControl); cardBrush_ = CreateSolidBrush(kCard);
+        backgroundBrush_ = CreateSolidBrush(palette_.background); controlBrush_ = CreateSolidBrush(palette_.control); cardBrush_ = CreateSolidBrush(palette_.card);
         for (int page:kNavigationOrder) button(kPageNames[page],kNavFirst+page);
         add(L"EDIT", L"", ES_AUTOHSCROLL, kThemeName, WS_EX_CLIENTEDGE);
         SendMessageW(control(kThemeName), EM_SETLIMITTEXT, 80, 0);
@@ -1583,7 +1584,11 @@ private:
                 }
                 else if (failed) { pendingRevision_.clear(); setMessage(native_.message, true); }
                 else if (!dirty_) setMessage(L"Saved. Waiting for Phoenix to display the change.");
-            } else if (!native_.online && !dirty_) setMessage(L"Theme saved. Open Client and choose Connect Phoenix.");
+            } else if (!native_.online && !dirty_) {
+                setMessage(canWaitForClient() ?
+                    L"Theme saved. In Client, choose Connect after quit, then quit Discord from the tray." :
+                    L"Theme saved. Open Client and choose Connect Phoenix.");
+            }
         }
     }
     void startJob(ResultKind kind, const wchar_t* message, std::function<void(Result&)> work) {
@@ -2403,6 +2408,32 @@ private:
         pinnedColors_=sheet.mappedColors|baseAppearance_.overrides;
         syncPluginColors(&sheet.panelCss);
     }
+    bp::settings::Palette palette_{};
+    void syncSettingsPalette(const bp::PanelAppearance& theme) {
+        if (!options_.settings) return;
+        const auto next=bp::settings::palette(theme);
+        if (next==palette_) return;
+        // Replace all brushes together. Keep the previous palette on a GDI
+        // allocation failure instead of mixing old field fills with new text.
+        if (backgroundBrush_ || controlBrush_ || cardBrush_) {
+            const auto page=CreateSolidBrush(next.background);
+            const auto input=CreateSolidBrush(next.control);
+            const auto card=CreateSolidBrush(next.card);
+            if (!page || !input || !card) {
+                if (page) DeleteObject(page);
+                if (input) DeleteObject(input);
+                if (card) DeleteObject(card);
+                return;
+            }
+            if (backgroundBrush_) DeleteObject(backgroundBrush_);
+            if (controlBrush_) DeleteObject(controlBrush_);
+            if (cardBrush_) DeleteObject(cardBrush_);
+            backgroundBrush_=page; controlBrush_=input; cardBrush_=card;
+        }
+        palette_=next;
+        settingsEntry_.setPalette(palette_);
+        if (hwnd_) RedrawWindow(hwnd_,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+    }
     void syncPluginColors(const std::string* sheet=nullptr,bool saved=false) {
         bp::RelativeRounding rounding{};
         const auto next=plugins_.pluginPalette(baseAppearance_.mode,pinnedColors_,&rounding);
@@ -2410,7 +2441,9 @@ private:
         if (sheet || colorsChanged || baseAppearance_.rounding!=rounding) {
             baseAppearance_.rounding=rounding;
             baseAppearance_.appliedMode=appliedMode_;
-            plugins_.setPanelCss(sheet ? *sheet : plugins_.panelCss(),next.overlay(baseAppearance_));
+            const auto display=next.overlay(baseAppearance_);
+            plugins_.setPanelCss(sheet ? *sheet : plugins_.panelCss(),display);
+            syncSettingsPalette(display);
             pluginColors_=next;
             if (!sheet && colorsChanged && hwnd_ && control(kColorFirst)) {
                 refreshColorControls();
@@ -2976,14 +3009,14 @@ private:
             const auto* row = option(i);
             if (!row) break;
             const int y = 174 + 142 * i;
-            roundedRect(dc, rect(left, y, content, 126), kCard, kBorder, scale(14));
+            roundedRect(dc, rect(left, y, content, 126), palette_.card, palette_.border, scale(14));
             const int span = content - (row->toggle() ? 156 : 40);
             const auto suffix = row->disabled ? L"  ·  Disabled" :
                 row->kind == L"component" && canOpenOptions_ ? L"  ·  Open in Phoenix" :
                 (!row->toggle() && !row->select() && !row->field()) ? L"  ·  Unsupported control" : L"";
-            label(dc, row->title + suffix, left + 20, y + 12, span, 24, true, kText);
+            label(dc, row->title + suffix, left + 20, y + 12, span, 24, true, palette_.text);
             text(dc, row->description, rect(left + 20, y + 39, span, row->toggle() ? 76 : 30),
-                 row->toggle() ? body_ : small_, kMuted, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
+                 row->toggle() ? body_ : small_, palette_.muted, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
     }
 
@@ -3051,7 +3084,9 @@ private:
         SendMessageW(filter,CB_RESETCONTENT,0,0);
         if (!catalog_.empty()) {
             const wchar_t* titles[]={L"All plugins",L"Startup passed",L"Active settings",L"Commands found",L"Startup blocked",
-                L"Edit while off",L"Partial editors",L"Local drafts",L"Key listeners",L"Voice panel",L"Title bar"};
+                L"Edit while off",L"Partial editors",L"Local drafts",L"Key listeners",L"Voice panel",L"Title bar",
+                L"Needs layout",L"Needs menus",L"Needs account",L"Needs messages",L"Needs server list",
+                L"Needs a plugin",L"Needs network"};
             for (unsigned i=0;i<std::size(titles);++i) {
                 const auto count=std::count_if(catalog_.begin(),catalog_.end(),
                     [i](const auto& info) { return info.assessment.matches(i); });
@@ -3209,7 +3244,7 @@ private:
                 pane->note(L"Allow the shortcut your plugin uses. Choose an allowed key to remove it.");
             }
         }
-        if (!pane->create(hwnd_,kPluginReport,body_,kCard,kText,kMuted,kAccent)) {
+        if (!pane->create(hwnd_,kPluginReport,body_,palette_.card,palette_.text,palette_.muted,palette_.accent)) {
             setMessage(L"Could not open plugin details. Try reopening BetterPhoenix.",true);
             return;
         }
@@ -3805,14 +3840,14 @@ private:
         if (id==kStoreList) { drawStore(item,pressed,focused); return; }
         if (id==kReportList) {
             auto bounds=item.rcItem;
-            fillRect(item.hDC,bounds,pressed ? RGB(65,47,53) : kControl);
+            fillRect(item.hDC,bounds,pressed ? palette_.selected : palette_.control);
             if (!report_ || item.itemID>=report_->rows.size()) return;
             const auto& row=report_->rows[item.itemID];
             if (row.swatch) {
                 RECT dot=bounds;
                 dot.left+=scale(13); dot.right=dot.left+scale(18);
                 dot.top+=(bounds.bottom-bounds.top-scale(18))/2; dot.bottom=dot.top+scale(18);
-                roundedRect(item.hDC,dot,*row.swatch,kBorder,scale(5));
+                roundedRect(item.hDC,dot,*row.swatch,palette_.border,scale(5));
             }
             auto name=bounds, value=bounds, file=bounds;
             name.left+=scale(row.swatch ? 42 : 14);
@@ -3821,15 +3856,15 @@ private:
             value.right=name.right+scale(164);
             file.left=value.right+scale(10);
             file.right-=scale(14);
-            text(item.hDC,row.name,name,strong_,pressed ? kAccent : kText);
-            text(item.hDC,row.value,value,body_,row.match ? RGB(152,220,193) : row.swatch ? kText : kMuted);
-            text(item.hDC,row.source,file,small_,pressed ? kText : kMuted);
+            text(item.hDC,row.name,name,strong_,pressed ? palette_.accent : palette_.text);
+            text(item.hDC,row.value,value,body_,row.match ? palette_.success : row.swatch ? palette_.text : palette_.muted);
+            text(item.hDC,row.source,file,small_,pressed ? palette_.text : palette_.muted);
             if (focused) DrawFocusRect(item.hDC,&bounds);
             return;
         }
         if (id==kLayerList) {
             auto bounds=item.rcItem;
-            fillRect(item.hDC,bounds,pressed ? RGB(65,47,53) : kControl);
+            fillRect(item.hDC,bounds,pressed ? palette_.selected : palette_.control);
             if (item.itemID>=theme_.layers.size()) return;
             const auto& row=theme_.layers[item.itemID];
             const auto& source=*row.source;
@@ -3837,7 +3872,7 @@ private:
             name.left+=scale(15);
             name.right-=scale(118);
             name.bottom=name.top+scale(28);
-            text(item.hDC,source.title(),name,strong_,pressed ? kAccent : kText);
+            text(item.hDC,source.title(),name,strong_,pressed ? palette_.accent : palette_.text);
             detail.left=name.left;
             detail.right=name.right;
             detail.top+=scale(24);
@@ -3845,22 +3880,22 @@ private:
             const auto version=source.field("@version"),author=source.field("@author");
             if (!version.empty()) caption+=L"   ·   "+version;
             if (!author.empty()) caption+=L"   ·   "+author;
-            text(item.hDC,caption,detail,small_,kMuted);
+            text(item.hDC,caption,detail,small_,palette_.muted);
             state.right-=scale(16);
             state.left=state.right-scale(96);
-            text(item.hDC,row.enabled ? L"Enabled" : L"Disabled",state,strong_,row.enabled ? kAccent : kMuted,
+            text(item.hDC,row.enabled ? L"Enabled" : L"Disabled",state,strong_,row.enabled ? palette_.accent : palette_.muted,
                  DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);
             if (focused) DrawFocusRect(item.hDC,&bounds);
             return;
         }
         if (id==kPluginList) {
             auto bounds=item.rcItem;
-            fillRect(item.hDC,bounds,pressed ? RGB(65,47,53) : kControl);
+            fillRect(item.hDC,bounds,pressed ? palette_.selected : palette_.control);
             if (item.itemID==static_cast<UINT>(-1)) return;
             if (pressed) {
                 auto stripe=bounds;
                 stripe.right=stripe.left+scale(3);
-                fillRect(item.hDC,stripe,kAccent);
+                fillRect(item.hDC,stripe,palette_.accent);
             }
             const auto index=static_cast<size_t>(item.itemData);
             std::wstring name, detail;
@@ -3895,11 +3930,11 @@ private:
                 auto badge=right;
                 badge.left=right.right-scale(108);
                 right.right=badge.left-scale(10);
-                text(item.hDC,status.label(),badge,small_,status.passed()?kLavender:kMuted,
+                text(item.hDC,status.label(),badge,small_,status.passed()?palette_.secondary:palette_.muted,
                      DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
             }
-            text(item.hDC,name,left,strong_,pressed?kAccent:kText);
-            text(item.hDC,detail,right,small_,pressed?kText:kMuted,(source?DT_LEFT:DT_RIGHT)|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+            text(item.hDC,name,left,strong_,pressed?palette_.accent:palette_.text);
+            text(item.hDC,detail,right,small_,pressed?palette_.text:palette_.muted,(source?DT_LEFT:DT_RIGHT)|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
             if (focused) DrawFocusRect(item.hDC,&bounds);
             return;
         }
@@ -3907,14 +3942,14 @@ private:
             id==kCommandChoice || id==kCommandChoice+1) {
             const bool highlight=pressed && !(item.itemState & ODS_COMBOBOXEDIT);
             auto bounds=item.rcItem;
-            fillRect(item.hDC,bounds,highlight ? kAccent : kControl);
+            fillRect(item.hDC,bounds,highlight ? palette_.accent : palette_.control);
             if (item.itemID != static_cast<UINT>(-1)) {
                 const auto size = SendMessageW(item.hwndItem,CB_GETLBTEXTLEN,item.itemID,0);
                 if (size<0 || size>320) return;
                 wchar_t value[321]{};
                 SendMessageW(item.hwndItem,CB_GETLBTEXT,item.itemID,reinterpret_cast<LPARAM>(value));
                 bounds.left+=scale(8);
-                text(item.hDC,value,bounds,body_,disabled ? kMuted : highlight ? kBackground : kText);
+                text(item.hDC,value,bounds,body_,disabled ? palette_.muted : highlight ? palette_.onAccent : palette_.text);
             }
             if (focused) DrawFocusRect(item.hDC,&item.rcItem);
             return;
@@ -3924,39 +3959,39 @@ private:
         const bool selectedNav = nav && static_cast<unsigned>(id - kNavFirst) == currentPage;
         const bool primary = id==kStoreReview || id == kImportCommit || id == kPluginCommands || id == kCommandRun || id == kArchiveAdd || id == kSave || id == kLaunch || id == kApplyUpdate ||
             (id==kScan && needsPhoenixSetup());
-        COLORREF fill = nav ? kSidebar : kControl;
-        COLORREF border = nav ? kSidebar : kBorder;
-        COLORREF foreground = disabled ? RGB(112, 101, 119) : kText;
-        if (selectedNav) { fill = RGB(56, 41, 48); border = fill; foreground = kAccent; }
+        COLORREF fill = nav ? palette_.sidebar : palette_.control;
+        COLORREF border = nav ? palette_.sidebar : palette_.border;
+        COLORREF foreground = disabled ? palette_.disabled : palette_.text;
+        if (selectedNav) { fill = palette_.selected; border = fill; foreground = palette_.accent; }
         if (options_.settings && nav) {
-            fill=selectedNav ? RGB(57,56,64) : kBackground;
+            fill=selectedNav ? palette_.nav : palette_.background;
             border=fill;
-            foreground=selectedNav ? kText : kMuted;
+            foreground=selectedNav ? palette_.text : palette_.muted;
         }
-        if (id >= kPresetFirst && id < kPresetFirst + 3 && bp::preset(static_cast<unsigned>(id - kPresetFirst)).colors == theme_.colors) { fill = RGB(56, 41, 48); border = RGB(132, 91, 76); foreground = kAccent; }
+        if (id >= kPresetFirst && id < kPresetFirst + 3 && bp::preset(static_cast<unsigned>(id - kPresetFirst)).colors == theme_.colors) { fill = palette_.selected; border = palette_.border; foreground = palette_.accent; }
         if (!disabled && id == (theme_.framing.fit ? kFit : kFill)) {
-            fill = RGB(56, 41, 48); border = RGB(132, 91, 76); foreground = kAccent;
+            fill = palette_.selected; border = palette_.border; foreground = palette_.accent;
         }
         if (id >= kOptionAction && id < kOptionAction+3 && !disabled) {
             const auto* row = option(id-kOptionAction);
-            if (row && row->toggle() && row->value == L"true") { fill = kAccent; foreground = kBackground; }
+            if (row && row->toggle() && row->value == L"true") { fill = palette_.accent; foreground = palette_.onAccent; }
         }
-        if (primary && !disabled) { fill = pressed ? RGB(219, 150, 116) : kAccent; border = fill; foreground = RGB(45, 30, 34); }
-        if (pressed && !primary) fill = RGB(62, 48, 63);
-        if (focused) border = kAccent;
+        if (primary && !disabled) { fill = pressed ? palette_.primaryPressed : palette_.accent; border = fill; foreground = palette_.onAccent; }
+        if (pressed && !primary) fill = palette_.pressed;
+        if (focused) border = palette_.accent;
         RECT bounds = item.rcItem;
         roundedRect(item.hDC, bounds, fill, border, scale(10));
         wchar_t label[256]{}; GetWindowTextW(item.hwndItem, label, static_cast<int>(std::size(label)));
         if (id >= kColorFirst && id < kColorFirst + 8) {
             const unsigned index = static_cast<unsigned>(id - kColorFirst);
             RECT swatch{bounds.left+scale(10),bounds.top+scale(18),bounds.left+scale(38),bounds.top+scale(46)};
-            roundedRect(item.hDC,swatch,activeColor(index),RGB(97,80,104),scale(8));
+            roundedRect(item.hDC,swatch,activeColor(index),palette_.border,scale(8));
             const auto line=[&](int y) {
                 return RECT{bounds.left+scale(45),bounds.top+scale(y),bounds.right-scale(5),bounds.top+scale(y+17)};
             };
             text(item.hDC,kColorNames[index],line(7),small_,foreground);
-            text(item.hDC,colorCode(index),line(24),small_,disabled ? foreground : kMuted);
-            const auto sourceColor=theme_.colorOverrides[index] ? kAccent : ((cssColorMask_|pluginColors_.mask) & (1u<<index)) ? kLavender : kMuted;
+            text(item.hDC,colorCode(index),line(24),small_,disabled ? foreground : palette_.muted);
+            const auto sourceColor=theme_.colorOverrides[index] ? palette_.accent : ((cssColorMask_|pluginColors_.mask) & (1u<<index)) ? palette_.secondary : palette_.muted;
             text(item.hDC,colorSource(index),line(41),small_,disabled ? foreground : sourceColor);
         } else {
             const bool side=nav && !options_.settings;
@@ -3964,8 +3999,8 @@ private:
             text(item.hDC, label, bounds, nav && options_.settings && width_<800 ? small_ : selectedNav || primary ? strong_ : body_, foreground, (side ? DT_LEFT : DT_CENTER) | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
     }
-    void label(HDC dc, const std::wstring& value, int x, int y, int width, int height = 22, bool strong = false, COLORREF color = kMuted) const {
-        text(dc, value, rect(x, y, width, height), strong ? strong_ : body_, color);
+    void label(HDC dc, const std::wstring& value, int x, int y, int width, int height = 22, bool strong = false, COLORREF color = CLR_INVALID) const {
+        text(dc, value, rect(x, y, width, height), strong ? strong_ : body_, color==CLR_INVALID ? palette_.muted : color);
     }
     RECT previewBounds() const { return rect(pageLeft(), 115, pageWidth(), 211); }
     RECT imageBounds() const {
@@ -3996,12 +4031,12 @@ private:
         else InvalidateRect(hwnd_, &bounds, FALSE);
     }
     void drawImage(HDC dc, RECT bounds) {
-        roundedRect(dc, bounds, RGB(24, 21, 29), kBorder, scale(14));
+        roundedRect(dc, bounds, palette_.well, palette_.border, scale(14));
         if (!preview_) {
             RECT title{ bounds.left + scale(20), bounds.top + scale(82), bounds.right - scale(20), bounds.top + scale(116) };
-            text(dc, L"Choose a background", title, strong_, kText, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+            text(dc, L"Choose a background", title, strong_, palette_.text, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
             title.top += scale(37); title.bottom += scale(37);
-            text(dc, L"Drop an image here or press Ctrl+V to paste.", title, body_, kMuted, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+            text(dc, L"Drop an image here or press Ctrl+V to paste.", title, body_, palette_.muted, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
             return;
         }
         bounds = imageBounds();
@@ -4021,15 +4056,15 @@ private:
         RECT client{}; GetClientRect(hwnd_, &client);
         HDC dc = CreateCompatibleDC(target); HBITMAP bitmap = CreateCompatibleBitmap(target, client.right, client.bottom);
         const auto previous = SelectObject(dc, bitmap);
-        fillRect(dc, client, kBackground);
+        fillRect(dc, client, palette_.background);
         if (!options_.settings) {
-            fillRect(dc, rect(0, 0, 200, height_), kSidebar);
-            phoenix(dc, scale(22), scale(31), scale(28), kSidebar);
-            text(dc, L"BetterPhoenix", rect(57, 31, 132, 28), strong_, kText);
-            text(dc, L"DESKTOP", rect(26, 68, 158, 18), small_, kMuted);
+            fillRect(dc, rect(0, 0, 200, height_), palette_.sidebar);
+            phoenix(dc, scale(22), scale(31), scale(28), palette_.sidebar);
+            text(dc, L"BetterPhoenix", rect(57, 31, 132, 28), strong_, palette_.text);
+            text(dc, L"DESKTOP", rect(26, 68, 158, 18), small_, palette_.muted);
         }
         const int left = pageLeft(), content = pageWidth();
-        text(dc, importReview_ ? L"Review add-ons" : report_ ? L"Theme details" : page_==kDiscover && storeOpen_ ? L"BetterDiscord" : page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, options_.settings ? 40 : 30, content - 215, 39), heading_, kText);
+        text(dc, importReview_ ? L"Review add-ons" : report_ ? L"Theme details" : page_==kDiscover && storeOpen_ ? L"BetterDiscord" : page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, options_.settings ? 40 : 30, content - 215, 39), heading_, palette_.text);
         const std::array<const wchar_t*, 8> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", theme_.useQuickCss ? L"Edit overrides or import a copy. Use Themes to keep the original separate." : L"Quick CSS is off. You can edit and save the code without applying it.", theme_.useQuickCss ? L"Enabled themes apply from top to bottom. Quick CSS comes last." : L"Enabled themes apply from top to bottom. Quick CSS is off.",storeOpen_ ? L"Community plugins and themes. Phoenix support varies by add-on." : L"Choose a source to browse. New imports start disabled." };
         if (importReview_) label(dc,L"Choose files to copy. Click a row or press Space to change your selection.",left,76,content);
         else if (report_) label(dc,report_->summary,left,76,content);
@@ -4050,29 +4085,29 @@ private:
         if (page_ == 0) {
             label(dc, L"Theme name", left, 103, 246, 20);
             label(dc, L"Starting palette", left + 274, 103, content - 274, 20);
-            roundedRect(dc, rect(left, 186, content, 236), kCard, kBorder, scale(14));
-            label(dc,cssPalette_ ? L"Active colors" : L"CSS preview paused",left+20,197,content-188,22,true,kText);
+            roundedRect(dc, rect(left, 186, content, 236), palette_.card, palette_.border, scale(14));
+            label(dc,cssPalette_ ? L"Active colors" : L"CSS preview paused",left+20,197,content-188,22,true,palette_.text);
             label(dc,!cssPalette_ ? L"Check Themes or Quick CSS. Your edits here will take priority." :
                 theme_.overrideMask() ? L"Custom colors take priority. Restore colors to follow your theme." :
                 pluginColors_.mask ? L"Choose a plugin color to set your own. Restore it to follow the plugin." :
                 cssColorMask_ ? L"Choose a theme or Quick CSS color to set a personal color." :
                 L"Choose a color to edit your starting palette.",left+20,388,content-40,22);
-            roundedRect(dc, rect(left, 444, content, 132), kCard, kBorder, scale(14));
-            label(dc, L"Corner scale", left + 20, 460, content - 40, 22, true, kText);
+            roundedRect(dc, rect(left, 444, content, 132), palette_.card, palette_.border, scale(14));
+            label(dc, L"Corner scale", left + 20, 460, content - 40, 22, true, palette_.text);
             wchar_t radius[32]{}; swprintf_s(radius, L"%.2f x", theme_.radiusScale);
-            label(dc, radius, left + content - 85, 492, 67, 22, true, kAccent);
+            label(dc, radius, left + content - 85, 492, 67, 22, true, palette_.accent);
             label(dc, L"Scales eligible existing rounded corners. Square elements may keep their shape.", left + 20, 538, content - 40, 22);
         } else if (page_ == 1) {
             drawImage(dc, previewBounds());
             std::wstring info = L"No background selected";
             if (!theme_.wallpaperAsset.empty()) info = image_.width && image_.height ? image_.displayName + L"  ·  " + std::to_wstring(image_.width) + L" × " + std::to_wstring(image_.height) : bp::fs::path(theme_.wallpaperAsset).filename().wstring() + L"  ·  Preview unavailable";
             label(dc, info, left, 334, content, 24);
-            label(dc, L"Zoom", left + 158, 382, 56, 22, true, kText);
-            label(dc, std::to_wstring(std::lround(theme_.framing.zoom * 100)) + L"%", left + content - 180, 382, 62, 22, true, kAccent);
-            label(dc, L"Background opacity", left, 479, content - 85, 24, true, kText);
-            label(dc, std::to_wstring(static_cast<int>(std::lround(theme_.wallpaperOpacity * 100))) + L"%", left + content - 73, 508, 73, 22, true, kAccent);
-            label(dc, L"Panel opacity", left, 546, content - 85, 24, true, kText);
-            label(dc, std::to_wstring(static_cast<int>(std::lround(theme_.panelOpacity * 100))) + L"%", left + content - 73, 575, 73, 22, true, kAccent);
+            label(dc, L"Zoom", left + 158, 382, 56, 22, true, palette_.text);
+            label(dc, std::to_wstring(std::lround(theme_.framing.zoom * 100)) + L"%", left + content - 180, 382, 62, 22, true, palette_.accent);
+            label(dc, L"Background opacity", left, 479, content - 85, 24, true, palette_.text);
+            label(dc, std::to_wstring(static_cast<int>(std::lround(theme_.wallpaperOpacity * 100))) + L"%", left + content - 73, 508, 73, 22, true, palette_.accent);
+            label(dc, L"Panel opacity", left, 546, content - 85, 24, true, palette_.text);
+            label(dc, std::to_wstring(static_cast<int>(std::lround(theme_.panelOpacity * 100))) + L"%", left + content - 73, 575, 73, 22, true, palette_.accent);
         } else if (importReview_) {
             paintImport(dc,left,content);
         } else if (page_==kDiscover) {
@@ -4084,8 +4119,8 @@ private:
             if (selected<catalog_.size()) {
                 const auto& info=catalog_[selected];
                 label(dc,info.assessment.summary(),left,538,content,24,true,
-                      info.assessment.passed()?kLavender:kAccent);
-                text(dc,info.assessment.editorHint()+info.description,rect(left,566,content,45),body_,kText,DT_LEFT|DT_WORDBREAK|DT_END_ELLIPSIS|DT_NOPREFIX);
+                      info.assessment.passed()?palette_.secondary:palette_.accent);
+                text(dc,info.assessment.editorHint()+info.description,rect(left,566,content,45),body_,palette_.text,DT_LEFT|DT_WORDBREAK|DT_END_ELLIPSIS|DT_NOPREFIX);
             } else label(dc, empty ? (catalog_.empty() ? L"No matches. Try a different name." : L"No matches. Change the search or filter.") :
                 archiveFromCss_ ? L"Your saved theme stays unchanged until you save." :
                 L"You can review themes before saving. Plugins start disabled.",left,545,content,26);
@@ -4095,11 +4130,11 @@ private:
         } else if (page_ == 2) {
             const bool empty = SendMessageW(control(kPluginList), LB_GETCOUNT, 0, 0) == 0;
             if (const auto* p=selectedPlugin())
-                text(dc,summaryLine(*p),rect(left,432,content-120,45),small_,kMuted,
+                text(dc,summaryLine(*p),rect(left,432,content-120,45),small_,palette_.muted,
                     DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
             else label(dc,L"Select a plugin to see its details.",left,438,content-120,30);
             if (recovery_.paused()) label(dc,L"Only plugins marked Paused will start when you resume.",left,542,content,24);
-            else if (!musicOwner_.empty()) label(dc, L"Music source", left, 542, 102, 24, true, kText);
+            else if (!musicOwner_.empty()) label(dc, L"Music source", left, 542, 102, 24, true, palette_.text);
             else if (const auto* p=selectedPlugin(); p && p->running && plugins_.shortcut(p->id))
                 label(dc,L"Use F1–F24 or Ctrl+Shift+letter in this list.",left,542,content-164,24);
             else label(dc, empty ? L"No matches. Clear the search or add a plugin."
@@ -4108,14 +4143,14 @@ private:
                 label(dc,L"This plugin wants to change an installed plugin.",left+172,578,content-172,24);
             else if (!recovery_.paused()) label(dc, options_.settings ? L"Plugins stay active when you leave Settings. Native DLLs have full app access." : L"Close to tray while plugins run. Native DLLs have full app access.", left, 570, content, 24);
         } else if (page_ == 3) {
-            roundedRect(dc, rect(left, 118, content, 178), kCard, kBorder, scale(14));
+            roundedRect(dc, rect(left, 118, content, 178), palette_.card, palette_.border, scale(14));
             std::wstring title = !scanned_ && selectedClient_.empty() ? L"Looking for Phoenix..." :
                 selectedClient_.empty() ? L"Phoenix not found on this PC" : L"Discord Phoenix";
             for (const auto& installation : clients_) if (installation.executable == selectedClient_) {
                 title = installation.channel + L" Phoenix   " + installation.version;
                 if (bp::plugin_client::samePath(pluginClient_.target.executable,installation.executable)) title += L"   (open)";
             }
-            label(dc, title, left + 20, 143, content - 40, 28, true, kText);
+            label(dc, title, left + 20, 143, content - 40, 28, true, palette_.text);
             if (!needsPhoenixSetup()) label(dc, selectedClient_.empty() ? L"Checking installed Windows clients..." :
                   quitWait_.pending() ? L"Quit Discord from the tray. It will reopen with your theme." :
                   native_.online && canWaitForClient() ? L"Reconnect on quit loads the latest renderer when Discord reopens." :
@@ -4124,18 +4159,18 @@ private:
                   canWaitForClient() ? L"Reopen Discord with your theme and keep plugins in sync as you move it." :
                   L"Open Phoenix for plugins or connect to apply a theme.", left + 20, 182, content - 40, 36);
             if (advancedClient_ && !needsPhoenixSetup()) {
-                label(dc, L"Phoenix installations", left, 316, content - 150, 24, true, kText);
+                label(dc, L"Phoenix installations", left, 316, content - 150, 24, true, palette_.text);
                 label(dc, L"Application location", left, 465, content, 24);
                 label(dc, native_.message, left + 170, 548, content - 180, 44);
             }
         } else if (report_) {
-            label(dc,L"Source and effect",left,height_-245,content-156,26,true,kText);
+            label(dc,L"Source and effect",left,height_-245,content-156,26,true,palette_.text);
         } else if (page_==5 || page_==kThemes) {
             if (page_==kThemes) {
                 if (theme_.layers.empty()) {
-                    roundedRect(dc,rect(left,173,content,height_-465),kCard,kBorder,scale(14));
+                    roundedRect(dc,rect(left,173,content,height_-465),palette_.card,palette_.border,scale(14));
                     const int center=173+(height_-465)/2;
-                    label(dc,L"Drop a theme here",left+24,center-37,content-48,30,true,kText);
+                    label(dc,L"Drop a theme here",left+24,center-37,content-48,30,true,palette_.text);
                     label(dc,L"Use a CSS file, a folder or a ZIP. Your Quick CSS stays separate.",left+24,center,content-48);
                 }
                 if (const auto* row=selectedTheme()) {
@@ -4153,19 +4188,19 @@ private:
             if (cssPalette_) {
                 for (int i=0;i<8;++i) {
                     const int x=left+i*(content+8)/8, end=left+(i+1)*(content+8)/8-8;
-                    roundedRect(dc,rect(x,height_-173,end-x,20),activeColor(i),kBorder,scale(6));
-                    text(dc,kColorNames[i],rect(x,height_-151,end-x,20),small_,kMuted);
+                    roundedRect(dc,rect(x,height_-173,end-x,20),activeColor(i),palette_.border,scale(6));
+                    text(dc,kColorNames[i],rect(x,height_-151,end-x,20),small_,palette_.muted);
                 }
             }
-            label(dc, cssSummary_, left, height_ - 127, content - (page_==5 && hasWallpaper_ ? 186 : 0), 30, true, kText);
+            label(dc, cssSummary_, left, height_ - 127, content - (page_==5 && hasWallpaper_ ? 186 : 0), 30, true, palette_.text);
         } else if (page_ == 4) {
-            roundedRect(dc, rect(left, 118, content, 444), kCard, kBorder, scale(14));
-            label(dc, L"BetterPhoenix " + bp::wide(BETTERPHOENIX_VERSION), left + 20, 139, content - 40, 28, true, kText);
+            roundedRect(dc, rect(left, 118, content, 444), palette_.card, palette_.border, scale(14));
+            label(dc, L"BetterPhoenix " + bp::wide(BETTERPHOENIX_VERSION), left + 20, 139, content - 40, 28, true, palette_.text);
             label(dc, L"Updates download in the background. Choose when to restart and install.", left + 20, 173, content - 40, 22);
-            label(dc, pendingUpdate_ ? L"Version " + bp::wide(pendingUpdate_->version) + L" is ready to install" : L"Update status", left + 20, 324, content - 40, 28, true, kText);
-            label(dc, dirty_ ? L"Save your theme changes before restarting to update." : L"Your themes and background files stay in your workspace.", left + 20, 523, content - 40, 22, false, dirty_ ? kAccent : kMuted);
+            label(dc, pendingUpdate_ ? L"Version " + bp::wide(pendingUpdate_->version) + L" is ready to install" : L"Update status", left + 20, 324, content - 40, 28, true, palette_.text);
+            label(dc, dirty_ ? L"Save your theme changes before restarting to update." : L"Your themes and background files stay in your workspace.", left + 20, 523, content - 40, 22, false, dirty_ ? palette_.accent : palette_.muted);
         }
-        fillRect(dc, rect(left, height_ - 81, content, 1), kBorder);
+        fillRect(dc, rect(left, height_ - 81, content, 1), palette_.border);
         BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
         SelectObject(dc, previous); DeleteObject(bitmap); DeleteDC(dc); EndPaint(hwnd_, &painting);
     }
@@ -4317,20 +4352,20 @@ private:
         }
         case WM_CTLCOLORSTATIC: {
             HDC dc = reinterpret_cast<HDC>(wparam); const int id = GetDlgCtrlID(reinterpret_cast<HWND>(lparam));
-            if (id == kClientPath) { SetBkColor(dc, kControl); SetTextColor(dc, kText); return reinterpret_cast<LRESULT>(controlBrush_); }
-            if (id==kSetupHint) { SetBkColor(dc,kCard); SetTextColor(dc,kText); return reinterpret_cast<LRESULT>(cardBrush_); }
-            if (id == kUpdateStatus) { SetBkColor(dc, kCard); SetTextColor(dc, updateError_ ? kError : kMuted); return reinterpret_cast<LRESULT>(cardBrush_); }
-            if (id == kRadius) { SetBkColor(dc, kCard); return reinterpret_cast<LRESULT>(cardBrush_); }
-            SetBkColor(dc, kBackground); SetTextColor(dc, id == kMessage && messageError_ ? kError : kMuted);
+            if (id == kClientPath) { SetBkColor(dc, palette_.control); SetTextColor(dc, palette_.text); return reinterpret_cast<LRESULT>(controlBrush_); }
+            if (id==kSetupHint) { SetBkColor(dc,palette_.card); SetTextColor(dc,palette_.text); return reinterpret_cast<LRESULT>(cardBrush_); }
+            if (id == kUpdateStatus) { SetBkColor(dc, palette_.card); SetTextColor(dc, updateError_ ? palette_.error : palette_.muted); return reinterpret_cast<LRESULT>(cardBrush_); }
+            if (id == kRadius) { SetBkColor(dc, palette_.card); return reinterpret_cast<LRESULT>(cardBrush_); }
+            SetBkColor(dc, palette_.background); SetTextColor(dc, id == kMessage && messageError_ ? palette_.error : palette_.muted);
             return reinterpret_cast<LRESULT>(backgroundBrush_);
         }
         case WM_CTLCOLORBTN: {
-            HDC dc = reinterpret_cast<HDC>(wparam); SetBkColor(dc, kCard); SetTextColor(dc, kText);
+            HDC dc = reinterpret_cast<HDC>(wparam); SetBkColor(dc, palette_.card); SetTextColor(dc, palette_.text);
             return reinterpret_cast<LRESULT>(cardBrush_);
         }
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORLISTBOX: {
-            HDC dc = reinterpret_cast<HDC>(wparam); SetBkColor(dc, kControl); SetTextColor(dc, kText);
+            HDC dc = reinterpret_cast<HDC>(wparam); SetBkColor(dc, palette_.control); SetTextColor(dc, palette_.text);
             return reinterpret_cast<LRESULT>(controlBrush_);
         }
         case WM_NOTIFY: {
@@ -4339,8 +4374,8 @@ private:
                 const auto draw = reinterpret_cast<NMCUSTOMDRAW*>(lparam);
                 if (draw->dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
                 if (draw->dwDrawStage == CDDS_ITEMPREPAINT) {
-                    if (draw->dwItemSpec == TBCD_CHANNEL) { RECT bounds = draw->rc; bounds.top += (bounds.bottom - bounds.top) / 2 - scale(2); bounds.bottom = bounds.top + scale(4); roundedRect(draw->hdc, bounds, kBorder, kBorder, scale(4)); return CDRF_SKIPDEFAULT; }
-                    if (draw->dwItemSpec == TBCD_THUMB) { roundedRect(draw->hdc, draw->rc, kAccent, kAccent, scale(10)); return CDRF_SKIPDEFAULT; }
+                    if (draw->dwItemSpec == TBCD_CHANNEL) { RECT bounds = draw->rc; bounds.top += (bounds.bottom - bounds.top) / 2 - scale(2); bounds.bottom = bounds.top + scale(4); roundedRect(draw->hdc, bounds, palette_.border, palette_.border, scale(4)); return CDRF_SKIPDEFAULT; }
+                    if (draw->dwItemSpec == TBCD_THUMB) { roundedRect(draw->hdc, draw->rc, palette_.accent, palette_.accent, scale(10)); return CDRF_SKIPDEFAULT; }
                 }
             }
             break;

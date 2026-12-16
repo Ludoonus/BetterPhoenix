@@ -368,6 +368,7 @@ R"DOM(        setAttribute(key, value) {
             const binding=reflected.get(key);
             if (key==="style") { assignInline(this,String(value)); return; }
             if (this.tagName==="IMG" && imageField(key)) { imageAttribute(this,key,String(value)); return; }
+            if (this.tagName==="CANVAS" && (key==="width" || key==="height")) { changeSize(this,key,value); return; }
             if (binding) { this[binding.field]=value; return; }
             const old = mutations.active ? matcher.attribute(this,key) : null;
             this[key]=String(value);
@@ -390,6 +391,10 @@ R"DOM(        setAttribute(key, value) {
             const old = mutations.active ? matcher.attribute(this, key) : null;
             const binding=reflected.get(key);
             if (key==="style") { inlineChange(this,null); return; }
+            if (this.tagName==="CANVAS" && (key==="width" || key==="height")) {
+                if (intrinsic(this,key)!=null) changeSize(this,key,null);
+                return;
+            }
             if (this.tagName==="IMG" && imageField(key)) {
                 if (this[imageKey](key)!=null) imageAttribute(this,key,null);
                 return;
@@ -650,6 +655,8 @@ R"DOM(    const styles = new Map();
     return {
         scope, createTooltip, shortcut, updateWindow,
         installImageDecoder(decoder) { decodeLocal=decoder; },
+        installCanvas(provider) { getCanvas=provider; },
+        bitmap(image) { return imageState.get(image)?.bitmap?.(); },
         activate(plugin) { this.attachThemeSheet(); mutations.attach(plugin); },
         deactivate() { mutations.stop(); },
         installThemeSheet(address, changed) {

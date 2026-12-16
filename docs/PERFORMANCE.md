@@ -19,6 +19,12 @@ These short samples cover only the settings host. They exclude the cost of the r
 
 A development build on Phoenix 2.0.101321 used two Quick CSS rules to draw edges on the current page and a text field. All 24 control checks found both targets. The manager averaged 0.129% of one logical core and 3.86 MiB median private memory over 302 seconds after a 60-second warmup. This reading includes the Windows accessibility queries. The sampler counted 5,589,528 bytes of process writes. That counter includes communication between processes and cannot establish how much data reached disk. This run excluded Discord and did not use a paired stock baseline.
 
+## Published v0.1.44 settings soak
+
+The native test executable built from the same sources as the [published v0.1.44 archive](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.44) ran 100 fresh JavaScript runtimes with the original player settings in a private Windows desktop. Over 3,600.020 seconds the test opened, hid, restored and dismissed 100 sessions and reported zero frames while hidden. Sample 1 used 233 handles, nine USER objects, three GDI objects and 6,950,912 private bytes. Sample 100 used 225 handles, nine USER objects, three GDI objects and 6,897,664 private bytes.
+
+This is a worker lifecycle test. It does not measure the complete client’s CPU or GPU overhead. A separate 96-step window movement run had 95 requests aligned within 7 ms. All 96 aligned within 16 ms. The request-to-alignment maximum was 9.097 ms, including 8.319 ms before the client moved. The tighter 7 ms request target remains open.
+
 ## Windows release check for v0.1.41
 
 The [published Windows ZIP](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.41) updated an extracted v0.1.40 profile through GitHub Releases. All eight replaced files matched their expected hashes and the test checked 17 retained items. The manager alone averaged **0.083% of one logical core** over 302 seconds after a 60-second warmup. Median private memory was **2.44 MiB**. The sampler counted zero read and write bytes.

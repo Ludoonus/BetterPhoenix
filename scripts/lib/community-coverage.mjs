@@ -165,7 +165,7 @@ export function pluginFilename(entry) {
   return entry.id + '.plugin.js';
 }
 
-const panelResults = ['evaluate', 'absent', 'rejected', 'layout', 'close', 'controls', 'text', 'empty'];
+const panelResults = ['evaluate', 'absent', 'rejected', 'layout', 'close', 'controls', 'library-controls', 'text', 'empty'];
 
 export function runtimeResult(entry, result, text) {
   const { stage, cause, pending, settings, panel } = result;
@@ -200,11 +200,61 @@ function reportRows(text, header, entries) {
   });
 }
 
-export function communityHeader(manifest, coverage, runtime) {
+// An installer prompt is never an editor. A verified library editor can
+// configure a disabled plugin but does not supply the library at startup.
+export function switchModes(row) {
+  if (row.panel === 'library-controls') return ['disabled'];
+  if (row.panel !== 'controls' || row.mentions !== '-') return [];
+  return row.stage === 'completed' ? ['disabled', 'running'] : ['disabled'];
+}
+
+const outcomes = new Set(['persisted', 'no-switch', 'rejected', 'unavailable', 'layout', 'state', 'focus',
+  'changed-layout', 'change', 'reset', 'close', 'storage', 'start', 'stop', 'startup-dialog']);
+
+export const isSwitchOutcome = value => outcomes.has(value);
+
+export function switchTable(rows) {
+  const lines = ['id\tname\tsha256\tdisabled\trunning'];
+  for (const { id, name, sha256, disabled, running = '-' } of rows) {
+    if (!outcomes.has(disabled) || (running !== '-' && !outcomes.has(running)))
+      throw Error('Unknown switch result.');
+    lines.push([id, name, sha256, disabled, running].join('\t'));
+  }
+  return lines.join('\n') + '\n';
+}
+
+function switchResults(text, plugins, tests) {
+  const eligible = plugins.filter((_, index) => switchModes(tests[index]).length);
+  const rows = reportRows(text, switchTable([]), eligible);
+  const tested = new Map();
+  let i = 0;
+  for (const test of tests) {
+    const modes = switchModes(test);
+    if (!modes.length) continue;
+    const { id, sha256, disabled, running } = rows[i++];
+    if (sha256 !== eligible[i-1].sha256 || !outcomes.has(disabled) ||
+        (modes.includes('running') ? !outcomes.has(running) : running !== '-'))
+      throw Error('Outdated switch trial.');
+    tested.set(id, [disabled, running]);
+  }
+  return tested;
+}
+
+function trial(value) {
+  if (!value || value === '-') return 'untested';
+  if (value === 'persisted') return 'saved';
+  if (value === 'no-switch') return 'noSwitch';
+  if (value === 'reset') return 'reset';
+  return 'unconfirmed';
+}
+
+export function communityHeader(manifest, coverage, runtime, switches) {
   verifyManifest(manifest);
   const { sources } = manifest;
   const results = reportRows(coverage, table([]), sources);
-  const tests = reportRows(runtime, runtimeTable([]), sources.filter(s => s.type === 'plugin'));
+  const plugins = sources.filter(s => s.type === 'plugin');
+  const tests = reportRows(runtime, runtimeTable([]), plugins);
+  const trials = switches === undefined ? new Map() : switchResults(switches, plugins, tests);
   const stages = { evaluate: 'failed', contract: 'failed', start: 'failed',
     waiting: 'waiting', completed: 'started', stop: 'cleanup' };
   let next = 0;
@@ -223,9 +273,14 @@ export function communityHeader(manifest, coverage, runtime) {
         throw Error('Invalid plugin test outcome.');
       state = test.stage === 'completed' && test.mentions !== '-' ? 'library' : stages[test.stage];
       // An external library prompt can expose its own buttons. Do not promote it as a plugin editor.
-      if (test.mentions === '-') panel = test.panel === 'controls' ? 'controls' : test.panel === 'text' ? 'textOnly' : 'unavailable';
+      // The disabled loader attests this only for an original editor whose
+      // instance was initialized by its library provider.
+      if (test.panel === 'library-controls') panel = 'libraryControls';
+      else if (test.mentions === '-') panel = test.panel === 'controls' ? 'controls' : test.panel === 'text' ? 'textOnly' : 'unavailable';
     }
-    return { id, line: '    {' + id + ', "' + link.pathname + '", ' + theme + ', Result::' + state + ', Panel::' + panel + '},' };
+    const [disabled, running] = trials.get(String(id)) ?? [];
+    return { id, line: '    {' + id + ', "' + link.pathname + '", ' + theme + ', Result::' + state +
+      ', Panel::' + panel + ', Trial::' + trial(disabled) + ', Trial::' + trial(running) + '},' };
   });
   entries.sort((a, b) => a.id - b.id);
   return ['inline constexpr Assessment assessments[] = {', ...entries.map(e => e.line), '};', ''].join('\n');
@@ -234,5 +289,6 @@ export function communityHeader(manifest, coverage, runtime) {
 export async function desktopCommunityCatalog(project) {
   const load = filename => readFile(path.join(project, 'docs/research', filename), 'utf8');
   return communityHeader(JSON.parse(await load('community-sources.json')),
-    await load('COMMUNITY_COVERAGE.tsv'), await load('BETTERDISCORD_RUNTIME.tsv'));
+    await load('COMMUNITY_COVERAGE.tsv'), await load('BETTERDISCORD_RUNTIME.tsv'),
+    await load('BETTERDISCORD_SETTINGS.tsv'));
 }

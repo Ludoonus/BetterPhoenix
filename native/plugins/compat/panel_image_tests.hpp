@@ -77,4 +77,177 @@ inline bool localImages(compat::JsCompatRuntime& probe) {
     std::puts("PASS local image pixels object URL revoke data URI aspect ratio clipping alpha and removal");
     return true;
 }
+
+inline bool canvasLabels(compat::JsCompatRuntime& probe) {
+    const auto result=probe.debugRun(R"JS((()=>{
+        const surface=new OffscreenCanvas(176,72);
+        const c=surface.getContext("2d");
+        if (c.font!=="10px sans-serif" || c.textAlign!=="start" || c.textBaseline!=="alphabetic")
+            return "defaults";
+        const empty=new OffscreenCanvas(0,0).getContext("2d");
+        if (!(empty.measureText("Empty").width>0) || empty.measureText("").width!==0) return "measure";
+        c.save();
+        c.font="bold 28px monospace";
+        c.font="invalid";
+        c.textAlign="center";
+        c.textBaseline="middle";
+        const m=c.measureText("Worker");
+        if (!(m.width>60 && m.actualBoundingBoxAscent>0 && m.actualBoundingBoxDescent>0 &&
+              m.fontBoundingBoxAscent>0 && m.fontBoundingBoxDescent>0 &&
+              m.actualBoundingBoxLeft>0 && m.actualBoundingBoxRight>0 &&
+              c.measureText("Worker ").width>m.width)) return "metrics";
+        c.globalAlpha=.5;
+        c.translate(10,0);
+        c.fillStyle="#ff0000";
+        c.fillText("Worker",78,36,52);
+        const pixels=c.getImageData(0,0,176,72).data;
+        let left=176,right=0,opacity=0;
+        for (let i=3;i<pixels.length;i+=4) if (pixels[i]) {
+            const x=(i>>2)%176;
+            left=Math.min(left,x); right=Math.max(right,x);
+            opacity=Math.max(opacity,pixels[i]);
+            if (pixels[i-2] || pixels[i-1]) return "ink";
+        }
+        if (left<60 || left>70 || right<106 || right>116 || opacity<124 || opacity>130)
+            return "placement "+[left,right,opacity];
+        c.restore();
+        if (c.textAlign!=="start" || c.textBaseline!=="alphabetic" || c.font!=="10px sans-serif")
+            return "restore";
+        c.font="italic 16pt Arial";
+        c.globalCompositeOperation="copy";
+        c.strokeStyle="#0000ff";
+        c.lineWidth=2;
+        c.strokeText("Outline",3,28);
+        const line=c.getImageData(0,0,176,72).data;
+        if (!line.some((v,i)=>i%4===2 && v>200) || line.some((v,i)=>i%4===0 && v)) return "stroke";
+        c.fillText("Skip",5,25,0);
+        c.lineWidth=10000000;
+        if (c.lineWidth!==2 || !c.getImageData(0,0,176,72).data.every((v,i)=>v===line[i])) return "limits";
+        let errors=0;
+        for (const fail of [()=>c.measureText("x".repeat(2049)),()=>new ImageData(new Uint8Array([2]),1),
+            ()=>c.putImageData(new ImageData(1,1),0,0,0,0,1)]) {
+            try { fail(); } catch { ++errors; }
+        }
+        return errors===3 ? "ok" : "invalid";
+    })())JS");
+    if (result!="ok") {
+        std::printf("FAIL canvas text %s %ls\n",result.c_str(),probe.lastError().c_str());
+        return false;
+    }
+    std::puts("PASS canvas native font metrics, alignment, alpha, transform, outline, reset and bounds");
+    return true;
+}
+
+inline bool canvasImages(compat::JsCompatRuntime& probe) {
+    const auto ok=probe.debugRun(R"JS((() => {
+        globalThis.drawingCheck="waiting";
+        const source=document.createElement("canvas");
+        if (!(source instanceof HTMLCanvasElement) || source.width!==300 || source.height!==150 ||
+            source.hasAttribute("width") || source.getContext("webgl")!==null) return "element";
+        source.width=64;
+        source.setAttribute("height","32");
+        if (source.getAttribute("width")!=="64" || source.height!==32) return "dimensions";
+        const ctx=source.getContext("2d",{willReadFrequently:true});
+        if (!(ctx instanceof CanvasRenderingContext2D) || ctx.canvas!==source || ctx!==source.getContext("2d"))
+            return "context";
+        const pixel=(x,y)=>ctx.getImageData(x,y,1,1).data.join();
+        ctx.fillStyle="#ff4400";
+        ctx.fillRect(0,0,64,32);
+        ctx.save();
+        ctx.translate(16,0);
+        ctx.scale(2,1);
+        ctx.fillStyle="rgb(0, 204, 51)";
+        ctx.fillRect(0,0,8,32);
+        ctx.restore();
+        ctx.clearRect(48,0,16,32);
+        if (pixel(3,3)!=="255,68,0,255" || pixel(20,3)!=="0,204,51,255" ||
+            pixel(61,3)!=="0,0,0,0" || pixel(-1,0)!=="0,0,0,0") return "paint";
+        const buffer=new Uint8ClampedArray([1,2,3,4, 0,0,255,255, 255,0,0,128, 5,6,7,8]);
+        const patch=new ImageData(buffer.subarray(4,12),2);
+        ctx.putImageData(patch,33,2,0,0,1,1);
+        if (pixel(33,2)!=="0,0,255,255" || pixel(34,2)!=="255,68,0,255") return "dirty rectangle";
+        ctx.putImageData(patch,-1,2);
+        if (pixel(0,2)!=="255,0,0,128" || ctx.createImageData(patch).data.some(Boolean)) return "clip";
+        ctx.drawImage(source,0,0,8,8,34,4,8,8);
+        const clone=source.cloneNode();
+        if (clone.width!==64 || clone.height!==32 || clone.getContext("2d").getImageData(2,2,1,1).data.some(Boolean))
+            return "clone";
+        let errors=0;
+        for (const fail of [()=>new ImageData(4096,4096),()=>new OffscreenCanvas(4097,1),
+            ()=>ctx.drawImage(new Image(),0,0),()=>ctx.getImageData(1,2,0,1),
+            ()=>new ImageData(new Uint8ClampedArray(7),2,1)]) {
+            try { fail(); } catch { ++errors; }
+        }
+        if (errors!==5) return "bounds";
+        const png=source.toDataURL("image/unsupported");
+        if (!png.startsWith("data:image/png;base64,iVBOR")) return "png";
+        const exported=new Promise(resolve=>source.toBlob(resolve));
+        source.width=64;
+        if (pixel(5,5)!=="0,0,0,0" || ctx.fillStyle!=="#000000") return "reset";
+        source.height=0;
+        if (source.toDataURL()!=="data:,") return "empty";
+        source.removeAttribute("height");
+        if (source.height!==150) return "remove";
+        (async () => {
+            const file=await exported;
+            if (!(file instanceof Blob) || file.type!=="image/png") throw Error("blob");
+            const url=URL.createObjectURL(file),img=new Image();
+            img.src=url;
+            URL.revokeObjectURL(url);
+            await img.decode();
+            const result=new OffscreenCanvas(48,24),paint=result.getContext("2d");
+            paint.imageSmoothingEnabled=false;
+            paint.drawImage(img,16,0,16,32,0,0,48,24);
+            if (paint.getImageData(4,6,1,1).data.join()!=="0,204,51,255") throw Error("crop");
+            const copy=await createImageBitmap(await result.convertToBlob());
+            const detached=result.transferToImageBitmap();
+            if (copy.width!==48 || detached.height!==24 || paint.getImageData(1,1,1,1).data.some(Boolean))
+                throw Error("transfer");
+            detached.close();
+            if (detached.width) throw Error("closed");
+            const host=document.createElement("div");
+            document.body.insertBefore(host,document.body.firstChild);
+            const root=BdApi.ReactDOM.createRoot(host);
+            const ref=BdApi.React.createRef();
+            root.render(BdApi.React.createElement("canvas",{ref,width:640,height:320,style:{width:80,height:40}}));
+            const target=ref.current.getContext("2d");
+            target.drawImage(copy,0,0,640,320);
+            copy.close();
+            globalThis.drawingPaint=()=>{target.fillStyle="#1234ef";target.fillRect(0,0,640,320);};
+            globalThis.drawingRemove=()=>{root.unmount();host.remove();};
+            drawingCheck="ready";
+        })().catch(e=>drawingCheck=String(e));
+        return "ok";
+    })())JS");
+    if (ok!="ok") {
+        std::printf("FAIL canvas contract %s %ls\n",ok.c_str(),probe.lastError().c_str());
+        return false;
+    }
+    std::string state;
+    for (int i=0;i<10;++i) {
+        probe.tick();
+        state=probe.debugRun("drawingCheck");
+        if (state!="waiting") break;
+    }
+    if (state!="ready") {
+        std::printf("FAIL canvas export %s\n",state.c_str());
+        return false;
+    }
+    const auto sample=[&](uint32_t expected) {
+        probe.tick();
+        std::vector<uint8_t> pixels;
+        int w{},h{};
+        if (!probe.paintCompositorSurface(pixels,w,h) || w!=320 || h<40 || pixels.size()<4*320*40) return false;
+        uint32_t color{};
+        std::memcpy(&color,pixels.data()+4*(20*w+40),4);
+        if (color!=expected) std::printf("FAIL canvas frame expected=%08x actual=%08x\n",expected,color);
+        return color==expected;
+    };
+    if (!sample(0xff00cc33) || probe.debugRun("drawingPaint();true")!="true" || !sample(0xff1234ef) ||
+        probe.debugRun("drawingRemove();delete globalThis.drawingRemove;delete globalThis.drawingPaint;delete globalThis.drawingCheck")!="true")
+        return false;
+    probe.tick();
+    std::puts("PASS canvas native pixels crop transforms RGBA clipping PNG bitmap transfer resize React repaint and cleanup");
+    return true;
+}
 } // namespace bp::test

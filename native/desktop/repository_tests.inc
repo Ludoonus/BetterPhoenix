@@ -37,6 +37,9 @@ void verifyRepositoryInput(const fs::path& folder) {
     require(first.details.size()==std::size(repository::assessments),"Missing source assessments");
     for (size_t i=0;i<first.details.size();++i) {
         const auto& status=first.details[i].assessment;
+        unsigned reasons=0;
+        for (unsigned index=11;index<18;++index) reasons+=status.matches(index);
+        require(reasons<=1 && (!reasons || status.blocked()),"Only blocked entries may have a missing connection");
         require(status.status!=repository::Status::unknown && status.folder==first.archive->entries()[i].label &&
                 *status.label() && *status.summary(),"Wrong runtime result for this source");
     }
@@ -70,13 +73,13 @@ void openRepository(OwnedApp& app,const fs::path& exe,bool offline) {
     };
     const auto search=control(app,813),list=control(app,810);
     const auto filter=control(app,838);
-    require(IsWindowVisible(filter) && send(filter,CB_GETCOUNT)==11 && send(filter,CB_GETCURSEL)==0,
+    require(IsWindowVisible(filter) && send(filter,CB_GETCOUNT)==18 && send(filter,CB_GETCURSEL)==0,
             "Startup filter must open on the complete catalog");
     const auto selectFilter=[&](unsigned index) {
         require(send(filter,CB_SETCURSEL,index)==index,"Could not select a startup filter");
         send(app.window,WM_COMMAND,MAKEWPARAM(838,CBN_SELCHANGE),reinterpret_cast<LPARAM>(filter));
     };
-    for (const unsigned index : {1u,2u,3u,5u,6u,7u,8u,9u,10u,4u}) {
+    for (const unsigned index : {1u,2u,3u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,4u}) {
         selectFilter(index);
         const auto count=std::count_if(std::begin(repository::assessments),std::end(repository::assessments),
             [index](const auto& item) { return item.matches(index); });

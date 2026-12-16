@@ -288,6 +288,110 @@ inline bool originalSettingsDemo(HWND client,bool picker) {
     return true;
 }
 
+// The loader supplies the library only while configuring an inactive plugin.
+// A dependency installer may have buttons, so its success cannot stand in for
+// the original editor. Exercise three fresh workers sharing only their data file.
+inline bool librarySettings(HWND client,const fs::path& workspace) {
+    const auto source=workspace/L"Sections.plugin.js";
+    std::ofstream(source)<<R"JS(/** @name Sections */
+if (!globalThis.BDFDB_Global?.started) {
+    module.exports={start(){globalThis.ordinary=true;},stop(){}};
+} else {
+    const [Base,L]=BDFDB_Global.PluginUtils.buildPlugin({});
+    const C=L.LibraryComponents, el=L.ReactUtils.createElement;
+    module.exports=class extends Base {
+        onLoad() {
+            globalThis.instance=this;
+            globalThis.data=L.DataUtils;
+            this.defaults={display:{compact:{value:false},tools:{nested:{value:true}}},keys:{open:{value:[]}}};
+        }
+        onStart(){throw Error("Disabled plugins must not start");}
+        getSettingsPanel() {
+            return L.PluginUtils.createSettingsPanel(this,{children:()=>[
+                el(C.SettingsSaveItem,{type:"Switch",plugin:this,keys:["display","compact"],
+                    label:"Compact view",value:this.settings.display.compact}),
+                el(C.SettingsSaveItem,{type:"Switch",plugin:this,keys:["display","tools","nested"],
+                    label:"Nested",value:this.settings.display.tools.nested}),
+                el(C.SettingsSaveItem,{type:"Switch",plugin:this,keys:["display","missing"],
+                    label:"Invalid path",value:false}),
+                el(C.KeybindRecorder,{label:"Open shortcut",value:this.settings.keys.open,reset:true,
+                    onChange:keys=>data.save(keys,this,"keys","open")}),
+                el(C.SettingsList,{data:[{key:"row",label:"Options",selected:false}],settings:["selected"],
+                    onCheckboxChange:(value,cell)=>{globalThis.toggled=[value,cell.props.cardId,cell.props.settingId];}}),
+                el(C.DateInput,{label:"Timestamp",onChange:v=>{globalThis.stamp=v;}})
+            ]});
+        }
+    };
+})JS";
+    ShowWindow(client,SW_SHOWNOACTIVATE);
+    {
+        compat::JsCompatRuntime ordinary(client,{},source);
+        if (!ordinary.start() || ordinary.usesEditorLibrary() || !ordinary.invokeLifecycle("start") ||
+            ordinary.debugRun("ordinary && !globalThis.BDFDB_Global")!="true" || !ordinary.invokeLifecycle("stop"))
+            return false;
+    }
+    for (int pass=0;pass!=3;++pass) {
+        compat::JsCompatRuntime runtime(client,{},source);
+        runtime.enableSettingsOnly();
+        runtime.setPanelDpiResolver([](HWND){return 96u;});
+        const auto fail=[&](const char* step) {
+            std::printf("FAIL library settings pass %d at %s %ls %ls\n",pass,step,runtime.error().c_str(),
+                runtime.lastError().c_str());
+            return false;
+        };
+        const auto check=[&](const char* expression){return runtime.debugRun(expression)=="true";};
+        const auto activate=[&](const char* name){
+            if (!focusSetting(runtime,name)) return false;
+            dialogKey(runtime,VK_RETURN);
+            return true;
+        };
+        if (!runtime.loadStorage(workspace,L"section-case") || !runtime.start() ||
+            !runtime.usesEditorLibrary() || !runtime.hasSettings()) return fail("load");
+        if (!pass && !check(R"JS((()=>{
+            let denied=0;
+            for (const key of ["__proto__", "constructor", "prototype"]) {
+                try { data.save(1,instance,"display",key); } catch { ++denied; }
+            }
+            try { data.save(1,{},"display"); } catch { ++denied; }
+            data.save({tools:{other:4},future:27},instance,"display");
+            return denied===4;
+        })())JS")) return fail("ownership");
+        if (runtime.editSettings({}).find("\"dialog\":true")==std::string::npos) return fail("open");
+        runtime.tick();
+        if (!switchState(runtime,L"Compact view",pass==1)) return fail("initial state");
+        if (!pass) {
+            if (!activate("Invalid path") || !switchState(runtime,L"Invalid path",false) ||
+                !check("!Object.hasOwn(data.load(instance,'display'),'missing')")) return fail("rollback");
+            if (!activate("Compact view") || !activate("Nested") ||
+                !check("instance.SettingsUpdated && instance.settings.display.compact && !instance.settings.display.tools.nested"))
+                return fail("update");
+            if (!activate("Open shortcut")) return fail("shortcut");
+            const auto field=testEdit(runtime,HOTKEY_CLASSW);
+            if (!field) return fail("recorder");
+            SendMessageW(field,HKM_SETHOTKEY,MAKEWORD('J',HOTKEYF_CONTROL|HOTKEYF_SHIFT),0);
+            SendMessageW(field,WM_KEYDOWN,VK_RETURN,0);
+            runtime.tick();
+            if (!check("data.load(instance,'keys','open').join()==='17,16,74'")) return fail("key codes");
+            if (!activate("selected") || !check("toggled.join()==='true,row,selected'")) return fail("list");
+            if (!activate("Date") || !typeSetting(runtime,L"$yyyy/$mm/$dd",VK_RETURN) ||
+                !check("stamp.dateString==='$yyyy/$mm/$dd'")) return fail("format");
+        } else if (pass==1) {
+            if (!check("instance.settings.keys.open[2]===74 && !instance.settings.display.tools.nested && "
+                       "data.load(instance,'display','future')===27 && data.load(instance,'display','tools').other===4"))
+                return fail("reopen");
+            if (!check("data.remove(instance,'display','compact')===undefined")) return fail("reset");
+        } else if (!check("!instance.settings.display.compact && !instance.settings.display.tools.nested"))
+            return fail("reset persisted");
+        SendMessageW(runtime.keyboardPanel(),WM_CLOSE,0,0);
+        runtime.tick();
+        if (runtime.keyboardPanel() || runtime.settingsDialogOpen() || !runtime.flushStorage(true))
+            return fail("close");
+        runtime.stop();
+    }
+    std::puts("PASS inactive library editor changes, reset, shortcut, date, list, rollback and storage isolation");
+    return true;
+}
+
 inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
     const auto source=workspace/L"Settings.plugin.js";
     std::ofstream(source) << R"JS(
@@ -344,6 +448,7 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
                     settings:[
                         Object.freeze({type:"switch",id:"same",name:"Root",value:false,
                             onChange(v){events.push("item:"+v);api.Data.save("enabled",v);}}),
+                        {type:"switch",id:"same",name:"Sibling",value:true},
                         {type:"dropdown",id:"select",name:"Select",value:null,enableWith:"same",
                             options:[{label:"Exact",value:choice}]},
                         {type:"category",id:"advanced",name:"Details",shown:false,collapsible:true,settings:[
@@ -390,6 +495,9 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
         findSetting(runtime,L"Hidden",control) || !activate("Root") ||
         !check("events.slice(-2).join() === 'item:true,null/same/true' && BdApi.Data.load('Panel test','enabled') === true"))
         return fail("switch order and dependencies");
+    if (!activate("Sibling") || !check("events.at(-1)==='null/same/false'") ||
+        !switchState(runtime,L"Root",true) || !switchState(runtime,L"Sibling",false))
+        return fail("duplicate setting identity");
     if (!activate("Select") || !activate("Exact") || !check("events.at(-1)==='null/select/identity'"))
         return fail("option object identity");
     if (!activate("Nested") || !findSetting(runtime,L"Extra",control) || !check("events.at(-1)==='advanced/same/true'"))

@@ -20,13 +20,15 @@ inline const linked_css::Link endpoint{"api.betterdiscord.app","/v3/store/addons
 // Only the exact tested file can inherit a result. The live catalog can
 // change independently of this build. Results never control import or start.
 enum class Result : unsigned char { unknown, started, library, waiting, failed, cleanup, local, linked, empty };
-enum class Panel : unsigned char { untested, controls, textOnly, unavailable };
+enum class Panel : unsigned char { untested, controls, libraryControls, textOnly, unavailable };
+enum class Trial : unsigned char { untested, noSwitch, saved, reset, unconfirmed };
 struct Assessment {
     std::uint64_t id;
     std::string_view path;
     bool theme;
     Result result;
     Panel panel;
+    Trial off,on;
 };
 #include "community_catalog.hpp"
 
@@ -40,9 +42,10 @@ inline const Assessment* assess(std::uint64_t id,std::string_view path,bool them
 inline constexpr const wchar_t* filters[]={
     L"All add-ons", L"Plugins", L"Themes", L"Started in test", L"Library mentioned",
     L"Still waiting", L"Failed test", L"Local theme rules", L"Needs linked CSS", L"No theme rules", L"Untested",
-    L"Settings controls"
+    L"Settings controls", L"Switch saved (off)", L"Switch saved (on)", L"Switch problems"
 };
-inline bool matchesFilter(Result result,bool theme,std::intptr_t index,Panel panel=Panel::untested) {
+inline bool matchesFilter(Result result,bool theme,std::intptr_t index,Panel panel=Panel::untested,
+                          Trial off=Trial::untested,Trial on=Trial::untested) {
     switch (index) {
         case 1: return !theme;
         case 2: return theme;
@@ -54,17 +57,41 @@ inline bool matchesFilter(Result result,bool theme,std::intptr_t index,Panel pan
         case 8: return result==Result::linked;
         case 9: return result==Result::empty;
         case 10: return result==Result::unknown;
-        case 11: return !theme && panel==Panel::controls;
+        case 11: return !theme && (panel==Panel::controls || panel==Panel::libraryControls);
+        case 12: return !theme && off==Trial::saved;
+        case 13: return !theme && on==Trial::saved;
+        case 14: return !theme && (off==Trial::reset || on==Trial::reset ||
+                                  off==Trial::unconfirmed || on==Trial::unconfirmed);
         default: return true;
     }
 }
 inline const wchar_t* panelLabel(Panel panel) {
     switch (panel) {
-        case Panel::controls: return L"Settings controls found while off";
+        case Panel::controls: return L"Settings available while off";
+        case Panel::libraryControls: return L"Settings available while off. Startup may need a library.";
         case Panel::textOnly: return L"Settings showed text only";
         case Panel::unavailable: return L"No verified settings controls";
         default: return L"";
     }
+}
+// A passed switch means a single real setting survived worker restart.
+// Never infer startup or broad preferences support from the interaction.
+inline std::wstring editorNote(Panel panel,Trial off,Trial on) {
+    std::wstring text=panelLabel(panel);
+    const auto note=[&](const wchar_t* value) {
+        if (!text.empty()) text+=L" · ";
+        text+=value;
+    };
+    if (off==Trial::saved && on==Trial::saved) note(L"One switch saved both off and on");
+    else {
+        if (off==Trial::saved) note(L"One switch saved while off");
+        else if (off==Trial::reset) note(L"Switch reset while off");
+        else if (off==Trial::unconfirmed) note(L"Switch failed test while off");
+        if (on==Trial::saved) note(L"One switch saved while on");
+        else if (on==Trial::reset) note(L"Switch reset while on");
+        else if (on==Trial::unconfirmed) note(L"Switch failed test while on");
+    }
+    return text;
 }
 inline const wchar_t* resultLabel(Result result) {
     switch (result) {
@@ -100,6 +127,7 @@ struct Listing {
     bool theme{};
     Result result{};
     Panel panel{};
+    Trial off{},on{};
 };
 struct Catalog {
     std::vector<Listing> entries;
@@ -201,6 +229,8 @@ inline Catalog parse(const std::string& bytes) {
                 if (const auto* check=assess(static_cast<std::uint64_t>(id),link->path,row.theme)) {
                     row.result=check->result;
                     row.panel=check->panel;
+            row.off=check->off;
+            row.on=check->on;
                 }
                 row.name=label(item.GetNamedString(L"name"),100);
                 if (row.name.empty() || ids.contains(row.id) || links.contains(row.url)) continue;

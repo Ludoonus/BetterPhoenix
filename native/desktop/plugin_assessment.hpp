@@ -35,6 +35,13 @@ struct Assessment {
         case 8: return status==Status::shortcut;
         case 9: return status==Status::voice;
         case 10: return status==Status::toolbar;
+        case 11: return status==Status::layout;
+        case 12: return status==Status::menu;
+        case 13: return status==Status::account;
+        case 14: return status==Status::composer || status==Status::messages;
+        case 15: return status==Status::servers;
+        case 16: return status==Status::dependency;
+        case 17: return status==Status::network;
         default: return true;
         }
     }

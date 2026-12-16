@@ -10,7 +10,7 @@ id	type	name	metadata	syntax	mentions	local	linked	missing	loaded	colors	panels	
 33	theme	Nordic	-	-	-	partial	-	0	0	rail,sidebar,chat,cards,text,muted	253	-	-	381
 39	theme	NieR: Automata - YoRHa Menu UI	-	-	-	partial	-	4	0	-	1	-	-	4
 40	theme	Frosted Glass	-	-	-	partial	missing-import	0	0	-	1	image	-	10
-41	theme	MaterialDiscord	-	-	-	partial	missing-import	1	0	-	4	-	-	2
+41	theme	MaterialDiscord	-	-	-	partial	missing-import	1	0	accent	4	-	-	2
 45	theme	BasicBackground	-	-	-	partial	partial	0	3	rail,sidebar,chat,cards,accent,border,text,muted	limited:63	-	-	1076
 46	theme	BlurpleRecolor	-	-	-	partial	partial	0	2	accent	487	-	-	260
 47	theme	DiscordRecolor	-	-	-	partial	partial	0	3	rail,sidebar,chat,cards,accent,border,text,muted	limited:57	-	-	535
@@ -59,7 +59,7 @@ id	type	name	metadata	syntax	mentions	local	linked	missing	loaded	colors	panels	
 109	plugin	TopRoleEverywhere	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
 110	plugin	UserNotes	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
 111	plugin	WriteUppercase	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
-112	theme	Spotify Discord	-	-	-	partial	partial	0	2	sidebar,chat,cards	limited:96	-	-	440
+112	theme	Spotify Discord	-	-	-	partial	partial	0	2	sidebar,chat,cards,accent	limited:96	-	-	441
 120	plugin	GameActivityToggle	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
 124	theme	Horizontal Server List	-	-	-	empty	partial	0	1	-	7	-	-	17
 125	theme	MinimalCord	-	-	-	partial	partial	0	2	rail,sidebar,chat,cards,accent,text,muted	446	-	-	91
@@ -68,7 +68,7 @@ id	type	name	metadata	syntax	mentions	local	linked	missing	loaded	colors	panels	
 144	theme	AMOLED-Cord	-	-	-	partial	partial	0	1	-	532	-	-	24
 153	theme	SettingsModal	-	-	-	partial	partial	0	2	-	53	-	-	43
 155	theme	DiscordNight	-	-	-	empty	partial	0	1	rail,sidebar,chat,cards,accent,border,text,muted	limited:57	-	-	585
-156	theme	Translucence	-	-	-	partial	partial	0	1	chat,cards	limited:66	image	-	631
+156	theme	Translucence	-	-	-	partial	partial	0	1	chat,cards,accent	limited:66	image	-	632
 158	plugin	PlatformIndicators	pass	pass	-	-	-	-	-	-	-	-	-	-
 161	theme	DTM-16	-	-	-	empty	-	1	0	-	0	-	-	1
 162	plugin	StaffTag	pass	pass	BDFDB_Global	-	-	-	-	-	-	-	-	-
@@ -117,7 +117,7 @@ id	type	name	metadata	syntax	mentions	local	linked	missing	loaded	colors	panels	
 422	theme	Amethyst	-	-	-	empty	partial	0	3	rail,sidebar,chat,cards,accent	279	-	-	172
 439	theme	Tokyo Night	-	-	-	partial	partial	5	1	rail,sidebar,chat,cards,accent,border,text,muted	19	-	-	64
 468	theme	Ocean	-	-	-	partial	partial	0	1	sidebar,chat,cards,accent	392	-	-	24
-483	theme	Moon Rabbits Dream About Virtual	-	-	-	partial	partial	0	4	border	76	image	-	424
+483	theme	Moon Rabbits Dream About Virtual	-	-	-	partial	partial	0	4	border	76	image	-	425
 489	plugin	ServerConfig	pass	pass	ZeresPluginLibrary	-	-	-	-	-	-	-	-	-
 507	theme	midnight	-	-	-	partial	partial	0	1	rail,sidebar,chat,cards,accent,border,text,muted	359	-	-	147
 508	theme	Alan Walker Theme	-	-	-	partial	-	0	0	rail,sidebar,chat,cards,text,muted	21	-	-	15
@@ -168,7 +168,7 @@ id	type	name	metadata	syntax	mentions	local	linked	missing	loaded	colors	panels	
 827	plugin	CollapseEmbeds	pass	pass	-	-	-	-	-	-	-	-	-	-
 843	plugin	Snowfall	pass	pass	-	-	-	-	-	-	-	-	-	-
 850	plugin	LastFMRichPresence	pass	pass	-	-	-	-	-	-	-	-	-	-
-858	theme	Unity	-	-	-	partial	missing-import	1	0	-	3	-	-	61
+858	theme	Unity	-	-	-	partial	missing-import	1	0	rail,sidebar,chat,cards,accent	4	-	-	96
 859	plugin	RemovedConnectionAlerts	pass	pass	ZeresPluginLibrary	-	-	-	-	-	-	-	-	-
 866	theme	Youtube Nation	-	-	-	partial	-	0	0	sidebar,chat,cards	limited:33	-	-	103
 878	plugin	enhancecodeblocks	pass	pass	-	-	-	-	-	-	-	-	-	-
@@ -240,7 +240,7 @@ id	type	name	metadata	syntax	mentions	local	linked	missing	loaded	colors	panels	
 1263	plugin	FullscreenToggle	pass	pass	-	-	-	-	-	-	-	-	-	-
 1269	plugin	NoSpotifyPause	pass	pass	-	-	-	-	-	-	-	-	-	-
 1270	theme	UI Refresh Refresh	-	-	-	partial	-	0	0	-	105	-	-	35
-1271	theme	VGUICord	-	-	-	partial	-	1	0	-	2	-	-	3
+1271	theme	VGUICord	-	-	-	partial	-	1	0	sidebar,chat,accent,text,muted	3	-	-	5
 1274	theme	OldCord	-	-	-	partial	partial	0	7	accent	limited:32	-	-	905
 1277	plugin	StatusEverywhereV2	pass	pass	-	-	-	-	-	-	-	-	-	-
 1279	plugin	RoleExplorer	pass	pass	-	-	-	-	-	-	-	-	-	-
@@ -292,9 +292,9 @@ id	type	name	metadata	syntax	mentions	local	linked	missing	loaded	colors	panels	
 1491	plugin	ARestoreBlockedUserList	pass	pass	-	-	-	-	-	-	-	-	-	-
 1492	plugin	LaTeX Generator	pass	pass	-	-	-	-	-	-	-	-	-	-
 1493	plugin	MiniChat	pass	pass	-	-	-	-	-	-	-	-	-	-
-1504	theme	TheHolyOneZ-Dream	-	-	-	parse-error	-	0	0	-	0	-	-	-
+1504	theme	TheHolyOneZ-Dream	-	-	-	partial	-	0	0	rail,sidebar,chat,cards,accent,border,text,muted	98	-	-	57
 1506	theme	Aider	-	-	-	empty	partial	0	1	border	214	-	-	250
-1511	theme	CursedCord	-	-	-	partial	partial	0	1	cards,accent,border,text	204	-	-	161
+1511	theme	CursedCord	-	-	-	partial	partial	0	1	cards,accent,border,text	204	-	-	165
 1516	plugin	CssSnippetRepo	pass	pass	-	-	-	-	-	-	-	-	-	-
 1522	plugin	Oneko	pass	pass	-	-	-	-	-	-	-	-	-	-
 1523	plugin	foreignCopyHandler	pass	pass	-	-	-	-	-	-	-	-	-	-
@@ -314,7 +314,7 @@ id	type	name	metadata	syntax	mentions	local	linked	missing	loaded	colors	panels	
 1590	plugin	ExpressionCloner	pass	pass	-	-	-	-	-	-	-	-	-	-
 1593	theme	TokyoMidnight	-	-	-	partial	partial	0	5	accent	675	-	-	321
 1628	plugin	Steam Workshop Embed	pass	pass	-	-	-	-	-	-	-	-	-	-
-1644	theme	GXCord	-	-	-	partial	parse-error	0	0	-	1	-	-	2
+1644	theme	GXCord	-	-	-	partial	partial	0	1	sidebar,chat,cards,accent	283	-	-	123
 1655	plugin	CakeDay	pass	pass	-	-	-	-	-	-	-	-	-	-
 1663	plugin	ShowAllMessageButtons	pass	pass	-	-	-	-	-	-	-	-	-	-
 1669	plugin	ColorTooltips	pass	pass	-	-	-	-	-	-	-	-	-	-

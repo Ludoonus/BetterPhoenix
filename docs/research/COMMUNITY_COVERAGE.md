@@ -2,7 +2,7 @@
 
 BetterPhoenix checks every entry in a pinned [BetterDiscord store snapshot](https://api.betterdiscord.app/v3/store/addons). The [per-file report](COMMUNITY_COVERAGE.tsv) lists missing imports, compiler limits and empty translations alongside the results. The [source index](community-sources.json) contains public source URLs, immutable plugin and theme revisions, file sizes and hashes. The default source check never executes store plugin code.
 
-Of 112 pinned themes, 89 produced some local styles and 16 more needed linked CSS. Across those runs, 80 themes supplied at least one mapped color and 14 declared a usable image source. These counts overlap. Image approval and the result on screen require separate checks.
+Of 112 pinned themes, 90 produced some local styles and 16 more needed linked CSS. Across those runs, 85 themes supplied 391 mapped color roles and 14 declared a usable image source. Six produced no translated styles. These counts overlap. Image approval and the result on screen require separate checks.
 
 ## Reading the report
 
@@ -13,7 +13,7 @@ Of 112 pinned themes, 89 produced some local styles and 16 more needed linked CS
 
 ## In the app
 
-Open **Discover → Browse BetterDiscord** to view test results. The manager matches the store ID, add-on type, source path and exact Git revision. The **Settings controls** filter excludes known library references. It asks whether Configure displayed a control while the plugin was disabled. A separate startup label stays visible alongside this result. Imports remain disabled until you decide to enable them. A new revision, another source or a local edit needs a separate check.
+Open **Discover → Browse BetterDiscord** to view test results. The manager matches the store ID, add-on type, source path and exact Git revision. The **Settings controls** filter includes 44 ordinary editors and 27 verified library-backed editors. The latter require the settings provider to initialize the original plugin class and render its panel. An installer prompt cannot qualify on its own. A separate startup label stays visible alongside this result. Imports remain disabled until you decide to enable them. A new revision, another source or a local edit needs a separate check.
 
 ## Reproduce on Windows
 
@@ -38,7 +38,24 @@ Each original runs in two fresh native processes with separate disposable direct
 * `evaluate`, `start` and `stop` identify the first failing stage. `contract` indicates a missing lifecycle. The cause is a broad diagnostic category. The table does not include exception messages, source code or console text.
 * `waiting` means startup returned with unresolved Webpack requests or menu subscriptions. A plugin can still run other actions. The isolated probe has no live Discord menus or command window. `pending` records the count before teardown.
 * `completed` means the entry evaluated, startup and shutdown returned, and the probe observed no pending module searches or menu subscriptions at the end of startup. This does not test a live message, user action, settings dialog, visual effect or sustained background task. Plugins can swallow errors. `declared` only means a settings callback exists.
-* The `panel` column measures **Configure** without calling the plugin’s `start()`. `controls` requires a visible native dialog, a second accessible target beyond Close and successful dismissal. `text` and `empty` distinguish windows without that second target. `evaluate` means the module failed to load. `absent` means the worker found no callable settings method. `rejected`, `layout` and `close` indicate failures to obtain a dialog, display it or retire it. No plugin control is activated.
+* The `panel` column measures **Configure** without calling the plugin’s `start()`. `controls` requires a visible native dialog, a second accessible target beyond Close and successful dismissal. `library-controls` adds verification that the library settings provider initialized the original editor. `text` and `empty` distinguish windows without that second target. `evaluate` means the module failed to load. `absent` means the worker found no callable settings method. `rejected`, `layout` and `close` indicate failures to obtain a dialog, display it or retire it. No plugin control is activated.
 * Treat every row in `mentions` with care. Many plugins run a library installer or diagnostic fallback when the dependency is absent. A callback completing on this path is insufficient evidence that the actual plugin ran.
 
 Use `--cache`, `--build-dir` and `--record` in the same way as the source check. Each source retains its original bytes. A source filename that cannot safely be used as a single Windows command-line argument is represented by its numeric store ID.
+
+## Test a setting
+
+The [settings report](BETTERDISCORD_SETTINGS.tsv) records the store ID, name, source SHA-256 and result for each eligible plugin. The optional test opens a fresh profile, focuses the first enabled switch with a unique accessible name, presses Enter, verifies that the state changed, closes the window and starts a new worker with the same temporary data. It checks that the same switch reopens with the new value. A separate trial starts and stops the plugin when its ordinary lifecycle previously completed without a known library reference.
+
+| One switch per eligible editor | Disabled | Running |
+| --- | ---: | ---: |
+| Retained the change | 33 | 9 |
+| No eligible switch | 26 | 11 |
+| Reset after reopening | 9 | 3 |
+| Did not show the change | 3 | 1 |
+| Startup dialog remained open | 0 | 1 |
+| Total | 71 | 25 |
+
+A dash means that mode was ineligible. The columns overlap. A reset can mean that a plugin loads data only on startup or exits early when a Discord service is missing. A passed switch tells you about one interaction on that revision. Other controls and live behavior require independent verification.
+
+To reproduce after reviewing the pinned plugins, run `npm run community:runtime -- --switches`. Adding `--artwork-plugin 1573` exercises the original artwork-to-palette path with two locally generated images. No account is connected. To refresh both tables intentionally, add `--record`, review the changes and replay without that flag.

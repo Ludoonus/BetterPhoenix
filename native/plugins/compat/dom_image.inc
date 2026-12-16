@@ -20,6 +20,7 @@ R"PICTURE(
         if (mutations.active) mutations.attributes(node,name,old);
         if (name!=="src") return;
         state.w=state.h=0;
+        state.bitmap=undefined;
         state.request=undefined;
         state.loading=false;
         if (value===null || imagesClosed) return;
@@ -31,6 +32,10 @@ R"PICTURE(
             if (imagesClosed || state.request !== request) throw Error("Image source changed");
             if (!read) throw TypeError("Only local images can be decoded");
             const [w,h] = read();
+            // A canvas can draw the same source many times per frame. Decode
+            // lazily once, retaining only this image's current pixel buffer.
+            let pixels;
+            state.bitmap=()=>pixels ??= read(true);
             state.w=w;
             state.h=h;
         });

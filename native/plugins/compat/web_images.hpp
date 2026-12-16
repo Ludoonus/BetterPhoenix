@@ -14,13 +14,14 @@ namespace bp::compat::web {
 struct Preview {
     static constexpr UINT limit=512;
     UINT width{},height{};
+    bool full{};
     std::vector<BYTE> pixels;
     bool read(IWICImagingFactory* factory,IWICBitmapSource* input,UINT w,UINT h) {
         Microsoft::WRL::ComPtr<IWICBitmapScaler> scaler;
         const UINT longest=(std::max)(w,h);
         width=w;
         height=h;
-        if (longest>limit) {
+        if (!full && longest>limit) {
             width=(std::max)(1u,(w*limit+longest/2)/longest);
             height=(std::max)(1u,(h*limit+longest/2)/longest);
             if (FAILED(factory->CreateBitmapScaler(&scaler)) ||
@@ -63,7 +64,9 @@ inline bool localPixels(BYTE* data,DWORD size,UINT& width,UINT& height,Preview* 
 }
 
 inline JSValue decodeLocalImage(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
-    const bool draw=argc==2 && JS_IsBool(argv[1]) && JS_ToBool(ctx,argv[1])==1;
+    int32_t mode{};
+    const bool full=argc==2 && JS_IsNumber(argv[1]) && JS_ToInt32(ctx,&mode,argv[1])==0 && mode==2;
+    const bool draw=full || (argc==2 && JS_IsBool(argv[1]) && JS_ToBool(ctx,argv[1])==1);
     if ((!draw && argc!=1) || !JS_IsArrayBuffer(argv[0])) return JS_ThrowTypeError(ctx,"Expected local image bytes");
     size_t length{};
     auto* data=JS_GetArrayBuffer(ctx,&length,argv[0]);
@@ -74,6 +77,7 @@ inline JSValue decodeLocalImage(JSContext* ctx,JSValueConst,int argc,JSValueCons
     UINT width{}, height{};
     bool ok=false;
     Preview preview;
+    preview.full=full;
     try { ok=localPixels(data,static_cast<DWORD>(length),width,height,draw ? &preview : nullptr); }
     catch (...) { ok=false; }
     if (SUCCEEDED(init)) CoUninitialize();
