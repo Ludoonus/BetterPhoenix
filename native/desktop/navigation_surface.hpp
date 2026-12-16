@@ -38,7 +38,8 @@ public:
         pixels_=nullptr;
         previous_={};
     }
-    bool draw(HWND client,const RECT& area,POINT from,Outline style,UINT dpi,compat::panel::Popovers menus={}) {
+    bool draw(HWND client,const RECT& area,POINT from,Outline style,UINT dpi,compat::panel::Popovers menus={},
+              bool field=false) {
         const int w=area.right-area.left,h=area.bottom-area.top;
         const int stroke=MulDiv(static_cast<int>(style.width),static_cast<int>(dpi),96);
         if (!style.active() || stroke<0 || w>4096 || h>512) return false;
@@ -48,7 +49,7 @@ public:
         if (w<=2*stroke+edge[1]+edge[3] || h<=2*stroke+edge[0]+edge[2]) return false;
         if (!window_) {
             window_=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TRANSPARENT,
-                L"STATIC",L"BetterPhoenix.CurrentLink",WS_POPUP|WS_DISABLED,0,0,0,0,
+                L"STATIC",field ? L"BetterPhoenix.TextField" : L"BetterPhoenix.CurrentLink",WS_POPUP|WS_DISABLED,0,0,0,0,
                 nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
             if (!window_ || !SetPropW(window_,compat::panel::display::navigationKey,client)) {
                 reset();

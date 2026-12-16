@@ -219,7 +219,7 @@ test('native selection requests distinguish ordinary fields, bound drafts and no
     assert.equal(request[3], expected, type);
     if (!expected) continue;
     panel.event('abc', 1, 'selection', request[0], 2);
-    assert.deepEqual(ranges[0], [node, 1, 'b']);
+    assert.deepEqual(ranges[0], [node, 1, 'b', request[0]]);
     assert.deepEqual(drafts, bind ? ['abc'] : []);
     const length = drafts.length;
     node.isConnected = false;

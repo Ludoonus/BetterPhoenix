@@ -506,6 +506,38 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
     runtime.tick();
     if (!check("sel.type==='Caret' && sel.isCollapsed && sel.rangeCount===1 && String(sel)==='' && "
                "selectionLog.join(',')==='4,select,0'")) return fail("collapsed field selection");
+    const auto matchesRange=[](HWND field,DWORD first,DWORD last) {
+        DWORD a{},b{};
+        SendMessageW(field,EM_GETSEL,reinterpret_cast<WPARAM>(&a),reinterpret_cast<LPARAM>(&b));
+        return a==first && b==last;
+    };
+    if (!check(R"test((() => {
+        const field = document.activeElement;
+        globalThis.earlierField=field;
+        field.setSelectionRange(3,5);
+        field.setSelectionRange(1,4,"backward");
+        return document.bpSetFieldRange===undefined && !document.body.setSelectionRange &&
+            field.selectionStart===1 && field.selectionEnd===4 && field.selectionDirection==="backward" &&
+            sel.anchorOffset===4 && sel.focusOffset===1 && String(sel)==="nit" && selectionLog.length===3;
+    })())test") || !matchesRange(nickname,1,4)) return fail("programmatic native range");
+    runtime.tick();
+    if (!check("selectionLog.join(',')==='4,select,0,3' && sel.anchorOffset===4 && sel.focusOffset===1"))
+        return fail("programmatic range dispatch");
+    if (!check(R"test((() => {
+        const field=document.activeElement;
+        field.selectionStart=6;
+        if (!sel.isCollapsed || field.selectionEnd!==6) return false;
+        field.selectionEnd=1;
+        if (field.selectionStart!==1 || field.selectionEnd!==1) return false;
+        field.setSelectionRange(9,2);
+        if (sel.focusOffset!==2 || !sel.isCollapsed) return false;
+        field.select();
+        field.selectionDirection="forward";
+        return String(sel)==="initial" && sel.focusOffset===7 && field.selectionStart===0 &&
+            field.selectionEnd===7 && field.selectionDirection==="forward";
+    })())test") || !matchesRange(nickname,0,7)) return fail("programmatic field endpoints");
+    runtime.tick();
+    if (!check("selectionLog.join(',')==='4,select,0,3,7'")) return fail("coalesced script edits");
     // Dragging moves the input window before the next JS turn. The EDIT
     // must keep its exact offset without running a single plugin callback.
     RECT formBox{},fieldBox{};
@@ -535,6 +567,18 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
                "document.activeElement.selectionStart===2 && document.activeElement.selectionEnd===5 && "
                "document.activeElement.value==='First\\n<line>' && events.at(-1)==='Ada'"))
         return fail("textarea selection units");
+    if (!check(R"test((() => {
+        earlierField.select();
+        if (earlierField.selectionStart!==null || sel.anchorOffset!==2 || sel.focusOffset!==5) return false;
+        const field=document.activeElement;
+        field.setSelectionRange(2,4,"forward");
+        return String(sel)==="\uD83D\uDC4B" && sel.focusOffset===4 && field.selectionStart===2 &&
+            field.value==="First\n<line>" && events.at(-1)==="Ada";
+    })())test") || !matchesRange(notes,3,5)) return fail("active multiline rollover and astral selection");
+    runtime.tick();
+    if (!check("document.activeElement.setSelectionRange(1,99999); String(sel)==='\\n\\uD83D\\uDC4Bbc'") ||
+        !matchesRange(notes,1,7)) return fail("range clamp to in-progress text");
+    runtime.tick();
     SendMessageW(notes,EM_SETSEL,0,3);
     runtime.tick();
     if (!check("String(sel)==='a\\n' && sel.focusOffset===2")) return fail("textarea selection newlines");
@@ -549,6 +593,7 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
     dialogKey(runtime,VK_ESCAPE);
     if (IsWindow(nickname) || dialogShade(client)) return fail("editor retirement");
     std::puts("PASS native field selection coalesces events, maps UTF-16 newlines and clears on cancel");
+    std::puts("PASS programmatic text ranges, direction, endpoint updates, stale fields and uncommitted text");
     std::puts("PASS connected settings preserve the same native text editor through handoff and fallback");
     for (const auto* mode:{"mode='dynamic'","mode='invalid'","mode='broken'"}) {
         runtime.debugRun(mode);

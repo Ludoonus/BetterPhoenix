@@ -11,6 +11,7 @@
 #include "style_palette.hpp"
 #include "panel_inspection.hpp"
 #include "visual_state.hpp"
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -128,6 +129,7 @@ public:
     unsigned pendingModules(const std::wstring& id) const;
     void setCommandWindow(std::function<void(bool,bool)> notify);
     LONG commandRevision(const std::wstring& id) const;
+    std::uint64_t workerInstance(const std::wstring& id) const;
     bool hasCommands(const std::wstring& id) const { return commandRevision(id)!=0; }
     panel_inspection::Snapshot inspectStyles(const std::wstring& id);
     panel_inspection::Query requestStyles(unsigned count,uint64_t sheet);

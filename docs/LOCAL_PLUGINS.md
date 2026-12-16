@@ -39,7 +39,7 @@ The [compatibility report](IMPLEMENTATION_STATUS.md) distinguishes compilation, 
 
 ## Use Vencord Toolbox
 
-In v0.1.42, [VencordToolbox](https://github.com/Vendicated/Vencord/tree/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/vencordToolbox) adds a menu beside **Inbox**. Keep BetterPhoenix running in the tray.
+[VencordToolbox](https://github.com/Vendicated/Vencord/tree/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/vencordToolbox) adds a menu beside **Inbox**. Keep BetterPhoenix running in the tray.
 
 1. Open **Plugins → Browse Vencord**. Choose **Title bar** in the filter or search for **VencordToolbox**.
 2. Choose **Install plugin**, review the entry, then choose **Enable**. Keep a single Phoenix window visible.
@@ -148,6 +148,19 @@ Open Phoenix and wait for **Plugins ready** in BetterPhoenix. You can try a plug
 | Unindent | Paste a fenced code block with indented lines. Try **Preview changes** and **Preview edit**. The plugin removes shared indentation and keeps the relative spacing. |
 
 Previews support text, code and timestamps. Attachments, Discord’s complete message formatting and changes to messages displayed in Discord remain unavailable. This window has no connection to Discord’s message history or live composer. It cannot submit, intercept, edit or delete messages. Each worker runs its own draft. A plugin that requires a real chat connection can still fail to start. The current shared host loads when you start an imported plugin. Reimport older packages if they lack the import metadata needed for a feature.
+
+### Review selected text
+
+To try this without using a message, type a short phrase into a search field in Phoenix and select a few words. You control when the plugin gets a copy.
+
+1. Enable an installed plugin that offers **Open draft**, such as **CharacterCounter** or one of the [search plugins](#search-selected-text).
+2. In **Plugins → Details**, choose an unused shortcut under **Phoenix shortcut**. Select **Allow in Phoenix** and confirm the key and file. Close **Details**.
+3. Focus Phoenix, select the passage in a text field and press the shortcut. Check the filename and read the preview. **Cancel** is the default. Choose **Open draft** to share the displayed text once.
+4. Work in the plugin’s draft. To revoke the shortcut, return to **Details**, select the key and choose **Remove shortcut**.
+
+The manager asks each time. Only use trusted plugins. A plugin can keep text it receives. This action never sends a message or replaces a selection in Discord. The ordinary **Open draft** action remains available without a shortcut.
+
+The shortcut needs a single enabled file with a direct draft action, a visible Phoenix window and a focused, non-password field that reports one selection to Windows. It accepts up to 2,000 UTF-16 units including line breaks. A changed file needs new permission. If the control cannot report a selection, open a draft and enter the text there. No clipboard fallback runs.
 
 ### Search selected text
 
@@ -510,6 +523,25 @@ node scripts/check-portable.mjs --bd-sprite .\oneko.plugin.js --bd-decoration .\
 ~~~
 
 The sprite test checks three activation cycles and transparent pixels. The decoration test runs the same installed plugin in 800 × 360 and 3840 × 2160 offscreen Windows clients. Each run checks visible pixels, hide, resume and teardown. Neither source is bundled by this test. See [animation measurements](PERFORMANCE.md#animated-plugin-documents) for the scope and limitations.
+
+### Pointer movement in plugins
+
+Use `document` or `window` to receive `pointermove` and `mousemove`. The worker sends one sample when the cursor enters its visible client, then reports changed client positions. A capture listener works even when no one registered a bubbling listener. Removing the last listener stops sampling on that worker. The `once` and `signal` options also remove listeners.
+
+```js
+const lifetime = new AbortController();
+window.addEventListener("pointermove", event => {
+    const { clientX, clientY } = event;
+    // Update a plugin element using client-relative coordinates.
+}, { capture: true, signal: lifetime.signal });
+
+// In your plugin’s stop handler
+lifetime.abort();
+```
+
+`clientX`, `clientY`, `pageX`, `pageY`, `x` and `y` refer to this client. The [movement deltas](https://developer.mozilla.org/en-US/docs/Web/API/MouseEvent/movementX) represent physical pointer displacement between continuous samples. The first sample after re-entry has zero deltas. Native events omit desktop coordinates. They target the plugin document and describe the mouse only. They do not expose Discord elements, arbitrary clicks, touch, pen or raw device input.
+
+[Windows checks](../native/plugins/compat/document_pointer_tests.hpp) include 1,000 stationary samples, a translated viewport, capture, removal and abort. To test Windows hit detection after packaging, run `npm run package:check -- --live-document-pointer` from an idle desktop. The probe needs a minute without mouse or keyboard activity. Two nonactivating test windows briefly move under the cursor.
 
 ### Watch a plugin document
 

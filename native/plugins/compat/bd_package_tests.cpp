@@ -14,7 +14,9 @@
 #include "panel_image_tests.hpp"
 #include "panel_clip_tests.hpp"
 #include "panel_shadow_tests.hpp"
+#include "panel_radial.hpp"
 #include "panel_press_tests.hpp"
+#include "document_pointer_tests.hpp"
 #include "media_query_tests.hpp"
 #include "runtime_heap_tests.hpp"
 #include "turn_budget.hpp"
@@ -84,6 +86,7 @@ void pumpFor(std::chrono::milliseconds duration) {
 
 #include "bd_theme_tests.hpp"
 #include "vencord_shortcut_tests.hpp"
+#include "selection_worker_tests.hpp"
 #include "voice_status_tests.hpp"
 #include "panel_identity_tests.hpp"
 #include "bd_config_tests.hpp"
@@ -226,6 +229,12 @@ int main(int argc, char** argv) try {
         -30000, -30000, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!client) { std::printf("FAIL: client window\n"); return 1; }
 
+    if (argc==2 && std::strcmp(argv[1],"--test-document-pointer")==0) {
+        const bool ok=bp::test::liveDocumentPointer(client,bp::fs::canonical(bp::fs::current_path()));
+        DestroyWindow(client);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
     if (argc==2 && std::strcmp(argv[1],"--inspect-vencord-runtime")==0) {
         const int result=bp::test::inspectOriginalRuntime(client);
         DestroyWindow(client);
@@ -260,6 +269,12 @@ int main(int argc, char** argv) try {
     }
     if (argc==2 && std::strcmp(argv[1],"--test-voice-status")==0) {
         const bool ok=bp::test::originalVoiceStatus();
+        DestroyWindow(client);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
+    if (argc==2 && std::strcmp(argv[1],"--test-reviewed-selection")==0) {
+        const bool ok=bp::test::originalSelectionWorker();
         DestroyWindow(client);
         CoUninitialize();
         return ok ? 0 : 1;
@@ -1799,6 +1814,38 @@ int main(int argc, char** argv) try {
                 0xff4488cc,0xff4488cc,0xff4488cc) ||
             !colorPixel(R"JS(BdApi.DOM.removeStyle("paint"))JS",0xffaabbcc)) return 1;
         std::puts("PASS BetterDiscord linear gradients CSS variables direction alpha hard stops shorthand reset and removal pixels");
+        {
+            using bp::compat::panel::RadialCache;
+            RadialCache cache;
+            RadialCache::Frame frame;
+            auto& budget=frame.remaining;
+            const std::string css="radial-gradient(circle,red,blue)";
+            const auto fill=bp::css::gradient(css);
+            if (!fill || !cache.image(css,*fill,100,40,1,frame) || budget!=RadialCache::maxPixels-4000) return 1;
+            auto remaining=budget;
+            if (!cache.image(css,*fill,100,40,1,frame) || budget!=remaining ||
+                !cache.image(css,*fill,100,40,2,frame) || budget!=remaining-16000) return 1;
+            if (cache.image(css,*fill,8192,8192,1,frame)) return 1;
+            budget=RadialCache::maxPixels;
+            const auto* large=cache.image(css,*fill,8192,8192,1,frame);
+            if (!large || large->width!=512 || large->height!=512 || budget ||
+                cache.image(css,*fill,100,40,1,frame) || !cache.image(css,*fill,8192,8192,1,frame)) return 1;
+            frame={RadialCache::maxPixels,4};
+            for (int i=0;i<4;++i) {
+                const auto* smaller=cache.image(css,*fill,4096.f+i,4096,1,frame);
+                if (!smaller || smaller->pixels.empty() ||
+                    smaller->pixels.size()>RadialCache::maxPixels/4) return 1;
+            }
+            frame={RadialCache::maxPixels,4096};
+            const auto* thin=cache.image(css,*fill,16000,.25f,5,frame);
+            if (!thin || thin->pixels.size()>64) return 1;
+        }
+        if (!gradientRow(R"JS(BdApi.DOM.addStyle("paint",".counter{--g:circle 80px at 50% 4px;--ink:red;background:radial-gradient(var(--g),var(--ink) 45%,blue 45%)}"))JS",
+                0xff0000ff,0xffff0000,0xff0000ff) ||
+            !gradientRow(R"JS(BdApi.DOM.addStyle("paint",".counter{background-color:blue;background-image:radial-gradient(ellipse 25% 80% at 25% 4px,#ff000080 70%,transparent 70%)}"))JS",
+                0xff80007f,0xff0000ff,0xff0000ff) ||
+            !colorPixel(R"JS(BdApi.DOM.removeStyle("paint"))JS",0xffaabbcc)) return 1;
+        std::puts("PASS native radial gradients source, center, alpha, removal, density, cache budget and eviction");
         // Exercise the actual JS declaration API, measured style and output
         // pixel independently. A style read must not force another layout.
         if (!colorPixel(R"JS((()=>{
@@ -1884,6 +1931,7 @@ int main(int argc, char** argv) try {
         if (!bp::test::localImages(probe)) { std::puts("FAIL shared local images"); return 1; }
         if (!bp::test::panelOverflow(client,probe)) return 1;
         if (!bp::test::panelPress(client,probe)) { std::puts("FAIL panel button activation"); return 1; }
+        if (!bp::test::panelTextShadows(client,probe)) return 1;
         if (!bp::test::panelShadows(client,probe)) { std::puts("FAIL panel shadows"); return 1; }
         if (!bp::test::responsivePanel(client,probe)) return 1;
         // An independent BetterDiscord root uses the same native SVG renderer.
@@ -2029,6 +2077,7 @@ int main(int argc, char** argv) try {
         std::puts("PASS BetterDiscord tooltips enter leave disabled manual placement pixels removal cleanup");
     }
 
+    if (!bp::test::documentPointer(client,workspace)) return 1;
     if (!bp::test::passiveViewport(client,workspace)) return 1;
 
     // An unrelated BetterDiscord plugin animates nested, overlapping

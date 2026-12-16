@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "navigation_layer.hpp"
+#include "css_watch.hpp"
 #include "desktop_session.hpp"
 #include "plugin_recovery.hpp"
 #include "core.hpp"
@@ -13,6 +14,7 @@
 #include "theme_archive.hpp"
 #include "linked_download.hpp"
 #include "phoenix_shortcuts.hpp"
+#include "selection_review.hpp"
 #include "phoenix_actions.hpp"
 #include "plugin_options.hpp"
 #include "plugin_details.hpp"
@@ -60,6 +62,7 @@ constexpr auto kWindowClass = bp::desktop::windowClass;
 constexpr UINT kWorkerResult = WM_APP + 1;
 constexpr UINT kRefreshResult = WM_APP + 3;
 constexpr UINT kNavigationChanged = WM_APP + 6;
+constexpr UINT kWatchChanged = WM_APP + 21;
 constexpr UINT kUpdateResult = WM_APP + 2;
 constexpr UINT_PTR kStatusTimer = 1;
 constexpr UINT_PTR kQuitTimer = 2;
@@ -68,6 +71,8 @@ constexpr UINT_PTR kOptionsTimer = 4;
 constexpr UINT_PTR kNavigationTimer = 5;
 constexpr UINT_PTR kShortcutTimer = 6;
 constexpr UINT_PTR kInspectTimer = 7;
+constexpr UINT_PTR kSelectionTimer = 8;
+constexpr UINT_PTR kWatchTimer = 9;
 constexpr COLORREF kBackground = RGB(31, 27, 34);
 constexpr COLORREF kSidebar = RGB(22, 19, 26);
 constexpr COLORREF kCard = RGB(38, 33, 42);
@@ -129,7 +134,7 @@ constexpr int kSyncPanels = 839;
 constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOptionsNext = 832, kOptionsOpen = 837, kCatalogFilter = 838;
 constexpr int kOptionAction = 840, kOptionText = 843, kOptionChoice = 846;
 constexpr int kCss = 820, kImportCss = 821, kClearCss = 822, kLinkedCss = 823, kCssMode = 824, kWallpaper = 834;
-constexpr int kToggleCss = 884;
+constexpr int kToggleCss = 884, kWatchCss = 885;
 constexpr unsigned kThemes=6,kDiscover=7;
 constexpr int kStoreBrowse=910,kStoreVencord=911,kStoreSearch=912,kStoreKind=913;
 constexpr int kStoreList=914,kStoreReview=915,kStoreBack=916,kStoreRefresh=917;
@@ -326,7 +331,7 @@ HICON makeIcon() {
     return icon;
 }
 
-enum class ResultKind { PluginSwitch, PluginData, ReadAddons, InstallAddons, Links, Repository, Store, StoreFile, Configure, SettingViews, Image, Scan, Refresh, Save, PluginThemes, Export, Launch };
+enum class ResultKind { PluginSwitch, PluginData, ReadAddons, InstallAddons, Links, Repository, Store, StoreFile, Configure, SettingViews, Image, Scan, Refresh, Save, WatchedCss, PluginThemes, Export, Launch };
 struct Result {
     ResultKind kind = ResultKind::Save;
     bp::repository::Catalog catalog;
@@ -335,6 +340,7 @@ struct Result {
     std::optional<bp::theme_source::Sheet> folderTheme;
     std::vector<std::wstring> installErrors;
     bool toLibrary=false;
+    bool retryCss=false;
     std::wstring optionsOwner;
     std::unique_ptr<bp::addon::Worker> configuration;
     bp::ImageInfo image;
@@ -440,7 +446,7 @@ public:
             appliedPins_=css.mappedColors|theme_.overrideMask();
             appliedMode_=appearanceMode(theme_);
             installPanelAppearance(css);
-            outline_=css.currentLink.value_or(bp::navigation::LinkStyles{});
+            outline_=css.edges();
         } catch (const std::exception&) {
             // A bad externally edited sheet must not block startup. The editor
             // reports the error after the controls have been created.
@@ -708,8 +714,8 @@ private:
     bp::plugin_client::Choice pluginClient_;
     bp::plugin_client::QuitWait quitWait_;
     bp::navigation::Layer navigation_;
-    bp::navigation::LinkStyles outline_{};
-    bool navigating_{};
+    bp::navigation::Styles outline_{};
+    UINT navigationInterval_{};
     ULONGLONG nextInventoryCheck_ = 0;
     std::wstring connectionText_;
     bp::VisualState pluginVisuals_=bp::VisualState::none;
@@ -938,6 +944,7 @@ private:
         button(L"Load linked CSS...", kLinkedCss);
         button(L"Clear CSS", kClearCss);
         button(L"Disable Quick CSS",kToggleCss);
+        button(L"Watch file...",kWatchCss);
         button(L"Use background...", kWallpaper);
         add(L"COMBOBOX",L"",CBS_DROPDOWNLIST | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL,kCssMode);
         for (auto mode:kCssModes) {
@@ -1007,7 +1014,8 @@ private:
             navTop+=49;
         }
         move(kOpenFiles, 16, height_ - 62, 168, 34); show(kOpenFiles, true);
-        move(kConnection, width_ - 230, 41, 198, 22); show(kConnection, true);
+        const int statusWidth=page_==5 && !report_ ? std::clamp(content-480,120,198) : 198;
+        move(kConnection, width_ - 32 - statusWidth, 41, statusWidth, 22); show(kConnection, true);
         move(kMessage, left, height_ - 65, std::max(250, content - 312), 48); show(kMessage, true);
         move(kExport, width_ - 304, height_ - 60, 122, 36); show(kExport, page_ < 2);
         const bool themes=page_==kThemes;
@@ -1027,6 +1035,7 @@ private:
         else move(kLinkedCss,left+154,120,166,36);
         show(kLinkedCss,page_==5 || (themes && (themeLinks_ || loadingLinks_)));
         move(kToggleCss,left+156,33,160,34); show(kToggleCss,page_==5 && !report_);
+        move(kWatchCss,left+326,33,144,34); show(kWatchCss,page_==5 && !report_ && !importReview_);
         move(kClearCss, left + 330, 120, 106, 36); show(kClearCss, page_ == 5);
         move(kCssMode, left + content - 166, 121, 166, 210); show(kCssMode, page_ == 5 || themes);
         move(kWallpaper, left + content - 174, themes ? height_-226 : height_ - 131, 174, 36);
@@ -1190,6 +1199,8 @@ private:
         return !closeAfterThemes_ && !closeAfterSwitch_ && (!busy_ || durableLayers_ || plugins_.switching());
     }
 #include "shortcut_window.inc"
+#include "selection_window.inc"
+#include "css_watch_window.inc"
     void sendPluginShortcut(const std::wstring& id,WORD key,LONG ticket=0) {
         // Existing workers still see the old registry until the save finishes.
         // Keep keys local to the focused plugin during this short interval.
@@ -1233,6 +1244,8 @@ private:
                     if (id==kLayerDown) enabled=enabled && currentTheme_+1<theme_.layers.size();
                 }
             }
+            if (id==kWatchCss)
+                caption(child,cssWatch_.active() ? L"Stop watching" : L"Watch file...");
             if (id==kToggleCss)
                 caption(child,theme_.useQuickCss ? L"Disable Quick CSS" : L"Enable Quick CSS");
             if (id==kWallpaper) {
@@ -1328,7 +1341,14 @@ private:
         message_ = std::move(message); messageError_ = error;
         SetWindowTextW(control(kMessage), message_.c_str()); invalidate();
     }
-    void changed() { dirty_ = true; refreshEnabled(); setMessage(L"Unsaved changes. Choose Save and apply when ready."); }
+    void changed() {
+        const bool watched=cssWatch_.active();
+        if (watched) stopCssWatch();
+        dirty_=true;
+        refreshEnabled();
+        setMessage(watched ? L"Watching stopped. Save and apply to keep your edits." :
+            L"Unsaved changes. Choose Save and apply when ready.");
+    }
     std::wstring nativeFeedbackKey() const {
         return native_.phase + L"|" + bp::wide(native_.reportedRevision) + (native_.online ? L"|online" : L"|offline") + (native_.presented ? L"|presented" : L"|pending");
     }
@@ -1365,24 +1385,28 @@ private:
     }
     void syncNavigation() {
         const bool enabled=outline_.active() && !options_.noPluginWindows && pluginClient_.target.current();
-        if (enabled!=navigating_) {
-            if (enabled) {
-                if (!SetTimer(hwnd_,kNavigationTimer,125,nullptr)) return;
-            } else {
+        if (!enabled) {
+            if (navigationInterval_) {
                 KillTimer(hwnd_,kNavigationTimer);
+                navigationInterval_=0;
                 navigation_.reset();
             }
-            navigating_=enabled;
+            return;
         }
-        if (enabled) {
-            try { navigation_.update(pluginClient_.target.handle,outline_,hwnd_,kNavigationChanged); }
-            catch (const std::exception&) {
-                navigation_.reset();
-                KillTimer(hwnd_,kNavigationTimer);
-                navigating_=false;
-                outline_={};
-                setMessage(L"Could not start the current page outline. Reopen Quick CSS to retry.",true);
+        try {
+            navigation_.update(pluginClient_.target.handle,outline_,hwnd_,kNavigationChanged);
+            const auto period=navigation_.interval();
+            if (period!=navigationInterval_) {
+                if (!SetTimer(hwnd_,kNavigationTimer,period,nullptr))
+                    throw std::runtime_error("Could not schedule field styling.");
+                navigationInterval_=period;
             }
+        } catch (const std::exception&) {
+            navigation_.reset();
+            KillTimer(hwnd_,kNavigationTimer);
+            navigationInterval_=0;
+            outline_={};
+            setMessage(L"Could not start native edge styles. Reopen Quick CSS to retry.",true);
         }
     }
     void updatePluginWindow(bool allowRescan=false) {
@@ -1597,6 +1621,13 @@ private:
         if (result->kind == ResultKind::Image && !scanned_)
             acceptClients(std::move(result->clients));
         if (!result->error.empty()) {
+            if (result->kind==ResultKind::WatchedCss && cssWatch_.active()) {
+                if (result->retryCss && watchRetries_ && !watchDue_) {
+                    --watchRetries_;
+                    scheduleCssWatch(500);
+                }
+                result->error=L"Kept your last CSS. "+result->error;
+            }
             if (result->kind==ResultKind::PluginThemes && durableLayers_) {
                 auto previous=std::move(*durableLayers_);
                 durableLayers_.reset();
@@ -1725,8 +1756,22 @@ private:
                 }
                 [[fallthrough]];
             }
+            case ResultKind::WatchedCss:
             case ResultKind::Save:
-                if (result->kind==ResultKind::Save) {
+                if (result->kind==ResultKind::WatchedCss) {
+                    if (result->revision.empty()) {
+                        if (cssWatch_.active()) setMessage(L"Watching "+cssWatch_.path().filename().wstring()+L".");
+                        break;
+                    }
+                    theme_=std::move(result->savedTheme);
+                    themeImports_={};
+                    themeImages_={};
+                    if (!SetWindowTextW(control(kCss),result->editor.c_str())) {
+                        stopCssWatch();
+                        throw std::runtime_error("CSS saved. Reopen BetterPhoenix to reload the editor.");
+                    }
+                    showCssSummary();
+                } else if (result->kind==ResultKind::Save) {
                     theme_=std::move(result->savedTheme);
                     dirty_=false;
                 }
@@ -2085,7 +2130,7 @@ private:
             // A different active sheet must not make an import-only theme
             // appear enabled before the user has approved its download.
             const auto preview=bp::quick_css::compile(candidate,source->css(),bp::quick_css::Target::linkedPreview);
-            needsDownload=!preview.mapped && !preview.currentLink && !preview.hasImage() && preview.panelCss.empty();
+            needsDownload=!preview.mapped && !preview.hasEdges() && !preview.hasImage() && preview.panelCss.empty();
         }
         layers[target].enabled=active && !needsDownload;
         if (layers[target].enabled) (void)bp::quick_css::compileProfile(candidate);
@@ -2322,21 +2367,22 @@ private:
                 } catch (const std::exception&) { /* Variables can depend on the enabled themes. */ }
                 show(kWallpaper,!report_ && hasWallpaper_);
             }
-            if (!result.mapped && !result.currentLink && !result.panelSelectors && result.skipped && !result.hasImage()) {
+            if (!result.mapped && !result.hasEdges() && !result.panelSelectors && result.skipped && !result.hasImage()) {
                 cssSummary_=L"No local styles. Choose Load linked CSS for direct HTTPS imports.";
                 refreshColorControls();
                 invalidate();
                 return;
             }
             installPanelAppearance(result);
-            outline_=result.currentLink.value_or(bp::navigation::LinkStyles{});
+            outline_=result.edges();
             syncNavigation();
             cssPalette_=result.theme.colors;
             cssColorMask_=result.mappedColors;
             colorSheets_=result.colorSheets;
             colorAlpha_=result.alpha;
             cssSummary_ = result.activeCssColors() ? std::to_wstring(result.activeCssColors()) + L" of 8 colors overridden." : L"Using your Appearance colors.";
-            if (outline_.active()) cssSummary_+=L"  Edge style requested for the current page link.";
+            if (outline_.page.active()) cssSummary_+=L"  Edge style requested for the current page link.";
+            if (outline_.fields.active()) cssSummary_+=L"  Text field edges enabled.";
             if (result.translucent) cssSummary_+=L"  Translucent text or accents skipped.";
             if (result.blended) cssSummary_+=L"  Panel colors blended with Appearance.";
             if (result.panelLimited) cssSummary_+=L"  Only shared plugin colors fit.";
@@ -3064,8 +3110,13 @@ private:
         const bool showKeys=receivesShortcuts(p) || std::any_of(savedShortcuts_.begin(),savedShortcuts_.end(),
             [&](const auto& item){ return item.second.plugin==p->id; });
         if (showKeys) {
-            pane->heading(L"Phoenix shortcuts");
-            pane->note(L"Allow the shortcut your plugin uses. Choose an allowed key to remove it.");
+            if (canOpenSelection(p)) {
+                pane->heading(L"Selected text shortcut");
+                pane->note(L"Choose a key, then close details. In Phoenix, select text in an editable field and press the key. Review before sharing with this plugin. Select an allowed key to remove it.");
+            } else {
+                pane->heading(L"Phoenix shortcuts");
+                pane->note(L"Allow the shortcut your plugin uses. Choose an allowed key to remove it.");
+            }
         }
         if (!pane->create(hwnd_,kPluginReport,body_,kCard,kText,kMuted,kAccent)) {
             setMessage(L"Could not open plugin details. Try reopening BetterPhoenix.",true);
@@ -3558,6 +3609,7 @@ private:
             editLayer(id); break;
         case kWallpaper: loadWallpaper(); break;
         case kLinkedCss: loadLinks(); break;
+        case kWatchCss: chooseCssWatch(); break;
         case kToggleCss:
             if (page_==5 && !report_ && !busy_ && readCssEditor()) {
                 theme_.useQuickCss=!theme_.useQuickCss;
@@ -3880,6 +3932,8 @@ private:
         const std::array<const wchar_t*, 8> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", theme_.useQuickCss ? L"Edit overrides or import a copy. Use Themes to keep the original separate." : L"Quick CSS is off. You can edit and save the code without applying it.", theme_.useQuickCss ? L"Enabled themes apply from top to bottom. Quick CSS comes last." : L"Enabled themes apply from top to bottom. Quick CSS is off.",storeOpen_ ? L"Community plugins and themes. Phoenix support varies by add-on." : L"Choose a source to browse. New imports start disabled." };
         if (importReview_) label(dc,L"Choose files to copy. Click a row or press Space to change your selection.",left,76,content);
         else if (report_) label(dc,report_->summary,left,76,content);
+        else if (page_==5 && cssWatch_.active()) label(dc,L"Watching  "+cssWatch_.path().filename().wstring()+
+            L"   ·   Save in your editor to apply changes.",left,76,content);
         else if (page_==2 && !catalog_.empty()) label(dc,
             std::to_wstring(catalog_.size()) + L" original plugins. Results from offline tests. New installs start disabled.",left,76,content);
         else if (page_==2 && archive_) label(dc, std::to_wstring(archive_->entries().size()) +
@@ -4073,7 +4127,7 @@ private:
             // Only a user's title-bar close goes to the notification area.
             // Explicit quit, updates, timed runs and shutdown still use WM_CLOSE.
             if ((wparam & 0xfff0) == SC_CLOSE && !updateRestarting_ &&
-                (plugins_.hasRunning() || outline_.active())) {
+                (plugins_.hasRunning() || outline_.active() || cssWatch_.active())) {
                 if (IsWindowVisible(hwnd_)) {
                     // A settings worker may still be starting. Discard the request
                     // before a late reply could open a dialog over a hidden owner.
@@ -4199,8 +4253,11 @@ private:
             else { page_=1; layout(); importImage(file); }
             return 0;
         }
+        case kWatchChanged:
+            if (!closing_) cssWatchEvent(wparam);
+            return 0;
         case kNavigationChanged:
-            if (navigating_ && !closing_) syncNavigation();
+            if (navigationInterval_ && !closing_) syncNavigation();
             return 0;
         case kRefreshResult:
             if (!dirty_ && !busy_ && pendingRevision_.empty() && !closing_)
@@ -4213,6 +4270,8 @@ private:
         case kUpdateResult: completeUpdate(std::unique_ptr<UpdateResult>(reinterpret_cast<UpdateResult*>(lparam))); return 0;
         case WM_TIMER:
             if (wparam == kInspectTimer) { pollInspection(); return 0; }
+            if (wparam == kSelectionTimer) { pollSelectedText(); return 0; }
+            if (wparam == kWatchTimer) { updateWatchedCss(); return 0; }
             if (wparam == kNavigationTimer) { syncNavigation(); return 0; }
             if (wparam == kOptionsTimer) { if (dialogDeadline_) pollConfiguration(); else pollOptions(); return 0; }
             if (wparam == kCssTimer) { KillTimer(hwnd_, kCssTimer); showCssSummary(); return 0; }
@@ -4272,6 +4331,7 @@ private:
             if (updateWorker_.joinable()) updateWorker_.join();
             if (worker_.joinable()) worker_.join(); DestroyWindow(hwnd_); return 0;
         case WM_DESTROY: {
+            stopCssWatch();
             cancelShortcutRequest();
             shortcutRouter_.clear();
             pluginInfo_.reset();

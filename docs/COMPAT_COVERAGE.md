@@ -11,14 +11,14 @@ the DOM painter contract, and the verification gates.
 
 | Contract | Binding | Notes |
 | --- | --- | --- |
-| `window.requestAnimationFrame` | message-queue timer, 100ms | multiple one-shot, cancellable requests |
+| `window.requestAnimationFrame` | Active panel animations request a 16 ms timer. The regular worker tick is 100 ms. | One-shot, cancellable requests. Timing depends on the Windows message queue. |
 | `window.matchMedia` and `resize` | [Viewport, scheme and motion queries](VENCORD_COMPAT.md#responsive-panels), change listeners and cleanup | Plugin document viewport only. |
 | `location` and `document.URL` | Local document address `about:blank` | Read-only. No Discord URLs or browser navigation. |
 | [Images and tabs](VENCORD_COMPAT.md#local-image-previews-and-dialog-tabs) | Bounded local previews, object fitting, accessible tab groups and modal inputs | First image frame only. No remote image requests. |
 | `window.innerWidth/innerHeight` | client window rect | refreshed each tick |
 | `document.createElement` | host element record | `style`, `isConnected`, `tagName` |
 | `element.style.{left,top,backgroundPosition}` | sprite surface from the original GIF sheet | 32px cells, CSS background-position semantics |
-| `document.addEventListener("mousemove")` | sampled cursor in client space | frozen when cursor is outside the client |
+| [Mouse and pointer movement](LOCAL_PLUGINS.md#pointer-movement-in-plugins) | Sampled client positions, mouse deltas, capture, once and abort | Suppressed at rest and outside the visible client. |
 | `document.body.appendChild` | adds the child to the native tree | |
 | `console.{log,warn,error,info,debug}` | per-plugin ordered log | observed in the package gate |
 | `setTimeout` / `setInterval` / `clear*` | same 100ms message-queue tick | no extra threads, no busy polling |
@@ -50,14 +50,18 @@ the DOM painter contract, and the verification gates.
 
 ## Native Quick CSS
 
+[Text field edges](GETTING_STARTED.md#style-text-fields) and the [current page link](GETTING_STARTED.md#outline-the-current-page-link) share a geometry reader, menu clipping and the native composition path. The [field reader](../native/desktop/navigation_fields.hpp) restricts queries to control metadata. It skips password controls and unknown password state.
+
 The [theme library](GETTING_STARTED.md#install-and-manage-themes) uses the same cascade across ordered stylesheets and Quick CSS. The [verification record](IMPLEMENTATION_STATUS.md#theme-library-checks) covers exact original bytes, direct links, rollback, independent overrides and live outline changes. Automatic theme updates are still open.
+
+[Watch file](GETTING_STARTED.md#watch-a-css-file) follows one approved, local stylesheet until you stop, edit the theme in the manager or quit. Imports and changes to other files stay separate.
 
 The native editor reads local UTF-8 CSS and applies supported palette variables to a copy of the base palette. Surface colors can blend against the base or set opacity on identified wallpaper panels. Neutral borders can have their own alpha. Text and accents require opaque colors. Tests exercise variable aliases, lookups, fallback, removal, invalid edits and persistence. After a desktop test build, run `node scripts/validate-theme-css.mjs theme.css` for strict diagnostics or `node scripts/extract-theme-palette.mjs theme.css` to write a new JSON palette. Both tools run the same native compiler. The exporter preserves defaults for missing slots and refuses to overwrite an existing file. Their output alone cannot certify a theme in Phoenix. The build uses repository fixtures only.
 
 ## Not supported (explicit gaps, not silently omitted)
 
 - Full `BdApi` and Vencord coverage. The [supported APIs](LOCAL_PLUGINS.md) include plugin-owned React trees and menus. Discord internal modules, native menu patches, general webpack search and access to another plugin’s instance remain unavailable.
-- Arbitrary browser selectors, layout and file watching. [Reviewed linked CSS](GETTING_STARTED.md#install-and-manage-themes) supports a subset of HTTPS imports.
+- Arbitrary browser selectors, page layout and automatic refresh of entire theme folders. [Reviewed linked CSS](GETTING_STARTED.md#install-and-manage-themes) supports a subset of HTTPS imports.
 - Dynamic imports, arbitrary node_modules dependencies, out-of-folder dependencies and general TypeScript project configuration.
 - Complete browser DOM and network access. The source host serves a small offline cache of pinned resources.
 - Arbitrary CSS media features and browser-only display modes. [Supported conditions](VENCORD_COMPAT.md#responsive-panels) are shared with native panel styles.

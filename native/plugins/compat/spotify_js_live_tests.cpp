@@ -503,6 +503,37 @@ int main(int argc, char** argv) {
             return false;
         }
         std::puts("PASS original control colors with legacy theme variables, explicit names and reset");
+        // The paused fixture uses the original plugin's title. No network,
+        // desktop capture, or control of the user's playback is involved.
+        auto styledTitle=frame(bp::quick_css::compile(bp::preset(0),R"CSS(
+            #vc-spotify-song-title { text-shadow:0 0 3px #b873ff, 0 1px 5px #894aff; }
+        )CSS").panelCss);
+        if (styledTitle.size()!=original.size()) return false;
+        unsigned changedText=0,outsideText=0;
+        for (int y=0;y<156;++y) for (int x=0;x<320;++x) {
+            const auto offset=4*(320*y+x);
+            if (!std::memcmp(styledTitle.data()+offset,original.data()+offset,4)) continue;
+            if (x<54 || x>=240 || y<2 || y>=44) ++outsideText;
+            if (styledTitle[offset]>original[offset] && styledTitle[offset]>styledTitle[offset+1]) ++changedText;
+        }
+        if (changedText<100 || outsideText || frame("")!=original) {
+            std::printf("FAIL title shadow ink=%u outside=%u\n",changedText,outsideText);
+            return false;
+        }
+        const auto capture=[&](const wchar_t* name,std::vector<uint8_t> pixels) {
+            const auto path=workspace/name;
+            CLSID encoder{};
+            if (bp::fs::exists(path) ||
+                FAILED(CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}",&encoder))) return false;
+            Gdiplus::Bitmap image(320,156,320*4,PixelFormat32bppPARGB,pixels.data());
+            return image.Save(path.c_str(),&encoder,nullptr)==Gdiplus::Ok;
+        };
+        if (!capture(L"player-base.png",original) || !capture(L"player-title.png",styledTitle)) {
+            std::puts("FAIL player title capture");
+            return false;
+        }
+        std::printf("PASS original title text shadow, isolated pixels and exact clear changed=%u outside=%u\n",
+            changedText,outsideText);
         // Select the original button by its child. Only the ring should
         // change. The icon, neighboring buttons and full frame must survive.
         const auto glow=frame(bp::quick_css::compile(bp::preset(0),R"CSS(
@@ -989,10 +1020,21 @@ int main(int argc, char** argv) {
                 resized=true;
             }
             const auto px=[dpi](int value){return MulDiv(value,dpi,96);};
+            const auto started=GetTickCount64();
             const auto opened=bp::test::openMenu(*runtime,client,px(104),px(21));
             RECT box{};
-            if (!opened || !(GetWindowLongPtrW(opened,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP) ||
-                !GetClientRect(opened,&box) || box.right!=px(240)) return "scaled menu bounds";
+            const bool linked=opened && (GetWindowLongPtrW(opened,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP);
+            const bool measured=opened && GetClientRect(opened,&box);
+            if (!linked || !measured || box.right!=px(240)) {
+                const auto current=bp::test::panelFor(client);
+                POINT click{px(104),px(21)};
+                const bool hit=current && ClientToScreen(current,&click) &&
+                    SendMessageW(current,WM_NCHITTEST,0,MAKELPARAM(click.x,click.y))==HTCLIENT;
+                std::printf("FAIL menu dpi=%u elapsed=%llu open=%d linked=%d measured=%d width=%ld expected=%d sameParent=%d hit=%d live=%d %ls\n",
+                    dpi,GetTickCount64()-started,!!opened,int(linked),int(measured),box.right,px(240),
+                    int(current==panel),int(hit),int(panelFrames.reader->live(GetTickCount64())),runtime->lastError().c_str());
+                return !opened ? "scaled menu open" : !linked ? "scaled menu connection" : "scaled menu bounds";
+            }
             const auto image=bp::test::menuImage(opened);
             if (!menuFrames.capture(client,image) || menuFrames.frame.info.width!=unsigned(px(240)))
                 return "scaled menu client pixels";

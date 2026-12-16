@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /** Build the pinned Windows adapter with installed MSVC/SDK tools only. */
 import { bundledPlugins } from './lib/bundled-plugins.mjs';
+import { portableReadme } from './lib/release.mjs';
 import { pluginZipFixtures } from './lib/plugin-zip-fixtures.mjs';
 import { desktopCatalog } from './lib/vencord-runtime-probe.mjs';
 import { embedVencordTools } from './vencord-tools/embed.mjs';
@@ -259,6 +260,11 @@ async function build(config) {
       const desktopCommon = ['/nologo', '/std:c++20', '/utf-8', '/O2', '/MT', '/W4', '/WX', '/EHsc', '/DUNICODE', '/D_UNICODE', '/DWIN32_LEAN_AND_MEAN', '/DNOMINMAX', '/DBETTERPHOENIX_VERSION="' + desktopVersion + '"'];
       await fs.writeFile(path.join(obj, 'builtin_catalog.hpp'), builtins.header, { flag: 'wx' });
       await fs.writeFile(path.join(obj, 'runtime_catalog.hpp'), await desktopCatalog(project), { flag: 'wx' });
+      // The restarted manager can refresh the two generated ZIP documents
+      // even when the previous update helper only knows the eight program files.
+      const setup = portableReadme(desktopVersion).toString('utf8');
+      await fs.writeFile(path.join(obj, 'portable_setup.hpp'),
+        'inline constexpr char portableSetup[] = ' + JSON.stringify(setup) + ';\n', { flag: 'wx' });
       const desktopObjects = [];
       for (const name of ['core', 'images', 'updates', 'main']) {
         const object = path.join(obj, 'desktop-' + name + '.obj');
@@ -427,6 +433,7 @@ async function build(config) {
         await run('compile-music-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'music-tests.obj'), path.join(project, 'native', 'probe', 'music_tests.cpp'), musicObject, jsCompatObject, quickJsObject, ...desktopObjects.slice(0, 2), '/Fe' + musicTests, ...desktopLibs]);
         const music = await run('test-music-selection', musicTests, [], [0], 15000);
         if (!music.stdout.includes('PASS current account geometry while a native popup provider stalls and recovers') ||
+            !music.stdout.includes('PASS measured account expansion and overlap protection before a stalled popup lookup returns') ||
             !music.stdout.includes('PASS stale account geometry during resize, hit projection and measured correction') ||
             !music.stdout.includes('PASS native account expansion and collapse, matching input region and shared pixels') ||
             !music.stdout.includes('PASS concurrent native menu and tooltip, independent release') ||
@@ -457,6 +464,8 @@ async function build(config) {
               throw Error('Missing original panel frame channel comparison.');
             if (!result.stdout.includes('PASS playback promises wait for confirmation and reject declined commands'))
               throw Error('The host did not propagate playback responses.');
+            if (!result.stdout.includes('PASS original title text shadow, isolated pixels and exact clear'))
+              throw Error('The original player title did not restore its native pixels.');
             if (!result.stdout.includes('PASS original control colors with legacy theme variables, explicit names and reset'))
               throw Error('The original player did not accept legacy theme colors.');
             if (!result.stdout.includes('PASS account host style inheritance, scoped descendants, native dimensions and single background'))
@@ -503,9 +512,11 @@ async function build(config) {
             motion.filter(line => line.includes('companion=1')).length !== 2 ||
             !spotifyLive.stdout.includes('PASS native focused row yields only the overlapping slot and preserves menu cutouts') ||
             !spotifyLive.stdout.includes('PASS sustained account movement expiry resize changed controls and recovery') ||
+            !spotifyLive.stdout.includes('PASS shared reservations span hidden windows and stay below visible neighbors') ||
             !spotifyLive.stdout.includes('PASS independent panel stacks, resize, chained movement and hide notification') ||
             !spotifyLive.stdout.includes('PASS later voice rows precede account panels, grow, hide and release their space') ||
             !spotifyLive.stdout.includes('PASS account padding blocks hidden clicks, wheel reveals list, same window and restored hits') ||
+            !spotifyLive.stdout.includes('PASS account growth preserves cutouts across contractions and rejects stale or shifted bounds') ||
             !spotifyLive.stdout.includes('PASS native layer stack resize retirement and 100 menu cutouts without GDI growth') ||
             !spotifyLive.stdout.includes('PASS original account surface fallback, scoped class, transparent host and variable pixels'))
           throw new Error('Incomplete native placement and theme checks. Inspect the original component test log.');
@@ -548,10 +559,13 @@ async function build(config) {
             !bd.stdout.includes('PASS BetterDiscord passive toast pixels, client coordinates, idle suppression and hide') ||
             !bd.stdout.includes('PASS connected dialog exact pixels idle nested keys fallback capture and single dismissal') ||
             !bd.stdout.includes('PASS native field selection coalesces events, maps UTF-16 newlines and clears on cancel') ||
+            !bd.stdout.includes('PASS programmatic text ranges, direction, endpoint updates, stale fields and uncommitted text') ||
+            !bd.stdout.includes('PASS native radial gradients source, center, alpha, removal, density, cache budget and eviction') ||
             !bd.stdout.includes('PASS connected settings preserve the same native text editor through handoff and fallback') ||
             !bd.stdout.includes('PASS BetterDiscord dialog React state nested alert key reuse 150% DPI scroll input dismiss shutdown') ||
             !bd.stdout.includes('PASS BetterDiscord native settings private receiver lazy drawer dependency scope object identity text and component cleanup') ||
             !bd.stdout.includes('PASS BetterDiscord notice pixels native action close timeout idempotence and shutdown') ||
+            !bd.stdout.includes('PASS document pointer movement, stationary suppression, occlusion, deltas, capture, once and abort') ||
             !bd.stdout.includes('PASS elapsed timer independent of input frames') ||
             !bd.stdout.includes('PASS BetterDiscord key cancellation focus CSS range accessibility replacement cleanup') ||
         !bd.stdout.includes('PASS independent UIA and MSAA readers retire a replaced button and only activate the current control') ||
@@ -596,6 +610,8 @@ async function build(config) {
             !bd.stdout.includes('PASS original IPC WorkerClient handshake, request, response and destroy') ||
             !bd.stdout.includes('PASS Vencord registry identity predicates type shadows GIF DEFLATE and queued work') ||
             !bd.stdout.includes('PASS isolated BetterDiscord and Vencord registry startup rollback toggles restart removal') ||
+            !bd.stdout.includes('PASS text shadows on native glyphs, inheritance, stacked alpha, clipping, blur, click-through and reset') ||
+            !bd.stdout.includes('PASS box shadows order corners Gaussian edges premultiplied alpha inset clip opacity input and reset') ||
             !bd.stdout.includes('PASS isolated Quick CSS startup coalesced preview removal same window') ||
             !bd.stdout.includes('PASS isolated keyboard worker callback visibility and shutdown') ||
             !bd.stdout.includes('PASS DOM ranges input change step coalescing clamp cancellation replacement') ||
@@ -672,13 +688,18 @@ async function build(config) {
             !result.stdout.includes('PASS BetterDiscord catalog pinned origins limits duplicates disabled review and linked CSS approval') ||
             !result.stdout.includes('PASS current-page hover and keyboard focus specificity, grouped selectors, resets and isolation') ||
             !result.stdout.includes('PASS responsive Quick CSS nested rules, source order and desktop isolation') ||
-        !result.stdout.includes('PASS Quick CSS flex alignment grid tracks and invalid layout containment') ||
-        !result.stdout.includes('PASS native CSS alpha surfaces borders slider solid fallback export and reset') ||
+            !result.stdout.includes('PASS Quick CSS text shadows, variables, lists, reset and invalid declarations') ||
+            !result.stdout.includes('PASS Quick CSS shadow lists, nested colors, viewport units and invalid declarations') ||
+            !result.stdout.includes('PASS Quick CSS flex alignment grid tracks and invalid layout containment') ||
+            !result.stdout.includes('PASS native CSS alpha surfaces borders slider solid fallback export and reset') ||
+            !result.stdout.includes('PASS radial gradient geometry, radii, extent, positions, CSS variables and invalid inputs') ||
+            !result.stdout.includes('PASS native geometry cache, idle pointer, movement, immediate focus and observer fallback') ||
             !result.stdout.includes('PASS native CSS cascade theme modes container inheritance alpha and renderer colors') ||
             !result.stdout.includes('PASS native keyword registrations defaults inheritance layer order invalid input and query isolation') ||
             !result.stdout.includes('PASS linked CSS explicit hosts relative cache limits denial and offline palette') ||
             !result.stdout.includes('PASS native CSS background shorthand alignment size projection and reset') ||
             !result.stdout.includes('PASS relative images nested source bases modes local boundaries and separate remote approval') ||
+            !result.stdout.includes('PASS watched CSS validation, replacement, folder identity, stale notifications and 100 cancellations') ||
             !result.stdout.includes('PASS local CSS imports nested order repeats comments offline limits containment and cycles') ||
             !result.stdout.includes('PASS native OKLab OKLCH sRGB gamut hue alpha variables and accent priority') ||
             !result.stdout.includes('PASS personal colors theme sources CSS gradient alpha single restore save export and invalid values') ||
@@ -692,11 +713,13 @@ async function build(config) {
           throw Error('Theme storage checks did not finish.');
         receipt.checks.push({ name: 'desktop-model-and-images', passed: true });
         const updateTests = path.join(stage, 'desktop-update-tests.exe');
-        await run('compile-desktop-update-tests', cl, [...desktopCommon, '/Fo' + path.join(obj, 'desktop-update-tests.obj'), path.join(desktopSource, 'update_tests.cpp'), ...desktopObjects.slice(0, 3), zipObject, '/Fe' + updateTests, ...desktopLibs]);
+        await run('compile-desktop-update-tests', cl, [...desktopCommon, '/I' + obj, '/Fo' + path.join(obj, 'desktop-update-tests.obj'), path.join(desktopSource, 'update_tests.cpp'), ...desktopObjects.slice(0, 3), zipObject, '/Fe' + updateTests, ...desktopLibs]);
         // Allow for two nested production GUID names in long checkout paths.
         const updateWorkspace = await safeDirectory(stage, path.join(stage, 'us'));
         const updateResult = await run('test-desktop-updates-offline', updateTests, [updateWorkspace], [0], 30000);
-        if (!updateResult.stdout.includes('PASS')) throw new Error('Updater tests did not report PASS; inspect the retained log.');
+        if (!updateResult.stdout.includes('PASS delayed restart cleanup, different helper and GUI, replacement and unrelated files') ||
+            !updateResult.stdout.includes('PASS portable inventory and guide refresh, edited files, changed payload, nonportable, links and locks'))
+          throw Error('Missing native updater restart or portable document evidence.');
         receipt.checks.push({ name: 'desktop-updates-offline', passed: true });
         const applyTests = path.join(stage, 'desktop-update-apply-tests.exe');
         await run('compile-update-transactions', cl, [...desktopCommon, '/Zi', '/Fd' + path.join(obj, 'update-transaction-compiler.pdb'), '/Fo' + path.join(obj, 'desktop-update-apply-tests.obj'), path.join(desktopSource, 'update_apply_tests.cpp'), ...desktopObjects.slice(0, 3), zipObject, '/Fe' + applyTests, ...desktopLibs, '/link', '/SUBSYSTEM:CONSOLE', '/DEBUG', '/PDB:' + path.join(stage, 'update-transactions.pdb'), '/MAP:' + path.join(stage, 'update-transactions.map')]);

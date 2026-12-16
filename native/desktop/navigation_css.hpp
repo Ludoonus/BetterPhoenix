@@ -30,7 +30,7 @@ struct Outline {
 
 inline constexpr unsigned hoverFlag=1, focusFlag=2, stateCount=4;
 
-struct LinkStyles {
+struct EdgeStyles {
     std::array<Outline,stateCount> states{};
     const Outline& resolve(bool hover=false,bool focus=false) const {
         return states[(hover?hoverFlag:0u) | (focus?focusFlag:0u)];
@@ -47,20 +47,28 @@ struct LinkStyles {
     }
 };
 
-// Compute specificity separately for each combination. In a selector list
-// only a selector that matches the current state contributes to its rank.
-struct LinkRanks {
+struct Styles {
+    EdgeStyles page,fields;
+    bool active() const { return page.active() || fields.active(); }
+};
+
+enum class Target { page, field };
+// Only matching selectors contribute specificity to a role and state.
+struct Ranks {
     std::array<unsigned,stateCount> values{};
-    void include(std::string_view text) {
-        const bool link=text.starts_with("a[");
+    void include(std::string_view text,Target target) {
+        const bool link=target==Target::page && text.starts_with("a[");
         if (link) text.remove_prefix(1);
         if (!text.starts_with('[')) return;
         const auto close=text.find(']');
         const auto eq=text.find('=');
-        if (close==text.npos || eq==text.npos || eq>=close ||
-            quick_css::syntax::strip(text.substr(1,eq-1))!="aria-current") return;
-        const auto value=quick_css::syntax::strip(text.substr(eq+1,close-eq-1));
-        if (value!="page" && value!="\"page\"" && value!="'page'") return;
+        if (close==text.npos || eq==text.npos || eq>=close) return;
+        const auto name=quick_css::syntax::strip(text.substr(1,eq-1));
+        auto value=quick_css::syntax::strip(text.substr(eq+1,close-eq-1));
+        if (value.size()>=2 && (value.front()=='"' || value.front()=='\'') && value.front()==value.back())
+            value=value.substr(1,value.size()-2);
+        if (target==Target::page ? name!="aria-current" || value!="page"
+                                 : name!="role" || value!="textbox") return;
         text.remove_prefix(close+1);
         unsigned needs=0, rank=link?101:100;
         while (!text.empty()) {

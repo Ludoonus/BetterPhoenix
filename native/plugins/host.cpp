@@ -612,6 +612,11 @@ void PluginHost::setCommandWindow(std::function<void(bool,bool)> notify) {
     impl_->commandWindow=std::move(notify);
 }
 
+std::uint64_t PluginHost::workerInstance(const std::wstring& id) const {
+    const auto worker=impl_->workers.find(id);
+    return worker==impl_->workers.end() ? 0 : worker->second->instance();
+}
+
 LONG PluginHost::commandRevision(const std::wstring& id) const {
     const auto it=impl_->workers.find(id);
     return it==impl_->workers.end()?0:it->second->commandRevision();

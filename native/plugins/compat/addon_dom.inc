@@ -125,19 +125,38 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
     // The native host supplies client-relative coordinates inside its own window.
     const startMove = document.addEventListener.bind(document);
     const stopMove = document.removeEventListener.bind(document);
-    const deliverMove = ({ clientX, clientY }) => document.dispatchEvent(
-        Object.assign(new Event("mousemove", { bubbles: true }), { clientX, clientY }));
+    const moveTypes = ["mousemove","pointermove"];
+    const movingOn = (target,type) => target.listeners?.[type]?.length ||
+        target.captures?.[type]?.length || typeof target["on"+type] === "function";
+    const needsMove = type => !!(movingOn(document,type) || movingOn(window,type));
+    const deliverMove = sample => {
+        const options = { ...sample, bubbles:true, cancelable:true };
+        if (needsMove("pointermove"))
+            document.dispatchEvent(new PointerEvent("pointermove", {
+                ...options, button:-1, pointerId:1, pointerType:"mouse", isPrimary:true
+            }));
+        if (needsMove("mousemove")) document.dispatchEvent(new MouseEvent("mousemove",options));
+    };
     let moving = false;
     function updateMove() {
-        const next = !!(document.listeners?.mousemove?.length || window.listeners?.mousemove?.length);
+        const next = moveTypes.some(needsMove);
         if (next === moving) return;
         (next ? startMove : stopMove)("mousemove", deliverMove);
         moving = next;
     }
+    for (const target of [document,window]) for (const type of moveTypes) {
+        let handler=null;
+        Object.defineProperty(target,"on"+type,{
+            configurable:true, enumerable:true, get:()=>handler,
+            set(value) { handler=typeof value==="function" ? value : null; updateMove(); }
+        });
+    }
+    const captureFor = (type,options) =>
+        (type==="keydown" || moveTypes.includes(type)) && (options===true || !!options?.capture);
     const registrations = new WeakMap();
     function addListener(target, type, fn, options) {
         if (typeof fn !== "function" || options?.signal?.aborted) return;
-        const capture = type === "keydown" && (options === true || options?.capture);
+        const capture = captureFor(type,options);
         const key = capture ? "captures" : "listeners";
         const list = ((target[key] ??= Object.create(null))[type] ??= []);
         if (list.some(item => (registrations.get(item)?.fn ?? item) === fn)) return;
@@ -154,19 +173,19 @@ R"DOM(    const matcher=createSelectorEngine(()=>document.body,
             signal?.addEventListener("abort", remove, { once: true });
         }
         list.push(listener);
-        if (type === "mousemove") updateMove();
+        if (moveTypes.includes(type)) updateMove();
         else if (!["beforeunload","selectionchange","resize","visibilitychange","transitionend","transitioncancel"].includes(type) &&
             !(target===window && (type==="focus" || type==="blur"))) document.interactive = true;
     }
     function removeListener(target, type, fn, options) {
-        const capture = type === "keydown" && (options === true || options?.capture);
+        const capture = captureFor(type,options);
         const list = (capture ? target.captures : target.listeners)?.[type];
         const i = list?.findIndex(item => (registrations.get(item)?.fn ?? item) === fn) ?? -1;
         if (i < 0) return;
         const [removed] = list.splice(i, 1);
         const row = registrations.get(removed);
         row?.signal?.removeEventListener("abort", row.remove);
-        if (type === "mousemove") updateMove();
+        if (moveTypes.includes(type)) updateMove();
     }
 )DOM"
 #include "dom_geometry.inc"
@@ -218,8 +237,6 @@ R"DOM(    // A fragment, a text replacement and a multi-node append each represe
         for (const child of incoming) { changed(parent,child); notifyChange(additions,parent,child); }
     }
     const element = {
-        get selectionStart() { const range = activeRange(); return range?.node === this ? range.start : null; },
-        get selectionEnd() { const range = activeRange(); return range?.node === this ? range.end : null; },
         getBoundingClientRect() { return rectOf(boxOf(this)); },
         getClientRects() {
             const box=boxOf(this);
@@ -385,7 +402,7 @@ R"DOM(        setAttribute(key, value) {
         querySelectorAll(selector) { return search(this, selector, false); },
         click() {
             if (this.disabled || this.props?.disabled) return;
-            const e = new Event("click", {bubbles:true, cancelable:true});
+            const e = new MouseEvent("click", {bubbles:true, cancelable:true});
             if (this.dispatchEvent(e)) fileClick?.(this);
         },
         dispatchEvent,
@@ -422,14 +439,39 @@ R"DOM(        setAttribute(key, value) {
     }
 )DOM"
 #include "dom_styles.inc"
-R"DOM(    function adopt(node) {
+R"DOM(    const inputElement=Object.create(element,Object.getOwnPropertyDescriptors({
+        get selectionStart() { return fieldRange(this)?.start ?? null; },
+        set selectionStart(value) {
+            const r=fieldRange(this);
+            if (!r) return;
+            const n=Number(value)>>>0;
+            if (fieldRange(this)===r) setRange(this,n,Math.max(n,r.end),r.direction);
+        },
+        get selectionEnd() { return fieldRange(this)?.end ?? null; },
+        set selectionEnd(value) {
+            const r=fieldRange(this);
+            if (r) setRange(this,r.start,value,r.direction);
+        },
+        get selectionDirection() { return fieldRange(this)?.direction ?? null; },
+        set selectionDirection(value) {
+            const r=fieldRange(this);
+            if (r) setRange(this,r.start,r.end,value);
+        },
+        select() { setRange(this,0,0xffffffff,"none"); },
+        setSelectionRange(start,end,direction) {
+            if (arguments.length<2) throw TypeError("setSelectionRange needs a start and end");
+            setRange(this,start,end,direction);
+        }
+    }));
+    function adopt(node) {
         nodes.add(node);
         if (Object.hasOwn(node,"style")) {
             const previous=node.style;
             delete node.style;
             if (previous && Object.keys(previous).length) assignInline(node,previous);
         }
-        return Object.setPrototypeOf(node, element);
+        const input=node.tagName==="INPUT" || node.tagName==="TEXTAREA";
+        return Object.setPrototypeOf(node,input ? inputElement : element);
     }
     adopt(document.head);
     adopt(document.body);
@@ -516,7 +558,7 @@ R"DOM(    document.querySelector = selector => search(root,selector,true);
     for (const target of [document, window]) {
         target.dispatchEvent = dispatchEvent;
         target.addEventListener = function(type, fn, options) {
-            if (type === "keydown" || type === "mousemove" || type === "selectionchange" ||
+            if (type === "keydown" || moveTypes.includes(type) || type === "selectionchange" ||
                 type === "visibilitychange" || type === "transitionend" || type === "transitioncancel" ||
                 (target === window && ["beforeunload","resize","focus","blur"].includes(type)))
                 addListener(target, type, fn, options);

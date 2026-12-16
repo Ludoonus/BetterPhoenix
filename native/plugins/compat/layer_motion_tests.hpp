@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include "account_stack.hpp"
+#include "../../visible_order.hpp"
 #include "account_anchor.hpp"
 #include "layer_motion.hpp"
 #include "panel_occlusion.hpp"
@@ -126,6 +127,21 @@ inline bool accountFreshness() {
     age.beforeMenus(900,true,original,shifted);
     age.beforeMenus(1000,true,{},{});
     if (age.usable(2101,true)) return false;
+    // Only an expansion of the same identified strip may be sent ahead
+    // of a pending menu result. Never free space on an early contraction.
+    age.confirm(100);
+    slot=original;
+    if (age.protectGrowth(180,false,slot,expanded) ||
+        age.protectGrowth(181,true,slot,{11,620,331,780}) ||
+        age.protectGrowth(182,true,slot,{10,620,330,781}) ||
+        age.protectGrowth(183,true,slot,{10,-1,330,780}) ||
+        age.protectGrowth(184,true,slot,{10,620,345,780}) ||
+        age.protectGrowth(2101,true,slot,expanded) || !EqualRect(&slot,&original)) return false;
+    age.confirm(2200);
+    if (!age.protectGrowth(2300,true,slot,expanded) || !EqualRect(&slot,&expanded) ||
+        age.protectGrowth(2400,true,slot,original) || !EqualRect(&slot,&expanded) ||
+        !age.usable(4300,true) || age.usable(4301,true)) return false;
+    std::puts("PASS account growth preserves cutouts across contractions and rejects stale or shifted bounds");
     std::puts("PASS independent account measurement before slow popups with strict geometry and age checks");
     std::puts("PASS sustained account movement expiry resize changed controls and recovery");
     return true;
@@ -155,7 +171,29 @@ inline bool windowReservations(HWND client) {
     Surface first;
     if (!place(first,400)) return false;
     Surface second;
-    if (!place(second,320)) return false;
+    // Other processes can create hidden windows between workers. They
+    // must neither break the reservation nor make a settled row reorder.
+    {
+        Surface gap;
+        constexpr UINT stable=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER;
+        if (!gap.w || !SetLayeredWindowAttributes(gap.w,0,255,LWA_ALPHA) ||
+            !SetWindowPos(gap.w,first.w,0,0,0,0,stable|SWP_HIDEWINDOW) ||
+            GetWindow(first.w,GW_HWNDNEXT)!=gap.w || IsWindowVisible(gap.w)) return false;
+        if (!place(second,320)) {
+            std::puts("FAIL hidden neighbor discarded the first reservation");
+            return false;
+        }
+        if (!place(first,400) || GetWindow(first.w,GW_HWNDNEXT)!=gap.w) {
+            std::puts("FAIL hidden neighbor reordered a settled row");
+            return false;
+        }
+        // When the same unrelated window is visible, promotion may not
+        // cross it. The existing layer must move behind it.
+        if (!SetWindowPos(gap.w,first.w,0,0,0,0,stable|SWP_SHOWWINDOW) || !IsWindowVisible(gap.w) ||
+            !placeLayer(first.w,client,{},false,false,false,true) ||
+            !window_order::directlyBehind(gap.w,first.w)) return false;
+    }
+    std::puts("PASS shared reservations span hidden windows and stay below visible neighbors");
     Surface third;
     if (!place(third,240) || !place(first,350,130) || !place(second,270) || !place(third,190)) return false;
     RECT shortRow{8,267,328,327};

@@ -5,6 +5,7 @@
 #include "updates.hpp"
 #include "extended_path.hpp"
 #include "update_archive.hpp"
+#include "../asset_digest.hpp"
 #include <windows.h>
 #include <winhttp.h>
 #include <roapi.h>
@@ -440,6 +441,8 @@ Pending Manager::stage(const Release& release) const {
         throw;
     }
 }
+#include "portable_documents.inc"
+
 // The helper writes "starting" before it creates the GUI. It can finish
 // while the manager is loading a profile. Capture the live helper before
 // doing that work and leave every wait to the existing update worker.
@@ -449,6 +452,7 @@ struct Manager::Restart {
     DWORD pid{};
     fs::path path;
     BY_HANDLE_FILE_INFORMATION identity{};
+    std::optional<PortableDocuments> documents;
 
     Handle open(DWORD access) const {
         HANDLE file = CreateFileW(path.c_str(),access | FILE_READ_ATTRIBUTES,FILE_SHARE_READ | FILE_SHARE_DELETE,
@@ -459,16 +463,16 @@ struct Manager::Restart {
         return info.nNumberOfLinks == 1 &&
             !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
     }
-    void retire() const noexcept {
+    bool retire() const noexcept {
         // A replacement at the same path is a different file. Keep the
         // original handle until the final identity check and disposition.
         auto file = open(DELETE);
         BY_HANDLE_FILE_INFORMATION after{};
         if (!file || !GetFileInformationByHandle(file.get(),&after) || !regular(after) ||
             identity.dwVolumeSerialNumber != after.dwVolumeSerialNumber ||
-            identity.nFileIndexHigh != after.nFileIndexHigh || identity.nFileIndexLow != after.nFileIndexLow) return;
+            identity.nFileIndexHigh != after.nFileIndexHigh || identity.nFileIndexLow != after.nFileIndexLow) return false;
         FILE_DISPOSITION_INFO remove{TRUE};
-        SetFileInformationByHandle(file.get(),FileDispositionInfo,&remove,sizeof(remove));
+        return SetFileInformationByHandle(file.get(),FileDispositionInfo,&remove,sizeof(remove))!=FALSE;
     }
 };
 
@@ -506,6 +510,7 @@ void Manager::observeRestart() noexcept {
         info->original = info->open(0);
         if (!info->original || !GetFileInformationByHandle(info->original.get(),&info->identity) ||
             !Restart::regular(info->identity)) return;
+        info->documents=captureDocuments(installRoot_,storage_,currentVersion_);
         restart_ = std::move(info);
     } catch (...) {
         // A stale receipt or a locked file cannot prevent startup.
@@ -520,14 +525,15 @@ void Manager::finishRestart() noexcept {
             if (cancelled_->load()) return;
             const auto result = WaitForSingleObject(info->process.get(),100);
             if (result == WAIT_OBJECT_0) {
-                if (restartPid(true) == info->pid && equal(contained(workspace_,info->path),info->path))
-                    info->retire();
+                if (restartPid(true)==info->pid && equal(contained(workspace_,info->path),info->path) &&
+                    info->retire() && info->documents)
+                    refreshDocuments(installRoot_,*info->documents,cancelled_);
                 return;
             }
             if (result != WAIT_TIMEOUT) return;
         }
     } catch (...) {
-        // Keep the file if the completed receipt cannot be verified.
+        // Never invalidate a successful installation over a document refresh.
     }
 }
 std::optional<Pending> Manager::pending() const {

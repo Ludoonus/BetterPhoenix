@@ -421,13 +421,15 @@ inline bool imageValue(const std::string& text,unsigned depth) {
     return bp::css::readGradient(text,[&](std::string_view token) -> std::optional<bp::css::Color> {
         if (value("color",std::string(token),depth+1).empty()) return {};
         return bp::css::Color{};
-    },[](std::string_view token) {
+    },[](std::string_view token,bool radial) {
         if (!token.starts_with("var(") || !token.ends_with(')')) return false;
         const auto arguments=token.substr(4,token.size()-5);
         const auto comma=arguments.find(',');
         if (comma==arguments.npos || !variable(bp::css::trimToken(arguments.substr(0,comma)))) return false;
+        const auto fallback=bp::css::trimToken(arguments.substr(comma+1));
         bp::css::Gradient direction;
-        return bp::css::gradientDirection(bp::css::trimToken(arguments.substr(comma+1)),direction);
+        if (radial) return bp::css::radialShape(fallback,direction.radial.emplace());
+        return bp::css::gradientDirection(fallback,direction);
     }).has_value();
 }
 
@@ -487,7 +489,7 @@ inline bool borderValue(std::string_view key,std::string_view input,unsigned dep
 // A shadow list can also come from a custom property. Keep var() calls
 // until the worker knows the element, its inherited ink and font size.
 // Check nested fallbacks here and check the resolved list again at paint.
-inline bool shadowValue(std::string_view input,unsigned depth,bool fragment=false) {
+inline bool shadowValue(std::string_view input,unsigned depth,bool fragment=false,bool text=false) {
     if (input.empty() || input.size()>512 || depth>12) return false;
     if (phoenix_theme::LowerAscii(std::string(input))=="none") return true;
     std::array<std::string_view,4> layers{};
@@ -506,20 +508,20 @@ inline bool shadowValue(std::string_view input,unsigned depth,bool fragment=fals
                 const auto arg=part.substr(4,part.size()-5);
                 const auto comma=arg.find(',');
                 if (!variable(bp::css::trimToken(arg.substr(0,comma)))) return false;
-                if (comma!=arg.npos && !shadowValue(bp::css::trimToken(arg.substr(comma+1)),depth+1,true))
+                if (comma!=arg.npos && !shadowValue(bp::css::trimToken(arg.substr(comma+1)),depth+1,true,text))
                     return false;
                 dynamic=true;
                 continue;
             }
             const auto lower=phoenix_theme::LowerAscii(std::string(part));
             if (lower=="inset") {
-                if (inset) return false;
+                if (text || inset) return false;
                 inset=true;
             } else if (lower=="currentcolor" || !color(std::string(part),depth+1).empty()) {
                 if (ink) return false;
                 ink=true;
             } else {
-                if (ended || ++lengths>4) return false;
+                if (ended || ++lengths>(text ? 3u : 4u)) return false;
                 std::string_view number=lower;
                 if (number.starts_with('+')) number.remove_prefix(1);
                 if (number.empty() || number.starts_with('+') || (lower[0]=='+' && number[0]=='-')) return false;
@@ -531,7 +533,7 @@ inline bool shadowValue(std::string_view input,unsigned depth,bool fragment=fals
                 const std::string_view unit(parsed.ptr,end);
                 if (unit!="px" && unit!="em" && unit!="rem" && unit!="vw" && unit!="vh" &&
                     unit!="vmin" && unit!="vmax" && (!unit.empty() || n!=0)) return false;
-                if (lengths==3 && !dynamic && !fragment && (n<0 || (unit=="px" && n>128))) return false;
+                if (lengths==3 && !dynamic && !fragment && (n<0 || (unit=="px" && n>(text ? 32 : 128)))) return false;
                 continue;
             }
             ended=lengths!=0;
@@ -591,7 +593,8 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
             text=="pre-line" || text=="break-spaces" ? text : "";
     if (key=="font-family") return bp::css::fonts::Families{}.read(text,true) ? text : "";
     if (key=="font-style") return text=="normal" || text=="italic" || text=="oblique" ? text : "";
-    if (key=="box-shadow") return shadowValue(text,depth) ? text : "";
+    if (key=="box-shadow" || key=="text-shadow")
+        return shadowValue(text,depth,false,key=="text-shadow") ? text : "";
     if (key.starts_with("border") && key!="border-radius") return borderValue(key,text,depth) ? text : "";
     if (key=="top" || key=="right" || key=="bottom" || key=="left")
         return (text=="auto" || length(text)) ? text : "";
@@ -647,7 +650,8 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     if ((custom || image || key=="background") && imageValue(text,depth)) return text;
     if (image) return {};
     bp::css::Gradient direction;
-    if (custom && bp::css::gradientDirection(text,direction)) return text;
+    if (custom && (bp::css::gradientDirection(text,direction) ||
+                   bp::css::radialShape(text,direction.radial.emplace()))) return text;
     if (custom || ink) {
         const auto normalized=color(text,depth);
         if (!normalized.empty() || ink) return normalized;

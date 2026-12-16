@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "js_compat.hpp"
+#include "viewport_pointer.hpp"
 #include "../../asset_digest.hpp"
 #include "../plugin_store.hpp"
 #include "../package_files.hpp"
@@ -177,6 +178,7 @@ struct JsCompatRuntime::Impl {
     uint32_t nextFrame = 0;
     std::vector<Frame> frames;
     JSValue mouseCallback = JS_UNDEFINED;
+    ViewportPointer viewportPointer;
     JSValue tree = JS_UNDEFINED;
     panel::Value spriteStyle() {
         budget(10);
@@ -235,6 +237,7 @@ struct JsCompatRuntime::Impl {
     panel::LayerMotion::Edge slotEdge=panel::LayerMotion::Edge::origin;
     sprite::Frame lastSprite{};
     std::unique_ptr<panel::GlyphMasks> glyphs;
+    std::unique_ptr<panel::RadialCache> radial;
     panel::GlyphMasks::Frame lastGlyphs,pendingGlyphs;
 
     int layerWidth = 0, layerHeight = 0;
@@ -384,8 +387,8 @@ struct JsCompatRuntime::Impl {
         const auto range=editor.takeSelection();
         if (!range || !dialogId || !JS_IsObject(panelLayout)) return;
         panel::Value fn(context,JS_GetPropertyStr(context,panelLayout,"event"));
-        const auto utf8=wideToNarrow(range->text);
-        panel::Value text(context,JS_NewStringLen(context,utf8.data(),utf8.size()));
+        panel::Value text(context,JS_NewStringUTF16(context,
+            reinterpret_cast<const uint16_t*>(range->text.data()),range->text.size()));
         panel::Value type(context,JS_NewString(context,"selection"));
         JSValue args[]{text.v,JS_NewUint32(context,range->start),type.v,JS_NewUint32(context,range->control),
             range->draftEnd ? JS_NewUint32(context,*range->draftEnd) : JS_UNDEFINED};
@@ -1208,6 +1211,14 @@ JsCompatRuntime* JsCompatRuntime::fromContext(JSContext* ctx) {
     return it == registry().byContext.end() ? nullptr : it->second;
 }
 
+panel::RadialCache* panel::radialCache(JSContext* ctx) {
+    auto* owner=JsCompatRuntime::fromContext(ctx);
+    if (!owner) return nullptr;
+    auto& cache=owner->impl()->radial;
+    if (!cache) cache=std::make_unique<panel::RadialCache>();
+    return cache.get();
+}
+
 // Hand the trusted layout its own plugin's private image resolver.
 // Non-plugin layout contexts have no URL namespace.
 JSValue panel::pictureLoader(JSContext* ctx) {
@@ -1422,6 +1433,31 @@ static JSValue bpPerformanceNow(JSContext* ctx, JSValueConst, int, JSValueConst*
     return JS_NewFloat64(ctx,owner->impl()->frameClock());
 }
 
+// Only this worker’s active native input can service a range request.
+static JSValue bpSetFieldRange(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* self=JsCompatRuntime::fromContext(ctx);
+    if (!self || !self->impl()->dialogId || argc!=4 || !JS_IsNumber(argv[0]) ||
+        !JS_IsNumber(argv[1]) || !JS_IsNumber(argv[2]) || !JS_IsBool(argv[3])) return JS_NULL;
+    uint32_t id{},start{},end{};
+    if (JS_ToUint32(ctx,&id,argv[0])<0 || JS_ToUint32(ctx,&start,argv[1])<0 ||
+        JS_ToUint32(ctx,&end,argv[2])<0) return JS_EXCEPTION;
+    try {
+        auto selection=self->impl()->editor.setSelection(id,start,end,JS_ToBool(ctx,argv[3])!=0);
+        if (!selection || selection->control!=id) return JS_NULL;
+        JSValue result=JS_NewArray(ctx);
+        if (JS_IsException(result)) return result;
+        panel::Value text(ctx,JS_NewStringUTF16(ctx,
+            reinterpret_cast<const uint16_t*>(selection->text.data()),selection->text.size()));
+        if (JS_IsException(text.v) ||
+            JS_SetPropertyUint32(ctx,result,0,JS_NewUint32(ctx,selection->start))<0 ||
+            JS_SetPropertyUint32(ctx,result,1,JS_DupValue(ctx,text.v))<0) {
+            JS_FreeValue(ctx,result);
+            return JS_EXCEPTION;
+        }
+        return result;
+    } catch (...) { return JS_ThrowInternalError(ctx,"Could not select text in the active field"); }
+}
+
 static JSValue bpRequestAnimationFrame(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* self = JsCompatRuntime::fromContext(ctx);
     if (!self) return JS_ThrowInternalError(ctx, "requestAnimationFrame: unknown runtime context");
@@ -1526,6 +1562,7 @@ static JSValue bpAddEventListener(JSContext* ctx, JSValueConst, int argc, JSValu
         JS_DupValue(ctx, (JSValue)argv[1]);
         JS_FreeValue(ctx, self->impl()->mouseCallback);
         self->impl()->mouseCallback = argv[1];
+        self->impl()->viewportPointer.reset();
     }
     if (name) JS_FreeCString(ctx, name);
     return JS_UNDEFINED;
@@ -1538,6 +1575,7 @@ static JSValue bpRemoveEventListener(JSContext* ctx, JSValueConst, int argc, JSV
     if (JS_IsStrictEqual(ctx,callback,argv[1])) {
         JS_FreeValue(ctx,callback);
         callback = JS_UNDEFINED;
+        self->impl()->viewportPointer.reset();
     }
     return JS_UNDEFINED;
 }
@@ -2964,6 +3002,8 @@ bool JsCompatRuntime::start(Prepare prepare) {
     JS_SetPropertyStr(i->context, win, "matchMedia",
         JS_NewCFunction(i->context, bpMatchMedia, "matchMedia", 1));
     JS_SetPropertyStr(i->context, i->global, "matchMedia", JS_GetPropertyStr(i->context, win, "matchMedia"));
+    JS_SetPropertyStr(i->context, doc, "bpSetFieldRange",
+        JS_NewCFunction(i->context, bpSetFieldRange, "setSelectionRange", 4));
     JS_SetPropertyStr(i->context, doc, "createElement",
         JS_NewCFunction(i->context, bpCreateElementV2, "createElement", 0));
     JS_SetPropertyStr(i->context, doc, "addEventListener",
@@ -3712,6 +3752,7 @@ void JsCompatRuntime::tick() {
         }
     }
     const bool visible=visibleClient(client);
+    if (!visible) i->viewportPointer.reset();
     if (!i->publishWindow(client,visible)) {
         lastError_=L"Window state listener failed.";
         return;
@@ -3830,24 +3871,17 @@ void JsCompatRuntime::tick() {
         i->panelDirty=true;
     }
 
-    // BD fires document mousemove only while the cursor is inside the
-    // viewport, with viewport-relative coordinates. Sampling the global
-    // cursor every tick made the plugin chase the pointer off-window, so
-    // the clipped cat blinked out and jumped. Dispatch only inside bounds.
-    if (!i->settingsOnly && !JS_IsUndefined(i->mouseCallback)) {
-        POINT cursor{};
-        GetCursorPos(&cursor);
-        POINT local = cursor;
-        bool insideViewport = true;
-        if (client && IsWindow(client)) {
-            ScreenToClient(client, &local);
-            insideViewport = local.x >= 0 && local.y >= 0 && local.x < width && local.y < height;
-        }
-        if (insideViewport && (!i->overlay || GetAncestor(WindowFromPoint(cursor), GA_ROOT) == client)) {
+    // Only deliver new client-relative positions from a visible window.
+    // A stationary sample must not trigger JavaScript or repaint a panel.
+    if (visible && !i->settingsOnly && !JS_IsUndefined(i->mouseCallback)) {
+        ViewportPointer::Sample sample;
+        if (i->viewportPointer.read(client,i->overlay,width,height,sample)) {
             i->panelDirty = true;
             JSValue event = JS_NewObject(i->context);
-            JS_SetPropertyStr(i->context, event, "clientX", JS_NewInt32(i->context, local.x));
-            JS_SetPropertyStr(i->context, event, "clientY", JS_NewInt32(i->context, local.y));
+            JS_SetPropertyStr(i->context, event, "clientX", JS_NewInt32(i->context, sample.local.x));
+            JS_SetPropertyStr(i->context, event, "clientY", JS_NewInt32(i->context, sample.local.y));
+            JS_SetPropertyStr(i->context, event, "movementX", JS_NewInt32(i->context, sample.movement.x));
+            JS_SetPropertyStr(i->context, event, "movementY", JS_NewInt32(i->context, sample.movement.y));
             JSValue argv[1] = { event };
             // A once listener can unregister the native callback during dispatch.
             panel::Value callback(i->context,JS_DupValue(i->context,i->mouseCallback));
@@ -4364,6 +4398,7 @@ void JsCompatRuntime::stop() {
     auto* i = impl_;
     i->resetVoice();
     i->motionDue=false;
+    i->radial.reset();
     i->glyphs.reset();
     i->lastGlyphs.reset();
     i->pendingGlyphs.reset();
@@ -4429,6 +4464,7 @@ void JsCompatRuntime::stop() {
         i->panelLayout = JS_UNDEFINED;
         JS_FreeValue(i->context, i->global);
         i->mouseCallback = JS_UNDEFINED;
+        i->viewportPointer.reset();
         i->tree = JS_UNDEFINED;
         i->lifecycle = JS_UNDEFINED;
         i->global = JS_UNDEFINED;

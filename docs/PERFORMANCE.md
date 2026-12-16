@@ -2,6 +2,10 @@
 
 The developer build includes a [read-only process sampler](../native/probe/manager_idle.cpp). It measures processes you select. It does not restart Discord, enable a plugin, change the theme or send input. The sampler and these scripts are development tools. Users of the portable ZIP do not need them.
 
+## Native field styling
+
+A development build on Phoenix 2.0.101321 used two Quick CSS rules to draw edges on the current page and a text field. All 24 control checks found both targets. The manager averaged 0.129% of one logical core and 3.86 MiB median private memory over 302 seconds after a 60-second warmup. This reading includes the Windows accessibility queries. The sampler counted 5,589,528 bytes of process writes. That counter includes communication between processes and cannot establish how much data reached disk. This run excluded Discord and did not use a paired stock baseline.
+
 ## Windows release check for v0.1.41
 
 The [published Windows ZIP](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.41) updated an extracted v0.1.40 profile through GitHub Releases. All eight replaced files matched their expected hashes and the test checked 17 retained items. The manager alone averaged **0.083% of one logical core** over 302 seconds after a 60-second warmup. Median private memory was **2.44 MiB**. The sampler counted zero read and write bytes.

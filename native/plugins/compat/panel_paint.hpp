@@ -13,6 +13,8 @@
 #include "../../css_font.hpp"
 #include "panel_tooltip.hpp"
 #include "panel_shadow.hpp"
+#include "panel_text_shadow.hpp"
+#include "panel_radial.hpp"
 #include "svg_arc.hpp"
 #include "../music.hpp"
 #include "../../../vendor/quickjs-ng/quickjs.h"
@@ -375,6 +377,26 @@ inline void fillBorder(Gdiplus::Graphics& g,const Gdiplus::RectF& r,const Value&
     g.SetPixelOffsetMode(before);
 }
 
+RadialCache* radialCache(JSContext* ctx);
+
+inline void fillRadial(Gdiplus::Graphics& g,const Gdiplus::RectF& rect,float radius,RadialCache::Image& tile) {
+    using namespace Gdiplus;
+    const auto w=static_cast<INT>(tile.width),h=static_cast<INT>(tile.height);
+    Bitmap image(w,h,w*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(tile.pixels.data()));
+    if (image.GetLastStatus()!=Ok) return;
+    ImageAttributes attr;
+    attr.SetWrapMode(WrapModeTileFlipXY);
+    TextureBrush texture(&image,RectF(0,0,static_cast<float>(w),static_cast<float>(h)),&attr);
+    Matrix mapping(rect.Width/w,0,0,rect.Height/h,rect.X,rect.Y);
+    if (texture.GetLastStatus()!=Ok || texture.SetTransform(&mapping)!=Ok) return;
+    GraphicsPath shape;
+    rounded(shape,rect,radius);
+    const auto before=g.GetPixelOffsetMode();
+    g.SetPixelOffsetMode(PixelOffsetModeHalf);
+    g.FillPath(&texture,&shape);
+    g.SetPixelOffsetMode(before);
+}
+
 // GDI+ interpolates straight colors. Split alpha-varying segments using
 // premultiplied CSS samples and preserve both sides of a hard color stop.
 inline void fillGradient(Gdiplus::Graphics& g,const Gdiplus::RectF& rect,float radius,const bp::css::Gradient& gradient) {
@@ -492,13 +514,23 @@ inline void localPicture(Gdiplus::Graphics& g,const Gdiplus::RectF& box,const Va
         imageBox(g,box,op,image,data.number(0),data.number(1));
 }
 
-inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cover, uint32_t kind,bool drawMask=false) {
+inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cover, uint32_t kind,bool drawMask=false,
+                 float scaleFactor=1.f,RadialCache::Frame* radialBudget=nullptr) {
     using namespace Gdiplus;
     const RectF rect(drawMask ? 1.f : op.number(1),drawMask ? 1.f : op.number(2),op.number(3),op.number(4));
     if (!(rect.Width > 0 && rect.Height > 0)) return;
     if (kind==7) { fillBorder(g,rect,op); return; }
     if (kind==6) {
-        if (const auto fill=bp::css::gradient(op.at(7).text())) fillGradient(g,rect,op.number(6),*fill);
+        const auto key=op.at(7).text();
+        const auto fill=bp::css::gradient(key);
+        if (!fill) return;
+        const auto radius=op.number(6);
+        if (!fill->radial) fillGradient(g,rect,radius,*fill);
+        else if (radialBudget) {
+            if (auto cache=radialCache(op.c))
+                if (auto tile=cache->image(key,*fill,rect.Width,rect.Height,scaleFactor,*radialBudget))
+                    fillRadial(g,rect,radius,*tile);
+        }
         return;
     }
     SolidBrush brush(Color(drawMask ? 0xffffffffu : op.at(5).u32()));
@@ -754,6 +786,9 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
     std::vector<SavedClip> clips;
     shadow::Clip visible{0,0,width,h};
     shadow::Frame shadows;
+    shadow::TextFrame textShadows;
+    RadialCache::Frame radialBudget;
+    radialBudget.layers=frame.at(9).u32();
     size_t budget = 16 * 1024 * 1024;
     for (uint32_t i = 0; i < count; i++) {
         const auto op = ops.at(i);
@@ -814,7 +849,21 @@ inline bool paint(JSContext* ctx, JSValue renderer, int available, const music::
                         out[dst+j]*group.alpha+127)/255);
             }
             groups.pop_back();
-        } else draw(g, op, cover, kind);
+        } else if (kind==12) {
+            const auto layers=op.at(16);
+            const auto size=layers.get("length").u32();
+            if (size && size<=4 && textShadows.pixels) {
+                const shadow::Box box{op.number(1),op.number(2),op.number(3),op.number(4)};
+                g.Flush(Gdiplus::FlushIntentionSync);
+                for (uint32_t n=0;n<size;++n) {
+                    const auto layer=layers.at(n);
+                    textShadows.layer(out.data(),width,visible,box,op.number(15),scale,
+                        layer.at(0).u32(),layer.number(1),layer.number(2),layer.number(3),
+                        [&](Gdiplus::Graphics& mask){ draw(mask,op,nullptr,1,true); });
+                }
+            }
+            draw(g,op,cover,1);
+        } else draw(g, op, cover, kind, false, scale, &radialBudget);
     }
     if (!groups.empty() || !clips.empty()) return false;
     if (animating) *animating = frame.at(3).u32() != 0;

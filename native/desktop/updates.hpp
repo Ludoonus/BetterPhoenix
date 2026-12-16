@@ -34,7 +34,8 @@ Manifest parseManifest(const std::string& document, const Release& release);
 fs::path validateInstallPath(const fs::path& installRoot, const std::string& relative);
 void verifyFile(const fs::path& path, const File& expected);
 // All I/O methods are synchronous: call check/stage/pending on the UI worker.
-// Only the eight fixed distribution files are writable by the updater.
+// The helper replaces eight fixed distribution files. A verified restarted
+// manager can also refresh the generated portable manifest and setup guide.
 class Manager {
 public:
     Manager(fs::path workspace, fs::path installRoot, std::string currentVersion, Fetch fetch = {});

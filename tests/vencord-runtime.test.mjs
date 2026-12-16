@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { registerHostAliases } from '../scripts/vencord-aliases.mjs';
-import { catalogHeader, inventory } from '../scripts/lib/vencord-runtime-probe.mjs';
+import { catalogHeader, inventory, verifyInventory } from '../scripts/lib/vencord-runtime-probe.mjs';
 import { formatDuration } from '../native/plugins/compat/vencord/utils-text.js';
 
 test('standalone @utils/text uses the same clock boundaries as the full repository', () => {
@@ -64,6 +64,19 @@ test('worker inventory separates entry, activation, shutdown, active settings, c
     'three\tpass\tpass\tfailed\tno-visible-fields\t0\tpartial\tCleanup failed',
     'four\tpass\tpass\tpass\tavailable\t2\tcontrols\t-'
   ]);
+});
+
+test('worker drift retains the native setup stage for only the changed editors', () => {
+  const previous = 'folder\tconfiguration\nfirst\tcontrols\nsecond\tcontrols\n';
+  const actual = previous.replace('second\tcontrols', 'second\terror');
+  const diagnostics = 'Configuration first failed at evaluation.\r\nConfiguration second failed at accessibility.\r\n';
+  assert.doesNotThrow(() => verifyInventory(previous, previous, diagnostics));
+  assert.throws(() => verifyInventory(actual, previous, diagnostics), error => {
+    assert.match(error.message, /second\terror\nConfiguration second failed at accessibility\./);
+    assert.doesNotMatch(error.message, /first/);
+    return true;
+  });
+  assert.throws(() => verifyInventory(actual, previous), /second\terror/);
 });
 
 test('worker inventory rejects missing, repeated, unknown and inconsistent observations', () => {

@@ -8,7 +8,7 @@
         picker.lpstrFilter=filter;
         picker.lpstrFile=files.data();
         picker.nMaxFile=static_cast<DWORD>(files.size());
-        picker.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER|
+        picker.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER|OFN_DONTADDTORECENT|
                      (multiple ? OFN_ALLOWMULTISELECT : 0);
         if (!GetOpenFileNameW(&picker)) {
             const auto error=CommDlgExtendedError();

@@ -26,6 +26,12 @@ After updating, [reconnect from the updated app](GETTING_STARTED.md#2-connect) t
 
 Theme documents, images, source files and Discord's installation are outside the replacement list. The workspace and installed app must be on the same physical volume so staging and rollback stay on the chosen project drive.
 
+### Check your installed version
+
+Open **Updates** in BetterPhoenix to see the running version. Older releases can leave the original ZIP version in `README-PORTABLE.txt` and `betterphoenix-update.json` after all eight program and notice files have updated.
+
+Starting with v0.1.43, a verified restart after a ZIP update also refreshes those generated files. The manager checks the installed files against the staged inventory before replacing a recognized older manifest. It updates only recognized, unedited setup guides. An edited guide, a file lock or an unrecognized document may leave an older copy in the folder. Your portable marker, themes, plugins and settings stay in place.
+
 ## Release contract
 
 The [release workflow](../.github/workflows/release.yml) verifies the tag, builds the native app, rehearses updates and publishes one ZIP. Its release notes include the SHA-256. A normal push to main does not publish a release.

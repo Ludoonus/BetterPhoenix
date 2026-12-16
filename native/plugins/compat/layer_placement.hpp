@@ -21,7 +21,10 @@ inline bool placeLayer(HWND overlay, HWND client, POINT target, bool moved, bool
     HWND before = GetWindow(client, GW_HWNDPREV);
     HWND sibling = before;
     for (unsigned n = 0; sibling && (front || sibling != overlay) && n < 64; ++n) {
-        if (!belongsToClient(sibling,client)) break;
+        // A hidden tool window between workers neither occupies a slot
+        // nor sets a promotion boundary. Keep the first visible outsider
+        // above every layer, including a newly opened modal.
+        if (IsWindowVisible(sibling) && !belongsToClient(sibling,client)) break;
         sibling = GetWindow(sibling, GW_HWNDPREV);
     }
     // Promote once on open, only within this client's contiguous group.

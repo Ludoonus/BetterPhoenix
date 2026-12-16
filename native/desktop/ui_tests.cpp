@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "navigation_target.hpp"
+#include "navigation_fields.hpp"
 #include "../plugins/compat/titlebar_anchor.hpp"
 #include "foreground_shortcut_tests.hpp"
 #include "desktop_session.hpp"
@@ -548,6 +548,8 @@ void selectRestore(OwnedApp& app,WPARAM key) {
     if (key!=VK_ESCAPE) press(VK_RETURN);
     wait(app,[&]{return !popup();},"Restore options stayed open");
 }
+
+#include "css_watch_tests.inc"
 
 void verifyPersonalColors(const fs::path& exe,const fs::path& parent) {
     const auto root=parent/L"Color choices";
@@ -2198,7 +2200,7 @@ module.exports={start(){},stop(){}};
     std::cout<<"PASS live original theme shortcut native form, save, restart, outline, peer isolation and file identity\n";
 }
 
-void verifyCurrentLink(const fs::path& exe,bool shortcuts=false) {
+void verifyCurrentLink(const fs::path& exe,bool shortcuts=false,bool fields=false) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const auto folder=exe.parent_path(),profile=folder/(shortcuts ? L"shortcut-test" : L"outline-test");
     require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
@@ -2307,6 +2309,48 @@ void verifyCurrentLink(const fs::path& exe,bool shortcuts=false) {
     std::puts("PASS live current link left and right edges, shorthand, independent reset and click-through");
     edit(L"");
     wait(app,[&]{return !layer() && pixel(edge)==baseline;},"Clear CSS left an outline or changed the original pixel");
+    if (fields) {
+        navigation::FieldReader controls;
+        require(controls.open(),"Could not initialize native text field detection");
+        const auto measured=controls.read(client,target.pid,view,true,GetTickCount64());
+        const auto field=measured.front().area;
+        require(!IsRectEmpty(&field) && field.right-field.left>32 && field.bottom-field.top>12,
+            "Expose a visible, enabled, non-password edit field in Phoenix");
+        const POINT line{(field.left+field.right)/2,field.bottom-1},center=point(field,8);
+        const auto first=pixel(line),content=pixel(center);
+        require(WindowFromPoint(line)==client && WindowFromPoint(center)==client &&
+            first!=leftPink && first!=blue && content!=CLR_INVALID && first!=CLR_INVALID,
+            "Expose a stable text field without covering the other test controls");
+        const auto fieldWindow=[&] {
+            HWND w{};
+            while ((w=FindWindowExW(nullptr,w,L"Static",L"BetterPhoenix.TextField"))) {
+                DWORD pid{};
+                RECT box{};
+                if (GetWindowThreadProcessId(w,&pid) && pid==app.pid && GetWindowRect(w,&box) &&
+                    EqualRect(&field,&box)) return w;
+            }
+            return HWND{};
+        };
+        edit(L"[role='textbox']{border-bottom:2px solid #f777a0;}"
+             L"[aria-current=page]{border-left:2px solid #28cf86;}");
+        wait(app,[&]{return layer() && fieldWindow() && pixel(line)==leftPink && pixel(edge)==ink;},
+            "Text field and link were not painted together",6000);
+        const auto liveField=fieldWindow();
+        const auto flags=GetWindowLongPtrW(liveField,GWL_EXSTYLE);
+        require((flags&passive)==passive && GetPropW(liveField,L"BetterPhoenix.NavigationClient")==client &&
+            WindowFromPoint(line)==client && WindowFromPoint(center)==client && pixel(center)==content &&
+            pixel(other)==neighbor && pixel(inside)==interior,"Text field border affected input, contents or neighbor");
+        edit(L":root{--ink:#5380f5;}[role=textbox]{outline:2px solid var(--ink);}");
+        wait(app,[&]{return fieldWindow() && pixel(line)==blue && pixel(edge)==baseline && !layer();},
+            "Text field did not remain independently styled when the link style was removed");
+        const auto again=controls.read(client,target.pid,view,false,GetTickCount64());
+        require(EqualRect(&field,&again.front().area) && WindowFromPoint(line)==client && pixel(center)==content,
+            "Text field moved, captured input or modified its contents");
+        edit(L"");
+        wait(app,[&]{return !fieldWindow() && pixel(line)==first && !layer() && pixel(edge)==baseline;},
+            "A cleared text field style left a surface behind");
+        std::puts("PASS live textbox and page edges together, independent color, click-through and cleanup");
+    }
     close(app);
     require(model.load().quickCss.empty(),"Preview wrote to the test profile");
     auto theme=model.load();
@@ -2472,9 +2516,41 @@ void typeOwnedField(OwnedApp& app,DWORD pid,HWND dialog,const wchar_t* value) {
 }
 #include "configuration_tests.inc"
 
+void checkSelectionShortcut(OwnedApp& app,const fs::path& installed) {
+    const Model model(installed.parent_path().parent_path());
+    require(model.loadShortcuts().empty(),"Selection shortcut must be opt-in");
+    click(app,880);
+    const auto list=control(app,882),action=control(app,883);
+    wait(app,[&]{return IsWindowVisible(list) && IsWindowVisible(action);},"No selection permission controls");
+    const auto count=send(list,CB_GETCOUNT);
+    int row=-1;
+    for (int i=1;i<count;++i) if (send(list,CB_GETITEMDATA,i)==VK_F24) row=i;
+    require(row>0,"Selection shortcut unavailable");
+    send(list,CB_SETCURSEL,row);
+    send(app.window,WM_COMMAND,MAKEWPARAM(882,CBN_SELCHANGE),reinterpret_cast<LPARAM>(list));
+    require(IsWindowEnabled(action) && text(action)==L"Allow in Phoenix","F24 selection permission unavailable");
+    answerPrompt(app,883,L"Allow Phoenix shortcut",L"review selected text",IDNO);
+    require(model.loadShortcuts().empty(),"Declined selection permission persisted");
+    answerPrompt(app,883,L"Allow Phoenix shortcut",L"approve each excerpt",IDYES);
+    wait(app,[&]{return send(list,CB_GETCURSEL)==row && text(action)==L"Remove shortcut";},
+        "Selection approval was not saved");
+    const auto saved=model.loadShortcuts();
+    require(saved.size()==1 && saved.contains(VK_F24) && saved.at(VK_F24).selection &&
+        saved.at(VK_F24).digest==model.shortcutSource(installed),
+        "Selection approval must be specific to the installed file and action");
+    click(app,883);
+    wait(app,[&]{return text(action)==L"Allow in Phoenix" && model.loadShortcuts().empty();},
+        "Failed to remove selection approval");
+    click(app,830);
+    wait(app,[&]{return IsWindowVisible(control(app,863)) && text(control(app,863))==L"Open draft";},
+        "Removing the shortcut removed the local draft");
+    std::puts("PASS selected text permission decline, exact source, consent and removal without reading Phoenix");
+}
+
 // Send input only to the editor and menu of this freshly started
 // worker. Leave its second menu up while disabling the add-on.
-void checkSelectionPopup(OwnedApp& app,const fs::path& exe,HWND client,const auto& choice,bool submenu) {
+void checkSelectionPopup(OwnedApp& app,const fs::path& exe,HWND client,const auto& choice,bool submenu,
+                         const fs::path& installed) {
     wait(app,[&]{return text(control(app,701))==L"Plugins ready";},"No native selection host");
     click(app,811);
     wait(app,[&]{return IsWindowVisible(control(app,863)) && text(control(app,863))==L"Open draft";},
@@ -2482,6 +2558,7 @@ void checkSelectionPopup(OwnedApp& app,const fs::path& exe,HWND client,const aut
     auto selectionWorkers=workers(app,exe);
     require(selectionWorkers.size()==1,"Expected one selection worker");
     const auto selectionPid=GetProcessId(selectionWorkers.front().get());
+    checkSelectionShortcut(app,installed);
     click(app,863);
     HWND selectionDialog{};
     wait(app,[&] {
@@ -2536,7 +2613,7 @@ void checkSelectionPopup(OwnedApp& app,const fs::path& exe,HWND client,const aut
 
 void verifyLiveTextActions(const fs::path& exe) {
     const auto folder=exe.parent_path(), data=folder/L"data";
-    const auto original=folder/L"ADifferentSearch.plugin.js", installed=data/L"plugins/ADifferentSearch.plugin.js";
+    const auto original=folder/L"ADifferentSearch.plugin.js", installed=data/L"plugins"/L"ADifferentSearch.plugin.js";
     require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
         fs::is_regular_file(folder/L"portable.flag") && fs::is_regular_file(original) &&
         pluginBytes(installed)==pluginBytes(original),"Expected a clean package with an unchanged text action");
@@ -2548,7 +2625,7 @@ void verifyLiveTextActions(const fs::path& exe) {
     send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"ADifferentSearch"));
     require(send(control(app,810),LB_GETCOUNT)==1 && text(control(app,811))==L"Enable" && workers(app,exe).empty(),
         "Expected the original text action to start disabled");
-    checkSelectionPopup(app,exe,client,choice,false);
+    checkSelectionPopup(app,exe,client,choice,false,installed);
     close(app);
     require(pluginBytes(installed)==pluginBytes(original),"The installed plugin was changed");
     std::puts("PASS live BetterDiscord text selection, direct draft, focus return and disable with menu open");
@@ -2695,13 +2772,13 @@ void verifyLiveCommands(const fs::path& exe) {
     std::puts("PASS direct local draft open, original preview action, close, reopen and worker retirement");
     // Use a second worker process to exercise focus across real popup
     // windows. Only enter synthetic text and dismiss the submenu.
-    const auto selectionFile=data/L"plugins/vc-ReplaceGoogleSearch.vencord.js";
+    const auto selectionFile=data/L"plugins"/L"vc-ReplaceGoogleSearch.vencord.js";
     require(!fs::exists(selectionFile),"Use a fresh selection profile");
     launch(app,exe,{},{},archive,PluginWindows::Automatic);
     wait(app,[&]{return IsWindowVisible(control(app,826));},"Missing selection archive");
     chooseFromZip(app,L"replaceGoogleSearch");
     const auto originalSelection=pluginBytes(selectionFile);
-    checkSelectionPopup(app,exe,client,choice,true);
+    checkSelectionPopup(app,exe,client,choice,true,selectionFile);
     close(app);
     require(pluginBytes(selectionFile)==originalSelection && repository::verified(pluginBytes(archive)),
         "Opening a menu changed the source");
@@ -3125,6 +3202,7 @@ int wmain(int argc, wchar_t** argv) {
             verifyManagedMusic(executable, std::stoul(inputWorkspace.wstring().substr(16)));
             return 0;
         }
+        if (inputWorkspace==L"--live-watch-css") { css_file_test::run(executable); return 0; }
         if (inputWorkspace==L"--measure-startup") {
             const auto profile=fs::current_path()/L"owned-startup";
             require(fs::create_directory(profile),"Use an empty folder for startup measurements");
@@ -3163,7 +3241,9 @@ int wmain(int argc, wchar_t** argv) {
             verifyCurrentLink(executable,true);
             return 0;
         }
-        if (inputWorkspace==L"--live-navigation") { verifyCurrentLink(executable); return 0; }
+        if (inputWorkspace==L"--live-navigation" || inputWorkspace==L"--live-text-fields") {
+            verifyCurrentLink(executable,false,inputWorkspace==L"--live-text-fields"); return 0;
+        }
         if (inputWorkspace==L"--live-plugins") { verifyLivePlugins(executable); return 0; }
         if (inputWorkspace==L"--configure-bd") { verifyDisabledDemo(executable); return 0; }
         if (inputWorkspace==L"--configure-plugins") { verifyConfiguration(executable); return 0; }

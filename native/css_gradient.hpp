@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include "css_color.hpp"
+#include "css_radial.hpp"
 #include <limits>
 
 // A single image, evaluated after custom property substitution. Keep the same
@@ -14,6 +14,7 @@ struct Gradient {
     unsigned count{};
     double x=0,y=1;
     bool corner=false;
+    std::optional<Radial> radial;
 
     // Project the box onto the gradient line. A CSS corner is perpendicular
     // to the line connecting the two adjacent corners of a non-square box.
@@ -72,14 +73,18 @@ inline bool gradientDirection(std::string_view value,Gradient& result) {
 
 template<class ReadColor,class DynamicDirection>
 inline std::optional<Gradient> readGradient(std::string_view value,ReadColor readColor,DynamicDirection dynamicDirection) {
-    constexpr std::string_view prefix="linear-gradient(";
-    if (value.size()>512 || value.size()<=prefix.size() || !value.ends_with(')') ||
-        phoenix_theme::LowerAscii(std::string(value.substr(0,prefix.size())))!=prefix) return {};
+    constexpr std::string_view linear="linear-gradient(",radial="radial-gradient(";
+    static_assert(linear.size()==radial.size());
+    if (value.size()>512 || value.size()<=linear.size() || !value.ends_with(')')) return {};
+    const auto prefix=phoenix_theme::LowerAscii(std::string(value.substr(0,linear.size())));
+    if (prefix!=linear && prefix!=radial) return {};
     std::array<std::string_view,Gradient::limit+1> parts{};
     const auto count=splitArguments(value.substr(prefix.size(),value.size()-prefix.size()-1),parts);
     if (count<2) return {};
     Gradient result;
-    const bool direction=gradientDirection(parts[0],result) || dynamicDirection(parts[0]);
+    if (prefix==radial) result.radial.emplace();
+    const bool direction=(result.radial ? radialShape(parts[0],*result.radial) :
+        gradientDirection(parts[0],result)) || dynamicDirection(parts[0],result.radial.has_value());
     if (count<2u+direction) return {};
     for (size_t i=direction;i<count;++i) {
         auto token=parts[i];
@@ -119,6 +124,6 @@ inline std::optional<Gradient> readGradient(std::string_view value,ReadColor rea
 
 inline std::optional<Gradient> gradient(std::string_view value) {
     return readGradient(trimToken(value),[](std::string_view token) { return parse(std::string(token)); },
-                        [](std::string_view) { return false; });
+                        [](std::string_view,bool) { return false; });
 }
 } // namespace bp::css

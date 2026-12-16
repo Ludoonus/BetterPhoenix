@@ -47,7 +47,8 @@ class Reader {
     Ptr<IUIAutomationTreeWalker> walker_;
     Element current_;
 
-    bool visible(IUIAutomationElement* item,DWORD pid,const RECT& view,RECT& bounds) const {
+public:
+    static bool visible(IUIAutomationElement* item,DWORD pid,const RECT& view,RECT& bounds) {
         int owner{};
         BOOL hidden{};
         return SUCCEEDED(item->get_CachedProcessId(&owner)) && static_cast<DWORD>(owner)==pid &&
@@ -58,6 +59,7 @@ class Reader {
         BOOL value{};
         return SUCCEEDED(item->get_CachedHasKeyboardFocus(&value)) && value;
     }
+private:
     static bool selected(IUIAutomationElement* item) {
         BSTR state{};
         if (FAILED(item->get_CachedAriaProperties(&state)) || !state) return false;

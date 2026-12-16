@@ -120,13 +120,24 @@ inline bool betterDiscordDialogs(HWND client, const fs::path& workspace) {
     // A second worker already has a surface above this same client.
     HWND peer=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,L"Static",L"",WS_POPUP,
         -30000,-30000,50,50,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    // A newly created tool window may already be immediately above the
+    // client. Inserting a window after itself can succeed without showing it.
     const auto predecessor=GetWindow(client,GW_HWNDPREV);
+    const bool inPlace=peer && predecessor==peer;
+    const HWND peerAfter=inPlace || !predecessor || (GetWindowLongPtrW(predecessor,GWL_EXSTYLE)&WS_EX_TOPMOST)
+        ? HWND_TOP : predecessor;
+    const UINT peerFlags=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW|(inPlace?SWP_NOZORDER:0u);
     if (!peer || !SetPropW(peer,L"BetterPhoenix.ToastClient",client) ||
-        !SetWindowPos(peer,predecessor?predecessor:HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW)) return false;
+        !SetWindowPos(peer,peerAfter,0,0,0,0,peerFlags) || !IsWindowVisible(peer) ||
+        !window_order::directlyBehind(peer,client)) {
+        if (peer) DestroyWindow(peer);
+        return state("visible sibling setup");
+    }
     const bool stacked=centeredDialog(runtime,client,440,r) && window_order::directlyBehind(dialogShade(client),peer);
     RemovePropW(peer,L"BetterPhoenix.ToastClient");
     DestroyWindow(peer);
     {
+        if (!stacked) return state("modal above peer");
         const auto panel=runtime.keyboardPanel(), shade=dialogShade(client);
         // Put a real hidden tool window in the gap. Making the very same
         // window visible must invalidate the order, then hiding it recovers.
@@ -136,7 +147,7 @@ inline bool betterDiscordDialogs(HWND client, const fs::path& workspace) {
             return gap && SetWindowPos(gap,panel,0,0,0,0,
                 SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|flags);
         };
-        const bool checked=stacked && panel && shade && place(SWP_HIDEWINDOW) &&
+        const bool checked=panel && shade && place(SWP_HIDEWINDOW) &&
             GetWindow(panel,GW_HWNDNEXT)==gap && window_order::directlyBehind(panel,shade) &&
             place(SWP_SHOWWINDOW) && window_order::directlyBehind(panel,gap) &&
             !window_order::directlyBehind(panel,shade) && place(SWP_HIDEWINDOW) &&
@@ -145,8 +156,7 @@ inline bool betterDiscordDialogs(HWND client, const fs::path& workspace) {
         if (!checked) return state("hidden and visible neighbor");
         std::puts("PASS dialog order ignores a hidden neighbor and rejects a visible neighbor");
     }
-    if (!stacked ||
-        runtime.debugRun("document.body.childNodes.length===1 && document.querySelector('#child').textContent==='Details 0'")!="true")
+    if (runtime.debugRun("document.body.childNodes.length===1 && document.querySelector('#child').textContent==='Details 0'")!="true")
         return state("initial dialog");
     dialogKey(runtime,VK_TAB);
     dialogKey(runtime,VK_RETURN);

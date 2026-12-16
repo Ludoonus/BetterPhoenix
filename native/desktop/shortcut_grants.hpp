@@ -9,6 +9,7 @@
 namespace bp::shortcuts {
 struct Grant {
     std::wstring plugin,digest;
+    bool selection{}; // Review a selected excerpt instead of dispatching a key.
     bool operator==(const Grant&) const = default;
 };
 using Grants=std::map<WORD,Grant>;

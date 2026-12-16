@@ -4,6 +4,8 @@ BetterPhoenix is a **Windows desktop preview**. Its Windows desktop app runs nat
 
 ## Platform scope
 
+[Watch a local file](GETTING_STARTED.md#watch-a-css-file) while editing Quick CSS in another app. Use [Quick CSS on edit controls](GETTING_STARTED.md#style-text-fields) without granting a plugin any access to their contents. A [separate shortcut](LOCAL_PLUGINS.md#review-selected-text) asks before sharing a selected excerpt with a local draft. The live Discord composer and message history are unavailable.
+
 - **Desktop manager:** precompiled portable Windows 10/11 x64 app from [Releases](https://github.com/Ludoonus/BetterPhoenix/releases); adjacent data is created on first launch. Developer builds use installed MSVC/SDK tools.
 - **Native renderer:** Windows x64 with an available Phoenix client and compatible D3D11 rendering path.
 - **Observed native build:** Phoenix `2.0.101321`; Ember palette observed on its signed-in Friends screen. This does not establish support for every screen or subsequent update.
@@ -16,6 +18,7 @@ BetterPhoenix is a **Windows desktop preview**. Its Windows desktop app runs nat
 | Desktop controls | Native presets, [hex and RGB editing](GETTING_STARTED.md#change-a-theme-color), name, rounding, image picker, drop, paste, undo, opacity, save/export and client discovery | Plugin settings depend on the controls exposed by the addon. [Supported settings](LOCAL_PLUGINS.md#change-plugin-settings) |
 | Eight palette colors | Per-color sources, reversible custom choices and shared plugin variables | The picker sets opaque colors. [CSS supports transparency](GETTING_STARTED.md#panel-and-border-transparency). Phoenix can group elements that share a color or geometry. |
 | Local wallpaper | Full desktop WIC decode; normalized PNG; source-name/dimension metadata; preview | Fit, Fill, drag, Ctrl + arrows and 100–400% zoom. Placement travels in the native configuration. |
+| [Gradient backgrounds](GETTING_STARTED.md#use-a-css-gradient) | Render a linear or radial gradient to a local PNG. Plugin panels use their own live styles. | Single layer with [supported sizes and color stops](VENCORD_COMPAT.md#panel-gradients). |
 | [Theme wallpaper](GETTING_STARTED.md#use-a-theme-background) | Import a supported image from Quick CSS for offline use | Linked stylesheets and remote images require separate approval. Some CSS layouts cannot be reproduced. |
 | [Pressed controls](GETTING_STARTED.md#show-a-pressed-button) | Plugin buttons and menu items respond to the primary pointer. Outer and inset shadows preserve click areas. | [Panel limits](VENCORD_COMPAT.md#shadows-and-pressed-controls) apply. Phoenix controls retain their own styles. |
 | [Plugin notices](VENCORD_COMPAT.md#notices) | Text, buttons, dismissal and timeouts in a native panel | Standalone notices stack down from the top. Explicitly positioned content can still overlap them. |

@@ -72,12 +72,36 @@ try {
   await verifyDistribution(temporary);
   const originalPath = path.join(project, '.local', 'theme.json');
   const original = await readFile(originalPath).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
-  if (args.includes('--live-navigation')) {
+  if (args.includes('--live-document-pointer')) {
+    const probe = path.resolve(project, option('--test-dir', 'build/desktop'), 'bd-package-tests.exe');
+    if (await realpath(probe) !== probe || !probe.startsWith(path.join(project, 'build') + path.sep))
+      throw Error('Expected the native plugin probe in the project build directory.');
+    const live = await execute(probe, ['--test-document-pointer'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 15000, maxBuffer: 65536 });
+    if (!live.stdout.includes('PASS live document capture, pointer and mouse order, idle, covered, hidden and re-entry'))
+      throw Error('Missing live document movement evidence.');
+    console.log(live.stdout.trim());
+  }
+  if (args.includes('--live-watch-css')) {
+    const probe = path.resolve(project, option('--test-dir', 'build/desktop'), 'desktop-ui-tests.exe');
+    if (await realpath(probe) !== probe || !probe.startsWith(path.join(project, 'build') + path.sep))
+      throw Error('Expected an unlinked desktop UI probe in the project build directory.');
+    const live = await execute(probe, [path.join(temporary, 'betterphoenix.exe'), '--live-watch-css'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
+    if (!live.stdout.includes('PASS watched CSS picker, refusal, atomic replace, invalid edit, stop, conflict and restart') ||
+        !live.stdout.includes('PASS watched CSS retry after a file lock without a second save'))
+      throw Error('Missing confirmation, recovery or restart evidence for watched CSS.');
+    console.log(live.stdout.trim());
+  }
+  if (args.includes('--live-navigation') || args.includes('--live-text-fields')) {
     const probe = path.resolve(project, option('--test-dir', 'build/desktop'), 'desktop-ui-tests.exe');
     if (await realpath(probe) !== probe || !probe.startsWith(path.join(project, 'build') + path.sep))
       throw Error('Expected the navigation UI probe in the project build directory.');
-    const live = await execute(probe, [path.join(temporary, 'betterphoenix.exe'), '--live-navigation'],
-      { cwd: temporary, env: environment, windowsHide: true, timeout: 35000, maxBuffer: 65536 });
+    const fields = args.includes('--live-text-fields');
+    const live = await execute(probe, [path.join(temporary, 'betterphoenix.exe'), fields ? '--live-text-fields' : '--live-navigation'],
+      { cwd: temporary, env: environment, windowsHide: true, timeout: fields ? 48000 : 35000, maxBuffer: 65536 });
+    if (fields && !live.stdout.includes('PASS live textbox and page edges together, independent color, click-through and cleanup'))
+      throw Error('Missing native text field evidence.');
     if (!live.stdout.includes('PASS live current link left and right edges, shorthand, independent reset and click-through') ||
         !live.stdout.includes('PASS current-page Quick CSS live edge interior peer click-through clear'))
       throw Error('Missing live navigation evidence.');
@@ -426,6 +450,15 @@ try {
       if (!clock.stdout.includes('PASS live Phoenix original StartupTimings registration measured manager events reopen and cleanup'))
         throw Error('Missing active manager settings page or incomplete shutdown.');
       console.log(clock.stdout.trim());
+      const selection = await isolated('selection', 'Vencord.zip', repository);
+      const reviewed = await execute(audit, ['--test-reviewed-selection'],
+        { cwd: selection.folder, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+      if (!reviewed.stdout.includes('PASS native field reader delivers focus changes without a polling timer') ||
+          !reviewed.stdout.includes('PASS native field discovery, cached bounds, focus, password, hidden and disabled exclusion') ||
+          !reviewed.stdout.includes('PASS foreground text selection, password exclusion, full preview, cancel and consent') ||
+          !reviewed.stdout.includes('PASS reviewed selection reached an original packaged draft, rejected duplicates and retired'))
+        throw Error('The reviewed text did not reach the packaged draft worker.');
+      console.log(reviewed.stdout.trim());
       const { folder, manager } = await isolated('commands', 'Vencord.zip', repository);
       const commands = await execute(ui, [manager, '--live-commands'],
         { cwd: folder, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
@@ -433,7 +466,8 @@ try {
         throw Error('Original command registration or local draft verification failed.');
       if (!commands.stdout.includes('PASS direct local draft open, original preview action, close, reopen and worker retirement'))
         throw Error('Draft button and original reply could not be verified.');
-      if (!commands.stdout.includes('PASS live local selection keyboard pointer original submenu focus restore disable and unchanged source'))
+      if (!commands.stdout.includes('PASS selected text permission decline, exact source, consent and removal without reading Phoenix') ||
+          !commands.stdout.includes('PASS live local selection keyboard pointer original submenu focus restore disable and unchanged source'))
         throw Error('Local selection actions did not retire with their worker.');
       console.log(commands.stdout.trim());
     }
@@ -605,7 +639,8 @@ try {
         await install(path.join(folder, entry), manager);
         const live = await execute(ui, [manager, '--live-bd-selection'],
           { cwd: folder, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
-        if (!live.stdout.includes('PASS live BetterDiscord text selection, direct draft, focus return and disable with menu open') ||
+        if (!live.stdout.includes('PASS selected text permission decline, exact source, consent and removal without reading Phoenix') ||
+            !live.stdout.includes('PASS live BetterDiscord text selection, direct draft, focus return and disable with menu open') ||
             !(await readFile(path.join(folder, 'data', 'plugins', entry))).equals(bytes))
           throw Error('Live text menu verification failed.');
         console.log(live.stdout.trim());

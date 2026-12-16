@@ -86,6 +86,52 @@ inline bool check() {
         if (!ok || !low->resumed.load() || !until([&]{return anchor.read(view,account,dpi) && EqualRect(&original,&account);})) return false;
         std::puts("PASS current account geometry while a native popup provider stalls and recovers");
     }
+    // Grow the same confirmed account group and request popup geometry
+    // together. A blocked provider must not leave the newly occupied strip
+    // under the old panel's pixels or hit targets.
+    {
+        if (!anchor.usesIds()) return false;
+        const auto original=account;
+        RECT grown=account;
+        grown.top=px(480);
+        low->entered=low->resumed=0;
+        if (!MoveWindow(group,original.left,grown.top,original.right-original.left,
+                        original.bottom-grown.top,FALSE)) return false;
+        low->arm=true;
+        NotifyWinEvent(EVENT_OBJECT_FOCUS,client,OBJID_CLIENT,CHILDID_SELF);
+        std::atomic<bool> ok{},finished{};
+        std::thread verify([&] {
+            const auto start=GetTickCount64();
+            while (GetTickCount64()-start<4500 && !low->entered.load()) Sleep(1);
+            if (const auto began=low->entered.load()) {
+                RECT measured{};
+                const SIZE size{view.right,view.bottom};
+                const RECT oldStrip{grown.left,grown.top,grown.right,original.top};
+                const RECT above{grown.left,grown.top-px(80),grown.right,grown.top};
+                const auto cuts=anchor.accountObstructions(oldStrip,&size);
+                const bool expanded=anchor.read(view,measured,dpi) && EqualRect(&grown,&measured);
+                const bool protectedRow=!cuts.local(oldStrip).empty() &&
+                    anchor.accountObstructions(above,&size).local(above).empty();
+                const bool waiting=!low->resumed.load();
+                std::printf("Account expansion during popup query delay_ms=%llu waiting=%d expanded=%d guarded=%d\n",
+                            GetTickCount64()-began,waiting,expanded,protectedRow);
+                ok=waiting && expanded && protectedRow;
+            }
+            finished=true;
+        });
+        const auto deadline=GetTickCount64()+7500;
+        while ((!finished.load() || (!low->resumed.load() && low->entered.load())) && GetTickCount64()<deadline) {
+            MSG msg{};
+            while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+            MsgWaitForMultipleObjectsEx(0,nullptr,8,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        }
+        verify.join();
+        if (!ok || !low->resumed.load() ||
+            !MoveWindow(group,original.left,original.top,original.right-original.left,
+                        original.bottom-original.top,FALSE) ||
+            !until([&]{return anchor.read(view,account,dpi) && EqualRect(&account,&original);})) return false;
+        std::puts("PASS measured account expansion and overlap protection before a stalled popup lookup returns");
+    }
     // The provider can retain the old group after the viewport grows.
     // Hold it there long enough to cover several samples, then expose an
     // actual height change so a cached projection alone cannot pass.

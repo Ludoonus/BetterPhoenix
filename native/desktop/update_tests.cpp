@@ -3,6 +3,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include "updates.hpp"
+#include "portable_setup.hpp"
+#include <sstream>
 #include <windows.h>
 #include <roapi.h>
 #include <winrt/Windows.Data.Json.h>
@@ -85,9 +87,46 @@ void testParsing() {
 // Run our own test executable in a disposable profile. The helper exits
 // before the update worker inspects the completed receipt, as can happen
 // while the manager is starting enabled plugins or decoding a wallpaper.
+std::string zipManifest(const std::string& version) {
+    std::ostringstream out;
+    out<<"{\n  \"schemaVersion\": 1,\n  \"version\": \""<<version
+       <<"\",\n  \"platform\": \"windows-x64\",\n  \"files\": [\n";
+    for (size_t i=0;i<files.size();++i) {
+        if (i) out<<",\n";
+        out<<"    {\n      \"path\": \""<<files[i]<<"\",\n      \"asset\": \""<<files[i]
+           <<"\",\n      \"bytes\": 3,\n      \"sha256\": \""<<abcHash<<"\"\n    }";
+    }
+    out<<"\n  ]\n}\n";
+    return out.str();
+}
+void zipRestart(const fs::path& install,const fs::path& marker) {
+    const std::string release=BETTERPHOENIX_VERSION;
+    const auto folder=marker.parent_path()/L"stage-restart",manifest=folder/L"manifest.json";
+    write(manifest,zipManifest(release));
+    for (const auto& file:files) write(install/file,"abc");
+    const std::string base="https://github.com/Ludoonus/BetterPhoenix/releases/";
+    const auto archive=std::string("BetterPhoenix-windows-x64.zip");
+    const auto url=base+"download/v"+release+"/"+archive;
+    JsonObject row,info,asset;
+    JsonArray assets;
+    const auto text=[](JsonObject& target,const wchar_t* name,const std::string& content) {
+        target.Insert(name,JsonValue::CreateStringValue(winrt::to_hstring(content)));
+    };
+    text(asset,L"name",archive); text(asset,L"url",url);
+    asset.Insert(L"bytes",JsonValue::CreateNumberValue(1024)); assets.Append(asset);
+    info.Insert(L"assets",assets); text(info,L"version",release); text(info,L"tag","v"+release);
+    text(info,L"archiveSha256",abcHash); text(info,L"manifestAssetUrl",url); text(info,L"releaseUrl",base+"tag/v"+release);
+    row.Insert(L"schemaVersion",JsonValue::CreateNumberValue(1)); row.Insert(L"release",info);
+    text(row,L"version",release); text(row,L"platform","windows-x64");
+    row.Insert(L"installRoot",JsonValue::CreateStringValue(install.wstring()));
+    row.Insert(L"stageDirectory",JsonValue::CreateStringValue(folder.wstring()));
+    row.Insert(L"manifestFile",JsonValue::CreateStringValue(manifest.wstring()));
+    write(marker,json(row));
+}
 void testRestart(const fs::path& root, const fs::path& self) {
-    enum class Case { Delayed, OtherGui, OtherHelper, Replaced, Unobserved };
-    for (const auto scenario : {Case::Delayed,Case::OtherGui,Case::OtherHelper,Case::Replaced,Case::Unobserved}) {
+    enum class Case { Delayed, OtherGui, OtherHelper, Replaced, Unobserved, ChangedFile, EditedGuide, EditedJson, Shared, Nonportable, Locked };
+    for (const auto scenario : {Case::Delayed,Case::OtherGui,Case::OtherHelper,Case::Replaced,Case::Unobserved,
+            Case::ChangedFile,Case::EditedGuide,Case::EditedJson,Case::Shared,Case::Nonportable,Case::Locked}) {
         const auto base = root / (L"r" + std::to_wstring(static_cast<unsigned>(scenario)));
         const auto data = base / L"data", updates = data / L".local/updates";
         const auto runner = updates / L"runner-12345678-1234-4213-9123-123456789012.exe";
@@ -95,9 +134,18 @@ void testRestart(const fs::path& root, const fs::path& self) {
         const auto pending = updates / L"pending.json";
         require(fs::create_directories(updates) && fs::canonical(updates)==updates,"Unexpected fixture path");
         write(sentinel,"unrelated");
-        write(pending,"test marker");
+        zipRestart(base,pending);
+        const auto docs=base/L"README-PORTABLE.txt",manifest=base/L"betterphoenix-update.json";
+        const auto old=zipManifest("0.1.20")+(scenario==Case::EditedJson ? " " : "");
+        std::string guide=portableSetup;
+        for (size_t i=0;(i=guide.find(BETTERPHOENIX_VERSION,i))!=guide.npos;i+=6)
+            guide.replace(i,std::string_view(BETTERPHOENIX_VERSION).size(),"0.1.20");
+        if (scenario==Case::EditedGuide) guide+="personal edit";
+        write(docs,guide); write(manifest,old);
+        if (scenario!=Case::Nonportable) write(base/L"portable.flag","BetterPhoenix portable workspace mode v1\n");
+        if (scenario==Case::Shared) fs::create_hard_link(manifest,base/L"unused.json");
         require(fs::copy_file(self,runner),"Cannot prepare isolated update helper");
-        Manager manager(data,base,"0.1.42");
+        Manager manager(data,base,BETTERPHOENIX_VERSION);
         auto command = L"\"" + runner.wstring() + L"\" --wait-for-upgrade-test";
         STARTUPINFOW startup{sizeof(startup)};
         PROCESS_INFORMATION process{};
@@ -108,7 +156,7 @@ void testRestart(const fs::path& root, const fs::path& self) {
         const auto receipt = [&](bool completed) {
             JsonObject value;
             value.Insert(L"schemaVersion",JsonValue::CreateNumberValue(1));
-            value.Insert(L"version",JsonValue::CreateStringValue(L"0.1.42"));
+            value.Insert(L"version",JsonValue::CreateStringValue(winrt::to_hstring(BETTERPHOENIX_VERSION)));
             value.Insert(L"phase",JsonValue::CreateStringValue(completed ? L"complete" : L"starting"));
             value.Insert(L"installRoot",JsonValue::CreateStringValue(base.wstring()));
             value.Insert(L"installedHashesVerified",JsonValue::CreateBooleanValue(true));
@@ -131,13 +179,30 @@ void testRestart(const fs::path& root, const fs::path& self) {
             write(runner,"replacement");
         }
         if (scenario==Case::Unobserved) manager.observeRestart();
+        require(fs::remove(updates/L"stage-restart"/L"manifest.json"),"Release the staged manifest");
+        if (scenario==Case::ChangedFile) write(base/files.front(),"bad");
+        HANDLE locked=nullptr;
+        if (scenario==Case::Locked) {
+            locked=CreateFileW(manifest.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+            require(locked!=INVALID_HANDLE_VALUE,"Cannot lock test manifest");
+        }
         manager.finishRestart();
         manager.finishRestart();
-        require(fs::exists(runner)==(scenario!=Case::Delayed),"Unexpected runner retirement");
+        if (locked) CloseHandle(locked);
+        const bool kept=scenario==Case::OtherGui || scenario==Case::OtherHelper ||
+            scenario==Case::Replaced || scenario==Case::Unobserved;
+        require(fs::exists(runner)==kept,"Unexpected runner retirement");
+        const bool refreshed=scenario==Case::Delayed || scenario==Case::EditedGuide;
+        require(read(manifest)==(refreshed ? zipManifest(BETTERPHOENIX_VERSION) : old),
+            "Portable inventory differed for restart case "+std::to_string(static_cast<int>(scenario)));
+        require(read(docs)==(scenario==Case::Delayed ? portableSetup : guide),
+            "Portable guide differed for restart case "+std::to_string(static_cast<int>(scenario)));
+        if (scenario==Case::Shared) require(fs::equivalent(manifest,base/L"unused.json"),"Shared manifest changed");
         require(read(sentinel)=="unrelated","Cleanup touched another runner");
         if (scenario==Case::Replaced) require(read(runner)=="replacement","Replacement should be left intact");
     }
     std::puts("PASS delayed restart cleanup, different helper and GUI, replacement and unrelated files");
+    std::puts("PASS portable inventory and guide refresh, edited files, changed payload, nonportable, links and locks");
 }
 
 void testStorage(const fs::path& root) {

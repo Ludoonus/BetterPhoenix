@@ -9,6 +9,7 @@
 #include <optional>
 #include <algorithm>
 #include <cstdint>
+#include <atomic>
 #include <memory>
 
 namespace bp::addon {
@@ -285,6 +286,10 @@ struct Mapping {
 };
 
 class Worker {
+    // A reload can reuse a command revision or a process ID. Keep the
+    // manager's per-instance identity out of the child process.
+    inline static std::atomic<std::uint64_t> nextInstance_{0};
+    const std::uint64_t instance_=nextInstance_.fetch_add(1,std::memory_order_relaxed)+1;
     Mapping mapping_;
     MusicSources lastSources_;
     struct StyleUpdate { std::string css; PanelAppearance appearance; };
@@ -297,6 +302,9 @@ class Worker {
     std::string controls_;
     std::wstring shortcutSource_;
 public:
+    std::uint64_t instance() const {
+        return process_ && WaitForSingleObject(process_,0)==WAIT_TIMEOUT ? instance_ : 0;
+    }
     Worker() = default;
     Worker(const Worker&) = delete;
     Worker& operator=(const Worker&) = delete;
@@ -381,7 +389,7 @@ public:
                                         : L"The plugin stopped during startup or took too long.";
             return false;
         }
-        if (channel.shortcuts && wcsnlen_s(channel.shortcutSource,std::size(channel.shortcutSource))==64)
+        if (wcsnlen_s(channel.shortcutSource,std::size(channel.shortcutSource))==64)
             shortcutSource_.assign(channel.shortcutSource,64);
         return true;
     }
@@ -646,7 +654,10 @@ inline int runWorker(HANDLE handle, PaletteCompiler compilePalette) {
         publishColors();
         c.hasSettings = host.hasSettings(id);
         c.shortcuts = !configuring && host.shortcut(id);
-        if (c.shortcuts) {
+        // An add-on can register its first local menu after ready. Bind
+        // the evaluated bytes at startup, but grant no action until its
+        // own matching registration and the user permission are both live.
+        if (!configuring) {
             const auto source=host.shortcutSource(id);
             if (source.size()==64) wcsncpy_s(c.shortcutSource,source.c_str(),_TRUNCATE);
         }

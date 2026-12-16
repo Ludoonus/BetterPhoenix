@@ -279,6 +279,31 @@ public:
     std::optional<Selection> takeSelection() {
         if (!selectionDirty_) return std::nullopt;
         selectionDirty_=false;
+        return selection(includeDraft_);
+    }
+    // Script sees UTF-16 offsets with LF line endings. Translate to the
+    // actual in-progress EDIT buffer, which can differ from the last commit.
+    std::optional<Selection> setSelection(uint32_t id,uint32_t first,uint32_t last,bool backward) {
+        if (!id || id!=control_ || !window_ || !watchSelection_ || done_ || !IsWindowVisible(window_) ||
+            GetFocus()!=window_ || !IsWindowEnabled(window_)) return std::nullopt;
+        auto text=fieldText();
+        const auto nativeOffset=[&](uint32_t position) {
+            position=std::min(position,static_cast<uint32_t>(limit_));
+            size_t offset=0;
+            while (position && offset<text.size()) {
+                if (!multiline_ || text[offset]!=L'\r') --position;
+                ++offset;
+            }
+            return static_cast<DWORD>(offset);
+        };
+        const auto end=nativeOffset(last),start=nativeOffset(std::min(first,last));
+        // The control reports its actual range after Windows applies any
+        // adjustment. The existing subclass queues one notification frame.
+        SendMessageW(window_,EM_SETSEL,backward ? end : start,backward ? start : end);
+        return selection(false);
+    }
+private:
+    Selection selection(bool includeDraft) const {
         if (!watchSelection_ || !window_ || done_) return Selection{};
         DWORD a{},b{};
         SendMessageW(window_,EM_GETSEL,reinterpret_cast<WPARAM>(&a),reinterpret_cast<LPARAM>(&b));
@@ -295,9 +320,10 @@ public:
         normalize(text);
         a=std::min(a,static_cast<DWORD>(text.size()));
         b=std::min(b,static_cast<DWORD>(text.size()));
-        if (includeDraft_) return Selection{control_,a,std::move(text),b};
+        if (includeDraft) return Selection{control_,a,std::move(text),b};
         return Selection{control_,a,text.substr(a,b-a),std::nullopt};
     }
+public:
     struct Result { uint32_t control{}; int tab{}; std::wstring value; WORD shortcut{}; };
     Result take(HWND owner) {
         Result out;

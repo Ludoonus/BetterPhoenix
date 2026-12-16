@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, statfs, writeFil
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs, promisify } from 'node:util';
-import { distribution, outputDirectory, portableZip, root, sha256, verifyDistribution, writeOwned } from './lib/release.mjs';
+import { distribution, outputDirectory, portableReadme, portableZip, root, sha256, verifyDistribution, writeOwned } from './lib/release.mjs';
 
 if (process.platform !== 'win32') throw Error('The upgrade rehearsal needs a Windows desktop.');
 const { values } = parseArgs({ options: {
@@ -269,7 +269,18 @@ try {
   if (live) await absent(path.join(updates, 'pending.json'));
   const preserved = zipMode ? await prepareAddons() : new Map();
   const profile = await saveProfile();
-  for (const file of [...extras, ...profile]) preserved.set(file, await digest(file));
+  const documents = new Map();
+  if (zipMode) {
+    const name = 'betterphoenix-update.json';
+    documents.set(path.join(app, name), sha256(candidate.files.find(file => file.name === name).bytes));
+    documents.set(path.join(app, 'README-PORTABLE.txt'), sha256(portableReadme(candidate.version)));
+  }
+  const startingDocs = new Map();
+  for (const file of [...extras, ...profile]) {
+    const target = documents.has(file) ? startingDocs : preserved;
+    target.set(file, await digest(file));
+  }
+  assert.equal(startingDocs.size, documents.size);
   const unrelated = 'runner-01234567-89AB-CDEF-0123-456789ABCDEF.exe';
   const sentinel = path.join(updates, unrelated);
   await write(sentinel, 'Unrelated fixture. Never execute or remove.');
@@ -280,6 +291,8 @@ try {
   const pending = await verifyStagedCandidate();
   const settings = path.join(updates, 'settings.json');
   preserved.set(settings, await digest(settings));
+  for (const [file, hash] of startingDocs)
+    assert.equal(await digest(file), hash, 'A staged update touched the current ZIP documentation');
   const parent = await drivePublished('restart', ['--page', 'updates']);
   const { receipt, observedPhases, transitions } = await waitForUpgrade(updates, parent, app);
   const pid = receipt.guiPid;
@@ -291,6 +304,12 @@ try {
     assert.ok(['visible-desktop-window', 'running-child-process'].includes(receipt.startupProof));
     for (const item of candidate.manifest.files)
       assert.equal(await digest(path.join(app, item.path)), item.sha256, item.path);
+    // A successful helper receipt allows the restarted manager to refresh
+    // generated documents. Keep it alive until the background check finishes.
+    for (const [file, hash] of documents) {
+      for (let i = 0; i < 100 && await digest(file) !== hash; ++i) await delay(50);
+      assert.equal(await digest(file), hash, 'Stale portable document ' + path.basename(file));
+    }
     await run(probe, ['inspect', String(pid)]);
   } catch (error) {
     await run(probe, ['close', String(pid)]).catch(() => {});
@@ -306,6 +325,8 @@ try {
   assert.deepEqual((await readdir(updates)).filter(name => /^runner-.*\.exe$/i.test(name)), [unrelated],
     'The detached helper must retire only its own executable');
   for (const [file, hash] of preserved) assert.equal(await digest(file), hash, 'Modified ' + path.relative(app, file));
+  for (const [file, hash] of documents)
+    assert.equal(await digest(file), hash, 'Document changed after plugin restart');
   const resources = builtins.files.map(file => file.relative);
   for (const { relative, sha256 } of builtins.files)
     assert.equal(await digest(path.join(local, 'bundled', relative)), sha256, relative);
@@ -313,6 +334,7 @@ try {
     from: previous, archiveDigest, to: candidate.version, observedPhases, transitions, transport: live ? 'automatic startup via GitHub Releases' : zipMode ? 'local ZIP responses' : 'local candidate responses',
     appliedBy: 'published updater', startupProof: receipt.startupProof, inspectedVisibleWindow: true,
     installed: candidate.manifest.files.map(({ path, sha256 }) => ({ path, sha256 })),
+    generated: [...documents].map(([file, sha256]) => ({ path: path.basename(file), sha256 })),
     preserved: [...preserved.keys()].map(file => path.relative(app, file).replaceAll('\\', '/')),
     pluginDataVerified: true, pluginStartedAndDisabled: true, bundledResources: resources, rejectedTampering: true,
     ...(zipMode ? { originalVencordImportReused: true, originalSettingVerified: true, betterDiscordStartCount: 2 } : {}),

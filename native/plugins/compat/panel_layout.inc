@@ -183,7 +183,8 @@ R"panel(    function declarations(entries) {
             const result=/!important$/i.test(value) ? important : normal;
             value=value.replace(/\s*!important$/i,"");
             if (name.startsWith("border") && setBorder(result,name,value)) continue;
-            if (name==="box-shadow" && !value.includes("var(") && !shadowParts(value)) continue;
+            if ((name==="box-shadow" || name==="text-shadow") && !value.includes("var(") &&
+                !shadowParts(value,name==="text-shadow")) continue;
             if (name==="flex" && !value.includes("var(")) { flexDeclaration(result,value); continue; }
             // white-space and text-wrap set the same wrapping longhand.
             // Resolve their order before inheritance, including !important.
@@ -460,7 +461,7 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
 )panel"
 #include "panel_motion.inc"
 #include "panel_date.inc"
-R"panel(    const hostText=new Set(["color","font-family","font-size","font-weight","font-style","line-height","text-align","text-transform"]);
+R"panel(    const hostText=new Set(["color","font-family","font-size","font-weight","font-style","line-height","text-align","text-transform","text-shadow"]);
     // Only rules that match through the virtual host class are restricted
     // to inherited styling. Preserve the plugin's own layout and inline CSS.
     // Host backgrounds are already painted once by the native base below.
@@ -474,6 +475,8 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         const face=typeface(style,vars,tag,parent);
         to.fs=Math.max(1,Math.min(128,pixels(style["font-size"],base,base,base)));
         to.fg=color(style.color) ?? parent?.fg ?? color(defaults["--text-default"]);
+        if (style["text-shadow"] || parent?.textShadows)
+            to.textShadows=textShadows(style["text-shadow"],to.fs,parent);
         to.weight=Number(style["font-weight"]) || (style["font-weight"]==="normal" ? 400 :
             style["font-weight"]==="bold" || tag==="B" || tag==="STRONG" ? 700 : parent?.weight||400);
         to.face=face;
@@ -959,8 +962,10 @@ R"panel(    function orderedChildren({children,style}) {
         if (shadows?.length) drawShadows(shadows,false,item,rect,radius,ops);
         if (background) ops.push([0,...rect,background,radius]);
         const image=s["background-image"];
-        if (image?.length<=512 && /^linear-gradient\(/i.test(image))
+        if (image?.length<=512 && /^(?:linear|radial)-gradient\(/i.test(image)) {
+            if (image[0]==="r" || image[0]==="R") ops.radials=(ops.radials || 0)+1;
             ops.push([6,...rect,0,radius,image]);
+        }
         if (shadows?.length) drawShadows(shadows,true,item,rect,radius,ops);
         if (item.border && item.border.inks.some(Boolean))
             ops.push([7,...rect,radius,...item.border.sizes,...item.border.inks]);
@@ -1073,9 +1078,12 @@ R"panel(    function orderedChildren({children,style}) {
                 const box=item.content;
                 const bounds=box ? [x+box[0],y+box[1],box[2],box[3]] : rect;
                 const glyph=item.hint||item;
-                if (bounds[2]>0 && bounds[3]>0)
-                    ops.push([1,...bounds,glyph.fg,text,glyph.fs,glyph.weight,glyph.mono?1:0,item.align||0,
-                        glyph.underline?1:0,item.wrap?1:0,glyph.face,glyph.italic?1:0,(item.shift?.[4]||0)%360]);
+                if (bounds[2]>0 && bounds[3]>0) {
+                    const op=[1,...bounds,glyph.fg,text,glyph.fs,glyph.weight,glyph.mono?1:0,item.align||0,
+                        glyph.underline?1:0,item.wrap?1:0,glyph.face,glyph.italic?1:0,(item.shift?.[4]||0)%360];
+                    if (glyph.textShadows) shadeText(op,glyph.textShadows);
+                    ops.push(op);
+                }
             }
             if (exposed && tag==="LABEL" && !item.inert && item.pointer!=="none" && !action)
                 legend={text:controlName(item),start:hits.length,box:{x,y,w,h,...visible,node,path,column,role:"",value:"",label:""}};
@@ -1098,9 +1106,10 @@ R"panel(    // The native painter rotates around the text box center. Include
             const pad=op[10]+(op[9] ? 2*op[9]+3 : 0);
             return [x+op[7]-pad,y+op[8]-pad,x+op[7]+w+pad,y+op[8]+h+pad];
         }
-        if (op[0]!==1 || !op[15]) return [x,y,x+w,y+h];
+        if (op[0]!==12 && (op[0]!==1 || !op[15])) return [x,y,x+w,y+h];
         const a=op[15]*Math.PI/180, c=Math.abs(Math.cos(a)), s=Math.abs(Math.sin(a));
         const dx=(c*w+s*h-w)/2, dy=(s*w+c*h-h)/2;
+        if (op[0]===12) return shadowBounds(op,x-dx,y-dy,x+w+dx,y+h+dy);
         return [x-dx,y-dy,x+w+dx,y+h+dy];
     }
     // Use the same nested clip rectangles for passive upload and opacity
@@ -1450,7 +1459,7 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         return [Math.ceil(surfaceHeight),ops,visibleHits.map(r=>[r.x,r.y,r.x+r.w,r.y+r.h,r.range,
             r.id,r.label,r.role,r.value,focused===r.node?1:0,r.hand?1:0,r.dragId||0,r.preview?1:0,
             r.forward?.pointerId??r.pointerId]),moving?1:0,tooltip(),placement,dialog && scroll.limit>0 ? 1 : 0,
-            passive && !hits.length && ops.every(op=>op[0]===1) ? 1 : 0,passive && !hits.length ? 1 : 0];
+            passive && !hits.length && ops.every(op=>op[0]===1) ? 1 : 0,passive && !hits.length ? 1 : 0,ops.radials || 0];
     }
 )panel"
 #include "panel_drag.inc"
@@ -1513,7 +1522,7 @@ R"panel(    function send(node,prop,value) {
             if (preview?.field===node) preview.selection?.(text,start,draftEnd);
             text=text.slice(start,draftEnd);
         }
-        if (!document.bpFieldSelection(node,start,text)) return !!changed;
+        if (!document.bpFieldSelection(node,start,text,id)) return !!changed;
         if (text && canSelect(hit) && (node.props?.onSelect || node.onselect || node.listeners?.select?.length))
             return send(node,"onSelect",{type:"select",target:node,currentTarget:node});
         return observed || !!changed;

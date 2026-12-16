@@ -44,6 +44,13 @@ inline bool originalTextActions(HWND client) {
             return live && !BdApi.Patcher.getPatchesByCaller("lookup").length;
         })()
     )JS")!="true") return fail("source lookup and mapped method");
+    const auto selected=runtime.commandView(R"({"openDraft":true,"reviewedText":"Selected sample"})");
+    if (selected.find("\"dialog\":true")==selected.npos || !pumpPanel(runtime,50) ||
+        runtime.debugRun("document.bpDialog.querySelector('textarea').value")!="Selected sample")
+        return fail("reviewed selection");
+    dialogKey(runtime,VK_ESCAPE);
+    if (runtime.debugRun("!document.bpDialog && !document.bpEditorPreview")!="true")
+        return fail("selection lifetime");
     commands::Screen choices;
     const auto call=[&](const std::string& request){return choices.receive(runtime.commandView(request)).empty();};
     if (!call({}) || choices.commands.size()!=1 || !choices.commands.front().localDraft ||
@@ -54,7 +61,7 @@ inline bool originalTextActions(HWND client) {
         !focusSetting(runtime,"Local draft")) return fail("local focus");
     dialogKey(runtime,VK_RETURN);
     auto input=testEdit(runtime);
-    if (!input) return fail("text area");
+    if (!input || GetWindowTextLengthW(input)) return fail("text area or retained selection");
     if (runtime.debugRun(R"JS(
         globalThis.menuCalls=0;
         globalThis.appendAction=(menu,props)=>{

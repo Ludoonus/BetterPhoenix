@@ -2,6 +2,25 @@
 
 The goal is plug-and-play support for original BetterDiscord and Vencord addons on native Phoenix. Only unchanged addons that meet the [compatibility requirements](../PLAN.md#what-counts-as-compatible) count as supported. The [plan](../PLAN.md) defines the milestones. The [Vencord inventory](COMPATIBILITY_BACKLOG.csv) and [BetterDiscord inventory](BETTERDISCORD_BACKLOG.csv) are worklists.
 
+## Editing CSS in a separate app
+
+The [file watcher](../native/desktop/css_watch.hpp) uses one Windows directory notification for the selected file’s parent folder. It listens while the manager is running, filters by filename, and opens the file on a worker after saves settle. Opening the picker alone grants no access. The [native tests](../native/desktop/core_tests.cpp) check atomic replacement, sibling files, folder changes, stale callbacks, invalid text and 100 cancellation cycles.
+
+Run `npm run package:check -- --live-watch-css` on an interactive Windows desktop after packaging. The [picker test](../native/desktop/css_watch_tests.inc) uses a disposable profile. It declines and then accepts the named file, exercises a writer lock and a broken edit, and checks that a manual edit wins. Restarting must keep the last saved CSS and leave watching off.
+
+## Text fields and reviewed selections
+
+On Phoenix 2.0.101321 at 96 DPI, [the portable test](../scripts/check-portable.mjs) checked a visible edit control and the current page link at the same time. It sampled the border and interior, checked that pointer input still reached Phoenix and verified removal. The [field reader](../native/desktop/navigation_fields.hpp) requests [cached control properties](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationelement-getcachedpropertyvalueex) for visible [edit controls](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-supporteditcontroltype). It does not request their values for styling. This verifies decoration at existing bounds. Changing Phoenix layout and reserving space for plugin panels remain open.
+
+A separate [test window](../native/desktop/selection_tests.hpp) supplied the selection for a [packaged draft worker](../native/plugins/compat/selection_worker_tests.hpp). The test opened the original CharacterCounter draft with only the reviewed text. It covered line breaks and rejected password fields. With Phoenix visible, the manager tested shortcut approval, refusal and removal for both plugin families without reading the user’s text. A real Discord chat selection or message submission was never part of this test.
+
+To repeat the checks, leave the Friends page and its search box visible. Run these commands from a built and packaged checkout. Use the [pinned plugin sources](#local-text-actions) and leave the desktop idle while the tests operate disposable profiles.
+
+~~~powershell
+npm run package:check -- --live-text-fields
+npm run package:check -- --live-plugins --inspect-runtime --vencord-zip .\Vencord.zip --bd-selection .\ADifferentSearch.plugin.js
+~~~
+
 ## Native title bar
 
 On Phoenix 2.0.101321 at 96 DPI the [original toolbar](LOCAL_PLUGINS.md#use-vencord-toolbox) occupied a 24 × 24 px gap just left of Inbox. The [reader](../native/plugins/compat/titlebar_anchor.hpp) checks the visible caption controls and rejects duplicate labels, occupied space and inconsistent bounds. The [geometry cases](../native/plugins/compat/titlebar_tests.hpp) cover 100%, 125%, 150% and 200% scaling. Only the 100% case has been observed on this real client.
@@ -652,6 +671,18 @@ After warmup, each version held 193 process handles before and after 240 attach 
 **Native menu priority (v0.1.24).** A Windows region change can synchronously ask the plugin to hit-test a point. Before the fix, a test point inside the cutout still accepted clicks during opening and rejected them during restoration. The host now publishes the matching click area before installing the window region and rolls it back on failure. The [fixture](../native/probe/account_focus_test.hpp) checks both callbacks, the exposed pixels outside the overlap and restoration without a focus change. In 20 isolated Windows runs, all 40 menu and tooltip cycles passed. The fixture observed both open and restore in 15–32 ms. When the fixture moved a popup without another notification, both observers followed in 46–78 ms across the same 40 cycles. A baseline run took 610 ms for the menu and 313 ms for the tooltip. For a tooltip dismissed beside a menu without a Windows hide notification, the same fixture took 282 ms with only one follow-up sample. With the bounded extra samples, dismissal measured 15–32 ms in 20 runs. These timings describe the test provider only.
 
 **Native reflow remains open.** The measured account group and channel list expose geometry without a Windows transform action. The host can stack its own panels and yield to menus. It cannot shorten Phoenix’s list or reposition its voice controls through those properties. A panel can still cover channel rows or sit above the voice controls. See [how to reproduce](VENCORD_COMPAT.md#placement-in-phoenix).
+
+### Expanding account controls
+
+When the same measured account group grows upward, BetterPhoenix reserves the new strip before asking Windows about menus. The screen origin, viewport, DPI, both side edges and bottom edge must still match. A contraction waits for the menu result. The [Windows test](../native/probe/account_focus_test.hpp) stalls the provider for 1.8 seconds and checks that the old panel yields the newly occupied strip while the area above stays usable. Phoenix still owns its voice row and channel list.
+
+### Hidden windows between plugin rows
+
+Two native workers can have a hidden Windows tool window between them in the stacking order. The second worker used to lose the first worker’s reserved height. It could draw in the same place. Slot measurement, voice updates and layer placement now continue past hidden windows. Promotion stops at the first visible unrelated window.
+
+A [native regression test](../native/plugins/compat/layer_motion_tests.hpp) puts a hidden window directly under a row. It checks the next row’s offset, leaves the first row in place and makes the same window visible to check the promotion boundary. It reproduced the lost reservation before the change. Twelve controlled runs after the fix also completed 1,200 menu clipping cycles without increasing GDI object counts. The [dialog check](../native/plugins/compat/modal_tests.hpp) verifies that its simulated peer is visible before it tests the modal and its backdrop.
+
+During one active call on Phoenix 2.0.101321 at 96 DPI, the [account observer](../native/plugins/compat/account_anchor.hpp) found the native group in 31 ms. All 197 readings after startup reported a live connection and the same 317 × 159 pixel group. The window stayed still for this eight-second check. Windows exposed the voice controls and account buttons inside that group, with no move or resize operation on it or its parent. The player still sits above the group and can cover lower channel rows. The test measured detection only. Native row insertion and display latency during a physical drag remain open.
 
 ### Account-area changes
 

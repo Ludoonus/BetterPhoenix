@@ -156,11 +156,11 @@ export function createLocalDraft(host, { partial, edit, send }) {
             finally { bindings.root?.remove(); }
         }
     }
-    function open(_, { channel }) {
+    function open(_, { channel, reviewedText = "" }) {
         if (current) throw Error("A local draft is already open.");
         const row = current = {
             // A late callback from a closed dialog must never reach its replacement.
-            channel:{ ...channel, id:channel.id + "-" + ++session }, text:"", revision:0,
+            channel:{ ...channel, id:channel.id + "-" + ++session }, text:reviewedText, revision:0,
             editorRef:{ current:{ props:{maxCharacterCount:limit}, state:{focused:false} } }
         };
         try {
@@ -172,6 +172,7 @@ export function createLocalDraft(host, { partial, edit, send }) {
                 row.buttons.appendChild(bindings.root);
             }
             display(row);
+            if (reviewedText) notify(row);
             // Remember the native caret across a nested picker without
             // accepting edits until the original field commits.
             if (!bindings.editor) document.bpEditorPreview = {

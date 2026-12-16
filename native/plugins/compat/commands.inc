@@ -228,7 +228,7 @@ R"JS(
         sendBotMessage: (id, data) => output(id, data, false)
     });
 
-    async function invoke({revision, values}) {
+    async function invoke({revision, values}, reviewedText) {
         const entry = selection;
         if (active || !entry || !commands.has(entry.key) || revision !== entry.revision)
             throw Error("The command changed. Select it again.");
@@ -243,7 +243,14 @@ R"JS(
         const state = active = {results:[]};
         const previousDialog = globalThis.document?.bpDialog;
         try {
-            const result = await entry.command.execute(args, {channel:local, guild:undefined, command:entry.command});
+            const context = {channel:local, guild:undefined, command:entry.command};
+            // A reviewed selection travels only with this particular opening.
+            // Commands, suggestions and later drafts never inherit its text.
+            if (reviewedText !== undefined) {
+                if (!drafts.has(entry.command)) throw Error("Choose a local draft.");
+                context.reviewedText = reviewedText;
+            }
+            const result = await entry.command.execute(args, context);
             if (!state.results.length) {
                 const text = preview(result);
                 if (text) output(local.id, text, false);
@@ -265,10 +272,18 @@ R"JS(
                 }))});
             }
             const request = parse(text);
+            const reviewed = Object.hasOwn(request, "reviewedText");
+            if (reviewed) {
+                const text = request.reviewedText;
+                if (request.openDraft !== true || Object.keys(request).length !== 2 || typeof text !== "string" ||
+                    !text.trim() || text.length > 2000 || /[\0-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(text))
+                    throw Error("Select up to 2,000 characters of plain text.");
+            }
             if (request.openDraft === true) {
                 if (!draftOnly()) throw Error("The available actions changed. Choose a command again.");
+                if (active || globalThis.document?.bpDialog) throw Error("Close the current dialog first.");
                 const info = describe(entries()[0]);
-                return json(await invoke({ revision:info.revision, values:[] }));
+                return json(await invoke({ revision:info.revision, values:[] }, reviewed ? request.reviewedText : undefined));
             }
             if (request.revision !== undefined) return json(await invoke(request));
             selection = undefined;

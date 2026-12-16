@@ -12,8 +12,9 @@ function embedded(file) {
   return Array.from(pieces, ([, , body, include]) => include ? embedded(include) : body).join('');
 }
 const tree = embedded('addon_dom.inc');
-function setup() {
+function setup(setNativeRange) {
   const document = {
+    bpSetFieldRange: setNativeRange,
     createElement(tag) {
       const tagName = tag.toUpperCase();
       return { ownerDocument: document, nodeType: 1, tagName, nodeName: tagName,
@@ -720,4 +721,71 @@ test('both window references report the same unavailable desktop permission and 
   assert.equal(result, 'denied');
   assert.equal(await Notification.requestPermission(), 'denied');
   assert.throws(() => new Notification('sample'), /unavailable/);
+});
+
+test('active native fields expose UTF-16 ranges now and emit changes on the next input frame', () => {
+  const input = 'a\n👋bc';
+  const calls = [];
+  const { document, getSelection } = setup((id, first, last, backward) => {
+    calls.push([id, first, last, backward]);
+    const end = Math.min(input.length, last);
+    const start = Math.min(first, end);
+    return [start, input.slice(start, end)];
+  });
+  assert.equal(document.bpSetFieldRange, undefined);
+  const field = document.createElement('textarea');
+  const other = document.createElement('input');
+  document.body.append(field, other);
+  document.bpDialog = document.body;
+  document.activeElement = field;
+  assert.equal(document.body.select, undefined);
+  assert.equal(document.bpFieldSelection(field, 0, '', 27), true);
+  let changes = 0;
+  document.addEventListener('selectionchange', () => { changes++; });
+  other.select();
+  assert.equal(calls.length, 0);
+  field.setSelectionRange(2, 4, 'backward');
+  assert.deepEqual(calls, [[27, 2, 4, true]]);
+  const range = getSelection();
+  assert.deepEqual([String(range), range.anchorOffset, range.focusOffset], ['👋', 4, 2]);
+  assert.equal(field.selectionDirection, 'backward');
+  assert.equal(changes, 0);
+  assert.equal(document.bpFieldSelection(field, 2, '👋', 27), true);
+  assert.equal(document.bpFieldSelection(field, 2, '👋', 27), false);
+  assert.equal(changes, 1);
+  field.select();
+  assert.deepEqual([field.selectionStart, field.selectionEnd], [0, input.length]);
+  field.selectionStart = 2;
+  field.selectionEnd = 5;
+  assert.equal(String(range), '👋b');
+  assert.equal(document.bpFieldSelection(field, 2, '👋b', 27), true);
+  assert.equal(changes, 2);
+  field.remove();
+  const size = calls.length;
+  field.setSelectionRange(1, 2);
+  assert.equal(calls.length, size);
+  assert.equal(range.rangeCount, 0);
+  assert.equal(field.selectionStart, null);
+});
+
+test('failed or interrupted range requests cannot target a replacement edit', () => {
+  let attempted = 0;
+  const { document, getSelection } = setup(() => { attempted++; return null; });
+  const field = document.createElement('input'), next = document.createElement('textarea');
+  document.body.append(field, next);
+  document.bpDialog = document.body;
+  document.activeElement = field;
+  document.bpFieldSelection(field, 0, 'first', 3);
+  field.setSelectionRange(0, 1);
+  assert.equal(String(getSelection()), 'first');
+  assert.throws(() => field.setSelectionRange(1), { name: 'TypeError' });
+  field.setSelectionRange({ valueOf() {
+    document.activeElement = next;
+    document.bpFieldSelection(next, 3, 'two', 4);
+    return 0;
+  } }, 5);
+  assert.equal(attempted, 1);
+  assert.equal(String(getSelection()), 'two');
+  assert.equal(getSelection().anchorNode, next);
+  assert.equal(field.selectionStart, null);
 });

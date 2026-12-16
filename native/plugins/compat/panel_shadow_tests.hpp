@@ -35,6 +35,72 @@ inline bool shadowEdges() {
     return true;
 }
 
+inline bool panelTextShadows(HWND client,compat::JsCompatRuntime& probe) {
+    if (probe.debugRun(R"JS((() => {
+        const host=document.createElement("div");
+        host.id="glyph-check";
+        document.body.insertBefore(host,document.body.firstChild);
+        const root=BdApi.ReactDOM.createRoot(host), node=BdApi.React.createElement;
+        globalThis.glyphHits="";
+        globalThis.clearGlyph=()=>{root.unmount();host.remove();delete globalThis.clearGlyph;delete globalThis.glyphHits;};
+        const at=(left,top,width,height,backgroundColor)=>({position:"absolute",left,top,width,height,
+            boxSizing:"border-box",backgroundColor,border:"none",borderRadius:0,margin:0,padding:0});
+        root.render(node("div",{style:{position:"relative",width:224,height:96}},
+            node("button",{"aria-label":"base",onClick:()=>glyphHits+="a",style:at(0,0,224,96,"#000000")}),
+            node("div",{className:"holder",style:{...at(16,8,80,80,"transparent"),fontSize:16}},
+                node("button",{className:"glyph",onClick:()=>glyphHits+="b",
+                    style:{...at(0,0,80,80,"transparent"),fontSize:24,color:"#ffffff",textAlign:"center"}},"Hi"))));
+        return true;
+    })())JS")!="true") return false;
+    std::vector<uint8_t> frame;
+    int w{},h{},height{};
+    const auto paint=[&](const char* css) {
+        probe.setPanelCss(css);
+        probe.tick();
+        if (!probe.paintCompositorSurface(frame,w,h) || w!=320 || h<96 || frame.size()<4u*320*96) return false;
+        if (!height) height=h;
+        return height==h;
+    };
+    const auto fail=[](const char* why){std::printf("FAIL text shadow %s\n",why);return false;};
+    if (!paint("")) return fail("layout");
+    const auto original=frame;
+    if (!paint("#glyph-check .holder{--glow:6em 0 #ff0000;text-shadow:var(--glow)}"))
+        return fail("inherit");
+    // Compare every source pixel to a tinted copy. This detects drawing a
+    // rectangle behind the label or resolving the em against its child.
+    int covered{},px{},py{};
+    for (int y=8;y<88;y++) for (int x=16;x<96;x++) {
+        const auto src=4*(y*w+x),dst=src+4*96;
+        if (original[src]>200) { ++covered; px=x; py=y; }
+        if (frame[src]!=original[src] || frame[dst] || frame[dst+1] ||
+            std::abs(int(frame[dst+2])-original[src])>1 || frame[dst+3]!=255)
+            return fail("glyph coverage");
+    }
+    if (covered<16) return fail("empty glyph");
+    if (!clickPanel(probe,client,px+96,py) || !clickPanel(probe,client,px,py) ||
+        probe.debugRun("glyphHits")!="ab") return fail("shadow intercepted input");
+    if (!paint("#glyph-check .holder{text-shadow:96px 0 red;overflow:hidden}") || frame!=original ||
+        !paint("#glyph-check .holder{text-shadow:96px 0 red}#glyph-check .glyph{text-shadow:none}") || frame!=original)
+        return fail("inherited reset or clipping");
+    const auto p=4*(py*w+px+96);
+    if (!paint("#glyph-check .glyph{text-shadow:96px 0 currentColor, 96px 0 #f00;opacity:.5}") ||
+        frame[p]<96 || frame[p]>129 || frame[p+1]!=frame[p] || frame[p+2]<frame[p] || frame[p+2]>129)
+        return fail("group opacity and order");
+    if (!paint("#glyph-check .glyph{text-shadow:96px 0 4px rgba(0,255,0,.7)}"))
+        return fail("blur");
+    int spread=0;
+    for (int y=8;y<88;y++) for (int x=16;x<96;x++) {
+        const auto src=4*(y*w+x),dst=src+4*96;
+        if (!original[src] && frame[dst+1]>3) ++spread;
+        if (frame[dst] || frame[dst+2] || frame[dst+1]>179) return fail("blur tint");
+    }
+    if (spread<16 || !paint("") || frame!=original || probe.debugRun("clearGlyph();true")!="true")
+        return fail("Gaussian spread or cleanup");
+    probe.tick();
+    std::puts("PASS text shadows on native glyphs, inheritance, stacked alpha, clipping, blur, click-through and reset");
+    return true;
+}
+
 inline bool panelShadows(HWND client,compat::JsCompatRuntime& probe) {
     if (!shadowEdges()) { std::puts("FAIL Gaussian response, alpha or shadow budget"); return false; }
     if (probe.debugRun(R"JS((() => {

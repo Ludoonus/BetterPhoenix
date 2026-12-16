@@ -57,6 +57,7 @@
         commandScreen_.reset();
         commandRevision_=0;
         pendingFilter_=false;
+        if (!commandControls_) return;
         for (int id:{kCommandSearch,kCommandText,kCommandInput,kCommandInput+1})
             SetWindowTextW(control(id),L"");
         for (int id:{kCommandList,kCommandChoice,kCommandChoice+1})

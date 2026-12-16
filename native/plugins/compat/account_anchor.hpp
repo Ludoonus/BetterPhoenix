@@ -33,6 +33,17 @@ struct AccountFreshness {
     void beforeMenus(ULONGLONG now,bool sameView,const RECT& previous,const RECT& reply) {
         if (sameView && !IsRectEmpty(&reply) && EqualRect(&previous,&reply)) confirm(now);
     }
+    // Publishing a confirmed growth only removes space from the old
+    // plugin row. Keep the old cutout on contraction until the menu query
+    // completes. Never project a new group or a different screen position.
+    bool protectGrowth(ULONGLONG now,bool sameGroup,RECT& slot,const RECT& reply) {
+        if (!sameGroup || !usable(now,true) || IsRectEmpty(&slot) || IsRectEmpty(&reply) ||
+            reply.top<0 || reply.top>=slot.top || reply.bottom!=slot.bottom ||
+            reply.left!=slot.left || reply.right!=slot.right) return false;
+        slot=reply;
+        confirm(now);
+        return true;
+    }
     // Return true only if the panel needs another layout pass.
     bool translated(ULONGLONG now,bool sameView,RECT& slot,const RECT& reply) {
         if (!sameView || IsRectEmpty(&slot) || IsRectEmpty(&reply)) {
@@ -386,7 +397,7 @@ private:
         for (;;) {
             DWORD pid{};
             RECT view{}, area{};
-            bool sampledHeader=false;
+            bool sampledHeader=false,reusedAccount=false;
             if (!GetWindowThreadProcessId(client_, &pid) || pid != pid_) return;
             const UINT dpi = GetDpiForWindow(client_);
             POINT before{},end{};
@@ -395,6 +406,7 @@ private:
             if (scope_==Scope::account && visible) {
                 if (cached && (!measure(cached.Get(),view,area,identified) ||
                     (++polls % 10 == 0 && !matches(api.Get(),cached.Get(),identified)))) cached.Reset();
+                reusedAccount=cached!=nullptr;
                 if (!cached) {
                     cached = locate(api.Get(),view,area,identified);
                     nextVoice=0;
@@ -423,8 +435,9 @@ private:
             }
             // A provider returns screen bounds. Do not cache an offset
             // measured across two different client origins during a drag.
-            if ((scope_!=Scope::titlebar || sampledHeader) && positioned && ClientToScreen(client_,&end) &&
-                (end.x!=before.x || end.y!=before.y)) {
+            const bool observed=(scope_!=Scope::titlebar || sampledHeader) && positioned && ClientToScreen(client_,&end);
+            const bool stableOrigin=observed && end.x==before.x && end.y==before.y;
+            if (observed && !stableOrigin) {
                 std::unique_lock pause(mutex_);
                 if (scope_==Scope::titlebar) {
                     // Never reuse an offset measured across two screen origins.
@@ -447,7 +460,13 @@ private:
                 if (cached) {
                     std::lock_guard lock(mutex_);
                     const bool same=sampledDpi_==dpi && usesIds_==identified && EqualRect(&view,&viewport_);
-                    freshness_.beforeMenus(sampledAt,same,bounds_,area);
+                    // The geometry call already confirmed the new occupied
+                    // strip. Do not let a slow popup provider hold up that
+                    // cutout or the worker's move to its new position.
+                    if (freshness_.protectGrowth(sampledAt,same && reusedAccount && identified &&
+                            stableOrigin,bounds_,area))
+                        PostMessageW(notify_,update_,TRUE,0);
+                    else freshness_.beforeMenus(sampledAt,same,bounds_,area);
                 }
                 watch.follow(cached,signal_);
             }

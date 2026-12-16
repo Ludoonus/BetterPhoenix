@@ -305,6 +305,43 @@ inline bool originalLocalDrafts(HWND client) {
                 !call(commands.choose(0)) || !commands.fields.empty() ||
                 runtime.debugRun("!document.bpDialog && !globalThis.BetterPhoenixComposer")!="true")
                 return fail("registration");
+            // A one-shot reviewed excerpt is independent of command selection.
+            for (const auto& invalid:std::array<std::string,4>{
+                    R"({"openDraft":true,"reviewedText":null})",
+                    R"({"openDraft":true,"reviewedText":"\t "})",
+                    R"({"openDraft":true,"reviewedText":"ab\u0000cd"})",
+                    std::string(R"({"openDraft":true,"reviewedText":")")+std::string(2001,'x')+"\"}"}) {
+                const auto reply=runtime.commandView(invalid);
+                if (reply.find("\"error\"")==reply.npos || runtime.debugRun("!document.bpDialog")!="true")
+                    return fail("unreviewable selection");
+            }
+            const auto initial=runtime.commandView(R"({"openDraft":true,"reviewedText":"sample\n雪 📬"})");
+            if (initial.find("\"dialog\":true")==initial.npos || !pumpPanel(runtime,50) ||
+                runtime.debugRun("document.bpDialog.querySelector('textarea').value")!="sample\n雪 📬")
+                return fail("reviewed draft");
+            if (preview) {
+                SettingControl eye;
+                const auto deadline=GetTickCount64()+1500;
+                while (!findSetting(runtime,L"Preview Message",eye)) {
+                    if (GetTickCount64()>=deadline || !pumpPanel(runtime,20)) return fail("preview shared text");
+                }
+                const auto& box=eye.box;
+                if (!clickPanel(runtime,client,(box.left+box.right)/2,(box.top+box.bottom)/2) ||
+                    !pumpPanel(runtime,50) ||
+                    runtime.debugRun(R"JS(document.bpDialog.querySelector('[role="article"]')?.textContent)JS")!="sample\n雪 📬")
+                    return fail("original preview of reviewed text");
+            }
+            if (runtime.commandView(R"({"openDraft":true,"reviewedText":"unexpected"})").find("\"error\"")==std::string::npos ||
+                runtime.debugRun("document.bpDialog.querySelector('textarea').value")!="sample\n雪 📬")
+                return fail("existing draft overwritten");
+            if (!pumpPanel(runtime,50) || !runtime.keyboardPanel() || !focusSetting(runtime,"Local draft"))
+                return fail("selection focus");
+            dialogKey(runtime,VK_ESCAPE);
+            if (!pumpPanel(runtime,50) || runtime.debugRun("!document.bpDialog && !document.bpEditorPreview")!="true")
+                return fail("selection disposal");
+            commands.pending=bp::commands::Request::list;
+            if (!call({}) || commands.commands.size()!=1 || !commands.commands.front().localDraft ||
+                !call(commands.choose(0))) return fail("registration after selection");
             const auto open=[&] {
                 if (!call(commands.run()) || !commands.dialog || !commands.text.empty()) return false;
                 RECT rect{};

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "navigation_target.hpp"
+#include "navigation_bounds.hpp"
 #include "../plugins/compat/automation_start.hpp"
 #include "core.hpp"
 #include "plugin_client.hpp"
@@ -9,6 +10,7 @@
 #include "linked_css.hpp"
 #include "betterdiscord_catalog.hpp"
 #include "theme_source.hpp"
+#include "css_watch.hpp"
 #include <cstring>
 #include <cstdio>
 #include <winrt/Windows.Data.Json.h>
@@ -133,6 +135,100 @@ void testContract(const fs::path& fixture) {
         catch (const std::exception&) {}
         require(accepted == value.GetNamedBoolean(L"valid"), "Shared contract mismatch: " + name);
     }
+}
+void testWatchedCss(const fs::path& root) {
+    const auto folder=root/L"Local styles", moved=root/L"Moved styles";
+    const auto source=folder/L"Night Ω.CSS", other=folder/L"Other.css";
+    const auto old=folder/L"in progress.tmp";
+    const std::string first=":root{--accent:#456789;}", second=":root{--accent:#bb4599;}";
+    using css_watch::checkPath;
+    require(checkPath(source,root)==source,"Accept a directly selected local .CSS path");
+    for (const auto& bad : {fs::path(L"Night.css"), root/L".local"/L"quick.css",
+            root/L".LOCAL"/L"layers"/L"quick.css", root/L"a.txt", root/L"night.txt:stream.css",
+            fs::path(LR"(\\host.invalid\share\night.css)")})
+        rejects([&] { checkPath(bad,root); },"Reject a nonlocal or managed CSS path");
+    write(source,"\xef\xbb\xbf"+first+"\n");
+    require(css_watch::read(source)==first+"\r\n","BOM and line endings in watched CSS");
+    for (const auto& bad : {std::string(" \r\n"),first+'\0',first+'\xff',std::string(theme_source::maxBytes+1,'x')}) {
+        write(source,bad);
+        rejects([&] { css_watch::read(source); },"Invalid or oversize CSS");
+    }
+    write(source,first);
+    fs::create_hard_link(source,other);
+    rejects([&] { css_watch::read(source); },"No indirect writes through two names");
+    fs::remove(other);
+    {
+        css_watch::Handle lock(CreateFileW(source.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,
+            OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr));
+        require(lock.get()!=INVALID_HANDLE_VALUE,"Acquire the CSS writer");
+        rejects([&] { css_watch::read(source); },"Wait until editor closes the file");
+    }
+    constexpr UINT notification=WM_APP+47;
+    const HWND owner=CreateWindowExW(0,L"Static",L"",0,0,0,0,0,HWND_MESSAGE,nullptr,nullptr,nullptr);
+    require(owner!=nullptr,"CSS notification message window");
+    css_watch::Watch watch;
+    const auto next=[&]() -> WPARAM {
+        MSG message{};
+        const auto until=GetTickCount64()+3500;
+        do {
+            if (PeekMessageW(&message,owner,notification,notification,PM_REMOVE)) return message.wParam;
+            Sleep(4);
+        } while (GetTickCount64()<until);
+        throw std::runtime_error("Missed a watched CSS notification");
+    };
+    const auto changed=[&] {
+        for (int i=0;i<12;++i) if (watch.change(next())) return true;
+        return false;
+    };
+    // A single save can enqueue both a size and a last-write notification.
+    // Drain messages from completed test cases before testing a specific pair.
+    const auto reset=[&](const fs::path& selected) {
+        watch.stop();
+        MSG message{};
+        while (PeekMessageW(&message,owner,notification,notification,PM_REMOVE)) {}
+        watch.start(owner,notification,selected,root);
+    };
+    reset(source);
+    write(other,second);
+    require(!watch.change(next()) && watch.active(),"Sibling edits must not replace Quick CSS");
+    write(source,second);
+    require(changed() && css_watch::read(source)==second,"In-place editor save");
+    watch.stop();
+    write(old,first);
+    reset(source);
+    require(MoveFileExW(old.c_str(),source.c_str(),MOVEFILE_REPLACE_EXISTING) && changed() &&
+        css_watch::read(source)==first,"Editor atomic replacement");
+    fs::remove(source);
+    require(changed() && watch.active(),"Removal and replacement use the same watch");
+    write(source,second);
+    require(changed() && css_watch::read(source)==second,"Restored file after temporary absence");
+    reset(source);
+    write(source,first);
+    const auto previous=next();
+    reset(other);
+    write(other,first);
+    const auto current=next();
+    require(previous!=current,"A new watch needs a distinct generation");
+    require(!watch.change(previous),"A queued callback cannot consume a new watch");
+    require(watch.change(current),"The new watch must still receive the event");
+    reset(source);
+    fs::rename(folder,moved);
+    write(moved/source.filename(),second);
+    const auto event=next();
+    rejects([&] { watch.change(event); },"Disconnect a renamed folder");
+    require(!watch.active() && watch.path().empty(),"Do not follow a moved folder");
+    fs::rename(moved,folder);
+    DWORD before{},after{};
+    require(GetProcessHandleCount(GetCurrentProcess(),&before)!=FALSE,"Initial handle count");
+    for (unsigned i=0;i<100;++i) {
+        watch.start(owner,notification,source,root);
+        if (i%3==0) write(source,first);
+        watch.stop();
+    }
+    require(!watch.active() && !watch.change(previous) && GetProcessHandleCount(GetCurrentProcess(),&after) &&
+        after<=before+8,"Cancelling pending CSS reads leaked handles");
+    require(DestroyWindow(owner)!=FALSE,"Release the CSS message window");
+    std::puts("PASS watched CSS validation, replacement, folder identity, stale notifications and 100 cancellations");
 }
 void testThemeSource(const fs::path& root) {
     const auto folder=root/L"Theme package";
@@ -918,7 +1014,57 @@ void testPaletteAlpha(const fs::path& root) {
     std::puts("PASS native CSS alpha surfaces borders slider solid fallback export and reset");
 }
 
+void testRadialGradients() {
+    using bp::css::gradient;
+    const auto measure=[](const std::string& head) {
+        const auto g=gradient("Radial-Gradient("+head+"red,blue)");
+        require(g && g->radial,"Missing radial gradient");
+        return g->radial->geometry(200,100);
+    };
+    const auto box=measure("");
+    require(box.cx==100 && box.cy==50 && std::abs(box.fraction(0,0)-1)<1e-8 &&
+        std::abs(box.fraction(200,100)-1)<1e-8 && box.fraction(100,50)==0,
+        "Default ellipse must reach the farthest corner");
+    const auto circle=measure("circle closest-side at 20% 10%,");
+    require(circle.rx==10 && circle.ry==10 && circle.fraction(46,18)==1,
+        "Circle must use pixel distance to nearest side");
+    const auto ellipse=measure("ellipse farthest-side at 40px bottom,");
+    require(ellipse.cx==40 && ellipse.cy==100 && ellipse.rx==160 && ellipse.ry==100,
+        "Ellipse side distances are independent");
+    const auto flipped=measure("closest-corner circle at top right,");
+    require(flipped.cx==200 && flipped.cy==0 && flipped.fraction(199,0)>1,
+        "Reversed position or zero-radius circle");
+    const auto explicitSize=measure("25% 40px ellipse at -5% center,");
+    require(explicitSize.cx==-10 && explicitSize.cy==50 && explicitSize.rx==50 &&
+        explicitSize.ry==40 && explicitSize.fraction(20,82)==1,"Mixed ellipse lengths");
+    const auto radius=measure("5px at left,");
+    require(radius.cx==0 && radius.cy==50 && radius.rx==5 && radius.ry==5,"Implicit circle");
+    const auto thin=measure("ellipse 0 4px,");
+    require(thin.fraction(100,0)<.001 && thin.fraction(101,50)>1,"Degenerate ellipse");
+    for (const auto* bad:{"circle 10%","ellipse 20px","-2px","circle 5px 8px","ellipse 2% -5%",
+        "20% ellipse 20%","circle ellipse","closest-corner farthest-side","circle at","at left right",
+        "at top 10%","at center top right","at 1e200% 0","at 3 4","at 10deg","at calc(10px) center",
+        "far-side","at left at right","at 50px 20px extra","1em","25%","5px closest-corner"}) {
+        require(!gradient(std::string("radial-gradient(")+bad+",red,blue)"),"Invalid radial geometry accepted");
+    }
+    const auto rules=quick_css::compile(preset(1),R"CSS(
+        :root { --ink:#423020; --origin:circle at top left; }
+        body { background:radial-gradient(var(--origin),var(--ink),transparent); }
+        .panel { background-image:radial-gradient(ellipse at center,var(--ink),blue); }
+    )CSS");
+    require(rules.hasImage() && rules.gradient.find("circle at top left")!=std::string::npos &&
+        rules.gradient.find("#423020")!=std::string::npos && !rules.wallpaper &&
+        rules.panelCss.find("radial-gradient(ellipse at center,var(--ink),blue)")!=std::string::npos,
+        "Local gradient and scoped panel variables");
+    const std::string layered="body{background-image:radial-gradient(red,blue),url(a.png)}";
+    rejects([&]{ quick_css::compile(preset(1),layered); },"Layered gradient accepted on its own");
+    const auto mixed=quick_css::compile(preset(1),":root{--accent:#123}"+layered);
+    require(mixed.mapped && !mixed.hasImage(),"Multiple layers must not silently select one image");
+    std::puts("PASS radial gradient geometry, radii, extent, positions, CSS variables and invalid inputs");
+}
+
 void testGradients() {
+    testRadialGradients();
     using bp::css::gradient;
     const auto g=gradient("linear-gradient(to right, #000 -50%, rgb(255 0 0), #fff 150%)");
     require(g && g->count==3 && g->stops[1].at==.5 && g->sample(.5).hex()=="#ff0000" &&
@@ -1187,6 +1333,40 @@ void testQuickCss(const fs::path& root) {
         "(width:3px),", "(orientation:horizontal)", "(width: calc(30px))", "(width:100px) and "})
         require(css_media::panelCondition(query).empty(),"Unsafe or invalid panel condition");
     std::puts("PASS responsive Quick CSS nested rules, source order and desktop isolation");
+    {
+        const auto role=quick_css::compile(base,R"CSS(
+            :root { --field:#e58afd; }
+            [role = "textbox"], [aria-current=page]:focus { border-bottom:2px solid var(--field); }
+            [role='textbox']:hover { border:1px solid #354652; }
+            [role=textbox]:focus { outline:3px solid #f87; }
+            [role=textbox]:hover:focus { border-bottom:5px solid #a10; }
+            [role=textbox] { border-left:none!important; }
+        )CSS");
+        require(role.textField && role.currentLink && !role.skipped && role.hasEdges() &&
+            !role.mapped && role.theme.colors==base.colors,"Text field CSS leaked into theme colors");
+        const auto edges=role.edges();
+        require(edges.active() && edges.fields.tracksHover() && edges.fields.tracksFocus() &&
+            !edges.page.tracksHover() && edges.page.tracksFocus(),"Field and link states must be independent");
+        require(!edges.page.resolve().active() && edges.page.resolve(false,true).edges[2].width==2 &&
+            edges.fields.resolve().edges[2]==navigation::Stroke{2,RGB(229,138,253)} &&
+            edges.fields.resolve(true).edges[2].width==1 && !edges.fields.resolve(true).edges[3].width &&
+            edges.fields.resolve(true,true).edges[2].width==5 &&
+            edges.fields.resolve(true,true).width==3,"State, variable, shorthand or side precedence");
+        const auto reset=quick_css::compile(base,"[role=textbox]:focus {outline:2px solid #fff;}"
+            "[role=textbox] {outline:0!important;}");
+        require(!reset.currentLink && reset.hasEdges() && !reset.edges().active(),
+            "Important reset left a text field observer running");
+        for (auto selector:{"a[role=textbox]","[role*=textbox]","[role='textbox'] > p",
+                "[role=textbox].extra","[role=textbox]:focus-visible","[role=textbox] :hover",
+                "[role=textbox]:focus:focus","[role=searchbox]","[aria-current=textbox]"}) {
+            const auto code=std::string(":root{--accent:#eee;}")+selector+"{outline:2px solid #fff;}";
+            require(!quick_css::compile(base,code).hasEdges(),"Unverified text field scope broadened");
+        }
+        const auto isolated=quick_css::compile(base,":root{--accent-color:#eee;}"
+            "[role=textbox]{border:2px solid #f90;}",quick_css::Target::pluginPalette);
+        require(!isolated.hasEdges() && isolated.mapped==1,"A private plugin stylesheet affected Phoenix fields");
+        std::puts("PASS native textbox role, dynamic states, cascade and private style isolation");
+    }
     const auto link=quick_css::compile(base,R"CSS(
         a[aria-current="page"] {outline: 2px solid var(--marker)}
         [aria-current = 'page'] {outline: 1px solid #ffffff;}
@@ -1205,6 +1385,34 @@ void testQuickCss(const fs::path& root) {
     }
     for (auto value:{"7px solid #fff","2px dashed #fff","1px solid #fff8","2pxsolid #fff","red"})
         require(!navigation::parse(value),"Unsupported native outline");
+    {
+        navigation::ReadSchedule reads;
+        require(reads.due(1000,true,false) && !reads.due(1024,false,false) &&
+            !reads.due(1125,false,false) && reads.due(1250,false,false) &&
+            reads.due(1251,true,false) && !reads.due(1600,false,true) &&
+            reads.due(1620,false,false,false) && reads.due(1745,false,false,false),
+            "Pointer movement triggered provider work or delayed focus and fallback");
+        navigation::HoverSchedule hover;
+        require(hover.interval(1)==125,"Hover timer activated before entry");
+        hover.observe(true,{110,220},2000);
+        require(hover.interval(2001)==24,"Hover entry");
+        hover.observe(true,{110,220},2249);
+        require(hover.interval(2250)==125,"Stationary pointer retained a fast timer");
+        hover.observe(true,{111,220},2251);
+        require(hover.interval(2252)==24,"Hover motion");
+        hover.observe(false,{111,220},2253);
+        require(hover.interval(2254)==125,"Fast timer after pointer exit");
+        navigation::LinkBounds frame;
+        RECT view{20,30,220,230},control{40,70,180,112};
+        require(frame.observe(view,control,10) && !frame.observe(view,control,100),"Unchanged redraw");
+        OffsetRect(&view,-300,500);
+        OffsetRect(&control,-300,500);
+        require(!frame.observe(view,control,220),"Offset-only notification");
+        ++control.right;
+        require(frame.observe(view,control,250) && frame.observe(view,control,800) &&
+            frame.clear() && !frame.clear(),"Resize, stale control or repeated removal");
+        std::puts("PASS native geometry cache, idle pointer, movement, immediate focus and observer fallback");
+    }
     require(navigation::currentPage(L"level=1;current=page;") && !navigation::currentPage(L"notcurrent=page") &&
         !navigation::currentPage(L"current=page2") && !navigation::currentPage(L"current=page;current=false") &&
         navigation::contained({-300,0,500,800},{-250,20,10,60}) &&
@@ -1701,6 +1909,22 @@ void testQuickCss(const fs::path& root) {
                      "0 0 1px -4097px","0 0 rgb(1, 2, 3","0 0.1px, ,2px 3px","0 0 0 2px evil()"})
         rejects([&]{quick_css::compile(base,std::string(".item{box-shadow:")+bad+"}");},"Invalid panel shadow");
     std::puts("PASS Quick CSS shadow lists, nested colors, viewport units and invalid declarations");
+    const auto glyphs=quick_css::compile(base,R"CSS(
+        :root{--glow:0 0 3px rgba(0,0,0,.7);--strength:.4}
+        .row{text-shadow:var(--glow), 0 1px 1px rgb(0, 0, 0, var(--strength))}
+        .name{text-shadow:-1px 0 black, 0 1px black, 1px 0 black, 0 -1px black!important}
+        .name:hover{text-shadow:currentColor 1em .2rem}
+        .name:active{text-shadow:none}
+    )CSS");
+    require(!glyphs.panelLimited && !glyphs.skipped && glyphs.panelSelectors==5 &&
+            glyphs.panelCss.find("text-shadow:var(--glow), 0 1px 1px rgb(0, 0, 0, var(--strength))")!=std::string::npos &&
+            glyphs.panelCss.find("0 -1px black!important;")!=std::string::npos &&
+            glyphs.panelCss.find("text-shadow:none;")!=std::string::npos,"Text shadow declarations");
+    for (auto bad : {"1px","inset 0 0 black","0 0 0 inset","1px 2px 0 0","0 0 -1px","0 0 33px",
+                     "0 0 red green","0 0 10%","1px 1px url(x)","var(--missing, inset 1px 1px)",
+                     "1px 0,1px 0,1px 0,1px 0,1px 0","0 0 1px blue, none"})
+        rejects([&]{quick_css::compile(base,std::string(".item{text-shadow:")+bad+"}");},"Invalid text shadow");
+    std::puts("PASS Quick CSS text shadows, variables, lists, reset and invalid declarations");
     const auto borders=quick_css::compile(base,R"CSS(
         :root{--edge:2px solid var(--ink, rgb(40 50 60 / 75%))}
         .item{border:var(--edge);border-color:currentColor transparent #abc rgba(1, 2, 3, .5);
@@ -2270,6 +2494,15 @@ void testShortcutProfile(const fs::path& root) {
     keys::Grants grants{{VK_F8,{L"example",digest}},{VK_F9,{L"example",digest}}};
     model.saveShortcuts(grants);
     require(Model(profile).loadShortcuts()==grants,"Shortcut persistence");
+    const auto grantPath=profile/L".local"/L"plugin-shortcuts.json";
+    const auto originalGrants=read(grantPath);
+    grants.at(VK_F9).selection=true;
+    model.saveShortcuts(grants);
+    require(Model(profile).loadShortcuts()==grants && read(grantPath)!=originalGrants,
+        "Selection and keyboard grants must remain distinct");
+    grants.at(VK_F9).selection=false;
+    model.saveShortcuts(grants);
+    require(read(grantPath)==originalGrants,"Standard shortcut grants lost compatibility");
     std::ofstream(file,std::ios::binary)<<"def";
     require(model.shortcutSource(file)!=digest,"Changed source retained approval");
     const auto settings=profile/L".local"/L"plugin-shortcuts.json";
@@ -2312,15 +2545,28 @@ void testImages(const fs::path& root) {
         winrt::com_ptr<IWICImagingFactory> imaging;
         winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,
             IID_PPV_ARGS(imaging.put())));
-        winrt::com_ptr<IWICBitmapDecoder> decoder;
-        winrt::check_hresult(imaging->CreateDecoderFromFilename(painted.file.c_str(),nullptr,GENERIC_READ,
-            WICDecodeMetadataCacheOnLoad,decoder.put()));
-        winrt::com_ptr<IWICBitmapFrameDecode> frame;
-        winrt::check_hresult(decoder->GetFrame(0,frame.put()));
-        winrt::com_ptr<IWICBitmapSource> colors;
-        winrt::check_hresult(WICConvertBitmapSource(GUID_WICPixelFormat32bppRGBA,frame.get(),colors.put()));
-        std::array<BYTE,4*4*3> output{};
-        winrt::check_hresult(colors->CopyPixels(nullptr,16,static_cast<UINT>(output.size()),output.data()));
+        const auto readPixels=[&](const fs::path& path) {
+            winrt::com_ptr<IWICBitmapDecoder> decoder;
+            winrt::check_hresult(imaging->CreateDecoderFromFilename(path.c_str(),nullptr,GENERIC_READ,
+                WICDecodeMetadataCacheOnLoad,decoder.put()));
+            winrt::com_ptr<IWICBitmapFrameDecode> frame;
+            winrt::check_hresult(decoder->GetFrame(0,frame.put()));
+            winrt::com_ptr<IWICBitmapSource> colors;
+            winrt::check_hresult(WICConvertBitmapSource(GUID_WICPixelFormat32bppRGBA,frame.get(),colors.put()));
+            std::array<BYTE,4*4*3> output{};
+            winrt::check_hresult(colors->CopyPixels(nullptr,16,static_cast<UINT>(output.size()),output.data()));
+            return output;
+        };
+        const auto radial=importGradient(root,
+            "radial-gradient(circle 1px at 1.5px 1.5px, red 99%, #0000ff80 99%)",4,3);
+        const auto dots=readPixels(radial.file);
+        for (int z=0;z<12;++z) {
+            const auto* px=dots.data()+4*z;
+            require(z==5 ? px[0]==255 && px[1]==0 && px[2]==0 && px[3]==255 :
+                px[0]==0 && px[1]==0 && px[2]==255 && px[3]==128,
+                "Radial position, transparency or radius changed after PNG encoding");
+        }
+        const auto output=readPixels(painted.file);
         for (int y=0;y<3;y++) for (int x=0;x<4;x++) {
             const auto* px=output.data()+16*y+4*x;
             require(x<2 ? px[0]==255 && px[1]==0 && px[2]==0 && px[3]==255 :
@@ -2477,6 +2723,7 @@ int wmain(int argc, wchar_t** argv) {
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
         testContract(fs::path(argv[2]));
+        testWatchedCss(testRoot);
         testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testBetterDiscordCatalog(testRoot); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testRegisteredSwitches(testRoot); testPaletteAlpha(testRoot); testGradients(); testQuickCss(testRoot); testThemeSharing(testRoot); testThemeLibrary(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot); testShortcutProfile(testRoot);
         std::cout << "PASS: Native desktop core: " << checks << " checks passed (shared theme contract, WIC images, persistence, receipts, portable export).\n";
         // This unique task-owned directory is the only recursive cleanup target.

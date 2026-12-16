@@ -302,7 +302,7 @@ ImageInfo importGradient(const fs::path& root, const std::string& source,
     if (!width || !height || source.size()>512 || source.find('\0')!=std::string::npos)
         throw std::runtime_error("Invalid gradient background.");
     const auto fill=css::gradient(source);
-    if (!fill) throw std::runtime_error("Use a single linear gradient with supported colors.");
+    if (!fill) throw std::runtime_error("Use one linear or radial gradient with supported colors.");
     // Rasterize once at import. The existing content-addressed image path
     // handles previews, saving, opacity, framing, undo and client rendering.
     const double scale=std::min({1.,double(edgeLimit)/std::max(width,height),
@@ -317,11 +317,14 @@ ImageInfo importGradient(const fs::path& root, const std::string& source,
     const double length2=dx*dx+dy*dy;
     if (!(length2>0) || !std::isfinite(length2)) throw std::runtime_error("Invalid gradient direction.");
     const double step=dx/length2;
+    const auto radial=fill->radial ? fill->radial->geometry(width,height) : css::Radial::Geometry{};
+    const double sx=double(width)/pixels.width,sy=double(height)/pixels.height;
     auto* rgba=pixels.rgba.data();
     for (unsigned y=0;y<pixels.height;++y) {
         const double start=.5+((.5-pixels.width*.5)*dx+(y+.5-pixels.height*.5)*dy)/length2;
         for (unsigned x=0;x<pixels.width;++x) {
-            const auto color=fill->sample(start+x*step);
+            const auto unit=fill->radial ? radial.fraction((x+.5)*sx,(y+.5)*sy) : start+x*step;
+            const auto color=fill->sample(unit);
             *rgba++=static_cast<BYTE>(color.r);
             *rgba++=static_cast<BYTE>(color.g);
             *rgba++=static_cast<BYTE>(color.b);

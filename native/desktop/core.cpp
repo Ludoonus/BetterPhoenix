@@ -677,7 +677,8 @@ shortcuts::Grants Model::loadShortcuts() const {
     const auto raw=readBytes(file,128*1024);
     return jsonCall([&] {
         const auto document=JsonObject::Parse(winrt::hstring(wide(raw)));
-        if (requiredNumber(document,L"version")!=1) throw std::runtime_error("Unknown shortcut format.");
+        const auto version=requiredNumber(document,L"version");
+        if (version!=1 && version!=2) throw std::runtime_error("Unknown shortcut format.");
         const auto list=document.GetNamedArray(L"shortcuts");
         if (list.Size()>shortcuts::capacity) throw std::runtime_error("Too many saved shortcuts.");
         shortcuts::Grants result;
@@ -686,6 +687,8 @@ shortcuts::Grants Model::loadShortcuts() const {
             const auto key=requiredNumber(item,L"key");
             const auto plugin=item.GetNamedString(L"plugin"),digest=item.GetNamedString(L"source");
             shortcuts::Grant grant{{plugin.c_str(),plugin.size()},{digest.c_str(),digest.size()}};
+            if (version==2) grant.selection=item.GetNamedBoolean(L"selection");
+            else if (item.HasKey(L"selection")) throw std::runtime_error("Unknown shortcut action.");
             if (!(key>=1 && key<=65535 && std::floor(key)==key) ||
                 !result.emplace(static_cast<WORD>(key),std::move(grant)).second)
                 throw std::runtime_error("Invalid or duplicate shortcut.");
@@ -700,12 +703,17 @@ void Model::saveShortcuts(const shortcuts::Grants& grants) const {
     const auto text=jsonCall([&] {
         JsonObject document;
         JsonArray list;
-        document.Insert(L"version",number(1));
+        // Older versions must never interpret selection consent as a
+        // permission to dispatch an ordinary plugin shortcut.
+        const bool extended=std::any_of(grants.begin(),grants.end(),
+            [](const auto& entry) { return entry.second.selection; });
+        document.Insert(L"version",number(extended ? 2 : 1));
         for (const auto& [key,grant]:grants) {
             JsonObject item;
             item.Insert(L"key",number(key));
             item.Insert(L"plugin",string(grant.plugin));
             item.Insert(L"source",string(grant.digest));
+            if (extended) item.Insert(L"selection",JsonValue::CreateBooleanValue(grant.selection));
             list.Append(item);
         }
         document.Insert(L"shortcuts",list);

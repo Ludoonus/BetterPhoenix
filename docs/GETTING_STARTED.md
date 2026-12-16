@@ -147,6 +147,17 @@ To try a complete local example, download [Lagoon.theme.css](../examples/Lagoon.
 
 You can define color channels once and reuse them in `rgb()`, `hsl()`, `oklab()` and `oklch()`. Plugin panels can also use transparency. If your theme has no explicit accent, the editor can use an opaque `--main-color`.
 
+### Watch a CSS file
+
+Keep your editor open while you tune colors, borders or plugin styles. You can try this with the [Lagoon example](../examples/Lagoon.theme.css).
+
+1. Save a copy of any Quick CSS you want to keep. **Watch file...** replaces the current Quick CSS when the file first applies.
+2. Enable Quick CSS and choose **Save and apply**. Choose **Watch file...**, select a local UTF-8 `.css` file and check its full path before confirming.
+3. Save in your editor. BetterPhoenix applies supported rules after a brief pause. You can leave the manager in the tray. A locked or empty file keeps the last successful save. If the editor holds a lock for more than a second, save again after it releases the file.
+4. Choose **Stop watching** to keep the latest saved CSS. Editing the theme in BetterPhoenix or quitting also stops the watch. Choose the file again after a restart.
+
+Use one self-contained file up to 512 KiB, outside the app’s managed `.local` folder. Network shares, links and `@import` rules are unavailable here. For a theme with several files or a new wallpaper, use [Import CSS](#import-a-theme-folder). Watching never writes back to your source.
+
 ### Style a plugin slider
 
 In v0.1.22 or later, open **Quick CSS** while SpotifyControls is visible. Paste this rule below your current CSS, then choose **Save and apply**.
@@ -260,7 +271,7 @@ You can also open a theme from PowerShell in the extracted app directory. Supply
 
 ### Use a CSS gradient
 
-In v0.1.21 or later, open **Quick CSS**. Try this example or open a theme with a single global linear gradient.
+In v0.1.21 or later, open **Quick CSS**. Try a linear gradient, or open a theme with a single global gradient.
 
 ```css
 :root {
@@ -269,9 +280,17 @@ In v0.1.21 or later, open **Quick CSS**. Try this example or open a theme with a
 }
 ```
 
+For a soft glow near the upper left, replace the rule above with this one.
+
+~~~css
+body {
+    background-image: radial-gradient(ellipse at 18% 10%, #51386e, #1e2037 52%, #0d111c);
+}
+~~~
+
 Choose **Use background…**, check **Background**, then **Save and apply**. The manager renders a local PNG once, using the current client size when available. With Phoenix closed it uses a 1920 × 1080 canvas. It keeps the resulting image offline. **Remove** and **Undo** work the same way as for a photo. Clearing Quick CSS leaves your chosen background in place.
 
-The importer accepts a single `linear-gradient()` in `background-image`, a gradient-only `background` or `--background-image`. It resolves variables in the selected mode. A direction, percentage stops and transparent colors are supported. Multiple image layers, repeating and radial gradients, and unresolved expressions stay unapplied. Change a variable or switch modes and choose **Use background…** again to update the image. A gradient on a plugin button stays on that button.
+Use one `linear-gradient()` or `radial-gradient()` in `background-image`, a gradient-only `background` or `--background-image`. The importer resolves variables in the selected mode. It supports direction, circular and elliptical sizes, percentage color stops and transparency. [Check the supported syntax](VENCORD_COMPAT.md#panel-gradients). Multiple image layers, repeating gradients and unresolved expressions stay unapplied. Change a variable or switch modes and choose **Use background…** again to update the image. A gradient on a plugin button stays on that button.
 
 ### See palette changes in plugins
 
@@ -373,6 +392,20 @@ a[aria-current="page"]:focus { outline: 2px solid #5380f5; }
 
 Both states can match at once. The outline and borders leave the native click target unchanged. Hover requires a visible, unobstructed current page link directly under the pointer. Keyboard focus requires Phoenix to be in the foreground.
 
+### Style text fields
+
+Open **Quick CSS**. To give text fields a lilac underline that turns blue on focus, paste these rules.
+
+~~~css
+[role="textbox"] { border-bottom: 2px solid #cbacff; }
+[role="textbox"]:hover { border-bottom: 2px solid #f777a0; }
+[role="textbox"]:focus { border-bottom: 3px solid #5380f5; }
+~~~
+
+Try it in the Friends search field. Choose **Save and apply** to keep it. Remove the rules and save again to restore the original field. You can combine this with the [current page outline](#outline-the-current-page-link). The same edge widths, solid colors and reset rules apply.
+
+The manager uses the bounds and state that Phoenix exposes to Windows. It does not read typed text to apply a style. Disabled, hidden, clipped and password fields are skipped. This targets up to four eligible Windows edit controls at once. If more are visible, field styling pauses. Rich editors may use another role. Focus requires Phoenix in the foreground. Borders leave input and layout unchanged.
+
 ### Give plugin panels a shared palette
 
 Try this in **Quick CSS** in v0.1.21. Open a player while music is playing. The original component decides which colors to use. This example gives the player a dark background, lavender text and purple controls.
@@ -445,6 +478,18 @@ To try your own color, paste this into **Quick CSS**. It targets the marks insid
 ~~~
 
 The mark fades between colors over 200 ms. Turning off **Animation effects** in Windows accessibility settings makes the change immediate. Remove the rules to restore the previous colors. Other plugins can use different selectors. See [icon and label support](VENCORD_COMPAT.md#icon-and-label-styles) for the supported properties.
+
+### Add a text shadow
+
+With the original SpotifyControls player visible, paste this into **Quick CSS** and choose **Save and apply**.
+
+```css
+#vc-spotify-song-title {
+    text-shadow: 0 0 3px #b873ff, 0 1px 5px #894aff;
+}
+```
+
+Look for a violet glow around the track title. Remove the rule to clear it. Use `text-shadow: none` on a label to turn off its inherited shadow. See [supported shadow effects](VENCORD_COMPAT.md#shadows-and-pressed-controls).
 
 ### Style a plugin panel
 
@@ -595,7 +640,7 @@ In v0.1.13 and later, drop a trusted `.plugin.js` file on **Plugins** and enable
 
 **Closing and reopening BetterPhoenix**
 
-In v0.1.12 and later, with active plugins or a current-page CSS outline, **×** and **Alt+F4** hide the editor in the Windows notification area. Click its icon or run the same copy again to return to your edits. Right-click the icon and choose **Quit BetterPhoenix** to stop the plugins. You can also press **Alt+Space** in the editor and choose **Quit BetterPhoenix**. With no active plugins or outline, closing the editor exits normally.
+In v0.1.12 and later, with active plugins or native CSS edges, **×** and **Alt+F4** hide the editor in the Windows notification area. Click its icon or run the same copy again to return to your edits. Right-click the icon and choose **Quit BetterPhoenix** to stop the plugins. You can also press **Alt+Space** in the editor and choose **Quit BetterPhoenix**. With no active plugins or outline, closing the editor exits normally.
 
 If Windows has no notification area, the editor minimizes instead. Each data folder runs one manager. To open a file in an existing session, drop it onto the editor. Quit first if you need to relaunch with different command-line options.
 
@@ -640,9 +685,9 @@ Use the action shown under **Client** in the copy of BetterPhoenix that runs you
 
 Keep the **Client** page open until Discord quits. BetterPhoenix waits up to two minutes, saves your current theme and opens Phoenix once. Choose **Cancel**, switch pages or close BetterPhoenix to stop waiting. If the installation changed, choose **Find again**. **Advanced → Check files** validates the selected files without launching Discord.
 
-After updating, reconnect once from the updated folder and leave BetterPhoenix running. The connected renderer moves supported panels, sprites, notifications, dialogs, current page outlines and in-bounds menus and tooltips with Phoenix. A menu or label that crosses the edge opens in a separate window so the whole item stays visible.
+After updating, reconnect once from the updated folder and leave BetterPhoenix running. The connected renderer moves supported panels, sprites, notifications, dialogs, field borders, current page outlines and in-bounds menus and tooltips with Phoenix. A menu or label that crosses the edge opens in a separate window so the whole item stays visible.
 
-While **Plugins** is open, the top right shows how visible plugin panels, sprites, dialogs and toast stacks are drawn. The indicator updates on the usual status check. Tooltips, popups and the current page outline do not change this indicator.
+While **Plugins** is open, the top right shows how visible plugin panels, sprites, dialogs and toast stacks are drawn. The indicator updates on the usual status check. Tooltips, popups, field borders and the current page outline do not change this indicator.
 
 **If plugins trail while you drag Discord**, open **Plugins** while a panel is visible. If the status says **Separate windows** or **Some windows separate**, choose **Sync panels…**. This opens **Client** and focuses its connection button. Choose **Connect after quit** or **Reconnect on quit**. When you're ready, right-click Discord in the system tray and choose **Quit Discord**. After Phoenix reopens, check **Plugins** again for **Attached to Phoenix**. Your installed plugins and settings stay in place.
 
@@ -685,7 +730,7 @@ A second interrupted startup also triggers recovery on the next launch. Your the
 
 ## Updates and your data
 
-On v0.1.6 and newer, the **Updates** page checks official releases automatically and stages newer stable versions after hash verification. **Check now** runs a manual check. Save edits, then choose **Restart to update** when offered. See [Updates](UPDATES.md) for the exact behavior and file-lock recovery.
+On v0.1.6 and newer, the **Updates** page checks official releases automatically and stages newer stable versions after hash verification. **Check now** runs a manual check. Save edits, then choose **Restart to update** when offered. [Check your installed version](UPDATES.md#check-your-installed-version) in the app. See [Updates](UPDATES.md) for file-lock recovery.
 
 Portable releases use the adjacent data directory as their workspace. Source launches through npm use the checkout as their workspace. Paths below are relative to that workspace:
 

@@ -95,13 +95,11 @@ export function portableZip(entries) {
   end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(offset, 16);
   return Buffer.concat([...local, directory, end]);
 }
-export async function packageDesktop({ directory, output } = {}) {
-  const checked = await verifyDistribution(directory), folder = await outputDirectory(output);
-  const free = await statfs(folder, { bigint: true });
-  if (free.bavail * free.bsize < BigInt(checked.total * 3 + 8 * 1024 * 1024)) throw new Error('Insufficient space on the physical project drive for the portable package.');
-  const docs = 'https://github.com/Ludoonus/BetterPhoenix/blob/v' + checked.version + '/docs/';
-  const readme = Buffer.from([
-    'BetterPhoenix ' + checked.version + ' - Windows x64 portable preview',
+export function portableReadme(version) {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('Expected a stable version.');
+  const docs = 'https://github.com/Ludoonus/BetterPhoenix/blob/v' + version + '/docs/';
+  return Buffer.from([
+    'BetterPhoenix ' + version + ' - Windows x64 portable preview',
     '',
     'Get started',
     '1. Extract the whole ZIP to a writable folder and open betterphoenix.exe.',
@@ -146,6 +144,13 @@ export async function packageDesktop({ directory, output } = {}) {
     docs + 'UPDATES.md',
     ''
   ].join('\r\n'), 'utf8');
+}
+
+export async function packageDesktop({ directory, output } = {}) {
+  const checked = await verifyDistribution(directory), folder = await outputDirectory(output);
+  const free = await statfs(folder, { bigint: true });
+  if (free.bavail * free.bsize < BigInt(checked.total * 3 + 8 * 1024 * 1024)) throw new Error('Insufficient space on the physical project drive for the portable package.');
+  const readme = portableReadme(checked.version);
   const entries = [...checked.files, { name: 'portable.flag', bytes: Buffer.from('BetterPhoenix portable workspace mode v1\n') }, { name: 'README-PORTABLE.txt', bytes: readme }];
   const archiveName = 'BetterPhoenix-windows-x64.zip', archiveBytes = portableZip(entries);
   const archive = await writeOwned(folder, archiveName, archiveBytes);

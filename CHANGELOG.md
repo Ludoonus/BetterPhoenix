@@ -1,6 +1,18 @@
 # Changelog
 
-## 0.1.42 — 2026-12-15
+## 0.1.43 — 2026-12-15
+
+- Keep plugin panels clear of expanding voice controls while Windows checks open menus. Hidden windows no longer break the stack.
+- [Add text shadows to plugin labels](docs/GETTING_STARTED.md#add-a-text-shadow) through themes or Quick CSS.
+- [Edit Quick CSS in another app](docs/GETTING_STARTED.md#watch-a-css-file). Choose a local file once per session. Supported rules apply when you save.
+- [Create a radial background](docs/GETTING_STARTED.md#use-a-css-gradient) in Quick CSS, or apply a circle or ellipse to a plugin panel.
+- [Style text fields](docs/GETTING_STARTED.md#style-text-fields) with borders, hover colors and a focus indicator in Quick CSS. Use the same rules in a theme.
+- [Open a draft with selected text](docs/LOCAL_PLUGINS.md#review-selected-text). Bind a key to a trusted plugin, review the exact excerpt and decide whether to share it each time.
+- Receive [pointer movement](docs/LOCAL_PLUGINS.md#pointer-movement-in-plugins) in plugins without extra callbacks while the pointer is still.
+- Keep the [portable setup guide and inventory](docs/UPDATES.md#check-your-installed-version) in sync after an update. Edited guides stay in place.
+- Let plugins select text in their [own active input](docs/VENCORD_COMPAT.md#text-selection-and-editor-components), including backward selections and multiline text.
+
+### Also included from the 0.1.42 local build
 
 - Use the original [Vencord Toolbox](docs/LOCAL_PLUGINS.md#use-vencord-toolbox) to open Quick CSS, manage themes and edit supported settings on other enabled plugins. Look for **Title bar** in the Vencord browser.
 - Pause Quick CSS without losing your draft. Scroll through all 32 theme slots and switch themes independently.

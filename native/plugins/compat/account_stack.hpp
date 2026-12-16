@@ -46,8 +46,9 @@ private:
         if (slot_!=Slot::voice || !client_ || !notify_ || !message_) return;
         HWND peer=GetWindow(client_,GW_HWNDPREV);
         for (unsigned i=0;peer && i<64;++i,peer=GetWindow(peer,GW_HWNDPREV)) {
+            if (!IsWindowVisible(peer)) continue;
             if (!belongsToClient(peer,client_)) break;
-            if (!GetPropW(peer,key(Slot::account)) || !IsWindowVisible(peer)) continue;
+            if (!GetPropW(peer,key(Slot::account))) continue;
             const auto target=static_cast<HWND>(GetPropW(peer,display::firstFrameTarget));
             wchar_t name[64]{};
             if (target && GetWindowThreadProcessId(peer,nullptr)==GetWindowThreadProcessId(target,nullptr) &&
@@ -139,14 +140,14 @@ public:
         LONG offset{};
         HWND peer=GetWindow(client,GW_HWNDPREV);
         for (unsigned i=0;peer && i<64;++i,peer=GetWindow(peer,GW_HWNDPREV)) {
-            if (peer==window) continue;
+            if (peer==window || !IsWindowVisible(peer)) continue;
             if (!belongsToClient(peer,client)) break;
             auto stamp=order(peer);
             const bool voice=slot==Slot::account && !stamp;
             if (voice) stamp=reinterpret_cast<ULONG_PTR>(GetPropW(peer,key(Slot::voice)));
             const bool opposite=toast && !stamp;
             if (opposite) stamp=reinterpret_cast<ULONG_PTR>(GetPropW(peer,key(otherEdge)));
-            if (!stamp || (!voice && !earlier(peer,stamp,window,mine)) || !IsWindowVisible(peer)) continue;
+            if (!stamp || (!voice && !earlier(peer,stamp,window,mine))) continue;
             RECT frame{};
             if (!GetWindowRect(peer,&frame) || frame.bottom<=frame.top) continue;
             if (frame.bottom-frame.top>2048) return false;

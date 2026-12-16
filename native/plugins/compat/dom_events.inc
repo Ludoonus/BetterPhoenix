@@ -22,6 +22,35 @@ R"events(
             this.pseudoElement=String(options.pseudoElement ?? "");
         }
     }
+    class MouseEvent extends Event {
+        constructor(type, options = {}) {
+            super(type, options);
+            this.clientX=this.x=this.pageX=Number(options.clientX ?? 0);
+            this.clientY=this.y=this.pageY=Number(options.clientY ?? 0);
+            this.screenX=Number(options.screenX ?? 0);
+            this.screenY=Number(options.screenY ?? 0);
+            this.movementX=Number(options.movementX ?? 0);
+            this.movementY=Number(options.movementY ?? 0);
+            this.button=Number(options.button ?? 0);
+            this.buttons=Number(options.buttons ?? 0);
+            this.altKey=!!options.altKey;
+            this.ctrlKey=!!options.ctrlKey;
+            this.shiftKey=!!options.shiftKey;
+            this.metaKey=!!options.metaKey;
+            this.relatedTarget=options.relatedTarget ?? null;
+        }
+    }
+    class PointerEvent extends MouseEvent {
+        constructor(type, options = {}) {
+            super(type,options);
+            this.pointerId=Number(options.pointerId ?? 0);
+            this.pointerType=String(options.pointerType ?? "");
+            this.isPrimary=!!options.isPrimary;
+            this.width=Number(options.width ?? 1);
+            this.height=Number(options.height ?? 1);
+            this.pressure=Number(options.pressure ?? 0);
+        }
+    }
     class KeyboardEvent extends Event {
         constructor(type, options = {}) {
             super(type, options);
@@ -35,8 +64,9 @@ R"events(
             this.repeat = !!options.repeat;
         }
     }
-    Object.assign(window, {Event, KeyboardEvent, TransitionEvent});
-    Object.assign(globalThis, {Event, KeyboardEvent, TransitionEvent});
+    const eventTypes = {Event, MouseEvent, PointerEvent, KeyboardEvent, TransitionEvent};
+    Object.assign(window,eventTypes);
+    Object.assign(globalThis,eventTypes);
     function dispatchEvent(event) {
         if (!(event instanceof Event) || !event.type || event.currentTarget)
             throw TypeError("Expected a new event");

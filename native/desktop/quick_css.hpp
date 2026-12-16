@@ -47,7 +47,11 @@ struct Result {
     std::optional<linked_css::Link> wallpaper;
     std::string localImage,gradient;
     phoenix_wallpaper::Framing imageFrame;
-    std::optional<navigation::LinkStyles> currentLink;
+    std::optional<navigation::EdgeStyles> currentLink,textField;
+    bool hasEdges() const { return currentLink || textField; }
+    navigation::Styles edges() const {
+        return {currentLink.value_or(navigation::EdgeStyles{}),textField.value_or(navigation::EdgeStyles{})};
+    }
     wallpaper::Filters filters;
     bp::css::Color nativeColor(size_t slot) const {
         const auto rgb=theme.colors.at(slot);
@@ -168,7 +172,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     std::map<std::string,Variables> layers;
     const std::string imageKey="background-image";
     Variables bodyVars;
-    std::array<Variables,navigation::stateCount> navigationRules;
+    std::array<Variables,navigation::stateCount> navigationRules,fieldRules;
     std::array<std::map<std::string,Variables>,static_cast<size_t>(surface::Element::count)> surfaces;
     size_t surfaceDeclarations=0;
     bool surfaceLimit=false;
@@ -252,7 +256,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         syntax::Scope match;
         std::string selectors,properties;
         unsigned count=0;
-        navigation::LinkRanks linkRanks;
+        navigation::Ranks linkRanks,fieldRanks;
         std::vector<surface::Match> subjects;
         bool panelEligible=target!=Target::paletteOnly;
         syntax::selectors(raw,[&](std::string_view part) {
@@ -270,7 +274,10 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 panelEligible=false;
                 return;
             }
-            if (!plugin && !nesting && !mediaDepth) linkRanks.include(part);
+            if (!plugin && !nesting && !mediaDepth) {
+                linkRanks.include(part,navigation::Target::page);
+                fieldRanks.include(part,navigation::Target::field);
+            }
             if (!selectors.empty()) selectors+=',';
             selectors+=part=="html" ? ":root" : part;
             ++count;
@@ -393,17 +400,21 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                     store("background-position");
                     store("background-size");
                 }
-                // A border may apply both to the selected native link and to
-                // a plugin-owned element. Forward it to the two targets independently.
-                bool onLink=false;
+                // A native selector can also match a plugin-owned element.
+                // Each role keeps independent source order and specificity.
+                bool nativeEdge=false;
                 if (!group && panelEligible) {
                     const auto add=[&](const std::string& name) {
-                        for (unsigned state=0;state<navigation::stateCount;++state) {
-                            const auto rank=linkRanks.values[state];
-                            if (!rank) continue;
-                            assign(navigationRules[state],name,{value,start,important,false,rank,false,false,origin()});
-                            onLink=true;
-                        }
+                        const auto collect=[&](const auto& ranks,auto& rules) {
+                            for (unsigned state=0;state<navigation::stateCount;++state) {
+                                const auto rank=ranks.values[state];
+                                if (!rank) continue;
+                                assign(rules[state],name,{value,start,important,false,rank,false,false,origin()});
+                                nativeEdge=true;
+                            }
+                        };
+                        collect(linkRanks,navigationRules);
+                        collect(fieldRanks,fieldRules);
                     };
                     if (key=="outline") add(key);
                     else if (key.starts_with("border")) {
@@ -422,7 +433,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                     }
                     properties+=key+":"+normalized+(important ? "!important;" : ";");
                     if (root) forwarded.insert(key);
-                } else if (!onLink && !global && !onBody && (subjects.empty() || (!custom && !surfaceColor))) gap(start,key);
+                } else if (!nativeEdge && !global && !onBody && (subjects.empty() || (!custom && !surfaceColor))) gap(start,key);
             }
             if (item.end=='}') break;
         }
@@ -603,28 +614,32 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     // Each declaration can win in up to four states. Keep its diagnostic
     // anchored to its source once, even when multiple states share it.
     std::set<std::tuple<unsigned,unsigned,std::string>> reportedEdges;
-    for (unsigned state=0;state<navigation::stateCount;++state) {
-        for (const auto& [name,rule]:navigationRules[state]) {
-            start=rule.line;
-            std::optional<navigation::Stroke> paint;
-            try {
-                paint=navigation::parse(resolve(rule.value,bodyVars,&vars));
-            } catch (const std::runtime_error&) { /* Report missing variables with the source line. */ }
-            if (!paint) {
-                if (reportedEdges.emplace(rule.origin,rule.line,name).second) gap(rule.line,name,rule.origin);
-                continue;
-            }
-            if (!result.currentLink) result.currentLink.emplace();
-            auto& link=result.currentLink->states[state];
-            if (name=="outline") {
-                link.width=paint->width;
-                link.color=paint->color;
-            } else {
-                for (size_t i=0;i<navigation::sideKeys.size();++i)
-                    if (name==navigation::sideKeys[i]) link.edges[i]=*paint;
+    const auto applyEdges=[&](const auto& rules,auto& targetEdges) {
+        for (unsigned state=0;state<navigation::stateCount;++state) {
+            for (const auto& [name,rule]:rules[state]) {
+                start=rule.line;
+                std::optional<navigation::Stroke> paint;
+                try {
+                    paint=navigation::parse(resolve(rule.value,bodyVars,&vars));
+                } catch (const std::runtime_error&) { /* Report missing variables with the source line. */ }
+                if (!paint) {
+                    if (reportedEdges.emplace(rule.origin,rule.line,name).second) gap(rule.line,name,rule.origin);
+                    continue;
+                }
+                if (!targetEdges) targetEdges.emplace();
+                auto& link=targetEdges->states[state];
+                if (name=="outline") {
+                    link.width=paint->width;
+                    link.color=paint->color;
+                } else {
+                    for (size_t i=0;i<navigation::sideKeys.size();++i)
+                        if (name==navigation::sideKeys[i]) link.edges[i]=*paint;
+                }
             }
         }
-    }
+    };
+    applyEdges(navigationRules,result.currentLink);
+    applyEdges(fieldRules,result.textField);
     // Only project a single unambiguous use of the wallpaper variable.
     // Ignore reset declarations, hidden layers and unrelated pseudo-elements.
     const Variables* separate=nullptr;
@@ -909,10 +924,10 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     }
     for (const auto& [key, variable] : vars)
         if (!variable.consumed && !forwarded.contains(key)) gap(variable.line,key,variable.origin);
-    if (!result.mapped && !result.currentLink && !result.hasImage() && result.panelCss.empty() && skippedImport && target==Target::linkedPreview) return result;
-    if (!result.mapped && !result.currentLink && !result.hasImage() && result.panelCss.empty() && skippedImport)
+    if (!result.mapped && !result.hasEdges() && !result.hasImage() && result.panelCss.empty() && skippedImport && target==Target::linkedPreview) return result;
+    if (!result.mapped && !result.hasEdges() && !result.hasImage() && result.panelCss.empty() && skippedImport)
         throw std::runtime_error("No local styles found. Drop the main CSS file with its imports. Remote and conditional imports are skipped.");
-    if (!result.mapped && !result.currentLink && !result.hasImage() && result.panelCss.empty() && (!vars.empty() || result.skipped))
+    if (!result.mapped && !result.hasEdges() && !result.hasImage() && result.panelCss.empty() && (!vars.empty() || result.skipped))
         throw std::runtime_error("No supported palette or plugin styles found. Use :root { --accent-color: #f4a77f; }");
     return result;
 }

@@ -90,7 +90,9 @@
             if (target) {
                 pid=pluginClient_.target.pid;
                 for (const auto& [key,grant]:verifiedShortcuts_)
-                    if (plugins_.shortcut(grant.plugin) && plugins_.shortcutSource(grant.plugin)==grant.digest)
+                    if ((grant.selection ? plugins_.commandRevision(grant.plugin)<0 && !plugins_.shortcut(grant.plugin)
+                                         : plugins_.shortcut(grant.plugin)) &&
+                        plugins_.shortcutSource(grant.plugin)==grant.digest)
                         wanted.emplace(key,grant);
             }
         }
@@ -110,8 +112,12 @@
             plugins_.switching() || (busy_ && !durableLayers_) || closing_ || updateRestarting_ ||
             quitWait_.pending()) return;
         const auto it=listening_.find(key);
-        if (it==listening_.end() || !plugins_.shortcut(it->second.plugin) ||
-            plugins_.shortcutSource(it->second.plugin)!=it->second.digest) return;
+        if (it==listening_.end() || plugins_.shortcutSource(it->second.plugin)!=it->second.digest) return;
+        if (it->second.selection) {
+            beginSelectedText(key,id,chord,it->second);
+            return;
+        }
+        if (!plugins_.shortcut(it->second.plugin)) return;
         LONG ticket=0;
         // The latest approved key supersedes a still pending request.
         // Discard a late acknowledgement before issuing a new ticket.
@@ -138,9 +144,14 @@
         return it!=savedShortcuts_.end() && it->second.plugin==optionsId_;
     }
 
+    bool canOpenSelection(const bp::PluginInfo* plugin) {
+        return plugin && plugin->running && !plugins_.shortcut(plugin->id) &&
+            plugins_.commandRevision(plugin->id)<0;
+    }
     bool receivesShortcuts(const bp::PluginInfo* plugin) {
         return plugin && plugin->available && plugin->singleFile && plugin->runtime==L"js" &&
-            plugin->running && plugins_.shortcut(plugin->id) && !plugins_.shortcutSource(plugin->id).empty();
+            plugin->running && (plugins_.shortcut(plugin->id) || canOpenSelection(plugin)) &&
+            !plugins_.shortcutSource(plugin->id).empty();
     }
     const bp::PluginInfo* shortcutOwner() const {
         if (!pluginInfo_ || optionsId_.empty()) return nullptr;
@@ -182,22 +193,33 @@
         if (!shortcutEditor_ || !owner || !key || busy_ || closing_ || updateRestarting_ || plugins_.switching()) return;
         const auto id=owner->id;
         const auto name=bp::shortcuts::label(key);
+        const bool selection=canOpenSelection(owner);
         const bool remove=ownsShortcut(key);
         try {
             auto updated=savedShortcuts_;
             if (remove) updated.erase(key);
             else {
                 if (!receivesShortcuts(owner)) return;
+                const auto instance=plugins_.workerInstance(id);
+                if (!instance) return;
                 const auto digest=model_.shortcutSource(owner->entryFile);
                 if (plugins_.shortcutSource(id)!=digest) {
                     setMessage(L"The plugin file changed. Disable and enable the plugin before allowing this shortcut.",true);
                     return;
                 }
-                auto prompt=L"Allow "+optionsName_+L" to receive "+name+L" while Phoenix is active?";
-                prompt+=L"\n\nWindows will reserve this shortcut when the selected Phoenix window has focus. "
-                        L"Use the shortcut the plugin expects.";
-                if (owner->entryFile.filename().wstring().ends_with(L".vencord.js"))
-                    prompt+=L" The plugin can open User Settings on this keypress.";
+                const auto recipient=bp::selected_text::label(optionsName_);
+                auto prompt=selection ? L"Use "+name+L" to review selected text for "+recipient+L"?" :
+                    L"Allow "+recipient+L" to receive "+name+L" while Phoenix is active?";
+                if (selection) prompt+=L"\n\nInstalled file\n"+bp::selected_text::label(owner->entryFile.filename().wstring());
+                prompt+=L"\n\nWindows will reserve this shortcut when the selected Phoenix window has focus.";
+                if (selection)
+                    prompt+=L" On each press BetterPhoenix will check the selection in the focused text field. "
+                            L"You must approve each excerpt before the plugin can read or save it. Nothing is sent to chat.";
+                else {
+                    prompt+=L" Use the shortcut the plugin expects.";
+                    if (owner->entryFile.filename().wstring().ends_with(L".vencord.js"))
+                        prompt+=L" The plugin can open User Settings on this keypress.";
+                }
                 if (updated.contains(key)) prompt+=L"\n\nThis replaces another plugin’s permission for "+name+L".";
                 if (invalidShortcuts_) prompt+=L"\n\nThe saved shortcut list is unreadable. Allowing this key will replace that list.";
                 prompt+=L"\n\nRemove the key here at any time. A changed plugin file needs new approval.";
@@ -206,8 +228,10 @@
                 const auto current=shortcutOwner();
                 if (busy_ || closing_ || updateRestarting_ || plugins_.switching() ||
                     !current || current->id!=id || !receivesShortcuts(current) ||
+                    plugins_.workerInstance(id)!=instance ||
                     model_.shortcutSource(current->entryFile)!=digest || plugins_.shortcutSource(id)!=digest) return;
-                updated[key]={id,digest};
+                if (selection!=canOpenSelection(current)) return;
+                updated[key]={id,digest,selection};
             }
             model_.saveShortcuts(updated);
             invalidShortcuts_=false;

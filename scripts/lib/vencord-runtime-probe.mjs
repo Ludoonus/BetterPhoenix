@@ -106,17 +106,26 @@ export async function desktopCatalog(project) {
   );
 }
 
+export function verifyInventory(table, previous, diagnostics = '') {
+  if (table === previous) return;
+  const old = previous.split('\n');
+  const changed = table.split('\n').filter((line, i) => line !== old[i]);
+  const names = new Set(changed.map(line => line.split('\t', 1)[0]));
+  const details = String(diagnostics).split(/\r?\n/).filter(line => {
+    const match = /^Configuration (\S+) failed at /.exec(line);
+    return match && names.has(match[1]);
+  }).map(line => line.slice(0, 480));
+  throw Error(['Review the changed isolated worker results before updating VENCORD_RUNTIME.tsv.',
+    ...changed, ...details].join('\n'));
+}
+
 export async function checkRuntime({ project, execute, audit, temporary, environment, entries, soakRuntime = false }) {
   const options = { cwd: temporary, env: environment, windowsHide: true, timeout: 180000, maxBuffer: 256 * 1024 };
   const result = await execute(audit, ['--inspect-vencord-runtime'], options);
   const { table, loaded, started, completed, editors, commandPlugins, configurable, partial } = inventory(result.stdout, entries);
   const file = path.join(project, 'docs', 'research', 'VENCORD_RUNTIME.tsv');
   const previous = (await readFile(file, 'utf8')).replaceAll('\r\n', '\n');
-  if (table !== previous) {
-    const old = previous.split('\n');
-    const changed = table.split('\n').filter((line, i) => line !== old[i]);
-    throw Error('Review the changed isolated worker results before updating VENCORD_RUNTIME.tsv.\n' + changed.join('\n'));
-  }
+  verifyInventory(table, previous, result.stderr);
   console.log('PASS isolated runtime %d entries loaded, %d started, %d stopped, %d settings available, %d command plugins, %d total',
     loaded, started, completed, editors, commandPlugins, entries.size);
   console.log('PASS original settings before activation %d with controls, %d partial', configurable, partial);
