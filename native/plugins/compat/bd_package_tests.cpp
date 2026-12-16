@@ -53,6 +53,7 @@
 #include "component_tests.hpp"
 #include "composer_tests.hpp"
 #include "bd_selection_tests.hpp"
+#include "bd_library_menu_tests.hpp"
 #include "application_start_tests.hpp"
 #include "server_list_tests.hpp"
 #include "user_settings_tests.hpp"
@@ -294,6 +295,19 @@ int main(int argc, char** argv) try {
     }
     if (argc==3 && std::strcmp(argv[1],"--test-running-switch")==0) {
         const int result=bp::test::probeConfiguredSwitch(client,bp::fs::absolute(argv[2]).lexically_normal(),true);
+        DestroyWindow(client);
+        CoUninitialize();
+        return result;
+    }
+    if (argc==3 && (std::strcmp(argv[1],"--test-library-search")==0 || std::strcmp(argv[1],"--test-library-note")==0)) {
+        const int result=bp::test::probeLibraryMenus(client,bp::fs::absolute(argv[2]).lexically_normal(),
+            std::strcmp(argv[1],"--test-library-note")==0);
+        DestroyWindow(client);
+        CoUninitialize();
+        return result;
+    }
+    if (argc==3 && std::strcmp(argv[1],"--inspect-bd-menus")==0) {
+        const int result=bp::test::inspectDraftMenus(client,bp::fs::absolute(argv[2]).lexically_normal());
         DestroyWindow(client);
         CoUninitialize();
         return result;

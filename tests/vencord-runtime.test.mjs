@@ -5,7 +5,7 @@ import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { registerHostAliases } from '../scripts/vencord-aliases.mjs';
 import { catalogHeader, inventory, verifyInventory } from '../scripts/lib/vencord-runtime-probe.mjs';
-import { referenceIn, referenceProps, referenceHint } from '../native/plugins/compat/vencord/selection-context.js';
+import { draftMenuPlan, referenceIn, referenceProps, referenceHint, referenceAction } from '../native/plugins/compat/vencord/selection-context.js';
 import { formatDuration } from '../native/plugins/compat/vencord/utils-text.js';
 
 test('standalone @utils/text uses the same clock boundaries as the full repository', () => {
@@ -231,4 +231,38 @@ test('only exact reviewed mentions and Discord links become reference menu argum
     'https://discord.com/users/@me', 'https://discord.com/channels/@me',
     'https://discord.com/channels/' + server + '/bad', 'https://discord.com/channels/' + server + '/' + id + '/oops'])
     assert.equal(referenceIn(value), undefined);
+});
+
+test('image actions accept one reviewed HTTPS image without contacting a server', () => {
+  for (const file of ['album.png', 'PHOTO.JPG', 'wave.AVIF', 'clip.gif', 'a%20b.webp', 'picture.jpeg']) {
+    const src = 'https://cdn.example.com/path/' + file + '?width=128&height=320#preview';
+    const value = { navId: 'image-context', src };
+    assert.deepEqual(referenceIn(src), value);
+    assert.deepEqual(referenceIn('  <' + src + '>  '), value);
+    assert.equal(referenceAction(value), 'Image actions');
+  }
+  assert.match(referenceHint(['image-context']), /HTTPS image link/);
+  for (const text of ['photo.png', 'http://example.com/x.png', 'https:///image.png', 'file:///D:/file.png',
+    'https://name@example.com/a.jpg', 'https://@example.com/file.png', 'https://cdn.invalid/file.png/next',
+    'https://example.com/#file.png', 'https://example.com?a=.png', 'https://example.com/fake.png.txt',
+    'https://example.com/file.png https://example.com/file.png', 'https://bad host/x.png',
+    'https://example.com/' + 'a'.repeat(1999) + '.png', 'https://example.com/copy.jpg\nextra'])
+    assert.equal(referenceIn(text), undefined, text);
+});
+
+test('independent draft actions remain scoped to their declared providers', () => {
+  const action = () => {};
+  const messages = { message: action }, images = { 'image-context': action };
+  assert.equal(draftMenuPlan(messages, {}), undefined);
+  assert.equal(draftMenuPlan(images, {usesMessageStore:true}), undefined);
+  assert.equal(draftMenuPlan({...images, 'stream-context':action}, {}), undefined);
+  assert.equal(draftMenuPlan({...images, message:null}, {}), undefined);
+  const both = Object.freeze({...messages, ...images});
+  assert.deepEqual(draftMenuPlan(both, {}), {menus:images, partial:true});
+  assert.deepEqual(draftMenuPlan(both, {}, true), {menus:images, partial:true});
+  assert.equal(draftMenuPlan({'textarea-context':action}, {}, true), undefined);
+  assert.equal(draftMenuPlan({'textarea-context':action, ...images}, {}, true), undefined);
+  assert.deepEqual(draftMenuPlan(both, {readsSelection:true}), {menus:both, partial:false});
+  assert.deepEqual(draftMenuPlan({'user-context':action, ...messages}, {}),
+    {menus:{'user-context':action}, partial:true});
 });

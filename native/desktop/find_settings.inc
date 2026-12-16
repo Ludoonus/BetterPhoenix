@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Included inside App. Typing uses installed add-ons and the built-in test index.
-// Search, selection and navigation never run an add-on. Only an explicit
-// Configure request follows the normal Plugins page consent path.
+// A search only reads the registrations of workers already running.
+// Activation goes through the same actions as the Plugins page.
     struct SettingTarget {
         unsigned page;
         int focus;
         std::wstring label, plugin;
         ThemeSource source;
         int rank;
+        LONG revision;
         const bp::store::Assessment* bd;
         const bp::repository::Assessment* vc;
         bool listing() const { return bd || vc; }
@@ -47,7 +48,7 @@
     }
     bool canEditFoundPlugin() {
         const auto i=static_cast<size_t>(SendMessageW(control(kFindResults),LB_GETCURSEL,0,0));
-        if (i>=results_.size() || results_[i].plugin.empty()) return false;
+        if (i>=results_.size() || results_[i].plugin.empty() || results_[i].revision) return false;
         const auto it=std::find_if(pluginList_.begin(),pluginList_.end(),
             [&](const auto& item){return item.id==results_[i].plugin;});
         return it!=pluginList_.end() && canEditPlugin(&*it);
@@ -56,7 +57,11 @@
         const bool edit=canEditFoundPlugin();
         show(kFindConfigure,edit);
         EnableWindow(control(kFindConfigure),edit && canFind());
-        SetWindowTextW(control(kFindOpen),catalogSelected() ? L"View catalog" : edit ? L"Go to plugin" : L"Go to setting");
+        const auto index=static_cast<size_t>(SendMessageW(control(kFindResults),LB_GETCURSEL,0,0));
+        const auto actions=index<results_.size() ? results_[index].revision : 0;
+        const bool draft=actions<0 && !options_.noPluginWindows;
+        SetWindowTextW(control(kFindOpen),actions ? (draft ? L"Open draft" : L"Commands") :
+            catalogSelected() ? L"View catalog" : edit ? L"Go to plugin" : L"Go to setting");
         invalidate();
     }
     void filterSettings() {
@@ -71,7 +76,7 @@
         for (std::wstring word;input>>word;) words.push_back(std::move(word));
         const auto offer=[&](unsigned page,int focus,const std::wstring& name,
                              const std::wstring& keys=L"",const std::wstring& plugin=L"",ThemeSource source={},
-                             const bp::store::Assessment* bd=nullptr,const bp::repository::Assessment* vc=nullptr) {
+                             const bp::store::Assessment* bd=nullptr,const bp::repository::Assessment* vc=nullptr,LONG revision=0) {
             const std::wstring title=name.empty() ? kPageNames[page] : name;
             const auto contains=[](const auto& line,const auto& term) {
                 return FindStringOrdinal(FIND_FROMSTART,line.c_str(),-1,term.c_str(),-1,TRUE)>=0;
@@ -93,7 +98,7 @@
             const auto place=std::upper_bound(results_.begin(),results_.end(),rank,
                 [](int key,const auto& row){return key<row.rank;});
             if (results_.size()==80 && place==results_.end()) return;
-            results_.insert(place,{page,focus,name,plugin,std::move(source),rank,bd,vc});
+            results_.insert(place,{page,focus,name,plugin,std::move(source),rank,revision,bd,vc});
             if (results_.size()>80) results_.pop_back();
         };
         for (int page:kNavigationOrder) offer(page,kNavFirst+page,L"");
@@ -134,6 +139,12 @@
                 const auto& name=item.name.empty() ? item.id : item.name;
                 offer(2,kPluginList,name,item.id+L" "+item.author+
                     (canEditPlugin(&item) ? L" configure settings" : L""),item.id);
+                if (!item.running || recovery_.paused()) continue;
+                const LONG revision=plugins_.commandRevision(item.id);
+                if (!revision) continue;
+                const bool draft=revision<0 && !options_.noPluginWindows;
+                offer(2,kPluginCommands,(draft ? L"Open draft · " : L"Local commands · ")+name,
+                    item.id+(draft ? L" menu selection" : L""),item.id,{},nullptr,nullptr,revision);
             }
             for (const auto& layer:theme_.layers) {
                 const auto& source=layer.source;
@@ -246,6 +257,20 @@
             if (!item || item->id!=target.plugin) {
                 setMessage(L"That plugin is no longer installed.",true);
                 SetFocus(control(kPluginSearch));
+                return;
+            }
+            if (target.revision) {
+                // A running plugin can remove or replace its commands while
+                // Find is open. Never turn an old action into a different one.
+                if (!item->running || recovery_.paused() || plugins_.commandRevision(item->id)!=target.revision ||
+                    !IsWindowVisible(control(kPluginCommands)) || !IsWindowEnabled(control(kPluginCommands))) {
+                    setMessage(L"The available actions changed. Choose again.");
+                    SetFocus(control(kPluginList));
+                    return;
+                }
+                SetFocus(control(kPluginCommands));
+                revealControl(control(kPluginCommands));
+                command(kPluginCommands,BN_CLICKED);
                 return;
             }
         } else if (target.source) {

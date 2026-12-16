@@ -221,9 +221,10 @@ const panelResults = ['evaluate', 'absent', 'rejected', 'layout', 'close', 'cont
 export function runtimeResult(entry, result, text) {
   const { stage, cause, pending, settings, panel } = result;
   if (!panelResults.includes(panel)) throw Error('Invalid settings panel result.');
-  if (!['evaluate', 'contract', 'start', 'waiting', 'completed', 'stop'].includes(stage) ||
+  if (!['evaluate', 'contract', 'start', 'waiting', 'completed', 'draft', 'registered', 'stop'].includes(stage) ||
       !/^[a-z-]{1,24}$/.test(cause) || !Number.isInteger(pending) || pending < 0 || pending > 128 ||
-      typeof settings !== 'boolean') throw Error('Invalid lifecycle result.');
+      typeof settings !== 'boolean' || (['draft', 'registered'].includes(stage) && (pending !== 0 || cause !== 'none')))
+    throw Error('Invalid lifecycle result.');
   // A working library installer or error dialog is not the add-on's functionality.
   const mentions = pluginRow(entry, {}, text).mentions;
   return { id: entry.id, name: entry.name, stage, cause, pending,
@@ -251,9 +252,14 @@ function reportRows(text, header, entries) {
   });
 }
 
-// An installer prompt is never an editor. A verified library editor can
-// configure a disabled plugin but does not supply the library at startup.
+// Keep installer dialogs out of the settings tests. A draft worker must
+// register and release a real command before its live editor is eligible.
 export function switchModes(row) {
+  if (row.stage === 'draft' || row.stage === 'registered') {
+    const modes = ['library-controls', 'controls'].includes(row.panel) ? ['disabled'] : [];
+    if (row.settings === 'declared') modes.push('running');
+    return modes;
+  }
   if (row.panel === 'library-controls') return ['disabled'];
   if (row.mentions !== '-') return [];
   const modes = [];
@@ -314,7 +320,7 @@ export function communityHeader(manifest, coverage, runtime, switches) {
   const tests = reportRows(runtime, runtimeTable([]), plugins);
   const trials = switches === undefined ? new Map() : switchResults(switches, plugins, tests);
   const stages = { evaluate: 'failed', contract: 'failed', start: 'failed',
-    waiting: 'waiting', completed: 'started', stop: 'cleanup' };
+    waiting: 'waiting', draft: 'draft', registered: 'registered', completed: 'started', stop: 'cleanup' };
   let next = 0;
   // Names are display data. Emit fixed-width UTF-16 escapes only so a
   // quote, backslash or non-ASCII name cannot change the generated header.

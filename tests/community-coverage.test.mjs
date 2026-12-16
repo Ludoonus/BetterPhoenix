@@ -102,8 +102,8 @@ test('the isolated lifecycle table covers all plugins without confusing missing 
   for (const line of rows) {
     const [, , stage, cause, pending, , , panel] = line.split('\t');
     assert.match(panel, /^(?:evaluate|absent|rejected|layout|close|controls|library-controls|text|empty)$/);
-    assert.match(stage, /^(?:evaluate|start|stop|waiting|contract|completed)$/);
-    if (stage === 'completed') assert.equal(cause + pending, 'none0');
+    assert.match(stage, /^(?:evaluate|start|stop|waiting|contract|completed|draft|registered)$/);
+    if (['completed', 'draft', 'registered'].includes(stage)) assert.equal(cause + pending, 'none0');
     if (stage === 'waiting') assert.ok(Number(pending) > 0);
   }
   const sample = { stage: 'completed', cause: 'none', pending: 0, settings: true, panel: 'controls' };
@@ -113,6 +113,10 @@ test('the isolated lifecycle table covers all plugins without confusing missing 
   assert.equal(row.panel, 'controls');
   assert.throws(() => runtimeResult(addon, { ...sample, panel: 'shell-only' }, ''));
   assert.throws(() => runtimeResult(addon, { ...sample, stage: 'compatible' }, ''));
+  const action = { ...sample, stage: 'draft', panel: 'library-controls' };
+  assert.deepEqual(switchModes(runtimeResult(addon, action, 'BDFDB_Global')), ['disabled', 'running']);
+  assert.throws(() => runtimeResult(addon, { ...action, pending: 1 }, ''));
+  assert.throws(() => runtimeResult(addon, { ...action, cause: 'menu' }, ''));
   assert.throws(() => runtimeResult(addon, { ...sample, cause: 'plugin\noutput' }, ''));
   assert.equal(runtimeTable([row]).split('\n').length, 3);
 });
@@ -138,7 +142,7 @@ test('store labels are tied to pinned paths, validated results and exact source 
   for (const [i, line] of lines.entries()) {
     assert.ok(line.startsWith('    {' + sorted[i].id + ', "' + new URL(sorted[i].url).pathname + '", ' +
       (sorted[i].type === 'theme') + ', Result::'));
-    assert.match(line, /Result::(local|linked|empty|library|started|failed|waiting|cleanup), Panel::(controls|libraryControls|unavailable|textOnly|untested)(?:, Trial::(?:untested|noSwitch|saved|reset|unconfirmed)){2}, L"(?:\\x[0-9a-f]{4})+"\},$/);
+    assert.match(line, /Result::(local|linked|empty|library|started|draft|registered|failed|waiting|cleanup), Panel::(controls|libraryControls|unavailable|textOnly|untested)(?:, Trial::(?:untested|noSwitch|saved|reset|unconfirmed)){2}, L"(?:\\x[0-9a-f]{4})+"\},$/);
     const label = line.match(/L"([^"]+)"/)[1].replace(/\\x([0-9a-f]{4})/g,
       (_, unit) => String.fromCharCode(parseInt(unit, 16)));
     assert.equal(label, sorted[i].name);

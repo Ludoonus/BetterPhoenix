@@ -148,7 +148,7 @@ export function createMenus() {
             owned.clear();
         }
         host.openContextMenu(event, ({ onClose }) => {
-            const items = typed ? textActions(text, host.copyWithToast, true) : actions.default(text, host.copyWithToast);
+            const items = typed ? textActions(text, host.copyWithToast, ref.navId) : actions.default(text, host.copyWithToast);
             if (Array.isArray(items)) for (const child of items) {
                 if (child?.props) owned.add(child.props);
             }

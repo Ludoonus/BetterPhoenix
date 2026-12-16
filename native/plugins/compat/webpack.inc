@@ -96,6 +96,7 @@ R"MODULES(
             yield record("relative-time", relativeClock.api);
             yield record("snowflakes", snowflakes);
             yield record("usernames", usernames);
+            yield record("icon-utils", iconUtils);
             yield record("channel-types", channelTypes);
             yield record("permission-bits", permissionBits);
             for (const [name, store] of Object.entries(stores.entries))

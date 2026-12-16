@@ -1,15 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Only an exact, explicitly selected reference is a context target. We
 // never query an account, invent a message or turn free text into an ID.
-export const referenceMenus = ["user-context", "expression-picker", "guild-context", "channel-context"];
+export const referenceMenus = ["user-context", "expression-picker", "guild-context", "channel-context", "image-context"];
 
 function snowflake(s) {
     return /^[1-9]\d{14,19}$/.test(s) && (s.length < 20 || s <= "18446744073709551615");
 }
 
 export function referenceIn(text) {
-    if (typeof text !== "string" || text.length > 256) return;
+    if (typeof text !== "string" || text.length > 2000) return;
     let value = text.trim();
+    // Image menu arguments describe a single reviewed URL. Never download
+    // the image or try to infer the type by contacting an arbitrary host.
+    const url = value.startsWith("<") && value.endsWith(">") ? value.slice(1, -1) : value;
+    if (/^https:\/\/[^\s<>"/?#\\][^\s<>"\\]*$/i.test(url) && !/[\u0000-\u001f\u007f]/.test(url) &&
+        /\.(?:png|gif|webp|avif|jpe?g|apng|bmp)(?:[?#]|$)/i.test(url)) {
+        try {
+            const parsed = new URL(url);
+            if (parsed.protocol === "https:" && parsed.hostname && !parsed.username && !parsed.password &&
+                !url.slice(8).split("/", 1)[0].includes("@") &&
+                /\.(?:png|gif|webp|avif|jpe?g|apng|bmp)$/i.test(parsed.pathname))
+                return { navId:"image-context", src:url };
+        } catch {}
+    }
+    if (text.length > 256) return;
     const user = /^<@!?(\d+)>$/.exec(value);
     if (user && snowflake(user[1])) return { navId:"user-context", id:user[1] };
     const channel = /^<#(\d+)>$/.exec(value);
@@ -36,6 +50,12 @@ export function referenceIn(text) {
 
 export function referenceProps(ref, target) {
     const { navId, id, guildId } = ref;
+    if (navId === "image-context") {
+        // The isolated worker DOM cannot fetch remote image sources.
+        const image = document.createElement("img");
+        image.src = ref.src;
+        return { target:image, src:ref.src };
+    }
     if (navId === "user-context") return { target, user:{ id } };
     if (navId === "guild-context") return { target, guild:{ id }, guildId:id };
     if (navId === "channel-context")
@@ -60,6 +80,7 @@ export function referenceHint(targets) {
     if (targets.includes("expression-picker")) types.push("a custom emoji code");
     if (targets.includes("guild-context")) types.push("a server link");
     if (targets.includes("channel-context")) types.push("a channel mention or link");
+    if (targets.includes("image-context")) types.push("an HTTPS image link");
     if (!types.length) return;
     const last = types.pop();
     const what = types.length ? types.join(", ") + (types.length > 1 ? ", or " : " or ") + last : last;
@@ -72,5 +93,27 @@ export function referenceAction(ref) {
         case "guild-context": return "Server actions";
         case "channel-context": return "Channel actions";
         case "expression-picker": return "Emoji actions";
+        case "image-context": return "Image actions";
     }
+}
+
+// Message and reference callbacks can be declared independently. Never
+// supply a fabricated message to reach an image or mention handler.
+export function draftMenuPlan(declarations, api, referencesOnly = false) {
+    if (!declarations || api.usesMessageStore) return;
+    const names = Object.keys(declarations);
+    const references = names.filter(name => referenceMenus.includes(name));
+    const omitMessage = names.includes("message") && !api.readsSelection;
+    if (!references.length && omitMessage) return;
+    // A text-area menu alone cannot stand in for a missing composer or
+    // message patch. A typed reference has its own independent subject.
+    if (referencesOnly && (!references.length || names.some(name =>
+        !referenceMenus.includes(name) && !(name === "message" && omitMessage)))) return;
+    if (!names.length || names.some(name => typeof declarations[name] !== "function" ||
+        !(referenceMenus.includes(name) || name === "textarea-context" || name === "message"))) return;
+    return {
+        menus: omitMessage ? Object.fromEntries(names.filter(key => key !== "message")
+            .map(key => [key, declarations[key]])) : declarations,
+        partial: omitMessage
+    };
 }

@@ -253,6 +253,30 @@ inline bool betterDiscordDialogs(HWND client, const fs::path& workspace) {
         return state("connected backdrop dismissal");
     std::puts("PASS connected dialog exact pixels idle nested keys fallback capture and single dismissal");
 
+    if (runtime.debugRun(R"JS((() => {
+        const dialogs=BdApi.Webpack.getByKeys("openModal","closeModal","isModalOpen");
+        const controls=BdApi.Webpack.getByKeys("Button","TextInput","Checkbox","Anchor");
+        if (!dialogs?.ConfirmModal || !controls || controls.Button!==BdApi.Components.Button) return false;
+        globalThis.checks=[];
+        globalThis.openShared=()=>dialogs.openModal(props=>BdApi.React.createElement(dialogs.ConfirmModal,{
+            ...props, header:"Check", confirmText:"Apply", onConfirm:()=>checks.push("confirm"),
+            onCancel:()=>checks.push("cancel")
+        },BdApi.React.createElement(controls.Text,null,"Pending changes")),{
+            modalKey:"registry",onCloseCallback(){checks.push("close")}
+        });
+        globalThis.sharedActive=()=>dialogs.isModalOpen("registry");
+        return openShared()==="registry" && openShared()==="registry" && sharedActive();
+    })())JS")!="true" || !centeredDialog(runtime,client,440,r) ||
+        runtime.debugRun("document.body.childNodes.length===1 && document.bpDialog.querySelector('.bp-dialog-title').textContent==='Check'")!="true" ||
+        !clickPanel(runtime,client,340,r.bottom-32) || runtime.overlayVisible() || dialogShade(client) ||
+        runtime.debugRun("!sharedActive() && checks.join()==='confirm,close' && openShared()==='registry'")!="true" ||
+        !centeredDialog(runtime,client,440,r)) return state("shared dialog confirmation");
+    dialogKey(runtime,VK_ESCAPE);
+    if (runtime.overlayVisible() || dialogShade(client) ||
+        runtime.debugRun("!sharedActive() && checks.join()==='confirm,close,cancel,close'")!="true")
+        return state("shared dialog cancellation");
+    std::puts("PASS shared Webpack controls open, deduplicate, confirm and escape through native dialogs");
+
     runtime.debugRun("openTest('Stop without accepting'); BdApi.UI.alert('Nested','Stop both')");
     if (!centeredDialog(runtime,client,440,r)) return false;
     ShowWindow(client,SW_HIDE);

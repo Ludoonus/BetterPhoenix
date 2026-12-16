@@ -3058,16 +3058,20 @@ static JSValue evaluateBetterDiscord(JSContext* ctx,const std::filesystem::path&
         ticks.HighPart=t.dwHighDateTime;
         return static_cast<double>(ticks.QuadPart)/10000.0-11644473600000.0;
     };
-    // Running plugins never acquire the disabled-editor library provider.
-    static constexpr char configure[] =
+    // Opt into the library contract only for scripts that request it.
+    // Ordinary scripts still start without a BDFDB global or a React tree.
+    static constexpr char library[] =
 #include "bd_library_settings.inc"
     ;
     const auto* owner=JsCompatRuntime::fromContext(ctx);
-    panel::Value setup(ctx,owner && owner->settingsOnly() ?
-        JS_Eval(ctx,configure,sizeof(configure)-1,"<settings libraries>",JS_EVAL_TYPE_GLOBAL) : JS_UNDEFINED);
+    const bool settings=owner && owner->settingsOnly();
+    const bool requested=source.find("BDFDB_Global")!=std::string::npos &&
+        source.find("buildPlugin")!=std::string::npos;
+    panel::Value setup(ctx,settings || requested ?
+        JS_Eval(ctx,library,sizeof(library)-1,"<plugin libraries>",JS_EVAL_TYPE_GLOBAL) : JS_UNDEFINED);
     if (JS_IsException(setup.v)) return JS_EXCEPTION;
     JSValue args[]{body.v,tags.v,name.v,JS_NewUint32(ctx,static_cast<uint32_t>(source.size())),
-        JS_NewFloat64(ctx,milliseconds(attrs.ftLastAccessTime)),JS_NewFloat64(ctx,milliseconds(attrs.ftLastWriteTime)),setup.v};
+        JS_NewFloat64(ctx,milliseconds(attrs.ftLastAccessTime)),JS_NewFloat64(ctx,milliseconds(attrs.ftLastWriteTime)),setup.v,JS_NewBool(ctx,settings)};
     auto result=JS_Call(ctx,run.v,JS_UNDEFINED,static_cast<int>(std::size(args)),args);
     if (!owner || !owner->settingsOnly() || JS_IsException(result)) return result;
     // Only the private loader knows if the original instance was constructed

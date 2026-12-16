@@ -52,6 +52,25 @@ inline bool sharedStoreContracts(HWND client,const fs::path& workspace) {
                     api.getByKeys("getChannelId","getVoiceChannelId") === SelectedChannelStore &&
                     !ChannelStore.hasChannel("10") && getCurrentChannel() == null && !getCurrentGuild(), "empty registry");
                 const id = SnowflakeUtils.fromTimestamp(instant);
+                const cdn="https://cdn.discordapp.com/", hash="abcdef0123456789abcdef0123456789";
+                const profile=Object.freeze({id,avatar:"a_"+hash,icon:hash,size:40});
+                const urls=api.getByKeys("getGuildIconURL","getUserAvatarURL");
+                verify(urls===IconUtils && s.getById("icon-utils")===urls && Object.isFrozen(urls) &&
+                    urls.getGuildIconURL(profile)===cdn+"icons/"+id+"/"+hash+".webp?size=64" &&
+                    urls.getUserAvatarURL(profile,true,128)===cdn+"avatars/"+id+"/a_"+hash+".webp?size=128&animated=true" &&
+                    urls.getGuildBannerURL({id,banner:hash})===cdn+"banners/"+id+"/"+hash+".webp" &&
+                    urls.getChannelIconURL(profile)===cdn+"channel-icons/"+id+"/"+hash+".webp?size=64" &&
+                    urls.getGuildMemberAvatarURLSimple({userId:id,guildId:"10",avatar:hash})===
+                        cdn+"guilds/10/users/"+id+"/avatars/"+hash+".webp", "public image paths");
+                verify(urls.getDefaultAvatarURL("20971520")===cdn+"embed/avatars/5.png" &&
+                    urls.getUserAvatarURL({id,avatar:null,discriminator:"0124"})===cdn+"embed/avatars/4.png" &&
+                    urls.getEmojiURL({id,animated:true,size:9999})===cdn+"emojis/"+id+".webp?size=4096&animated=true" &&
+                    urls.getAvatarDecorationURL({avatarDecoration:{asset:hash},size:2})===
+                        cdn+"avatar-decoration-presets/"+hash+".png?size=16", "public image options");
+                verify(!urls.getUserAvatarURL(null) && !urls.getGuildIconURL({id}) &&
+                    !urls.getEmojiURL({id:"18446744073709551616"}) && !urls.getChannelIconURL({id:"../",icon:hash}) &&
+                    !urls.getUserBannerURL({id,banner:"../"+hash}) && !urls.getUserAvatarURL({id:123,avatar:hash}),
+                    "unsafe or missing image values");
                 verify(api.getByKeys("fromTimestamp","extractTimestamp") === SnowflakeUtils &&
                     SnowflakeUtils.extractTimestamp(String(BigInt(id) + 4194303n)) === instant &&
                     SnowflakeUtils.compare(id,String(BigInt(id)+1n)) === -1 &&
@@ -108,7 +127,7 @@ inline bool sharedStoreContracts(HWND client,const fs::path& workspace) {
                     !PermissionStore.can(PermissionsBits.VIEW_CHANNEL,ch), "disconnect or retired subscription");
     )TS",R"TS(
         import { ChannelStore, GuildMemberStore, GuildRoleStore, SelectedChannelStore, SelectedGuildStore,
-            GuildChannelStore, ChannelTypes, PermissionsBits, PermissionStore, SnowflakeUtils, UsernameUtils, UserStore, FluxDispatcher }
+            GuildChannelStore, ChannelTypes, PermissionsBits, PermissionStore, SnowflakeUtils, UsernameUtils, IconUtils, UserStore, FluxDispatcher }
             from "@webpack/common";
         import { getCurrentChannel, getCurrentGuild } from "@utils/discord";
     )TS")) return false;
@@ -117,6 +136,26 @@ inline bool sharedStoreContracts(HWND client,const fs::path& workspace) {
 }
 
 inline bool formattingContracts(HWND client,const fs::path& workspace) {
+    if (!moduleFixture(client,workspace,L"native-controls",R"TS(
+                const dialogs=api.getByKeys("openModal","closeModal","isModalOpen");
+                const controls=api.getByKeys("Button","TextInput","Checkbox","Anchor");
+                verify(dialogs?.ConfirmModal===ConfirmModal && dialogs.openModal===openModal &&
+                    !dialogs.isModalOpen("initially-closed"),"modal identity");
+                verify(controls?.TextInput===TextInput && controls.Checkbox===Checkbox && controls.Anchor===Anchor &&
+                    controls.Button===Button && controls.Text===Text && controls.Slider===Slider &&
+                    controls.Tooltip===Tooltip, "shared component identity");
+                let clicks=0;
+                const link=(href,props={})=>Anchor.render({href,onClick:()=>clicks++,...props},null).props;
+                verify(!link("https://user:pass@example.org/path").href && !link("file:///drive").href &&
+                    !link("https://example.org/",{disabled:true}).onClick, "invalid or disabled link");
+                const action=link("https://example.org/a?b=1");
+                action.onClick({defaultPrevented:true});
+                action.onClick({ctrlKey:true});
+                verify(clicks===2 && action.href==="https://example.org/a?b=1", "cancelled link callback");
+    )TS",R"TS(
+        import { Anchor, Checkbox, ConfirmModal, TextInput, openModal, Text, Button, Tooltip, Slider } from "@webpack/common";
+    )TS")) return false;
+    std::puts("PASS both module registries expose the same dialogs, controls and link behavior");
     if (!moduleFixture(client,workspace,L"locale-formatting",R"TS(
                 const format = new Intl.NumberFormat("en-US", {minimumFractionDigits:2, maximumFractionDigits:2}).format;
                 const date = new Intl.DateTimeFormat("en-US", {year:"numeric",month:"numeric",day:"numeric",timeZone:"UTC"});

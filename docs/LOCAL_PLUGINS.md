@@ -87,7 +87,7 @@ The shared settings renderer supports BetterDiscord table inputs, keyboard short
 
 Plugins that build their own forms can use HTML templates, fieldsets, radio groups, single or multiple selections, text areas, date and time inputs. Press **Tab** to reach the selected radio option. The arrow keys change the choice and skip disabled options. **Tab** then moves to the next control. Open a list and choose an enabled item with the mouse or arrow keys and Enter. Press Esc to cancel. A multiple selection toggles one item per visit. The native picker sends input and change events to the plugin. In an isolated test the original LastFMRichPresence editor opened both before and after startup. No account was connected.
 
-For some library-based plugins, BetterPhoenix opens the original settings panel with a local implementation of the BDFDB settings APIs. It can save grouped options, shortcuts, dates and list choices. This does not install the external library. Running the plugin may still require it or other Discord services.
+BetterPhoenix supplies a local subset of the BDFDB settings and menu APIs. It can save grouped options, shortcuts, dates and list choices without installing the external library. A plugin can have a useful editor while its Discord features still need a connection. [Check the available actions](#actions-on-a-selection).
 
 For Vencord, try a local text replacement rule.
 
@@ -185,7 +185,7 @@ Open Phoenix and wait for **Plugins ready** in BetterPhoenix. You can try a plug
 2. If the reference fills the draft, press **Tab** to finish editing. Choose the action button below the field. Inside a longer draft, select just the reference and right-click or press **Shift+F10**.
 3. Choose the plugin’s copy command. **Copy draft** copies the entire field. **Esc** dismisses the menu. For the usual Windows editing menu, hold **Ctrl** while right-clicking.
 
-A plugin only gets the information in the draft. A mention supplies an ID, without a profile lookup. Plugins that register matching actions can also use channel mentions, server links and channel links. These menus appear in the draft, outside Discord’s own right-click menus.
+A plugin only gets the information in the draft. A mention supplies an ID, without a profile lookup. Plugins that register matching actions can also use channel mentions, server links and channel links. A selected image URL can also open the plugin’s image menu. The original checks changed a lens setting, reopened it and captured a search URL locally. Live zoom in Discord’s image viewer remains unverified. These menus appear in the draft, outside Discord’s own right-click menus.
 
 Previews support text, code and timestamps. Attachments, Discord’s complete message formatting and changes to messages displayed in Discord remain unavailable. This window has no connection to Discord’s message history or live composer. It cannot submit, intercept, edit or delete messages. Each worker runs its own draft. A plugin that requires a real chat connection can still fail to start. The current shared host loads when you start an imported plugin. Reimport older packages if they lack the import metadata needed for a feature.
 
@@ -201,6 +201,21 @@ To try this without using a message, type a short phrase into a search field in 
 The manager asks each time. Only use trusted plugins. A plugin can keep text it receives. This action never sends a message or replaces a selection in Discord. The ordinary **Open draft** action remains available without a shortcut.
 
 The shortcut needs a single enabled file with a direct draft action, a visible Phoenix window and a focused, non-password field that reports one selection to Windows. It accepts up to 2,000 UTF-16 units including line breaks. A changed file needs new permission. If the control cannot report a selection, open a draft and enter the text there. No clipboard fallback runs.
+
+### Actions on a selection
+
+Use **Discover** in Discord User Settings. Choose **Browse BetterDiscord → Local draft** or **Browse Vencord → Local drafts**. Install a plugin you trust. In **Plugins**, enable it and choose **Open draft**. If you see **Commands**, choose **Local draft** there. For a longer draft, highlight the exact target and right-click it. Use Ctrl + right-click for the usual Windows editing commands.
+
+| Original plugin | Try this in its draft |
+| --- | --- |
+| GoogleSearchReplace | Select text and choose a search provider from the plugin’s submenu. |
+| UserNotes | Enter a user mention such as `<@123456789012345678>` or a Discord profile link. Choose **User actions**, write a note and save. Reopen the same reference to read it. Save an empty note to remove it. |
+| ReverseImageSearch | Paste a single HTTPS image URL such as `https://images.example.org/photo.jpg` and press Tab. Choose **Image actions → Search Image**. Choosing a search provider sends the image URL to that provider. |
+| ImageZoom | Use **Image actions** on an image link and change **Square Lens**. The preference persists across restarts. Zoom inside Discord’s own image viewer still requires a display connection. |
+
+In the BetterDiscord browser, **Local draft** means the test saw a plugin item in a sample menu. **Menu registered** means the plugin opened a draft but none of those selections exposed its action. Check [which selections were tested](research/COMMUNITY_COVERAGE.md#optional-plugin-lifecycle-run).
+
+The local menu uses only the selection or link you supply. It does not fetch the image or read a Discord conversation. Treat notes as local plugin data. They do not sync to your Discord profile. Use public image links when sending a search request and avoid links with private access parameters.
 
 ### Search selected text
 
@@ -590,6 +605,8 @@ lifetime.abort();
 ### Find shared components
 
 `BdApi.Webpack.getBulk` accepts several lookup objects and returns results in their original order. `getBulkKeyed` uses named requests. A missing single result is `undefined`, an unmatched `all` query returns an empty array and a `fatal` query throws. Use `withKey` for the object and property that own a matching export.
+
+Both loaders expose the same native inputs, buttons, links and dialogs. Use `BdApi.Webpack.getByKeys("TextInput", "Checkbox", "Button")` or import the controls from `@webpack/common`. The module with `openModal`, `closeModal` and `isModalOpen` also exposes `ConfirmModal`. A duplicate key keeps the current dialog. The native test verifies confirmation, Escape and single delivery of the close callback. `IconUtils` formats image URLs from the identifiers and hashes a plugin already has.
 
 Native component providers expose their own named bindings through `declarationFilter` and `mapDeclarations`. These are live references to worker components, so patching and unpatching use the same objects. Lookups have no access to web bundle factories or to arbitrary Rust symbols. A plugin can still wait for a component or data provider that is missing on Phoenix.
 

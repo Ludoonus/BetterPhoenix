@@ -126,11 +126,14 @@ inline bool originalTextActions(HWND client) {
         value==="https://startpage.com/sp/search?query=A%20B%20%E2%9C%A8"))JS")!="true") return fail("URL");
     if (runtime.debugRun(R"JS(
         globalThis.referenceHits=[];
-        globalThis.removeReferences=["user-context","expression-picker","channel-context","guild-context"].map(
+        globalThis.removeReferences=["user-context","expression-picker","channel-context","guild-context","image-context"].map(
             id=>BdApi.ContextMenu.patch(id,(tree,props)=>{
                 const {user,channel,guild,emoji,target}=props;
                 if (props.message || !target || (emoji && (target.dataset.id!==emoji.id ||
                     !target.firstChild.src.endsWith(".gif")))) throw Error("Incorrect menu payload");
+                if (id==="image-context" && (props.src!=="https://example.org/square.png?x=1" ||
+                    target.src!==props.src || !tree.props.children[0].props.children.some(row=>
+                        row.props.id==="copy-native-link"))) throw Error("Incorrect image target");
                 referenceHits.push([id,user?.id,channel?.id,props.guildId,guild?.id,emoji?.name].join("/"));
                 tree.props.children.push(BdApi.ContextMenu.buildItem({id:"selected-target",label:"Custom action"}));
             }));
@@ -138,7 +141,7 @@ inline bool originalTextActions(HWND client) {
     )JS")!="true") return fail("reference listeners");
     for (const auto* value:{L"<@123456789012345678>",L"<a:wave:123456789012345678>",
             L"https://discord.com/channels/234567890123456789/345678901234567890",
-            L"https://discord.com/channels/234567890123456789"}) {
+            L"https://discord.com/channels/234567890123456789", L"https://example.org/square.png?x=1"}) {
         if (!SetWindowTextW(input,value)) return fail("set reference");
         SendMessageW(input,EM_SETSEL,0,-1);
         SendMessageW(input,WM_CONTEXTMENU,reinterpret_cast<WPARAM>(input),-1);
@@ -155,7 +158,7 @@ inline bool originalTextActions(HWND client) {
         JSON.stringify(referenceHits)===JSON.stringify([
             "user-context/123456789012345678////","expression-picker/////wave",
             "channel-context//345678901234567890/234567890123456789//",
-            "guild-context///234567890123456789/234567890123456789/"
+            "guild-context///234567890123456789/234567890123456789/", "image-context/////"
         ]) && requested.length===2
     )JS")!="true") return fail("typed reference payloads");
     std::puts("PASS BetterDiscord user, emoji, channel and server reference routing and dismissal");

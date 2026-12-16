@@ -703,7 +703,8 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     if (key=="fill-rule") return text=="nonzero" || text=="evenodd" ? text : "";
     if (key=="display") return text=="block" || text=="inline-block" || text=="inline" ||
         text=="flex" || text=="inline-flex" || text=="grid" || text=="inline-grid" || text=="none" ? text : "";
-    if (key=="flex-direction") return text=="row" || text=="column" ? text : "";
+    if (key=="flex-direction") return text=="row" || text=="column" ||
+        text=="row-reverse" || text=="column-reverse" ? text : "";
     if (key=="flex-wrap") return text=="wrap" || text=="nowrap" ? text : "";
     if (key=="flex") return flexValue(text) ? text : "";
     if (key=="flex-grow" || key=="flex-shrink") return decimal(text,1000) ? text : "";
@@ -747,11 +748,14 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     if (key=="overflow") return text=="hidden" || text=="clip" || text=="visible" ? text : "";
     if (key=="visibility") return text=="hidden" || text=="visible" ? text : "";
     if (key=="pointer-events") return text=="none" || text=="auto" ? text : "";
-    if (key=="z-index") {
-        if (text=="auto") return text;
+    if (key=="box-sizing") return text=="border-box" || text=="content-box" ? text : "";
+    if (key=="cursor") return text=="auto" || text=="default" || text=="pointer" ? text : "";
+    if (key=="order" || key=="z-index") {
+        if (key=="z-index" && text=="auto") return text;
         int n{};
         const auto end=text.data()+text.size();
-        const auto result=std::from_chars(text.data(),end,n);
+        const auto begin=text.data()+(text.size()>1 && text[0]=='+' && text[1]>='0' && text[1]<='9');
+        const auto result=std::from_chars(begin,end,n);
         return result.ec==std::errc{} && result.ptr==end && n>=-32768 && n<=32767 ? text : "";
     }
     if (key=="line-height") return text=="normal" || decimal(text,16) ||

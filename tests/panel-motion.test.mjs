@@ -288,6 +288,87 @@ test('fixed flex items follow main-axis alignment and text respects its content 
   assert.equal(create('', { inert:true }, [button]).paint(0)[2].length, 0);
 });
 
+test('order moves flex and grid boxes without changing the DOM or keyboard sequence', () => {
+  for (const layout of ['display:flex','display:inline-flex','display:grid;grid-template-columns:repeat(3,24px)',
+      'display:inline-grid;grid-template-columns:repeat(3,24px)']) {
+    const clicks=[];
+    const nodes=['One','Two','Three'].map(label=>({tagName:'BUTTON',className:label,isConnected:true,
+      textContent:label,childNodes:[],props:{'aria-label':label,onClick(){clicks.push(label);}}}));
+    const css='.actions{width:78px;gap:3px;cursor:default;'+layout+'}button{width:24px;height:20px}'+
+      '.One{order:+2}.Two,.Three{order:-1}.Three{cursor:pointer}';
+    const scene=create(css,{className:'actions'},nodes,()=>0);
+    const [,ops,hits]=scene.paint(0);
+    assert.deepEqual(Array.from(ops,op=>op[1]),[0,27,54],layout);
+    assert.deepEqual(Array.from(hits,h=>[h[6],h[0],h[10]]),[['Two',0,0],['Three',27,1],['One',54,0]],layout);
+    assert.deepEqual(nodes.map(n=>n.textContent),['One','Two','Three']);
+    for (const original of nodes) {
+      scene.key('Tab');
+      assert.equal(scene.document.activeElement,original);
+    }
+    for (const x of [4,31,59]) scene.click(x,10);
+    assert.deepEqual(clicks,['Two','Three','One']);
+    scene.document.head.childNodes[0].textContent=css.replace('order:+2','order:-2');
+    assert.deepEqual(Array.from(scene.paint(1)[2],h=>h[6]),['One','Two','Three']);
+  }
+});
+
+test('reversed flex main axes retain physical insets and pointer locations, including wrapped rows', () => {
+  const positions=(rules,extra='')=>{
+    const nodes=['A','B','C'].map(label=>({tagName:'BUTTON',className:label,isConnected:true,
+      childNodes:[],props:{'aria-label':label,onClick(){}}}));
+    const scene=create('.items{display:flex;width:90px;height:76px;gap:3px;padding:4px 5px;'+rules+
+      '}button{width:18px;height:16px}'+extra,{className:'items'},nodes,()=>0);
+    return Array.from(scene.paint(0)[2],h=>[h[6],h[0],h[1]]);
+  };
+  assert.deepEqual(positions('flex-direction:row-reverse'),[['A',67,4],['B',46,4],['C',25,4]]);
+  assert.deepEqual(positions('flex-direction:row-reverse;justify-content:start'),[['A',47,4],['B',26,4],['C',5,4]]);
+  assert.deepEqual(positions('flex-direction:column-reverse'),[['A',5,56],['B',5,37],['C',5,18]]);
+  assert.deepEqual(positions('flex-direction:column-reverse;justify-content:flex-end','.B{position:relative;top:2px}'),
+    [['A',5,42],['B',5,25],['C',5,4]]);
+  assert.deepEqual(positions('flex-direction:row-reverse;flex-wrap:wrap;width:52px;height:auto'),
+    [['A',29,4],['B',8,4],['C',29,23]]);
+  assert.deepEqual(positions('flex-direction:row-reverse','.A{flex-grow:1}.B{order:-1}'),
+    [['B',67,4],['A',26,4],['C',5,4]]);
+});
+
+test('explicit content boxes add border and padding once to native layout and hit bounds', () => {
+  const click=()=>{};
+  const base='.sample{padding:2px 4px;border:1px solid #abc;width:40px;height:18px}';
+  function size(css) {
+    const [,ops,hits]=create(base+'.sample{'+css+'}',{className:'sample',onClick:click}).paint(0);
+    const [x,y,r,b]=hits[0];
+    assert.deepEqual(Array.from(ops.find(op=>op[0]===7).slice(1,5)),[x,y,r-x,b-y]);
+    return [r-x,b-y];
+  }
+  assert.deepEqual(size(''),[40,18]);
+  assert.deepEqual(size('box-sizing:border-box'),[40,18]);
+  assert.deepEqual(size('box-sizing:content-box'),[50,24]);
+  assert.deepEqual(size('box-sizing:content-box;max-width:25px;min-height:28px'),[35,34]);
+  assert.deepEqual(size('box-sizing:content-box;width:0;height:0'),[10,6]);
+  assert.deepEqual(size('box-sizing:content-box;width:50%;height:12px'),[170,18]);
+  assert.deepEqual(size('box-sizing:content-box;width:auto'),[320,24]);
+});
+
+test('flex allocation and intrinsic grid tracks include content-box insets, including stretched cells', () => {
+  const measure=(layout,first='',second='')=>{
+    const child=label=>({tagName:'BUTTON',className:label,isConnected:true,childNodes:[],
+      props:{'aria-label':label,onClick(){}}});
+    const css='.group{width:120px;gap:4px;'+layout+'}button{height:20px;width:30px}'+
+      '.a{box-sizing:content-box;padding:2px 5px;border:1px solid #abc;'+first+'}.b{'+second+'}';
+    const scene=create(css,{className:'group'},[child('a'),child('b')],()=>0);
+    return Array.from(scene.paint(0)[2],h=>Array.from(h.slice(0,4)));
+  };
+  assert.deepEqual(measure('display:flex'),[[0,0,42,26],[46,0,76,20]]);
+  assert.deepEqual(measure('display:flex','flex:0 0 20px'),[[0,0,32,26],[36,0,66,20]]);
+  assert.deepEqual(measure('display:flex','flex:1 1 0;max-width:44px'),[[0,0,56,26],[60,0,90,20]]);
+  assert.deepEqual(measure('display:grid;grid-template-columns:max-content 1fr'),
+    [[0,0,42,26],[46,0,76,20]]);
+  assert.deepEqual(measure('display:grid;grid-template-columns:40px 1fr',
+    'width:auto;height:auto;max-height:9px','height:28px'),[[0,0,40,15],[44,0,74,28]]);
+  assert.deepEqual(measure('display:flex;height:80px;box-sizing:content-box;padding:10px',
+    'height:50%'),[[10,10,52,56],[56,10,86,30]]);
+});
+
 test('nested translucent groups cover child overflow and untouched siblings stay outside the copy', () => {
   const square = (left, top) => ({ tagName:'DIV', childNodes:[],
     style:{ position:'absolute', left:left+'px', top:top+'px', width:'10px', height:'10px', background:'#123456' } });

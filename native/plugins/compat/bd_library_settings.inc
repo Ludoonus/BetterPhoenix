@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Installed only in the worker opened by Configure. Provide BDFDB's editor
-// interfaces from native BetterDiscord services. Never run dependency installers,
-// fetch library code, call onStart or register runtime patches in this mode.
-R"BDCFG(((meta) => {
+// The same BDFDB declarations supply a disabled editor and a running
+// plugin. Only start() on the live instance may bind callbacks. No external
+// dependency installer, library download or Discord code is executed.
+R"BDCFG(((meta, active) => {
     let provider, prepare;
     function load() {
         if (provider) return provider;
@@ -302,7 +302,10 @@ R"BDCFG(        // One entry per accepted native edit. Keep punctuation and whit
         const TextElement=props=>element(BdApi.Components.Text,props);
         const TooltipContainer=({text,position,children,disabled})=>
             element(BdApi.Components.Tooltip,{text,position,disabled},children);
-        const LibraryComponents={SettingsSaveItem,SettingsItem,Button,Flex,FormTitle,FormText,CollapseContainer,
+)BDCFG"
+#include "bd_library_menus.inc"
+R"BDCFG(        const LibraryComponents={SettingsSaveItem,SettingsItem,Button,Flex,FormTitle,FormText,CollapseContainer,
+            MenuItems,TextArea,
             TextElement,ListInput,SvgIcon,TooltipContainer,
             DateInput,SettingsList,KeybindRecorder,Switch,Slider,Card,
             SettingsPanelList:section,FormItem:section,TextInput,Select:props=>Setting({...props,type:"Select"},false),
@@ -314,7 +317,10 @@ R"BDCFG(        // One entry per accepted native edit. Keep punctuation and whit
             const [,render]=React.useReducer(n=>n+1,0);
             React.useLayoutEffect(()=>{
                 refresh.set(plugin,render);
-                return ()=>refresh.delete(plugin);
+                return ()=>{
+                    refresh.delete(plugin);
+                    if (activeHooks.has(plugin)) plugin.onSettingsClosed?.();
+                };
             },[plugin]);
             const children=Array.isArray(source) ? source : source?.children;
             return element("div",{className:"bd-settings-panel"},
@@ -332,8 +338,29 @@ R"BDCFG(        // One entry per accepted native edit. Keep punctuation and whit
             getVersion() { return this.version; }
             getDescription() { return this.description; }
             getAuthor() { return this.author; }
-            start() { throw Error("This BDFDB provider is only available while configuring a disabled plugin."); }
-            stop() { refresh.delete(this); }
+            async start() {
+                if (!active) throw Error("A disabled editor cannot start a plugin.");
+                if (activeHooks.has(this)) return;
+                const dispose=[];
+                activeHooks.set(this,dispose);
+                try {
+                    connectMenus(this,dispose);
+                    if (this.css) {
+                        const style="library-"+meta.id;
+                        BdApi.DOM.addStyle(style,this.css);
+                        dispose.push(()=>BdApi.DOM.removeStyle(style));
+                    }
+                    await this.onStart?.();
+                } catch (error) {
+                    disconnect(this);
+                    throw error;
+                }
+            }
+            async stop() {
+                refresh.delete(this);
+                if (!disconnect(this)) return;
+                await this.onStop?.();
+            }
         }
         const PluginUtils={
             buildPlugin() { return [Plugin,library]; },
@@ -349,6 +376,7 @@ R"BDCFG(        // Basic editor labels only. Unknown identifiers must fail a
         });
         const LanguageStrings=dictionary({
             RESET:"Reset",ADD:"Add",DELETE:"Delete",REMOVE:"Remove",HELP:"Help",SAVE:"Save",
+            USERS:"Users",NOTE:"Note",
             NONE:"None",ALL:"All",UNPIN:"Unpin",ENABLE:"Enable",DISABLE:"Disable",NOTHING:"Nothing",
             CONNECT:"Connect",SETTINGS:"Settings",FRIENDS:"Friends",BLOCKED:"Blocked",GROUPS:"Groups",
             CHANNELS:"Channels",MEMBERS:"Members",ROLES:"Roles",DIRECT_MESSAGES:"Direct Messages",
@@ -416,12 +444,13 @@ R"BDCFG(        // Basic editor labels only. Unknown identifiers must fail a
             }
         });
         const library={
-            PluginUtils, LibraryComponents, DataUtils,
+            PluginUtils, LibraryComponents, DataUtils, ContextMenuUtils,
+            DiscordUtils:{openLink:url=>window.open(url,"_blank")},
             BDUtils:{isPluginEnabled:name=>BdApi.Plugins.isEnabled(name)},
             StringUtils:{upperCaseFirstChar:s=>s.charAt(0).toUpperCase()+s.slice(1)},
             NotificationUtils:{toast:(text,options)=>UI.showToast(text,options)},
             DOMUtils:{formatClassName:(...args)=>args.flat().filter(Boolean).join(" ")},
-            DiscordConstants:{Colors:Object.freeze({
+            DiscordConstants:{MenuItemColors:{DEFAULT:"default",DANGER:"danger"},Colors:Object.freeze({
                 RED:"#ed4245",GREEN:"#57f287",YELLOW:"#fee75c",BLURPLE:"#5865f2",
                 WHITE:"#ffffff",BLACK:"#000000",SPOTIFY:"#1db954"
             })},
@@ -437,18 +466,18 @@ R"BDCFG(        // Basic editor labels only. Unknown identifiers must fail a
                     else if (component instanceof React.Component) component.forceUpdate();
                 }},
             LanguageUtils,ObjectUtils,
-            ModalUtils:{confirm:(plugin,body,onConfirm)=>UI.showConfirmationModal(owned(plugin).name,body,{onConfirm})},
+            ModalUtils:{open:openDialog,confirm:(plugin,body,onConfirm)=>UI.showConfirmationModal(owned(plugin).name,body,{onConfirm})},
             disCN:classes("",""), disCNS:classes(""," "), dotCN:classes(".",""),
             dotCNS:classes("."," "), notCN:classes(":not(.",")")
         };
         prepare=plugin=>{
-            if (!plugins.has(plugin) || typeof plugin.getSettingsPanel!=="function") return;
+            if (!plugins.has(plugin) || (!active && typeof plugin.getSettingsPanel!=="function")) return;
             plugin.onLoad?.();
             plugin.settings=readSettings(plugin.defaults);
             if (typeof plugin.setLabelsByLanguage==="function") plugin.labels=plugin.setLabelsByLanguage();
             return true;
         };
-        return provider=Object.freeze({started:true,PluginUtils});
+        return provider=Object.freeze({started:true,loaded:true,PluginUtils});
     }
     for (const target of new Set([globalThis,window])) {
         if (!Object.hasOwn(target,"BDFDB_Global"))

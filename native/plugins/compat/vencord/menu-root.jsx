@@ -61,6 +61,8 @@ export function selectedText(event) {
 }
 
 export function textActions(text, copy, reference = false) {
+    if (reference === "image-context") return [<MenuItem key="copy" id="copy-native-link" label="Copy image link"
+        action={() => copy(text.trim().replace(/^<|>$/g, ""), "Copied")} />];
     if (reference) return [<MenuItem key="copy" id="copy-reference" label="Copy reference"
         action={() => copy(text, "Copied")} />];
     return [

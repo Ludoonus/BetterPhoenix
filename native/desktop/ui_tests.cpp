@@ -1410,7 +1410,10 @@ module.exports={
     }
     click(app,811);
     wait(app,[&]{return shown(863);},"Enabled command plugin did not advertise commands");
-    click(app,863);
+    click(app,100);
+    searchSettings(app,L"local commands DeskCommands");
+    require(text(control(app,890))==L"Commands" && !shown(891),"Search did not distinguish a command from settings");
+    click(app,890);
     wait(app,ready,"Command list unavailable");
     require(send(control(app,865),CB_GETCOUNT)==2 && !shown(810) && !shown(866) &&
             (GetWindowLongPtrW(control(app,870),GWL_STYLE)&ES_READONLY),"Unexpected command form");
@@ -1441,6 +1444,11 @@ module.exports={
     click(app,830);
     click(app,811);
     wait(app,[&]{return !shown(863);},"Disabled plugin retained command access");
+    click(app,886);
+    put(887,L"local commands DeskCommands");
+    require(send(control(app,888),LB_GETCOUNT)==0 && !IsWindowEnabled(control(app,890)),
+        "A disabled plugin remained in command search");
+    click(app,889);
     close(app);
     require(pluginBytes(script)==original,"Local command modified the original script");
     std::puts("PASS native command search, cancellation, paging, typed arguments, single invocation, output and teardown");
@@ -3021,7 +3029,10 @@ void checkSelectionPopup(OwnedApp& app,const fs::path& exe,HWND client,const aut
     require(selectionWorkers.size()==1,"Expected one selection worker");
     const auto selectionPid=GetProcessId(selectionWorkers.front().get());
     checkSelectionShortcut(app,installed);
-    click(app,863);
+    searchSettings(app,L"open draft");
+    require(text(control(app,890))==L"Open draft" && !IsWindowVisible(control(app,891)),
+        "Selection action was missing or offered configuration");
+    click(app,890);
     HWND selectionDialog{};
     wait(app,[&] {
         LayerProbe sample{selectionPid,client};
@@ -3776,12 +3787,12 @@ int wmain(int argc, wchar_t** argv) {
         IsWindowVisible(control(app,920)) && IsWindowEnabled(control(app,920)) &&
                 !IsWindowVisible(control(app,701)) &&
                 !IsWindowVisible(control(app,120)) && !IsWindowVisible(control(app,914)) &&
-                send(control(app,914),LB_GETCOUNT)==0 && send(control(app,913),CB_GETCOUNT)==15 &&
+                send(control(app,914),LB_GETCOUNT)==0 && send(control(app,913),CB_GETCOUNT)==17 &&
                 send(control(app,913),CB_GETCURSEL)==0 &&
                 !IsWindowEnabled(control(app,915)),"Discover should stay offline until a source is selected");
             for (const auto* label:{L"All add-ons",L"Plugins",L"Themes",L"Started in test",L"Library mentioned",
                     L"Still waiting",L"Failed test",L"Local theme rules",L"Needs linked CSS",L"No theme rules",L"Untested",L"Settings controls",
-                    L"Switch saved (off)",L"Switch saved (on)",L"Switch problems"})
+                    L"Switch saved (off)",L"Switch saved (on)",L"Switch problems",L"Local draft",L"Menu registered"})
                 require(send(control(app,913),CB_FINDSTRINGEXACT,static_cast<WPARAM>(-1),
                     reinterpret_cast<LPARAM>(label))!=CB_ERR,"Missing add-on compatibility filter");
             click(app,100);

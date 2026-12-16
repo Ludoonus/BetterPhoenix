@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // One worker per plugin. Use a CommonJS function scope so script declarations
 // cannot collide with the host, and top-level returns work as in BetterDiscord.
-R"BD(((source, tags, filename, size, added, modified, configure) => {
+R"BD(((source, tags, filename, size, added, modified, configure, settingsOnly) => {
     const meta = {
         ...tags,
         format: "jsdoc",
@@ -10,7 +10,7 @@ R"BD(((source, tags, filename, size, added, modified, configure) => {
         filename, size, added, modified,
         runAt: tags.runAt === "idle" ? "idle" : "connection"
     };
-    const prepare = configure?.(meta);
+    const prepare = configure?.(meta, !settingsOnly);
     const module = { filename, exports: {} };
 )BD"
 #include "node_events.inc"
@@ -40,7 +40,10 @@ R"BD(
     const lifecycle = obj => typeof obj?.start === "function" && typeof obj?.stop === "function";
     // Legacy BetterPhoenix objects may omit stop(). Their worker still
     // owns cleanup. Keep validation strict for factory-created instances.
-    const finish = instance => prepare ? [instance, prepare(instance) === true] : instance;
+    const finish = instance => {
+        const throughLibrary = prepare?.(instance) === true;
+        return settingsOnly ? [instance, throughLibrary] : instance;
+    };
     if (typeof exported === "object" && typeof exported?.start === "function") return finish(exported);
     let instance = exported;
     if (typeof exported === "function" && !lifecycle(exported))

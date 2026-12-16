@@ -1561,6 +1561,14 @@ void testQuickCss(const fs::path& root) {
         panels.panelCss.find("flex:1 1 0;")!=std::string::npos &&
         panels.panelCss.find("grid-template-columns:repeat(3, minmax(0, 1fr));")!=std::string::npos,
         "Valid panel layout declarations were dropped");
+    const auto reordered=quick_css::compile(base,
+        ".things{display:flex;flex-direction:row-reverse;cursor:default}.item{order:-2;cursor:pointer}"
+        ".column{flex-direction:column-reverse;box-sizing:border-box}.end{order:+10;box-sizing:content-box}");
+    require(!reordered.skipped && reordered.panelSelectors==4 &&
+        reordered.panelCss.find("flex-direction:row-reverse;cursor:default;")!=std::string::npos &&
+        reordered.panelCss.find("order:-2;cursor:pointer;")!=std::string::npos &&
+        reordered.panelCss.find("order:+10;box-sizing:content-box;")!=std::string::npos,
+        "Flex direction, pointer intent and display order reach native controls");
     for (const auto* tracks:{"1fr 1fr","repeat(2, 1fr min-content)","repeat(auto-fit,minmax(12rem, 1fr))",
         "repeat(auto-fill, minmax(64px,1fr))","150px repeat(4,1fr) max-content","auto"})
         require(quick_css::panel::panelGrid(tracks),"Supported grid track was dropped");
@@ -1568,7 +1576,8 @@ void testQuickCss(const fs::path& root) {
         "repeat(4,repeat(2,1fr))","repeat(auto-fit,minmax(0,1fr))","minmax(0,auto)","url(bogus)","1fr / 1fr"})
         require(!quick_css::panel::panelGrid(bad),"Unsupported or unbounded track list accepted");
     for (const auto* part:{"flex:1 2 3 4","flex-shrink:-1","flex-grow:1001","gap:1px 2px 3px","display:unsafe",
-        "align-items:space-between","flex-wrap:wrap-reverse","padding-block:-2px","grid-template-columns:repeat(90, 1fr)"})
+        "align-items:space-between","order:1.5","order:32768","order:auto","order:+-2",
+        "cursor:url(custom.cur)","box-sizing:padding-box","flex-direction:sideways","flex-wrap:wrap-reverse","padding-block:-2px","grid-template-columns:repeat(90, 1fr)"})
         rejects([&]{ quick_css::compile(base,".tile{"+std::string(part)+"}"); },
             "Malformed layout declaration reached a panel");
     std::puts("PASS Quick CSS flex alignment grid tracks and invalid layout containment");

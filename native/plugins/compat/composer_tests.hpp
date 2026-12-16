@@ -262,8 +262,10 @@ inline bool originalLocalDrafts(HWND client) {
             const bool clean=dataReady && name=="clearURLs";
             const bool preview=name=="previewMessage", indent=name=="unindent";
             const bool search=name=="replaceGoogleSearch";
+            const bool imageSearch=name=="reverseImageSearch", imageZoom=name=="imageZoom";
             const bool userMenu=name=="copyUserURLs", emojiMenu=name=="copyEmojiMarkdown";
-            if (!silent && !rules && !count && !picker && !clean && !preview && !indent && !search && !userMenu && !emojiMenu) continue;
+            if (!silent && !rules && !count && !picker && !clean && !preview && !indent && !search && !userMenu && !emojiMenu &&
+                !imageSearch && !imageZoom) continue;
             const auto path=root/("local-"+name+".vencord.js");
             if (fs::exists(path)) return false;
             {
@@ -300,6 +302,7 @@ inline bool originalLocalDrafts(HWND client) {
                 if (!message.empty()) std::printf("FAIL local action %ls\n",message.c_str());
                 return message.empty();
             };
+            if (imageZoom && !runtime.loadStorage(root/L"data",L"zoom-options")) return fail("image option storage");
             if (clean && !runtime.loadStorage(root/L"data",L"approved-data-draft")) return fail("offline data");
             if (!runtime.start() || !runtime.invokeLifecycle("start") || !registered ||
                 !direct || !call({}) || commands.commands.size()!=1 || !commands.commands.front().localDraft ||
@@ -374,6 +377,53 @@ inline bool originalLocalDrafts(HWND client) {
             if (!input || !SetWindowTextW(input,L"hello\r\nworld")) return fail("input");
             SendMessageW(input,EM_SETSEL,0,5);
             runtime.tick();
+            if (imageSearch || imageZoom) {
+                if (runtime.debugRun(R"JS(
+                    globalThis.links=[];
+                    BetterPhoenixUI.open=address=>{ links.push(address); return true; };
+                    !globalThis.BetterPhoenixMenus && document.bpDialog.textContent.includes("Local actions only")
+                )JS")!="true") return fail("local menu scope");
+                const std::wstring url=L"https://images.example.org/a%20b.png?w=360&h=200";
+                if (!SetWindowTextW(input,(L"left "+url+L" right").c_str())) return fail("image URL");
+                SendMessageW(input,EM_SETSEL,5,5+url.size());
+                const auto timer=SetTimer(nullptr,0,800,[](HWND,UINT,UINT_PTR id,DWORD){KillTimer(nullptr,id); EndMenu();});
+                SendMessageW(input,WM_CONTEXTMENU,reinterpret_cast<WPARAM>(input),-1);
+                if (timer) KillTimer(nullptr,timer);
+                if (!pumpPanel(runtime,65)) return fail("image context");
+                const auto popup=popupFor(runtime.keyboardPanel());
+                if (!popup || popup==input || runtime.debugRun(R"JS(
+                    links.length===0 && document.popup?.textContent.includes("Copy image link") &&
+                    !document.popup.textContent.includes("Search with Google")
+                )JS")!="true") return fail("image provider");
+                auto press=[&](WPARAM action) {
+                    SendMessageW(popup,WM_KEYDOWN,action,0);
+                    runtime.tick();
+                };
+                if (imageSearch) {
+                    if (runtime.debugRun("document.popup.textContent.includes('Search Image')")!="true")
+                        return fail("original image menu");
+                    press(VK_DOWN);
+                    press(VK_DOWN);
+                    press(VK_RIGHT);
+                    press(VK_RETURN);
+                    if (runtime.debugRun(R"JS(links.length===1 && links[0]==="https://lens.google.com/uploadbyurl?url=" +
+                        encodeURIComponent("https://images.example.org/a%20b.png?w=360&h=200"))JS")!="true")
+                        return fail("image search command");
+                } else {
+                    if (runtime.debugRun(R"JS(
+                        document.popup.textContent.includes("Square Lens") &&
+                        document.popup.textContent.includes("Nearest Neighbour") &&
+                        document.popup.textContent.includes("Zoom")
+                    )JS")!="true") return fail("image options");
+                    press(VK_DOWN);
+                    press(VK_DOWN);
+                    press(VK_RETURN);
+                    if (runtime.debugRun("Vencord.Plugins.plugins.ImageZoom.settings.store.square")!="true")
+                        return fail("change original image option");
+                }
+                if (!pumpPanel(runtime,55) || IsWindow(popup) || !IsWindow(input) ||
+                    !SetWindowTextW(input,L"hello\r\nworld")) return fail("image menu dismissal");
+            }
             if (userMenu || emojiMenu) {
                 // The original plugin creates and handles the item. Capture
                 // only its request to write text. Never touch the clipboard.
@@ -472,6 +522,20 @@ inline bool originalLocalDrafts(HWND client) {
             if (!pumpPanel(runtime,45) || IsWindow(input) ||
                 runtime.debugRun("document.bpDialog.querySelector('textarea').value==='hello\\nworld'")!="true")
                 return fail("commit");
+            if (imageSearch || imageZoom) {
+                if (!focusSetting(runtime,"Local draft")) return fail("image focus");
+                dialogKey(runtime,VK_RETURN);
+                if (!typeSetting(runtime,L"https://cdn.example.org/right.jpg",VK_TAB) ||
+                    !pumpPanel(runtime,45) || !click(L"Image actions")) return fail("whole image action");
+                const auto popup=popupFor(runtime.keyboardPanel());
+                if (!popup || runtime.debugRun("document.popup?.textContent").find(
+                    imageSearch ? "Search Image" : "Square Lens")==std::string::npos)
+                    return fail("whole image menu");
+                SendMessageW(popup,WM_KEYDOWN,VK_ESCAPE,0);
+                if (!pumpPanel(runtime,40) || IsWindow(popup) || runtime.debugRun("links.length")!=(imageSearch?"1":"0"))
+                    return fail("image action closed");
+                std::printf("PASS original image actions %s, selection, link and dismissal\n",name.c_str());
+            }
             if (userMenu || emojiMenu) {
                 const auto plain=runtime.debugRun("document.bpDialog.textContent");
                 if (plain.find(userMenu ? "user mention or profile link" : "custom emoji code")==std::string::npos ||
@@ -575,12 +639,23 @@ inline bool originalLocalDrafts(HWND client) {
             if (!runtime.invokeLifecycle("stop") || registered || direct ||
                 runtime.debugRun("!VencordHost.localDraft && !document.bpDialog && !document.bpEditorPreview && !document.body.firstChild")!="true")
                 return fail("disable with dialog open");
+            if (imageZoom && !runtime.flushStorage(true)) return fail("image preferences");
             runtime.stop();
+            if (imageZoom) {
+                compat::JsCompatRuntime fresh(client,{},path);
+                fresh.setCommandWindow([](bool,bool){});
+                fresh.enableNativePanel();
+                if (!fresh.loadStorage(root/L"data",L"zoom-options") || !fresh.start() ||
+                    !fresh.invokeLifecycle("start") ||
+                    fresh.debugRun("Vencord.Plugins.plugins.ImageZoom.settings.store.square")!="true" ||
+                    !fresh.invokeLifecycle("stop")) return fail("restore original image option");
+                fresh.stop();
+            }
             if (!fs::remove(path)) return false;
             ++covered;
             std::printf("PASS original local draft %s input, discard, reopen and disable\n",name.c_str());
         }
-        return covered==(dataReady ? 10u : 9u);
+        return covered==(dataReady ? 12u : 11u);
     } catch (const std::exception& error) {
         std::printf("FAIL local draft %s\n",error.what());
         return false;

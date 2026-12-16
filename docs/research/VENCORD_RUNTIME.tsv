@@ -61,7 +61,7 @@ iLoveSpam	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported
 ignoreActivities	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoenix user settings connection. Account settings are unavailable.
 imageFilename	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 imageLink	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-imageZoom	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: image-context. This plugin needs a Discord menu connection.
+imageZoom	pass	draft	pass	available	0	controls	-
 implicitRelationships	pass	failed	-	-	-	controls	Could not start the plugin. TypeError: cannot set property 'IMPLICIT' of undefined
 ircColors	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 jumpToTop	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
@@ -115,7 +115,7 @@ relationshipNotifier	pass	pass	pass	available	0	controls	-
 replaceGoogleSearch	pass	draft	pass	available	0	controls	-
 replyTimestamp	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 revealAllSpoilers	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-reverseImageSearch	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
+reverseImageSearch	pass	draft	pass	none	0	none	-
 reviewDB	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: guild-header-popout. This plugin needs a Discord menu connection.
 roleColorEverywhere	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 secretRingTone	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches

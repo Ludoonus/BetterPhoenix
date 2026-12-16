@@ -5,7 +5,8 @@ import { statusSurfaces } from "./status-surfaces";
 import { createMenus } from "./bd-menu";
 import { spacing } from "./spacing";
 import { showNotice, showNotification, clearNotices } from "./notices";
-import { alert, showConfirmationModal, clearModals } from "./modals";
+import { alert, showConfirmationModal, clearModals, modalBindings } from "./modals";
+import { nativeControls } from "./native-controls";
 import { openSettings, buildSettingItem, buildSettingsPanel, showChangelogModal } from "./bd-settings";
 import { Components } from "./bd-components";
 import { Forms, formComponents } from "./settings-forms";
@@ -73,7 +74,8 @@ export function load(installEventHandler = true) {
             ["forms", { ...Forms }, Forms.FormItem],
             ["form-fields", { ...formComponents }, formComponents.Field],
             ["form-switch", { default:formComponents.Switch }, formComponents.Switch],
-            ["setting-switch", { default:formComponents.SwitchItem }, formComponents.SwitchItem]);
+            ["setting-switch", { default:formComponents.SwitchItem }, formComponents.SwitchItem],
+            ["modals", modalBindings()], ["common", nativeControls()]);
     }
     if (installEventHandler) document.commitEvent = (node, prop, value) => {
         menus.commit(() => commit(() => node.props[prop](value)));

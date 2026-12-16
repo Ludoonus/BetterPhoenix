@@ -7,7 +7,7 @@ import { connectUserSettings } from "./user-settings";
 import { canOpenDraft, connectComposer } from "./composer";
 import { editorInsertion } from "./editor-insertion";
 import { registerCommand, clearCommands } from "./api-Commands";
-import { installMenus, registerMenus, clearPatches } from "./menu";
+import { availableDraftMenus, installMenus, registerMenus, clearPatches } from "./menu";
 import { editor, shareSettings, updateCatalog } from "./api-Settings";
 import { openPluginSettings } from "./plugin-settings";
 import { registeredPages } from "./settings-pages";
@@ -78,19 +78,22 @@ globalThis.module.exports = {
             }
             const mounts = declaredMounts(plugin);
             const editorComponent = editorInsertion(plugin);
-            // A declared before-send/edit callback is independent of display patches.
-            // Expose that action only in an explicit local draft with a scope warning.
-            const missingMount = !!(plugin.patches?.length && !plugin.start && !mounts.size && !editorComponent);
-            if (missingMount && (!(plugin.onBeforeMessageSend || plugin.onBeforeMessageEdit) ||
+            // A draft can expose independent actions even if a display patch
+            // has no native surface. Never substitute it for a live provider.
+            const unmatched = !!(plugin.patches?.length && !mounts.size && !editorComponent);
+            const missingMount = unmatched && !plugin.start;
+            const menuPlan = missingMount && (plugin.commands?.length || plugin.chatBarButton ||
+                Object.keys(plugin.flux ?? {}).length) ? undefined : availableDraftMenus(plugin.contextMenus, missingMount);
+            if (missingMount && !menuPlan && (!(plugin.onBeforeMessageSend || plugin.onBeforeMessageEdit) ||
                 !canOpenDraft(plugin, host, editorComponent)))
                 throw new Error("No supported native mount for the requested webpack patches");
             const handlers = Object.entries(plugin.flux ?? {});
             for (const [type, handler] of handlers)
                 if (!type || typeof handler !== "function") throw TypeError("Invalid Flux handler for " + type);
             for (const command of plugin.commands ?? []) registerCommand(command, plugin.name);
-            registerMenus(plugin.contextMenus, disposers);
+            registerMenus(menuPlan?.menus ?? plugin.contextMenus, disposers);
             connectNotices(host.notices, FluxDispatcher, disposers);
-            connectComposer(plugin, host, disposers, editorComponent, missingMount);
+            connectComposer(plugin, host, disposers, editorComponent, !!(unmatched || menuPlan?.partial));
             const pending = plugin.start?.();
             started = true;
             if (pending && typeof pending.then === "function") await pending;

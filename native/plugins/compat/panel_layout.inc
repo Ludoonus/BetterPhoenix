@@ -660,6 +660,7 @@ R"panel(    function tree(node, parent, depth, budget, generated) {
         }
         const item = {node,style,vars,tag:node.tagName,props:node.props||node,children:[],order:-budget.nodes,
             pointer:style["pointer-events"] ?? parent?.pointer,
+            cursor:style.cursor ?? parent?.cursor,
             accent:style["accent-color"] ?? parent?.accent,
             wrapMode:style["text-wrap-mode"] ?? parent?.wrapMode,
             hidden:style.visibility==="hidden" || (style.visibility!=="visible" && parent?.hidden),
@@ -735,6 +736,9 @@ R"panel(    function tree(node, parent, depth, budget, generated) {
         }
         item.run=displayRun(item.run,item.transform);
         if (after) item.children.push(after);
+        // This is a private list of boxes. Keep the DOM, tab sequence, child
+        // selectors and reconciliation in the plugin's original source order.
+        orderItems(item);
         return item;
     }
     const inlineTags=new Set(["A","B","CODE","EM","I","KBD","S","SMALL","SPAN","STRONG","U"]);
@@ -750,14 +754,14 @@ R"panel(    function tree(node, parent, depth, budget, generated) {
         const {style:s,fs}=item;
         // An inline flex row participates in its parent's text line. Size
         // its contents with the same bounded pass used for flex bases.
-        if (s.display==="inline-flex" && !s.width && s["flex-direction"]!=="column" &&
+        if (s.display==="inline-flex" && !s.width && !s["flex-direction"]?.startsWith("column") &&
             item.children.length && item.children.every(c=>!c.style.width?.includes("%") &&
                 !((c.tag==="IMG" || c.tag==="SVG" || c.tag==="CANVAS") && !c.style.width))) {
             const width=naturalWidth(item,available,false,depth);
             if (width>0) return Math.min(available,width);
         }
         const horizontal=key=>pixels(s[key+"-left"],fs,available)+pixels(s[key+"-right"],fs,available);
-        let width=pixels(s.width,fs,available,-1);
+        let width=reservedWidth(item,available);
         if (width<0) {
             if (item.run) {
                 const text=String(item.run).slice(0,2048);
@@ -807,7 +811,7 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
                 if ((c.tag!=="TD" && c.tag!=="TH") || cs.position==="absolute" ||
                     Number(c.props.colSpan??1)!==1 || Number(c.props.rowSpan??1)!==1) return;
                 if (cs.width?.endsWith("%")) {
-                    percent[i]=Math.max(percent[i],pixels(cs.width,c.fs,inside,0));
+                    percent[i]=Math.max(percent[i],reservedWidth(c,inside));
                     continue;
                 }
                 const natural=inlineWidth(c,inside,0,true);
@@ -831,7 +835,9 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         const [pt,pr,pb,pl]=item.insets;
         const flex=s.display==="flex" || s.display==="inline-flex";
         const grid=s.display==="grid" || s.display==="inline-grid";
-        const row=flex ? s["flex-direction"]!=="column" :
+        const direction=s["flex-direction"];
+        const reverse=flex && (direction==="row-reverse" || direction==="column-reverse");
+        const row=flex ? direction!=="column" && direction!=="column-reverse" :
             !grid && (!!item.columns || (children.length>0 && children.every(inlineChild)));
         const gap=px(s[row?"column-gap":"row-gap"]??s.gap??props.gap?.toString());
         let text=item.run;
@@ -858,15 +864,18 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
             item.file=true;
             text=String(props.placeholder||"Choose a file…").slice(0,120);
         }
-        let h=px(s.height,height,stretch??(radio ? 18 : 0));
-        let w=cellWidth ?? px(s.width,width,radio ? 18 : img&&h ? h : width-ml-mr);
+        const content=s["box-sizing"]==="content-box";
+        const addW=content ? pl+pr : 0, addH=content ? pt+pb : 0;
+        let h=boxLength(s.height,fs,height,addH,stretch??(radio ? 18 : 0));
+        let w=cellWidth ?? boxLength(s.width,fs,width,addW,radio ? 18 : img&&h ? h : width-ml-mr);
         if (item.image) {
             const [nw,nh]=item.image;
             const intrinsic=h ? Math.max(0,h-pt-pb)*nw/nh : nw;
             if (cellWidth==null && (s.width==null || s.width==="auto"))
                 w=Math.min(width-ml-mr,intrinsic+pl+pr);
         } else if (img && !h) h=w;
-        w=Math.max(0,px(s["min-width"]),Math.min(w,px(s["max-width"],width,Infinity)));
+        w=Math.max(addW,boxLength(s["min-width"],fs,width,addW),
+            Math.min(w,boxLength(s["max-width"],fs,width,addW,Infinity)));
         if (item.border) w=Math.max(w,pl+pr);
         if (item.image && !h && (s.height==null || s.height==="auto"))
             h=Math.max(0,w-pl-pr)*item.image[1]/item.image[0]+pt+pb;
@@ -874,7 +883,7 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         if (row && s.width==="fit-content" && children.length && wrappedHeight) {
             let natural=pl+pr+gap*(children.length-1);
             for (const c of children) {
-                const fixedWidth=pixels(c.style.width,c.fs,w,-1);
+                const fixedWidth=reservedWidth(c,w);
                 if (fixedWidth>=0) natural+=fixedWidth;
                 else if (c.run) natural+=(wrap(c,c.run,w,true) ?? w)+(c.border?.x??0);
                 else { natural=w; break; }
@@ -886,7 +895,7 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         if (tag==="TABLE" && !grid && !flex) tableColumns(item,inside);
         const fixed=item.columns ?? flow.map(c=>{
             const cs=c.style;
-            const size=pixels(cs.width,c.fs,inside,-1);
+            const size=reservedWidth(c,inside);
             if (size>=0) return size+pixels(cs["margin-left"],c.fs,inside)+pixels(cs["margin-right"],c.fs,inside);
             // Adjacent text nodes and inline marks take their measured width.
             // Keep flex children on their own sizing path.
@@ -899,7 +908,7 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
             if (c.children.length===1 && !c.run && !cs.flex && !cs["flex-grow"]) {
                 const child=c.children[0],style=child.style;
                 if (style.position!=="absolute" && style.width && !style.width.includes("%")) {
-                    const fixed=pixels(style.width,child.fs,inside,-1);
+                    const fixed=reservedWidth(child,inside);
                     if (fixed>=0) return fixed+(c.border?.x??0)+["left","right"].reduce((n,side)=>n+
                         pixels(cs["padding-"+side],c.fs,inside)+pixels(style["margin-"+side],child.fs,inside),0);
                 }
@@ -916,7 +925,7 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         const auto=fixed.filter(x=>x<0).length;
         let offset=0, stepGap=gap;
         if (row && !auto && flow.length) {
-            const spacePair=distributeSpace(s["justify-content"],space,flow.length);
+            const spacePair=distributeSpace(mainAxis(s,reverse),space,flow.length);
             offset=spacePair[0];
             stepGap+=spacePair[1];
         }
@@ -934,30 +943,35 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         // A flex container's direct text is an anonymous flex item. Its
         // position follows the main axis even when text-align is start.
         if (flex && row && text && !flow.length) {
-            if (s["justify-content"]==="center") item.align=1;
-            else if (["end","flex-end"].includes(s["justify-content"])) item.align=2;
+            const alignment=mainAxis(s,reverse);
+            if (alignment==="center") item.align=1;
+            else if (reverse!==["end","flex-end"].includes(alignment)) item.align=2;
         }
         const wrapInline=row && !flex && !item.columns && item.wrapMode!=="nowrap";
         let lineTop=0;
-        const gridHeight=grid ? gridLayout(item,flow,inside,h,pl,pt) : undefined;
+        const insideHeight=Math.max(0,h-addH);
+        const gridHeight=grid ? gridLayout(item,flow,inside,insideHeight,pl,pt) : undefined;
         if (row && s.display==="inline-flex") item.flexIntrinsic=true;
-        const lines=flex && row ? flexRows(item,flow,fixed,inside,h,pl,gap) : undefined;
+        const lines=flex && row ? flexRows(item,flow,fixed,inside,insideHeight,pl,gap) : undefined;
         if (lines) used=lines.used;
         else if (gridHeight!=null) used=gridHeight;
         else if (!img) for (let i=0;i<flow.length;i++) {
             const c=flow[i];
             // Percentage widths use the containing block as their basis,
             // not the already resolved width from the sizing pass.
-            const basis=c.style.width?.endsWith("%") ? inside : fixed[i];
+            const basis=c.style.width?.endsWith("%") || c.style["box-sizing"]==="content-box" ? inside : fixed[i];
             if (wrapInline && (fixed[i]>=inside || fixed[i]<0)) c.inlineRun=true;
-            layout(c,row ? (fixed[i]<0 ? (wrapInline?inside:space/auto) : basis) : inside,h,undefined,item.columns?.[i]);
+            layout(c,row ? (fixed[i]<0 ? (wrapInline?inside:space/auto) : basis) : inside,insideHeight,undefined,item.columns?.[i]);
             if (wrapInline && offset>0 && offset+c.outerW>inside) {
                 lineTop=used;
                 offset=0;
             }
             const self=c.style["align-self"];
             const align=self && self!=="auto" ? self : s["align-items"];
-            c.x+=pl+(row ? offset : align==="center" ? (inside-c.outerW)/2 :
+            // Keep physical margins and relative translations on their own
+            // side. Only mirror the space allocated for the outer box.
+            if (reverse && !row) c.flowOffset=c.y;
+            c.x+=pl+(row ? (reverse ? inside-offset-c.outerW : offset) : align==="center" ? (inside-c.outerW)/2 :
                 (align==="flex-end" || align==="end") ? inside-c.outerW : 0);
             c.y+=pt+(row?lineTop:offset);
             if (row) {
@@ -970,16 +984,19 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         }
         if (item.columns) h=Math.max(h,used+pt+pb);
         if (!h && px(s.height,height,-1)!==0) h=used+pt+pb;
-        h=Math.max(0,px(s["min-height"],height),Math.min(h,px(s["max-height"],height,Infinity)));
+        h=Math.max(addH,boxLength(s["min-height"],fs,height,addH),
+            Math.min(h,boxLength(s["max-height"],fs,height,addH,Infinity)));
         if (item.border) h=Math.max(h,pt+pb);
         if(gridHeight==null && !row && flow.length && flow.at(-1).style["margin-top"]==="auto")
             flow.at(-1).y+=Math.max(0,h-pt-pb-used);
         if (lines) lines.place(pt,h-pt-pb);
         else if (row) for (const c of flow) alignRow(c,s,h-pt-pb);
         else if (flex && flow.length && flow.at(-1).style["margin-top"]!=="auto") {
-            const [start,extra]=distributeSpace(s["justify-content"],h-pt-pb-used,flow.length);
+            const [start,extra]=distributeSpace(mainAxis(s,reverse),h-pt-pb-used,flow.length);
             if (start || extra) for (const [index,c] of flow.entries()) c.y+=start+index*extra;
         }
+        if (reverse && !row) for (const c of flow)
+            c.y=h-pb-c.outerH-(c.y-pt-c.flowOffset)+c.flowOffset;
         for(const c of children) if(c.style.position==="absolute") {
             const cs=c.style;
             const inset=(name,span)=>cs[name]==null || cs[name]==="auto" ? null : pixels(cs[name],c.fs,span);
@@ -1023,7 +1040,7 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
 #include "panel_svg.inc"
 #include "panel_clip.inc"
 R"panel(    function orderedChildren({children,style}) {
-        // Layout is in source order. Paint and hit testing use stacking order.
+        // Stack the laid-out boxes for painting and hit testing together.
         if (children.length<2 || !children.some(c=>c.style["z-index"]!=null)) return children;
         const stackable=["flex","grid","inline-flex","inline-grid"].includes(style.display);
         function level(c) {
@@ -1148,7 +1165,7 @@ R"panel(    function orderedChildren({children,style}) {
             const hit={x,y,w,h,node,path,column,choice:item.choice,order:item.order,branch:item.branch,submenu:item.submenu,
                 activateBranch:item.branch && props["data-bp-activate"]==="true",action:enabled&&action,context:enabled&&context,tab,groupRoot,id,role,value,
                 dragId,pointerId:enabled ? controlIds.get(node) : 0,
-                hand:enabled && (action || dragSource || s.cursor==="pointer"),label,inputCheck,range:enabled&&item.range?controlIds.get(node):0};
+                hand:enabled && item.cursor!=="default" && (action || dragSource || item.cursor==="pointer"),label,inputCheck,range:enabled&&item.range?controlIds.get(node):0};
             if (visible) {
                 Object.assign(hit,visible);
                 if (hit.range) {

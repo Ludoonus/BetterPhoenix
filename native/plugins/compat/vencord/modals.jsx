@@ -137,6 +137,7 @@ export function openModal(Render, options = {}) {
     surface.dismiss = () => {
         if (document.bpDialog !== surface) return;
         if (options.onCloseRequest) options.onCloseRequest();
+        else if (surface.cancelConfirmation) surface.cancelConfirmation();
         else close();
     };
     surface.dialogId = id;
@@ -165,6 +166,38 @@ export async function openModalLazy(factory, options) {
     const started = epoch;
     const Render = await factory();
     if (started === epoch) return openModal(Render, options);
+}
+
+// Export the same modal actions through both module registries. The caller's
+// onClose owns the lifetime, including modals opened with a custom key.
+export function ConfirmModal({ header, title, children, size = "small", onClose, onConfirm, onCancel,
+    confirmText = "Okay", cancelText = "Cancel", confirmButtonColor, confirmButtonDisabled, submitting,
+    danger, ...props }) {
+    const surface = React.useContext(Surface);
+    const settled = React.useRef(false);
+    function finish(action) {
+        if (settled.current) return;
+        settled.current = true;
+        try { action?.(); }
+        finally { onClose?.(); }
+    }
+    const cancel = () => finish(onCancel);
+    React.useLayoutEffect(() => {
+        if (!surface || !onClose) return;
+        surface.cancelConfirmation = cancel;
+        return () => { if (surface.cancelConfirmation === cancel) delete surface.cancelConfirmation; };
+    });
+    return <Modal {...props} title={header ?? title} size={size} onClose={cancel} actions={[
+        cancelText && { text:cancelText, variant:"secondary", onClick:cancel },
+        confirmText && { text:confirmText, disabled:!!confirmButtonDisabled, loading:!!submitting,
+            variant:danger || confirmButtonColor === "red" ? "danger" : "primary", onClick:() => finish(onConfirm) }
+    ].filter(Boolean)}>
+        {children}
+    </Modal>;
+}
+
+export function modalBindings() {
+    return { ...modalComponents, Modal, ConfirmModal, openModal, openModalLazy, closeModal, closeAllModals, isModalOpen };
 }
 
 export function showConfirmationModal(title, content, options = {}) {

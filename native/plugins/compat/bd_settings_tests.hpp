@@ -303,9 +303,6 @@ inline bool originalSettingsDemo(HWND client,bool picker) {
     return true;
 }
 
-// The loader supplies the library only while configuring an inactive plugin.
-// A dependency installer may have buttons, so its success cannot stand in for
-// the original editor. Exercise three fresh workers sharing only their data file.
 // Apply already compiled styles, never evaluate community scripts. A single
 // settings worker must survive every switch and return to its original pixels.
 inline bool paintCommunityPanels(HWND client) {
@@ -661,7 +658,51 @@ module.exports={
     return true;
 }
 
+// The shared library must work in a live worker and an inactive editor.
+// A working dependency prompt alone says nothing about the plugin.
 inline bool librarySettings(HWND client,const fs::path& workspace) {
+    {
+        const auto sample=workspace/L"MenuTools.plugin.js";
+        std::ofstream(sample)<<R"JS(/** @name MenuTools */
+const { buildPlugin } = BDFDB_Global.PluginUtils;
+const [Plugin,Library] = buildPlugin({});
+const {MenuItems:M}=Library.LibraryComponents;
+const {createItem,createItemId,findItem}=Library.ContextMenuUtils;
+module.exports = class extends Plugin {
+    onLoad() { globalThis.activeInstance=this; }
+    onStart() {
+        const id=createItemId(this.name,"Saved entry",3);
+        const first=createItem(M.MenuItem,{id,label:"Original"});
+        const group=createItem(M.MenuGroup,{children:first});
+        const tree={props:{children:[null,group]}};
+        const [groups,at]=findItem(tree,{id,group:true});
+        const [row,i]=findItem(tree,{label:["Other","Original"]});
+        if (id!=="menutools-saved-entry-3" || groups[at]!==group || row[i]!==first) throw Error("Menu lookup");
+        row.splice(i,1,createItem(M.MenuItem,{id:"replacement",persisting:true}));
+        if (findItem(tree,{id:"replacement"})[1]!==0 || !row[0].props.dontCloseOnAction) throw Error("Menu edit");
+        const recursive=[]; recursive.push(recursive);
+        if (findItem(recursive,{id})[1]!==-1) throw Error("Menu recursion");
+        globalThis.started=(globalThis.started||0)+1;
+    }
+    onTextContextMenu() {}
+    onStop() { globalThis.stopped=(globalThis.stopped||0)+1; }
+})JS";
+        bool registered=false;
+        compat::JsCompatRuntime worker(client,{},sample);
+        worker.setCommandWindow([&](bool has,bool){ registered=has; });
+        worker.enableNativePanel();
+        if (!worker.start() || registered ||
+            worker.debugRun("activeInstance.modulePatches={after:['Channel']};true")!="true" ||
+            worker.invokeLifecycle("start") || registered ||
+            worker.lastError().find(L"component patches")==std::wstring::npos ||
+            worker.debugRun("delete activeInstance.modulePatches; !globalThis.started")!="true") return false;
+        for (int i=0;i<2;++i) {
+            if (!worker.invokeLifecycle("start") || !registered ||
+                !worker.invokeLifecycle("stop") || registered) return false;
+        }
+        if (worker.debugRun("started===2 && stopped===2")!="true") return false;
+        worker.stop();
+    }
     const auto source=workspace/L"Sections.plugin.js";
     std::ofstream(source)<<R"JS(/** @name Sections */
 if (!globalThis.BDFDB_Global?.started) {
@@ -706,9 +747,11 @@ if (!globalThis.BDFDB_Global?.started) {
     ShowWindow(client,SW_SHOWNOACTIVATE);
     {
         compat::JsCompatRuntime ordinary(client,{},source);
-        if (!ordinary.start() || ordinary.usesEditorLibrary() || !ordinary.invokeLifecycle("start") ||
-            ordinary.debugRun("ordinary && !globalThis.BDFDB_Global")!="true" || !ordinary.invokeLifecycle("stop"))
-            return false;
+        // A dependency prompt cannot count as a working plugin. An editor
+        // with no live extension point remains usable while disabled.
+        if (!ordinary.start() || ordinary.usesEditorLibrary() || ordinary.invokeLifecycle("start") ||
+            ordinary.debugRun("!globalThis.ordinary")!="true" ||
+            ordinary.lastError().find(L"No supported native connection")==std::wstring::npos) return false;
     }
     // The importer must write the same key the original library editor
     // reads. A direct BdApi record of the same name remains independent.

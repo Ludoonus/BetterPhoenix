@@ -133,7 +133,8 @@ export function createLocalDraft(host, { partial, edit, send }) {
             variant:transform || action ? "secondary" : undefined,
             onClick:() => { if (row === current && output) host.copyWithToast(output, "Copied"); } });
         const refresh = () => display(row);
-        const subtitle = referenceHint(targets) ?? (host.selectionMenu
+        const hint = referenceHint(targets);
+        const subtitle = hint ? (partial ? "Local actions only. " + hint : hint) : (host.selectionMenu
             ? "Select text and right-click for plugin actions. Ctrl + right-click opens Windows editing options."
             : partial
             ? "Local text only. This cannot change how Discord displays messages."

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.53 — 2026-12-16
+
+- Find local commands and draft actions for running plugins in Discord User Settings.
+- Show which BetterDiscord plugins added actions to a sample menu. Separate remaining library requirements from ordinary startup results.
+- Let both loaders use the same native controls and confirmation dialogs. Accept image links in plugin drafts.
+- Apply visual order, reverse flex layouts, cursor hints and box sizing in plugin panels.
+
+[Download and compatibility](docs/releases/v0.1.53.md).
+
 ## 0.1.52 — 2026-12-16
 
 - Open installed plugin editors from **Find** in Discord User Settings with **Ctrl+Enter**. Disabled plugins still ask before running.

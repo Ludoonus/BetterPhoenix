@@ -6,6 +6,8 @@ Of 112 pinned themes, 90 produced some local styles and 18 more needed linked CS
 
 The [native check](../../native/desktop/theme_compiler.cpp) also turns on each successfully compiled layer, then adds a personal style with three ordinary selectors, including one inside a media query. Each selector must survive exactly once within the worker’s byte and selector limits. This passed for 112 local files and 87 linked copies. Four further linked copies exceeded the size limit. The probe does not contribute to the coverage table.
 
+In v0.1.53 the same 112 pinned themes retained 31,283 panel selectors compared with 31,232 in v0.1.52. Eighteen themes gained selectors and none lost any. The compiler skipped 649 fewer mappings across 63 themes. The comparison includes the selectors retained in limited sheets. Counts of selectors and rule blocks differ because a rule can contain a list of selectors.
+
 In the v0.1.52 comparison, 48 themes retained more rule blocks for plugin panels. The 108 translated stylesheets kept all 21,259 blocks from v0.1.51 in order and added 195. This comparison counts a selector once per comma-separated list and preserves repeated rules elsewhere in the cascade. The raw selector count can fall when the same selector appeared twice in one list. Of those 108 stylesheets, 75 fit and 33 reached the panel limit. The [pixel test](../../native/desktop/core_tests.cpp) checks generated labels, click delivery, theme ordering, pausing and restoring personal styles on a local plugin.
 
 The [four-mode report](COMMUNITY_MODES.tsv) compares the same sources under Dark, Light, Darker and Midnight. Of 108 translated sheets, 42 produced different palettes between modes. The modes mapped 447, 398, 441 and 441 color roles respectively. A role counts once per theme and mode, with a maximum of eight. Comparing modes does not show whether the panel layout matches the original.
@@ -21,7 +23,7 @@ The optional `--paint` check applies each translated stylesheet to the same nati
 
 ## In the app
 
-Open **Discover → Browse BetterDiscord** to view test results. The manager matches the store ID, add-on type, source path and exact Git revision. The **Settings controls** filter includes 54 ordinary editors and 28 verified library-backed editors. The latter require the settings provider to initialize the original plugin class and render its panel. An installer prompt cannot qualify on its own. A separate startup label stays visible alongside this result. Imports remain disabled until you decide to enable them. A new revision, another source or a local edit needs a separate check.
+Open **Discover → Browse BetterDiscord** to view test results. The manager matches the store ID, add-on type, source path and exact Git revision. The **Settings controls** filter includes 54 ordinary editors and 30 verified library-backed editors. The latter require the settings provider to initialize the original plugin class and render its panel. An installer prompt cannot qualify on its own. A separate startup label stays visible alongside this result. Imports remain disabled until you decide to enable them. A new revision, another source or a local edit needs a separate check.
 
 ## Reproduce on Windows
 
@@ -44,29 +46,32 @@ The command compares every row with the checked-in baseline. After a deliberate 
 
 The [BetterDiscord runtime table](BETTERDISCORD_RUNTIME.tsv) tracks the next step separately. For a trusted local copy of the pinned set, `npm run community:runtime` runs the original scripts in QuickJS. Running third-party code carries risk. Review the pins before opting in. This command never downloads code and is excluded from ordinary tests and releases.
 
-Each original runs in two fresh native processes with separate disposable directories and an offscreen test window. One checks the lifecycle. The other opens settings with the plugin disabled and requests a normal close. There is no connected account, installed plugin library, automatic clipboard permission, network provider or persistent plugin profile. The runtime still enforces its execution and memory limits. A separate process does not constitute a security sandbox.
+Each original gets a separate process for the lifecycle and another for its disabled editor. A local command provider can record a draft registration. When that happens, a fresh native worker tests seven synthetic selections. These checks use a disposable directory and an offscreen window without a connected account, installed library, automatic clipboard permission, network provider or persistent profile. Execution and memory limits still apply. A separate process does not constitute a security sandbox.
 
 * `evaluate`, `start` and `stop` identify the first failing stage. `contract` indicates a missing lifecycle. The cause is a broad diagnostic category. The table does not include exception messages, source code or console text.
-* `waiting` means startup returned with unresolved Webpack requests or menu subscriptions. A plugin can still run other actions. The isolated probe has no live Discord menus or command window. `pending` records the count before teardown.
+* `waiting` means startup returned with unresolved Webpack requests or menu subscriptions. `pending` records the count before teardown.
+* `draft` means the worker registered and removed a local draft command and a new enabled menu item appeared for at least one synthetic selection. The probe requires a visible native popup and a nonempty item with measurable bounds and a different label or ID from the defaults. `registered` means the draft registration succeeded without that evidence. The visibility test never selects a menu command.
 * `completed` means the entry evaluated, startup and shutdown returned, and the probe observed no pending module searches or menu subscriptions at the end of startup. This does not test a live message, user action, settings dialog, visual effect or sustained background task. Plugins can swallow errors. `declared` only means a settings callback exists.
 * The `panel` column measures **Configure** without calling the plugin’s `start()`. `controls` requires a visible native dialog, a second accessible target beyond Close and successful dismissal. `library-controls` adds verification that the library settings provider initialized the original editor. `text` and `empty` distinguish windows without that second target. `evaluate` means the module failed to load. `absent` means the worker found no callable settings method. `rejected`, `layout` and `close` indicate failures to obtain a dialog, display it or retire it. No plugin control is activated.
-* Treat every row in `mentions` with care. Many plugins run a library installer or diagnostic fallback when the dependency is absent. A callback completing on this path is insufficient evidence that the actual plugin ran.
+* A literal library reference in `mentions` can also appear in a changelog. The built-in provider implements a subset of [BDFDB menu helpers](https://github.com/mwittrien/BetterDiscordAddons/blob/master/Library/0BDFDB.plugin.js#L4289-L4346) and settings APIs. Live workers that require unavailable component patches report a missing connection.
+
+The sample selections cover ordinary text, a user mention, an emoji, a server link, a channel link, an image URL and a web link. GoogleSearchReplace and LinkConverter changed the menu for all seven. UserNotes added an action for a user. foreignCopyHandler and StreamingChannels changed the channel menu. These are visibility results. Run `npm run community:runtime -- --library-menus` separately to check the original search request and the note save, restart and removal steps with the pinned sources. It captures links locally.
 
 Use `--cache`, `--build-dir` and `--record` in the same way as the source check. Each source retains its original bytes. A source filename that cannot safely be used as a single Windows command-line argument is represented by its numeric store ID.
 
 ## Test a setting
 
-The [settings report](BETTERDISCORD_SETTINGS.tsv) records the store ID, name, source SHA-256 and result for each eligible plugin. The optional test opens a fresh profile, focuses the first enabled switch with a unique accessible name, presses Enter, verifies that the state changed, closes the window and starts a new worker with the same temporary data. It checks that the same switch reopens with the new value. A separate trial starts and stops each plugin that declared settings and completed its ordinary lifecycle without a known library reference. It includes 14 whose disabled editors lacked controls. Two of those retained a change while running.
+The [settings report](BETTERDISCORD_SETTINGS.tsv) records the store ID, name, source SHA-256 and outcome. The optional trial focuses the first enabled switch with a unique accessible name in a fresh profile, presses Enter, checks the new state, closes the window and starts a new worker with the same data. A second trial tests running plugins with a declared settings method and a completed ordinary or draft lifecycle. Sixteen of those lacked tested controls while disabled. Two of them retained a change while running.
 
 | One switch per eligible editor | Disabled | Running |
 | --- | ---: | ---: |
-| Retained the change | 39 | 11 |
-| No eligible switch | 30 | 20 |
+| Retained the change | 39 | 14 |
+| No eligible switch | 30 | 21 |
 | Reset after reopening | 11 | 3 |
 | Did not show the change | 4 | 1 |
 | Startup dialog remained open | 0 | 2 |
-| Editor rejected | 0 | 5 |
-| Total | 84 | 42 |
+| Editor rejected | 0 | 7 |
+| Total | 84 | 48 |
 
 A dash means that mode was ineligible. The columns overlap. A reset can mean that a plugin loads data only on startup or exits early when a Discord service is missing. A passed switch tells you about one interaction on that revision. Other controls and live behavior require independent verification.
 

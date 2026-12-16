@@ -2,6 +2,27 @@
 // Row-major CSS Grid for the shared native panel renderer. Unsupported
 // line placement or track syntax falls back to the ordinary block layout.
 R"grid(
+    // The panel host sizes native controls as border boxes. An explicit
+    // content-box adds insets only to authored dimensions. A grid track,
+    // a flex allocation, an auto size and a stretch target already include them.
+    function boxLength(value,fs,span,insets,fallback=0) {
+        if (!insets) return pixels(value,fs,span,fallback);
+        const size=pixels(value,fs,span,NaN);
+        return Number.isFinite(size) ? Math.max(0,size)+insets : fallback;
+    }
+    function horizontalInset(item,span) {
+        const {style:s,fs}=item;
+        return s["box-sizing"]==="content-box" ? (item.border?.x??0)+
+            pixels(s["padding-left"],fs,span)+pixels(s["padding-right"],fs,span) : 0;
+    }
+    function reservedWidth(item,span) {
+        const {style:s,fs}=item;
+        const extra=horizontalInset(item,span);
+        const width=boxLength(s.width,fs,span,extra,-1);
+        if (!extra || width<0) return width;
+        return Math.max(extra,boxLength(s["min-width"],fs,span,extra),
+            Math.min(width,boxLength(s["max-width"],fs,span,extra,Infinity)));
+    }
     function gridTracks(value,width,fs,gap,count) {
         if (!value || value.length>512) return;
         const unit=/^(?:0|\d+(?:\.\d+)?(?:px|%|em|rem))$/;
@@ -56,7 +77,7 @@ R"grid(
         const padding=px("padding-left")+px("padding-right")+(cell.border?.x??0);
         const margin=px("margin-left")+px("margin-right");
         if (style.width && !style.width.includes("%")) {
-            const fixed=pixels(style.width,fs,width,-1);
+            const fixed=reservedWidth(cell,width);
             if (fixed>=0) return fixed+margin;
         }
         let content=0;
@@ -65,7 +86,7 @@ R"grid(
             const run=shortest ? text.split(/\s+/).reduce((a,b)=>a.length>=b.length?a:b,"") : text;
             content=wrappedHeight && wrap(cell,run,width,true) || run.length*fs*.58;
         } else if (depth<6) {
-            const row=(style.display==="flex" || style.display==="inline-flex") && style["flex-direction"]!=="column";
+            const row=(style.display==="flex" || style.display==="inline-flex") && !style["flex-direction"]?.startsWith("column");
             let count=0;
             for (const child of children) {
                 if (child.style.position==="absolute") continue;
@@ -74,7 +95,7 @@ R"grid(
                 content=row ? content+size : Math.max(content,size);
             }
         }
-        return margin+Math.max(px("min-width"),padding+content);
+        return margin+Math.max(px("min-width")+(style["box-sizing"]==="content-box"?padding:0),padding+content);
     }
     // Stretch the measured box once. Re-running layout for every taller
     // neighbour would multiply work inside nested grids. The resulting box
@@ -83,23 +104,25 @@ R"grid(
         const s=c.style;
         if (rem<=0 || (s.height && s.height!=="auto") || c.tag==="SVG" || c.tag==="IMG" ||
             s["margin-top"]==="auto" || s["margin-bottom"]==="auto") return;
-        const limit=pixels(s["max-height"],c.fs,span,Infinity);
+        const extraInsets=s["box-sizing"]==="content-box" ? c.insets[0]+c.insets[2] : 0;
+        const limit=boxLength(s["max-height"],c.fs,span,extraInsets,Infinity);
         const extra=Math.min(rem,limit-c.h);
         if (!(extra>0)) return;
         c.h+=extra;
         c.outerH+=extra;
         if (c.content) c.content[3]+=extra;
         const flex=s.display==="flex" || s.display==="inline-flex";
-        const column=s["flex-direction"]==="column";
+        const reversed=s["flex-direction"]==="column-reverse";
+        const column=reversed || s["flex-direction"]==="column";
         for (const child of c.children) {
             if (child.style.position==="absolute") {
                 if (child.style.bottom!=null && child.style.top==null) child.y+=extra;
                 continue;
             }
             if (!flex) continue;
-            const align=column ? s["justify-content"] : child.style["align-self"]??s["align-items"];
+            const align=column ? mainAxis(s,reversed) : child.style["align-self"]??s["align-items"];
             if (align==="center") child.y+=extra/2;
-            if (align==="end" || align==="flex-end") child.y+=extra;
+            else if (reversed!==(align==="end" || align==="flex-end")) child.y+=extra;
         }
     }
     function gridLayout(item,flow,inside,height,pl,pt) {

@@ -19,7 +19,7 @@ inline const linked_css::Link endpoint{"api.betterdiscord.app","/v3/store/addons
 
 // Only the exact tested file can inherit a result. The live catalog can
 // change independently of this build. Results never control import or start.
-enum class Result : unsigned char { unknown, started, library, waiting, failed, cleanup, local, linked, empty };
+enum class Result : unsigned char { unknown, started, draft, registered, library, waiting, failed, cleanup, local, linked, empty };
 enum class Panel : unsigned char { untested, controls, libraryControls, textOnly, unavailable };
 enum class Trial : unsigned char { untested, noSwitch, saved, reset, unconfirmed };
 struct Assessment {
@@ -43,7 +43,7 @@ inline const Assessment* assess(std::uint64_t id,std::string_view path,bool them
 inline constexpr const wchar_t* filters[]={
     L"All add-ons", L"Plugins", L"Themes", L"Started in test", L"Library mentioned",
     L"Still waiting", L"Failed test", L"Local theme rules", L"Needs linked CSS", L"No theme rules", L"Untested",
-    L"Settings controls", L"Switch saved (off)", L"Switch saved (on)", L"Switch problems"
+    L"Settings controls", L"Switch saved (off)", L"Switch saved (on)", L"Switch problems", L"Local draft", L"Menu registered"
 };
 inline bool matchesFilter(Result result,bool theme,std::intptr_t index,Panel panel=Panel::untested,
                           Trial off=Trial::untested,Trial on=Trial::untested) {
@@ -61,6 +61,8 @@ inline bool matchesFilter(Result result,bool theme,std::intptr_t index,Panel pan
         case 11: return !theme && (panel==Panel::controls || panel==Panel::libraryControls);
         case 12: return !theme && off==Trial::saved;
         case 13: return !theme && on==Trial::saved;
+        case 15: return !theme && result==Result::draft;
+        case 16: return !theme && result==Result::registered;
         case 14: return !theme && (off==Trial::reset || on==Trial::reset ||
                                   off==Trial::unconfirmed || on==Trial::unconfirmed);
         default: return true;
@@ -99,6 +101,8 @@ inline std::wstring editorNote(Panel panel,Trial off,Trial on) {
 inline const wchar_t* resultLabel(Result result) {
     switch (result) {
         case Result::started: return L"Started";
+        case Result::draft: return L"Local draft";
+        case Result::registered: return L"Menu registered";
         case Result::library: return L"Library";
         case Result::waiting: return L"Waiting";
         case Result::failed: return L"Failed";
@@ -112,7 +116,9 @@ inline const wchar_t* resultLabel(Result result) {
 inline const wchar_t* resultNote(Result result) {
     switch (result) {
         case Result::started: return L"Started and stopped in isolation. In-app features still need testing.";
-        case Result::library: return L"Mentions a library. The test may have started only its installer.";
+        case Result::draft: return L"Open draft, select text and right-click. A plugin item appeared in testing. Live Discord menus are separate.";
+        case Result::registered: return L"Registered a draft, but none of the sample selections showed a plugin action.";
+        case Result::library: return L"The source mentions a library. Check its features separately.";
         case Result::waiting: return L"Started, then waited for a component or menu. Other actions may work.";
         case Result::failed: return L"This revision failed to load or start in the test.";
         case Result::cleanup: return L"Started in the test, then failed to shut down cleanly.";

@@ -61,9 +61,11 @@ void testBetterDiscordCatalog(const fs::path& parent) {
                 matchesTrial(14)==(test.off==store::Trial::reset || test.on==store::Trial::reset ||
                                    test.off==store::Trial::unconfirmed || test.on==store::Trial::unconfirmed) &&
                 (test.off==store::Trial::untested ? !matchesTrial(11) : (!note.empty() && matchesTrial(11))) &&
-                (test.on==store::Trial::untested || (state==store::Result::started && !test.theme &&
-                    test.panel!=store::Panel::libraryControls && !note.empty())),
-                "Switch trials distinguish disabled and running without crediting libraries");
+                matchesTrial(15)==(state==store::Result::draft && !test.theme) &&
+                matchesTrial(16)==(state==store::Result::registered && !test.theme) &&
+                (test.on==store::Trial::untested || (!test.theme && !note.empty() &&
+                    (state==store::Result::draft || state==store::Result::registered || (state==store::Result::started && test.panel!=store::Panel::libraryControls)))),
+                "Switch trials require a completed lifecycle or a registered local draft");
         unsigned matches=0;
         for (std::intptr_t i=3;i<static_cast<std::intptr_t>(std::size(store::filters));++i)
             if (store::matchesFilter(state,test.theme,i)) ++matches;

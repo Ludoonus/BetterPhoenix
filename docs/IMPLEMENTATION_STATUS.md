@@ -26,11 +26,15 @@ Version 0.1.49 adds **Find** inside the Windows settings pane. On Phoenix 2.0.10
 
 In the v0.1.51 development build, **Find** also searched a local index of 221 BetterDiscord plugins, 112 themes and 168 Vencord entries. On native Phoenix 2.0.101321 at 96 DPI, the Win32 pane returned four matches for **status**, one for **radial-status** and one for **vc copy user urls**. The host returned to Discord and closed. A separate test opened the selected folder from the verified offline archive, checked the original name and confirmed that no worker started. The BetterDiscord tests exercised renamed, missing and type-changed catalog entries locally.
 
+In v0.1.53 the **Find** list includes actions advertised by running plugins. The desktop test opened a local command list from another page, entered arguments, invoked the selected command once and confirmed that disabling the plugin removed the search result. A separate check covers setup without settings or plugin workers.
+
 The [migration tests](GETTING_STARTED.md#find-your-existing-add-ons) used separate Windows profiles with generated settings. They verified cancellation, a missing file, a second scan, a Quick CSS preview and a saved edit. The original Vencord archive matched a plugin whose exported name differs from its folder, excluded an unknown name and installed two selected originals disabled. Changing the backup after review did not change what was installed. A second review skipped both installed plugins.
 
-The [BetterDiscord worker results](research/BETTERDISCORD_RUNTIME.tsv) separate code evaluation, startup, pending work and shutdown. Of 221 original plugins, 112 completed the isolated lifecycle. Fifty of those reference a separate library and may have exercised a fallback installer. Twenty-seven waited for a dependency or event, 46 failed during evaluation, 33 during startup and three during shutdown. A successful lifecycle alone says nothing about actions that need a Discord account.
+The [BetterDiscord worker results](research/BETTERDISCORD_RUNTIME.tsv) separate 221 original plugins by observed behavior. Of 69 ordinary start and stop cycles, six sources mention a library. Another 12 registered and released a draft command. Five of those changed a native menu for at least one sample selection. Seven registered without showing an action. Seventeen waited for a dependency or event, 47 failed during evaluation, 73 during startup and three during shutdown.
 
-In a separate check, 54 plugins without a known external library reference opened a settings dialog with an accessible target beyond Close and dismissed it while disabled. Of those, 28 also completed startup and shutdown. Twelve had pending requests, thirteen failed during startup and one failed during shutdown. A further 30 library-based plugins opened editors through the settings-only BDFDB provider. The two groups give 84 eligible editors. Separate checks ran 42 plugins with a declared settings method after successful startup. Fourteen of these lacked tested controls while off. Two of those saved a switch when running. The [switch report](research/COMMUNITY_COVERAGE.md#test-a-setting) records separate save and restart trials.
+The new probe supplies the shared BDFDB contract to live workers. In the previous check, 44 scripts could return after asking the user to install a library. The new run found 41 unavailable connections, one evaluation error and two working [local menu actions](LOCAL_PLUGINS.md#actions-on-a-selection). The separate action test captured a URL with a Unicode selection before it could leave the worker. The other plugin saved a note, read it in a fresh worker and removed it. No live Discord message or account data was involved.
+
+The disabled editor check found native controls in 54 ordinary editors and 30 library-backed editors. Each worker presented an accessible target beyond Close and dismissed the dialog. Of the 48 running workers in the [switch trials](research/COMMUNITY_COVERAGE.md#test-a-setting), 16 lacked tested controls while off. Two of those saved a switch when running.
 
 The shared Canvas 2D implementation draws local bitmaps, pixels and text. With two local test events, the original pinned MusicTheme plugin generated a green palette and a blue palette from different images. Four native palette slots changed, and stopping the plugin removed its style. This exercises the plugin and color translation with fixture data. It does not test real Spotify presence, artwork downloads or live account events.
 
@@ -253,14 +257,16 @@ The [runtime inventory](research/VENCORD_RUNTIME.tsv) uses the [same source snap
 | Evaluate entry | 168 / 168 | The worker loaded the module. |
 | Ordinary start and stop | 24 / 168 | The worker completed its lifecycle without registering a local draft, keyboard listener, voice panel or title bar button. |
 | Key listener | 2 / 168 | WebKeybinds and F8Break registered and removed listeners. F8Break needs browser DevTools. |
-| Local draft | 9 / 168 | Nine additional entries registered a draft action and stopped cleanly. |
+| Local draft | 11 / 168 | Eleven additional entries registered a draft action and stopped cleanly. |
 | Voice panel | 1 / 168 | CallTimer registered a [conditional panel](#voice-panel-checks) and shut down. |
 | Title bar | 1 / 168 | VencordToolbox registered a [conditional button](#native-title-bar). |
-| Settings available | 23 / 168 | Six of the nine draft entries and 17 other running entries offered settings. |
+| Settings available | 24 / 168 | Seven draft entries and 17 other running entries offered settings. |
 | Commands available | 4 / 168 | Four workers registered ten local command paths. |
 | Configure before activation | 97 / 168 | The isolated editor rendered controls. Two more editors rendered partially. |
 
-The [draft walkthrough](LOCAL_PLUGINS.md#use-a-local-draft) covers CharacterCounter, CopyEmojiMarkdown, CopyUserURLs, PreviewMessage, ReplaceGoogleSearch, SendTimestamps, SilentMessageToggle, TextReplace and Unindent. In a separate profile with a verified rules file, ClearURLs removed a tracking parameter while preserving a second parameter and the original input. Its offline start remains blocked.
+The image menu test opened both the original submenu on selected text and the action for a whole link. It captured the encoded search URL and verified that the original Square Lens preference survived a fresh worker. These checks cover menu actions and storage. They do not cover zooming a live Discord image.
+
+The [draft walkthrough](LOCAL_PLUGINS.md#use-a-local-draft) covers CharacterCounter, CopyEmojiMarkdown, CopyUserURLs, ImageZoom, PreviewMessage, ReplaceGoogleSearch, ReverseImageSearch, SendTimestamps, SilentMessageToggle, TextReplace and Unindent. In a separate profile with a verified rules file, ClearURLs removed a tracking parameter while preserving a second parameter and the original input. Its offline start remains blocked.
 
 The [reference menu checks](../native/plugins/compat/composer_tests.hpp) exercise both original copy plugins. Keyboard selection and Enter produced the expected copy request for two forms of a user mention and both static and animated custom emoji. The test captured the requested string in memory. It also opened the menu from a whole draft, dismissed it with Esc and checked that plain text hid the button. Separate BetterDiscord tests exercised selection, pointer and keyboard menus, including server and channel references. These checks apply to the local editor only.
 

@@ -21,6 +21,64 @@ R"PUBLIC(
                 return left === right ? 0 : left < right ? -1 : 1;
             }
         });
+        // Compute a public CDN URL only from supplied fields. There is no
+        // network or account lookup behind any of these helpers.
+        // https://docs.discord.com/developers/reference#image-formatting
+        const iconUtils=(()=>{
+            const cdn="https://cdn.discordapp.com/";
+            const id=v=>typeof v==="string" && /^[1-9]\d{0,19}$/.test(v) && BigInt(v)<=0xffffffffffffffffn;
+            const asset=v=>typeof v==="string" && /^(?:a_)?[\da-f]{32}$/i.test(v);
+            const requested=(flag,source)=>flag??source?.canAnimate??source?.isAnimated??false;
+            function image(path,size,animate=false,extension="webp") {
+                const params=[];
+                if (typeof size==="number" && Number.isFinite(size) && size>0) {
+                    const bound=Math.min(4096,Math.max(16,size));
+                    params.push("size="+2**Math.ceil(Math.log2(bound)));
+                }
+                if (animate) params.push("animated=true");
+                return cdn+path+"."+extension+(params.length ? "?"+params.join("&") : "");
+            }
+            function icon(folder,data,key,animate,size) {
+                const hash=data?.[key], owner=data?.id;
+                if (!id(owner) || !asset(hash)) return null;
+                return image(folder+"/"+owner+"/"+hash,size??data.size,
+                    hash.startsWith("a_") && requested(animate,data));
+            }
+            function getDefaultAvatarURL(user) {
+                const value=typeof user==="string" ? user : user?.id;
+                if (!id(value)) return null;
+                const number=user?.discriminator;
+                const legacy=/^\d{1,4}$/.test(String(number)) && Number(number)!==0;
+                const index=legacy ? Number(number)%5 : Number((BigInt(value)>>22n)%6n);
+                return cdn+"embed/avatars/"+index+".png";
+            }
+            return Object.freeze({
+                getDefaultAvatarURL,
+                getUserAvatarURL(user,canAnimate,size) {
+                    return user?.avatar==null ? getDefaultAvatarURL(user) : icon("avatars",user,"avatar",canAnimate,size);
+                },
+                getGuildMemberAvatarURLSimple({guildId,userId,avatar,size,canAnimate}={}) {
+                    if (!id(guildId) || !id(userId) || !asset(avatar)) return null;
+                    return image("guilds/"+guildId+"/users/"+userId+"/avatars/"+avatar,size,
+                        canAnimate && avatar.startsWith("a_"));
+                },
+                getUserBannerURL:(user,animate,size)=>icon("banners",user,"banner",animate,size),
+                getGuildBannerURL:(guild,animate,size)=>icon("banners",guild,"banner",animate,size),
+                getGuildIconURL:(guild,animate,size)=>icon("icons",guild,"icon",animate,size),
+                getChannelIconURL:channel=>icon("channel-icons",channel,"icon",false),
+                getRoleIconURL:role=>icon("role-icons",role,"icon",false),
+                getApplicationIconURL:app=>icon("app-icons",app,"icon",false),
+                getGuildSplashURL:guild=>icon("splashes",guild,"splash",false),
+                getGuildDiscoverySplashURL:guild=>icon("discovery-splashes",guild,"discoverySplash",false),
+                getEmojiURL({id:emoji,animated,size}={}) {
+                    return id(emoji) ? image("emojis/"+emoji,size,animated) : null;
+                },
+                getAvatarDecorationURL({avatarDecoration,size}={}) {
+                    const value=avatarDecoration?.asset;
+                    return asset(value) ? image("avatar-decoration-presets/"+value,size,false,"png") : null;
+                }
+            });
+        })();
         const usernames = Object.freeze({
             getGlobalName: user => user?.globalName ?? user?.global_name ?? null,
             getName: user => user?.globalName || user?.global_name || user?.username || ""

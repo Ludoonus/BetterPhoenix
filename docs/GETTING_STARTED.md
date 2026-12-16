@@ -12,6 +12,8 @@ Download the precompiled Windows app, extract it, and open BetterPhoenix. See [C
 
 Choose **Find** or press **Ctrl+K** with focus inside BetterPhoenix. Type a setting or an add-on name. Use **↑** and **↓** to choose a match, then **Enter** to open it. For installed plugins and themes this selects the item and leaves its enabled state alone. To open an installed plugin’s editor directly, select its result and choose **Configure…** or press **Ctrl+Enter**. A disabled plugin prompts before running any code. Declining returns to **Plugins** with that plugin selected. **Esc** or **Back** returns to your previous control and preserves unsaved Quick CSS. On a narrow pane, open Find to reach the data folder.
 
+For a running plugin, type **open draft** or **local commands** to find the actions it currently offers. Choose a result and press **Enter**. A draft opens a local input window. A command list lets you choose a command and fill in its arguments before selecting **Run locally**. Searching alone never runs a command. If you disable the plugin its actions disappear.
+
 After two characters, Find also searches the included catalog index. Try **bd permissions viewer**, **radial-status** or **vc copy user urls**. Check the source and the test result at the bottom. Typing stays offline. **View catalog** can fetch the current BetterDiscord list or the pinned Vencord archive. A verified local Vencord copy works offline. If the item has disappeared, search again. [Review and install](#browse-add-ons) is a separate step. Imports start disabled.
 
 With focus inside BetterPhoenix, use **Ctrl+Tab** and **Ctrl+Shift+Tab** to change pages. When a tab has focus, use **Left** or **Right** to move one page, **Home** for the first and **End** for the last. Press **Esc** to return to Discord settings.
@@ -229,6 +231,12 @@ Look for a thicker mint track on the player. Change `range` to `text` and save a
 A theme can limit a plugin’s children to their parent with [overflow clipping](VENCORD_COMPAT.md#keep-content-inside-a-plugin-panel). If you see content extending past a panel, use **Quick CSS → Details** to find the containing element. Try `overflow: hidden;` on that container. Choose **Save and apply**. Delete the rule and save again to restore the plugin’s own styles.
 
 This affects the contents of the plugin. It does not reserve room in Discord’s channel list.
+
+### Arrange plugin controls
+
+In **Quick CSS**, target the plugin’s container and use `flex-direction: row-reverse` or `column-reverse` to flip its main axis. Set `order: -1` on a child to place it before siblings with the default order. Keyboard navigation keeps the original source order. On a control with an explicit size, `box-sizing: border-box` keeps the border and padding inside that size. With `content-box` they add to the outer size.
+
+These rules affect plugin layouts. The Discord channel list and sidebar still use Phoenix’s own layout.
 
 ### Panel and border transparency
 

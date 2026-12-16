@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as React from "react";
-import { referenceMenus, referenceIn, referenceProps } from "./selection-context";
+import { draftMenuPlan, referenceMenus, referenceIn, referenceProps } from "./selection-context";
 import { addContextMenuPatch, navPatches, globalPatches, _usePatchContextMenu } from "./api-ContextMenu";
 import { MenuCheckboxItem, MenuRadioItem, MenuControlItem, MenuItem, MenuGroup, MenuSeparator, selectedText, textActions } from "./menu-root";
 export { installMenus } from "./menu-root";
@@ -69,13 +69,19 @@ function selectionMenu(event, channel, ids, reviewed) {
     if (!navId && reviewed !== undefined) return;
     const props = typed ? referenceProps(ref, event.target) : { target:event.target, channel };
     host().openContextMenu(event, () => <Menu navId={navId ?? "textarea-context"} draftAlias={draftAlias} contextMenuAPIArguments={[props]}>
-        <MenuGroup>{textActions(text, host().copyWithToast, typed)}</MenuGroup>
+        <MenuGroup>{textActions(text, host().copyWithToast, typed && ref.navId)}</MenuGroup>
     </Menu>);
 }
 
 // An explicit provider owns its menus. A worker with local commands can
 // also offer text actions on its own field without reading the client.
 // Dynamic patches can also target the plugin's own Menu components.
+export function availableDraftMenus(declarations, referencesOnly) {
+    if (globalThis.BetterPhoenixMenus || globalThis.BetterPhoenixComposer ||
+        typeof globalThis.BetterPhoenixCommands?.registerDraft !== "function") return;
+    return draftMenuPlan(declarations, host(), referencesOnly);
+}
+
 export function registerMenus(declarations, disposers) {
     const drafts = [];
     for (const [navId, callback] of Object.entries(declarations ?? {})) {

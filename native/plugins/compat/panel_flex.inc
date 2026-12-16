@@ -20,6 +20,23 @@ R"flex(
         result["flex-shrink"]=shrink;
         result["flex-basis"]=basis;
     }
+    function orderItems({style,children}) {
+        if (children.length<2 || !["flex","inline-flex","grid","inline-grid"].includes(style.display) ||
+            !children.some(c=>c.style.order!=null)) return;
+        const position=c=>{
+            const v=c.style.order;
+            if (c.style.position==="absolute" || v==null || !/^[+-]?\d+$/.test(v)) return 0;
+            const n=Number(v);
+            return Number.isSafeInteger(n) && n>=-32768 && n<=32767 ? n : 0;
+        };
+        // Stable sort keeps equal-ranked children in document order.
+        children.sort((a,b)=>position(a)-position(b));
+    }
+    function mainAxis(style,reverse) {
+        const name=style["justify-content"];
+        // Logical start and end stay fixed when the main axis reverses.
+        return !reverse ? name : name==="start" ? "flex-end" : name==="end" ? "flex-start" : name;
+    }
     function distributeSpace(align,free,count) {
         if (free<=0 || !count) return [0,0];
         switch (align) {
@@ -57,6 +74,7 @@ R"flex(
     }
     function flexRows(item,flow,fixed,inside,height,pl,gap) {
         const s=item.style, wrap=s["flex-wrap"]==="wrap";
+        const reversed=s["flex-direction"]==="row-reverse";
         if (!flow.length || (!wrap && !item.flexIntrinsic && !flow.some(({style:c})=>
             c["flex-grow"]!=null || c["flex-shrink"]!=null || c["flex-basis"]!=null))) return;
         const lines=[];
@@ -72,10 +90,10 @@ R"flex(
                 tall=Math.max(tall,c.outerH);
             }
             wide+=gap*(line.length-1);
-            const [left,extra]=distributeSpace(s["justify-content"],inside-wide,line.length);
+            const [left,extra]=distributeSpace(mainAxis(s,reversed),inside-wide,line.length);
             let offset=left;
             for (const {item:c} of line) {
-                c.x+=pl+offset;
+                c.x+=pl+(reversed ? inside-offset-c.outerW : offset);
                 offset+=c.outerW+gap+extra;
             }
             if (lines.length) used+=gy;
@@ -92,10 +110,12 @@ R"flex(
             const c=flow[i],cs=c.style;
             const px=(name,fallback=0)=>pixels(cs[name],c.fs,inside,fallback);
             const margins=px("margin-left")+px("margin-right");
-            const min=Math.max(0,px("min-width"),px("padding-left")+px("padding-right")+(c.border?.x??0));
-            const max=Math.max(min,px("max-width",Infinity));
+            const insets=px("padding-left")+px("padding-right")+(c.border?.x??0);
+            const extra=cs["box-sizing"]==="content-box" ? insets : 0;
+            const min=Math.max(0,px("min-width")+extra,insets);
+            const max=Math.max(min,px("max-width",Infinity)+extra);
             const grow=factor(cs["flex-grow"],0),shrink=factor(cs["flex-shrink"],1);
-            let basis=px("flex-basis",-1);
+            let basis=boxLength(cs["flex-basis"],c.fs,inside,extra,-1);
             if (basis<0) {
                 // Keep nested flex labels at their measured widths instead of
                 // splitting the total equally between long and short actions.

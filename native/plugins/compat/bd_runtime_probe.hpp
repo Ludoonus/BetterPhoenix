@@ -1,10 +1,83 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 // Test binary only. Each invocation receives one verified, offline source in
-// its own process. No account, command, clipboard gesture, installed catalog,
+// its own process. A local-only command window records registrations.
+// No account, clipboard gesture, installed catalog,
 // network, persistent storage, shortcut, speech or media provider is attached.
 // Keep untrusted console output and exception messages out of the report.
 namespace bp::test {
+// An unsubscribed listener and a generic Copy row are insufficient.
+// Offer synthetic selections to a fresh worker, never execute an item.
+// This reports only fixed example categories, never text from an add-on.
+inline int inspectDraftMenus(HWND client,const fs::path& file) {
+    if (file.parent_path()!=fs::current_path() || !file.filename().wstring().ends_with(L".plugin.js") ||
+        !fs::is_regular_file(file) || !fs::is_regular_file(L"settings-test.flag")) return 2;
+    const auto workspace=fs::current_path()/L"fresh-storage";
+    if (!fs::create_directory(workspace)) return 2;
+    ShowWindow(client,SW_SHOWNOACTIVATE);
+    bool registered=false;
+    compat::JsCompatRuntime runtime(client,{},file);
+    runtime.setPanelDpiResolver([](HWND){return 96u;});
+    runtime.setCommandWindow([&](bool has,bool only){registered=has && only;});
+    runtime.enableNativePanel();
+    unsigned mask=0;
+    const auto finish=[](unsigned bits) {
+        std::printf("{\"examples\":%u}\n",bits);
+        return 0;
+    };
+    if (!runtime.loadStorage(workspace,L"menu") || !runtime.start() ||
+        runtime.debugRun("BetterPhoenixUI.open=BetterPhoenixUI.copy=()=>false;true")!="true" ||
+        !runtime.invokeLifecycle("start") || !registered || !pumpPanel(runtime,50)) return finish(0);
+    // Give the menu provider its initial frame. Dismiss a first-run
+    // changelog using the same close path as a settings trial.
+    runtime.tick();
+    if (auto popup=runtime.keyboardPanel()) {
+        SendMessageW(popup,WM_CLOSE,0,0);
+        if (!pumpPanel(runtime,35) || runtime.keyboardPanel()) return finish(0);
+    }
+    const auto open=runtime.commandView(R"({"openDraft":true,"reviewedText":"Example"})");
+    if (open.find("\"dialog\":true")==open.npos || !pumpPanel(runtime,50) || !focusSetting(runtime,"Local draft"))
+        return finish(0);
+    dialogKey(runtime,VK_RETURN);
+    const auto input=testEdit(runtime);
+    if (!input) return finish(0);
+    unsigned bit=1;
+    for (const wchar_t* sample:{L"Plain text", L"<@123456789012345678>", L"<:wave:123456789012345678>",
+        L"https://discord.com/channels/234567890123456789", L"https://discord.com/channels/234567890123456789/345678901234567890",
+        L"https://example.org/wave.png", L"https://example.org/article"}) {
+        if (!SetWindowTextW(input,sample)) return finish(0);
+        SendMessageW(input,EM_SETSEL,0,-1);
+        const auto timer=SetTimer(nullptr,0,600,[](HWND,UINT,UINT_PTR id,DWORD){KillTimer(nullptr,id); EndMenu();});
+        if (!timer) return 3;
+        SendMessageW(input,WM_CONTEXTMENU,reinterpret_cast<WPARAM>(input),-1);
+        KillTimer(nullptr,timer);
+        if (!pumpPanel(runtime,40)) return finish(0);
+        const auto popup=popupFor(runtime.keyboardPanel());
+        if (popup && popup!=input) {
+            RECT rect{};
+            if (IsWindowVisible(popup) && GetWindowRect(popup,&rect) && !IsRectEmpty(&rect) && runtime.debugRun(R"JS(
+                (() => {
+                    const rows=document.popup?.querySelectorAll('[role="menuitem"]')??[];
+                    const baseline=new Map([["copy-text","Copy"],["copy-reference","Copy reference"],
+                        ["copy-native-link","Copy image link"],["search-google","Search with Google"]]);
+                    return Array.from(rows).some(row=>{
+                        const label=row.textContent.trim();
+                        const box=row.getBoundingClientRect();
+                        return label && box.width>0 && box.height>0 && row.props["aria-disabled"]!==true &&
+                            baseline.get(row.props.id)!==label;
+                    });
+                })()
+            )JS")=="true") mask|=bit;
+            SendMessageW(popup,WM_KEYDOWN,VK_ESCAPE,0);
+            if (!pumpPanel(runtime,26) || IsWindow(popup) || !IsWindow(input)) return finish(0);
+        }
+        bit<<=1;
+    }
+    if (!runtime.invokeLifecycle("stop") || registered) return finish(0);
+    runtime.tick();
+    return finish(IsWindow(input) ? 0 : mask);
+}
+
 inline const char* runtimeCause(std::wstring_view error) {
     const auto has=[&](std::wstring_view value) { return error.find(value)!=error.npos; };
     if (has(L"interrupted") || has(L"timed out")) return "timeout";
@@ -28,6 +101,8 @@ inline int inspectBetterDiscord(HWND client, const fs::path& file) {
     if (!file.filename().wstring().ends_with(L".plugin.js") || !fs::is_regular_file(file)) return 2;
     unsigned pending=0;
     compat::JsCompatRuntime runtime(client, {}, file);
+    bool registered=false,direct=false;
+    runtime.setCommandWindow([&](bool has,bool only) { registered=has; direct=only; });
     runtime.setPendingModules([&](unsigned count) { pending=count; });
     const auto finish=[&](const char* stage, const char* cause, bool settings=false) {
         std::printf("{\"stage\":\"%s\",\"cause\":\"%s\",\"pending\":%u,\"settings\":%s}\n",
@@ -41,9 +116,15 @@ inline int inspectBetterDiscord(HWND client, const fs::path& file) {
     // A module wait is visible at the end of startup, even if stop()
     // unsubscribes correctly. Never count a waiter as a loaded component.
     const unsigned waiting=pending;
+    const bool draft=registered && direct;
+    commands::Screen window;
+    const bool valid=!draft || (window.receive(runtime.commandView({})).empty() &&
+        window.commands.size()==1 && window.commands.front().localDraft);
     if (!runtime.invokeLifecycle("stop")) return finish("stop",runtimeCause(runtime.lastError()),settings);
+    if (registered || direct) return finish("stop","menu",settings);
     pending=waiting;
-    return finish(waiting ? "waiting" : "completed","none",settings);
+    if (!valid) return finish("start","menu",settings);
+    return finish(waiting ? "waiting" : draft ? "draft" : "completed","none",settings);
 }
 
 // This is a separate process and a fresh profile. Exercise Configure while the
@@ -106,7 +187,10 @@ inline int probeConfiguredSwitch(HWND client,const fs::path& file,bool active=fa
     bool original=false;
     for (int pass=0;pass!=2;++pass) {
         compat::JsCompatRuntime runtime(client,{},file);
-        if (active) runtime.enableNativePanel();
+        if (active) {
+            runtime.setCommandWindow([](bool,bool){});
+            runtime.enableNativePanel();
+        }
         else runtime.enableSettingsOnly();
         runtime.setPanelDpiResolver([](HWND){return 96u;});
         if (!runtime.loadStorage(workspace,L"editor") || !runtime.start()) {

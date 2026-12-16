@@ -6,7 +6,8 @@ import { composer } from "./api-Commands";
 import { parse } from "./markup";
 export { moment } from "./markup";
 import { useStateFromStores } from "./hooks";
-import { Modal, openModal, closeModal, openModalLazy, closeAllModals, modalComponents } from "./modals";
+import { Modal, ConfirmModal, openModal, closeModal, openModalLazy, closeAllModals, isModalOpen, modalBindings } from "./modals";
+import { Clickable, Anchor, nativeControls } from "./native-controls";
 import { components as Menu } from "./menu";
 import { HeaderBarIcon, Popout } from "./header";
 import { Checkbox, SearchableSelect, Select, TabBar, TextArea, TextInput } from "./inputs";
@@ -107,6 +108,7 @@ export const WindowStore = globalThis.BdApi.Webpack.getStore("WindowStore");
 export const PermissionStore = globalThis.BdApi.Webpack.getStore("PermissionStore");
 export const SnowflakeUtils = globalThis.BdApi.Webpack.getById("snowflakes");
 export const UsernameUtils = globalThis.BdApi.Webpack.getById("usernames");
+export const IconUtils = globalThis.BdApi.Webpack.getById("icon-utils");
 export const ChannelTypes = globalThis.BdApi.Webpack.getById("channel-types");
 export const PermissionsBits = globalThis.BdApi.Webpack.getById("permission-bits");
 export const FluxDispatcher = globalThis.BdApi.Webpack.getByKeys("dispatch", "subscribe");
@@ -123,15 +125,7 @@ export const MessageActions = {
 export const Flux = globalThis.BdApi.Webpack.getById("flux");
 
 export { useStateFromStores };
-
-// Use native hit testing and the existing focus and tooltip paths. No
-// second click handler is needed for Enter or Space.
-export function Clickable({ tag = "div", disabled, onClick, ...props }) {
-    return React.createElement(tag, {
-        role: "button", tabIndex: disabled ? -1 : 0, ...props,
-        disabled: !!disabled, onClick: disabled ? undefined : onClick
-    });
-}
+export { Clickable, Anchor };
 
 export { Tooltip, Spinner };
 
@@ -142,7 +136,7 @@ export const ContextMenuApi = {
 export { Menu, HeaderBarIcon, Popout };
 
 // Register the actual exports. Lookups and named imports share identity.
-export { Modal, openModal, closeModal, openModalLazy, closeAllModals };
+export { Modal, ConfirmModal, openModal, closeModal, openModalLazy, closeAllModals, isModalOpen };
 
 // Code stays plain text, including markup and angle brackets. Split large
 // blocks at line boundaries to fit the native text measurement budget.
@@ -168,7 +162,7 @@ if (typeof globalThis.__bpApplicationStart === "function") {
     modules.set("application-timing", applicationTiming(globalThis.__bpApplicationStart));
     delete globalThis.__bpApplicationStart;
 }
-modules.set("modals", { Modal, openModal, closeModal, openModalLazy, closeAllModals, ...modalComponents });
+modules.set("modals", modalBindings());
 modules.set("keyboard-classes", { key: "bp-keycap", combo: "bp-key-combo" });
 modules.set("code-classes", { markup: "bp-markup", codeContainer: "bp-code-block" });
 modules.set("parser", Parser);
@@ -178,7 +172,7 @@ modules.set("header-components", { HeaderBarIcon, Popout });
 modules.set("profile-utils", DisplayProfileUtils);
 modules.set("forms", { ...Forms });
 modules.set("form-fields", { ...formComponents });
-modules.set("common", { Button, Flex, Text, showToast, Clickable, Tooltip, Spinner, Slider, ColorPicker, Checkbox, SearchableSelect, Select, TabBar, TextArea, TextInput, useStateFromStores });
+modules.set("common", { ...nativeControls(), showToast });
 modules.set("button-classes", {
     button: "bp-button", buttonWrapper: "bp-button-wrapper", notificationDot: "bp-notification-dot"
 });

@@ -30,7 +30,7 @@ BetterPhoenix brings themes, Quick CSS and a growing set of original BetterDisco
 
 Launch Discord with the shortcut or **betterphoenix.exe**. Keep the **data** folder next to the app. The tray icon keeps your plugins active after you close Settings. Right-click it for **Manage installation…** or **Quit BetterPhoenix**. With a visible plugin panel, open **Plugins** and look for **Attached to Phoenix**. If panels trail behind the window, choose **Sync panels…** and follow the [connection steps](docs/GETTING_STARTED.md#2-connect).
 
-Press **Ctrl+K** inside BetterPhoenix to find a setting, installed plugin or theme. Use **↑** and **↓** to choose a result, then **Enter** to open it. Selecting an add-on leaves its enabled state alone. When **Configure…** appears, press **Ctrl+Enter** to open the installed plugin’s settings. A disabled plugin asks for permission before running its editor.
+Press **Ctrl+K** inside BetterPhoenix to find a setting, installed plugin or theme. Use **↑** and **↓** to choose a result, then **Enter** to open it. Selecting an add-on leaves its enabled state alone. When **Configure…** appears, press **Ctrl+Enter** to open the installed plugin’s settings. A disabled plugin asks for permission before running its editor. Search for **open draft** or **local commands** to use actions from running plugins.
 
 **Moving from BetterDiscord or Vencord?** Open [Discover → Find on this PC](docs/GETTING_STARTED.md#find-your-existing-add-ons) in Discord. You can also choose **From backup…** to find original Vencord plugins by name. Review the selection, then [import settings](docs/GETTING_STARTED.md#import-plugin-settings) before enabling anything.
 
@@ -62,7 +62,7 @@ BetterPhoenix runs original plugin code in separate QuickJS workers. New install
 
 **BetterDiscord** · Open **Discover → Browse BetterDiscord** to filter by test result. Results follow the exact tested revision. A changed file shows as **Untested**.
 
-- Of [221 BetterDiscord plugins](docs/research/BETTERDISCORD_RUNTIME.tsv), 62 started and stopped without a known library reference. Another 50 completed that check but may only have opened a library installer. **Settings controls** finds 84 tested editors. In [separate switch tests](docs/research/COMMUNITY_COVERAGE.md#test-a-setting), 39 plugins retained a change while off and 11 while running. The groups overlap.
+- Among [221 BetterDiscord plugins](docs/research/BETTERDISCORD_RUNTIME.tsv), 69 completed an ordinary start and stop. Five more showed a [local draft action](docs/LOCAL_PLUGINS.md#actions-on-a-selection). Seven registered a draft without showing a new action in the sample menus. **Settings controls** finds 84 tested editors. In [separate switch tests](docs/research/COMMUNITY_COVERAGE.md#test-a-setting), 39 plugins retained a change while off and 14 while running. The groups overlap.
 - Of [112 themes](docs/research/COMMUNITY_COVERAGE.tsv), 90 produced some local styles. Another 18 needed linked CSS. The compiler mapped colors in 96 themes and found 28 wallpaper sources. Of 108 translated stylesheets, 91 changed visible pixels on a native test form. See [how the checks work](docs/research/COMMUNITY_COVERAGE.md) for limits on visual coverage.
 
 | Pinned Vencord catalog | Result |
@@ -73,10 +73,10 @@ BetterPhoenix runs original plugin code in separate QuickJS workers. New install
 | Title bar buttons that need a [free slot](docs/LOCAL_PLUGINS.md#use-vencord-toolbox) | 1 / 168 |
 | Starts when a [voice control is visible](docs/LOCAL_PLUGINS.md#show-call-duration) | 1 / 168 |
 | Registered and removed a [keyboard listener](docs/LOCAL_PLUGINS.md#vencord-keyboard-listeners) | 2 / 168 |
-| Additional entries with a [local draft](docs/LOCAL_PLUGINS.md#use-a-local-draft) | 9 / 168 |
+| Additional entries with a [local draft](docs/LOCAL_PLUGINS.md#use-a-local-draft) | 11 / 168 |
 | Settings editors with controls, tested separately | 97 / 168 |
 
-The 37 successful start and stop cycles include nine local drafts, two keyboard listeners, one voice panel and one title bar button. Individual actions still need a working Phoenix connection. [See each plugin’s result](docs/research/VENCORD_RUNTIME.tsv), [verified behavior](docs/IMPLEMENTATION_STATUS.md) and [compatibility goals](PLAN.md#what-counts-as-compatible).
+The 39 successful start and stop cycles include 11 local drafts, two keyboard listeners, one voice panel and one title bar button. Individual actions still need a working Phoenix connection. [See each plugin’s result](docs/research/VENCORD_RUNTIME.tsv), [verified behavior](docs/IMPLEMENTATION_STATUS.md) and [compatibility goals](PLAN.md#what-counts-as-compatible).
 
 - [SpotifyControls](docs/LOCAL_PLUGINS.md#choose-a-music-source) uses the original component. [A local Windows player](docs/IMPLEMENTATION_STATUS.md#playlist-controls) confirmed pause, seek, resume, next, both Previous actions, shuffle and repeat. Real Spotify playback remains unverified. The panel can still cover channels or appear above voice controls [during a call](docs/VENCORD_COMPAT.md#placement-in-phoenix).
 - [Original settings](docs/LOCAL_PLUGINS.md#try-the-original-color-and-voice-editors) include [ClientTheme’s color picker](docs/GETTING_STARTED.md#use-an-original-plugin-to-change-colors) and VcNarrator’s voice list. [File prompts](docs/LOCAL_PLUGINS.md#share-files-with-a-plugin) tell you which plugin requested a file and what it will receive.
