@@ -32,7 +32,7 @@ Launch Discord with the shortcut or **betterphoenix.exe**. Keep the **data** fol
 
 Press **Ctrl+K** inside BetterPhoenix to find a setting, installed plugin or theme. Use **↑** and **↓** to choose a result, then **Enter** to open it. Selecting an add-on leaves its enabled state alone.
 
-Moving from BetterDiscord or Vencord? Add your plugins first. Use [**Discover → Import settings…**](docs/GETTING_STARTED.md#import-plugin-settings) to review existing preferences. Vencord backups can also supply Quick CSS.
+**Moving from BetterDiscord or Vencord?** Open [Discover → Find on this PC](docs/GETTING_STARTED.md#find-your-existing-add-ons) in Discord. You can also choose **From backup…** to find original Vencord plugins by name. Review the selection, then [import settings](docs/GETTING_STARTED.md#import-plugin-settings) before enabling anything.
 
 Already installed? Choose **Updates → Check now**, then **Restart to update**. Afterward, [reconnect once](docs/GETTING_STARTED.md#2-connect) to load the new renderer. For v0.1.4 or earlier, [move to the new ZIP once](docs/UPDATES.md#upgrade-from-v014-or-earlier).
 

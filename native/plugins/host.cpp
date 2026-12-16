@@ -1250,8 +1250,25 @@ std::vector<std::wstring> PluginHost::installReviewed(const std::vector<ScriptSn
     return errors;
 }
 
+std::vector<std::wstring> PluginHost::installReviewed(PluginArchive& archive, const std::vector<ArchiveChoice>& choices) {
+    std::vector<std::wstring> errors(choices.size());
+    auto inventory=scan();
+    inventory.reserve(inventory.size()+choices.size());
+    for (size_t i=0;i<choices.size();++i) {
+        const auto& choice=choices[i];
+        try {
+            const auto& entry=archive.entries().at(choice.index);
+            if (!entry.repositoryRoot || entry.betterDiscord || entry.theme || choice.name.empty())
+                throw std::runtime_error("Expected a Vencord plugin from the reviewed catalog.");
+            installInput({},false,&archive,choice.index,nullptr,&inventory,&choice.name);
+        } catch (const std::exception& error) { errors[i]=narrowToWide(error.what()); }
+    }
+    return errors;
+}
+
 std::wstring PluginHost::installInput(const fs::path& source, bool undoRemoval, PluginArchive* archive, size_t index,
-                                      const ScriptSnapshot* snapshot, std::vector<PluginInfo>* inventory) {
+                                      const ScriptSnapshot* snapshot, std::vector<PluginInfo>* inventory,
+                                      const std::wstring* reviewedName) {
     if (switching()) throw std::runtime_error("Wait for the current plugin change to finish.");
     const auto* item = archive ? &archive->entries().at(index) : nullptr;
     if (item && item->theme) throw std::runtime_error("Open themes in Quick CSS.");
@@ -1291,6 +1308,8 @@ std::wstring PluginHost::installInput(const fs::path& source, bool undoRemoval, 
         if (!candidate.available) throw std::runtime_error("Expected a script with a valid name, up to 8 MiB.");
     }
     std::vector<PluginInfo> current;
+    if (reviewedName && candidate.id!=*reviewedName)
+        throw std::runtime_error("The plugin name does not match the reviewed source.");
     if (!inventory) current=scan();
     for (const auto& p : inventory ? *inventory : current)
         if (!_wcsicmp(p.id.c_str(), candidate.id.c_str())) throw std::runtime_error("This plugin is already installed.");

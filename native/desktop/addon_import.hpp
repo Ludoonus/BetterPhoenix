@@ -5,6 +5,7 @@
 #include "../plugins/bd_metadata.hpp"
 #include <algorithm>
 #include <fstream>
+#include <optional>
 #include <shellapi.h>
 
 namespace bp::addon_import {
@@ -62,10 +63,18 @@ struct Item {
     Source theme;
     Settings settings;
 
+    struct Vencord {
+        std::shared_ptr<PluginArchive> source;
+        size_t index{};
+        std::wstring label,summary;
+        bool passed{};
+    };
+    std::optional<Vencord> vencord;
     bool settingsSource=false;
-    bool ready() const { return issue.empty() && (script.bytes || theme || settings); }
+    bool ready() const { return issue.empty() && (script.bytes || theme || settings || (vencord && vencord->source)); }
     std::wstring details() const {
         if (!ready()) return issue+L"   ·   "+file.filename().wstring();
+        if (vencord) return vencord->summary;
         auto result=name;
         if (!version.empty()) result+=L"   ·   "+version;
         if (!author.empty()) result+=L"   ·   "+author;
@@ -74,6 +83,7 @@ struct Item {
     }
     const wchar_t* type() const {
         if (settingsSource) return L"Settings";
+        if (vencord) return L"Vencord";
         return bd::script(file) ? L"Plugin" : !_wcsicmp(file.extension().c_str(),L".css") ? L"Theme" : L"File";
     }
 };
@@ -214,7 +224,9 @@ struct Selection {
     std::vector<Source> themes;
     std::vector<size_t> scriptRows;
     std::vector<Settings> settings;
-    size_t size() const { return scripts.size()+themes.size()+settings.size(); }
+    std::shared_ptr<PluginArchive> archive;
+    std::vector<PluginHost::ArchiveChoice> entries;
+    size_t size() const { return scripts.size()+themes.size()+settings.size()+entries.size(); }
     std::vector<ThemeLayer> append(std::vector<ThemeLayer> layers) const {
         for (const auto& source:themes) layers.push_back({source,false});
         theme_library::validate(layers);

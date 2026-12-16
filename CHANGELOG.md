@@ -5,7 +5,8 @@
 - Search the installed library and both add-on catalogs in Discord User Settings. Find explains what worked in the tested version.
 - Carry more theme rules into native plugin menus, dialogs, sliders and inputs.
 - Test settings after startup even when the plugin builds no editor while off.
-- Account for slow modal layout separately from plugin events. Keep the existing maximum wait and report which part timed out.
+- Find existing BetterDiscord and Vencord libraries on request. Review a Vencord backup against the verified archive and install matching originals together, disabled.
+- Limit the first part of dialog layout by both CPU and wall time so a scheduling pause does not interrupt a small form. Keep separate limits on plugin events.
 - Include the changes from the unpublished v0.1.50 candidate. See [installation and compatibility](docs/releases/v0.1.51.md).
 
 ## 0.1.50 — unpublished candidate

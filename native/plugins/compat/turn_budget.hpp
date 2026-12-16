@@ -51,16 +51,16 @@ public:
     }
     static constexpr bool exhausted(ULONGLONG late,ULONGLONG start,ULONGLONG current,
                                     bool dialogLayout=false,unsigned polls=0) {
-        // FILETIME is in 100 ns units. Even a completely stalled worker
-        // receives at most 100 ms grace. Missing or invalid accounting
-        // keeps the original wall-clock timeout.
-        if (late>=100 || start==unavailable || current==unavailable || current<start) return true;
-        // A small settings layout can cross a scheduler or collector pause
-        // before much of its JS has run. Let it use the existing 100 ms
-        // grace for at most 16 engine polls, including polls before the
-        // deadline. Never extend event handlers, timers or animations.
-        if (dialogLayout && polls<=16) return false;
-        return current-start>=50*10000;
+        // GetThreadTimes uses 100 ns ticks. Do not grant time on an
+        // unreadable or decreasing clock.
+        if (start==unavailable || current==unavailable || current<start) return true;
+        const auto cpu=current-start;
+        // A dialog may be descheduled during its first few layout calls.
+        // Charge the same 150 ms maximum to CPU, with up to one second
+        // of additional off-CPU time. This is one total per layout, never
+        // a fresh allowance per interrupt. Poll 17 returns to normal limits.
+        if (dialogLayout && polls<=16) return late>=1100 || cpu>=150*10000;
+        return late>=100 || cpu>=50*10000;
     }
     bool expired(ULONGLONG now,ULONGLONG deadline,Expiration& first) {
         ++polls_;

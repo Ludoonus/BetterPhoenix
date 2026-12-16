@@ -4,8 +4,13 @@
         if (storeControls_) return;
         button(L"Browse BetterDiscord",kStoreBrowse);
         button(L"Browse Vencord",kStoreVencord);
+        button(L"From backup…",kStoreBackup);
         button(L"Choose files…",kStoreFiles);
         button(L"Choose folder…",kStoreFolder);
+        button(L"Find on this PC",kStoreLocal);
+        add(L"COMBOBOX",L"Local library",CBS_DROPDOWNLIST | CBS_HASSTRINGS |
+            CBS_OWNERDRAWFIXED | WS_VSCROLL,kStoreSources);
+        button(L"Review",kStoreLocalReview);
         button(L"Import settings…",kStorePreferences);
         const auto search=add(L"EDIT",L"",ES_AUTOHSCROLL,kStoreSearch,WS_EX_CLIENTEDGE);
         SendMessageW(search,EM_SETLIMITTEXT,128,0);
@@ -20,7 +25,7 @@
         button(L"Download for review",kStoreReview);
         button(L"Back",kStoreBack);
         button(L"Refresh",kStoreRefresh);
-        for (int id=kStoreBrowse;id<=kStorePreferences;++id)
+        for (int id=kStoreBrowse;id<=kStoreBackup;++id)
             SendMessageW(control(id),WM_SETFONT,reinterpret_cast<WPARAM>(body_),TRUE);
         storeControls_=true;
         sizeStore();
@@ -28,8 +33,10 @@
     void sizeStore() {
         if (!storeControls_) return;
         SendMessageW(control(kStoreList),LB_SETITEMHEIGHT,0,scale(52));
-        SendMessageW(control(kStoreKind),CB_SETITEMHEIGHT,0,scale(28));
-        SendMessageW(control(kStoreKind),CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),scale(29));
+        for (int id:{kStoreKind,kStoreSources}) {
+            SendMessageW(control(id),CB_SETITEMHEIGHT,0,scale(28));
+            SendMessageW(control(id),CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),scale(29));
+        }
     }
     int storeActionsTop() const { return height_-134; }
     void layoutStore(int left,int content) {
@@ -39,16 +46,26 @@
         const bool listing=page_==kDiscover && storeOpen_;
         const int width=(content-16)/2;
         move(kStoreBrowse,left+20,258,width-40,40);
-        move(kStoreVencord,left+width+36,258,content-width-56,40);
+        const int half=(content-width-66)/2;
+        move(kStoreVencord,left+width+36,258,half,40);
+        move(kStoreBackup,left+width+46+half,258,content-width-66-half,40);
         const int action=(content-64)/3;
         move(kStoreFiles,left+20,444,action,38);
         move(kStoreFolder,left+32+action,444,action,38);
         move(kStorePreferences,left+44+2*action,444,content-64-2*action,38);
+        move(kStoreLocal,left+content-188,347,168,32);
+        move(kStoreSources,left+20,391,content-182,280);
+        move(kStoreLocalReview,left+content-148,389,128,36);
+        const bool found=landing && !libraries_.sources.empty();
+        show(kStoreLocal,landing);
+        show(kStoreSources,found);
+        show(kStoreLocalReview,found);
         show(kStorePreferences,landing);
         show(kStoreFiles,landing);
         show(kStoreFolder,landing);
         show(kStoreBrowse,landing);
         show(kStoreVencord,landing);
+        show(kStoreBackup,landing);
         move(kStoreSearch,left,122,content-220,36);
         move(kStoreKind,left+content-208,122,208,354);
         const int actions=storeActionsTop();
@@ -176,8 +193,81 @@
         }
         reviewAddons(std::move(files));
     }
+    void presentLibraries(bp::local_libraries::Found found) {
+        if (page_!=kDiscover || storeOpen_) return;
+        const auto list=control(kStoreSources);
+        SendMessageW(list,CB_RESETCONTENT,0,0);
+        for (const auto& source:found.sources) {
+            if (SendMessageW(list,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(source.name.c_str()))<0) {
+                SendMessageW(list,CB_RESETCONTENT,0,0);
+                found.sources.clear();
+                found.incomplete=true;
+                break;
+            }
+        }
+        libraries_=std::move(found);
+        const bool empty=libraries_.sources.empty();
+        if (!empty) SendMessageW(list,CB_SETCURSEL,0,0);
+        SetWindowTextW(control(kStoreLocal),empty ? L"Find on this PC" : L"Scan again");
+        layout();
+        if (!empty && GetForegroundWindow()==hwnd_) SetFocus(list);
+        if (libraries_.incomplete) setMessage(L"Some items could not be listed. Choose files to review them directly.",true);
+        else if (empty) setMessage(L"No local BetterDiscord or Vencord files found. You can still choose files below.");
+        else setMessage(L"Select a library to review. Nothing has been imported.");
+    }
+    void matchVencord(bp::fs::path file={}) {
+        if (file.empty()) {
+            const auto paths=chooseAddons(L"Choose Vencord settings or a backup to find enabled plugins",
+                L"Vencord settings or backup\0*.json\0\0",false);
+            if (paths.size()!=1) return;
+            file=paths.front();
+        }
+        if (busy_ || page_!=kDiscover || storeOpen_ || closing_ || updateRestarting_) return;
+        readingAddons_=matchingBackup_=true;
+        cancelLinks_.store(false);
+        startJob(ResultKind::ReadAddons,L"Matching names to the verified Vencord source...",
+            [this,file=std::move(file),installed=pluginList_](Result& result) {
+                bp::local_libraries::validate({file});
+                const auto names=bp::vencord_library::enabled(file);
+                // Always request the same pinned archive. No names or settings leave this PC.
+                auto catalog=bp::repository::browse(model_,cancelLinks_,[this](const auto& source,size_t limit) {
+                    return bp::linked_css::Download(cancelLinks_)(source,limit);
+                });
+                result.addons=std::make_shared<bp::addon_import::Review>(
+                    bp::vencord_library::review(names,std::move(catalog),installed));
+            });
+    }
+    void reviewLibrary() {
+        const auto index=SendMessageW(control(kStoreSources),CB_GETCURSEL,0,0);
+        if (index<0 || static_cast<size_t>(index)>=libraries_.sources.size()) return;
+        const auto& selected=libraries_.sources[static_cast<size_t>(index)];
+        if (selected.kind==bp::local_libraries::Kind::enabled) {
+            matchVencord(selected.files.front());
+            return;
+        }
+        readingAddons_=true;
+        startJob(ResultKind::ReadAddons,L"Checking local files...",
+            [workspace=workspace_,source=selected,layers=theme_.layers,plugins=pluginList_](Result& result) {
+                using bp::local_libraries::Kind;
+                const auto& files=source.files;
+                bp::local_libraries::validate(files);
+                if (source.kind==Kind::quickCss) {
+                    result.folderTheme=bp::theme_source::read(files.front());
+                    result.toLibrary=false;
+                } else result.addons=std::make_shared<bp::addon_import::Review>(source.kind==Kind::preferences ?
+                    bp::plugin_preferences::inspect(workspace,files,plugins) : bp::addon_import::inspect(workspace,files,layers));
+            });
+    }
     void storeCommand(int id,int notification) {
         if (page_!=kDiscover || closing_ || !storeControls_) return;
+        if (matchingBackup_) {
+            if (id==kStoreBackup && notification==BN_CLICKED) {
+                cancelLinks_.store(true);
+                setMessage(L"Cancelling...");
+                refreshEnabled();
+            }
+            return;
+        }
         if (loadingStore_) {
             if (notification==BN_CLICKED && (id==(storeOpen_?kStoreRefresh:kStoreBrowse))) {
                 cancelLinks_.store(true);
@@ -195,6 +285,15 @@
             } else if (id==kStoreFiles) {
                 reviewStoreFiles(chooseAddons(L"Choose plugins or themes",
                     L"Plugins and themes\0*.plugin.js;*.css;*.zip\0BetterDiscord plugins\0*.plugin.js\0CSS themes\0*.css\0ZIP archives\0*.zip\0\0",true));
+            } else if (id==kStoreBackup) {
+                matchVencord();
+            } else if (id==kStoreLocal) {
+                readingAddons_=true;
+                startJob(ResultKind::LocalScan,L"Looking for local add-ons...",[](Result& result) {
+                    result.libraries=bp::local_libraries::scan(bp::local_libraries::installed());
+                });
+            } else if (id==kStoreLocalReview) {
+                reviewLibrary();
             } else if (id==kStorePreferences) {
                 choosePreferences();
             } else if (id==kStoreFolder) {
@@ -222,8 +321,17 @@
         }
     }
     bool storeKey(HWND focus,WPARAM key,bool ctrl,bool repeat) {
+        if (matchingBackup_ && key==VK_ESCAPE && !ctrl) {
+            if (!repeat) storeCommand(kStoreBackup,BN_CLICKED);
+            return true;
+        }
         if (loadingStore_ && key==VK_ESCAPE && !ctrl) {
             if (!repeat) storeCommand(storeOpen_?kStoreRefresh:kStoreBrowse,BN_CLICKED);
+            return true;
+        }
+        if (!storeOpen_ && focus==control(kStoreSources) && !ctrl && key==VK_RETURN &&
+            !SendMessageW(focus,CB_GETDROPPEDSTATE,0,0)) {
+            if (!repeat) storeCommand(kStoreLocalReview,BN_CLICKED);
             return true;
         }
         if (!storeOpen_ || busy_ || SendMessageW(control(kStoreKind),CB_GETDROPPEDSTATE,0,0)) return false;
@@ -281,13 +389,14 @@
             };
             tile(left,width,L"BetterDiscord",L"Find plugins and themes by name, author or test result.",
                 L"BetterDiscord community catalog");
-            tile(left+width+gap,content-width-gap,L"Vencord",L"Browse original plugins and see what worked in testing.",
-                L"Vencord on GitHub");
+            tile(left+width+gap,content-width-gap,L"Vencord",L"Browse originals or match enabled plugins from your settings backup.",
+                L"Verified source from GitHub");
             roundedRect(dc,rect(left,335,content,166),palette_.card,palette_.border,scale(20));
-            text(dc,L"From your computer",rect(left+20,352,content-40,28),section_,palette_.text);
-            label(dc,L"Choose a plugin, a CSS theme or a ZIP. You can also drop files here.",left+20,384,content-40);
-            label(dc,L"Already installed plugins? Import settings from BetterDiscord or Vencord JSON.",
-                left+20,406,content-40,22);
+            text(dc,L"From your computer",rect(left+20,352,content-220,28),section_,palette_.text);
+            if (libraries_.sources.empty()) {
+                label(dc,L"Find your BetterDiscord and Vencord add-ons, settings and CSS.",left+20,384,content-40);
+                label(dc,L"Or choose files below. You can drop a plugin, theme or ZIP here.",left+20,406,content-40,22);
+            }
             return;
         }
         const int detailTop=storeActionsTop()-85;

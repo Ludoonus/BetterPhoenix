@@ -799,6 +799,77 @@ void verifyFindSettings(OwnedApp& app,const Model& model) {
     std::cout<<"PASS in-pane Find native focus, unsaved CSS, theme selection, updates and Discover\n";
 }
 
+void launchLibraryTest(OwnedApp& app,const fs::path& exe,const fs::path& profile,const fs::path& bdRoot,const fs::path& vc) {
+    // Only the test child inherits these roots. The test never looks at a user's files.
+    struct Override {
+        const wchar_t* key;
+        std::wstring previous;
+        explicit Override(const wchar_t* name,const fs::path& path) : key(name),previous(32768,L'\0') {
+            const auto count=GetEnvironmentVariableW(key,previous.data(),static_cast<DWORD>(previous.size()));
+            require(count<previous.size(),"Test environment value too long");
+            previous.resize(count);
+            require(SetEnvironmentVariableW(key,path.c_str())!=FALSE,"Cannot isolate library test");
+        }
+        ~Override() { SetEnvironmentVariableW(key,previous.empty() ? nullptr : previous.c_str()); }
+    };
+    const Override bdPath(L"BETTERDISCORD_DATA_PATH",bdRoot),vcPath(L"VENCORD_USER_DATA_DIR",vc);
+    launch(app,exe,profile);
+}
+void verifyLocalLibraries(const fs::path& exe,const fs::path& parent) {
+    const auto root=parent/L"Library search",profile=root/L"Profile",bdRoot=root/L"BetterDiscord",vc=root/L"Vencord";
+    require(fs::create_directories(profile),"Expected a fresh discovery profile");
+    Model model(profile);
+    model.save(preset(0));
+    OwnedApp app;
+    launchLibraryTest(app,exe,profile,bdRoot,vc);
+    click(app,107);
+    require(IsWindowVisible(control(app,921)) && !IsWindowVisible(control(app,922)),"Scan needs an explicit action");
+    click(app,921);
+    wait(app,[&]{ return IsWindowEnabled(control(app,921)) &&
+        text(control(app,700)).find(L"No local BetterDiscord")!=std::wstring::npos; },"Missing empty library hint");
+    require(IsWindowVisible(control(app,918)) && !IsWindowVisible(control(app,923)),"Manual import should stay visible");
+    fs::create_directories(bdRoot/L"plugins");
+    fs::create_directories(vc/L"themes");
+    fs::create_directories(vc/L"settings");
+    const auto file=bdRoot/L"plugins/Local.plugin.js";
+    std::ofstream(file)<<"/** @name Local */\nmodule.exports={start(){throw Error('Should be disabled')},stop(){}};";
+    std::ofstream(bdRoot/L"plugins/Local.config.json")<<R"({"test":true})";
+    std::ofstream(vc/L"themes/Frost.css")<<":root{--accent:#ddccfe}";
+    std::ofstream(vc/L"settings/quickCss.css")<<":root{--accent:#cafe57}";
+    const auto script=pluginBytes(file);
+    const auto list=control(app,922);
+    click(app,921);
+    wait(app,[&]{return IsWindowVisible(list) && send(list,CB_GETCOUNT)==4 && IsWindowEnabled(control(app,923));},
+         "Local search did not discover plugins, preferences, themes and CSS");
+    const auto review=[&](int index) {
+        require(send(list,CB_SETCURSEL,index)==index,"Cannot select a local library");
+        click(app,923);
+    };
+    for (int i:{0,1,2}) {
+        review(i);
+        wait(app,[&]{return IsWindowVisible(GetDlgItem(app.window,874)) && IsWindowEnabled(control(app,877)) &&
+            !IsWindowVisible(list) && !IsWindowVisible(control(app,921));},"Missing review for local source");
+        require(send(control(app,874),LB_GETCOUNT)==1 && IsWindowEnabled(control(app,878))==(i!=1),
+            "Review did not distinguish add-ons and settings for an absent plugin");
+        click(app,877);
+        require(IsWindowVisible(list) && send(list,CB_GETCURSEL)==i,"Cancelled review lost its source");
+    }
+    require(!fs::exists(profile/L"plugins/Local.plugin.js") && pluginBytes(file)==script &&
+        model.load().layers.empty() && workers(app,exe).empty(),"Discover changed or executed an add-on");
+    fs::remove(vc/L"themes/Frost.css");
+    review(2);
+    wait(app,[&]{return IsWindowEnabled(control(app,921)) &&
+        text(control(app,700)).find(L"Scan again")!=std::wstring::npos;},"Stale source did not prompt a rescan");
+    click(app,921);
+    wait(app,[&]{return IsWindowEnabled(control(app,923)) && send(list,CB_GETCOUNT)==3;},"Rescan kept a deleted file");
+    review(2);
+    wait(app,[&]{return IsWindowVisible(control(app,820)) && text(control(app,820)).find(L"#cafe57")!=std::wstring::npos;},
+        "Vencord Quick CSS did not reach the editor");
+    require(model.load().quickCss.empty() && !IsWindowVisible(list),"Quick CSS must remain a preview until saved");
+    save(app,model,[](const Theme& theme){return theme.quickCss.find("#cafe57")!=std::string::npos;});
+    close(app);
+    std::puts("PASS local libraries opt-in, review, cancel, rescan and Quick CSS save");
+}
 void verifyThemeLibrary(const fs::path& exe,const fs::path& parent,const fs::path& input) {
     const auto root=parent/L"Theme library",folder=root/L"Local example";
     require(fs::create_directories(folder),"Expected a fresh library workspace");
@@ -1117,6 +1188,8 @@ module.exports={start(){
                 !IsWindowVisible(control(app,920));
         },"Discover did not finish switching to review");
     };
+    picker(924,{});
+    clean();
     picker(918,{});
     clean();
     for (int id:{918,919}) {
@@ -1723,6 +1796,63 @@ void verifyRuleDownload(const fs::path& exe) {
     std::puts("PASS approved public data download, verified cache, explicit activation and cleanup");
 }
 
+void verifyVencordBackup(const fs::path& exe) {
+    const auto folder=exe.parent_path(),profile=folder/L"Vencord import",vc=profile/L"Local";
+    require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
+        fs::is_regular_file(folder/L"portable.flag") && fs::create_directories(vc/L"settings"),
+        "Select a fresh portable Vencord migration fixture");
+    Model model(profile);
+    model.save(preset(0));
+    require(model.cacheRepository(pluginBytes(folder/L"Vencord.zip")),"Cache the original Vencord archive");
+    const auto backup=vc/L"settings"/L"settings.json";
+    std::ofstream(backup)<<R"({"settings":{"plugins":{
+        "FavoriteEmojiFirst":{"enabled":true},"CopyUserURLs":{"enabled":true},"CopyEmojiMarkdown":{"enabled":true},
+        "UnlistedLocal":{"enabled":true},"Ignored":{"enabled":false},"Invalid":{"enabled":"true"}}}})";
+    OwnedApp app;
+    launchLibraryTest(app,exe,profile,profile/L"Empty",vc);
+    click(app,107);
+    click(app,921);
+    const auto found=control(app,922);
+    wait(app,[&]{return IsWindowVisible(found) && send(found,CB_GETCOUNT)==2 &&
+        IsWindowEnabled(control(app,923));},"Did not find the Vencord plugin and preference lists");
+    const auto review=[&] {
+        require(send(found,CB_SETCURSEL,0)==0,"Choose enabled Vencord plugins");
+        click(app,923);
+        wait(app,[&]{return IsWindowVisible(GetDlgItem(app.window,874)) && IsWindowEnabled(control(app,877)) &&
+            !IsWindowVisible(found);},"Matching Vencord source did not complete",12000);
+        const auto list=control(app,874);
+        require(send(list,LB_GETCOUNT)==4 && workers(app,exe).empty(),"Unexpected names or execution during Vencord review");
+        return list;
+    };
+    const auto list=review();
+    require(send(list,LB_GETSELCOUNT)==2 && send(list,LB_GETSEL,0)>0 && send(list,LB_GETSEL,1)>0 &&
+        !send(list,LB_GETSEL,2) && !send(list,LB_GETSEL,3),"Startup results must determine the initial selection");
+    click(app,875);
+    require(send(list,LB_GETSELCOUNT)==3,"A renamed plugin should match by exported name. Unknown names cannot install.");
+    click(app,877);
+    const auto dir=profile/L"plugins",first=dir/L"vc-CopyUserURLs.vencord.js",second=dir/L"vc-CopyEmojiMarkdown.vencord.js";
+    require(!fs::exists(first) && !fs::exists(second) && IsWindowVisible(found),"Cancel installed a plugin");
+    review();
+    // The selection and original archive are fixed at Review.
+    std::ofstream(backup)<<R"({"plugins":{"FavoriteEmojiFirst":{"enabled":true}}})";
+    click(app,878);
+    wait(app,[&]{return !IsWindowVisible(list) && IsWindowVisible(control(app,810)) &&
+        IsWindowEnabled(control(app,811));},"Selected originals did not install",12000);
+    require(fs::exists(first) && fs::exists(second) && !fs::exists(dir/L"vc-FavoriteEmojiFirst.vencord.js") &&
+        text(control(app,811))==L"Enable" && workers(app,exe).empty(),"Changed backup, blocked selection or activation leaked through review");
+    const auto original=pluginBytes(first);
+    std::ofstream(backup)<<R"({"plugins":{"FavoriteEmojiFirst":{"enabled":true},"CopyUserURLs":{"enabled":true},
+        "CopyEmojiMarkdown":{"enabled":true},"Unknown":{"enabled":true}}})";
+    click(app,107);
+    review();
+    require(send(list,LB_GETSELCOUNT)==0 && !IsWindowEnabled(control(app,878)),"Already installed originals must not be selected");
+    click(app,875);
+    require(send(list,LB_GETSELCOUNT)==1,"Only the remaining matched source may be selected");
+    click(app,877);
+    require(pluginBytes(first)==original && workers(app,exe).empty(),"Rescanning changed the installed module");
+    close(app);
+    std::puts("PASS Vencord settings match, review, rename, skip blocked and duplicate, install verified originals disabled");
+}
 void verifyVencordZip(const fs::path& exe) {
     const auto folder=exe.parent_path(), plugins=folder/L"data/plugins";
     const auto file=plugins/L"vc-SpotifyControls.vencord.js";
@@ -1739,6 +1869,7 @@ void verifyVencordZip(const fs::path& exe) {
     require(!fs::exists(file),"Could not remove the test installation");
     close(app);
     verifyRepositoryInput(folder);
+    verifyVencordBackup(exe);
     const Model cached(folder/L"data");
     require(cached.cacheRepository(pluginBytes(folder/L"Vencord.zip")),"Could not stage the original catalog fixture");
     launch(app,exe);
@@ -3551,7 +3682,8 @@ int wmain(int argc, wchar_t** argv) {
         if (inputWorkspace==L"--discover-picker") { verifyDiscoverPicker(executable); return 0; }
         if (inputWorkspace==L"--plugin-recovery") { verifyRecovery(executable); return 0; }
         if (inputWorkspace==L"--fetch-draft-data") { verifyRuleDownload(executable); return 0; }
-    if (inputWorkspace==L"--vencord-zip") { verifyVencordZip(executable); return 0; }
+        if (inputWorkspace==L"--vencord-backup") { verifyVencordBackup(executable); return 0; }
+        if (inputWorkspace==L"--vencord-zip") { verifyVencordZip(executable); return 0; }
         if (inputWorkspace==L"--foreground-shortcuts") return bp::test::foregroundShortcuts()?0:1;
         if (inputWorkspace==L"--document-shortcut") { verifyDocumentShortcut(executable); return 0; }
         if (inputWorkspace==L"--shortcut-permissions") { verifyShortcutPermissions(executable); return 0; }
@@ -3912,6 +4044,7 @@ int wmain(int argc, wchar_t** argv) {
         // over this test install's enclosing developer checkout.
         std::puts("Checking theme and add-on imports");
         verifyThemeZip(executable, workspace, inputWorkspace);
+        verifyLocalLibraries(executable,workspace);
         verifyThemeLibrary(executable, workspace, inputWorkspace);
         verifyPersonalColors(executable,workspace);
         verifyAddonImport(executable, workspace, inputWorkspace);

@@ -6,6 +6,8 @@
 #include "core.hpp"
 #include "plugin_client.hpp"
 #include "plugin_preferences.hpp"
+#include "local_libraries.hpp"
+#include "vencord_library.hpp"
 #include "quick_css.hpp"
 #include "../plugins/compat/js_compat.hpp"
 #include "settings_palette.hpp"
@@ -319,6 +321,61 @@ void testThemeSource(const fs::path& root) {
     std::puts("PASS local CSS imports nested order repeats comments offline limits containment and cycles");
 }
 
+void testEnabledPlugins(const fs::path& root) {
+    namespace list=bp::vencord_library;
+    const auto path=root/L"Enabled list"/L"settings.json";
+    write(path,R"({"plugins":{"One":{"enabled":true},"Two":{"enabled":false},"Text":{"enabled":"true"},"Other":13}})");
+    require(list::enabled(path)==list::Names{L"One"},"Expected only explicit boolean enabled flags");
+    write(path,R"({"settings":{"plugins":{"File":{"enabled":true,"folder":"path"},"Two":{"enabled":true}}},"plugins":{"Outer":{"enabled":true}}})");
+    require(list::enabled(path)==list::Names{L"File",L"Two"},"Do not merge other backup fields");
+    for (const auto data:{"not json","{}","{\"plugins\":{}}","{\"plugins\":{\"One\":{\"enabled\":1}}}"}) {
+        write(path,data);
+        rejects([&]{list::enabled(path);},"Invalid or empty Vencord plugin list");
+    }
+}
+void testLocalLibraries(const fs::path& root) {
+    namespace lib=bp::local_libraries;
+    using lib::Kind;
+    const auto work=root/L"Local libraries",bdRoot=work/L"BetterDiscord",vc=work/L"Vencord";
+    const lib::Roots sources{bdRoot,vc};
+    require(lib::scan(sources).sources.empty() && !fs::exists(work),"Discovery created a missing library");
+    require(lib::scan({L"relative",root.root_path()}).sources.empty(),"Discovery accepted an unsafe root");
+    const auto script=bdRoot/L"plugins/Ámbar.plugin.js";
+    write(script,"not executable");
+    write(bdRoot/L"plugins/Ámbar.config.json","{}");
+    write(bdRoot/L"plugins/plugin.js","ignored");
+    write(bdRoot/L"plugins/shared/Hidden.plugin.js","ignored");
+    write(bdRoot/L"themes/b.THEME.CSS","body{}");
+    write(bdRoot/L"themes/base.css","ignored");
+    write(bdRoot/L"data/canary/custom.css","body{}");
+    write(bdRoot/L"data/unknown/custom.css","ignored");
+    write(vc/L"themes/Winter.theme.css","body{}");
+    write(vc/L"themes/alpha.css","body{}");
+    write(vc/L"settings/quickCss.css","body{}");
+    write(vc/L"settings/settings.json","{}");
+    write(vc/L"settings/other.json","ignored");
+    const auto found=lib::scan(sources);
+    const auto& rows=found.sources;
+    require(!found.incomplete && rows.size()==8,"Expected 8 local libraries, found "+std::to_string(rows.size()));
+    require(rows[0].kind==Kind::files && rows[0].files==lib::Paths{script} &&
+        rows[1].kind==Kind::preferences && rows[1].files.size()==1 && rows[2].files.size()==1 &&
+        rows[3].kind==Kind::quickCss && rows[3].name.ends_with(L"canary"),"Incorrect BetterDiscord file grouping");
+    require(rows[4].files==lib::Paths{vc/L"themes/alpha.css",vc/L"themes/Winter.theme.css"} &&
+        rows[5].kind==Kind::enabled && rows[6].kind==Kind::preferences && rows[7].kind==Kind::quickCss,"Vencord files or ordering incorrect");
+    for (const auto& row:rows) lib::validate(row.files);
+    require(read(script)=="not executable","Discovery modified a plugin");
+    fs::remove(script);
+    rejects([&]{ lib::validate(rows.front().files); },"Review after a file disappeared");
+    fs::create_directory(script);
+    rejects([&]{ lib::validate(rows.front().files); },"Review after a folder replaced a file");
+    rejects([]{ lib::validate({}); },"Review empty selection");
+    for (size_t i=0;i<addon_import::maxRows;++i)
+        write(vc/L"themes"/(L"Color "+std::to_wstring(i)+L".css"),"body{}");
+    const auto batches=lib::scan({{},vc});
+    require(batches.sources.size()==5 && batches.sources[0].files.size()==addon_import::maxRows &&
+        batches.sources[1].files.size()==2 && batches.sources[0].name!=batches.sources[1].name,
+        "Large libraries should split into independent review batches");
+}
 void testPluginPreferences(const fs::path& root) {
     namespace prefs=bp::plugin_preferences;
     const auto work=root/L"Imported settings",files=work/L"Backups";
@@ -3732,6 +3789,8 @@ int wmain(int argc, wchar_t** argv) {
         fs::create_directories(workspace); workspace = fs::canonical(workspace);
         testRoot = workspace / (L"native-core-" + unique()); fs::create_directory(testRoot);
         testStartLink(testRoot);
+        testEnabledPlugins(testRoot);
+        testLocalLibraries(testRoot);
         testPluginPreferences(testRoot);
         testContract(fs::path(argv[2]));
         testWatchedCss(testRoot);

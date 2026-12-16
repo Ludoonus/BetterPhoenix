@@ -639,6 +639,26 @@ Use **Details** to check the [matching selectors](#check-plugin-selectors). The 
 
 A conditional rule can change the layout of a plugin panel. It cannot resize Discord’s channel list, load a remote file, choose a new wallpaper or replace the global palette as you resize the window. See [responsive panels](VENCORD_COMPAT.md#responsive-panels) for syntax and limits.
 
+### Find your existing add-ons
+
+Open **Discord → User Settings → BetterPhoenix → Discover**. Back up your BetterPhoenix data folder before migrating.
+
+1. Choose **Find on this PC**. This checks the [BetterDiscord](https://github.com/BetterDiscord/BetterDiscord/blob/9f00f99433ec58e0b712e0a285634dd745ace223/src/betterdiscord/stores/config.ts) and [Vencord](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/main/utils/constants.ts) folders when you ask. It skips links and online-only files. If you keep files elsewhere, use **Choose files…** or **Choose folder…**.
+2. Select a library and choose **Review**. BetterDiscord plugins, themes and plugin settings are separate lists. Vencord themes include plain CSS files. Large libraries appear in groups of up to 128 files. **Scan again** updates the list.
+3. Click a row or press **Space** to change your selection. **Import** keeps the original files intact and leaves new items disabled. **Cancel** returns to the list.
+4. Review [plugin settings](#import-plugin-settings) separately. Open **Plugins → Details** to check access before enabling a plugin. In **Themes**, enable a theme and choose **Save and apply**.
+5. Choose **Custom CSS** for your BetterDiscord channel or **Quick CSS** for Vencord to preview the text in the editor. Save only if you want to keep it.
+
+### Restore a Vencord plugin list
+
+In **Discover**, choose **From backup…** under Vencord. Select your Vencord JSON backup or settings.json. You can also select **Vencord · Enabled plugins from GitHub** after **Find on this PC**.
+
+BetterPhoenix reads the enabled plugin names locally. It uses the verified Vencord source archive in its cache or downloads the same pinned archive from GitHub. Your backup and plugin names stay on this PC. The list matches the names declared by the original plugins, including names that differ from the source folders.
+
+- The first selection includes only new plugins that passed the startup test. Startup alone does not verify every feature. Select a row to see known limits.
+- **Select all** includes plugins with startup problems. Some have usable settings while off. Already installed or unlisted plugins are skipped.
+- Choose **Import** to install your selection. Check each plugin before enabling it. [Import its options](#import-plugin-settings) and [Quick CSS](#import-plugin-settings) separately from the same backup.
+
 ### Import plugin settings
 
 In Discord **User Settings → BetterPhoenix**, open **Discover**. Add your plugins first and leave them disabled. Back up the BetterPhoenix `data` folder before moving settings.
@@ -659,7 +679,7 @@ Quick CSS accepts up to 512 KiB. A backup does not include neighboring styleshee
 
 ### Browse add-ons
 
-Already have files? Open **Discover → Choose files…** for individual plugins, themes or a ZIP. Use **Choose folder…** for a directory. Review the list before importing. The original files stay in place.
+You can [find your existing add-ons](#find-your-existing-add-ons) or open **Discover → Choose files…** for individual plugins, themes or a ZIP. Use **Choose folder…** for a directory. Review the list before importing. The original files stay in place.
 
 1. Open **Discover**. Choose **Browse BetterDiscord** to search plugins and themes, or **Browse Vencord** to [filter plugins by startup result](LOCAL_PLUGINS.md#browse-vencord).
 2. In BetterDiscord, type a name, author or description. Select **Plugins** or **Themes** to narrow the list. Choose **Settings controls** to find plugins that showed controls while disabled in an isolated test. Choose **Switch saved (off)** or **Switch saved (on)** to find plugins where one tested switch survived a restart. **Switch problems** shows failed or inconclusive trials. Some editors appear only after the plugin starts. A switch saved while on does not guarantee the same setting works while off. Check the filename, GitHub project and revision below the list.

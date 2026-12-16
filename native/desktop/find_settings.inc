@@ -106,6 +106,8 @@
             offer(2,kPluginFolder,L"Open plugins folder",L"directory");
             offer(kDiscover,kStoreBrowse,L"Browse BetterDiscord",L"bd themes plugins");
             offer(kDiscover,kStoreVencord,L"Browse Vencord",L"vc plugins");
+            offer(kDiscover,kStoreBackup,L"Find Vencord plugins from backup",L"restore enabled list settings json");
+            offer(kDiscover,kStoreLocal,L"Find on this PC",L"local libraries migrate existing BetterDiscord Vencord CSS settings");
             offer(kDiscover,kStoreFolder,L"Import folder",L"plugins themes");
             offer(kDiscover,kStorePreferences,L"Import plugin settings",L"preferences");
             offer(3,kScan,L"Find Phoenix",L"scan detect Discord");

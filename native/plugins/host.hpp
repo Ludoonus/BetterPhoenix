@@ -163,6 +163,11 @@ public:
     // One error per file, empty on success. Never starts a plugin.
     std::vector<std::wstring> installReviewed(const std::vector<ScriptSnapshot>& files);
     std::wstring installArchive(PluginArchive& archive, size_t index);
+    struct ArchiveChoice {
+        size_t index{};
+        std::wstring name;
+    };
+    std::vector<std::wstring> installReviewed(PluginArchive& archive, const std::vector<ArchiveChoice>& choices);
     fs::path archiveScript(const std::wstring& id);
     bool reload(const std::wstring& id);
     void stopAll();
@@ -188,7 +193,8 @@ public:
 private:
     bool loadModule(const std::wstring& id, bool settingsOnly);
     std::wstring installInput(const fs::path& source, bool undoRemoval, PluginArchive* archive, size_t index,
-                              const ScriptSnapshot* snapshot=nullptr, std::vector<PluginInfo>* inventory=nullptr);
+                              const ScriptSnapshot* snapshot=nullptr, std::vector<PluginInfo>* inventory=nullptr,
+                              const std::wstring* reviewedName=nullptr);
     struct Impl;
     Impl* impl_;
     std::function<HWND()> resolver_;

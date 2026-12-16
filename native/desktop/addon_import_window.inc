@@ -61,6 +61,9 @@
                     bp::plugin_preferences::inspect(workspace,files,plugins));
             });
     }
+    bool reviewingVencord() const {
+        return importReview_ && !importReview_->empty() && importReview_->front().vencord.has_value();
+    }
     bool reviewingPreferences() const {
         return importReview_ && !importReview_->empty() && importReview_->front().settingsSource;
     }
@@ -113,6 +116,7 @@
         for (const auto& item:*importReview_) {
             auto label=item.name+L"   ·   "+item.type()+L"   ·   "+item.file.filename().wstring();
             if (!item.ready()) label+=L"   ·   "+item.issue;
+            else if (item.vencord) label+=L"   ·   "+item.vencord->label;
             if (item.settings) label+=L"   ·   "+std::to_wstring(item.settings->count)+L" to import";
             const auto index=SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
             if (index<0) {
@@ -121,7 +125,7 @@
             }
         }
         SendMessageW(list,LB_SETCARETINDEX,0,FALSE);
-        selectImports(kImportAll);
+        selectImports(reviewingVencord() ? 0 : kImportAll);
         layout();
         SetFocus(list);
     }
@@ -150,10 +154,15 @@
             const auto& item=(*importReview_)[i];
             if (item.ready()) ++ready;
             const bool was=SendMessageW(list,LB_GETSEL,i,0)>0;
-            const bool selected=item.ready() && (action==kImportAll || (action==kImportList && was));
+            const bool recommended=action==0 && item.vencord && item.vencord->passed;
+            const bool selected=item.ready() && (recommended || action==kImportAll || (action==kImportList && was));
             if (was!=selected) SendMessageW(list,LB_SETSEL,selected,i);
             if (!selected) continue;
-            if (item.settings) importSelection_.settings.push_back(item.settings);
+            if (item.vencord) {
+                importSelection_.archive=item.vencord->source;
+                importSelection_.entries.push_back({item.vencord->index,item.name});
+                importSelection_.scriptRows.push_back(i);
+            } else if (item.settings) importSelection_.settings.push_back(item.settings);
             else if (item.theme) importSelection_.themes.push_back(item.theme);
             else {
                 importSelection_.scripts.push_back(item.script);
@@ -167,6 +176,7 @@
         const auto count=importSelection_.size();
         SetWindowTextW(control(kImportCommit),count ? (L"Import "+std::to_wstring(count)).c_str() : L"Import");
         if (!importError_.empty()) setMessage(importError_,true);
+        else if (reviewingVencord()) setMessage(ready ? L"Select originals to install. They will stay off." : L"No new plugins to install.");
         else if (reviewingPreferences()) setMessage(ready ? L"Only import backups you trust. Plugins stay off." : L"No new settings to import.");
         else setMessage(ready ? L"Original files stay in place." : L"No new add-ons to import.");
         refreshEnabled();
@@ -177,6 +187,14 @@
         selectImports(kImportList);
         if (!importSelection_.size() || !importError_.empty()) return;
         installingAddons_=true;
+        if (reviewingVencord()) {
+            startJob(ResultKind::InstallAddons,L"Installing the selected Vencord plugins...",
+                [workspace=workspace_,archive=importSelection_.archive,choices=importSelection_.entries](Result& result) {
+                    bp::PluginHost installer(workspace);
+                    result.installErrors=installer.installReviewed(*archive,choices);
+                });
+            return;
+        }
         if (reviewingPreferences()) {
             startJob(ResultKind::InstallAddons,L"Importing plugin settings...",
                 [workspace=workspace_,selection=importSelection_.settings,plugins=pluginList_](Result&) {
@@ -203,6 +221,7 @@
                 L"Settings imported for "+std::to_wstring(count)+L" plugins. They are still off.");
             return;
         }
+        const bool vencord=reviewingVencord();
         const auto themes=importSelection_.themes.size();
         const auto selected=importSelection_.size();
         size_t failed=0;
@@ -225,7 +244,7 @@
         SetFocus(control(themes ? kLayerList : kPluginList));
         if (failed) setMessage(std::to_wstring(failed)+L" skipped. "+firstError,true);
         else setMessage(std::to_wstring(selected)+L" imported. "+
-            (themes ? L"Save and apply to keep your themes." : L"Choose a plugin to enable it."));
+            (themes ? L"Save and apply to keep your themes." : vencord ? L"Plugins are off. Import settings from Discover." : L"Choose a plugin to enable it."));
     }
     void drawImport(const DRAWITEMSTRUCT& item,bool selected,bool focused) {
         const auto bounds=item.rcItem;
@@ -250,14 +269,16 @@
         text(item.hDC,row.name,name,strong_,ready?palette_.text:palette_.muted);
         text(item.hDC,row.file.filename().wstring(),detail,small_,palette_.muted);
         const auto summary=row.settings ? std::to_wstring(row.settings->count)+(row.settings->count==1 ? L" setting" : L" settings") :
-            ready ? std::wstring(row.type()) : row.issue;
+            ready ? (row.vencord ? row.vencord->label : std::wstring(row.type())) : row.issue;
         text(item.hDC,summary,kind,small_,ready ? row.theme ? palette_.secondary : palette_.accent : palette_.muted,
              DT_RIGHT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
         if (focused) DrawFocusRect(item.hDC,&bounds);
     }
     void paintImport(HDC dc,int left,int content) {
-        const auto plugins=importSelection_.scripts.size(), themes=importSelection_.themes.size();
-        const auto summary=std::to_wstring(plugins)+(plugins==1 ? L" plugin" : L" plugins")+L"   ·   "+
+        const auto plugins=importSelection_.scripts.size()+importSelection_.entries.size(), themes=importSelection_.themes.size();
+        const auto summary=reviewingPreferences() || reviewingVencord() ?
+            std::to_wstring(importSelection_.size())+L" selected" :
+            std::to_wstring(plugins)+(plugins==1 ? L" plugin" : L" plugins")+L"   ·   "+
             std::to_wstring(themes)+(themes==1 ? L" theme" : L" themes");
         text(dc,summary,rect(left+209,height_-190,content-209,36),strong_,palette_.text,DT_SINGLELINE|DT_RIGHT|DT_VCENTER);
         const auto index=static_cast<size_t>(SendMessageW(control(kImportList),LB_GETCARETINDEX,0,0));
@@ -265,5 +286,7 @@
             const auto& row=(*importReview_)[index];
             label(dc,row.details(),left,height_-140,content,23);
         }
-        label(dc,L"New add-ons start disabled. Use Save and apply to keep themes.",left,height_-114,content,23);
+        label(dc,reviewingVencord() ? L"Plugins install disabled. Use Import settings separately for their preferences." :
+            reviewingPreferences() ? L"Existing values stay in place. Your plugins stay off." :
+            L"New add-ons start disabled. Use Save and apply to keep themes.",left,height_-114,content,23);
     }

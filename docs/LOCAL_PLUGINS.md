@@ -136,6 +136,8 @@ Install **ShikiCodeblocks** from the same list and choose **Configure**. The ori
 
 ## Import plugin preferences
 
+To move several original Vencord plugins together, [restore a plugin list](GETTING_STARTED.md#restore-a-vencord-plugin-list) before copying options.
+
 Install the plugin and leave it off. Use [Discover → Import settings…](GETTING_STARTED.md#import-plugin-settings) for selected files. BetterPhoenix accepts [BetterDiscord plugin config files](https://github.com/BetterDiscord/BetterDiscord/blob/main/src/betterdiscord/stores/json.ts), Vencord settings files and [Vencord JSON backups](https://github.com/Vendicated/Vencord/blob/main/src/api/SettingsSync/offline.ts). Plugin switches, shortcut permissions and global client settings stay unchanged.
 
 BetterDiscord values are added as missing top-level `BdApi.Data` keys in the installed plugin’s store. A Vencord plugin’s saved options form one record, so an existing record skips that plugin. If a selected key changes after review, the manager cancels the whole write. Review the files again to see the new matches.

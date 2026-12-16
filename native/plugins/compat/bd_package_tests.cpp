@@ -143,7 +143,16 @@ int main(int argc, char** argv) try {
     static_assert(!TurnBudget::exhausted(1,100,600100,true,16));
     static_assert(TurnBudget::exhausted(1,100,600100,true,17));
     static_assert(TurnBudget::exhausted(1,100,600100,false,1));
-    static_assert(TurnBudget::exhausted(100,100,600100,true,1));
+    // A hosted Windows run reached the fifth interrupt 650 ms late
+    // after 109 ms on CPU. It must finish a small dialog, but it cannot
+    // extend regular events, a long-running script or a second deadline.
+    static_assert(!TurnBudget::exhausted(100,100,600100,true,1));
+    static_assert(!TurnBudget::exhausted(650,100,1090100,true,5));
+    static_assert(TurnBudget::exhausted(650,100,1090100,false,5));
+    static_assert(TurnBudget::exhausted(650,100,1090100,true,17));
+    static_assert(!TurnBudget::exhausted(1099,100,1500099,true,16));
+    static_assert(TurnBudget::exhausted(1100,100,100,true,1));
+    static_assert(TurnBudget::exhausted(650,100,1500100,true,1));
     static_assert(TurnBudget::exhausted(0,100,99,true,1));
     static_assert(TurnBudget::exhausted(0,100,~ULONGLONG{0},true,1));
     // Simulate the fixed trailer of a Git-generated ZIP without depending on Git.
