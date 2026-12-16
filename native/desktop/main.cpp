@@ -358,6 +358,8 @@ struct Result {
     std::optional<bp::theme_report::Report> comparison;
     bp::repository::Catalog catalog;
     bp::store::Catalog store;
+    const bp::store::Assessment* storeTarget{};
+    const bp::repository::Assessment* repositoryTarget{};
     std::shared_ptr<bp::addon_import::Review> addons;
     std::optional<bp::theme_source::Sheet> folderTheme;
     std::vector<std::wstring> installErrors;
@@ -1869,7 +1871,8 @@ private:
                 const auto id=selected ? selected->id : std::string{};
                 SendMessageW(control(kStoreList),LB_RESETCONTENT,0,0);
                 store_=std::move(result->store);
-                showStore(id);
+                if (result->storeTarget) showStoreListing(*result->storeTarget);
+                else showStore(id);
                 break;
             }
             case ResultKind::StoreFile:
@@ -1899,6 +1902,7 @@ private:
                 setMessage(catalog.fromCache ? L"Opened the verified copy on this PC." :
                            catalog.saved ? L"Verified the Vencord source from GitHub. Available offline." :
                            L"Verified the Vencord source. Could not keep an offline copy.");
+                if (result->repositoryTarget) selectCatalogPlugin(*result->repositoryTarget);
                 // A download may finish after the user has switched back to
                 // Discord. Never activate the manager just to focus search.
                 if (GetForegroundWindow()==hwnd_) SetFocus(control(kPluginSearch));
@@ -3263,7 +3267,29 @@ private:
                 throw std::runtime_error("Couldn't save Vencord controls. Check the data folder and try again.");
         });
     }
-    void browseRepository() {
+    void selectCatalogPlugin(const bp::repository::Assessment& target) {
+        const auto it=std::find_if(catalog_.begin(),catalog_.end(),[&](const auto& item) {
+            return item.assessment.folder==target.folder;
+        });
+        const auto list=control(kPluginList);
+        const auto name=it==catalog_.end() ? std::wstring(target.folder.begin(),target.folder.end()) : it->name;
+        SendMessageW(control(kCatalogFilter),CB_SETCURSEL,0,0);
+        SetWindowTextW(control(kPluginSearch),name.substr(0,128).c_str());
+        refreshArchive();
+        // The sorted result row is not the archive entry number.
+        LRESULT selection=LB_ERR;
+        if (it!=catalog_.end()) {
+            const auto wanted=std::distance(catalog_.begin(),it);
+            const auto size=SendMessageW(list,LB_GETCOUNT,0,0);
+            for (LRESULT row=0;row<size;++row)
+                if (SendMessageW(list,LB_GETITEMDATA,row,0)==wanted) { selection=row; break; }
+        }
+        SendMessageW(list,LB_SETCURSEL,static_cast<WPARAM>(selection),0);
+        refreshEnabled();
+        if (selection==LB_ERR)
+            setMessage(L"That plugin is unavailable in this catalog. Try a different search.",true);
+    }
+    void browseRepository(const bp::repository::Assessment* target=nullptr) {
         if (browsing_) {
             cancelLinks_.store(true);
             setMessage(L"Cancelling...");
@@ -3273,7 +3299,8 @@ private:
         if (page_!=2 || archive_ || !optionsId_.empty() || busy_ || closing_ || updateRestarting_) return;
         browsing_=true;
         cancelLinks_.store(false);
-        startJob(ResultKind::Repository,L"Opening the Vencord source...",[this](Result& result) {
+        startJob(ResultKind::Repository,L"Opening the Vencord source...",[this,target](Result& result) {
+            result.repositoryTarget=target;
             result.catalog=bp::repository::browse(model_,cancelLinks_,[this](const auto& source,size_t limit) {
                 return bp::linked_css::Download(cancelLinks_)(source,limit);
             });

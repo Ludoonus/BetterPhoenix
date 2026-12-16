@@ -29,6 +29,7 @@ struct Assessment {
     Result result;
     Panel panel;
     Trial off,on;
+    std::wstring_view name{};
 };
 #include "community_catalog.hpp"
 
@@ -77,7 +78,8 @@ inline const wchar_t* panelLabel(Panel panel) {
 // A passed switch means a single real setting survived worker restart.
 // Never infer startup or broad preferences support from the interaction.
 inline std::wstring editorNote(Panel panel,Trial off,Trial on) {
-    std::wstring text=panelLabel(panel);
+    const bool liveOnly=off==Trial::untested && on!=Trial::untested;
+    std::wstring text=liveOnly ? L"No controls while off" : panelLabel(panel);
     const auto note=[&](const wchar_t* value) {
         if (!text.empty()) text+=L" · ";
         text+=value;
@@ -88,6 +90,7 @@ inline std::wstring editorNote(Panel panel,Trial off,Trial on) {
         else if (off==Trial::reset) note(L"Switch reset while off");
         else if (off==Trial::unconfirmed) note(L"Switch failed test while off");
         if (on==Trial::saved) note(L"One switch saved while on");
+        else if (on==Trial::noSwitch && liveOnly) note(L"Opened while on. No switch tested");
         else if (on==Trial::reset) note(L"Switch reset while on");
         else if (on==Trial::unconfirmed) note(L"Switch failed test while on");
     }
@@ -132,6 +135,14 @@ struct Listing {
 struct Catalog {
     std::vector<Listing> entries;
     size_t skipped{};
+    const Listing* find(const Assessment& target) const {
+        // A renamed item may still be right, but a recycled label or a
+        // different type must never select something else for review.
+        const auto id=std::to_string(target.id);
+        for (const auto& item:entries)
+            if (item.id==id && item.theme==target.theme) return &item;
+        return nullptr;
+    }
 };
 
 // Identity and origin come from the immutable source URL. Labels are

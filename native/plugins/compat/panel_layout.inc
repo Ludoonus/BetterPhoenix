@@ -45,7 +45,15 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage) => {
         ["--background-secondary","--background-base-lower"],
         ["--background-tertiary","--background-base-lowest"],
         ["--background-floating","--background-surface-high"],
-        ["--brand-experiment","--brand-500"]
+        ["--brand-experiment","--brand-500"],
+        ["--input-background","--input-background-default"],
+        ["--background-modifier-hover","--background-mod-subtle"],
+        ["--background-modifier-active","--background-mod-normal"],
+        ["--background-modifier-selected","--background-mod-strong"],
+        ["--button-filled-brand-background","--control-primary-background-default"],
+        ["--button-filled-brand-background-hover","--control-primary-background-hover"],
+        ["--button-secondary-background","--control-secondary-background-default"],
+        ["--button-secondary-background-hover","--control-secondary-background-hover"]
     ]) {
         colorPeer[older]=current;
         colorPeer[current]=older;
@@ -78,7 +86,6 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage) => {
         alias("--background-floating", "--card-background-default", "--control-secondary-background-default");
         alias("--brand-500", "--control-primary-background-default", "--text-link");
         const brand = palette["--brand-500"];
-        mirrorPalette(defaults);
         if (brand) {
             const rgb = brand.slice(1,7).match(/../g).map(hex => parseInt(hex,16));
             const light = rgb[0]*299 + rgb[1]*587 + rgb[2]*114 > 145000;
@@ -86,6 +93,7 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage) => {
             defaults["--control-primary-text-default"] = defaults["--control-primary-text-hover"] =
                 light ? "#111214" : "#ffffff";
         }
+        mirrorPalette(defaults);
     }
     let sheet, userSheet, rules, hoverSelectors, hits = [], hover, popupRoot, styleRoot;
     // The open path holds the parent menu items, never plugin actions.
@@ -163,12 +171,12 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage) => {
     const controlIds = new WeakMap();
     let nextControlId = 1, focused = null;
     const menuCss = [
-        ".bp-menu{background:#242429;padding:8px;border-radius:10px;color:#f2f3f5;font-size:14px;}",
+        ".bp-menu{background:var(--background-floating,var(--background-base-low));padding:8px;border-radius:10px;color:var(--text-strong);font-size:14px;}",
         ".bp-menu-item{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:5px;}",
-        ".bp-menu-item:hover{background:#3b3b43;color:#ffffff;}",
-        ".bp-menu-hint{font-size:12px;color:#b5bac1;}",
+        ".bp-menu-item:hover{background:var(--background-mod-subtle,#3b3b43);color:var(--interactive-icon-hover);}",
+        ".bp-menu-hint{font-size:12px;color:var(--text-subtle);}",
         ".bp-menu-control{padding:8px 10px 4px;}",
-        ".bp-menu-separator{height:1px;background:#ffffff22;margin:4px 6px;}"
+        ".bp-menu-separator{height:1px;background:var(--background-modifier-accent,var(--border-subtle));margin:4px 6px;}"
     ].join("\n");
     const sides = ["top", "right", "bottom", "left"];
 )panel"

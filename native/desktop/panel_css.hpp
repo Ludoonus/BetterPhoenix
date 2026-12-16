@@ -19,6 +19,26 @@ struct SelectorReader {
     // A selector that depends on an app-specific class or ID cannot
     // participate in the generic control fallback of a large theme.
     bool classBound{};
+    bool nativeRole{};
+    bool collecting{};
+
+    // The native matcher maps CSS module classes to the corresponding
+    // host role. An unavailable class anywhere in the selector still
+    // excludes it from the fallback, including inside :not() or :has().
+    static bool control(std::string_view token,bool prefix) {
+        const auto delimiter=token.find('_');
+        if (delimiter==std::string_view::npos) return false;
+        const auto suffix=token.substr(delimiter+1);
+        if (prefix ? (!suffix.empty() && suffix!="_") : suffix.size()!=6) return false;
+        static constexpr std::string_view roles[]={
+            "bar","barFill","button","channel","checkbox","closeButton","connection","controlItem",
+            "description","dialog","divider","field","fieldset","footer","grabber","header","heading",
+            "hint","inner","input","item","loading","menu","modal","notice","panels","ping",
+            "rtcConnectionStatus","selected","separator","slider","stack","subtitle","switch","tab",
+            "tabs","title","voiceStatus"
+        };
+        return std::binary_search(std::begin(roles),std::end(roles),token.substr(0,delimiter));
+    }
 
     bool eat(char c) {
         if (text.empty() || text.front()!=c) return false;
@@ -39,19 +59,32 @@ struct SelectorReader {
         space();
         const auto key=word();
         if (key.empty()) return false;
-        if (key=="class" || key=="id") classBound=true;
+        const bool sensitive=key=="class" || key=="id";
         space();
-        if (eat(']')) return true;
+        if (eat(']')) {
+            if (sensitive) classBound=true;
+            return true;
+        }
+        const bool prefix=key=="class" && (text.starts_with("^=") || text.starts_with("*="));
         if (text.find_first_of("*^$~|")==0) text.remove_prefix(1);
         if (!eat('=')) return false;
         space();
+        std::string_view value;
         if (!text.empty() && (text.front()=='\'' || text.front()=='"')) {
             const char quote=text.front();
             text.remove_prefix(1);
             const auto end=text.find(quote);
             if (end==text.npos || text.substr(0,end).find_first_of("\\\r\n\f")!=text.npos) return false;
+            value=text.substr(0,end);
             text.remove_prefix(end+1);
-        } else if (word().empty()) return false;
+        } else {
+            value=word();
+            if (value.empty()) return false;
+        }
+        if (sensitive) {
+            if (collecting && prefix && control(value,true)) nativeRole=true;
+            else classBound=true;
+        }
         if (space() && (eat('i') || eat('I') || eat('s') || eat('S'))) space();
         return eat(']');
     }
@@ -115,8 +148,12 @@ struct SelectorReader {
                     text.remove_prefix(1);
                     const auto token=word();
                     if (token.empty()) return false;
-                    if (id || (token!="theme-dark" && token!="theme-light" && token!="theme-darker" &&
-                               token!="theme-midnight")) classBound=true;
+                    if (id) classBound=true;
+                    else if (token!="theme-dark" && token!="theme-light" && token!="theme-darker" &&
+                             token!="theme-midnight") {
+                        if (collecting && control(token,false)) nativeRole=true;
+                        else classBound=true;
+                    }
                 } else if (!first || (!eat('*') && word().empty())) return false;
                 first=false;
             }
@@ -127,14 +164,18 @@ struct SelectorReader {
         }
     }
 };
-inline bool selector(std::string_view s,bool genericOnly=false) {
+inline bool selector(std::string_view s,bool genericOnly=false,bool* nativeRole=nullptr) {
     SelectorReader reader{s};
-    return s.size()<=512 && reader.chain(0) && reader.text.empty() && (!genericOnly || !reader.classBound);
+    reader.collecting=nativeRole!=nullptr;
+    if (s.size()>512 || !reader.chain(0) || !reader.text.empty() || (genericOnly && reader.classBound)) return false;
+    if (nativeRole) *nativeRole=reader.nativeRole;
+    return true;
 }
 
 // Pseudo-elements are terminal stylesheet targets. Never broaden DOM
 // queries or navigation selectors to include the generated boxes.
-inline bool styleSelector(std::string_view s,bool genericOnly=false) {
+inline bool styleSelector(std::string_view s,bool genericOnly=false,bool* nativeRole=nullptr) {
+    if (nativeRole) *nativeRole=false;
     if (s.size()>512) return false;
     for (std::string_view suffix : {"::placeholder","::-webkit-input-placeholder","::-moz-placeholder",
                                     "::before","::after",":before",":after"}) {
@@ -142,10 +183,10 @@ inline bool styleSelector(std::string_view s,bool genericOnly=false) {
         s.remove_suffix(suffix.size());
         if (s.empty()) return true;
         if (std::string_view(" \t\r\n\f>+~").find(s.back())!=s.npos)
-            return selector(std::string(s)+"*",genericOnly);
-        return selector(s,genericOnly);
+            return selector(std::string(s)+"*",genericOnly,nativeRole);
+        return selector(s,genericOnly,nativeRole);
     }
-    return selector(s,genericOnly);
+    return selector(s,genericOnly,nativeRole);
 }
 
 inline bool length(std::string_view v) {

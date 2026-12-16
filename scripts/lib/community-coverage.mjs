@@ -255,8 +255,13 @@ function reportRows(text, header, entries) {
 // configure a disabled plugin but does not supply the library at startup.
 export function switchModes(row) {
   if (row.panel === 'library-controls') return ['disabled'];
-  if (row.panel !== 'controls' || row.mentions !== '-') return [];
-  return row.stage === 'completed' ? ['disabled', 'running'] : ['disabled'];
+  if (row.mentions !== '-') return [];
+  const modes = [];
+  if (row.panel === 'controls') modes.push('disabled');
+  // Some plugins initialize their UI in start(). A disabled editor is
+  // neither a prerequisite for nor evidence of a working live editor.
+  if (row.stage === 'completed' && row.settings === 'declared') modes.push('running');
+  return modes;
 }
 
 const outcomes = new Set(['persisted', 'no-switch', 'rejected', 'unavailable', 'layout', 'state', 'focus',
@@ -266,8 +271,9 @@ export const isSwitchOutcome = value => outcomes.has(value);
 
 export function switchTable(rows) {
   const lines = ['id\tname\tsha256\tdisabled\trunning'];
-  for (const { id, name, sha256, disabled, running = '-' } of rows) {
-    if (!outcomes.has(disabled) || (running !== '-' && !outcomes.has(running)))
+  for (const { id, name, sha256, disabled = '-', running = '-' } of rows) {
+    if ((disabled === '-' && running === '-') || (disabled !== '-' && !outcomes.has(disabled)) ||
+        (running !== '-' && !outcomes.has(running)))
       throw Error('Unknown switch result.');
     lines.push([id, name, sha256, disabled, running].join('\t'));
   }
@@ -283,7 +289,8 @@ function switchResults(text, plugins, tests) {
     const modes = switchModes(test);
     if (!modes.length) continue;
     const { id, sha256, disabled, running } = rows[i++];
-    if (sha256 !== eligible[i-1].sha256 || !outcomes.has(disabled) ||
+    if (sha256 !== eligible[i-1].sha256 ||
+        (modes.includes('disabled') ? !outcomes.has(disabled) : disabled !== '-') ||
         (modes.includes('running') ? !outcomes.has(running) : running !== '-'))
       throw Error('Outdated switch trial.');
     tested.set(id, [disabled, running]);
@@ -309,7 +316,14 @@ export function communityHeader(manifest, coverage, runtime, switches) {
   const stages = { evaluate: 'failed', contract: 'failed', start: 'failed',
     waiting: 'waiting', completed: 'started', stop: 'cleanup' };
   let next = 0;
-  const entries = sources.map(({ id, type, url }, i) => {
+  // Names are display data. Emit fixed-width UTF-16 escapes only so a
+  // quote, backslash or non-ASCII name cannot change the generated header.
+  const wideName = name => {
+    if (typeof name !== 'string' || name.length > 128 || !name.trim() || /[\u0000-\u001f\u007f]/.test(name))
+      throw Error('Invalid catalog display name.');
+    return 'L"' + name.split('').map(ch => '\\x' + ch.charCodeAt(0).toString(16).padStart(4, '0')).join('') + '"';
+  };
+  const entries = sources.map(({ id, type, url, name }, i) => {
     const row = results[i];
     const link = new URL(url);
     if (url !== link.href || !/^\/(?:[a-z0-9._()+/-]|%20)+$/i.test(link.pathname))
@@ -331,7 +345,7 @@ export function communityHeader(manifest, coverage, runtime, switches) {
     }
     const [disabled, running] = trials.get(String(id)) ?? [];
     return { id, line: '    {' + id + ', "' + link.pathname + '", ' + theme + ', Result::' + state +
-      ', Panel::' + panel + ', Trial::' + trial(disabled) + ', Trial::' + trial(running) + '},' };
+      ', Panel::' + panel + ', Trial::' + trial(disabled) + ', Trial::' + trial(running) + ', ' + wideName(name) + '},' };
   });
   entries.sort((a, b) => a.id - b.id);
   return ['inline constexpr Assessment assessments[] = {', ...entries.map(e => e.line), '};', ''].join('\n');

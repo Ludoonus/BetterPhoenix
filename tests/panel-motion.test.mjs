@@ -82,6 +82,69 @@ test('personal colors override root declarations, leave local colors intact and 
   assert.deepEqual(fill(3), [0xbbaadd, 0x123456]);
 });
 
+test('old and new names style controls in either direction and remain independent when both are given', () => {
+  const pairs = [
+    ['input-background','input-background-default'],
+    ['background-modifier-hover','background-mod-subtle'],
+    ['background-modifier-active','background-mod-normal'],
+    ['background-modifier-selected','background-mod-strong'],
+    ['button-filled-brand-background','control-primary-background-default'],
+    ['button-filled-brand-background-hover','control-primary-background-hover'],
+    ['button-secondary-background','control-secondary-background-default'],
+    ['button-secondary-background-hover','control-secondary-background-hover']
+  ];
+  for (const [old, current] of pairs) for (const [a,b] of [[old,current],[current,old]]) {
+    const rule = '.entry{height:20px;background:var(--'+b+')}';
+    const panel = create(':root{--'+a+':#8c4de1}'+rule,{className:'entry'});
+    const fill = n => panel.paint(n)[1][0][5] & 0xffffff;
+    assert.equal(fill(0),0x8c4de1,a);
+    const sheet=panel.document.head.childNodes[0];
+    sheet.textContent += '.entry{--'+b+':#1642b0;--'+a+':#123456}';
+    assert.equal(fill(1),0x1642b0,b);
+    sheet.textContent = '.entry{--'+a+':#108066}'+rule;
+    assert.equal(fill(2),0x108066,'local '+b);
+    sheet.textContent = ':root{--'+a+':#a1b2c3}'+rule;
+    assert.equal(fill(3),0xa1b2c3,'restored '+a);
+  }
+});
+
+test('shared control roles match theme selectors without mutating class lists or public queries', () => {
+  const engine=runInNewContext(source(matcher)+'\ncreateSelectorEngine');
+  const root={nodeType:1,tagName:'BODY'};
+  const control={nodeType:1,parentNode:root,tagName:'DIV',className:'bp-menu-item live'};
+  root.childNodes=[control];
+  const start=styles=>engine(()=>root,()=>null,()=>false,styles);
+  const style=start(true), dom=start(false);
+  const checks=[
+    ['bp-menu-item','item'], ['bp-menu-separator','separator'], ['bp-dialog','modal'],
+    ['bp-dialog-title','title'], ['bp-dialog-footer','footer'], ['bp-notice-action','button'],
+    ['bd-switch','switch'], ['bd-setting-note','description'], ['bp-tab-selected','selected']
+  ];
+  const rules=checks.map(([,role])=>style.compile('.'+role+'__ab123'));
+  const index=style.index([...rules,...Array.from({length:70},(_,i)=>style.compile('.other'+i))]);
+  for (const [i,[name,role]] of checks.entries()) {
+    control.className=name+' own';
+    for(const sel of ['.'+role+'__ab123','[class^="'+role+'_"]','[class*="'+role+'__"]']) {
+      assert.equal(style.query(sel)(control),true,sel);
+      assert.equal(dom.query(sel)(control),false,sel);
+    }
+    assert.equal(index(control).includes(rules[i]),true,name);
+    assert.equal(control.className,name+' own');
+    control.className='own '+name;
+    assert.equal(style.query('[class^="'+role+'_"]')(control),false);
+    assert.equal(style.query('[class*="'+role+'_"]')(control),true);
+    control.className='own';
+    assert.equal(index(control).includes(rules[i]),false);
+  }
+  control.className='bp-field-entry';
+  for (const tag of ['INPUT','TEXTAREA','BUTTON']) {
+    control.tagName=tag;
+    assert.equal(style.query('.input__abcde')(control),tag!=='BUTTON');
+  }
+  control.className='item__312ab';
+  assert.equal(style.query('.item__ab123')(control),false,'unrelated original hashes stay distinct');
+});
+
 test('flex children inherit wrapping in cascade order and grow the enclosing button', () => {
   const paint = css => {
     const label={tagName:'TIME', textContent:'A long label in a small panel', childNodes:[]};
@@ -474,6 +537,37 @@ test('grouped attributes respect CSS specificity and do not split quoted commas 
     '.chosen:not(.inactive,:unsupported)', '.chosen:not(.missing,)', '.chosen:not(> .chosen)',
     '.chosen:is(.chosen,:unknown)', '.chosen:is(.chosen >)', '.chosen:is()'])
     assert.equal(height([css[0], selector+'{height:95px}']), 30, selector);
+});
+
+test('a theme recolors real menu surfaces and hover without moving the original target', () => {
+  const node = (role, className, children=[], props={}) => {
+    const item={nodeType:1,tagName:'DIV',role,className,childNodes:children,...props};
+    for (const child of children) child.parentNode=item;
+    return item;
+  };
+  const chosen=[];
+  const action=node('menuitem','bp-menu-item',[],{onclick:()=>chosen.push(1),style:{height:'32px'}});
+  const separator=node('separator','bp-menu-separator');
+  const menu=node('menu','bp-menu',[action,separator]);
+  const style={tagName:'STYLE',textContent:':root{--background-floating:#182744;'+
+    '--background-modifier-hover:#3863cd;--background-modifier-accent:#ea9766}'};
+  const document={popup:menu,head:{childNodes:[style]}};
+  const popup=runInNewContext(source(layout),{document,window:{innerWidth:1280,innerHeight:720}})();
+  const paint=()=>popup.paint(256,true);
+  const fills=ops=>Array.from(ops).filter(op=>op[0]===0).map(op=>op[5]&0xffffff);
+  const [,first,boxes]=paint();
+  assert.ok(fills(first).includes(0x182744),'menu background');
+  assert.ok(fills(first).includes(0xea9766),'separator');
+  const [x,y]=boxes[0];
+  popup.event(x+2,y+2,'hover');
+  const [,second,targets]=paint();
+  assert.ok(fills(second).includes(0x3863cd),'hover color');
+  assert.deepEqual([...boxes[0]].slice(0,4),[...targets[0]].slice(0,4));
+  style.textContent='';
+  const originals=fills(paint()[1]);
+  for (const n of [0x182744,0xea9766,0x3863cd]) assert.equal(originals.includes(n),false);
+  popup.event(0,0,'enter');
+  assert.deepEqual(chosen,[1]);
 });
 
 test('popup menus isolate nested actions across pointer, keyboard and dismissal', () => {

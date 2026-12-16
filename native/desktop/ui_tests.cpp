@@ -736,6 +736,18 @@ void searchSettings(const OwnedApp& app,const wchar_t* term) {
     if (count!=(std::wstring_view(term)==L"Edit Quick CSS" ? 2 : 1) || !IsWindowEnabled(control(app,890)))
         throw std::runtime_error("Find matches for "+utf8(term)+" = "+std::to_string(count));
 }
+void searchListing(OwnedApp& app,const wchar_t* term,const wchar_t* name,const wchar_t* section,const wchar_t* status) {
+    searchSettings(app,term);
+    const auto list=control(app,888);
+    const auto count=send(list,LB_GETTEXTLEN,0);
+    require(count>0 && count<2048 && send(list,LB_GETCURSEL)==0,"Missing accessible search result");
+    std::wstring line(static_cast<size_t>(count)+1,wchar_t{});
+    require(send(list,LB_GETTEXT,0,reinterpret_cast<LPARAM>(line.data()))==count,"Could not read the result label");
+    if (!line.starts_with(name) || line.find(section)==line.npos || line.find(status)==line.npos ||
+        text(control(app,890))!=L"View catalog")
+        throw std::runtime_error("Missing catalog source, status or action for "+utf8(term)+": "+utf8(line.c_str()));
+}
+
 void verifyFindSettings(OwnedApp& app,const Model& model) {
     const auto saved=model.load().quickCss;
     searchSettings(app,L"Edit Quick CSS");
@@ -760,6 +772,14 @@ void verifyFindSettings(OwnedApp& app,const Model& model) {
         "Escape did not restore focus to the editor or the Find button");
     require(text(css)==draft,"Find replaced the unsaved editor text");
     require(model.load().quickCss==saved,"Find wrote unsaved CSS to disk");
+    searchListing(app,L"bEtTeRDiscord radial-status",L"RadialStatus",L"BetterDiscord theme",L"Partial");
+    click(app,889);
+    searchListing(app,L"bd permissions viewer",L"PermissionsViewer",L"BetterDiscord plugin",L"Waiting");
+    click(app,889);
+    searchListing(app,L"Vencord copy user urls",L"CopyUserURLs",L"Vencord plugin",L"Local draft");
+    require(PostMessageW(query,WM_KEYDOWN,VK_ESCAPE,1)!=FALSE,"Close the offline catalog search");
+    wait(app,[&]{return IsWindowVisible(css) && !IsWindowVisible(query);},"Catalog search did not return to the editor");
+    require(text(css)==draft && model.load().quickCss==saved,"Browsing names changed the active Quick CSS draft");
     searchSettings(app,L"automatic Updates");
     require(PostMessageW(query,WM_KEYDOWN,VK_RETURN,1)!=FALSE,"Open find result with Enter");
     wait(app,[&]{return IsWindowVisible(control(app,800)) && focusIn(app,800);},"Find missed automatic updates");
@@ -1722,6 +1742,14 @@ void verifyVencordZip(const fs::path& exe) {
     const Model cached(folder/L"data");
     require(cached.cacheRepository(pluginBytes(folder/L"Vencord.zip")),"Could not stage the original catalog fixture");
     launch(app,exe);
+    searchListing(app,L"vc copy user urls",L"CopyUserURLs",L"Vencord plugin",L"Local draft");
+    click(app,890);
+    wait(app,[&]{return IsWindowVisible(control(app,826));},"Find did not open the cached provider",20000);
+    require(text(control(app,700)).find(L"copy on this PC")!=std::wstring::npos &&
+        text(control(app,813))==L"CopyUserURLs" && send(control(app,810),LB_GETCURSEL)==0 &&
+        IsWindowEnabled(control(app,826)) && workers(app,exe).empty() && !fs::exists(file),
+        "Opening a search result must only select the correct original in the verified offline archive");
+    click(app,827);
     openRepository(app,exe,true);
     click(app,826);
     const auto browserModule=pluginBytes(file);

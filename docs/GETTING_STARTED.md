@@ -10,7 +10,9 @@ Download the precompiled Windows app, extract it, and open BetterPhoenix. See [C
 4. In Discord, open the **User Settings** gear. Choose **BetterPhoenix** beside the close button. Use the tabs for **Appearance**, **Background**, **Themes**, **Quick CSS**, **Plugins**, **Discover**, **Client** and **Updates**. **Back to Discord** returns to the underlying settings page.
 5. If Discord was already running, plugin settings are available immediately. For live themes and attached panels, quit Discord from the tray and open **betterphoenix.exe** again. Use the **Discord with BetterPhoenix** shortcut or **betterphoenix.exe** for future launches.
 
-Choose **Find** or press **Ctrl+K** inside BetterPhoenix. Type a setting, installed plugin or theme name. Try **wallpaper** or **Quick CSS**. Use **↑** or **↓** to choose a match, then **Enter** to open its page. Choosing a plugin or theme selects it without changing whether it is enabled. Press **Esc** or **Back** in Find to return to the control you were using. On a narrow pane, open Find to reach the data folder.
+Choose **Find** or press **Ctrl+K** with focus inside BetterPhoenix. Type a setting or an add-on name. Use **↑** and **↓** to choose a match, then **Enter** to open it. For installed plugins and themes this selects the item and leaves its enabled state alone. **Esc** or **Back** returns to your previous control and preserves unsaved Quick CSS. On a narrow pane, open Find to reach the data folder.
+
+After two characters, Find also searches the included catalog index. Try **bd permissions viewer**, **radial-status** or **vc copy user urls**. Check the source and the test result at the bottom. Typing stays offline. **View catalog** can fetch the current BetterDiscord list or the pinned Vencord archive. A verified local Vencord copy works offline. If the item has disappeared, search again. [Review and install](#browse-add-ons) is a separate step. Imports start disabled.
 
 With focus inside BetterPhoenix, use **Ctrl+Tab** and **Ctrl+Shift+Tab** to change pages. When a tab has focus, use **Left** or **Right** to move one page, **Home** for the first and **End** for the last. Press **Esc** to return to Discord settings.
 
@@ -401,7 +403,7 @@ Each linked block shows its source URL in a comment. Relative CSS paths resolve 
 
 Plugin panels can size and space controls with percentages, viewport units (including `vmin` and `vmax`) and simple `calc()`, `min()`, `max()` and `clamp()` expressions. For example, `width: calc(100% - 2rem)` leaves 2 rem of room in the containing panel. These rules affect plugin elements. They cannot resize Discord’s native sidebar.
 
-Plugin panels accept up to 1,024 selectors and 96 KiB of compiled CSS. Shared root styles have a separate limit of 128 rules and 64 KiB within that budget.
+Plugin panels accept up to 1,024 selectors and 96 KiB of compiled CSS. Shared root styles have a separate limit of 128 rules and 64 KiB within that budget. Large themes can still style shared controls, menus, sliders and dialogs. For example, `[class^="item_"]:hover` applies to matching menu entries. A more specific selector keeps its original conditions, including any required parent. If those extra rules exceed the limit, standard controls and add-on rules keep their previous fallback priority.
 
 If a large theme exceeds the panel limit, BetterPhoenix keeps the shared styles and tries to fit your supported Quick CSS alongside the theme’s add-on rules. If only one group fits, your personal rules get priority. If those are too large, the editor tries just the add-on rules with the shared styles. It warns when rules have been left out. Check the preview before saving. The original file stays intact.
 
@@ -660,7 +662,7 @@ Quick CSS accepts up to 512 KiB. A backup does not include neighboring styleshee
 Already have files? Open **Discover → Choose files…** for individual plugins, themes or a ZIP. Use **Choose folder…** for a directory. Review the list before importing. The original files stay in place.
 
 1. Open **Discover**. Choose **Browse BetterDiscord** to search plugins and themes, or **Browse Vencord** to [filter plugins by startup result](LOCAL_PLUGINS.md#browse-vencord).
-2. In BetterDiscord, type a name, author or description. Select **Plugins** or **Themes** to narrow the list. Choose **Settings controls** to find plugins that showed controls while disabled in an isolated test. Choose **Switch saved (off)** or **Switch saved (on)** to find plugins where one tested switch survived a restart. **Switch problems** shows failed or inconclusive trials. Check the filename, GitHub project and revision below the list.
+2. In BetterDiscord, type a name, author or description. Select **Plugins** or **Themes** to narrow the list. Choose **Settings controls** to find plugins that showed controls while disabled in an isolated test. Choose **Switch saved (off)** or **Switch saved (on)** to find plugins where one tested switch survived a restart. **Switch problems** shows failed or inconclusive trials. Some editors appear only after the plugin starts. A switch saved while on does not guarantee the same setting works while off. Check the filename, GitHub project and revision below the list.
 3. Choose **Download for review**. Check the author and name read from the file. Choose **Cancel** to return to the list or **Import 1** to keep your selection. New items start disabled.
 4. For a plugin, open **Plugins → Details** and review its access. Choose **Configure** to open [settings while disabled](LOCAL_PLUGINS.md#configure-a-disabled-plugin) for a script you trust. For a theme, choose **Enable** in **Themes**, then **Save and apply**. A theme with imports may also need [linked styles](#install-and-manage-themes).
 

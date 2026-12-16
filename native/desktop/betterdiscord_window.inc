@@ -123,11 +123,29 @@
         setMessage(skipped ? std::to_wstring(skipped)+L" invalid or duplicate listings skipped." :
             L"Only the selected file is downloaded. Imports start disabled.");
     }
-    void loadStore() {
+    void showStoreListing(const bp::store::Assessment& target) {
+        const auto* listing=store_.find(target);
+        // The live listing may have changed names or moved on to a new
+        // revision. Use its current metadata and its own assessment only.
+        const auto name=listing ? listing->name : std::wstring(target.name);
+        SendMessageW(control(kStoreKind),CB_SETCURSEL,0,0);
+        SetWindowTextW(control(kStoreSearch),name.substr(0,128).c_str());
+        showStore(listing ? listing->id : std::string{});
+        const auto* selected=storeSelection();
+        if (!selected || selected!=listing) {
+            SendMessageW(control(kStoreList),LB_SETCURSEL,static_cast<WPARAM>(-1),0);
+            refreshEnabled();
+            setMessage(L"That listing is no longer available. Refresh or search for a different add-on.",true);
+        } else if (selected->result==bp::store::Result::unknown) {
+            setMessage(L"This revision is untested. Review it before installing.");
+        }
+    }
+    void loadStore(const bp::store::Assessment* target=nullptr) {
         if (busy_ || closing_ || updateRestarting_ || page_!=kDiscover) return;
         cancelLinks_.store(false);
         loadingStore_=true;
-        startJob(ResultKind::Store,L"Loading the BetterDiscord catalog...",[this](Result& result) {
+        startJob(ResultKind::Store,L"Loading the BetterDiscord catalog...",[this,target](Result& result) {
+            result.storeTarget=target;
             bp::linked_css::Download fetch(cancelLinks_);
             result.store=bp::store::parse(fetch(bp::store::endpoint,bp::store::maxListBytes));
         });

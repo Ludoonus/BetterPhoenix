@@ -591,6 +591,8 @@ lifetime.abort();
 
 Native component providers expose their own named bindings through `declarationFilter` and `mapDeclarations`. These are live references to worker components, so patching and unpatching use the same objects. Lookups have no access to web bundle factories or to arbitrary Rust symbols. A plugin can still wait for a component or data provider that is missing on Phoenix.
 
+For a shared component lookup, the worker also recognizes requests for multiple properties on the same props parameter when a bundler renamed that parameter. All requested members must appear on the same registered implementation. Unrelated functions, single-property queries, mixed objects and regular expressions retain their usual matching behavior.
+
 ### Watch a plugin document
 
 A BetterDiscord class can implement [`observer(record)`](https://github.com/BetterDiscord/BetterDiscord/blob/8ee45aefd439a83264c0c1884bf4c55a88ee0375/src/betterdiscord/modules/pluginmanager.ts). The host calls it for each child-list change in that worker's document while the plugin is running. You can also register a [MutationObserver](https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver/observe) directly on a plugin element.

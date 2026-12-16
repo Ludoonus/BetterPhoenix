@@ -2167,6 +2167,31 @@ void testQuickCss(const fs::path& root) {
             ordinary.panelCss.find("textarea::placeholder")!=std::string::npos &&
             ordinary.panelCss.find("[aria-label=\"id.test\"]::before")!=std::string::npos,
             "Control fallback must keep the full selector, media and pseudo-element without unrelated app hooks");
+        const auto native=quick_css::compile(base,":root{--tone:#123;}"+many+R"CSS(
+            .theme-light input, .button_abc123:hover, .vc-toolbar, .unknown_abc123, .menu_10abcd {color:#f90}
+            [class^="item__"]:focus, [class*=slider_] .barFill_aa103b {background:#777}
+            .client-X .input_abc123,.item_123456:has(.unrelated_abc123),:not(#private) .header_abcdef,
+            [class^=buttonBar_],.slider_abc12,.button_abcdef0,[class=menu_] {padding:13px}
+            @media (min-width:500px) { .menu_abcdef > [class*="selected_"]::after {content:"ok"} }
+            :root{--tone:#def;}
+        )CSS",quick_css::Target::importedTheme);
+        require(native.panelLimited && native.controlSelectors==7 && native.extensionSelectors==1 &&
+            native.panelSelectors==10 && native.panelCss.find("padding:13px")==std::string::npos &&
+            native.panelCss.find("unknown_")==std::string::npos &&
+            native.panelCss.find(".theme-light input,.button_abc123:hover,.vc-toolbar,.menu_10abcd")!=std::string::npos &&
+            native.panelCss.find("[class^=\"item__\"]:focus")!=std::string::npos &&
+            native.panelCss.find(".menu_abcdef > [class*=\"selected_\"]::after")!=std::string::npos &&
+            native.panelCss.find(".barFill_aa103b")<native.panelCss.find("--tone:#ddeeff"),
+            "Large themes retain matching native component roles, complete context, groups and source order");
+        std::string projected=":root{--accent:#123;}.vc-original{color:red}button{padding:4px}";
+        for (unsigned i=0;i<maxPanelSelectors;++i)
+            projected+=".button_abc123[tabindex='"+std::to_string(i)+"']{opacity:.7}";
+        const auto fullRoles=quick_css::compile(base,projected,quick_css::Target::importedTheme);
+        require(fullRoles.panelLimited && fullRoles.controlSelectors==1 && fullRoles.extensionSelectors==1 &&
+            fullRoles.panelSelectors==3 && fullRoles.panelCss.find("tabindex")==std::string::npos &&
+            fullRoles.panelCss.find("button{padding:4px")!=std::string::npos &&
+            fullRoles.panelCss.find(".vc-original")!=std::string::npos,
+            "Over-budget native roles cannot displace existing generic controls and add-on styles");
         std::string saturated=":root{--accent:#123;}.bd-original{color:red}";
         for (unsigned i=0;i<maxPanelSelectors;++i) saturated+="button[tabindex='"+std::to_string(i)+"']{opacity:.7}";
         const auto safe=quick_css::compile(base,saturated,quick_css::Target::importedTheme);

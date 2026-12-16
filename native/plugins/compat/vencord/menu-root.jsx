@@ -14,7 +14,7 @@ export function MenuItem({ id, label, icon, leadingAccessory, disabled, action, 
     };
     return <div id={id} role="menuitem" className="bp-menu-item"
         data-bp-activate={nested && typeof action === "function" ? "true" : undefined}
-        style={{ color: disabled ? "#85858e" : color === "danger" ? "#ff838b" : undefined }}
+        style={{ color: disabled ? "var(--interactive-muted,#85858e)" : color === "danger" ? "var(--text-danger,#ff838b)" : undefined }}
         aria-disabled={disabled || undefined} onClick={disabled ? undefined : activate}>
         {Icon && (React.isValidElement(Icon) ? Icon : <Icon style={{ height: "18px", width: "18px" }} />)}
         <div><div>{label}</div>{subtext && <div className="bp-menu-hint">{subtext}</div>}</div>

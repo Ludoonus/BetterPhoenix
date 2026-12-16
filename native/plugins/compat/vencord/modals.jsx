@@ -6,7 +6,7 @@ import { mount } from "./renderer";
 
 const sizes = { xs: 360, sm: 440, small: 440, md: 560, medium: 560, lg: 720, large: 720, xl: 860 };
 const css = [
-    ".bp-dialog{background:var(--background-base-low);color:var(--text-default);font-size:15px;border-radius:12px}",
+    ".bp-dialog{background:var(--modal-background,var(--background-base-low));color:var(--text-default);font-size:15px;border-radius:12px}",
     ".bp-dialog-header{display:flex;align-items:center;gap:12px;padding:18px 18px 14px 22px}",
     ".bp-dialog-title{font-size:20px;font-weight:600;line-height:26px;color:var(--text-strong)}",
     ".bp-dialog-subtitle{font-size:14px;line-height:20px;color:var(--interactive-icon-default)}",
@@ -20,7 +20,7 @@ const css = [
     ".bp-dialog-body pre{font-family:var(--font-code);font-size:13px;line-height:18px}",
     ".bp-dialog-body code{font-family:var(--font-code);font-size:13px}",
     ".bp-code-block{padding:10px;background:#00000038;border-radius:6px}",
-    ".bp-dialog-footer{display:flex;align-items:center;gap:10px;padding:16px 20px;background:#00000022}",
+    ".bp-dialog-footer{display:flex;align-items:center;gap:10px;padding:16px 20px;background:var(--modal-footer-background,#00000022)}",
     ".bp-dialog-action{height:36px;border-radius:7px;text-align:center;font-size:14px;font-weight:600;",
     "color:var(--control-primary-text-default);background:var(--control-primary-background-default)}",
     ".bp-dialog-action:hover{background:var(--control-primary-background-hover)}",

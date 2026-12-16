@@ -548,6 +548,14 @@ const Flex=w.getByKeys("Child","Align","Justify",{searchExports:true});
 const Button=w.getByKeys("Link","Colors","Sizes",{searchExports:true});
 const Slider=w.getModule(w.Filters.byPrototypeKeys("renderMark"),{searchExports:true});
 const group=w.getBySource("data-excessive-heading-level");
+const renamed=w.Filters.byStrings("z99.value","z99.hideBorder","z99.tooltipNote");
+const other=props=>[props.value,props.hideBorder,props.tooltipNote];
+if (w.getModule(renamed)!==Fields.SwitchItem || renamed(other) ||
+    w.Filters.byStrings("z99.value","z99.hide")(Fields.SwitchItem) ||
+    w.Filters.byStrings("z99.style","other.hideBorder")(Fields.SwitchItem) ||
+    w.Filters.byStrings("z99.hideBorder")(Fields.SwitchItem) ||
+    w.Filters.byStrings("z99.hideBorder","z99.missing")(Fields.SwitchItem))
+    throw Error("component props must refer to the same published function parameter");
 if (!group || group.Heading!==Fields.Heading || !Slider || Slider!==Fields.Slider ||
     w.getBySource("bp-divider")?.FormDivider!==Forms.FormDivider)
     throw Error("missing component source or exported identity");

@@ -23,12 +23,24 @@ void testBetterDiscordCatalog(const fs::path& parent) {
         catalog.entries[0].name==L"alpha" && catalog.entries[0].theme,"Sort and skip malformed or duplicate rows");
     const auto& style=catalog.entries[0];
     const auto& script=catalog.entries[1];
+    store::Assessment lookup{};
+    lookup.id=3;
+    lookup.name=L"alpha";
+    require(catalog.find(lookup)==&script,"Use current catalog metadata for a renamed plugin");
+    lookup.theme=true;
+    require(!catalog.find(lookup),"An ID with a changed type is unavailable");
+    lookup.id=5;
+    lookup.name=L"Zeta";
+    require(catalog.find(lookup)==&style,"Resolve a theme by identity, never by its stale label");
+    lookup.id=9;
+    require(!catalog.find(lookup),"A removed catalog item must not select a neighbor");
     require(script.result==store::Result::unknown && style.result==store::Result::unknown &&
         script.panel==store::Panel::untested && style.panel==store::Panel::untested &&
         script.off==store::Trial::untested && script.on==store::Trial::untested,
         "A listed ID must not confer a tested result on a different revision");
     for (const auto& test:store::assessments) {
         const auto state=test.result;
+        require(!test.name.empty(),"The offline search index needs a readable name for every listing");
         require(store::assess(test.id,test.path,test.theme)==&test && state!=store::Result::unknown &&
             !store::assess(test.id,test.path,!test.theme) &&
             !store::assess(test.id,test.path.substr(1),test.theme) &&
@@ -49,7 +61,8 @@ void testBetterDiscordCatalog(const fs::path& parent) {
                 matchesTrial(14)==(test.off==store::Trial::reset || test.on==store::Trial::reset ||
                                    test.off==store::Trial::unconfirmed || test.on==store::Trial::unconfirmed) &&
                 (test.off==store::Trial::untested ? !matchesTrial(11) : (!note.empty() && matchesTrial(11))) &&
-                (test.on==store::Trial::untested || (state==store::Result::started && test.panel==store::Panel::controls)),
+                (test.on==store::Trial::untested || (state==store::Result::started && !test.theme &&
+                    test.panel!=store::Panel::libraryControls && !note.empty())),
                 "Switch trials distinguish disabled and running without crediting libraries");
         unsigned matches=0;
         for (std::intptr_t i=3;i<static_cast<std::intptr_t>(std::size(store::filters));++i)

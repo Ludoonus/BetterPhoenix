@@ -138,7 +138,10 @@ test('store labels are tied to pinned paths, validated results and exact source 
   for (const [i, line] of lines.entries()) {
     assert.ok(line.startsWith('    {' + sorted[i].id + ', "' + new URL(sorted[i].url).pathname + '", ' +
       (sorted[i].type === 'theme') + ', Result::'));
-    assert.match(line, /Result::(local|linked|empty|library|started|failed|waiting|cleanup), Panel::(controls|libraryControls|unavailable|textOnly|untested)(?:, Trial::(?:untested|noSwitch|saved|reset|unconfirmed)){2}\},$/);
+    assert.match(line, /Result::(local|linked|empty|library|started|failed|waiting|cleanup), Panel::(controls|libraryControls|unavailable|textOnly|untested)(?:, Trial::(?:untested|noSwitch|saved|reset|unconfirmed)){2}, L"(?:\\x[0-9a-f]{4})+"\},$/);
+    const label = line.match(/L"([^"]+)"/)[1].replace(/\\x([0-9a-f]{4})/g,
+      (_, unit) => String.fromCharCode(parseInt(unit, 16)));
+    assert.equal(label, sorted[i].name);
   }
   assert.throws(() => communityHeader(manifest, coverage, runtime.replace(/\tcompleted\t/, '\tconstructor\t')));
   assert.throws(() => communityHeader(manifest, coverage.replace('\n', '\n77'), runtime));
@@ -158,11 +161,11 @@ test('a library reference or linked-only theme is distinct from a local result',
       { stage: 'completed', cause: 'none', pending: 0, settings: false, panel: 'controls' }, text)]);
     const header = communityHeader(subset, results, tests);
     const panel = expected === 'library' ? 'untested' : 'controls';
-    assert.ok(header.includes('false, Result::' + expected + ', Panel::' + panel + ', Trial::untested, Trial::untested}'));
-    assert.ok(header.includes('true, Result::linked, Panel::untested, Trial::untested, Trial::untested}'));
+    assert.ok(header.includes('false, Result::' + expected + ', Panel::' + panel + ', Trial::untested, Trial::untested, L"'));
+    assert.ok(header.includes('true, Result::linked, Panel::untested, Trial::untested, Trial::untested, L"'));
     if (expected === 'library') {
       const editor = communityHeader(subset, results, tests.replace('\tcontrols\n', '\tlibrary-controls\n'));
-      assert.ok(editor.includes('false, Result::library, Panel::libraryControls, Trial::untested, Trial::untested}'));
+      assert.ok(editor.includes('false, Result::library, Panel::libraryControls, Trial::untested, Trial::untested, L"'));
     }
   }
 });
@@ -177,12 +180,23 @@ test('a switch trial belongs to one exact editor and startup mode', () => {
   const verified = { ...prompt, panel: 'library-controls' };
   assert.deepEqual(switchModes(verified), ['disabled']);
   assert.deepEqual(switchModes({ ...prompt, mentions: '-' }), ['disabled', 'running']);
+  const active = { ...prompt, mentions: '-', panel: 'rejected' };
+  assert.deepEqual(switchModes(active), ['running']);
+  assert.deepEqual(switchModes({ ...active, stage: 'start' }), []);
+  assert.deepEqual(switchModes({ ...active, settings: '-' }), []);
+  assert.deepEqual(switchModes({ ...active, mentions: 'BDFDB_Global' }), []);
   const trial = switchTable([{ ...addon, disabled: 'persisted' }]);
   const render = (row, text) => communityHeader(manifest, results, runtimeTable([row]), text);
   assert.match(render(verified, trial), /Panel::libraryControls, Trial::saved, Trial::untested/);
   assert.throws(() => render(prompt, trial));
   assert.throws(() => render(verified, switchTable([{ ...addon, disabled: 'reset', running: 'persisted' }])));
   assert.throws(() => switchTable([{ ...addon, disabled: 'not tested' }]));
+  assert.throws(() => switchTable([{ ...addon }]));
+  const plain = table([pluginRow(addon, { metadata: true, syntax: true }, '')]);
+  const forActive = trials => communityHeader(manifest, plain, runtimeTable([active]), switchTable(trials));
+  assert.match(forActive([{ ...addon, running: 'persisted' }]), /Panel::unavailable, Trial::untested, Trial::saved/);
+  assert.throws(() => forActive([{ ...addon, disabled: 'persisted' }]));
+  assert.throws(() => forActive([{ ...addon, disabled: 'persisted', running: 'reset' }]));
 });
 
 test('the mode report counts mapped roles, unavailable modes and unique palettes separately', () => {

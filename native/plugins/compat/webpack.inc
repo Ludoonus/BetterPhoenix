@@ -10,6 +10,34 @@ R"MODULES(
         // Source lookups describe the implementations supplied by this worker.
         // Keep factories out of the raw records exposed to add-ons.
         const moduleSources = new WeakMap();
+        const components = new WeakSet();
+        // Bundlers rename the props parameter. A query made entirely of
+        // member reads can follow that binding across minification, but
+        // only on a real, registered implementation. Keep other strings,
+        // regular expressions and arbitrary plugin functions literal.
+        function propQuery(tokens) {
+            if (tokens.length < 2 || tokens.length > 32) return;
+            let binding;
+            const fields = new Set();
+            for (const token of tokens) {
+                if (typeof token !== "string" || token.length > 128) return;
+                const member = /^([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)$/.exec(token);
+                if (!member || (binding && binding !== member[1])) return;
+                binding = member[1];
+                fields.add(member[2]);
+            }
+            if (fields.size < 2) return;
+            return (fn, source) => {
+                if (!components.has(fn)) return false;
+                const parameter = /^(?:function(?:\s+[\w$]+)?\s*)?\(?\s*([A-Za-z_$][\w$]*)\s*(?:\)|=>)/.exec(source)?.[1];
+                if (!parameter) return false;
+                const members = new Set();
+                for (const read of source.matchAll(/(?:^|[^\w$.])([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)/g))
+                    if (read[1] === parameter) members.add(read[2]);
+                for (const field of fields) if (!members.has(field)) return false;
+                return true;
+            };
+        }
         // Just the module's own, published component definitions. Capture
         // functions when the provider registers so later patches keep their
         // original lookup identity. Do not traverse props or run getters.
@@ -28,6 +56,7 @@ R"MODULES(
             if (typeof implementation === "function") add(implementation);
             const bindings = owner.declarations;
             if (bindings) for (const key of Object.keys(bindings)) add(data(bindings, key));
+            if (bindings) for (const fn of declared) components.add(fn);
             moduleSources.set(owner, { declared });
         }
         function moduleSource(owner) {
@@ -97,10 +126,13 @@ R"MODULES(
                     });
                 };
             },
-            byStrings: (...tokens) => obj => {
-                if (typeof obj !== "function") return false;
-                const source = String(obj);
-                return tokens.every(token => source.includes(token));
+            byStrings: (...tokens) => {
+                const props = propQuery(tokens);
+                return obj => {
+                    if (typeof obj !== "function") return false;
+                    const source = components.has(obj) ? Function.prototype.toString.call(obj) : String(obj);
+                    return tokens.every(token => source.includes(token)) || !!props?.(obj, source);
+                };
             },
             byRegex: (pattern, select = value => value) => {
                 const test = new RegExp(pattern.source, pattern.flags);

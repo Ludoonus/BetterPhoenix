@@ -1,6 +1,14 @@
 # Changelog
 
-## 0.1.50 — 2026-12-16
+## 0.1.51 — 2026-12-16
+
+- Search the installed library and both add-on catalogs in Discord User Settings. Find explains what worked in the tested version.
+- Carry more theme rules into native plugin menus, dialogs, sliders and inputs.
+- Test settings after startup even when the plugin builds no editor while off.
+- Account for slow modal layout separately from plugin events. Keep the existing maximum wait and report which part timed out.
+- Include the changes from the unpublished v0.1.50 candidate. See [installation and compatibility](docs/releases/v0.1.51.md).
+
+## 0.1.50 — unpublished candidate
 
 - Compare four palettes from Themes or Quick CSS before applying a mode.
 - Preserve more panel sizing and spacing rules, including responsive CSS calculations.

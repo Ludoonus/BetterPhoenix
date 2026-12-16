@@ -140,6 +140,12 @@ int main(int argc, char** argv) try {
     static_assert(TurnBudget::exhausted(100,100,100));
     static_assert(TurnBudget::exhausted(0,100,99));
     static_assert(TurnBudget::exhausted(0,100,~ULONGLONG{0}));
+    static_assert(!TurnBudget::exhausted(1,100,600100,true,16));
+    static_assert(TurnBudget::exhausted(1,100,600100,true,17));
+    static_assert(TurnBudget::exhausted(1,100,600100,false,1));
+    static_assert(TurnBudget::exhausted(100,100,600100,true,1));
+    static_assert(TurnBudget::exhausted(0,100,99,true,1));
+    static_assert(TurnBudget::exhausted(0,100,~ULONGLONG{0},true,1));
     // Simulate the fixed trailer of a Git-generated ZIP without depending on Git.
     for (const auto length : {40u, 64u}) {
         const std::string id(length, 'b');

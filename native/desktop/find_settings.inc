@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Included inside App. Search the same client-side lists that Settings shows.
+// Included inside App. Typing uses installed add-ons and the built-in test index.
 // A result is a navigation target. It never invokes an add-on or changes its state.
     struct SettingTarget {
         unsigned page;
@@ -7,6 +7,21 @@
         std::wstring label, plugin;
         ThemeSource source;
         int rank;
+        const bp::store::Assessment* bd;
+        const bp::repository::Assessment* vc;
+        bool listing() const { return bd || vc; }
+        const wchar_t* detail() const {
+            return bd ? bp::store::resultNote(bd->result) : vc ? vc->summary() : L"";
+        }
+        const wchar_t* section() const {
+            if (bd) return bd->theme ? L"BetterDiscord theme" : L"BetterDiscord plugin";
+            if (vc) return L"Vencord plugin";
+            return label.empty() ? L"Page" : kPageNames[page];
+        }
+        std::wstring title() const {
+            if (!listing()) return label.empty() ? std::wstring(kPageNames[page]) : label;
+            return label+L"   ·   "+(bd ? bp::store::resultLabel(bd->result) : vc->label());
+        }
     };
     bool finding_{};
     HWND findOrigin_{};
@@ -21,6 +36,14 @@
             !(page_==kDiscover && storeOpen_) && !reviewingPreferences();
     }
 
+    const SettingTarget* catalogSelected() const {
+        const auto i=static_cast<size_t>(SendMessageW(control(kFindResults),LB_GETCURSEL,0,0));
+        return i<results_.size() && results_[i].listing() ? &results_[i] : nullptr;
+    }
+    void updateFinderAction() {
+        SetWindowTextW(control(kFindOpen),catalogSelected() ? L"View catalog" : L"Go to setting");
+        invalidate();
+    }
     void filterSettings() {
         const auto list=control(kFindResults);
         SendMessageW(list,LB_RESETCONTENT,0,0);
@@ -32,15 +55,21 @@
         std::vector<std::wstring> words;
         for (std::wstring word;input>>word;) words.push_back(std::move(word));
         const auto offer=[&](unsigned page,int focus,const std::wstring& name,
-                             const std::wstring& keys=L"",const std::wstring& plugin=L"",ThemeSource source={}) {
+                             const std::wstring& keys=L"",const std::wstring& plugin=L"",ThemeSource source={},
+                             const bp::store::Assessment* bd=nullptr,const bp::repository::Assessment* vc=nullptr) {
             const std::wstring title=name.empty() ? kPageNames[page] : name;
             const auto contains=[](const auto& line,const auto& term) {
                 return FindStringOrdinal(FIND_FROMSTART,line.c_str(),-1,term.c_str(),-1,TRUE)>=0;
             };
             const auto full=std::wstring(kPageNames[page])+L" "+name+L" "+keys;
-            int rank=0;
+            const bool listing=bd || vc;
+            int rank=listing ? 2 : 0;
             for (const auto& word:words) {
-                if (!contains(full,word)) return;
+                if (!contains(full,word)) {
+                    if (!listing) return;
+                    auto compact=searchName(word);
+                    if (compact.empty() || !contains(searchName(name),compact)) return;
+                }
                 if (!contains(title,word)) ++rank;
             }
             if (CompareStringOrdinal(title.c_str(),-1,query,-1,TRUE)==CSTR_EQUAL) rank=-1;
@@ -49,7 +78,7 @@
             const auto place=std::upper_bound(results_.begin(),results_.end(),rank,
                 [](int key,const auto& row){return key<row.rank;});
             if (results_.size()==80 && place==results_.end()) return;
-            results_.insert(place,{page,focus,name,plugin,std::move(source),rank});
+            results_.insert(place,{page,focus,name,plugin,std::move(source),rank,bd,vc});
             if (results_.size()>80) results_.pop_back();
         };
         for (int page:kNavigationOrder) offer(page,kNavFirst+page,L"");
@@ -92,11 +121,23 @@
                 const auto& source=layer.source;
                 offer(kThemes,kLayerList,source->title(),source->fileName+L" "+source->field("@author"),{},source);
             }
+            // Pinned names are for discovery only. An explicit catalog
+            // action resolves the actual entry by stable identity again.
+            if (searchName(query).size()>=2) {
+                for (const auto& item:bp::store::assessments)
+                    offer(kDiscover,kStoreBrowse,std::wstring(item.name),
+                        item.theme ? L"BD BetterDiscord theme" : L"BD BetterDiscord plugin",{}, {},&item);
+                for (const auto& item:bp::repository::assessments) {
+                    std::wstring name(item.folder.begin(),item.folder.end());
+                    if (!name.empty() && name.front()>=L'a' && name.front()<=L'z') name.front()-=L'a'-L'A';
+                    offer(2,kPluginBrowse,name,L"Vencord VC plugin",{}, {},nullptr,&item);
+                }
+            }
         }
         for (size_t i=0;i<results_.size();++i) {
             const auto& row=results_[i];
-            const auto label=row.label.empty() ? std::wstring(kPageNames[row.page]) :
-                row.label+L"   ·   "+kPageNames[row.page];
+            auto label=row.label.empty() ? row.title() : row.title()+L"   ·   "+row.section();
+            if (row.listing()) label+=std::wstring(L"   ·   ")+row.detail();
             if (SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()))<0) {
                 results_.resize(i);
                 break;
@@ -105,7 +146,7 @@
         if (!results_.empty()) SendMessageW(list,LB_SETCURSEL,0,0);
         show(kFindResults,!results_.empty());
         EnableWindow(control(kFindOpen),!results_.empty());
-        invalidate();
+        updateFinderAction();
     }
 
     void showFinder() {
@@ -168,6 +209,15 @@
         hideFinder(false);
         command(kNavFirst+target.page,BN_CLICKED);
         if (page_!=target.page) return;
+        if (target.bd) {
+            if (store_.entries.empty()) loadStore(target.bd);
+            else showStoreListing(*target.bd);
+            return;
+        }
+        if (target.vc) {
+            browseRepository(target.vc);
+            return;
+        }
         if (!target.plugin.empty()) {
             SetWindowTextW(control(kPluginSearch),L"");
             refreshPlugins(target.plugin,false);
@@ -230,9 +280,17 @@
         const int left=pageLeft(),width=pageWidth();
         text(dc,L"Find in BetterPhoenix",rect(left,12,width-120,40),heading_,palette_.text);
         fillRect(dc,rect(left,height_-81,width,1),palette_.border);
-        label(dc,L"Search settings, installed plugins and themes.",left,48,width-118);
+        const auto* listing=catalogSelected();
+        label(dc,listing ? L"Viewing may download files. You choose what to install." :
+              L"Search settings, installed add-ons and both catalogs.",left,48,width-10);
         if (results_.empty())
             text(dc,L"No matches. Try another name.",rect(left,128,width,60),strong_,palette_.muted);
+        if (listing) {
+            const auto info=std::wstring(L"In the tested version  ·  ")+listing->detail();
+            text(dc,info,rect(left,height_-66,width-253,61),small_,palette_.muted,
+                 DT_WORDBREAK|DT_NOPREFIX|DT_WORD_ELLIPSIS);
+            return;
+        }
         const std::wstring status=matchCount_>results_.size() ?
             L"First "+std::to_wstring(results_.size())+L" of "+std::to_wstring(matchCount_)+L". Type more to narrow your search." :
             L"↑ ↓  Choose     Enter  Open     Esc  Back";
@@ -251,8 +309,8 @@
         RECT label=bounds,section=bounds;
         label.left+=scale(16); label.right-=scale(168);
         section.left=label.right+scale(8); section.right-=scale(16);
-        text(item.hDC,hit.label.empty() ? kPageNames[hit.page] : hit.label,label,strong_,selected ? palette_.accent : palette_.text);
-        text(item.hDC,hit.label.empty() ? L"Page" : kPageNames[hit.page],section,small_,palette_.muted,
+        text(item.hDC,hit.title(),label,strong_,selected ? palette_.accent : palette_.text);
+        text(item.hDC,hit.section(),section,small_,palette_.muted,
             DT_SINGLELINE|DT_VCENTER|DT_RIGHT|DT_NOPREFIX);
         if (focused && !selected) DrawFocusRect(item.hDC,&bounds);
     }
@@ -262,6 +320,7 @@
             if (notification==BN_CLICKED) showFinder();
         } else if (id==kOpenFiles) return false;
         else if (id==kFindQuery && notification==EN_CHANGE) filterSettings();
+        else if (id==kFindResults && notification==LBN_SELCHANGE) updateFinderAction();
         else if (id==kFindBack && notification==BN_CLICKED) hideFinder(true);
         else if ((id==kFindOpen && notification==BN_CLICKED) ||
                  (id==kFindResults && notification==LBN_DBLCLK)) visitSetting();

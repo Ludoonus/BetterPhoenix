@@ -171,10 +171,11 @@ struct JsCompatRuntime::Impl {
     bool interrupted = false;
     TextTime textTime;
     TurnBudget turn;
-    void budget(DWORD ms) {
+    TurnBudget::Expiration expiration;
+    void budget(DWORD ms,bool dialogLayout=false) {
         deadline = GetTickCount64() + ms;
         textTime={};
-        turn.begin(ms);
+        turn.begin(ms,dialogLayout);
     }
     JSContext* context = nullptr;
     JSValue global = JS_UNDEFINED;
@@ -1256,7 +1257,7 @@ bool panel::prepareOverrides(JSContext* ctx, JSValue renderer, JSValue css) {
     auto* state=runtime->impl();
     state->budget(200);
     Value result(ctx, JS_Call(ctx,prepare.v,renderer,1,&css));
-    state->budget(50);
+    state->budget(50,state->dialogId!=0);
     return !JS_IsException(result.v);
 }
 
@@ -3145,11 +3146,13 @@ bool JsCompatRuntime::start(Prepare prepare) {
     i->runtime = i->heap.create();
     if (!i->runtime) { error_ = L"Could not allocate the JavaScript runtime"; return false; }
     i->interrupted = false;
+    i->expiration={};
     JS_SetMemoryLimit(i->runtime, 64u * 1024 * 1024);
     JS_SetInterruptHandler(i->runtime, [](JSContext*, void* data) -> int {
         auto& state = *static_cast<Impl*>(data);
-        if (state.turn.expired(GetTickCount64(),state.deadline)) state.interrupted = true;
-        else if (!state.interrupted) panel::LayerMotion::duringScript();
+        if (state.interrupted) return 1;
+        if (state.turn.expired(GetTickCount64(),state.deadline,state.expiration)) state.interrupted = true;
+        else panel::LayerMotion::duringScript();
         return state.interrupted ? 1 : 0;
     }, i);
     i->budget(1000);
@@ -3561,7 +3564,7 @@ bool JsCompatRuntime::renderSurface(std::vector<uint8_t>& out,int& width,int& he
             i->budget(200);
             i->panelLayout = panel::createLayout(i->context,"<panel-layout>");
         }
-        i->budget(50);
+        i->budget(50,i->dialogId!=0);
         const bool painted = JS_IsObject(i->panelLayout) &&
             panel::paint(i->context, i->panelLayout, i->availableWidth, i->snapshot.cover.get(), out, width, height, i->hitRegions, i->userCss, false, &i->animating, &i->hint, &i->cssPosition, JS_UNDEFINED, i->panelScale,
                          i->dialogId ? i->viewportHeight-32 : 2048,
@@ -3570,6 +3573,13 @@ bool JsCompatRuntime::renderSurface(std::vector<uint8_t>& out,int& width,int& he
             panel::Value error(i->context, JS_GetException(i->context));
             const char* message = JS_ToCString(i->context, error.v);
             lastError_ = L"Panel layout failed: " + narrowToWide(message ? message : "unknown");
+            if (i->interrupted) {
+                const auto& expired=i->expiration;
+                lastError_+=expired.dialogLayout ? L" (dialog layout, " : L" (script, ";
+                lastError_+=std::to_wstring(expired.late)+L" ms late, "+std::to_wstring(expired.polls)+L" polls";
+                if (expired.measured()) lastError_+=L", "+std::to_wstring(expired.cpuMs)+L" ms CPU";
+                lastError_+=L")";
+            }
             if (message) JS_FreeCString(i->context, message);
             return false;
         }

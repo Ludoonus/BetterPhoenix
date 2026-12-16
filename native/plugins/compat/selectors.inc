@@ -51,6 +51,24 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false, active=(
         const role=/^\.([A-Za-z][A-Za-z0-9]*)_[A-Za-z0-9_-]{6}$/.exec(key);
         return role ? ".bp-"+role[1] : key;
     }
+    // These are styling roles of components supplied by the native host.
+    // Keep aliases out of className, classList and public DOM queries.
+    const controlRoles=hostStyles ? new Map([
+        ["bp-menu-item","bp-item"], ["bp-menu-hint","bp-hint"],
+        ["bp-menu-control","bp-controlItem"], ["bp-menu-separator","bp-separator"],
+        ["bp-dialog","bp-modal"], ["bp-dialog-header","bp-header"],
+        ["bp-dialog-title","bp-title"], ["bp-dialog-subtitle","bp-subtitle"],
+        ["bp-dialog-footer","bp-footer"], ["bp-dialog-close","bp-closeButton"],
+        ["bp-dialog-action","bp-button"], ["bp-notice-action","bp-button"],
+        ["bp-tab-selected","bp-selected"], ["bd-radio-selected","bp-selected"],
+        ["bd-switch","bp-switch"], ["bd-setting-note","bp-description"]
+    ]) : null;
+    function componentRole(name,tag) {
+        if (!controlRoles) return;
+        if ((name==="bp-field-entry" || name==="bd-setting-control") &&
+            (tag==="INPUT" || tag==="TEXTAREA")) return "bp-input";
+        return controlRoles.get(name);
+    }
     const classCache = new WeakMap();
     // A mount point represents its native host for styles only. Never put
     // synthetic class names in the DOM or expose them to plugin queries.
@@ -66,8 +84,15 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false, active=(
     function classTokens(node,value=styleClasses(node)) {
         if (!value || typeof value !== "string") return [];
         let cached = classCache.get(node);
-        if (cached?.value !== value) {
-            cached = {value, tokens:[...new Set(value.split(/\s+/))]};
+        if (cached?.value !== value || cached.tag!==node.tagName) {
+            const tokens=new Set(value.split(/\s+/));
+            if (controlRoles && (value.includes("bp-") || value.includes("bd-"))) {
+                for (const token of tokens) {
+                    const role=componentRole(token,node.tagName);
+                    if (role) tokens.add(role);
+                }
+            }
+            cached = {value, tag:node.tagName, tokens:[...tokens]};
             classCache.set(node,cached);
         }
         return cached.tokens;
@@ -165,7 +190,9 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false, active=(
         return node => {
             if (alias) {
                 const tokens=classTokens(node);
-                if (op==="^=" ? fold(tokens[0]??"")===alias : tokens.some(s=>fold(s)===alias)) return true;
+                if (op==="^=" ? fold(tokens[0]??"")===alias ||
+                    fold(componentRole(tokens[0],node.tagName)??"")===alias : tokens.some(s=>fold(s)===alias))
+                    return true;
             }
             const value = attribute(node,key);
             if (value == null || !op) return value != null;

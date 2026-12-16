@@ -66,8 +66,8 @@ function prepare(control) {
 
 const base = [
     ".bd-html-form label{display:flex;align-items:center;gap:8px;min-height:29px}",
-    ".bd-html-form textarea{min-height:84px;max-height:200px;padding:6px 9px;line-height:20px;background:#18181d;border-radius:5px}",
-    ".bd-html-form input,.bd-html-form select,.bd-html-form button{height:32px;padding:5px 9px;margin:3px 0;background-color:var(--background-base-lowest);border-radius:5px;line-height:21px}",
+    ".bd-html-form textarea{min-height:84px;max-height:200px;padding:6px 9px;line-height:20px;background:var(--input-background-default);border-radius:5px}",
+    ".bd-html-form input,.bd-html-form select,.bd-html-form button{height:32px;padding:5px 9px;margin:3px 0;background-color:var(--input-background-default);border-radius:5px;line-height:21px}",
     ".bd-html-form input[type=checkbox]{width:21px;height:21px;padding:0;text-align:center;background-color:var(--background-mod-strong)}",
     ".bd-html-form input[aria-checked=true]{background-color:var(--brand-500);color:white}",
     ".bd-html-form button{background-color:var(--background-mod-strong);text-align:center;cursor:pointer}",

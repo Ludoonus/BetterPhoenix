@@ -16,7 +16,7 @@ The earlier updater requires separate release files. It cannot read a ZIP-only r
 
 The first update from an older desktop editor opens Setup. Choose **Install and open** once to select your channel. Your existing profile stays in **data**. On future starts, BetterPhoenix uses the same channel and finds its current version.
 
-Open **Discord → User Settings → BetterPhoenix → Updates**. Automatic checks are enabled by default. The host checks at startup when the saved check time is at least a day old. From v0.1.50, a failed automatic check or download can retry the next time you start BetterPhoenix after an hour. A completed check keeps the daily schedule. **Check now** checks immediately. Turn off **Check automatically** to use manual checks only. No release means **No published updates yet**, rather than a claimed successful upgrade.
+Open **Discord → User Settings → BetterPhoenix → Updates**. Automatic checks are enabled by default. The host checks at startup when the saved check time is at least a day old. From v0.1.51, a failed automatic check or download can retry the next time you start BetterPhoenix after an hour. A completed check keeps the daily schedule. **Check now** checks immediately. Turn off **Check automatically** to use manual checks only. No release means **No published updates yet**, rather than a claimed successful upgrade.
 
 A newer stable release is downloaded into the workspace's `.local/updates/` directory. Every required file must match the release manifest's length and SHA-256 before the app offers **Restart to update**. Save any theme edits first.
 
