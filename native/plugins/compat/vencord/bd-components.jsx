@@ -29,6 +29,11 @@ function Button({ look = Button.Looks.FILLED, color = Button.Colors.BRAND, size 
         {submitting ? "…" : children}
     </button>;
 }
+// Keep link buttons on the local event path. No URL is opened by the worker.
+Button.Link = React.forwardRef(function Link({ onClick, disabled, children, ...props }, ref) {
+    return <Button {...props} look={Button.Looks.LINK} buttonRef={ref}
+        disabled={disabled || !onClick} color={Button.Colors.LINK} onClick={onClick}>{children}</Button>;
+});
 Button.Looks = names("bd-button-", "FILLED OUTLINED LINK BLANK");
 Button.Sizes = Object.freeze({ ...names("bd-button-", "TINY SMALL MEDIUM LARGE ICON"), NONE: "" });
 Button.Colors = Object.freeze({ ...names("bd-button-color-", "BRAND BLURPLE RED GREEN YELLOW PRIMARY LINK WHITE TRANSPARENT"), CUSTOM: "" });
@@ -39,7 +44,9 @@ function Flex({ direction = Flex.Direction.HORIZONTAL, align = Flex.Align.STRETC
         [Flex.Justify.BETWEEN]: "space-between", [Flex.Justify.AROUND]: "space-around" };
     return <div {...props} className={classes("bd-flex", direction, align, justify, wrap, className)}
         style={{ display: "flex", flexDirection: direction === Flex.Direction.VERTICAL ? "column" : "row",
-            alignItems: align.slice("bd-flex-align-".length), justifyContent: main[justify] || "flex-start", ...style }}>
+            alignItems: align === Flex.Align.START ? "flex-start" : align === Flex.Align.END ? "flex-end" :
+                align.slice("bd-flex-align-".length), justifyContent: main[justify] || "flex-start",
+            flexWrap: wrap === Flex.Wrap.NO_WRAP ? "nowrap" : wrap === Flex.Wrap.WRAP ? "wrap" : "wrap-reverse", ...style }}>
         {direction === Flex.Direction.HORIZONTAL_REVERSE ? React.Children.toArray(children).reverse() : children}
     </div>;
 }

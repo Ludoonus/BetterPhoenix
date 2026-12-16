@@ -8,6 +8,7 @@ import { showNotice, showNotification, clearNotices } from "./notices";
 import { alert, showConfirmationModal, clearModals } from "./modals";
 import { openSettings, buildSettingItem, buildSettingsPanel, showChangelogModal } from "./bd-settings";
 import { Components } from "./bd-components";
+import { Forms, formComponents } from "./settings-forms";
 import * as hooks from "./hooks";
 import { createRendererRoot, createPortal, commit } from "./renderer";
 
@@ -66,7 +67,13 @@ export function load(installEventHandler = true) {
     const margins = surfaces ? spacing() : undefined;
     if (surfaces) {
         surfaces.modules.push(menus.module, ["menu-components", menus.components], ["spacing", margins.names, spacing],
-            ["typography", { E:Components.Text }, Components.Text]);
+            ["typography", { E:Components.Text }, Components.Text],
+            ["buttons", { Button:Components.Button }, Components.Button],
+            ["flex", { Flex:Components.Flex }, Components.Flex],
+            ["forms", { ...Forms }, Forms.FormItem],
+            ["form-fields", { ...formComponents }, formComponents.Field],
+            ["form-switch", { default:formComponents.Switch }, formComponents.Switch],
+            ["setting-switch", { default:formComponents.SwitchItem }, formComponents.SwitchItem]);
     }
     if (installEventHandler) document.commitEvent = (node, prop, value) => {
         menus.commit(() => commit(() => node.props[prop](value)));

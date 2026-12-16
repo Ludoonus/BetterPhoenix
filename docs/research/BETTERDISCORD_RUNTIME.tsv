@@ -1,6 +1,6 @@
 id	name	stage	cause	pending	settings	mentions	panel
-28	BlurNSFW	completed	none	0	declared	ZeresPluginLibrary	close
-29	PermissionsViewer	waiting	none	4	declared	-	close
+28	BlurNSFW	completed	none	0	declared	ZeresPluginLibrary	controls
+29	PermissionsViewer	waiting	none	4	declared	-	controls
 30	Toggle Your Stuff	completed	none	0	declared	-	rejected
 59	BDFDB	evaluate	node-module	0	-	BDFDB_Global,ZeresPluginLibrary	evaluate
 60	ShowBadgesInChat	completed	none	0	declared	BDFDB_Global	library-controls
@@ -49,15 +49,15 @@ id	name	stage	cause	pending	settings	mentions	panel
 162	StaffTag	completed	none	0	declared	BDFDB_Global	library-controls
 171	HideEmbedLink	waiting	none	3	declared	-	controls
 176	Copier	waiting	none	6	declared	-	controls
-181	BetterFolders	start	object	0	-	-	rejected
+181	BetterFolders	start	object	0	-	-	controls
 182	VoiceEvents	start	object	0	-	-	rejected
 183	OnlineFriendCount	start	type	0	-	-	absent
 184	BetterVolume	evaluate	method	0	-	-	evaluate
-186	DoNotTrack	completed	none	0	declared	ZeresPluginLibrary	close
+186	DoNotTrack	completed	none	0	declared	ZeresPluginLibrary	controls
 188	HideDisabledEmojis	completed	none	0	-	ZeresPluginLibrary	absent
 189	HideIconBadge	completed	none	0	-	ZeresPluginLibrary	absent
-190	RoleMembers	waiting	none	1	declared	-	close
-193	BetterFormattingRedux	completed	none	0	declared	-	close
+190	RoleMembers	waiting	none	1	declared	-	controls
+193	BetterFormattingRedux	completed	none	0	declared	-	controls
 195	ChannelTabs	evaluate	global	0	-	-	evaluate
 228	CallTimeCounter	completed	none	0	-	-	absent
 291	ShowConnections	completed	none	0	declared	BDFDB_Global	evaluate
@@ -82,7 +82,7 @@ id	name	stage	cause	pending	settings	mentions	panel
 671	PasscodeLock	evaluate	object	0	-	-	evaluate
 679	BetterChatNames	start	other	0	-	-	rejected
 699	ReplaceTimestamps	completed	none	0	declared	-	controls
-798	BetterGuildTooltip	start	type	0	-	-	close
+798	BetterGuildTooltip	start	type	0	-	-	controls
 802	AutoScroll	start	method	0	-	-	controls
 805	ViewProfilePicture	evaluate	object	0	-	-	evaluate
 807	StickerEmojiPreview	completed	none	0	declared	-	text
@@ -93,7 +93,7 @@ id	name	stage	cause	pending	settings	mentions	panel
 859	RemovedConnectionAlerts	evaluate	object	0	-	ZeresPluginLibrary	evaluate
 878	enhancecodeblocks	evaluate	type	0	-	-	evaluate
 881	LazyLoadChannels	waiting	none	6	declared	-	text
-882	SendStickersAsLinks	completed	none	0	declared	-	rejected
+882	SendStickersAsLinks	completed	none	0	declared	-	controls
 936	Uncompressed Images	completed	none	0	-	-	absent
 938	NoReplyPing	completed	none	0	-	-	absent
 953	InsertTimestamps	completed	none	0	-	-	absent
@@ -113,7 +113,7 @@ id	name	stage	cause	pending	settings	mentions	panel
 1075	BetterImageViewer	completed	none	0	-	-	absent
 1077	FileNameRandomization	completed	none	0	declared	-	controls
 1078	open in mpv	waiting	none	1	-	-	absent
-1090	NoMosaic	start	other	0	-	-	rejected
+1090	NoMosaic	start	other	0	-	-	controls
 1097	SpotifyEnhance	evaluate	object	0	-	-	evaluate
 1115	BackgroundManager	start	other	0	-	-	text
 1124	FriendCodes	start	other	0	-	-	absent

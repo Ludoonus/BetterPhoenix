@@ -85,7 +85,7 @@ public:
             if (count>remaining-data.size()) throw std::runtime_error(plugin ?
                 "Choose a plugin up to 8 MiB." : dataFile ?
                 "The plugin data file is larger than expected." : repository ?
-                "The Vencord source is larger than expected." : image ? "Use a background up to 20 MiB." : "Keep linked CSS within 512 KiB.");
+                "The Vencord source is larger than expected." : image ? "Use a background up to 20 MiB." : "Keep linked CSS within 3 MiB.");
             data.append(block,count);
         }
         check();

@@ -294,7 +294,7 @@ void testThemeSource(const fs::path& root) {
     write(folder/L"loop.css","@import 'Example.THEME.CSS';");
     write(folder/L"invalid.css",std::string("/*\xff*/"));
     write(folder/L"zero.css",std::string("/*\0*/",5));
-    write(folder/L"huge.css",std::string(512*1024,' '));
+    write(folder/L"huge.css",std::string(theme_source::maxBytes,' '));
     write(folder/L"not-css.txt",":root{--accent:#bad;}");
     for (const auto* ref : {"loop.css","../outside.css","colors/../../outside.css","/outside.css","C:/outside.css",
              "colors/not-found.css","invalid.css","zero.css","huge.css","not-css.txt","extra.css:stream.css"}) {
@@ -1020,6 +1020,34 @@ void testPaletteAlpha(const fs::path& root) {
     )CSS");
     require(ambiguous.mapped==1 && ambiguous.skipped && ambiguous.nativeColor(4).hex()=="#112233",
         "Unrelated, ambiguous or conditional CSS escaped its scope");
+    const auto nestedRoles=quick_css::compile(base,R"CSS(
+        :is(.theme-dark, .theme-light) #app-mount :is(.chat_12aabc, .sidebar_34ecef) { background:#f00 }
+        .chat_12aabc .chatContent_23bcde { background:rgba(0,0,255,0.5) }
+        .chatContent_23bcde > .messagesWrapper_c23e12 { background:#00ff0080 }
+        .sidebar_34ecef>[class^="sidebarList_"] { background:#00f }
+        :where([class^="sidebarList_"]) { background:#aaa }
+        #app-mount :is(.guilds_ac54ff,.popout_bcd123) { background:#060 }
+        .guilds_ac54ff { background:#fff }
+    )CSS");
+    require(nestedRoles.mapped==4 && nestedRoles.nativeColor(0).hex()=="#006600" &&
+        nestedRoles.nativeColor(1).hex()=="#0000ff" && nestedRoles.nativeColor(2).hex()=="#3f8040" &&
+        nestedRoles.nativeColor(3).hex()=="#006600",
+        "Nested list surfaces, selector lists or layered alpha failed");
+    const auto contexts=quick_css::compile(base,R"CSS(
+        :where(.sidebar_34ecef) { background:#eee }
+        .sidebar_34ecef { background:#123 }
+        :where(.sidebar_34ecef) { background:#fff }
+        .chatContent_23bcde .badge_c23e12 { background:#acf }
+        .card_34ecef .messagesWrapper_c23e12 { background:#fff }
+        .guilds_34ecef .sidebarList_c23e12 { background:#777 }
+        .chat_12aabc > .messagesWrapper_c23e12 { background:#eee }
+        .chat_12aabc + .messagesWrapper_c23e12 { background:#fff }
+        .theme-light .chatContent_23bcde > .messagesWrapper_c23e12 { background:#aaa }
+        :is(.guilds_12aabc, .card_unknown:hover) { background:#eee }
+    )CSS");
+    require(contexts.mapped==1 && contexts.nativeColor(1).hex()=="#112233",
+        "Specificity or unrelated descendants escaped the original theme");
+    std::puts("PASS native nested chat and sidebar surfaces, selector lists, cascade and scoped exclusions");
     std::puts("PASS native CSS surface selectors role cascade clip nesting inheritance ambiguity and wallpaper export");
     base.quickCss.clear();
     model.save(base);
@@ -1892,6 +1920,24 @@ void testQuickCss(const fs::path& root) {
         .item code{font-family:Segoe UI, 'Example, Family', monospace;font-style:normal;font-weight:normal}
         .item em{font-style:oblique}
     )CSS");
+    require(typography.fonts.primary=="'UI Local',Arial, sans-serif" && typography.fonts.code=="Consolas" &&
+            typography.fonts.display.empty(),"Global settings fonts and fallback");
+    const auto scopedFont=quick_css::compile(base,R"CSS(
+        :root{--choice:'Arial';--font-primary:var(--choice);--font-display:Georgia}
+        body{--choice:'Tahoma';--font-display:var(--choice)}
+        .other{--font-primary:Consolas}
+    )CSS");
+    require(scopedFont.fonts.primary=="'Arial'" && scopedFont.fonts.display=="'Tahoma'" &&
+            scopedFont.fonts.code.empty(),"Settings compute inherited font before body overrides");
+    const auto expandedFont=quick_css::compile(base,R"CSS(
+        :root{--font-primary:'Arial';--family:'Segoe UI';font-family:var(--family)}
+        body{font-family:var(--missing,'Courier New'),monospace!important;font-family:serif}
+        h1{font-family:Verdana}
+    )CSS");
+    require(expandedFont.fonts.primary=="'Courier New',monospace" && expandedFont.fonts.display.empty(),
+            "Body font-family and important priority");
+    require(quick_css::compile(base,".local{--font-primary:Tahoma;font-family:serif}").fonts.primary.empty(),
+            "Plugin-local fonts do not affect the settings UI");
     require(!typography.panelLimited && !typography.skipped && typography.panelSelectors==4 &&
             typography.panelCss.find("--font-primary:'UI Local',Arial, sans-serif;")!=std::string::npos &&
             typography.panelCss.find("--font-code:var(--fixed, Consolas);")!=std::string::npos &&
@@ -2409,6 +2455,16 @@ void testImportedTokens(const fs::path& root) {
     rejects([&]{quick_css::compileProfile(model);},"An imported theme relaxed the editor");
     rejects([&]{quick_css::compile(model,":root{--accent:5,10,20",quick_css::Target::importedTheme);},
             "Incomplete imported stylesheet");
+    for (const std::string head:{"",", :root",":root,,body",":root, /* empty */"}) {
+        const auto css=head+"{--accent:#345;.nested{color:red}}:root{--bg-primary:#bcd}";
+        const auto recovered=quick_css::compile(model,css,quick_css::Target::importedTheme);
+        require(recovered.skipped && !(recovered.mappedColors & (1u<<4)) &&
+                recovered.nativeColor(2).hex()=="#bbccdd","An invalid selector affected its neighbors");
+        rejects([&]{quick_css::compile(model,css);},"Empty selector accepted in Quick CSS");
+    }
+    const auto quoted=quick_css::compile(model,"[data-x=',,'],:root{--accent:#123}",
+                                         quick_css::Target::importedTheme);
+    require(quoted.nativeColor(4).hex()=="#112233","A quoted comma was read as an empty selector");
     const auto ignored=quick_css::compile(model,":root{--accent:1,2,3,4;--bg-primary:#bcd;--background:url(file://local/a.jpg)}",
                                           quick_css::Target::importedTheme);
     require(!ignored.hasImage() && !(ignored.mappedColors & (1u<<4)) && ignored.nativeColor(2).hex()=="#bbccdd",
@@ -2416,6 +2472,36 @@ void testImportedTokens(const fs::path& root) {
 }
 
 void testThemeLibrary(const fs::path& root) {
+    {
+        // Exercise a source larger than the live editor and its separate
+        // profile round trip. A linked copy must respect the same limit.
+        const auto largeFolder=root/L"Large themes";
+        require(fs::create_directory(largeFolder),"Create large-theme profile");
+        const auto entry=largeFolder/L"Local.theme.css";
+        std::string big="/*"+std::string(theme_source::maxEditorBytes,' ')+"*/:root{--accent:#abcdef}";
+        write(entry,big);
+        auto source=theme_library::imported(theme_source::read(entry));
+        require(source->original==big && source->css()==big,"Large theme bytes preserved");
+        rejects([&]{theme_source::editorText(big);},"Keep large files out of Quick CSS");
+        auto data=preset(0);
+        data.layers.push_back({source,true});
+        Model large(largeFolder);
+        large.save(data);
+        const auto saved=large.load();
+        require(saved.layers.size()==1 && saved.layers[0].source->css()==big &&
+            quick_css::compileProfile(saved).nativeColor(4).hex()=="#abcdef","Large library theme survived restart");
+        data.quickCss=big;
+        data.useQuickCss=false;
+        rejects([&]{large.save(data);},"Paused Quick CSS must still fit on restart");
+        const auto remote=theme_library::remote("https://styles.example.org/large.css");
+        const auto linked=theme_library::refresh(*remote,{"styles.example.org"},
+            [&](const linked_css::Link&,size_t limit) {
+                require(limit>=big.size(),"Linked theme limited to size of Quick CSS");
+                return big;
+            });
+        require(linked->original==big && linked->snapshot && linked->snapshot->find(big)!=std::string::npos,
+            "Large linked theme retained the verified bytes");
+    }
     testSettingsPalette();
     testPersonalColors(root);
     const auto folder=root/L"Library source 雪",dir=root/L"Library profile";
@@ -2513,9 +2599,9 @@ void testThemeLibrary(const fs::path& root) {
     rejects([&]{model.save(excessive);},"Too many themes");
     auto heavy=std::make_shared<theme_library::Source>(*b);
     heavy->original=std::string(theme_source::maxBytes,' ');
-    excessive.layers.assign(5,ThemeLayer{heavy,true});
+    excessive.layers.assign(2,ThemeLayer{heavy,true});
     rejects([&]{model.save(excessive);},"Active CSS budget");
-    excessive.layers.assign(9,ThemeLayer{heavy,false});
+    excessive.layers.assign(3,ThemeLayer{heavy,false});
     rejects([&]{model.save(excessive);},"Disabled CSS budget");
     auto wrong=json(library);
     wrong.GetNamedArray(L"themes").GetObjectAt(1).GetNamedArray(L"imports").GetArrayAt(0)

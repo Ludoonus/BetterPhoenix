@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include <array>
 #include "css_rules.hpp"
 #include "../css_color.hpp"
 
 namespace bp::quick_css::surface {
 // Project only complete, stable surface subjects. A hash identifies an
 // individual CSS module for cascading but never determines its purpose.
-enum class Element { rail, sidebar, chat, popover, chatContent, primaryButton, account, count };
+enum class Element { rail, sidebar, chat, popover, chatContent, primaryButton, account, sidebarList, messages, count };
 struct Match {
     Element element;
     std::string_view subject;
@@ -40,25 +41,8 @@ inline std::string_view moduleName(std::string_view part,bool prefix=false) {
     return part.substr(0,separator);
 }
 
-inline std::optional<Match> match(std::string_view part, std::string_view mode) {
-    if (part.empty() || part.size()>256) return {};
-    unsigned rank=0;
-    bool anchored=false;
-    // A local card's descendants, states, pseudo-elements and other
-    // contexts do not establish a client-wide color.
-    while (!part.empty() && !part.starts_with('[')) {
-        const auto end=part.find_first_of(" \t\r\n\f");
-        if (end==part.npos) break;
-        const auto prefix=part.substr(0,end);
-        if (prefix=="#app-mount") {
-            if (anchored) return {};
-            anchored=true;
-            rank+=10000;
-        } else if (prefix=="body" && !anchored) rank+=1;
-        else if (const auto n=syntax::rootMatch(prefix,mode); n && !anchored) rank+=n;
-        else return {};
-        part=syntax::strip(part.substr(end));
-    }
+inline std::optional<Match> leaf(std::string_view part) {
+    constexpr unsigned rank=0;
     if (part.empty()) return {};
     const auto subject=part;
     if (part=="#channels") return Match{Element::sidebar,subject,rank+10000};
@@ -94,11 +78,100 @@ inline std::optional<Match> match(std::string_view part, std::string_view mode) 
     const auto name=moduleName(part,prefix);
     if (name=="guilds" || name=="guildList") return Match{Element::rail,subject,rank+100};
     if (name=="sidebar" || name=="channelList") return Match{Element::sidebar,subject,rank+100};
+    if (name=="sidebarList") return Match{Element::sidebarList,subject,rank+100};
+    if (name=="messagesWrapper") return Match{Element::messages,subject,rank+100};
     if (name=="panels") return Match{Element::account,subject,rank+100};
     if (name=="chat") return Match{Element::chat,subject,rank+100};
     if (name=="chatContent") return Match{Element::chatContent,subject,rank+100};
     if (name=="popout" || name=="popover") return Match{Element::popover,subject,rank+100};
     return {};
+}
+
+// Split only at a top-level descendant combinator. Quoted attribute values
+// and selector lists can contain spaces. An incomplete group never matches.
+inline size_t scopeEnd(std::string_view part) {
+    unsigned depth=0;
+    char quote=0;
+    for (size_t i=0;i<part.size();++i) {
+        const auto c=part[i];
+        if (c=='\\') { ++i; continue; }
+        if (quote) { if (c==quote) quote=0; continue; }
+        if (c=='\'' || c=='"') quote=c;
+        else if (c=='(' || c=='[') ++depth;
+        else if (c==')' || c==']') { if (!depth) return 0; --depth; }
+        else if (!depth && (c==' ' || c=='\t' || c=='\r' || c=='\n' || c=='\f' || c=='>')) return i;
+    }
+    return depth || quote ? 0 : part.size();
+}
+
+// Only the background of a whole nested surface can contribute to a slot.
+// Never promote an arbitrary descendant, selected row or local plugin card.
+inline bool nested(Element parent,Element child,bool direct) {
+    if (parent==Element::chat) return child==Element::chatContent || (!direct && child==Element::messages);
+    if (parent==Element::chatContent) return child==Element::messages;
+    return parent==Element::sidebar && child==Element::sidebarList;
+}
+
+template<class Visit> inline void matches(std::string_view part,std::string_view mode,Visit visit) {
+    if (part.empty() || part.size()>256) return;
+    unsigned rank=0;
+    bool anchored=false,direct=false;
+    Element parent=Element::count;
+    while (!part.empty()) {
+        const auto end=scopeEnd(part);
+        if (!end) return;
+        if (end==part.size()) break;
+        const auto prefix=part.substr(0,end);
+        if (const auto outer=leaf(prefix)) {
+            if (parent!=Element::count && !nested(parent,outer->element,direct)) return;
+            parent=outer->element;
+            rank+=outer->rank;
+        } else if (parent!=Element::count || anchored || direct) return;
+        else if (prefix=="#app-mount") { anchored=true; rank+=10000; }
+        else if (prefix=="body") rank+=1;
+        else if (const auto n=syntax::rootMatch(prefix,mode)) rank+=n;
+        else return;
+        part=syntax::strip(part.substr(end));
+        direct=part.starts_with('>');
+        if (direct) {
+            // Only a known relationship between two native regions is
+            // specific enough for a child combinator.
+            if (parent==Element::count) return;
+            part=syntax::strip(part.substr(1));
+        }
+    }
+    const auto allowed=[&](const Match& hit) {
+        return parent==Element::count || nested(parent,hit.element,direct);
+    };
+    const bool where=part.starts_with(":where(");
+    if (!where && !part.starts_with(":is(")) {
+        if (auto hit=leaf(part); hit && allowed(*hit)) {
+            hit->rank+=rank;
+            visit(*hit);
+        }
+        return;
+    }
+    if (!part.ends_with(')')) return;
+    part.remove_prefix(where ? 7 : 4);
+    part.remove_suffix(1);
+    // A list contributes the highest specificity of any arm, except
+    // :where(), whose argument contributes zero. Unsupported arms can
+    // change specificity, so reject a mixed or oversized list as a unit.
+    std::array<Match,16> list{};
+    size_t count=0;
+    unsigned highest=0;
+    bool valid=true;
+    syntax::selectors(part,[&](std::string_view arm) {
+        const auto hit=leaf(arm);
+        if (!hit || count==list.size()) { valid=false; return; }
+        highest=std::max(highest,hit->rank);
+        list[count++]=*hit;
+    });
+    if (!valid) return;
+    for (size_t i=0;i<count;++i) if (allowed(list[i])) {
+        list[i].rank=rank+(where ? 0 : highest);
+        visit(list[i]);
+    }
 }
 
 inline bp::css::Color over(bp::css::Color front, bp::css::Color back) {

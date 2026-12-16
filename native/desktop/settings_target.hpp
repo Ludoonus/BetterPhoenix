@@ -11,6 +11,9 @@
 #include <mutex>
 #include <string_view>
 #include <thread>
+#include <cstdint>
+#include <utility>
+#include "rail_selection.hpp"
 
 namespace bp::settings {
 // Client coordinates, independent of the screen and monitor origin. A generic
@@ -69,6 +72,7 @@ class Reader {
     Ptr<IUIAutomationCacheRequest> cache_;
     Ptr<IUIAutomationCondition> match_,window_;
 public:
+    IUIAutomation* automation() const { return api_.Get(); }
     bool start() {
         if (FAILED(CoCreateInstance(CLSID_CUIAutomation8,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&api_))) ||
             FAILED(api_->put_ConnectionTimeout(450)) || FAILED(api_->put_TransactionTimeout(450)) ||
@@ -174,29 +178,69 @@ class Monitor {
         UINT message{};
         bool queued{},busy{},stopping{};
         Frame latest;
+        HWND railClient{};
+        DWORD railPid{};
+        UINT railMessage{};
+        uint64_t generation{};
+        ULONGLONG retry{};
+        bool rebind{},sample{},changed{};
+
+        void wake(uint64_t ticket) {
+            std::lock_guard lock(mutex);
+            if (stopping || !railClient || ticket!=generation || sample) return;
+            sample=true;
+            signal.notify_one();
+        }
     };
     std::shared_ptr<State> state_;
+    void ensure(HWND owner) {
+        if (state_) return;
+        auto state=std::make_shared<State>();
+        state->owner=owner;
+        std::thread(loop,state).detach();
+        state_=std::move(state);
+    }
     static void loop(const std::shared_ptr<State>& s) {
         if (FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return;
         struct Cleanup { ~Cleanup(){CoUninitialize();} } cleanup;
         Reader reader;
         if (!reader.start()) return;
+        RailSelection rail(reader.automation());
         std::unique_lock lock(s->mutex);
         while (!s->stopping) {
-            s->signal.wait(lock,[&]{return s->stopping || s->queued;});
+            s->signal.wait(lock,[&]{return s->stopping || s->queued || s->rebind || s->sample;});
             if (s->stopping) break;
-            const HWND client=s->client;
-            const DWORD pid=s->pid;
-            s->queued=false;
-            s->busy=true;
+            const HWND client=s->client,target=s->railClient;
+            const DWORD pid=s->pid,targetPid=s->railPid;
+            const auto ticket=s->generation;
+            const bool page=std::exchange(s->queued,false);
+            const bool bind=std::exchange(s->rebind,false);
+            const bool sample=std::exchange(s->sample,false);
+            s->busy=page;
             lock.unlock();
-            const auto f=reader.read(client,pid);
+            const auto frame=page ? reader.read(client,pid) : Frame{};
+            bool connected=false,changed=false;
+            if (bind) {
+                if (!target) rail.reset();
+                else {
+                    const std::weak_ptr<State> owner=s;
+                    connected=rail.bind(target,targetPid,[owner,ticket] {
+                        if (auto current=owner.lock()) current->wake(ticket);
+                    });
+                }
+            } else if (sample && target) changed=rail.changed();
             lock.lock();
             s->busy=false;
-            if (!s->stopping && client==s->client && pid==s->pid) {
-                s->latest=f;
+            if (s->stopping) break;
+            if (page && client==s->client && pid==s->pid) {
+                s->latest=frame;
                 PostMessageW(s->owner,s->message,0,0);
             }
+            if (ticket!=s->generation) continue;
+            // The launcher can open before the rail exists. Retry through
+            // the normal client discovery pass, with no new polling timer.
+            if (bind) s->retry=target && !connected ? GetTickCount64()+5000 : 0;
+            if (changed && !s->changed && PostMessageW(s->owner,s->railMessage,0,0)) s->changed=true;
         }
     }
 public:
@@ -206,16 +250,38 @@ public:
     void request(HWND owner,UINT message,HWND client) {
         DWORD pid{};
         if (!client || !GetWindowThreadProcessId(client,&pid) || !pid) return;
-        if (!state_) {
-            auto state=std::make_shared<State>();
-            state->owner=owner; state->message=message;
-            std::thread(loop,state).detach();
-            state_=std::move(state);
-        }
+        ensure(owner);
         std::lock_guard lock(state_->mutex);
+        state_->message=message;
         if (state_->busy && state_->client==client && state_->pid==pid) return;
         state_->client=client; state_->pid=pid; state_->queued=true;
         state_->signal.notify_one();
+    }
+    // One subscription for the whole manager, only while a live worker
+    // actually supplies onSwitch. Do not retain names or account snapshots.
+    void navigation(HWND owner,UINT message,HWND client) {
+        DWORD pid{};
+        if (client && (!GetWindowThreadProcessId(client,&pid) || !pid)) client=nullptr;
+        if (!state_ && !client) return;
+        ensure(owner);
+        std::lock_guard lock(state_->mutex);
+        auto& s=*state_;
+        if (client==s.railClient && pid==s.railPid && (!s.retry || GetTickCount64()<s.retry)) return;
+        ++s.generation;
+        s.retry=0;
+        s.railMessage=message;
+        s.railClient=client;
+        s.railPid=pid;
+        s.sample=s.changed=false;
+        s.rebind=true;
+        s.signal.notify_one();
+    }
+    bool takeNavigation(HWND client) {
+        if (!state_) return false;
+        std::lock_guard lock(state_->mutex);
+        DWORD pid{};
+        return std::exchange(state_->changed,false) && client && client==state_->railClient &&
+            GetWindowThreadProcessId(client,&pid) && pid==state_->railPid;
     }
     Frame current() const {
         if (!state_) return {};

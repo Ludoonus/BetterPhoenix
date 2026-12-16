@@ -4,6 +4,58 @@
 
 namespace bp::test {
 
+inline bool navigationWorker(HWND client,const fs::path& base,const fs::path& app) {
+    const auto dir=base/L"navigation";
+    fs::create_directories(dir);
+    const auto file=dir/L"Navigation.plugin.js";
+    std::ofstream(file)<<R"JS(/** @name Navigation */
+        module.exports=class {
+            start(){this.calls=0;}
+            onSwitch(){
+                if(arguments.length || !Number.isInteger(this.calls)) throw Error("wrong signature");
+                BdApi.UI.showToast("change "+String(++this.calls));
+            }
+            stop(){}
+        };
+    )JS";
+    PluginHost host(dir,nullptr,PluginHost::MediaMode::manual);
+    host.isolateScripts(app);
+    host.setClientWindowResolver([client]{return client;});
+    const auto id=host.installScript(file);
+    const auto entries=host.scan();
+    const auto fail=[](const char* step) {
+        std::printf("FAIL native navigation worker %s\n",step);
+        return false;
+    };
+    if (entries.size()!=1 || entries[0].id!=id || host.wantsNavigation()) return fail("install");
+    for (int run=0;run<2;++run) {
+        if (!host.start(id) || !host.wantsNavigation()) return fail("subscription");
+        host.navigationChanged(nullptr);
+        host.navigationChanged(HWND_MESSAGE);
+        for (int event=1;event<=2;++event) {
+            host.navigationChanged(client);
+            const auto deadline=GetTickCount64()+3000;
+            std::wstring notice;
+            do {
+                MSG msg{};
+                while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                notice=host.takeNotice();
+                if (!notice.empty()) break;
+                Sleep(5);
+            } while (GetTickCount64()<deadline);
+            if (notice!=L"Navigation  ·  change "+std::to_wstring(event)) return fail("callback");
+        }
+        host.stop(id);
+        if (host.wantsNavigation()) return fail("disable");
+        host.navigationChanged(client);
+    }
+    std::puts("PASS isolated navigation worker delivers one argument-free onSwitch per event and releases subscription");
+    return true;
+}
+
 // Use a real child process and a disposable, initially empty profile. Recording
 // the entire lifecycle in that profile catches an accidental stop during teardown.
 inline bool settingsOnlyWorker(HWND client,const fs::path& base,const fs::path& app) {
@@ -21,6 +73,7 @@ inline bool settingsOnlyWorker(HWND client,const fs::path& base,const fs::path& 
         });
         module.exports={
             start(){ record("started "); },
+            onSwitch(){ record("navigated "); },
             stop(){ record("stopped "); },
             getSettingsPanel(){
                 record("opened ");
@@ -46,6 +99,7 @@ inline bool settingsOnlyWorker(HWND client,const fs::path& base,const fs::path& 
             std::fwprintf(stderr,L"Worker launch: %ls\n",info.status.c_str());
             return fail("launch");
         }
+        if (worker.wantsNavigation()) return fail("unexpected subscription");
         const auto wait=[&](auto check) {
             const auto deadline=GetTickCount64()+3500;
             while (GetTickCount64()<deadline) {

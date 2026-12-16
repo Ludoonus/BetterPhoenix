@@ -377,6 +377,7 @@ int main(int argc, char** argv) try {
     if (!bp::test::heapLifetimes()) { std::puts("FAIL worker heap lifetimes"); return 1; }
     if (argc>=3) std::puts("Checking disabled editor process and profile");
     if (argc>=3 && !bp::test::settingsOnlyWorker(client,workspace,bp::fs::absolute(argv[2]))) return 1;
+    if (argc>=3 && !bp::test::navigationWorker(client,workspace,bp::fs::absolute(argv[2]))) return 1;
     if (argc>=3 && !bp::test::themeWorker(client,workspace,bp::fs::path(argv[2]))) {
         std::puts("FAIL theme worker contract"); return 1;
     }
@@ -419,7 +420,7 @@ int main(int argc, char** argv) try {
         std::puts("FAIL BetterDiscord modal UI"); return 1;
     }
     if (!bp::test::calendarFields(client) || !bp::test::betterDiscordSettings(client,workspace) ||
-        !bp::test::librarySettings(client,workspace)) return 1;
+        !bp::test::sharedFormControls(client,workspace) || !bp::test::librarySettings(client,workspace)) return 1;
     if (!bp::test::localCommandApi(client,workspace)) return 1;
     if (!bp::test::reactUtilities(client,workspace)) return 1;
     if (!bp::test::panelDrag(client,workspace)) return 1;

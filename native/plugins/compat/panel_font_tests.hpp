@@ -62,6 +62,23 @@ inline bool panelFonts(HWND client, compat::JsCompatRuntime& probe) {
         frame("")!=normal) {
         std::puts("FAIL installed family, inherited default, scope, italic face or cache reset"); return false;
     }
+    if (probe.debugRun(R"JS((() => {
+        const parent=document.getElementById("font-test");
+        const heading=document.createElement("h2");
+        heading.textContent="WWiiii Heading";
+        parent.insertBefore(heading,parent.firstChild);
+        return true;
+    })())JS")!="true") return false;
+    const auto headingDefault=frame("");
+    const auto headingExplicit=frame("#font-test h2{font-family:Consolas}");
+    if (headingDefault.empty() || headingExplicit.empty() || headingDefault==headingExplicit ||
+        frame(":root{--font-display:'Missing Test Font',monospace}")!=headingExplicit ||
+        frame(":root{--font-display:monospace}#font-test h2{font-family:inherit}")!=headingDefault ||
+        frame("")!=headingDefault) {
+        std::puts("FAIL display font, heading scope, explicit inherit or reset");
+        return false;
+    }
+    std::puts("PASS native display fonts on headings with local fallback, inheritance and reset");
     if (probe.debugRun("clearFontTest(); true")!="true") return false;
     probe.tick();
     std::printf("PASS native plugin fonts named families fallback italic measurement and click reflow %d to %d\n",left,right);

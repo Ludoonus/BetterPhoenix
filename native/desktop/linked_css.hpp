@@ -87,7 +87,7 @@ inline std::string wallpaperToken(std::string_view value) {
 using Hosts=std::set<std::string>;
 inline std::string stylesheet(std::string source) {
     if (source.size()>maxBytes || source.find('\0')!=source.npos)
-        throw std::runtime_error("Use up to 512 KiB of UTF-8 CSS.");
+        throw std::runtime_error("Use up to 3 MiB of UTF-8 CSS.");
     const auto first=source.find_first_not_of(" \t\r\n");
     if (first!=source.npos) {
         const auto text=std::string_view(source).substr(first,source.find_last_not_of(" \t\r\n")-first+1);
@@ -133,14 +133,14 @@ struct Snapshot {
 inline Snapshot expand(const std::string& source,const Hosts& approved,const Fetch& fetch,
                        const theme_source::ImportPlan& plan={}) {
     if (source.size()>maxBytes || approved.empty() || approved.size()>8)
-        throw std::runtime_error("Choose up to eight sites and 512 KiB of CSS.");
+        throw std::runtime_error("Choose up to eight sites and 3 MiB of CSS.");
     Snapshot result;
     std::map<std::string,std::string> cache;
     std::set<std::string> active;
     const auto localFiles=plan.matches(source) ? plan.files : 0;
     size_t received=source.size();
     auto append=[&](std::string_view part) {
-        if (part.size()>maxBytes-result.css.size()) throw std::runtime_error("Combined CSS exceeds 512 KiB.");
+        if (part.size()>maxBytes-result.css.size()) throw std::runtime_error("Combined CSS exceeds 3 MiB.");
         result.css+=part;
     };
     const auto visit=[&](auto&& self,const std::string& text,const Link* parent,size_t depth)->void {
@@ -172,7 +172,7 @@ inline Snapshot expand(const std::string& source,const Hosts& approved,const Fet
                 auto& data=it->second;
                 data=fetch(*target,maxBytes-received);
                 if (data.size()>maxBytes-received || data.find('\0')!=data.npos)
-                    throw std::runtime_error("Use up to 512 KiB of UTF-8 CSS.");
+                    throw std::runtime_error("Use up to 3 MiB of UTF-8 CSS.");
                 received+=data.size();
                 if (data.starts_with("\xef\xbb\xbf")) data.erase(0,3);
                 (void)wide(data);

@@ -6,8 +6,8 @@
 
 namespace bp::theme_library {
 inline constexpr size_t maxThemes=32;
-inline constexpr size_t maxSavedBytes=4*1024*1024;
-inline constexpr size_t maxEnabledBytes=2*1024*1024;
+inline constexpr size_t maxSavedBytes=8*1024*1024;
+inline constexpr size_t maxEnabledBytes=4*1024*1024;
 
 // Copies of a Theme share the source bytes. A download or replacement gets a
 // separate immutable source, so a failed preview never changes the last save.
@@ -115,7 +115,7 @@ struct Review {
             const auto url=link.url();
             if (const auto cached=responses.find(url);cached!=responses.end()) return cached->second;
             auto bytes=network(link,limit);
-            if (bytes.size()>limit) throw std::runtime_error("Keep theme styles within 512 KiB.");
+            if (bytes.size()>limit) throw std::runtime_error("Keep theme styles within 3 MiB.");
             responses.emplace(url,bytes);
             return bytes;
         },&pending);
@@ -130,9 +130,9 @@ inline void validate(const std::vector<ThemeLayer>& layers) {
     size_t total=0,enabled=0;
     const auto add=[&](const std::string& value) {
         if (value.size()>theme_source::maxBytes || value.find('\0')!=value.npos)
-            throw std::runtime_error("Each stylesheet must be UTF-8 CSS up to 512 KiB.");
+            throw std::runtime_error("Each stylesheet must be UTF-8 CSS up to 3 MiB.");
         total+=value.size();
-        if (total>maxSavedBytes) throw std::runtime_error("Keep your theme library within 4 MiB.");
+        if (total>maxSavedBytes) throw std::runtime_error("Keep your theme library within 8 MiB.");
     };
     for (const auto& layer:layers) {
         if (!layer.source) throw std::runtime_error("Missing theme source.");
@@ -158,7 +158,7 @@ inline void validate(const std::vector<ThemeLayer>& layers) {
         if (item.flattened) add(*item.flattened);
         if (item.snapshot) add(*item.snapshot);
         if (layer.enabled) enabled+=item.css().size();
-        if (enabled>maxEnabledBytes) throw std::runtime_error("Disable a theme to keep active CSS within 2 MiB.");
+        if (enabled>maxEnabledBytes) throw std::runtime_error("Disable a theme to keep active CSS within 4 MiB.");
     }
 }
 } // namespace bp::theme_library

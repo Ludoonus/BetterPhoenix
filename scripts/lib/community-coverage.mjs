@@ -4,7 +4,7 @@ import path from 'node:path';
 
 export const digest = value => createHash('sha256').update(value).digest('hex');
 const raw = 'raw.githubusercontent.com';
-const maxSheet = 512 * 1024;
+const maxSheet = 3 * 1024 * 1024;
 
 function validatePin(pin, source) {
   const { url, bytes, sha256 } = pin;

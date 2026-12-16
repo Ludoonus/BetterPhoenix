@@ -4,7 +4,7 @@
 import React, { useLayoutEffect, useState } from "react";
 import { readForm } from "./bd-html";
 import { ChoiceList } from "./choice-list";
-import { Modal, openModal, isModalOpen } from "./modals";
+import { Modal, openModal, closeModal, isModalOpen } from "./modals";
 
 const css = [
     ".bd-changelog-title{font-size:16px;font-weight:600;line-height:22px;margin:10px 0 5px}",
@@ -73,12 +73,17 @@ function Changelog({ blurb, changes, footer }) {
     </div>;
 }
 
+// A disabled plugin may enqueue release notes during construction. A
+// settings-only worker has no startup surface to return to on dismiss.
+const changelogs = new Set();
 export function showChangelogModal({ title, subtitle, changes = [], ...rest }) {
     if (!Array.isArray(changes) || changes.some(change => !Array.isArray(change?.items)))
         throw TypeError("Expected a list of changelog sections");
-    return openModal(({ onClose }) => <Modal title={title} subtitle={subtitle} onClose={onClose}>
+    const key = openModal(({ onClose }) => <Modal title={title} subtitle={subtitle} onClose={onClose}>
         <Changelog {...rest} changes={changes} />
-    </Modal>);
+    </Modal>, { onCloseCallback: () => changelogs.delete(key) });
+    changelogs.add(key);
+    return key;
 }
 
 const settingsKey = Symbol("settings");
@@ -97,8 +102,12 @@ function ElementPanel({ node, sheet }) {
     return <div ref={container} />;
 }
 
-export function openSettings(plugin, name) {
+export function openSettings(plugin, name, settingsOnly = false) {
     if (isModalOpen(settingsKey)) return settingsKey;
+    if (settingsOnly) {
+        for (const key of changelogs) closeModal(key);
+        changelogs.clear();
+    }
     // Ask once, outside React reconciliation. In particular, React must not
     // retry this plugin callback when a component or the getter throws.
     const content = plugin.getSettingsPanel();
@@ -468,8 +477,12 @@ function Setting({ item, value, disabled, change, bare }) {
     } else if (type === "switch") {
         right = <button className={"bd-switch" + (value ? " bd-switch-checked" : "") + (item.className ? " " + item.className : "")}
             role="switch" aria-label={name} aria-checked={!!value}
+            ref={item.innerRef} id={bare ? id : undefined} aria-describedby={item["aria-describedby"]}
             disabled={disabled} onClick={() => update(!value)}>
-            <div className="bd-switch-handle" />
+            <div className="bd-switch-handle" aria-hidden="true"
+                style={item.showIcon ? {color:"#17181a",fontSize:"12px",textAlign:"center"} : undefined}>
+                {item.showIcon && (value ? "✓" : "×")}
+            </div>
         </button>;
     } else if (type === "slider") {
         right = <div className="bd-setting-unit">{value}{units}</div>;

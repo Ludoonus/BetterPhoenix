@@ -10,7 +10,7 @@
 #include <gdiplus.h>
 #include "js_compat.hpp"
 #include "../../css_gradient.hpp"
-#include "../../css_font.hpp"
+#include "../../local_font.hpp"
 #include "panel_tooltip.hpp"
 #include "panel_shadow.hpp"
 #include "panel_text_shadow.hpp"
@@ -131,38 +131,7 @@ inline JSValue fontFamily(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     std::string selected;
     if (list.read(std::string_view(text,size))) {
         const auto start=std::chrono::steady_clock::now();
-        for (size_t i=0;i<list.count;++i) {
-            const auto& family=list.names[i];
-            if (family.text.empty()) continue;
-            std::string name;
-            bool space=false;
-            for (char c:family.text) {
-                if (!family.quoted && (c==' ' || c=='\r' || c=='\n' || c=='\t' || c=='\f')) {
-                    space=true;
-                    continue;
-                }
-                if (space) name+=' ';
-                name+=c;
-                space=false;
-            }
-            if (!family.quoted) {
-                if (!_stricmp(name.c_str(),"system-ui") || !_stricmp(name.c_str(),"sans-serif") ||
-                    !_stricmp(name.c_str(),"ui-sans-serif")) break;
-                if (!_stricmp(name.c_str(),"monospace") || !_stricmp(name.c_str(),"ui-monospace")) {
-                    selected="monospace";
-                    break;
-                }
-                if (!_stricmp(name.c_str(),"serif") || !_stricmp(name.c_str(),"ui-serif")) name="Times New Roman";
-            }
-            wchar_t face[LF_FACESIZE]{};
-            if (!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,name.c_str(),-1,face,LF_FACESIZE)) continue;
-            Gdiplus::FontFamily installed(face);
-            if (installed.GetLastStatus()!=Gdiplus::Ok ||
-                !installed.IsStyleAvailable(Gdiplus::FontStyleRegular)) continue;
-            if (!_wcsicmp(face,L"Consolas")) selected="monospace";
-            else if (_wcsicmp(face,L"Segoe UI")) selected=std::move(name);
-            break;
-        }
+        selected=bp::css::fonts::installed(list);
         accountTextTime(ctx,std::chrono::steady_clock::now()-start);
     }
     JS_FreeCString(ctx,text);

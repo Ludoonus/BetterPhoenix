@@ -677,6 +677,19 @@ std::string PluginHost::commandView(const std::wstring& id,const std::string& re
     return static_cast<compat::JsCompatRuntime*>(p->jsRuntime)->commandView(request);
 }
 
+bool PluginHost::wantsNavigation() const {
+    for (const auto& [id,worker]:impl_->workers) if (worker->wantsNavigation()) return true;
+    for (const auto& plugin:impl_->plugins) if (plugin.jsRuntime &&
+        static_cast<compat::JsCompatRuntime*>(plugin.jsRuntime)->wantsNavigation()) return true;
+    return false;
+}
+void PluginHost::navigationChanged(HWND client) {
+    if (!client || client!=clientWindow()) return;
+    for (auto& [id,worker]:impl_->workers) worker->navigationChanged(client);
+    for (auto& plugin:impl_->plugins) if (plugin.jsRuntime)
+        static_cast<compat::JsCompatRuntime*>(plugin.jsRuntime)->navigationChanged(client);
+}
+
 bool PluginHost::hasSettings(const std::wstring& id) {
     const auto it = impl_->workers.find(id);
     if (it != impl_->workers.end()) return it->second->hasSettings();

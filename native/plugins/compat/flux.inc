@@ -5,7 +5,7 @@ R"FLUX(
     const flux = (() => {
         const listeners = new Map();
         const queue = [];
-        let count = 0, draining = false, dispatching = false;
+        let count = 0, draining = false, dispatching = false, routeChanged;
         function report(type, error) {
             try { console.error("Flux " + type, String(error)); } catch {}
         }
@@ -64,10 +64,14 @@ R"FLUX(
                     dispatching = true;
                     try {
                         // The store is current when the first plugin handler runs.
-                        try { stores.dispatch(type, event); }
+                        let selected = false;
+                        try { selected = stores.dispatch(type, event); }
                         catch (error) { report(type, error); }
                         if (callbacks) dispatchRegistered(type, event, callbacks);
                         for (const fn of targets) call(type, fn, event);
+                        // The reducer rejects stale, unknown and duplicate routes.
+                        // Deliver only after the store and all Flux subscribers agree.
+                        if (selected && routeChanged) call("onSwitch", routeChanged);
                     } finally { dispatching = false; }
                 }
             } finally {
@@ -182,7 +186,16 @@ R"FLUX(
         }
         return {
             dispatcher, api: { Store, connectStores },
-            clear() { dispatcher._interceptors = []; stores.clear(); listeners.clear(); registered.clear(); queue.length = 0; count = 0; },
+            navigation(plugin) {
+                routeChanged = typeof plugin?.onSwitch === "function" ? () => plugin.onSwitch() : undefined;
+                return !!routeChanged;
+            },
+            route() { if (routeChanged) call("onSwitch", routeChanged); },
+            clear() {
+                routeChanged = undefined;
+                dispatcher._interceptors = [];
+                stores.clear(); listeners.clear(); registered.clear(); queue.length = 0; count = 0;
+            },
             voice(active) {
                 const current=stores.voice(active);
                 if (current.changed) emit({

@@ -504,6 +504,10 @@ A `plugin.json` package declares its own relative JavaScript entry. A `manifest.
 | [`BdApi.Patcher`](VENCORD_COMPAT.md#betterdiscord-method-patches) | Wrap JavaScript methods inside the current worker with `before`, `instead` and `after`. Supports individual removal, `getPatchesByCaller` and `unpatchAll`. |
 | `BdApi.ContextMenu` | `buildItem`, `buildMenu`, `open` and `close` for plugin-owned elements. Supports text, groups, separators, toggles and radio items. Native Discord menu patching is unavailable. |
 
+## Navigation events
+
+An enabled BetterDiscord plugin can define `onSwitch()`. BetterPhoenix listens for changes to the selected Home, Discover or server item in the main Discord window when a listener is active. Repeated notifications for the same selection are ignored. The callback receives no arguments. A switch between two channels in the same server or between two DMs is outside this signal. Plugins that need the new channel ID or live message data still need a compatible data source.
+
 ## BetterDiscord utilities
 
 Versions 0.1.8 and later expose the same helpers on `BdApi.Utils` and `new BdApi(name).Utils`. The [native worker tests](../native/plugins/compat/bd_utils_tests.hpp) cover `findInTree`, `getNestedValue`, `className`, `escapeHTML`, `extend`, `debounce`, `mapObject` and `semverCompare`. A positive comparison means the second version is newer.

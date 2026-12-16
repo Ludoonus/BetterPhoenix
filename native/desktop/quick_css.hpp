@@ -39,6 +39,10 @@ struct Result {
     }
     std::string firstGap;
     std::string panelCss;
+    struct Typography {
+        std::string primary,display,code;
+        bool operator==(const Typography&) const = default;
+    } fonts;
     unsigned panelSelectors = 0;
     bool panelLimited = false;
     unsigned extensionSelectors = 0;
@@ -303,12 +307,12 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             if (!nesting && !mediaDepth && part=="body") match.body=2;
             if (!nesting && !group && !mediaDepth && part=="*") universal=true;
             if (!plugin && !nesting && !group && !mediaDepth && !surfaceLimit) {
-                if (auto candidate=surface::match(part,mode)) {
-                    candidate->layoutOnly=part.find(".visual-refresh")!=part.npos ||
-                                          part.find(".platform-win")!=part.npos;
-                    if (subjects.size()<32) subjects.push_back(*candidate);
+                surface::matches(part,mode,[&](surface::Match candidate) {
+                    candidate.layoutOnly=part.find(".visual-refresh")!=part.npos ||
+                                         part.find(".platform-win")!=part.npos;
+                    if (subjects.size()<32) subjects.push_back(candidate);
                     else { gap(start,"surface selector limit"); surfaceLimit=true; }
-                }
+                });
             }
             if (!panelEligible) return;
             if (!panel::styleSelector(part) || (group && (part=="body" || part=="html" || part==":root"))) {
@@ -429,8 +433,9 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                             {value,start,important,false,candidate.rank,true,key=="background",origin(),activeSheet,candidate.layoutOnly});
                     }
                 }
-                const bool global=(universal && custom) || match.root && (custom || image || layout || filter || key=="container-name");
-                const bool onBody=(universal && custom) || match.body && (custom || image || layout || filter || key=="container-name");
+                const bool family=key=="font-family" && panelEligible && bp::css::fonts::Families{}.read(value,true);
+                const bool global=(universal && (custom || family)) || match.root && (custom || family || image || layout || filter || key=="container-name");
+                const bool onBody=(universal && (custom || family)) || match.body && (custom || family || image || layout || filter || key=="container-name");
                 const bool shorthand=image && key=="background";
                 const auto store=[&](const std::string& name) {
                     if (global) assign(vars,name,{value,start,important,false,std::max(1u,match.root),!root,shorthand,origin(),activeSheet});
@@ -513,6 +518,19 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 return;
             }
             if (head.end==';' && raw.empty()) continue;
+            // An empty arm invalidates the entire selector list. Ignore only
+            // the bounded rule in a community sheet. Keep Quick CSS strict.
+            if (imported && head.end=='{' && (raw.empty() || raw.front()!='@')) {
+                bool missing=raw.empty();
+                if (raw.find(',')!=raw.npos) syntax::selectors(raw,[&](std::string_view part) {
+                    if (part.empty()) missing=true;
+                });
+                if (missing) {
+                    reader.skipBlock();
+                    gap(start,"missing selector");
+                    continue;
+                }
+            }
             if (raw.empty()) fail("Missing selector.");
             if (trace) trace->rule(raw);
             if (raw.front()!='@') {
@@ -581,7 +599,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     // cascade, variables and global limits, never parser state across files.
     const auto document=[&](const std::string& bytes) {
         if (bytes.size()>theme_source::maxBytes || bytes.find('\0')!=bytes.npos)
-            throw std::runtime_error("Use a UTF-8 CSS file up to 512 KiB.");
+            throw std::runtime_error("Use a UTF-8 CSS file up to 3 MiB.");
         (void)wide(bytes);
         std::string_view text=bytes;
         if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
@@ -657,6 +675,30 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     for (auto& item:body)
         if (enabled[item.group]) assign(bodyVars,item.key,std::move(item.declaration));
     evaluate(bodyVars,&vars);
+    if (target!=Target::paletteOnly) {
+        // Use the same scope as custom-property inheritance in the document.
+        // A value declared on :root is computed before body overrides exist.
+        const auto stack=[&](const std::string& key)->std::string {
+            const bool child=bodyVars.contains(key);
+            const auto& scope=child ? bodyVars : vars;
+            const auto it=scope.find(key);
+            if (it==scope.end()) return {};
+            try {
+                auto text=trim(resolve(it->second.value,scope,child ? &vars : nullptr));
+                if (bp::css::fonts::Families{}.read(text)) {
+                    it->second.consumed=true;
+                    return text;
+                }
+            } catch (const std::runtime_error&) {
+                // Leave invalid variables to normal style diagnostics.
+            }
+            return {};
+        };
+        auto primary=stack("font-family");
+        if (primary.empty()) primary=stack("--font-primary");
+        result.fonts={std::move(primary),stack("--font-display"),stack("--font-code")};
+    }
+
     // Only descendants can be styled by the container. Splice selected
     // blocks into their original positions, including across theme files.
     if (!pending.empty() && !result.panelLimited) {
@@ -1050,9 +1092,14 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         }
         if (plugin || slot>4 || mapped) continue;
         auto color=projected(slot==4 ? surface::Element::primaryButton : static_cast<surface::Element>(slot),slot);
-        if (slot==2) {
-            if (const auto inner=projected(surface::Element::chatContent,slot))
+        const auto overlay=[&](surface::Element layer) {
+            if (const auto inner=projected(layer,slot))
                 color=color ? surface::over(*inner,*color) : *inner;
+        };
+        if (slot==1) overlay(surface::Element::sidebarList);
+        if (slot==2) {
+            overlay(surface::Element::chatContent);
+            overlay(surface::Element::messages);
         }
         if (color) {
             apply(slot,*color);

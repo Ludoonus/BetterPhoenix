@@ -2,7 +2,7 @@
 
 BetterPhoenix checks every entry in a pinned [BetterDiscord store snapshot](https://api.betterdiscord.app/v3/store/addons). The [per-file report](COMMUNITY_COVERAGE.tsv) lists missing imports, compiler limits and empty translations alongside the results. The [source index](community-sources.json) contains public source URLs, immutable plugin and theme revisions, file sizes and hashes. The default source check never executes store plugin code.
 
-Of 112 pinned themes, 90 produced some local styles and 16 more needed linked CSS. Across those runs, 85 themes supplied 391 mapped color roles and 14 declared a usable image source. Six produced no translated styles. These counts overlap. Image approval and the result on screen require separate checks.
+Of 112 pinned themes, 90 produced some local styles and 18 more needed linked CSS. Across those runs, 88 themes supplied 409 mapped color roles and 14 declared a usable image source. Four produced no translated styles. These counts overlap. Image approval and the result on screen require separate checks.
 
 ## Reading the report
 
@@ -13,7 +13,7 @@ Of 112 pinned themes, 90 produced some local styles and 16 more needed linked CS
 
 ## In the app
 
-Open **Discover → Browse BetterDiscord** to view test results. The manager matches the store ID, add-on type, source path and exact Git revision. The **Settings controls** filter includes 44 ordinary editors and 27 verified library-backed editors. The latter require the settings provider to initialize the original plugin class and render its panel. An installer prompt cannot qualify on its own. A separate startup label stays visible alongside this result. Imports remain disabled until you decide to enable them. A new revision, another source or a local edit needs a separate check.
+Open **Discover → Browse BetterDiscord** to view test results. The manager matches the store ID, add-on type, source path and exact Git revision. The **Settings controls** filter includes 51 ordinary editors and 27 verified library-backed editors. The latter require the settings provider to initialize the original plugin class and render its panel. An installer prompt cannot qualify on its own. A separate startup label stays visible alongside this result. Imports remain disabled until you decide to enable them. A new revision, another source or a local edit needs a separate check.
 
 ## Reproduce on Windows
 
@@ -49,12 +49,12 @@ The [settings report](BETTERDISCORD_SETTINGS.tsv) records the store ID, name, so
 
 | One switch per eligible editor | Disabled | Running |
 | --- | ---: | ---: |
-| Retained the change | 33 | 9 |
-| No eligible switch | 26 | 11 |
-| Reset after reopening | 9 | 3 |
-| Did not show the change | 3 | 1 |
+| Retained the change | 35 | 9 |
+| No eligible switch | 28 | 13 |
+| Reset after reopening | 11 | 3 |
+| Did not show the change | 4 | 1 |
 | Startup dialog remained open | 0 | 1 |
-| Total | 71 | 25 |
+| Total | 78 | 27 |
 
 A dash means that mode was ineligible. The columns overlap. A reset can mean that a plugin loads data only on startup or exits early when a Discord service is missing. A passed switch tells you about one interaction on that revision. Other controls and live behavior require independent verification.
 

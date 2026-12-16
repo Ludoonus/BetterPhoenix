@@ -657,8 +657,15 @@ R"DOM(    const styles = new Map();
         installImageDecoder(decoder) { decodeLocal=decoder; },
         installCanvas(provider) { getCanvas=provider; },
         bitmap(image) { return imageState.get(image)?.bitmap?.(); },
-        activate(plugin) { this.attachThemeSheet(); mutations.attach(plugin); },
-        deactivate() { mutations.stop(); },
+        activate(plugin) {
+            this.attachThemeSheet();
+            mutations.attach(plugin);
+            return this.navigation?.(plugin);
+        },
+        deactivate() {
+            this.navigation?.();
+            mutations.stop();
+        },
         installThemeSheet(address, changed) {
             themeAddress=address;
             invalidateStyle=changed;

@@ -249,6 +249,14 @@ try {
     const ui = path.resolve(project, option('--test-dir', 'build/desktop'), 'desktop-ui-tests.exe');
     if (await realpath(ui) !== ui || !ui.startsWith(path.join(project, 'build') + path.sep))
       throw Error('Expected the desktop UI probe from this build.');
+    if (args.includes('--settings-picker')) {
+      const { folder, manager } = await isolated('discover');
+      const result = await execute(ui, [manager, '--discover-picker'],
+        { cwd: folder, env: environment, windowsHide: true, timeout: 40000, maxBuffer: 65536 });
+      if (!result.stdout.includes('PASS Discover file and folder dialogs, mixed review, cancel without installing or starting plugins'))
+        throw Error('Discover could not review local add-ons from the extracted desktop.');
+      console.log(result.stdout.trim());
+    }
     {
       const { folder, manager } = await isolated('recovery');
       const result = await execute(ui, [manager, '--plugin-recovery'],

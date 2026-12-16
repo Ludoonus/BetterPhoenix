@@ -31,6 +31,7 @@ function inspectTheme(filename, dependencies = []) {
     if (error.status !== 1) throw error;
     const reason = error.stderr?.trim();
     if (reason === 'Missing linked stylesheet snapshot.') return { error: 'missing-import' };
+    if (reason === 'Combined CSS exceeds 3 MiB.') return { error: 'size-limit' };
     if (/^CSS line \d+\./.test(reason)) return { error: 'parse-error' };
     throw error;
   }

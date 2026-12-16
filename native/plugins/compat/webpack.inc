@@ -9,7 +9,36 @@ R"MODULES(
         const records = new Map();
         // Source lookups describe the implementations supplied by this worker.
         // Keep factories out of the raw records exposed to add-ons.
-        const implementations = new WeakMap();
+        const moduleSources = new WeakMap();
+        // Just the module's own, published component definitions. Capture
+        // functions when the provider registers so later patches keep their
+        // original lookup identity. Do not traverse props or run getters.
+        function definitions(owner, implementation) {
+            if (!owner.declarations && typeof implementation !== "function" || moduleSources.has(owner)) return;
+            const declared = new Set();
+            const data = (object, key) => Object.getOwnPropertyDescriptor(object, key)?.value;
+            const add = (value, depth = 0) => {
+                if (typeof value === "function") declared.add(value);
+                else if (value && typeof value === "object" && depth < 3) {
+                    const kind = data(value, "$$typeof");
+                    if (kind === Symbol.for("react.memo")) add(data(value, "type"), depth + 1);
+                    if (kind === Symbol.for("react.forward_ref")) add(data(value, "render"), depth + 1);
+                }
+            };
+            if (typeof implementation === "function") add(implementation);
+            const bindings = owner.declarations;
+            if (bindings) for (const key of Object.keys(bindings)) add(data(bindings, key));
+            moduleSources.set(owner, { declared });
+        }
+        function moduleSource(owner) {
+            const entry = moduleSources.get(owner);
+            if (!entry?.declared?.size && !entry?.text) return;
+            if (!entry.text) {
+                entry.text = Array.from(entry.declared, fn => Function.prototype.toString.call(fn)).join("\n");
+                entry.declared = undefined;
+            }
+            return entry.text;
+        }
         function record(id, exports, implementation = exports, declarations) {
             if (records.get(id)?.exports !== exports) {
                 const mod = { id, exports, loaded: true };
@@ -17,7 +46,7 @@ R"MODULES(
                 records.set(id, mod);
             }
             const entry = records.get(id);
-            if (typeof implementation === "function") implementations.set(entry, implementation);
+            definitions(entry, implementation);
             return entry;
         }
         let highlighter;
@@ -59,9 +88,8 @@ R"MODULES(
             bySource: (...queries) => {
                 const tests = queries.map(q => q instanceof RegExp ? new RegExp(q.source, q.flags) : String(q));
                 return (_, record) => {
-                    const factory = implementations.get(record);
-                    if (!factory) return false;
-                    const text = Function.prototype.toString.call(factory);
+                    const text = moduleSource(record);
+                    if (!text) return false;
                     return tests.every(test => {
                         if (typeof test === "string") return text.includes(test);
                         test.lastIndex = 0;

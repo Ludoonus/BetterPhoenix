@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.46 — 2026-12-16
+
+- Import files or folders directly from Discover. Switch pages from the keyboard in Discord settings.
+- Use locally installed fonts in settings and plugin panels. Translate larger imported themes and recover after invalid selector groups.
+- Resolve additional shared form components, nested controls and source lookups in original plugins. Forward selected Discord rail changes to active navigation listeners.
+- [Release notes and test results](docs/releases/v0.1.46.md)
+
+## 0.1.45 — 2026-12-16
+
+- Offer a Start menu shortcut during setup. Follow theme colors in the settings pane and separate startup from settings results in Discover.
+- Open original library-backed settings and support additional Canvas 2D drawing operations.
+- [Release notes and test results](docs/releases/v0.1.45.md)
+
 ## 0.1.44 — 2026-12-16
 
 - [Install once](docs/GETTING_STARTED.md#download-and-first-launch), then open BetterPhoenix in Discord’s User Settings. The launcher follows the selected channel across Phoenix versions.

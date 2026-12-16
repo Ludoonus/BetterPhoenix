@@ -291,6 +291,91 @@ inline bool originalSettingsDemo(HWND client,bool picker) {
 // The loader supplies the library only while configuring an inactive plugin.
 // A dependency installer may have buttons, so its success cannot stand in for
 // the original editor. Exercise three fresh workers sharing only their data file.
+inline bool sharedFormControls(HWND client,const fs::path& workspace) {
+    const auto file=workspace/L"ControlGroups.plugin.js";
+    std::ofstream(file)<<R"FORM(/** @name ControlGroups */
+const {Webpack:w,React:r,Data,UI} = new BdApi("ControlGroups");
+UI.showChangelogModal({title:"First run",changes:[{title:"Changes",items:["Release notes"]}]});
+const h=r.createElement;
+const {Forms,Fields}=w.getBulkKeyed({
+    Forms:{filter:w.Filters.byKeys("FormItem","FormText","FormDivider","FormSwitch")},
+    Fields:{filter:w.Filters.byKeys("FieldSet","Field","Switch","Stack","RadioGroup")}
+});
+const Flex=w.getByKeys("Child","Align","Justify",{searchExports:true});
+const Button=w.getByKeys("Link","Colors","Sizes",{searchExports:true});
+const Slider=w.getModule(w.Filters.byPrototypeKeys("renderMark"),{searchExports:true});
+const group=w.getBySource("data-excessive-heading-level");
+if (!group || group.Heading!==Fields.Heading || !Slider || Slider!==Fields.Slider ||
+    w.getBySource("bp-divider")?.FormDivider!==Forms.FormDivider)
+    throw Error("missing component source or exported identity");
+function Panel(){
+    const [active,set]=r.useState(()=>Data.load("enabled")??false);
+    return h(Fields.FieldSet,{label:"Editor",contentGap:4},
+        h(Forms.FormItem,{title:"System colors",required:true},
+            h(Fields.Switch,{checked:active,onChange:value=>{
+                Data.save("enabled",value);
+                set(value);
+            }})),
+        h(Forms.FormSwitch,{label:"Inactive",disabled:true,onChange:()=>{throw Error("disabled")}}),
+        h(Forms.FormDivider,{gap:6}),
+        h(Fields.Heading,{level:7,variant:"heading-sm/medium"},"Controls"),
+        h(Fields.SwitchItem,{disabled:true,value:true,note:"Inherited",hideBorder:true},"Pinned"),
+        h(Slider,{minValue:0,maxValue:4,initialValue:2,markers:[0,2,4],stickToMarkers:true,
+            "aria-label":"Spacing",onMarkerRender:n=>"Level "+n,onValueChange:n=>{globalThis.spacing=n}}),
+        h(Fields.RadioGroup,{value:1,options:[{name:"Left",value:1},{name:"Right",value:2}],
+            onChange:option=>{globalThis.selected=option.value;}}),
+        h(Flex,{justify:Flex.Justify.END},
+            h(Button.Link,{"aria-label":"Apply",onClick:()=>{globalThis.applied=true;}},"Apply")));
+}
+module.exports={
+    start(){throw Error("This is a disabled editor");}, stop(){},
+    getSettingsPanel(){return h(Panel);}
+};)FORM";
+    ShowWindow(client,SW_SHOWNOACTIVATE);
+    for (int pass=0;pass<2;++pass) {
+        compat::JsCompatRuntime runtime(client,{},file);
+        runtime.enableSettingsOnly();
+        runtime.setPanelDpiResolver([](HWND){return 96u;});
+        const auto fail=[&](const char* step) {
+            std::printf("FAIL shared forms pass %d at %s %ls %ls\n",pass,step,runtime.error().c_str(),runtime.lastError().c_str());
+            return false;
+        };
+        if (!runtime.loadStorage(workspace,L"form-groups") || !runtime.start() ||
+            !runtime.hasSettings()) return fail("load");
+        const auto response=runtime.editSettings({});
+        if (response.find("\"dialog\":true")==std::string::npos) {
+            std::printf("form response %s\n",response.c_str());
+            return fail("open");
+        }
+        runtime.tick();
+        if (!switchState(runtime,L"System colors",pass!=0) ||
+            runtime.debugRun("!!document.bpDialog.querySelector('fieldset')")!="true") return fail("initial controls");
+        const auto press=[&](const char* label) {
+            if (!focusSetting(runtime,label)) return false;
+            dialogKey(runtime,VK_RETURN);
+            return true;
+        };
+        if (!press("System colors") || !switchState(runtime,L"System colors",pass==0)) return fail("toggle");
+        if (!press("Right") || runtime.debugRun("selected===2")!="true") return fail("option");
+        if (runtime.debugRun(R"JS((()=>{
+                const box=document.bpDialog;
+                const heading=box.querySelector(".bp-heading");
+                return heading?.tagName==="H6" && String(heading.getAttribute("aria-level"))==="7" &&
+                    box.querySelectorAll(".bp-slider-mark").length===3 &&
+                    box.querySelector(".bp-slider-mark").textContent==="Level 0";
+            })())JS")!="true") return fail("heading or range markers");
+        if (!focusSetting(runtime,"Spacing")) return fail("slider focus");
+        dialogKey(runtime,VK_RIGHT);
+        if (runtime.debugRun("String(globalThis.spacing)")!="4") return fail("snapped slider keyboard");
+        if (!press("Apply") || runtime.debugRun("applied")!="true") return fail("button");
+        if (!runtime.flushStorage(true)) return fail("save");
+        dialogKey(runtime,VK_ESCAPE);
+        if (runtime.settingsDialogOpen() || runtime.keyboardPanel()) return fail("dismiss");
+    }
+    std::puts("PASS shared React forms lookup, nested labels, keyboard switch, radio object, link action and restart");
+    return true;
+}
+
 inline bool librarySettings(HWND client,const fs::path& workspace) {
     const auto source=workspace/L"Sections.plugin.js";
     std::ofstream(source)<<R"JS(/** @name Sections */

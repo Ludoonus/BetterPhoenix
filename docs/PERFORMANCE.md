@@ -15,6 +15,10 @@ The test moved the real Discord window 48 times and restored its original bounds
 
 These short samples cover only the settings host. They exclude the cost of the renderer, Discord and third-party workers. Rectangle agreement cannot establish physical drag smoothness, GPU presentation time or input latency. The [paired whole-process benchmarks](../PLAN.md#performance-gates-for-every-milestone) remain open.
 
+## Large theme import
+
+The v0.1.46 Windows compiler was tested on the unchanged DTM-16 entry and its 2,968,739-byte linked CSS file from the [source index](research/community-sources.json). After 50 warmups, 2,000 in-memory compilations had a median of 35.60 ms, p95 of 44.76 ms and p99 of 51.12 ms. The compiler checked that mapped colors, opacity, selector count and generated panel CSS stayed identical. This measures parsing and translation. It excludes downloads, disk reads, painting and the time to open Settings. The large file exceeds the panel output budget, so only part of it translates.
+
 ## Native field styling
 
 A development build on Phoenix 2.0.101321 used two Quick CSS rules to draw edges on the current page and a text field. All 24 control checks found both targets. The manager averaged 0.129% of one logical core and 3.86 MiB median private memory over 302 seconds after a 60-second warmup. This reading includes the Windows accessibility queries. The sampler counted 5,589,528 bytes of process writes. That counter includes communication between processes and cannot establish how much data reached disk. This run excluded Discord and did not use a paired stock baseline.

@@ -18,7 +18,7 @@ test('each pinned original has a unique baseline row, including unavailable them
     manifest.sources.map(s => [String(s.id), s.type, s.name]));
   assert.equal(manifest.sources.filter(s => s.type === 'plugin').length, 221);
   assert.equal(manifest.sources.filter(s => s.type === 'theme').length, 112);
-  assert.equal(manifest.stylesheets.filter(s => !s.unavailable).length, 237);
+  assert.equal(manifest.stylesheets.filter(s => !s.unavailable).length, 248);
 });
 
 test('community downloads require fixed, bounded pins on approved public hosts', () => {
@@ -64,6 +64,10 @@ test('the report distinguishes syntactic validity, fallback, truncation and part
   const fallback = themeRow(example, local, { error: 'missing-import' }, 1);
   assert.equal(fallback.linked, 'missing-import');
   assert.equal(fallback.colors, 'rail,text');
+  const over = themeRow(example, local, { error: 'size-limit' }, 0);
+  assert.equal(over.linked, 'size-limit');
+  assert.equal(over.local, 'partial');
+  assert.equal(over.colors, fallback.colors);
   const linked = themeRow(example, local, { ...limited, image: 1, imports: 3 }, 0);
   assert.equal(linked.colors, '-');
   const summary = totals([js, fallback, linked]);

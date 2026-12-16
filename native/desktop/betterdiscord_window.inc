@@ -4,6 +4,8 @@
         if (storeControls_) return;
         button(L"Browse BetterDiscord",kStoreBrowse);
         button(L"Browse Vencord",kStoreVencord);
+        button(L"Choose files…",kStoreFiles);
+        button(L"Choose folder…",kStoreFolder);
         const auto search=add(L"EDIT",L"",ES_AUTOHSCROLL,kStoreSearch,WS_EX_CLIENTEDGE);
         SendMessageW(search,EM_SETLIMITTEXT,128,0);
         SendMessageW(search,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"Search names, authors and descriptions"));
@@ -17,7 +19,7 @@
         button(L"Download for review",kStoreReview);
         button(L"Back",kStoreBack);
         button(L"Refresh",kStoreRefresh);
-        for (int id=kStoreBrowse;id<=kStoreRefresh;++id)
+        for (int id=kStoreBrowse;id<=kStoreFolder;++id)
             SendMessageW(control(id),WM_SETFONT,reinterpret_cast<WPARAM>(body_),TRUE);
         storeControls_=true;
         sizeStore();
@@ -34,8 +36,13 @@
         if (!storeControls_) return;
         const bool landing=page_==kDiscover && !storeOpen_;
         const bool listing=page_==kDiscover && storeOpen_;
-        move(kStoreBrowse,left+content-214,153,194,38);
-        move(kStoreVencord,left+content-214,277,194,38);
+        const int width=(content-16)/2;
+        move(kStoreBrowse,left+20,258,width-40,40);
+        move(kStoreVencord,left+width+36,258,content-width-56,40);
+        move(kStoreFiles,left+20,444,152,38);
+        move(kStoreFolder,left+184,444,160,38);
+        show(kStoreFiles,landing);
+        show(kStoreFolder,landing);
         show(kStoreBrowse,landing);
         show(kStoreVencord,landing);
         move(kStoreSearch,left,122,content-220,36);
@@ -134,6 +141,19 @@
                 result.addons=std::make_shared<bp::addon_import::Review>(std::move(review));
             });
     }
+    // File picker and drag-and-drop use the same review. A ZIP needs its
+    // own contents browser, so never unpack it as a member of a batch.
+    void reviewStoreFiles(bp::addon_import::Paths files) {
+        if (files.empty() || busy_ || closing_ || updateRestarting_ || page_!=kDiscover) return;
+        if (std::any_of(files.begin(),files.end(),[](const auto& file) {
+                return !_wcsicmp(file.extension().c_str(),L".zip");
+            })) {
+            if (files.size()!=1) setMessage(L"Choose one ZIP at a time to review its contents.",true);
+            else installScript(files.front());
+            return;
+        }
+        reviewAddons(std::move(files));
+    }
     void storeCommand(int id,int notification) {
         if (page_!=kDiscover || closing_ || !storeControls_) return;
         if (loadingStore_) {
@@ -150,6 +170,11 @@
             if (id==kStoreBrowse) {
                 if (store_.entries.empty()) loadStore();
                 else showStore();
+            } else if (id==kStoreFiles) {
+                reviewStoreFiles(chooseAddons(L"Choose plugins or themes",
+                    L"Plugins and themes\0*.plugin.js;*.css;*.zip\0BetterDiscord plugins\0*.plugin.js\0CSS themes\0*.css\0ZIP archives\0*.zip\0\0",true));
+            } else if (id==kStoreFolder) {
+                chooseAddonFolder();
             } else if (id==kStoreVencord) {
                 page_=2;
                 layout();
@@ -222,16 +247,23 @@
     }
     void paintStore(HDC dc,int left,int content) {
         if (!storeOpen_) {
-            const auto card=[&](int y,const wchar_t* title,const wchar_t* line,const wchar_t* host) {
-                roundedRect(dc,rect(left,y,content,106),palette_.card,palette_.border,scale(14));
-                label(dc,title,left+20,y+14,content-242,24,true,palette_.text);
-                label(dc,line,left+20,y+42,content-242,22);
-                text(dc,host,rect(left+20,y+67,content-240,22),small_,palette_.secondary);
+            const int gap=16,width=(content-gap)/2;
+            const auto tile=[&](int x,int w,const wchar_t* title,const wchar_t* line,const wchar_t* source) {
+                roundedRect(dc,rect(x,119,w,200),palette_.card,palette_.border,scale(20));
+                text(dc,title,rect(x+20,137,w-40,27),section_,palette_.text);
+                text(dc,line,rect(x+20,171,w-40,42),body_,palette_.muted,
+                    DT_LEFT|DT_WORDBREAK|DT_END_ELLIPSIS|DT_NOPREFIX);
+                text(dc,source,rect(x+20,217,w-40,21),small_,palette_.secondary);
             };
-            card(120,L"BetterDiscord",L"Filter original plugins and themes by test result.",L"Catalog from api.betterdiscord.app");
-            card(244,L"Vencord",L"Browse plugins by compatibility.",L"Verified source from GitHub");
-            label(dc,L"Already have files?",left,386,content,26,true,palette_.text);
-            label(dc,L"Drop a plugin, a theme or your BetterDiscord folder here to review it.",left,414,content);
+            tile(left,width,L"BetterDiscord",L"Find plugins and themes by name, author or test result.",
+                L"BetterDiscord community catalog");
+            tile(left+width+gap,content-width-gap,L"Vencord",L"Browse original plugins and see what worked in testing.",
+                L"Vencord on GitHub");
+            roundedRect(dc,rect(left,335,content,166),palette_.card,palette_.border,scale(20));
+            text(dc,L"From your computer",rect(left+20,352,content-40,28),section_,palette_.text);
+            label(dc,L"Choose a plugin, a CSS theme or a ZIP. You can also drop files here.",left+20,384,content-40);
+            label(dc,L"Moving from BetterDiscord? Choose its folder to review both plugins and themes.",
+                left+20,406,content-40,22);
             return;
         }
         const int detailTop=storeActionsTop()-85;

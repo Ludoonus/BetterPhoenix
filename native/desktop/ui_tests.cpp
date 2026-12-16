@@ -942,6 +942,91 @@ void verifyOriginalTheme(const fs::path& exe) {
     std::puts("PASS original theme preserved in the library with independent Quick CSS after restart");
 }
 
+void verifyDiscoverPicker(const fs::path& exe) {
+    const auto root=fs::current_path()/L"discover-test";
+    const auto incoming=root/L"BetterDiscord",file=incoming/L"plugins"/L"Desk test.plugin.js";
+    const auto theme=incoming/L"themes"/L"Night.theme.css";
+    require(fs::create_directory(root) && fs::create_directories(file.parent_path()) &&
+            fs::create_directories(theme.parent_path()),"Use a fresh Discover workspace");
+    std::ofstream(file)<<"/** @name DeskTest */\nmodule.exports={start(){throw Error('Review ran a plugin')},stop(){}};";
+    std::ofstream(theme)<<":root{--accent:#aecffe}";
+    const auto profile=root/L"data";
+    require(fs::create_directory(profile),"Create Discover data");
+    Model model(profile);
+    model.save(preset(0));
+    OwnedApp app;
+    launch(app,exe,profile);
+    click(app,107);
+    const auto picker=[&](int id,const fs::path& path) {
+        const auto button=control(app,id);
+        require(IsWindowVisible(button) && IsWindowEnabled(button) &&
+            PostMessageW(button,BM_CLICK,0,0),"Open Discover picker");
+        HWND dialog{},edit{};
+        ULONGLONG readyAt{};
+        wait(app,[&] {
+            HWND candidate{};
+            while ((candidate=FindWindowExW(nullptr,candidate,L"#32770",nullptr))) {
+                DWORD pid{};
+                GetWindowThreadProcessId(candidate,&pid);
+                if (pid!=app.pid || GetWindow(candidate,GW_OWNER)!=app.window || !IsWindowVisible(candidate) ||
+                    !IsWindowEnabled(candidate) || !text(candidate).starts_with(L"Choose ")) continue;
+                const auto ok=GetDlgItem(candidate,IDOK);
+                if (!ok || !IsWindowVisible(ok) || !IsWindowEnabled(ok)) continue;
+                // The folder chooser exposes edt1 directly. The file chooser
+                // nests the filename field inside its visible combo box.
+                HWND field=GetDlgItem(candidate,0x0480);
+                if (!field || !IsWindowVisible(field) || !IsWindowEnabled(field)) field=nullptr;
+                if (!field) EnumChildWindows(candidate,[](HWND child,LPARAM param)->BOOL {
+                    wchar_t name[40]{},parent[40]{};
+                    GetClassNameW(child,name,40);
+                    GetClassNameW(GetParent(child),parent,40);
+                    if (!_wcsicmp(name,L"Edit") && !_wcsicmp(parent,L"ComboBox") &&
+                        IsWindowVisible(child) && IsWindowEnabled(child)) {
+                        *reinterpret_cast<HWND*>(param)=child;
+                        return FALSE;
+                    }
+                    return TRUE;
+                },reinterpret_cast<LPARAM>(&field));
+                if (!field) continue;
+                if (candidate!=dialog || edit!=field) {
+                    dialog=candidate;
+                    edit=field;
+                    readyAt=GetTickCount64();
+                }
+                return GetTickCount64()-readyAt>=120;
+            }
+            return false;
+        },"Owned Discover chooser unavailable",6500);
+        require(GetWindow(dialog,GW_OWNER)==app.window && IsChild(dialog,edit),"Owned chooser changed");
+        if (!path.empty()) {
+            require(path.is_absolute() && send(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(path.c_str())),
+                "Enter an isolated add-on path");
+        }
+        require(PostMessageW(GetDlgItem(dialog,path.empty() ? IDCANCEL : IDOK),BM_CLICK,0,0),
+            "Finish owned Discover picker");
+        wait(app,[&]{return !IsWindow(dialog) && IsWindowEnabled(app.window);},"Discover chooser did not close");
+    };
+    const auto clean=[&] {
+        require(IsWindowVisible(control(app,918)) && IsWindowVisible(control(app,919)) &&
+            !IsWindowVisible(GetDlgItem(app.window,874)) && model.load().layers.empty() &&
+            !fs::exists(profile/L"plugins"/file.filename()) && workers(app,exe).empty(),
+            "Cancelled Discover review installed or ran an add-on");
+    };
+    picker(918,{});
+    clean();
+    for (int id:{918,919}) {
+        picker(id,id==918 ? file : incoming);
+        wait(app,[&]{return IsWindowVisible(GetDlgItem(app.window,874)) && IsWindowEnabled(control(app,877));},
+            "Discover did not open the review screen");
+        require(send(control(app,874),LB_GETCOUNT)==(id==918 ? 1 : 2) && !IsWindowVisible(control(app,918)) &&
+            !IsWindowVisible(control(app,919)) && workers(app,exe).empty(),"Discover reviewed unexpected files");
+        click(app,877);
+        clean();
+    }
+    close(app);
+    std::puts("PASS Discover file and folder dialogs, mixed review, cancel without installing or starting plugins");
+}
+
 void verifyAddonImport(const fs::path& exe,const fs::path& parent,const fs::path& input) {
     const auto root=parent/L"Add-on review",source=root/L"BetterDiscord";
     const auto plugins=source/L"plugins",themes=source/L"themes";
@@ -3284,6 +3369,7 @@ int wmain(int argc, wchar_t** argv) {
         if (inputWorkspace==L"--theme-zip") { verifyOriginalTheme(executable); return 0; }
         if (inputWorkspace==L"--browse-vencord") { verifyRepositoryDownload(executable); return 0; }
         if (inputWorkspace==L"--vencord-palette") { verifyPluginPalette(executable); return 0; }
+        if (inputWorkspace==L"--discover-picker") { verifyDiscoverPicker(executable); return 0; }
         if (inputWorkspace==L"--plugin-recovery") { verifyRecovery(executable); return 0; }
         if (inputWorkspace==L"--fetch-draft-data") { verifyRuleDownload(executable); return 0; }
     if (inputWorkspace==L"--vencord-zip") { verifyVencordZip(executable); return 0; }
@@ -3356,6 +3442,9 @@ int wmain(int argc, wchar_t** argv) {
             require(IsWindowVisible(control(app,910)) && text(control(app,910))==L"Browse BetterDiscord" &&
                 IsWindowVisible(control(app,911)) && text(control(app,911))==L"Browse Vencord" &&
                 IsWindowEnabled(control(app,910)) && IsWindowEnabled(control(app,911)) &&
+                IsWindowVisible(control(app,918)) && IsWindowEnabled(control(app,918)) &&
+                IsWindowVisible(control(app,919)) && IsWindowEnabled(control(app,919)) &&
+                !IsWindowVisible(control(app,701)) &&
                 !IsWindowVisible(control(app,120)) && !IsWindowVisible(control(app,914)) &&
                 send(control(app,914),LB_GETCOUNT)==0 && send(control(app,913),CB_GETCOUNT)==15 &&
                 send(control(app,913),CB_GETCURSEL)==0 &&
@@ -3367,7 +3456,9 @@ int wmain(int argc, wchar_t** argv) {
                     reinterpret_cast<LPARAM>(label))!=CB_ERR,"Missing add-on compatibility filter");
             click(app,100);
             require(!IsWindowVisible(control(app,910)) && !IsWindowVisible(control(app,911)) &&
-                    IsWindowVisible(control(app,120)),"Discover controls leaked into Appearance");
+                    !IsWindowVisible(control(app,918)) && !IsWindowVisible(control(app,919)) &&
+                    IsWindowVisible(control(app,701)) && IsWindowVisible(control(app,120)),
+                    "Discover controls leaked into Appearance");
         }
         std::puts("PASS Discover native offline landing sources and navigation");
         click(app, 131);

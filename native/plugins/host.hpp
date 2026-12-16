@@ -137,6 +137,8 @@ public:
     bool requestCommands(const std::wstring& id,const std::string& request);
     std::string commandView(const std::wstring& id,const std::string& request);
     bool hasSettings(const std::wstring& id);
+    bool wantsNavigation() const;
+    void navigationChanged(HWND client);
     std::string editSettings(const std::wstring& id, const std::string& request);
     std::string pluginLog(const std::wstring& id) const;
     bool requestLog(const std::wstring& id);

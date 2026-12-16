@@ -9,7 +9,10 @@
 #include <set>
 
 namespace bp::theme_source {
-inline constexpr size_t maxBytes=512*1024;
+// The immutable theme library can contain artwork-heavy sources. Keep
+// the live editor and watcher on their independent, smaller budget.
+inline constexpr size_t maxBytes=3*1024*1024;
+inline constexpr size_t maxEditorBytes=512*1024;
 // Keep access to the selected folder in memory only. Pasting a path into the
 // editor or reopening quick.css cannot grant permission to open local files.
 struct ImageFiles {
@@ -52,6 +55,7 @@ struct ImportPlan {
 // The multiline Windows editor uses CRLF. Translate byte offsets along with
 // the text so UTF-8 comments and mixed line endings cannot shift a link.
 inline std::string editorText(std::string_view source,ImportPlan* plan=nullptr) {
+    if (source.size()>maxEditorBytes) throw std::runtime_error("Quick CSS holds 512 KiB. Use Themes to add a larger stylesheet.");
     std::string text;
     size_t pos=0;
     auto copyTo=[&](size_t end) {
@@ -70,7 +74,7 @@ inline std::string editorText(std::string_view source,ImportPlan* plan=nullptr) 
         plan->prefix=text;
     }
     copyTo(source.size());
-    if (text.size()>maxBytes) throw std::runtime_error("The imported CSS is too large for the editor.");
+    if (text.size()>maxEditorBytes) throw std::runtime_error("Quick CSS holds 512 KiB. Use Themes to add a larger stylesheet.");
     return text;
 }
 
@@ -293,7 +297,7 @@ struct Reader {
     std::function<std::string(const fs::path&,size_t)> archiveCss;
 
     void append(std::string_view s) {
-        if (s.size()>maxBytes-sheet.css.size()) throw std::runtime_error("Combined CSS exceeds 512 KiB.");
+        if (s.size()>maxBytes-sheet.css.size()) throw std::runtime_error("Combined CSS exceeds 3 MiB.");
         sheet.css.append(s);
     }
 
@@ -327,7 +331,7 @@ struct Reader {
         std::ifstream input(physical,std::ios::binary|std::ios::ate);
         const auto size=input.tellg();
         if (size<0) throw std::runtime_error("Cannot read "+utf8(file.filename().wstring()));
-        if (static_cast<size_t>(size)>limit) throw std::runtime_error("Keep all imported CSS within 512 KiB.");
+        if (static_cast<size_t>(size)>limit) throw std::runtime_error("Keep all imported CSS within 3 MiB.");
         std::string source(static_cast<size_t>(size),'\0');
         input.seekg(0);
         if (!input.read(source.data(),static_cast<std::streamsize>(size)))

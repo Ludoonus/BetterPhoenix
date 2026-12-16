@@ -10,6 +10,8 @@ Download the precompiled Windows app, extract it, and open BetterPhoenix. See [C
 4. In Discord, open the **User Settings** gear. Choose **BetterPhoenix** beside the close button. Use the tabs for **Appearance**, **Background**, **Themes**, **Quick CSS**, **Plugins**, **Discover**, **Client** and **Updates**. **Back to Discord** returns to the underlying settings page.
 5. If Discord was already running, plugin settings are available immediately. For live themes and attached panels, quit Discord from the tray and open **betterphoenix.exe** again. Use the **Discord with BetterPhoenix** shortcut or **betterphoenix.exe** for future launches.
 
+With focus inside BetterPhoenix, use **Ctrl+Tab** and **Ctrl+Shift+Tab** to change pages. When a tab has focus, use **Left** or **Right** to move one page, **Home** for the first and **End** for the last. Press **Esc** to return to Discord settings.
+
 ![Setup showing the detected Discord channel, Phoenix build and Install and open button](../assets/screenshots/setup-windows.png)
 
 **Where things live.** Setup stores the channel in `data/.local/installed-channel.txt`. Each launch locates the current native build for that channel. Keep the whole extracted folder together, including **data**, when moving or updating. BetterPhoenix runs from that folder and leaves the Discord installation unchanged. It requires no Node.js, Git, developer tools or embedded browser.
@@ -109,7 +111,7 @@ To bind a key to a theme, use the original [Toggle Your Stuff plugin](LOCAL_PLUG
 
 **Offline copies.** BetterPhoenix keeps the original entry bytes, any resolved local imports and the last approved download separately. It does not reread the source folder or download styles on restart. Use **Refresh styles** to request a new copy from the listed sites. Reselect the original local file or ZIP to restore access to a relative image after restarting. Reimporting an unchanged entry keeps its saved styles.
 
-A profile holds up to 32 themes, 4 MiB of source and cached CSS in total, and 2 MiB of enabled CSS. Each stylesheet with its imports has a 512 KiB limit. Quick CSS has its own 512 KiB allowance. A failed save keeps the previous working revision. [Supported selectors and limits](COMPATIBILITY.md) still apply.
+A profile holds up to 32 themes, 8 MiB of source and cached CSS in total, and 4 MiB of enabled CSS. Each theme can use up to 3 MiB including its imports. Quick CSS and a watched file each have a 512 KiB limit. A failed save keeps the previous working revision. [Supported selectors and limits](COMPATIBILITY.md) still apply.
 
 ### Find the rule behind a color
 
@@ -160,6 +162,20 @@ Quick CSS follows enabled themes. **Clear CSS** removes your draft and reveals s
 To try a complete local example, download [Lagoon.theme.css](../examples/Lagoon.theme.css) and drop it into **Quick CSS**. The chat turns dark blue and the accent turns mint. The optional SpotifyControls rules use the same mint color at 90% opacity and give the Play and Pause icons a gold fill.
 
 You can define color channels once and reuse them in `rgb()`, `hsl()`, `oklab()` and `oklch()`. Plugin panels can also use transparency. If your theme has no explicit accent, the editor can use an opaque `--main-color`.
+
+### Use an installed font
+
+In **Quick CSS**, try this example and choose **Save and apply**. It changes the BetterPhoenix settings pane and supported plugin text.
+
+```css
+:root {
+  --font-primary: Tahoma, sans-serif;
+  --font-display: Georgia, serif;
+  --font-code: "Courier New", monospace;
+}
+```
+
+The first available local family in each list wins. A root or body `font-family` can override the primary choice. This does not download fonts or change Discord’s own message text. Remove the declarations and save to restore the theme’s choices.
 
 ### Watch a CSS file
 
@@ -600,6 +616,8 @@ Use **Details** to check the [matching selectors](#check-plugin-selectors). The 
 A conditional rule can change the layout of a plugin panel. It cannot resize Discord’s channel list, load a remote file, choose a new wallpaper or replace the global palette as you resize the window. See [responsive panels](VENCORD_COMPAT.md#responsive-panels) for syntax and limits.
 
 ### Browse add-ons
+
+Already have files? Open **Discover → Choose files…** for individual plugins, themes or a ZIP. Use **Choose folder…** for a directory. Review the list before importing. The original files stay in place.
 
 1. Open **Discover**. Choose **Browse BetterDiscord** to search plugins and themes, or **Browse Vencord** to [filter plugins by startup result](LOCAL_PLUGINS.md#browse-vencord).
 2. In BetterDiscord, type a name, author or description. Select **Plugins** or **Themes** to narrow the list. Choose **Settings controls** to find plugins that showed controls while disabled in an isolated test. Choose **Switch saved (off)** or **Switch saved (on)** to find plugins where one tested switch survived a restart. **Switch problems** shows failed or inconclusive trials. Check the filename, GitHub project and revision below the list.

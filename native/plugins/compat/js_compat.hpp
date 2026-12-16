@@ -58,6 +58,8 @@ public:
     bool takeStyleSource(std::string& css,RelativeRounding* rounding=nullptr);
     void setPanelCss(const std::string& css);
     void controlsChanged();
+    bool wantsNavigation() const;
+    void navigationChanged(HWND client);
     void setPanelAppearance(const PanelAppearance& appearance);
     bool shortcut(WORD word=0);
     std::wstring shortcutSource() const;

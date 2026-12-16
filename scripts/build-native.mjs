@@ -547,7 +547,9 @@ async function build(config) {
           path.join(project, 'tests', 'fixtures', 'flux'), path.join(project, 'examples', 'FocusTimer.plugin.js')], [0], 60000);
         if (!bd.stdout.includes('PASS')) throw new Error('BD package discovery gate did not report PASS; inspect the retained log.');
         if (!bd.stdout.includes('PASS independent toast workers reserve and reclaim both edges, fit, movement, frames and teardown') ||
+            !bd.stdout.includes('PASS BetterDiscord route changes use the committed channel, skip duplicates and detach before stop') ||
             !bd.stdout.includes('PASS BetterDiscord observer child records, scoped mutation batches, detached nodes and repeated teardown') ||
+            !bd.stdout.includes('PASS native navigation coalesces callbacks, rejects stale windows and detaches before stop') ||
             !bd.stdout.includes('PASS worker timers retain arguments, microtask order and cross-cancellation') ||
             !bd.stdout.includes('PASS source-graph independent local-only duplicate rejection cached-modules') ||
             !bd.stdout.includes('PASS folder modules cache cycles JSON CSS disabled local copy limits reload archive undo') ||
@@ -594,6 +596,7 @@ async function build(config) {
             !bd.stdout.includes('PASS same-tick removal backups preserve prior directories and files') ||
             !bd.stdout.includes('PASS inactive library editor changes, reset, shortcut, date, list, rollback and storage isolation') ||
             !bd.stdout.includes('PASS disabled worker settings persisted without activation, stop, commands or shortcut bindings') ||
+            !bd.stdout.includes('PASS isolated navigation worker delivers one argument-free onSwitch per event and releases subscription') ||
             !bd.stdout.includes('PASS BetterDiscord ReactUtils current ownership, portals, hooks, wrapper identity, targeted refresh and teardown') ||
             !bd.stdout.includes('PASS installed plugin metadata aliases immutable list disabled discovery and removal') ||
             !bd.stdout.includes('PASS consecutive shortcut delivery and final theme state') ||
@@ -631,11 +634,13 @@ async function build(config) {
             !bd.stdout.includes('PASS native SVG paint inherited stroke scale fill rule opacity labels and removal') ||
             !bd.stdout.includes('PASS dialog order ignores a hidden neighbor and rejects a visible neighbor') ||
             !bd.stdout.includes('PASS shared CSS overflow paint pointer and restoration') ||
+            !bd.stdout.includes('PASS shared React forms lookup, nested labels, keyboard switch, radio object, link action and restart') ||
             !bd.stdout.includes('PASS canvas native font metrics, alignment, alpha, transform, outline, reset and bounds') ||
         !bd.stdout.includes('PASS canvas native pixels crop transforms RGBA clipping PNG bitmap transfer resize React repaint and cleanup') ||
             !bd.stdout.includes('PASS local image pixels object URL revoke data URI aspect ratio clipping alpha and removal') ||
             !bd.stdout.includes('PASS responsive panel shared CSS and media events resize move motion and cleanup') ||
             !bd.stdout.includes('PASS native plugin fonts named families fallback italic measurement and click reflow') ||
+            !bd.stdout.includes('PASS native display fonts on headings with local fallback, inheritance and reset') ||
             !bd.stdout.includes('PASS BetterDiscord placeholder cascade native text entry and removal with resolved font') ||
             !bd.stdout.includes('PASS native date and time controls local leap day seconds invalid values clearing and retirement') ||
             !bd.stdout.includes('PASS passive decoration 1440p, 4K landscape and portrait, bounded overflow, restore, pixel identity and cleanup') ||
@@ -702,6 +707,7 @@ async function build(config) {
             !result.stdout.includes('PASS opt-in Start menu link, normal launch, repair, collision, user edits and removal') ||
             !result.stdout.includes('PASS universal properties, theme classes, HSL channels, source boundaries and Quick CSS precedence') ||
             !result.stdout.includes('PASS native settings colors, light and dark, contrast fallback, alpha and reset') ||
+            !result.stdout.includes('PASS native nested chat and sidebar surfaces, selector lists, cascade and scoped exclusions') ||
             !result.stdout.includes('PASS malformed imported selector isolation, source retention and strict Quick CSS') ||
             !result.stdout.includes('PASS native CSS cascade theme modes container inheritance alpha and renderer colors') ||
             !result.stdout.includes('PASS native keyword registrations defaults inheritance layer order invalid input and query isolation') ||

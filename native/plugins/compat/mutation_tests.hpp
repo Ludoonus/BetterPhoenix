@@ -14,14 +14,28 @@ inline bool pluginMutations(HWND client, const fs::path& workspace) {
  */
 globalThis.events = [];
 globalThis.stale = 0;
+globalThis.routes = [];
+const bus=BdApi.Webpack.getByKeys("subscribe","dispatch");
+const selected=BdApi.Webpack.getStore("SelectedChannelStore");
 module.exports = class {
+    onSwitch() {
+        routes.push(arguments.length || !this.running ? "wrong receiver" : selected.getChannelId());
+    }
     observer(record) {
         if (record.target === document.body && record.type === "childList")
             events.push(record.addedNodes.item(0)?.tagName ?? "removed");
         else events.push("unexpected");
     }
     async start() {
-        events.length = 0;
+        events.length = routes.length = 0;
+        this.running=true;
+        bus.dispatch({type:"CONNECTION_OPEN",guilds:[{id:"10",joinedThreads:[],channels:[
+            {id:"11",type:0},{id:"12",type:0}]}],guildJoinRequests:[],relationships:[],presences:[],readStates:[]});
+        bus.dispatch({type:"CHANNEL_SELECT",channelId:"11"});
+        bus.dispatch({type:"CHANNEL_SELECT",channelId:"11"});
+        bus.dispatch({type:"CHANNEL_SELECT",channelId:"100"});
+        bus.dispatch({type:"CHANNEL_SELECT",channelId:"12"});
+        if (routes.join()!=="11,12") throw Error("selection callback order: "+routes);
         const card = document.createElement("section");
         card.textContent = "before";
         const observed = [];
@@ -63,6 +77,9 @@ module.exports = class {
             clone.getRootNode()!==wrap || clone.parentElement!==wrap) throw Error("live child views");
     }
     stop() {
+        this.running=false;
+        bus.dispatch({type:"CHANNEL_SELECT",channelId:"11"});
+        if (routes.join()!=="11,12,12") throw Error("onSwitch survived stop");
         document.body.append("stop");
         document.body.replaceChildren();
     }
@@ -71,12 +88,24 @@ module.exports = class {
     compat::JsCompatRuntime app(client, {}, script);
     if (!app.loadStorage(work,L"observed") || !app.start()) return false;
     for (unsigned run=0;run<4;run++) {
-        if (!app.invokeLifecycle("start") || !app.invokeLifecycle("stop") ||
+        if (app.wantsNavigation() || !app.invokeLifecycle("start") || !app.wantsNavigation()) return false;
+        app.navigationChanged(nullptr);
+        app.navigationChanged(HWND_MESSAGE);
+        app.tick();
+        if (app.debugRun("routes.join()")!="11,12") return false;
+        app.navigationChanged(client);
+        app.navigationChanged(client);
+        app.tick();
+        app.navigationChanged(client);  // pending when the plugin is disabled
+        if (app.debugRun("routes.join()")!="11,12,12" ||
+            !app.invokeLifecycle("stop") || app.wantsNavigation() ||
             app.debugRun("events.join()")!="SECTION,removed" || app.debugRun("String(stale)")!="0") {
             std::wprintf(L"FAIL lifecycle observers cycle %u: %ls\n",run,app.lastError().c_str());
             return false;
         }
     }
+    std::puts("PASS native navigation coalesces callbacks, rejects stale windows and detaches before stop");
+    std::puts("PASS BetterDiscord route changes use the committed channel, skip duplicates and detach before stop");
     std::puts("PASS BetterDiscord observer child records, scoped mutation batches, detached nodes and repeated teardown");
     return true;
 }

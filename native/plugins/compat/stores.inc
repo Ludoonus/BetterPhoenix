@@ -248,6 +248,7 @@ R"STORES(
                 if (!changed) return;
             }
             for (const notify of reducers.get(serverChange)) notify(changed);
+            return type==="CHANNEL_SELECT" && !!changed;
         }
 
         // These stores describe the local renderer. No Discord account
@@ -425,9 +426,10 @@ R"STORES(
             viewport(resized,motion) { notifyMedia((resized ? mediaSize : 0) | (motion ? mediaMotion : 0)); },
             focus(value) { this.dispatch(focusChange, value); },
             dispatch(type, event) {
-                if (account || type==="CONNECTION_OPEN") dispatchList(type,event);
+                const selected = (account || type==="CONNECTION_OPEN") && dispatchList(type,event);
                 const reduce = reducers.get(type);
                 if (reduce) for (const update of reduce) update(event);
+                return !!selected;
             },
             clear() { for (const cleanup of cleanups) cleanup(); }
         };

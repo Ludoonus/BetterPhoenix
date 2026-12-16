@@ -66,8 +66,8 @@ int wmain(int argc, wchar_t** argv) {
                     const auto it=files.find(link.url());
                     if (it==files.end()) throw std::runtime_error("Missing linked stylesheet snapshot.");
                     const auto& path=it->second;
-                    if (!bp::fs::is_regular_file(path) || bp::fs::file_size(path)>remaining)
-                        throw std::runtime_error("Invalid stylesheet snapshot.");
+                    if (!bp::fs::is_regular_file(path)) throw std::runtime_error("Invalid stylesheet snapshot.");
+                    if (bp::fs::file_size(path)>remaining) throw std::runtime_error("Combined CSS exceeds 3 MiB.");
                     std::ifstream input(path,std::ios::binary|std::ios::ate);
                     const auto size=input.tellg();
                     if (size<0 || size_t(size)>remaining) throw std::runtime_error("Cannot read snapshot.");

@@ -40,6 +40,7 @@
 #include <dwmapi.h>
 #include <objidl.h>
 #include <gdiplus.h>
+#include "../local_font.hpp"
 #include <roapi.h>
 #include <shellapi.h>
 #include <uxtheme.h>
@@ -77,6 +78,7 @@ constexpr UINT_PTR kSelectionTimer = 8;
 constexpr UINT_PTR kWatchTimer = 9;
 constexpr UINT_PTR kSettingsTimer = 10;
 constexpr UINT kSettingsFrame = WM_APP + 26, kSettingsToggle = WM_APP + 27;
+constexpr UINT kRailChanged = WM_APP + 28;
 constexpr COLORREF kBackground = bp::settings::Palette{}.background;
 constexpr COLORREF kSidebar = bp::settings::Palette{}.sidebar;
 constexpr COLORREF kCard = bp::settings::Palette{}.card;
@@ -142,6 +144,7 @@ constexpr int kToggleCss = 884, kWatchCss = 885;
 constexpr unsigned kThemes=6,kDiscover=7;
 constexpr int kStoreBrowse=910,kStoreVencord=911,kStoreSearch=912,kStoreKind=913;
 constexpr int kStoreList=914,kStoreReview=915,kStoreBack=916,kStoreRefresh=917;
+constexpr int kStoreFiles=918,kStoreFolder=919;
 constexpr std::array<int,8> kNavigationOrder={0,1,kThemes,5,2,kDiscover,3,4};
 constexpr int kLayerAdd=850, kLayerUrl=851, kLayerLink=852, kLayerList=853, kLayerToggle=854;
 constexpr int kLayerUp=855, kLayerDown=856, kLayerRemove=857, kLayerUndo=858;
@@ -581,6 +584,7 @@ public:
                 if (!closing_) syncPluginColors();
                 continue;
             }
+            if (switchSettingsTab(message)) continue;
             if (message.message == WM_KEYDOWN && canPan() && (GetKeyState(VK_CONTROL) & 0x8000) &&
                 message.wParam >= VK_LEFT && message.wParam <= VK_DOWN) {
                 const int step = scale(8);
@@ -848,6 +852,7 @@ private:
     std::thread worker_;
     std::thread updateWorker_;
     HWND hwnd_ = nullptr;
+    HWND hotButton_{};
     HINSTANCE instance_ = nullptr;
     UINT dpi_ = 96;
     unsigned page_ = 0;
@@ -859,6 +864,10 @@ private:
     HFONT small_ = nullptr;
     HFONT strong_ = nullptr;
     HFONT heading_ = nullptr;
+    HFONT code_ = nullptr;
+    HFONT section_ = nullptr;
+    bp::quick_css::Result::Typography typography_;
+    std::wstring bodyFace_=L"Segoe UI", headingFace_=L"Segoe UI", codeFace_=L"Consolas";
     HBRUSH backgroundBrush_ = nullptr;
     HBRUSH controlBrush_ = nullptr;
     HBRUSH cardBrush_ = nullptr;
@@ -873,16 +882,44 @@ private:
     void invalidate() const { InvalidateRect(hwnd_, nullptr, FALSE); }
 
     void deleteFonts() {
-        for (HFONT font : { body_, small_, strong_, heading_ }) if (font) DeleteObject(font);
-        body_ = small_ = strong_ = heading_ = nullptr;
+        for (HFONT font : { body_, small_, strong_, heading_, code_, section_ }) if (font) DeleteObject(font);
+        body_ = small_ = strong_ = heading_ = code_ = section_ = nullptr;
     }
-    HFONT font(int pixels, int weight) const {
+    static std::wstring installedFace(std::string_view text,const std::wstring& fallback) {
+        bp::css::fonts::Families families;
+        if (text.empty() || !families.read(text)) return fallback;
+        const auto name=bp::css::fonts::installed(families);
+        if (name.empty()) return L"Segoe UI";
+        return name=="monospace" ? L"Consolas" : bp::wide(name);
+    }
+    void applyTypography(const bp::quick_css::Result::Typography& next) {
+        if (!options_.settings || next==typography_) return;
+        typography_=next;
+        const auto primary=installedFace(next.primary,L"Segoe UI");
+        const auto heading=installedFace(next.display,primary);
+        const auto code=installedFace(next.code,L"Consolas");
+        if (primary==bodyFace_ && heading==headingFace_ && code==codeFace_) return;
+        bodyFace_=primary; headingFace_=heading; codeFace_=code;
+        if (hwnd_ && body_) {
+            refreshFonts();
+            RedrawWindow(hwnd_,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+        }
+    }
+    HFONT font(int pixels, int weight,const std::wstring& face) const {
         return CreateFontW(-scale(pixels), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, face.c_str());
     }
     void refreshFonts() {
-        deleteFonts(); body_ = font(14, FW_NORMAL); small_ = font(12, FW_NORMAL);
-        strong_ = font(14, FW_SEMIBOLD); heading_ = font(27, FW_SEMIBOLD);
+        // Change control references before retiring the old GDI objects.
+        const std::array<HFONT,6> old={body_,small_,strong_,heading_,code_,section_};
+        const std::array<HFONT,6> next={font(14,FW_NORMAL,bodyFace_),font(12,FW_NORMAL,bodyFace_),
+            font(14,FW_SEMIBOLD,bodyFace_),font(27,FW_SEMIBOLD,headingFace_),font(14,FW_NORMAL,codeFace_),
+            font(18,FW_SEMIBOLD,headingFace_)};
+        if (std::find(next.begin(),next.end(),nullptr)!=next.end()) {
+            for (const auto handle:next) if (handle) DeleteObject(handle);
+            return;
+        }
+        body_=next[0]; small_=next[1]; strong_=next[2]; heading_=next[3]; code_=next[4]; section_=next[5];
         for (HWND child : controls_) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(body_), TRUE);
         SendMessageW(control(kPluginList),LB_SETITEMHEIGHT,0,scale(42));
         SendMessageW(control(kLayerList),LB_SETITEMHEIGHT,0,scale(47));
@@ -900,6 +937,8 @@ private:
         SendMessageW(control(kCssMode),CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),scale(29));
         SendMessageW(control(kMessage), WM_SETFONT, reinterpret_cast<WPARAM>(small_), TRUE);
         SendMessageW(control(kConnection), WM_SETFONT, reinterpret_cast<WPARAM>(small_), TRUE);
+        SendMessageW(control(kCss), WM_SETFONT, reinterpret_cast<WPARAM>(code_), TRUE);
+        for (const auto font:old) if (font) DeleteObject(font);
     }
     HWND add(const wchar_t* type, const wchar_t* label, DWORD style, int id, DWORD extra = 0) {
         HWND child = CreateWindowExW(extra, type, label, WS_CHILD | WS_TABSTOP | style, 0, 0, 0, 0,
@@ -932,7 +971,7 @@ private:
         button(L"Choose image...", kChooseImage); button(L"Remove", kRemoveImage);
         button(L"Paste image", kPasteImage); button(L"Undo", kUndoImage);
         button(L"Save and apply", kSave); button(L"Export theme", kExport);
-        button(L"Open files", kOpenFiles); button(L"View plugin platform", kOpenPlan);
+        button(L"Data folder", kOpenFiles); button(L"View plugin platform", kOpenPlan);
         button(L"Find again", kScan); button(L"Advanced", kAdvancedClient); button(L"Browse...", kBrowseClient);
         add(L"LISTBOX", L"Installed Discord clients", LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_HSCROLL, kClientList, WS_EX_CLIENTEDGE);
         add(L"EDIT", L"", ES_AUTOHSCROLL | ES_READONLY, kClientPath, WS_EX_CLIENTEDGE);
@@ -990,7 +1029,7 @@ private:
         SetWindowLongPtrW(status, GWL_STYLE, GetWindowLongPtrW(status, GWL_STYLE) & ~WS_TABSTOP);
         SetWindowLongPtrW(connection, GWL_STYLE, GetWindowLongPtrW(connection, GWL_STYLE) & ~WS_TABSTOP);
         add(L"EDIT", L"", ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL, kCss, WS_EX_CLIENTEDGE);
-        SendMessageW(control(kCss), EM_SETLIMITTEXT, 512 * 1024, 0);
+        SendMessageW(control(kCss), EM_SETLIMITTEXT, bp::theme_source::maxEditorBytes, 0);
         SetWindowTextW(control(kCss), bp::wide(theme_.quickCss).c_str());
         button(L"Add theme...",kLayerAdd);
         const auto url=add(L"EDIT",L"",ES_AUTOHSCROLL,kLayerUrl,WS_EX_CLIENTEDGE);
@@ -1090,7 +1129,7 @@ private:
             move(kOpenFiles, 16, height_ - 62, 168, 34); show(kOpenFiles, true);
         }
         const int statusWidth=page_==5 && !report_ ? std::clamp(content-480,120,198) : 198;
-        move(kConnection, width_ - 32 - statusWidth, options_.settings ? 52 : 41, statusWidth, 22); show(kConnection, true);
+        move(kConnection, width_ - 32 - statusWidth, options_.settings ? 52 : 41, statusWidth, 22); show(kConnection, page_!=kDiscover && page_!=4 && !importReview_);
         move(kMessage, left, height_ - 65, std::max(250, content - 312), 48); show(kMessage, true);
         move(kExport, width_ - 304, height_ - 60, 122, 36); show(kExport, page_ < 2);
         const bool themes=page_==kThemes;
@@ -1514,6 +1553,8 @@ private:
         } else pluginClient_={};
         syncNavigation();
         syncShortcuts();
+        settingsMonitor_.navigation(hwnd_,kRailChanged,
+            plugins_.wantsNavigation() ? pluginClient_.target.current() : nullptr);
         sampleSettings(before!=pluginClient_.target.handle);
         if (before!=pluginClient_.target.handle || ambiguous!=pluginClient_.ambiguous) {
             if (page_==3) refreshEnabled();
@@ -2389,6 +2430,8 @@ private:
         value.resize(GetWindowTextW(edit, value.data(), length + 1));
         try {
             auto source = bp::utf8(value);
+            if (source.size()>bp::theme_source::maxEditorBytes)
+                throw std::runtime_error("Quick CSS holds 512 KiB. Use Themes to add a larger stylesheet.");
             if (theme_.quickCss != source) {
                 if (source.empty()) { themeImages_={}; themeImports_={}; }
                 theme_.quickCss = std::move(source);
@@ -2404,6 +2447,7 @@ private:
     // Explicit colors from a theme, Quick CSS or a user override win.
     // Only the transient display layer changes when a plugin is toggled.
     void installPanelAppearance(const bp::quick_css::Result& sheet) {
+        applyTypography(sheet.fonts);
         baseAppearance_=panelAppearance(sheet,theme_.wallpaperGradient);
         pinnedColors_=sheet.mappedColors|baseAppearance_.overrides;
         syncPluginColors(&sheet.panelCss);
@@ -3604,7 +3648,7 @@ private:
             return;
         }
         if (updateRestarting_ && id != kOpenFiles) return;
-        if (id>=kStoreBrowse && id<=kStoreRefresh) { storeCommand(id,notification); return; }
+        if (id>=kStoreBrowse && id<=kStoreFolder) { storeCommand(id,notification); return; }
         if (id==kImportFolder && !busy_ && !importReview_) { chooseAddonFolder(); return; }
         if (importReview_ && id!=kOpenFiles) {
             if (busy_) return;
@@ -3978,9 +4022,22 @@ private:
         }
         if (primary && !disabled) { fill = pressed ? palette_.primaryPressed : palette_.accent; border = fill; foreground = palette_.onAccent; }
         if (pressed && !primary) fill = palette_.pressed;
-        if (focused) border = palette_.accent;
+        else if (!disabled && !pressed && (hotButton_==item.hwndItem || (item.itemState&ODS_HOTLIGHT))) {
+            if (primary) fill=palette_.primaryPressed;
+            else {
+                fill=nav && !selectedNav ? palette_.control : palette_.nav;
+                foreground=palette_.text;
+            }
+            border=fill;
+        }
+        if (focused && !(item.itemState&ODS_NOFOCUSRECT)) border = palette_.accent;
         RECT bounds = item.rcItem;
-        roundedRect(item.hDC, bounds, fill, border, scale(10));
+        if (options_.settings && (nav || id==kOpenFiles)) fillRect(item.hDC,bounds,palette_.background);
+        roundedRect(item.hDC, bounds, fill, border, scale(options_.settings ? 14 : 10));
+        if (selectedNav && options_.settings) {
+            const auto middle=(bounds.right+bounds.left)/2;
+            fillRect(item.hDC,{middle-scale(12),bounds.bottom-scale(2),middle+scale(12),bounds.bottom},palette_.accent);
+        }
         wchar_t label[256]{}; GetWindowTextW(item.hwndItem, label, static_cast<int>(std::size(label)));
         if (id >= kColorFirst && id < kColorFirst + 8) {
             const unsigned index = static_cast<unsigned>(id - kColorFirst);
@@ -4065,7 +4122,7 @@ private:
         }
         const int left = pageLeft(), content = pageWidth();
         text(dc, importReview_ ? L"Review add-ons" : report_ ? L"Theme details" : page_==kDiscover && storeOpen_ ? L"BetterDiscord" : page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, options_.settings ? 40 : 30, content - 215, 39), heading_, palette_.text);
-        const std::array<const wchar_t*, 8> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", theme_.useQuickCss ? L"Edit overrides or import a copy. Use Themes to keep the original separate." : L"Quick CSS is off. You can edit and save the code without applying it.", theme_.useQuickCss ? L"Enabled themes apply from top to bottom. Quick CSS comes last." : L"Enabled themes apply from top to bottom. Quick CSS is off.",storeOpen_ ? L"Community plugins and themes. Phoenix support varies by add-on." : L"Choose a source to browse. New imports start disabled." };
+        const std::array<const wchar_t*, 8> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", theme_.useQuickCss ? L"Edit overrides or import a copy. Use Themes to keep the original separate." : L"Quick CSS is off. You can edit and save the code without applying it.", theme_.useQuickCss ? L"Enabled themes apply from top to bottom. Quick CSS comes last." : L"Enabled themes apply from top to bottom. Quick CSS is off.",storeOpen_ ? L"Community plugins and themes. Phoenix support varies by add-on." : L"Review add-ons before installing. You decide when to enable them." };
         if (importReview_) label(dc,L"Choose files to copy. Click a row or press Space to change your selection.",left,76,content);
         else if (report_) label(dc,report_->summary,left,76,content);
         else if (page_==5 && cssWatch_.active()) label(dc,L"Watching  "+cssWatch_.path().filename().wstring()+
@@ -4254,6 +4311,11 @@ private:
                 if (wparam) setMessage(L"Already running. Drop your file here, or quit BetterPhoenix before changing startup options.", true);
             }
             return 0;
+        case kRailChanged: {
+            const auto client=pluginClient_.target.current();
+            if (!closing_ && settingsMonitor_.takeNavigation(client)) plugins_.navigationChanged(client);
+            return 0;
+        }
         case kSettingsFrame:
             if (options_.settings && !closing_) receiveSettings();
             return 0;
@@ -4370,6 +4432,13 @@ private:
         }
         case WM_NOTIFY: {
             const auto header = reinterpret_cast<NMHDR*>(lparam);
+            if (header->code==BCN_HOTITEMCHANGE && GetParent(header->hwndFrom)==hwnd_) {
+                const auto flags=reinterpret_cast<NMBCHOTITEM*>(lparam)->dwFlags;
+                if (flags&HICF_ENTERING) hotButton_=header->hwndFrom;
+                else if (hotButton_==header->hwndFrom && (flags&HICF_LEAVING)) hotButton_=nullptr;
+                InvalidateRect(header->hwndFrom,nullptr,FALSE);
+                return 0;
+            }
             if ((header->idFrom == kRadius || header->idFrom == kOpacity || header->idFrom == kPanelOpacity || header->idFrom == kZoom) && header->code == NM_CUSTOMDRAW) {
                 const auto draw = reinterpret_cast<NMCUSTOMDRAW*>(lparam);
                 if (draw->dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
@@ -4392,10 +4461,12 @@ private:
             }
             if (importReview_) closeImport();
             if (report_) { closeReport(); layout(); }
-            if (paths.size()>1 || (page_==kDiscover && (bp::bd::script(paths.front()) ||
-                !_wcsicmp(paths.front().extension().c_str(),L".css")))) {
-                reviewAddons(std::move(paths)); return 0;
+            if (page_==kDiscover && (paths.size()>1 || bp::bd::script(paths.front()) ||
+                !_wcsicmp(paths.front().extension().c_str(),L".css") ||
+                !_wcsicmp(paths.front().extension().c_str(),L".zip"))) {
+                reviewStoreFiles(std::move(paths)); return 0;
             }
+            if (paths.size()>1) { reviewAddons(std::move(paths)); return 0; }
             const auto& file=paths.front();
             const auto base=file.filename();
             std::error_code ec;

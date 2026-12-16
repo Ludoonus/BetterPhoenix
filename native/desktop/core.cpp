@@ -518,6 +518,8 @@ Theme preset(unsigned index) {
     return result;
 }
 void validateTheme(const Theme& theme) {
+    if (theme.quickCss.size()>theme_source::maxEditorBytes)
+        throw std::runtime_error("Quick CSS holds 512 KiB. Use Themes to add a larger stylesheet.");
     const auto name = trim(theme.name);
     if (name.empty() || theme.name.size() > 80 || controls(theme.name)) throw std::runtime_error("Theme name must contain 1-80 printable characters.");
     for (auto color : theme.colors) if ((color & 0xff000000U) != 0) throw std::runtime_error("A palette color contains unsupported flags.");
@@ -737,7 +739,7 @@ Theme Model::load() const {
     if (!fs::exists(file)) return preset(0);
     auto base = parseTheme(readBytes(file));
     const auto sheet = checkedPath(root_, root_ / L".local" / L"quick.css");
-    if (fs::exists(sheet)) base.quickCss = readBytes(sheet, 512 * 1024);
+    if (fs::exists(sheet)) base.quickCss = readBytes(sheet, theme_source::maxEditorBytes);
     const auto library=checkedPath(root_,root_/L".local"/L"themes.json");
     if (fs::exists(library)) base.layers=parseLibrary(readBytes(library,libraryLimit));
     return base;

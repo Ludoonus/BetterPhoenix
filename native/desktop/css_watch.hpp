@@ -51,7 +51,7 @@ inline std::string read(const fs::path& selected) {
         info.nNumberOfLinks!=1)
         throw std::runtime_error("Choose a regular CSS file without links.");
     sameFile(file.get(),selected);
-    if (info.nFileSizeHigh || info.nFileSizeLow>theme_source::maxBytes)
+    if (info.nFileSizeHigh || info.nFileSizeLow>theme_source::maxEditorBytes)
         throw std::runtime_error("Keep the watched CSS file within 512 KiB.");
     std::string source(info.nFileSizeLow,'\0');
     DWORD received{};

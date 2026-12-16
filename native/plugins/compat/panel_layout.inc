@@ -451,6 +451,7 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
         const declared=style["font-family"];
         if (declared && declared!=="inherit" && declared!=="unset") return faceOf(declared);
         if (!declared && (tag==="CODE" || tag==="PRE")) return faceOf(vars["--font-code"]||"monospace");
+        if (!declared && /^H[1-6]$/.test(tag) && vars["--font-display"]) return faceOf(vars["--font-display"]);
         return parent?.face ?? faceOf(vars["--font-primary"]);
     }
     const textHeights=new Map();

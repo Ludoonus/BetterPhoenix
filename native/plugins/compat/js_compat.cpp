@@ -1190,7 +1190,8 @@ struct JsCompatRuntime::Impl {
     JSValue panelLayout = JS_UNDEFINED;
     PanelAppearance appearance;
     bool appearancePending = false;
-    bool watchControls=false, controlsPending=false;
+    bool watchControls=false, controlsPending=false, watchNavigation=false;
+    HWND pendingNavigation{};
     bool publishAppearance();
     JSValue userCss = JS_UNDEFINED;
     JSValue cleanup = JS_UNDEFINED;
@@ -1372,6 +1373,16 @@ panel_inspection::Snapshot JsCompatRuntime::inspectStyles() {
     out.size=static_cast<unsigned>(bytes/sizeof(uint16_t));
     out.state=Snapshot::ready;
     return out;
+}
+
+bool JsCompatRuntime::wantsNavigation() const {
+    const auto* i=impl_;
+    return i && i->watchNavigation && i->context && i->started && !i->interrupted && !i->settingsOnly;
+}
+void JsCompatRuntime::navigationChanged(HWND client) {
+    if (!client || !wantsNavigation()) return;
+    impl_->pendingNavigation=client;
+    impl_->requestInputFrame();
 }
 
 void JsCompatRuntime::controlsChanged() {
@@ -2617,6 +2628,7 @@ R"JS(
 #include "webpack.inc"
 #include "local_fetch.inc"
 R"JS(
+    dom.navigation = flux.navigation;
     for (const target of [Api, Api.prototype]) {
         Object.defineProperties(target, {
             Net: {value: net},
@@ -2659,13 +2671,14 @@ R"JS(
     dispose.media = flux.media;
     dispose.shortcut = dom.shortcut;
     dispose.catalog = () => globalThis.VencordHost?.refreshControls?.();
+    dispose.route = flux.route;
     dispose.commands = request => commandWindow().view(request);
     dispose.cancelCommand = () => commandApi?.cancel();
-    dispose.openSettings = function (name) {
+    dispose.openSettings = function (name, settingsOnly) {
         // Keep the actual plugin as the receiver. A frozen export, a private
         // field or a closure in the original callback must keep working.
         try {
-            react().openSettings(this, name);
+            react().openSettings(this, name, settingsOnly);
             return JSON.stringify({ rows: [], restart: false, dialog: true, error: "" });
         } catch (e) {
             return JSON.stringify({ rows: [], restart: false, error: String(e.message || e).slice(0, 210) });
@@ -3828,6 +3841,16 @@ void JsCompatRuntime::tick() {
             i->panelDirty=true;
         }
     }
+    if (const auto pending=std::exchange(i->pendingNavigation,nullptr);
+        pending && pending==client && wantsNavigation()) {
+        i->budget(50);
+        panel::Value fn(i->context,JS_GetPropertyStr(i->context,i->cleanup,"route"));
+        panel::Value result(i->context,JS_Call(i->context,fn.v,i->cleanup,0,nullptr));
+        if (JS_IsException(result.v)) {
+            JS_FreeValue(i->context,JS_GetException(i->context));
+            lastError_=L"Could not deliver this plugin's navigation event.";
+        } else i->panelDirty=true;
+    }
     if (std::exchange(i->controlsPending,false) && i->watchControls && JS_IsFunction(i->context,i->cleanup)) {
         i->budget(50);
         panel::Value fn(i->context,JS_GetPropertyStr(i->context,i->cleanup,"catalog"));
@@ -4413,8 +4436,10 @@ std::string JsCompatRuntime::editSettings(const std::string& request, const venc
         panel::Value error(ctx,JS_GetException(ctx));
         return {};
     }
-    JSValueConst args[]={arg.v,factory.v};
-    panel::Value result(ctx, JS_Call(ctx, fn.v, i->lifecycle, views ? 2 : 1, args));
+    // The detached BetterDiscord editor may discard an unseen startup
+    // changelog. A live worker keeps its existing stack of open dialogs.
+    JSValueConst args[]={arg.v,i->betterDiscord ? JS_NewBool(ctx,i->settingsOnly) : factory.v};
+    panel::Value result(ctx, JS_Call(ctx, fn.v, i->lifecycle, (i->betterDiscord || views) ? 2 : 1, args));
     if (JS_IsException(result.v)) {
         panel::Value error(ctx, JS_GetException(ctx));
         return {};
@@ -4442,6 +4467,8 @@ bool JsCompatRuntime::invokeLifecycle(const char* which) {
         panel::Value hook(i->context, JS_GetPropertyStr(i->context, i->tree, starting ? "activate" : "deactivate"));
         const bool observe = starting && i->betterDiscord;
         returned = JS_Call(i->context, hook.v, i->tree, observe ? 1 : 0, observe ? &i->lifecycle : nullptr);
+        i->watchNavigation=observe && JS_IsBool(returned) && JS_ToBool(i->context,returned)>0;
+        i->pendingNavigation=nullptr;
     }
     if (!JS_IsException(returned)) {
         JS_FreeValue(i->context, returned);
@@ -4452,6 +4479,8 @@ bool JsCompatRuntime::invokeLifecycle(const char* which) {
     const bool failed = JS_IsException(returned);
     const bool stopping = !strcmp(which, "stop");
     if (stopping || failed) {
+        i->watchNavigation=false;
+        i->pendingNavigation=nullptr;
         i->resetVoice();
         if (i->anchor && i->anchor->watchesVoice()) {
             i->anchor.reset();

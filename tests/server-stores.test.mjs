@@ -22,13 +22,13 @@ function worker(host) {
   const errors = [];
   const watched=[];
   const window = { reduced:false, matchMedia: () => ({ native:true, matches:window.reduced }) };
-  const { webpack, clear, appearance, viewport } = runInNewContext(code + '\n({ webpack, clear: flux.clear, appearance: stores.appearance, viewport: stores.viewport })', {
+  const { webpack, clear, appearance, viewport, navigation } = runInNewContext(code + '\n({ webpack, clear: flux.clear, navigation: flux.navigation, appearance: stores.appearance, viewport: stores.viewport })', {
     window, watchMotion: value=>watched.push(value),
     loadServerList() { ++loads; return runInNewContext(extract([files[1]]), {}, { timeout: 1000 }); },
     VencordHost: host, document, console: { error: (...args) => errors.push(args) }
   }, { timeout: 1000 });
   const dispatcher = webpack.getByKeys('dispatch', 'subscribe');
-  return { webpack, clear, appearance, viewport, watched, window, document, errors, get loads() { return loads; }, emit: event => dispatcher.dispatch(event), ...webpack.Stores };
+  return { webpack, clear, appearance, viewport, navigation, watched, window, document, errors, get loads() { return loads; }, emit: event => dispatcher.dispatch(event), ...webpack.Stores };
 }
 
 function connection() {
@@ -42,6 +42,50 @@ function connection() {
     presences: [{ user: { id: '4' }, status: 'idle' }]
   };
 }
+
+test('onSwitch fires once after accepted route changes and stops with its worker', () => {
+  const a = worker(), b = worker(), order = [];
+  const bus = a.webpack.getByKeys('dispatch', 'subscribe');
+  const plugin = {
+    onSwitch() {
+      assert.equal(this, plugin);
+      assert.equal(arguments.length, 0);
+      const id = a.SelectedChannelStore.getChannelId();
+      order.push('switch ' + id);
+      if (id === '22') throw Error('local switch error');
+    }
+  };
+  a.navigation(plugin);
+  const snapshot = { ...connection(), channelId: '11', privateChannels: [
+    { id: '22', type: 1, recipients: [{ id: '4' }] }
+  ] };
+  const select = channelId => ({ type: 'CHANNEL_SELECT', channelId });
+  a.emit(select('22'));
+  a.emit(snapshot);
+  b.emit(snapshot);
+  b.emit(select('22'));
+  a.emit(select('11'));
+  a.emit(select('33'));
+  a.emit({ type: 'VOICE_STATE_UPDATES', voiceStates: [] });
+  const cancel = bus.addInterceptor(event => event.type === 'CHANNEL_SELECT');
+  a.emit(select('22'));
+  cancel();
+  assert.deepEqual(order, []);
+  bus.subscribe('CHANNEL_SELECT', event => {
+    order.push('flux ' + event.channelId);
+    if (event.channelId === '22') a.emit(select('11'));
+  });
+  a.emit(select('22'));
+  assert.deepEqual(order, ['flux 22', 'switch 22', 'flux 11', 'switch 11']);
+  assert.ok(a.errors.some(([name]) => name === 'Flux onSwitch'));
+  a.navigation();
+  a.emit(select('22'));
+  a.navigation(plugin);
+  a.clear();
+  a.emit(snapshot);
+  a.emit(select('22'));
+  assert.equal(order.filter(value => value.startsWith('switch')).length, 2);
+});
 
 test('joined threads with missing types keep the snapshot and other channel methods intact', () => {
   const a = worker(), event = connection();

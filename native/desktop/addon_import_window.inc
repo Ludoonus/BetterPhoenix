@@ -25,7 +25,8 @@
             setMessage(L"Drop your BetterDiscord folder here to review its add-ons.",true);
             return;
         }
-        picker->SetTitle(L"Choose a BetterDiscord, plugins or themes folder");
+        picker->SetTitle(page_==kDiscover ? L"Choose a BetterDiscord, Vencord or theme folder" :
+            L"Choose a BetterDiscord, plugins or themes folder");
         picker->SetOkButtonLabel(L"Review add-ons");
         wchar_t profile[MAX_PATH]{};
         const auto length=GetEnvironmentVariableW(L"APPDATA",profile,MAX_PATH);
@@ -45,7 +46,8 @@
         }
         const bp::fs::path selected(path);
         CoTaskMemFree(path);
-        reviewAddons({selected});
+        if (page_==kDiscover && repositoryFolder(selected)) installScript(selected);
+        else reviewAddons({selected},page_==kDiscover);
     }
     void reviewAddons(bp::addon_import::Paths inputs,bool allowThemeFolder=false) {
         if (busy_ || inputs.empty() || updateRestarting_) return;

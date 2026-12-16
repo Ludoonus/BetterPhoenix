@@ -71,7 +71,7 @@ export async function pluginZipFixtures(folder) {
     ['bundle/themes/Missing.theme.css', "@import '../../nearby.css';"],
     ['bundle/themes/Circular.theme.css', "@import './Circular.theme.css';"],
     ['Escape.theme.css', "@import '../nearby.css';"],
-    ['Large.theme.css', Buffer.alloc(512 * 1024 + 1, 32)]]);
+    ['Large.theme.css', Buffer.alloc(3 * 1024 * 1024 + 1, 32)]]);
   await save('duplicate', [script, script]);
   await save('invalid', [['../WelcomeBack.plugin.js', script[1]]]);
 }

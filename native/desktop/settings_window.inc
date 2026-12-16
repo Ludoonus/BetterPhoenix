@@ -66,6 +66,30 @@
     int pageLeft() const { return options_.settings ? 16 : 230; }
     int pageWidth() const { return std::max(600,width_-pageLeft()-32); }
 
+    bool switchSettingsTab(const MSG& event) const {
+        if (!options_.settings || event.message!=WM_KEYDOWN || busy_ || updateRestarting_ ||
+            event.hwnd!=GetFocus() || GetKeyState(VK_MENU)<0 || !IsChild(hwnd_,event.hwnd)) return false;
+        const bool ctrl=GetKeyState(VK_CONTROL)<0,shift=GetKeyState(VK_SHIFT)<0;
+        const auto key=event.wParam;
+        const int tab=GetDlgCtrlID(event.hwnd)-kNavFirst;
+        const bool arrows=tab>=0 && tab<static_cast<int>(kNavigationOrder.size()) && !ctrl && !shift &&
+            (key==VK_LEFT || key==VK_RIGHT || key==VK_HOME || key==VK_END);
+        if (!arrows && !(ctrl && key==VK_TAB)) return false;
+        const auto first=kNavigationOrder.begin(),last=kNavigationOrder.end();
+        auto it=std::find(first,last,arrows ? tab : static_cast<int>(importReview_ ? importPage_ : page_));
+        if (it==last) return false;
+        if (key==VK_HOME) it=first;
+        else if (key==VK_END) it=last-1;
+        else if (key==VK_LEFT || shift) it=it==first ? last-1 : it-1;
+        else if (++it==last) it=first;
+        const auto next=control(kNavFirst+*it);
+        if (IsWindowEnabled(next)) {
+            SetFocus(next);
+            SendMessageW(next,BM_CLICK,0,0);
+        }
+        return true;
+    }
+
     void arrangeTabs() const {
         // Keep the Discord sidebar exposed. Tabs and Open files share one
         // row even on compact displays; DPI is derived from the content pane.

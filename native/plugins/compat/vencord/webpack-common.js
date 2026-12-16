@@ -11,6 +11,11 @@ import { components as Menu } from "./menu";
 import { HeaderBarIcon, Popout } from "./header";
 import { Checkbox, SearchableSelect, Select, TabBar, TextArea, TextInput } from "./inputs";
 import { ColorPicker } from "./bd-settings";
+import { Components } from "./bd-components";
+import { Forms, formComponents } from "./settings-forms";
+export { Forms };
+export const { Button, Flex, Text } = Components;
+export const { Field, FieldSet, Stack, Switch, SwitchItem, RadioGroup, Divider, Slider, Heading } = formComponents;
 export { React, Checkbox, SearchableSelect, Select, TabBar, TextArea, TextInput, ColorPicker };
 export const {
     useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState
@@ -119,49 +124,6 @@ export const Flux = globalThis.BdApi.Webpack.getById("flux");
 
 export { useStateFromStores };
 
-// The Discord component exposes these parts to plugin styles. The range
-// input owns the hit area, including the unfilled part of the track.
-const sliderCss = [
-    ".bp-slider{position:relative;--bar-offset:0px;}",
-    ".bp-bar,.bp-barFill,.bp-grabber{position:absolute;pointer-events:none;}",
-    ".bp-bar,.bp-barFill{top:10px;height:4px;border-radius:2px;}",
-    ".bp-bar{background-color:#ffffff33;}",
-    ".bp-barFill,.bp-grabber{background-color:var(--interactive-icon-active);}",
-    ".bp-grabber{top:12px;margin-top:-7px;width:10px;height:14px;border-radius:50%;transform:translateX(-50%);}"
-].join("\n");
-
-export class Slider extends React.Component {
-    static $$vencordGetWrappedComponent() { return Slider; }
-    static getDerivedStateFromProps(props, state) { return { value: state.value ?? props.initialValue }; }
-    state = {};
-    componentDidMount() { globalThis.VencordHost.enableStyle(sliderCss); }
-    render() {
-        const { minValue = 0, maxValue = 100, onValueChange, asValueChanges, onValueRender,
-            disabled, className, step = 1, "aria-label": label } = this.props;
-        const { markers, stickToMarkers } = this.props;
-        const stops = stickToMarkers && Array.isArray(markers) && markers.length > 1 &&
-            markers.every((v, i) => Number.isFinite(v) && (!i || v > markers[i - 1])) ? markers : undefined;
-        const value = this.state.value ?? minValue;
-        const progress = Math.max(0, Math.min(1, (value - minValue) / (maxValue - minValue || 1))) * 100 + "%";
-        const h = React.createElement;
-        return h("div", { className: ["bp-slider", className].filter(Boolean).join(" ") },
-            h("div", { className: "bp-bar" }),
-            h("div", { className: "bp-barFill", style: { width: progress } }),
-            h("div", { className: "bp-grabber", style: { left: progress } }),
-            h("input", { type: "range", min: minValue, max: maxValue, value, step: stops ? "any" : step, disabled,
-                snapPoints: stops, renderValueHint: onValueRender,
-                style: { appearance: "none" }, "aria-label": label, "aria-valuetext": onValueRender?.(value),
-                onChange: event => {
-                    const next = event.currentTarget.valueAsNumber;
-                    this.setState({ value: next });
-                    if (event.type === "input") asValueChanges?.(next);
-                    else onValueChange?.(next);
-                }
-            }),
-            markers && h("div", { style: { fontSize: "13px", textAlign: "center", color: "var(--text-subtle)" } },
-                onValueRender?.(value) ?? String(value)));
-    }
-}
 // Use native hit testing and the existing focus and tooltip paths. No
 // second click handler is needed for Enter or Space.
 export function Clickable({ tag = "div", disabled, onClick, ...props }) {
@@ -214,7 +176,9 @@ modules.set("context-menu", ContextMenuApi);
 modules.set("menu-components", Menu);
 modules.set("header-components", { HeaderBarIcon, Popout });
 modules.set("profile-utils", DisplayProfileUtils);
-modules.set("common", { showToast, Clickable, Tooltip, Spinner, Slider, ColorPicker, Checkbox, SearchableSelect, Select, TabBar, TextArea, TextInput, useStateFromStores });
+modules.set("forms", { ...Forms });
+modules.set("form-fields", { ...formComponents });
+modules.set("common", { Button, Flex, Text, showToast, Clickable, Tooltip, Spinner, Slider, ColorPicker, Checkbox, SearchableSelect, Select, TabBar, TextArea, TextInput, useStateFromStores });
 modules.set("button-classes", {
     button: "bp-button", buttonWrapper: "bp-button-wrapper", notificationDot: "bp-notification-dot"
 });

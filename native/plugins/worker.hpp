@@ -18,7 +18,7 @@ namespace bp::addon {
 // identity before launch and updates the client window only on status changes.
 // This is fault containment, not a sandbox for arbitrary native code.
 struct Channel {
-    static constexpr DWORD version=25;
+    static constexpr DWORD version=26;
     // A thread wakeup carries no data. The manager reads only validated
     // bounded records. Its normal status check recovers any lost wake.
     static constexpr UINT paletteChanged=WM_APP+74;
@@ -27,7 +27,10 @@ struct Channel {
     enum Dialog : LONG { Waiting, Open, Closed };
     volatile LONG dialog;
     wchar_t id[257], entry[1024], error[512], notice[513];
-    DWORD capabilities, hasSettings, shortcuts;
+    DWORD capabilities, hasSettings, shortcuts, navigation;
+    // An edge carries no account, channel, server or accessibility data.
+    // Retain the client stamp only until this notification is consumed.
+    volatile LONG64 selectedClient;
     wchar_t shortcutSource[65];
     // A status count only. No plugin code or module text crosses the process boundary.
     volatile LONG pendingModules;
@@ -254,7 +257,8 @@ struct Channel {
         DWORD pid = 0;
         if (window) GetWindowThreadProcessId(window, &pid);
         const auto pair = (static_cast<ULONG64>(pid) << 32) | HandleToUlong(window);
-        InterlockedExchange64(&client, static_cast<LONG64>(pair));
+        if (InterlockedExchange64(&client, static_cast<LONG64>(pair))!=static_cast<LONG64>(pair))
+            InterlockedExchange64(&selectedClient,0);
     }
     HWND resolve() {
         const auto pair = static_cast<ULONG64>(InterlockedCompareExchange64(&client, 0, 0));
@@ -477,6 +481,16 @@ public:
         PostThreadMessageW(thread_,WM_NULL,0,0);
         return true;
     }
+    bool wantsNavigation() const {
+        return mapping_.data && !mapping_.data->settingsOnly && mapping_.data->navigation==1;
+    }
+    void navigationChanged(HWND window) {
+        if (!window || !wantsNavigation()) return;
+        auto& c=*mapping_.data;
+        if (c.resolve()!=window) return;
+        const auto bound=InterlockedCompareExchange64(&c.client,0,0);
+        if (!InterlockedExchange64(&c.selectedClient,bound)) PostThreadMessageW(thread_,WM_NULL,0,0);
+    }
     bool hasSettings() const { return mapping_.data->hasSettings != 0; }
     Channel::Dialog dialog() const {
         return static_cast<Channel::Dialog>(InterlockedCompareExchange(&mapping_.data->dialog,0,0));
@@ -653,6 +667,7 @@ inline int runWorker(HANDLE handle, PaletteCompiler compilePalette) {
         if (!configuring) c.sendChanges(host);
         publishColors();
         c.hasSettings = host.hasSettings(id);
+        c.navigation = !configuring && host.wantsNavigation();
         c.shortcuts = !configuring && host.shortcut(id);
         // An add-on can register its first local menu after ready. Bind
         // the evaluated bytes at startup, but grant no action until its
@@ -671,6 +686,11 @@ inline int runWorker(HANDLE handle, PaletteCompiler compilePalette) {
             c.receiveRegistry(host);
             c.receiveCss(host);
             if (!configuring) {
+                if (c.navigation) {
+                    const auto sourceClient=InterlockedExchange64(&c.selectedClient,0);
+                    if (sourceClient && sourceClient==InterlockedCompareExchange64(&c.client,0,0))
+                        host.navigationChanged(c.resolve());
+                }
                 publishControls();
                 if (c.controls.inbound.state==SharedControls::ready) {
                     const auto input=c.controls.takeInput();
