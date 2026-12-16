@@ -76,6 +76,10 @@ test('the report distinguishes syntactic validity, fallback, truncation and part
   assert.equal(retained.panels, 'limited:7');
   assert.equal(totals([retained]).retained, 1);
   assert.equal(retained.local, 'partial');
+  const shared = themeRow(example, { ...limited, controlSelectors: 4 }, null, 0);
+  assert.equal(shared.panels, 'limited:4');
+  assert.equal(shared.local, 'partial');
+  assert.equal(themeRow(example, { ...limited, extensionSelectors: 2, controlSelectors: 3 }, null, 0).panels, 'limited:5');
   const fallback = themeRow(example, local, { error: 'missing-import' }, 1);
   assert.equal(fallback.linked, 'missing-import');
   assert.equal(fallback.colors, 'rail,text');

@@ -2,6 +2,7 @@
 #pragma once
 #include "css_rules.hpp"
 #include "css_trace.hpp"
+#include "panel_css.hpp"
 #include "../plugins/panel_limits.hpp"
 
 namespace bp::quick_css::panel {
@@ -62,7 +63,7 @@ inline bool extensionSelector(std::string_view selector) {
 class ExtensionRules {
     struct Entry {
         size_t offset,group;
-        unsigned arms;
+        unsigned arms,controls;
         std::string css;
         Trace::PanelBlock block;
     };
@@ -73,7 +74,7 @@ class ExtensionRules {
         bool overflow{};
 
         void keep(size_t offset,size_t group,const std::string& selectors,const std::string& properties,
-                  const std::string& media,unsigned depth,unsigned arms,const Trace::Item* source) {
+                  const std::string& media,unsigned depth,unsigned arms,const Trace::Item* source,unsigned controls=0) {
             if (overflow) return;
             const auto length=media.size()+selectors.size()+properties.size()+depth+3;
             if (count+arms>maxPanelSelectors || bytes+length>maxPanelCssBytes) {
@@ -83,50 +84,65 @@ class ExtensionRules {
             }
             count+=arms;
             bytes+=length;
-            Entry entry{offset,group,arms,media+selectors+"{"+properties+"}"+std::string(depth,'}')+"\n",{}};
+            Entry entry{offset,group,arms,controls,media+selectors+"{"+properties+"}"+std::string(depth,'}')+"\n",{}};
             if (source && arms) entry.block={*source,group,selectors};
             entries.push_back(std::move(entry));
         }
     };
-    List extensions_,personal_;
-    size_t importedCount_{};
-    bool layered_{};
+    List extensions_,combined_,personal_;
+    size_t importedCount_{},combinedCount_{};
+    bool layered_{},haveControls_{};
     struct Root { size_t offset; Trace::PanelBlock block; };
     std::vector<Root> roots_;
 public:
     void beginQuickCss() {
         layered_=true;
         importedCount_=extensions_.entries.size();
+        combinedCount_=combined_.entries.size();
     }
     void root(size_t offset,const std::string& selector,const Trace::Item* source) {
         if (source) roots_.push_back({offset,{*source,0,selector}});
     }
     void add(size_t offset,size_t group,const std::string& selectors,const std::string& properties,
-             const std::string& media,unsigned depth,unsigned count,const Trace::Item* source) {
+             const std::string& media,unsigned depth,unsigned count,const Trace::Item* source,bool theme) {
         if (layered_) personal_.keep(offset,group,selectors,properties,media,depth,count,source);
-        if (extensions_.overflow) return;
+        if (extensions_.overflow && combined_.overflow) return;
         if (!count) {
             extensions_.keep(offset,group,selectors,properties,media,depth,0,nullptr);
+            combined_.keep(offset,group,selectors,properties,media,depth,0,nullptr);
             return;
         }
-        if (selectors.find("vc-")==std::string::npos && selectors.find("bd-")==std::string::npos &&
-            selectors.find("bp-")==std::string::npos) return;
-        std::string selected;
-        unsigned arms=0;
+        const bool addon=selectors.find("vc-")!=std::string::npos || selectors.find("bd-")!=std::string::npos ||
+                         selectors.find("bp-")!=std::string::npos;
+        if (!addon && (!theme || combined_.overflow)) return;
+        std::string selected,combined;
+        unsigned arms=0,controls=0;
         syntax::selectors(selectors,[&](std::string_view part) {
-            if (!extensionSelector(part)) return;
-            if (arms++) selected+=',';
-            selected+=part;
+            const bool direct=addon && extensionSelector(part);
+            if (direct) {
+                if (arms++) selected+=',';
+                selected+=part;
+            }
+            // Keep entire validated selectors. In particular never strip an
+            // app-specific ancestor, an attribute or a negated class.
+            if (combined_.overflow || (!direct && !(theme && styleSelector(part,true)))) return;
+            if (!combined.empty()) combined+=',';
+            combined+=part;
+            if (!direct) ++controls;
         });
         if (arms) extensions_.keep(offset,group,selected,properties,media,depth,arms,source);
+        if (!combined.empty()) {
+            combined_.keep(offset,group,combined,properties,media,depth,arms+controls,source,controls);
+            haveControls_|=controls!=0;
+        }
     }
 
-    struct Counts { unsigned extensions{},personal{}; };
+    struct Counts { unsigned extensions{},personal{},controls{}; };
     Counts restore(std::string& roots,unsigned rootCount,const std::vector<bool>& enabled,Trace* trace) const {
         // Root offsets keep relative order across files, media blocks and
         // container queries. Build the inspection rows in precisely the same
         // order as the matched selector counters returned by the worker.
-        const auto attempt=[&](bool includeExtensions,bool includePersonal) {
+        const auto attempt=[&](bool includeExtensions,bool includePersonal,bool includeControls=false) {
             std::string sheet;
             std::vector<Trace::PanelBlock> marks;
             size_t from=0,rootIndex=0,bytes=roots.size();
@@ -142,9 +158,10 @@ public:
                 for (size_t i=0;i<end;++i) {
                     const auto& entry=list.entries[i];
                     if (entry.group && !enabled[entry.group]) continue;
-                    count+=entry.arms;
+                    count+=entry.arms-entry.controls;
+                    kept.controls+=entry.controls;
                     bytes+=entry.css.size();
-                    if (rootCount+kept.extensions+kept.personal>maxPanelSelectors || bytes>maxPanelCssBytes)
+                    if (rootCount+kept.extensions+kept.personal+kept.controls>maxPanelSelectors || bytes>maxPanelCssBytes)
                         return false;
                     copyRoots(entry.offset);
                     sheet+=entry.css;
@@ -152,11 +169,15 @@ public:
                 }
                 return true;
             };
-            if (includeExtensions && !merge(extensions_,includePersonal ? importedCount_ : extensions_.entries.size(),
-                                           kept.extensions)) return Counts{};
+            if (includeExtensions) {
+                const auto& list=includeControls ? combined_ : extensions_;
+                const auto end=includeControls ? combinedCount_ : importedCount_;
+                if (!merge(list,includePersonal ? end : list.entries.size(),kept.extensions)) return Counts{};
+            }
+            if (includeControls && !kept.controls) return Counts{};
             if (includePersonal && (!merge(personal_,personal_.entries.size(),kept.personal) || !kept.personal))
                 return Counts{};
-            if (includeExtensions && !includePersonal && !kept.extensions) return Counts{};
+            if (includeExtensions && !includePersonal && !kept.extensions && !kept.controls) return Counts{};
             copyRoots(roots.size());
             roots=std::move(sheet);
             if (trace) {
@@ -166,6 +187,10 @@ public:
             return kept;
         };
         if (personal_.count && !personal_.overflow) {
+            if (haveControls_) {
+                auto all=attempt(true,true,true);
+                if (all.personal) return all;
+            }
             auto both=attempt(true,true);
             if (both.personal) return both;
             auto personal=attempt(false,true);
@@ -173,6 +198,10 @@ public:
         }
         // A stand-alone Quick CSS overflow retains the existing add-on
         // fallback. If even that does not fit, expose just the root rules.
+        if (haveControls_) {
+            auto shared=attempt(true,false,true);
+            if (shared.controls) return shared;
+        }
         auto remaining=attempt(true,false);
         if (!remaining.extensions) return attempt(false,false);
         return remaining;

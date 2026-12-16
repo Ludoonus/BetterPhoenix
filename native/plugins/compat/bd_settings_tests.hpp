@@ -291,6 +291,249 @@ inline bool originalSettingsDemo(HWND client,bool picker) {
 // The loader supplies the library only while configuring an inactive plugin.
 // A dependency installer may have buttons, so its success cannot stand in for
 // the original editor. Exercise three fresh workers sharing only their data file.
+// Apply already compiled styles, never evaluate community scripts. A single
+// settings worker must survive every switch and return to its original pixels.
+inline bool paintCommunityPanels(HWND client) {
+    const auto dir=fs::canonical(fs::current_path());
+    if (!dir.filename().wstring().starts_with(L"community-") || !fs::is_directory(dir/L"panels")) return false;
+    const auto profile=dir/L"panel-test";
+    if (!fs::create_directory(profile)) return false;
+    const auto source=profile/L"Panel.plugin.js";
+    std::ofstream(source)<<R"PANEL(/** @name Panel */
+const { React, UI } = new BdApi("Panel");
+module.exports = {
+    start() { throw Error("The editor must keep this plugin off"); }, stop() {},
+    getSettingsPanel() {
+        const h=React.createElement;
+        return h("section",null,
+            h("h2",null,"Sample settings"),
+            h("div",{role:"group"},h("a",{role:"link"},"About"),h("code",null,"Local")),
+            UI.buildSettingsPanel({settings:[
+                {type:"switch",name:"Show labels",id:"labels",value:true},
+                {type:"text",name:"Label",id:"label",value:"",placeholder:"Type here"},
+                {type:"dropdown",name:"Layout",id:"layout",value:2,options:[{label:"Compact",value:2}]}
+            ],onChange() { throw Error("Styles may not change settings"); }}),
+            h("button",{type:"button"},"Save"));
+    }
+};
+)PANEL";
+    ShowWindow(client,SW_SHOWNOACTIVATE);
+    compat::JsCompatRuntime runtime(client,{},source);
+    runtime.enableSettingsOnly();
+    runtime.setMotionPreference([]{return true;});
+    runtime.setPanelDpiResolver([](HWND){return 96u;});
+    if (!runtime.loadStorage(profile,L"theme-panel") || !runtime.start() ||
+        runtime.editSettings({}).find("\"dialog\":true")==std::string::npos) return false;
+    std::vector<uint8_t> base,pixels;
+    const auto paint=[&](std::vector<uint8_t>& buffer) {
+        runtime.tick();
+        int width{},height{};
+        return !runtime.timedOut() && runtime.paintCompositorSurface(buffer,width,height) &&
+               width>0 && height>0 && buffer.size()==static_cast<size_t>(width)*height*4;
+    };
+    if (!paint(base)) return false;
+    std::printf("[");
+    unsigned index=0;
+    for (const auto& file:fs::directory_iterator(dir/L"panels")) {
+        const auto path=file.path();
+        const auto key=path.stem().string();
+        if (!file.is_regular_file() || file.is_symlink() || path.extension()!=L".css" ||
+            key.empty() || key.size()>9 || key.find_first_not_of("0123456789")!=key.npos) return false;
+        const auto css=package::readFile(path,maxPanelCssBytes);
+        if (css.empty()) return false;
+        runtime.setPanelCss(css);
+        if (!paint(pixels)) {
+            std::fprintf(stderr,"Panel %s paint failed: %ls\n",key.c_str(),runtime.lastError().c_str());
+            return false;
+        }
+        const auto inspection=runtime.inspectStyles();
+        if (inspection.state!=panel_inspection::Snapshot::ready ||
+            inspection.sheet!=panel_inspection::revision(css)) {
+            std::fprintf(stderr,"Panel %s inspection failed: %ls\n",key.c_str(),runtime.lastError().c_str());
+            return false;
+        }
+        unsigned matched=0;
+        for (unsigned i=0;i<inspection.size;++i) matched+=inspection.matches[i]!=0;
+        std::printf("%s{\"id\":%s,\"selectors\":%u,\"matched\":%u,\"changed\":%d}",
+            index++ ? "," : "",key.c_str(),inspection.size,matched,int(base!=pixels));
+    }
+    std::puts("]");
+    runtime.setPanelCss("");
+    return index && paint(pixels) && base==pixels;
+}
+
+inline bool sharedInputs(HWND client,const fs::path& workspace) {
+    const auto file=workspace/L"TypedInput.plugin.js";
+    std::ofstream(file)<<R"CTRL(/** @name TypedInput */
+const {Webpack,React} = new BdApi("TypedInput");
+const { Select, SearchableSelect, TextArea, TextInput } = Webpack.getByKeys("Select","SearchableSelect","TextInput","TextArea");
+if (Webpack.getByStrings("data-mana-component",'"select"',{searchExports:true})!==Select)
+    throw Error("The trigger must resolve to its exported component");
+const h=React.createElement;
+const opts=[{label:"Numeric",value:7},{label:"Textual",value:"7"},{label:"Locked",value:0,disabled:true}];
+globalThis.seen=[];
+globalThis.objectValue={kind:1};
+globalThis.picker=React.createRef();
+function View(){
+    const [value,setValue]=React.useState("7");
+    const [multi,setMulti]=React.useState(new Set(["7"]));
+    return h("div",null,
+        h(Select,{"aria-label":"Type",options:opts,value,clearable:true,ref:picker,
+            onSelectionChange:v=>{seen.push(v);setValue(v);}}),
+        h(Select,{"aria-label":"Types",selectionMode:"multiple",options:opts,value:multi,
+            onChange:next=>{if(!(next instanceof Set))throw Error("Expected Set");setMulti(next);seen.push([...next]);}}),
+        h(SearchableSelect,{"aria-label":"Search",options:[...opts,{label:"Identity",value:objectValue}],
+            onChange:v=>seen.push(v)}),
+        h(TextInput,{"aria-label":"Query",maxLength:4,clearable:true,onChange:v=>seen.push(v)}),
+        h(TextArea,{"aria-label":"Message",defaultValue:"Before",onChange:v=>seen.push(v)}));
+}
+module.exports={start(){throw Error("Do not start");},stop(){},getSettingsPanel(){return h(View);}};
+)CTRL";
+    ShowWindow(client,SW_SHOWNOACTIVATE);
+    compat::JsCompatRuntime runtime(client,{},file);
+    runtime.enableSettingsOnly();
+    runtime.setPanelDpiResolver([](HWND){return 96u;});
+    const auto fail=[&](const char* step) {
+        std::printf("FAIL shared inputs %s %ls %ls\n",step,runtime.error().c_str(),runtime.lastError().c_str());
+        return false;
+    };
+    if (!runtime.loadStorage(workspace,L"selects") || !runtime.start() ||
+        runtime.editSettings({}).find("\"dialog\":true")==std::string::npos) return fail("open");
+    runtime.tick();
+    const auto press=[&](const char* label) {
+        if (!focusSetting(runtime,label)) return false;
+        dialogKey(runtime,VK_RETURN);
+        runtime.tick();
+        return true;
+    };
+    const auto test=[&](const char* expr) {return runtime.debugRun(expr)=="true";};
+    if (!test("document.bpDialog.querySelectorAll('[data-mana-component=select]').length===3 && !!picker.current") ||
+        !press("Type") || !press("Numeric") || !test("seen.length===1 && seen[0]===7"))
+        return fail("numeric identity");
+    if (!press("Clear Type") || !test("seen.at(-1)===null")) return fail("clear");
+    if (!press("Types") || !press("Numeric") || !test("JSON.stringify(seen.at(-1))==='[\"7\",7]'") ||
+        !press("Textual") || !test("seen.at(-1).length===1 && seen.at(-1)[0]===7") || !press("Types"))
+        return fail("multiple with set");
+    if (!press("Search") || !press("Search options") || !typeSetting(runtime,L"ident",VK_RETURN) ||
+        !press("Identity") || !test("seen.at(-1)===objectValue")) return fail("filtered object");
+    if (!press("Query") || !typeSetting(runtime,L"abcdef",VK_RETURN) || !test("seen.at(-1)==='abcd'") ||
+        !press("Clear Query") || !test("seen.at(-1)===''")) return fail("text bounds and clear");
+    if (!press("Message") || !typeSetting(runtime,L"line\rnext",VK_TAB) ||
+        !test("seen.at(-1)==='line\\nnext'")) return fail("multiline");
+    std::puts("PASS shared inputs select, controlled sets, filtered object identity, text clear and multiline");
+    return true;
+}
+
+inline bool editableTables(HWND client,const fs::path& workspace) {
+    const auto file=workspace/L"Rows.plugin.js";
+    std::ofstream(file)<<R"ROW(/** @name Rows */
+const {React:r,Components:c,UI,Data}=new BdApi("Rows");
+const h=r.createElement;
+const names="Tooltip SettingItem ColorInput DropdownInput KeybindInput NumberInput RadioInput SearchInput SliderInput SwitchInput TextInput SettingGroup Checkbox TableInput ErrorBoundary Text Flex Button KeyboardShortcut Spinner Modal".split(" ");
+if(names.some(name=>!c[name]) || c!==BdApi.Components) throw Error("Missing BdApi.Components exports");
+const columns={
+    enabled:{type:"switch",label:"Active",default:true},
+    term:{type:"string",label:"Find",enableWith:"enabled",default:"word"},
+    flag:{type:"boolean",label:"Exact"},
+    mode:{type:"dropdown",label:"Mode",options:[{label:"Normal",value:0},{label:"Alternate",value:2}]},
+    colors:{type:"multiselect",label:"Colors",options:[{label:"Blue",value:7},{label:"Pink",value:"7"}]},
+    tags:{type:"array",label:"Tags",default:["one"]}
+};
+globalThis.calls=0;
+globalThis.rows=Data.load("data")??[];
+globalThis.section=0;
+function save(next){globalThis.rows=next; ++calls; Data.save("data",next);}
+function View(){
+    const [value,set]=r.useState(rows);
+    return h(c.TableInput,{columns:Object.entries(columns).map(([id,column])=>({...column,id})),
+        value,onChange:next=>{save(next);set(next);}});
+}
+function Details(){
+    return h(c.Modal,{title:"Preferences",checkboxProps:{note:"Remember",defaultValue:true,
+        onChange:next=>globalThis.remember=next},onClose:()=>globalThis.dismissals++,
+        onCloseCallback:state=>globalThis.state=state.checked,actions:[
+            {label:"Keep",onClick:()=>false},{label:"Save",onClick:async()=>true},
+            {label:"Stay",closeOnClick:false},{label:"Reject",onClick:async()=>{throw Error("Invalid row");}}
+        ]},h(c.KeyboardShortcut,{keys:["Control","P"]}));
+}
+globalThis.dismissals=0;
+module.exports={start(){throw Error("A settings editor must leave the plugin off");},stop(){},
+    getSettingsPanel(){
+        if (section===2) return h(Details);
+        if (rows.length) return h(View);
+        return UI.buildSettingsPanel({settings:[{type:"table",id:"terms",name:"Terms",value:rows,
+            columns,itemName:["entry","entries"],addLabel:"Add term"}],
+            onChange(group,id,next){if(group!==null || id!=="terms")throw Error("Wrong setting");save(next);}});
+    }};
+)ROW";
+    ShowWindow(client,SW_SHOWNOACTIVATE);
+    for (int pass=0;pass<3;++pass) {
+        compat::JsCompatRuntime runtime(client,{},file);
+        runtime.enableSettingsOnly();
+        runtime.setPanelDpiResolver([](HWND){return 96u;});
+        const auto fail=[&](const char* step) {
+            std::printf("FAIL BetterDiscord components pass %d at %s %ls %ls\n",pass,step,
+                runtime.error().c_str(),runtime.lastError().c_str());
+            return false;
+        };
+        if (!runtime.loadStorage(workspace,L"editable-table") || !runtime.start() || !runtime.hasSettings())
+            return fail("load");
+        if (pass==2) runtime.debugRun("globalThis.section=2");
+        if (runtime.editSettings({}).find("\"dialog\":true")==std::string::npos) return fail("open");
+        runtime.tick();
+        const auto press=[&](const char* label) {
+            if (!focusSetting(runtime,label)) return false;
+            dialogKey(runtime,VK_RETURN);
+            runtime.tick();
+            return true;
+        };
+        const auto test=[&](const char* expr) { return runtime.debugRun(expr)=="true"; };
+        if (!pass) {
+            if (!press("Add term") || !test("calls===1 && rows.length===1 && rows[0].mode===0 && rows[0].enabled && rows[0].tags[0]==='one'"))
+                return fail("add with defaults");
+            if (!press("Active, row 1") ||
+                !test("!rows[0].enabled && document.bpDialog.querySelector('input').disabled && document.bpDialog.querySelector('input').matches(':disabled')")) return fail("dependency");
+            if (!press("Active, row 1") || !press("Find, row 1") ||
+                !typeSetting(runtime,L"edited",VK_RETURN) || !test("rows[0].term==='edited'")) return fail("edit text");
+            if (!press("Exact, row 1") || !test("rows[0].flag===true")) return fail("boolean");
+            if (!press("Mode, row 1") || !press("Alternate") || !test("rows[0].mode===2")) return fail("dropdown");
+            if (!press("Colors, row 1") || !press("Blue") || !press("Pink") ||
+                !test("rows[0].colors.length===2 && rows[0].colors[0]===7 && rows[0].colors[1]==='7'"))
+                return fail("multiple");
+            if (!press("Colors, row 1") || !press("Tags, row 1") ||
+                !typeSetting(runtime,L"two, one two",VK_RETURN) || !test("rows[0].tags.join(',')==='one,two'"))
+                return fail("commit unique tags");
+            if (!press("Tags, row 1") || !typeSetting(runtime,L"three",VK_ESCAPE) ||
+                !test("rows[0].tags.join(',')==='one,two'") || !press("Remove two from Tags, row 1"))
+                return fail("cancel and remove tag");
+            if (!press("Duplicate row 1") ||
+                !test("rows.length===2 && rows[0]!==rows[1] && rows[0].colors!==rows[1].colors"))
+                return fail("duplicate");
+            if (!press("Remove one from Tags, row 1") || !press("Move row 1 down") ||
+                !test("rows[0].tags.length===1 && rows[1].tags.length===0 && rows[1].term==='edited'"))
+                return fail("tags and reorder");
+        } else if (pass==1) {
+            if (!test("rows.length===2 && rows[1].term==='edited' && rows[1].flag && rows[0].colors[1]==='7'"))
+                return fail("restart");
+            if (!press("Delete row 1") || !test("rows.length===1 && rows[0].tags.length===0 && calls===1"))
+                return fail("controlled array columns");
+        } else {
+            if (!test("rows.length===1 && state && document.bpDialog.querySelector('kbd').textContent.includes('Control')"))
+                return fail("shortcut or checkbox");
+            if (!press("Remember") || !test("state===false && remember===false")) return fail("checkbox");
+            if (!press("Keep") || !press("Stay") || !press("Reject") ||
+                !test("dismissals===0 && document.bpDialog.textContent.includes('Invalid row')"))
+                return fail("declined action");
+            if (!press("Save") || !test("dismissals===1")) return fail("async action");
+        }
+        if (!runtime.flushStorage(true)) return fail("storage");
+        dialogKey(runtime,VK_ESCAPE);
+        if (runtime.settingsDialogOpen() || runtime.keyboardPanel()) return fail("dismiss");
+    }
+    std::puts("PASS BetterDiscord table and modal controls, typed choices, row changes, restart, keyboard hints and async actions");
+    return true;
+}
+
 inline bool sharedFormControls(HWND client,const fs::path& workspace) {
     const auto file=workspace/L"ControlGroups.plugin.js";
     std::ofstream(file)<<R"FORM(/** @name ControlGroups */
@@ -403,7 +646,15 @@ if (!globalThis.BDFDB_Global?.started) {
                     onChange:keys=>data.save(keys,this,"keys","open")}),
                 el(C.SettingsList,{data:[{key:"row",label:"Options",selected:false}],settings:["selected"],
                     onCheckboxChange:(value,cell)=>{globalThis.toggled=[value,cell.props.cardId,cell.props.settingId];}}),
-                el(C.DateInput,{label:"Timestamp",onChange:v=>{globalThis.stamp=v;}})
+                el(C.DateInput,{label:"Timestamp",onChange:v=>{globalThis.stamp=v;}}),
+                el(C.TextElement,null,"Phrases"),
+                el(C.ListInput,{items:data.load(this,"labels","words") ?? ["first"],placeholder:"Add label",
+                    onChange:words=>{data.save(words,this,"labels","words");globalThis.edits=(globalThis.edits??0)+1;}}),
+                el(C.TooltipContainer,{text:"Clear"},
+                    el(C.Button,{"aria-label":"Reset labels",onClick:()=>{
+                        data.remove(this,"labels","words");
+                        L.ReactUtils.forceUpdate(this);
+                    }},el(C.SvgIcon,{name:C.SvgIcon.Names.TRASH})))
             ]});
         }
     };
@@ -460,10 +711,23 @@ if (!globalThis.BDFDB_Global?.started) {
             if (!activate("selected") || !check("toggled.join()==='true,row,selected'")) return fail("list");
             if (!activate("Date") || !typeSetting(runtime,L"$yyyy/$mm/$dd",VK_RETURN) ||
                 !check("stamp.dateString==='$yyyy/$mm/$dd'")) return fail("format");
+            if (!activate("Add label")) return fail("focus new label");
+            if (!typeSetting(runtime,L"next value",VK_RETURN) ||
+                !check("edits===1 && data.load(instance,'labels','words').join()==='first,next value'"))
+                return fail("add label");
+            if (!activate("Add label")) return fail("refocus");
+            if (!typeSetting(runtime,L"next value",VK_TAB)) return fail("commit duplicate");
+            if (!check("edits===1")) return fail("deduplicate label");
+            if (!activate("Remove first") ||
+                !check("edits===2 && data.load(instance,'labels','words').join()==='next value'"))
+                return fail("remove label");
         } else if (pass==1) {
             if (!check("instance.settings.keys.open[2]===74 && !instance.settings.display.tools.nested && "
                        "data.load(instance,'display','future')===27 && data.load(instance,'display','tools').other===4"))
                 return fail("reopen");
+            if (!focusSetting(runtime,"Remove next value") || !activate("Reset labels") ||
+                !focusSetting(runtime,"Remove first") || !check("data.load(instance,'labels','words')===undefined"))
+                return fail("list reset and refresh");
             if (!check("data.remove(instance,'display','compact')===undefined")) return fail("reset");
         } else if (!check("!instance.settings.display.compact && !instance.settings.display.tools.nested"))
             return fail("reset persisted");

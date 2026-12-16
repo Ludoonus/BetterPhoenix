@@ -4,6 +4,7 @@
 import React, { useLayoutEffect, useState } from "react";
 import { readForm } from "./bd-html";
 import { ChoiceList } from "./choice-list";
+import { SettingsTable } from "./bd-table";
 import { Modal, openModal, closeModal, isModalOpen } from "./modals";
 
 const css = [
@@ -43,7 +44,10 @@ const css = [
     ".bd-setting-unit{width:80px;text-align:right}",
     ".bd-setting-range{margin:8px 0 0;height:20px}",
     ".bd-setting-swatch{width:38px;height:34px;border-radius:5px}",
-    ".bd-step{width:36px;text-align:center;padding:7px 4px}"
+    ".bd-step{width:36px;text-align:center;padding:7px 4px}",
+    ".bd-table-row{padding:10px 8px;margin-top:8px;border-radius:8px;background:var(--background-mod-subtle)}",
+    ".bd-table-cell,.bd-table-footer{margin-top:6px}.bd-table-cell>.bd-setting-options{flex:1}",
+    ".bd-table-heading{width:128px}.bd-table-tag.is-invalid{color:var(--text-danger)}"
 ].join("");
 
 let sheet;
@@ -205,9 +209,19 @@ export function buildSettingItem(item) {
 }
 
 function Choices({ item, value, disabled, change }) {
-    return <ChoiceList options={item.options} selected={item.options.find(o => Object.is(o.value, value))}
+    const multiple = !!item.multiple || item.type === "multiselect";
+    const values = multiple && Array.isArray(value) ? value : [];
+    const selected = multiple ? item.options.filter(o => values.some(key => Object.is(o.value, key))) :
+        item.options.find(o => Object.is(o.value, value));
+    const select = next => {
+        if (!multiple) return change(next);
+        const match = key => Object.is(key, next);
+        change(values.some(match) ? values.filter(key => !match(key)) : [...values, next]);
+    };
+    return <ChoiceList options={item.options} selected={selected} multiple={multiple}
         radio={item.type === "radio"} label={item.name} placeholder={item.placeholder}
-        disabled={disabled} select={change}
+        disabled={disabled} select={select} closeOnSelect={item.closeOnSelect ?? !multiple}
+        searchable={item.searchable} maxVisibleItems={item.maxVisibleItems}
         className={"bd-setting-options " + (item.className ?? "")} optionClass="bd-setting-control"
         selectedClass="bd-setting-selected" noteClass="bd-setting-note" />;
 }
@@ -538,7 +552,9 @@ function Setting({ item, value, disabled, change, bare }) {
         right = <NumberField item={item} value={value} disabled={disabled} change={update} invalid={setError} />;
     } else if (type === "color") {
         below = <ColorField item={item} value={value} disabled={disabled} change={update} invalid={setError} />;
-    } else if (type === "radio" || type === "dropdown") {
+    } else if (type === "table") {
+        below = <SettingsTable item={item} rows={value} disabled={disabled} change={update} Field={Setting} />;
+    } else if (type === "radio" || type === "dropdown" || type === "multiselect") {
         below = <Choices item={item} value={value} disabled={disabled} change={update} />;
     } else if (type === "button") {
         right = <button className="bd-setting-control bd-setting-action"

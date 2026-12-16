@@ -36,19 +36,36 @@ function useFieldStyle() {
     }, []);
 }
 
-function textEntry(multiline) {
+function TextEntry({ multiline, ref, innerRef, value, defaultValue, onChange, onClear, clearable,
+    maxLength, placeholder, className = "", disabled, editable = true, readOnly, type = "text", ...props }) {
+    useFieldStyle();
+    const [draft, setDraft] = React.useState(() => defaultValue ?? "");
+    const current = value === undefined ? draft : value;
+    const locked = disabled || readOnly || !editable;
     const Tag = multiline ? "textarea" : "input";
-    return forwardRef(({ onChange, placeholder, className = "", disabled, editable = true, readOnly, type = "text", ...props }, ref) => {
-        useFieldStyle();
-        return <Tag aria-label={placeholder} {...props} type={multiline ? undefined : type} ref={ref}
-            disabled={disabled} readOnly={readOnly || !editable} placeholder={placeholder}
-            className={"bp-field-entry " + (multiline ? "bp-field-multiline " : "") + className}
-            onChange={event => onChange?.(event.currentTarget.value)} />;
-    });
+    function change(next) {
+        if (locked) return;
+        if (value === undefined) setDraft(next);
+        onChange?.(next);
+    }
+    const field = <Tag aria-label={placeholder} {...props} type={multiline ? undefined : type} ref={ref ?? innerRef}
+        value={current} disabled={disabled} readOnly={readOnly || !editable} placeholder={placeholder}
+        maxLength={maxLength} className={"bp-field-entry " + (multiline ? "bp-field-multiline " : "") + className}
+        onChange={event => change(event.currentTarget.value)} />;
+    if (!clearable) return field;
+    return <div className="bp-field">
+        {field}
+        {!!current && <button className="bp-field-entry" aria-label={"Clear " + (props["aria-label"] ?? placeholder ?? "text")}
+            disabled={locked} onClick={() => { change(""); onClear?.(); }}>Clear</button>}
+    </div>;
 }
 
-export const TextInput = textEntry(false);
-export const TextArea = textEntry(true);
+export function TextInput(props) {
+    return <TextEntry {...props} data-mana-component="text-input" />;
+}
+export function TextArea(props) {
+    return <TextEntry {...props} multiline data-mana-component="text-area" />;
+}
 
 // A real checkbox keeps the native label, keyboard and accessibility
 // actions on the same input. Vencord listeners receive (event, nextValue).
@@ -73,19 +90,60 @@ export const Checkbox = forwardRef(function Checkbox({
     </label>;
 });
 
-export function Select({ options = [], isSelected, isDisabled, select, placeholder, className = "",
+// Older consumers pass isSelected/select. Controlled inputs supply the
+// selection and a callback. Keep option values intact in both interfaces.
+export function Select({ options = [], isSelected, isDisabled, disabled, select, placeholder, className = "",
+    value, defaultValue, onChange, onSelectionChange, selectionMode, multiple, clearable, onClear, ref, innerRef,
     searchable, maxVisibleItems, filterOption, serialize, renderOptionLabel, renderOptionValue, closeOnSelect, style, "aria-label": label }) {
     useFieldStyle();
-    const selected = isSelected ? options.find(o => isSelected(o.value)) : undefined;
-    return <ChoiceList {...{ searchable, maxVisibleItems, filterOption, options, selected, select, placeholder, serialize, renderOptionLabel,
-        renderOptionValue, closeOnSelect, style }} label={label ?? placeholder ?? selected?.label}
-        disabled={isDisabled} className={"bp-field " + className} optionClass="bp-field-entry"
+    const [draft, setDraft] = React.useState(defaultValue);
+    const current = value === undefined ? draft : value;
+    const locked = !!(disabled || isDisabled);
+    const many = selectionMode === "multiple" || multiple === true;
+    const predicate = isSelected ?? (many ? key => current instanceof Set ? current.has(key) :
+        Array.isArray(current) && current.some(item => Object.is(item, key)) : key => Object.is(key, current));
+    const list = many || (isSelected && closeOnSelect === false);
+    const matches = list ? options.filter(o => predicate(o.value)) : options.find(o => predicate(o.value));
+    const first = list ? matches[0] : matches;
+    const name = label ?? placeholder ?? first?.label;
+    const trigger = React.useRef(null);
+    const notify = select ?? onSelectionChange ?? onChange;
+    function update(next) {
+        if (locked) return;
+        if (value === undefined && !isSelected) setDraft(next);
+        notify?.(next);
+    }
+    function choose(item) {
+        if (!many || select) return update(item);
+        const next = current instanceof Set ? new Set(current) : new Set(Array.isArray(current) ? current : []);
+        if (next.has(item)) next.delete(item);
+        else next.add(item);
+        update(current instanceof Set ? next : Array.from(next));
+    }
+    function clear() {
+        if (locked) return;
+        update(many ? current instanceof Set ? new Set() : [] : null);
+        onClear?.();
+    }
+    React.useImperativeHandle(ref ?? innerRef, () => ({
+        clear, focus: () => trigger.current?.focus(), blur: () => trigger.current?.blur()
+    }));
+    const selection = <ChoiceList {...{ searchable, maxVisibleItems, filterOption, options, placeholder, serialize,
+        renderOptionLabel, renderOptionValue, style }} data-mana-component="select"
+        triggerRef={trigger} selected={matches} multiple={!!list} select={choose}
+        closeOnSelect={closeOnSelect ?? !many} label={name}
+        disabled={locked} className={"bp-field " + className} optionClass="bp-field-entry"
         selectedClass="bp-field-selected" noteClass="bp-field-note" />;
+    if (!clearable) return selection;
+    return <div className="bp-field">
+        {selection}
+        {first && <button className="bp-field-entry" aria-label={"Clear " + (name ?? "selection")}
+            disabled={locked} onClick={clear}>Clear</button>}
+    </div>;
 }
 
-export function SearchableSelect({ value, onChange, isDisabled, disabled, ...props }) {
-    return <Select {...props} searchable isSelected={item => Object.is(item, value)}
-        isDisabled={isDisabled || disabled} select={item => onChange?.(item)} />;
+export function SearchableSelect(props) {
+    return <Select {...props} searchable />;
 }
 
 // Keep ids in their original type. Store-backed views can use numbers (including 0)

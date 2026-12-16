@@ -242,6 +242,12 @@ int main(int argc, char** argv) try {
         -30000, -30000, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!client) { std::printf("FAIL: client window\n"); return 1; }
 
+    if (argc==2 && std::strcmp(argv[1],"--paint-community-panels")==0) {
+        const bool ok=bp::test::paintCommunityPanels(client);
+        DestroyWindow(client);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
     if (argc==2 && std::strcmp(argv[1],"--test-local-audio")==0) {
         const bool ok=bp::test::audioLifecycle(client,bp::fs::canonical(bp::fs::current_path()),true);
         DestroyWindow(client);
@@ -428,7 +434,9 @@ int main(int argc, char** argv) try {
         std::puts("FAIL BetterDiscord modal UI"); return 1;
     }
     if (!bp::test::calendarFields(client) || !bp::test::betterDiscordSettings(client,workspace) ||
-        !bp::test::sharedFormControls(client,workspace) || !bp::test::librarySettings(client,workspace)) return 1;
+        !bp::test::sharedFormControls(client,workspace) || !bp::test::sharedInputs(client,workspace) ||
+        !bp::test::editableTables(client,workspace) ||
+        !bp::test::librarySettings(client,workspace)) return 1;
     if (!bp::test::localCommandApi(client,workspace)) return 1;
     if (!bp::test::reactUtilities(client,workspace)) return 1;
     if (!bp::test::panelDrag(client,workspace)) return 1;

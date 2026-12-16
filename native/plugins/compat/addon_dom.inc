@@ -366,6 +366,7 @@ R"DOM(    // A fragment, a text replacement and a multi-node append each represe
 R"DOM(        setAttribute(key, value) {
             key = String(key);
             const binding=reflected.get(key);
+            if (formFlag(this.tagName,key.toLowerCase())) { writeFlag(this,key.toLowerCase(),String(value)); return; }
             if (key==="style") { assignInline(this,String(value)); return; }
             if (this.tagName==="IMG" && imageField(key)) { imageAttribute(this,key,String(value)); return; }
             if (this.tagName==="AUDIO" && audioFields.has(key)) { audioAttribute(this,key,String(value)); return; }
@@ -391,6 +392,7 @@ R"DOM(        setAttribute(key, value) {
             key = String(key);
             const old = mutations.active ? matcher.attribute(this, key) : null;
             const binding=reflected.get(key);
+            if (formFlag(this.tagName,key.toLowerCase())) { writeFlag(this,key.toLowerCase(),null); return; }
             if (key==="style") { inlineChange(this,null); return; }
             if (this.tagName==="CANVAS" && (key==="width" || key==="height")) {
                 if (intrinsic(this,key)!=null) changeSize(this,key,null);
@@ -418,7 +420,7 @@ R"DOM(        setAttribute(key, value) {
         querySelector(selector) { return search(this, selector, true); },
         querySelectorAll(selector) { return search(this, selector, false); },
         click() {
-            if (this.disabled || this.props?.disabled) return;
+            if (formDisabled(this)) return;
             const e = new MouseEvent("click", {bubbles:true, cancelable:true});
             if (this.dispatchEvent(e)) fileClick?.(this);
         },

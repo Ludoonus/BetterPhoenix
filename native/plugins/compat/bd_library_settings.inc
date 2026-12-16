@@ -117,11 +117,15 @@ R"BDCFG(((meta) => {
         }
         const SettingsSaveItem=props => Setting(props,true);
         const SettingsItem=props => Setting(props,false);
-        function Button({children,onClick,disabled,color,style}) {
-            return element("button",{className:"bd-setting-action",onClick,disabled,style:{...style,backgroundColor:color}},children);
+        function Button({children,onClick,disabled,color,style,className,look,"aria-label":label}) {
+            const icon=React.isValidElement(children) && children.type===SvgIcon ? children.props.name : "";
+            return element("button",{className:"bd-setting-action "+(className || ""),onClick,disabled,
+                "aria-label":label || (icon && icon.replaceAll("_"," ").toLowerCase()) || undefined,
+                style:{backgroundColor:look==="blank" ? "transparent" : color,...style}},children);
         }
         Button.Colors={RED:"var(--button-danger-background)",GREEN:"var(--button-positive-background)",PRIMARY:"var(--brand-500)"};
-        Button.Sizes={TINY:"tiny",SMALL:"small",MEDIUM:"medium"};
+        Button.Sizes={TINY:"tiny",SMALL:"small",MEDIUM:"medium",NONE:"none"};
+        Button.Looks={BLANK:"blank",FILLED:"filled",OUTLINED:"outlined"};
         const Flex=({children,align,direction="row",justify,style}) =>
             element("div",{style:{display:"flex",flexDirection:direction,alignItems:align,justifyContent:justify,gap:8,...style}},children);
         Flex.Direction={HORIZONTAL:"row",VERTICAL:"column"};
@@ -233,7 +237,63 @@ R"BDCFG(        function Switch(props) {
                 input("timeString","Time","$hh:$mm:$ss"),input("language","Language","System default"),
                 input("timeOffset","UTC offset in hours","Local time"),preview && element(FormText,null,preview));
         }
+)BDCFG"
+R"BDCFG(        // One entry per accepted native edit. Keep punctuation and whitespace
+        // inside an item and do not mutate the caller's input array.
+        function ListInput({items,value,disabled,readOnly,placeholder,label,maxLength,onChange,validate}) {
+            const initial=items ?? value;
+            const [list,setList]=React.useState(()=>Array.isArray(initial) ? initial.slice() : []);
+            const previous=React.useRef(initial);
+            React.useLayoutEffect(()=>{
+                if (initial!==previous.current) {
+                    previous.current=initial;
+                    setList(Array.isArray(initial) ? initial.slice() : []);
+                }
+            },[initial]);
+            const locked=disabled || readOnly;
+            const name=label || placeholder || "Add item";
+            const change=next=>{
+                if (locked) return;
+                onChange?.(next.slice());
+                setList(next);
+            };
+            return element("div",{className:"bd-setting-options"},
+                list.map((text,i)=>element("button",{key:i,disabled:locked,
+                    className:"bd-setting-control","aria-label":"Remove "+text,
+                    onClick:()=>change(list.filter((_,index)=>index!==i))},String(text)+" ×")),
+                element("input",{className:"bd-setting-control","aria-label":name,
+                    value:"",type:"text",placeholder,maxLength,disabled:locked,
+                    onChange:event=>{
+                        const field=event.currentTarget;
+                        const text=field.value.trim();
+                        field.value="";
+                        if (text && !list.includes(text) && (!validate || validate(text)))
+                            change([...list,text]);
+                    }}));
+        }
+
+        const symbols={
+            TRASH:"M3 6H21 M9 6V3H15V6 M6 6L7 21H17L18 6 M10 10V17 M14 10V17",
+            CLOSE:"M5 5L19 19 M19 5L5 19",
+            CLOSE_CIRCLE:"M8 8L16 16 M16 8L8 16 M12 2A10 10 0 1 0 12 22A10 10 0 1 0 12 2",
+            FOLDER:"M2 6H10L12 8H22V20H2Z",
+            SEARCH:"M16 16L21 21 M10 3A7 7 0 1 0 10 17A7 7 0 1 0 10 3",
+            WARNING:"M12 3L22 21H2Z M12 9V14 M12 17V18",
+            LOCK_OPEN:"M5 10H19V21H5Z M8 10V7A4 4 0 0 1 16 7",
+            LOCK_CLOSED:"M5 10H19V21H5Z M8 10V7A4 4 0 0 1 16 7V10",
+            QUESTIONMARK:"M8 8A4 4 0 1 1 14 11L12 13V15 M12 18V19"
+        };
+        function SvgIcon({name,width=20,height=20,color="currentColor",className,style}) {
+            if (!Object.hasOwn(symbols,name)) return null;
+            return element("svg",{width,height,className,style,viewBox:"0 0 24 24","aria-hidden":true},
+                element("path",{d:symbols[name],stroke:color,strokeWidth:2,fill:"none",strokeLinecap:"round",strokeLinejoin:"round"}));
+        }
+        SvgIcon.Names=Object.freeze(Object.fromEntries(Object.keys(symbols).map(id=>[id,id])));
+        const TextElement=props=>element(BdApi.Components.Text,props);
+        const TooltipContainer=({text,position,children,disabled})=>
+            element(BdApi.Components.Tooltip,{text,position,disabled},children);
         const LibraryComponents={SettingsSaveItem,SettingsItem,Button,Flex,FormTitle,FormText,CollapseContainer,
+            TextElement,ListInput,SvgIcon,TooltipContainer,
             DateInput,SettingsList,KeybindRecorder,Switch,Slider,Card,
             SettingsPanelList:section,FormItem:section,TextInput,Select:props=>Setting({...props,type:"Select"},false),
             FormDivider:()=>element("div",{style:{height:1,backgroundColor:"var(--border-subtle)"}}),
@@ -289,12 +349,18 @@ R"BDCFG(        function Switch(props) {
                 WHITE:"#ffffff",BLACK:"#000000",SPOTIFY:"#1db954"
             })},
             ArrayUtils:{
+                is:Array.isArray,
                 removeCopies:a=>Array.from(new Set(a)),
                 sum:a=>a.reduce((total,value)=>total+Number(value),0),
                 remove(a,value) { const index=a.indexOf(value); if (index!==-1) a.splice(index,1); return a; }
             },
-            ReactUtils:{createElement:element,createRef:React.createRef},
-            LanguageUtils:{LanguageStrings,getLanguage:()=>({id:"en",name:"English"})},
+            ReactUtils:{createElement:element,createRef:React.createRef,
+                forceUpdate(component) {
+                    if (plugins.has(component)) refresh.get(component)?.();
+                    else if (component instanceof React.Component) component.forceUpdate();
+                }},
+            LanguageUtils:{LanguageStrings,getLanguage:()=>({id:"en",name:"English"}),
+                getName:locale=>String(locale?.name ?? locale?.nativeName ?? locale?.id ?? locale ?? "")},
             ObjectUtils:{
                 isEmpty:obj=>!obj || !Object.keys(obj).length,
                 toArray:obj=>Object.values(obj),

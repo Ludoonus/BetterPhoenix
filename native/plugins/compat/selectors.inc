@@ -2,6 +2,34 @@
 // Shared by the worker document and the native panel. Compile on stylesheet
 // changes or once per query, never once per candidate element.
 R"selectors(
+// Shared by CSS, DOM events and the panel input path. The disabled property
+// belongs to the individual element. :disabled also accounts for its owners.
+const formBits=Symbol.for("betterphoenix.formAttributes");
+const formNames=new Set(["BUTTON","FIELDSET","INPUT","OPTGROUP","OPTION","SELECT","TEXTAREA"]);
+function formFlag(tag,key) {
+    if (key==="disabled" && formNames.has(tag)) return key;
+    if (key==="readonly" && (tag==="INPUT" || tag==="TEXTAREA")) return "readOnly";
+    if (key==="multiple" && (tag==="SELECT" || tag==="INPUT")) return key;
+    if (key==="required" && (tag==="INPUT" || tag==="SELECT" || tag==="TEXTAREA")) return key;
+}
+function formDisabled(node) {
+    if (node.disabled ?? node.props?.disabled) return true;
+    if (!formNames.has(node.tagName)) return false;
+    if (node.tagName==="OPTION" || node.tagName==="OPTGROUP") {
+        const group=node.parentNode;
+        return node.tagName==="OPTION" && group?.tagName==="OPTGROUP" && !!(group.disabled ?? group.props?.disabled);
+    }
+    let child=node;
+    for (let depth=0;depth<48;++depth) {
+        const field=child.parentNode;
+        if (!field) return false;
+        if (field.tagName==="FIELDSET" && (field.disabled ?? field.props?.disabled)) {
+            if (child.tagName!=="LEGEND" || field.childNodes.find(n=>n.tagName==="LEGEND")!==child) return true;
+        }
+        child=field;
+    }
+    return true;
+}
 // Ignore text for element relationships. Read the current children on each
 // lookup so moves and React rerenders never leave stale sibling pointers.
 function elementSibling(node, step, accept) {
@@ -89,6 +117,15 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false, active=(
     }
 
     function attribute(node, key) {
+        if (formNames.has(node.tagName)) {
+            const name=key.toLowerCase();
+            const field=formFlag(node.tagName,name);
+            if (field) {
+                const bits=node[formBits];
+                if (bits && Object.hasOwn(bits,name)) return bits[name];
+                return (node[field] ?? node.props?.[field]) ? "" : null;
+            }
+        }
         if ((node.tagName==="IMG" && ["src","srcset","width","height"].includes(key)) ||
             (node.tagName==="AUDIO" && ["src","loop","autoplay","preload","muted"].includes(key)) ||
             (node.tagName==="CANVAS" && (key==="width" || key==="height"))) {
@@ -351,7 +388,8 @@ R"selectors(    function sequence(expr) {
                             });
                         }
                         else if (name==="root") checks.push(node=>node===root());
-                        else if (name==="disabled") checks.push(node=>attribute(node,"disabled")!=null);
+                        else if (name==="disabled" || name==="enabled")
+                            checks.push(node=>formNames.has(node.tagName) && formDisabled(node)===(name==="disabled"));
                         else if (name==="checked") checks.push(node=>!!(node.props?.checked??node.checked??node.props?.defaultChecked));
                         else if (name==="focus" || name==="focus-visible") checks.push(node=>node===focused());
                         else if (name==="focus-within") checks.push(node=>focused() && node.contains(focused()));

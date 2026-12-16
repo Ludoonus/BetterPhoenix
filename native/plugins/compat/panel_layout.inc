@@ -1050,7 +1050,7 @@ R"panel(    function orderedChildren({children,style}) {
             (tag==="INPUT" && props.type==="checkbox" && !props.readOnly));
         const context=!!(props.onContextMenu||node.oncontextmenu||node.listeners?.contextmenu?.length);
         const tab=Number(props.tabIndex??0);
-        const enabled=!props.disabled && String(props["aria-disabled"])!=="true";
+        const enabled=!formDisabled(node) && String(props["aria-disabled"])!=="true";
         const tabList=props.role==="tab" && ancestors.find(n=>(n.props||n).role==="tablist");
         const focusable=!popupRoot && enabled && (tab>=0 || tabList) &&
             (action||context||tag==="BUTTON"||props.tabIndex!=null) &&
@@ -1568,7 +1568,7 @@ R"panel(    function send(node,prop,value) {
 #include "panel_choices.inc"
 R"panel(    function clickCheck(node, event) {
         const props=node.props||node;
-        if (!node.isConnected || props.disabled || props.readOnly) return false;
+        if (!node.isConnected || formDisabled(node) || props.readOnly) return false;
         const previous=!!(props.checked??node.checked??props.defaultChecked);
         node.checked=!previous;
         try {
@@ -1595,7 +1595,7 @@ R"panel(    function clickCheck(node, event) {
         if (!hit || hit.role!=="textbox" || hit.node!==document.activeElement ||
             !hit.node.isConnected || !dialog?.contains(hit.node)) return false;
         const p=hit.node.props||hit.node;
-        return !p.disabled && !p.readOnly && (hit.node.tagName==="TEXTAREA" ||
+        return !formDisabled(hit.node) && !p.readOnly && (hit.node.tagName==="TEXTAREA" ||
             ["","text","search","url","tel"].includes(String(p.type??"").toLowerCase()));
     };
     function fieldSelection(id, start, text, draftEnd) {
@@ -1622,7 +1622,7 @@ R"panel(    function clickCheck(node, event) {
     function beginEdit(hit) {
         const {node}=hit;
         const props=node.props||node;
-        if (!dialog || !hit.id || props.disabled || props.readOnly || !node.isConnected) return false;
+        if (!dialog || !hit.id || formDisabled(node) || props.readOnly || !node.isConnected) return false;
         focus(node);
         if (hit.y<0 || hit.y+hit.h>scroll.page) { revealFocus=true; return true; }
         if (hit.role==="file") {
@@ -1639,14 +1639,14 @@ R"panel(    function clickCheck(node, event) {
         const hit=hits.find(h=>h.id===id && h.role==="file");
         if (!hit || !dialog || !hit.node.isConnected || !dialog.contains(hit.node)) return false;
         const {node}=hit, p=node.props||node;
-        if (p.disabled || p.type!=="file" || !p.bpPaths) return false;
+        if (formDisabled(node) || p.type!=="file" || !p.bpPaths) return false;
         return send(node,"onChange",{type:"change",target:node,currentTarget:node,paths,failed});
     }
     function finishEdit(id,value,shortcut) {
         const hit=hits.find(h=>h.id===id && isField(h));
         if (!hit || !dialog || !hit.node.isConnected || !dialog.contains(hit.node)) return false;
         const {node}=hit, p=node.props||node;
-        if (p.disabled || p.readOnly || hit.role==="file") return false;
+        if (formDisabled(node) || p.readOnly || hit.role==="file") return false;
         if (node.bpKeyInput && shortcut) {
             const event=document.bpShortcutEvent(shortcut);
             event.target=event.currentTarget=node;
@@ -1669,6 +1669,9 @@ R"panel(    function clickCheck(node, event) {
             if (p.type==="hotkey" && shortcut) change.shortcut=document.bpShortcutEvent(shortcut);
             send(node,"onChange",change);
         }
+        // Controlled list edits can insert controls above the same field.
+        // Follow its new position after layout unless the callback moved focus.
+        if (node===focused && node.isConnected) revealFocus=true;
         return true;
     }
     function rangeValue(hit,x,type) {
@@ -1739,7 +1742,7 @@ R"panel(    function keyboard(key,id) {
         }
         // Keep every enabled tab addressable by accessibility clients. Only one
         // tab per group participates in sequential keyboard focus.
-        const controls=hits.filter(h=>h.id && h.node.isConnected && !(h.node.props||h.node).disabled);
+        const controls=hits.filter(h=>h.id && h.node.isConnected && !formDisabled(h.node));
         const hit=controls.find(h=>id ? h.id===id : h.node===focused);
         const groups=new Map();
         for (const h of controls) if (h.tabList) {
@@ -1778,7 +1781,7 @@ R"panel(    function keyboard(key,id) {
             defaultPrevented:false,preventDefault(){this.defaultPrevented=true;},stopPropagation(){}};
         if (node && !id && !node.bpKeyInput) {
             send(node,"onKeyDown",e);
-            if (e.defaultPrevented || !node.isConnected || (node.props||node).disabled) return true;
+            if (e.defaultPrevented || !node.isConnected || formDisabled(node)) return true;
         }
         if (hit?.choice && !id && ["Home","End","ArrowDown","ArrowUp","ArrowLeft","ArrowRight"].includes(key))
             return choiceKey(node,key);
@@ -1791,7 +1794,7 @@ R"panel(    function keyboard(key,id) {
                     (group.indexOf(hit)+(key===previous?-1:1)+group.length)%group.length;
                 const target=group[index], node=target.node;
                 focus(node);
-                if (node.isConnected && target.action && !(node.props||node).disabled && target.value!=="true")
+                if (node.isConnected && target.action && !formDisabled(node) && target.value!=="true")
                     send(node,"onClick",{...e,type:"click",target:node,currentTarget:node,button:0,detail:0,
                         clientX:target.x+target.w/2,clientY:target.y+target.h/2});
                 return true;

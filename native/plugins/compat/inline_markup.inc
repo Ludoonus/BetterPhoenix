@@ -4,7 +4,7 @@
 R"MARKUP(
     const markup = (() => {
         const tags = new Set(("div p section header footer aside h1 h2 h3 h4 h5 h6 ol ul li " +
-            "pre table thead tbody tfoot tr td th label button span a b strong i em code u s small kbd template input textarea select option optgroup").split(" "));
+            "pre table thead tbody tfoot tr td th fieldset legend label button span a b strong i em code u s small kbd template input textarea select option optgroup").split(" "));
         const names = {amp:"&", lt:"<", gt:">", quot:'"', apos:"'", nbsp:"\u00a0"};
         const decode = text => text.replace(/&(?:(amp|lt|gt|quot|apos|nbsp);|#([0-9]+|[xX][0-9a-fA-F]+);?)/g, (_, name, code) => {
             if (name) return names[name];
@@ -14,13 +14,13 @@ R"MARKUP(
         });
         const allowed = /^(?:id|class|title|role|disabled|(?:aria|data)-[a-z][a-z0-9_-]{0,55})$/;
         const controls = {
-            INPUT:new Set(["name","value","placeholder","type","checked","readonly","min","max","step","maxlength"]),
-            TEXTAREA:new Set(["name","placeholder","readonly","maxlength"]),
-            SELECT:new Set(["name","multiple"]),
+            INPUT:new Set(["name","value","placeholder","type","checked","readonly","required","min","max","step","maxlength"]),
+            TEXTAREA:new Set(["name","placeholder","readonly","required","maxlength"]),
+            SELECT:new Set(["name","multiple","required"]),
             OPTION:new Set(["value","label","selected"]),
             OPTGROUP:new Set(["label"])
         };
-        const booleans = new Set(["disabled","readonly","checked","selected","multiple"]);
+        const booleans = new Set(["disabled","readonly","checked","selected","multiple","required"]);
         const property = {readonly:"readOnly",maxlength:"maxLength",selected:"defaultSelected"};
         const inputTypes = new Set(["text","number","checkbox","date","datetime-local","time","range","hidden"]);
         function attributes(node, text) {

@@ -139,6 +139,7 @@ inline Report inspect(const Theme& theme) {
         if (result.decorationsOmitted) out.summary+=L"   ·   Theme decorations omitted";
         if (result.panelLimited) {
             if (result.quickSelectors) out.summary+=L"   ·   Large theme, Quick CSS retained";
+            else if (result.controlSelectors) out.summary+=L"   ·   Large theme, control styles retained";
             else if (result.extensionSelectors) out.summary+=L"   ·   Only shared and add-on styles fit";
             else out.summary+=L"   ·   Only shared styles fit";
         }
@@ -187,12 +188,15 @@ inline Report inspect(const Theme& theme) {
             row.name=L"Plugin styles";
             row.value=std::to_wstring(result.panelSelectors)+L" selectors";
             row.source=result.quickSelectors ? L"Quick CSS retained" :
+                result.controlSelectors ? L"Shared control styles" :
                 result.extensionSelectors ? L"Add-on rules and shared colors" :
                 result.panelLimited ? L"Shared colors only" : L"Available to plugins";
             row.detail=result.decorationsOmitted ?
                 L"Imported rules with ::before or ::after did not fit. Regular styles and Quick CSS keep their priority." :
                 result.quickSelectors ?
                 L"The imported theme exceeds the panel limit. All supported Quick CSS selectors fit." :
+                result.controlSelectors ?
+                L"This large theme kept shared colors and control selectors. Rules that depend on Discord classes or IDs were skipped." :
                 result.extensionSelectors ?
                 L"This large theme exceeded the panel limit. Only shared styles and rules for add-on classes or IDs fit." :
                 L"These selectors reach plugin panels. A selector only changes matching elements in an open panel.";

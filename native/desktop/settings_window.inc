@@ -91,10 +91,11 @@
     }
 
     void arrangeTabs() const {
-        // Keep the Discord sidebar exposed. Tabs and Open files share one
-        // row even on compact displays; DPI is derived from the content pane.
+        // Keep the Discord sidebar exposed. On a narrow pane the data folder
+        // stays available in Find, leaving space for all eight tabs.
+        const bool wide=width_>=920;
         constexpr std::array<int,8> weights{110,112,81,74,82,96,79,90};
-        const int space=width_-32-100-8*4;
+        const int space=width_-32-100-8*4-(wide ? 108 : 0);
         int x=16;
         for (int page:kNavigationOrder) {
             const int width=space*weights[page]/724;
@@ -102,8 +103,10 @@
             show(kNavFirst+page,true);
             x+=width+4;
         }
+        move(kFind,width_-(wide ? 224 : 116),6,100,32);
+        show(kFind,true);
         move(kOpenFiles,width_-116,6,100,32);
-        show(kOpenFiles,true);
+        show(kOpenFiles,wide);
     }
 
     static void drawSettingsEntry(const DRAWITEMSTRUCT& item,UINT dpi,bool selected,const bp::settings::Palette& palette) {
@@ -133,6 +136,7 @@
         settingsMotion_.reset();
         if (!settingsOpen_) return;
         settingsOpen_=false;
+        hideFinder(false);
         const bool active=GetForegroundWindow()==hwnd_;
         ShowWindow(hwnd_,SW_HIDE);
         SetWindowLongPtrW(hwnd_,GWLP_HWNDPARENT,0);

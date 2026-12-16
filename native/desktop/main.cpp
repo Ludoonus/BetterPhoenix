@@ -141,6 +141,7 @@ constexpr int kPluginSettings = 818, kOptionsBack = 830, kOptionsPrev = 831, kOp
 constexpr int kOptionAction = 840, kOptionText = 843, kOptionChoice = 846;
 constexpr int kCss = 820, kImportCss = 821, kClearCss = 822, kLinkedCss = 823, kCssMode = 824, kWallpaper = 834;
 constexpr int kToggleCss = 884, kWatchCss = 885;
+constexpr int kFind=886,kFindQuery=887,kFindResults=888,kFindBack=889,kFindOpen=890;
 constexpr unsigned kThemes=6,kDiscover=7;
 constexpr int kStoreBrowse=910,kStoreVencord=911,kStoreSearch=912,kStoreKind=913;
 constexpr int kStoreList=914,kStoreReview=915,kStoreBack=916,kStoreRefresh=917;
@@ -584,6 +585,18 @@ public:
                 if (!closing_) syncPluginColors();
                 continue;
             }
+            if (findKey(message)) continue;
+            if (finding_ && message.message==WM_KEYDOWN && IsChild(hwnd_,message.hwnd)) {
+                if (message.wParam==VK_RETURN && GetFocus()==message.hwnd &&
+                    GetDlgCtrlID(message.hwnd)!=kFindResults && GetDlgCtrlID(message.hwnd)!=kFindQuery)
+                    SendMessageW(message.hwnd,BM_CLICK,0,0);
+                else if (!IsDialogMessageW(hwnd_,&message)) {
+                    TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+                if (message.wParam==VK_TAB) revealControl(GetFocus());
+                continue;
+            }
             if (switchSettingsTab(message)) continue;
             if (message.message == WM_KEYDOWN && canPan() && (GetKeyState(VK_CONTROL) & 0x8000) &&
                 message.wParam >= VK_LEFT && message.wParam <= VK_DOWN) {
@@ -878,7 +891,10 @@ private:
     RECT rect(int x, int y, int width, int height) const { return { scale(x), scale(y)-scrollY_, scale(x + width), scale(y + height)-scrollY_ }; }
     HWND control(int id) const { return GetDlgItem(hwnd_, id); }
     void move(int id, int x, int y, int width, int height) const { MoveWindow(control(id), scale(x), scale(y)-scrollY_, scale(width), scale(height), TRUE); }
-    void show(int id, bool visible) const { ShowWindow(control(id), visible ? SW_SHOW : SW_HIDE); }
+    void show(int id, bool visible) const {
+        if (finding_ && id!=kOpenFiles && (id<kFindQuery || id>kFindOpen)) return;
+        ShowWindow(control(id), visible ? SW_SHOW : SW_HIDE);
+    }
     void invalidate() const { InvalidateRect(hwnd_, nullptr, FALSE); }
 
     void deleteFonts() {
@@ -940,12 +956,49 @@ private:
         SendMessageW(control(kCss), WM_SETFONT, reinterpret_cast<WPARAM>(code_), TRUE);
         for (const auto font:old) if (font) DeleteObject(font);
     }
+    // Preserve the native text control, caret, IME, clipboard and accessibility.
+    // Only its non-client padding and outline follow the settings palette.
+    static LRESULT CALLBACK editFrame(HWND window,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR data) {
+        const auto& app=*reinterpret_cast<App*>(data);
+        if (msg==WM_NCCALCSIZE) {
+            auto& r=wp ? reinterpret_cast<NCCALCSIZE_PARAMS*>(lp)->rgrc[0] : *reinterpret_cast<RECT*>(lp);
+            const int x=std::clamp<int>((r.right-r.left)/4,0,app.scale(11));
+            const int y=std::max(0,(int(r.bottom-r.top)-app.scale(20))/2);
+            InflateRect(&r,-x,-y);
+            return 0;
+        }
+        if (msg==WM_NCPAINT) {
+            RECT outer{},client{};
+            if (!GetWindowRect(window,&outer) || !GetClientRect(window,&client)) return 0;
+            MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&client),2);
+            OffsetRect(&client,-outer.left,-outer.top);
+            OffsetRect(&outer,-outer.left,-outer.top);
+            if (HDC dc=GetWindowDC(window)) {
+                const auto& colors=app.palette_;
+                const auto key=GetDlgCtrlID(window);
+                const bool card=key>=kOptionText && key<kOptionText+3;
+                ExcludeClipRect(dc,client.left,client.top,client.right,client.bottom);
+                fillRect(dc,outer,card ? colors.card : colors.background);
+                roundedRect(dc,outer,colors.control,GetFocus()==window ? colors.accent : colors.border,app.scale(12));
+                ReleaseDC(window,dc);
+            }
+            return 0;
+        }
+        if (msg==WM_NCHITTEST) return HTCLIENT;
+        if (msg==WM_NCDESTROY) RemoveWindowSubclass(window,editFrame,id);
+        const auto result=DefSubclassProc(window,msg,wp,lp);
+        if (msg==WM_SETFOCUS || msg==WM_KILLFOCUS)
+            RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_FRAME);
+        return result;
+    }
     HWND add(const wchar_t* type, const wchar_t* label, DWORD style, int id, DWORD extra = 0) {
         HWND child = CreateWindowExW(extra, type, label, WS_CHILD | WS_TABSTOP | style, 0, 0, 0, 0,
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance_, nullptr);
         if (!child) throw std::runtime_error("Cannot create a native desktop control.");
         controls_.push_back(child);
         SetWindowTheme(child, L"DarkMode_Explorer", nullptr);
+        if (!_wcsicmp(type,L"EDIT") && !(style&ES_MULTILINE))
+            SetWindowSubclass(child,editFrame,1,reinterpret_cast<DWORD_PTR>(this));
         return child;
     }
     void button(const wchar_t* label, int id) { add(L"BUTTON", label, BS_OWNERDRAW, id); }
@@ -971,6 +1024,7 @@ private:
         button(L"Choose image...", kChooseImage); button(L"Remove", kRemoveImage);
         button(L"Paste image", kPasteImage); button(L"Undo", kUndoImage);
         button(L"Save and apply", kSave); button(L"Export theme", kExport);
+        button(L"Find   Ctrl+K",kFind);
         button(L"Data folder", kOpenFiles); button(L"View plugin platform", kOpenPlan);
         button(L"Find again", kScan); button(L"Advanced", kAdvancedClient); button(L"Browse...", kBrowseClient);
         add(L"LISTBOX", L"Installed Discord clients", LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_HSCROLL, kClientList, WS_EX_CLIENTEDGE);
@@ -1118,6 +1172,7 @@ private:
         width_ = MulDiv(client.right, 96, static_cast<int>(dpi_));
         height_ = MulDiv(client.bottom, 96, static_cast<int>(dpi_));
         const int left = pageLeft(), content = pageWidth();
+        if (finding_) { layoutFinder(); return; }
         if (options_.settings) arrangeTabs();
         else {
             int navTop=111;
@@ -1126,6 +1181,7 @@ private:
                 show(kNavFirst+page,true);
                 navTop+=49;
             }
+            move(kFind,16,height_-106,168,34); show(kFind,true);
             move(kOpenFiles, 16, height_ - 62, 168, 34); show(kOpenFiles, true);
         }
         const int statusWidth=page_==5 && !report_ ? std::clamp(content-480,120,198) : 198;
@@ -1315,6 +1371,7 @@ private:
 #include "shortcut_window.inc"
 #include "selection_window.inc"
 #include "settings_window.inc"
+#include "find_settings.inc"
 #include "install_session.inc"
 #include "css_watch_window.inc"
     void sendPluginShortcut(const std::wstring& id,WORD key,LONG ticket=0) {
@@ -1398,6 +1455,9 @@ private:
                 if (browsing_) enabled=!cancelLinks_.load();
                 caption(child,browsing_ ? L"Cancel" : L"Browse Vencord");
             }
+            if (id==kFind) enabled=canFind();
+            if (id==kFindOpen) enabled=canFind() && !results_.empty();
+            if (id==kFindBack) enabled=true;
             if (id==kImportCommit) enabled=enabled && importSelection_.size() && importError_.empty();
             if (id==kImportNone) enabled=enabled && importSelection_.size();
             if (installingAddons_ && id>=kNavFirst && id<kNavFirst+static_cast<int>(kPageNames.size())) enabled=false;
@@ -2570,6 +2630,9 @@ private:
             if (result.translucent) cssSummary_+=L"  Translucent text or accents skipped.";
             if (result.blended) cssSummary_+=L"  Panel colors blended with Appearance.";
             if (result.decorationsOmitted) cssSummary_+=L"  Large theme. Skipped its before and after decorations.";
+            else if (result.controlSelectors) cssSummary_+=result.quickSelectors ?
+                L"  Large theme. Kept Quick CSS and shared control styles." :
+                L"  Large theme. Kept shared control styles.";
             else if (result.quickSelectors) cssSummary_+=result.extensionSelectors ?
                 L"  Large theme. Kept Quick CSS, add-on rules and shared colors." :
                 L"  Large theme. Kept Quick CSS and shared colors.";
@@ -3636,6 +3699,7 @@ private:
     }
 #include "palette_controls.inc"
     void command(int id, int notification) {
+        if (finderCommand(id,notification)) return;
         if (id==kPluginShortcut && notification==CBN_SELCHANGE) { refreshEnabled(); return; }
         if (id==kGrantShortcut && notification==BN_CLICKED) { changeShortcut(); return; }
         // Navigation only. The existing Client page owns selection,
@@ -3906,6 +3970,7 @@ private:
         const bool disabled = (item.itemState & ODS_DISABLED) != 0;
         const bool pressed = (item.itemState & ODS_SELECTED) != 0;
         const bool focused = (item.itemState & ODS_FOCUS) != 0;
+        if (id==kFindResults) { drawFound(item,pressed,focused); return; }
         if (id==kImportList) { drawImport(item,pressed,focused); return; }
         if (id==kStoreList) { drawStore(item,pressed,focused); return; }
         if (id==kReportList) {
@@ -4027,7 +4092,7 @@ private:
         const bool nav = id >= kNavFirst && id < kNavFirst + static_cast<int>(kPageNames.size());
         const auto currentPage=importReview_ ? importPage_ : page_;
         const bool selectedNav = nav && static_cast<unsigned>(id - kNavFirst) == currentPage;
-        const bool primary = id==kStoreReview || id == kImportCommit || id == kPluginCommands || id == kCommandRun || id == kArchiveAdd || id == kSave || id == kLaunch || id == kApplyUpdate ||
+        const bool primary = id==kFindOpen || id==kStoreReview || id == kImportCommit || id == kPluginCommands || id == kCommandRun || id == kArchiveAdd || id == kSave || id == kLaunch || id == kApplyUpdate ||
             (id==kScan && needsPhoenixSetup());
         COLORREF fill = nav ? palette_.sidebar : palette_.control;
         COLORREF border = nav ? palette_.sidebar : palette_.border;
@@ -4058,7 +4123,7 @@ private:
         }
         if (focused && !(item.itemState&ODS_NOFOCUSRECT)) border = palette_.accent;
         RECT bounds = item.rcItem;
-        if (options_.settings && (nav || id==kOpenFiles)) fillRect(item.hDC,bounds,palette_.background);
+        if (options_.settings && (nav || id==kOpenFiles || id==kFind)) fillRect(item.hDC,bounds,palette_.background);
         roundedRect(item.hDC, bounds, fill, border, scale(options_.settings ? 14 : 10));
         if (selectedNav && options_.settings) {
             const auto middle=(bounds.right+bounds.left)/2;
@@ -4101,7 +4166,7 @@ private:
         }
         return bounds;
     }
-    bool canPan() const { return page_ == 1 && preview_ && !busy_ && !updateRestarting_; }
+    bool canPan() const { return !finding_ && page_ == 1 && preview_ && !busy_ && !updateRestarting_; }
     void pan(phoenix_wallpaper::Framing start, int dx, int dy) {
         const auto bounds = imageBounds();
         const int w = bounds.right - bounds.left, h = bounds.bottom - bounds.top;
@@ -4146,6 +4211,12 @@ private:
             text(dc, L"BetterPhoenix", rect(57, 31, 132, 28), strong_, palette_.text);
             text(dc, L"DESKTOP", rect(26, 68, 158, 18), small_, palette_.muted);
         }
+        if (finding_) paintFinder(dc);
+        else paintPage(dc);
+        BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
+        SelectObject(dc, previous); DeleteObject(bitmap); DeleteDC(dc); EndPaint(hwnd_, &painting);
+    }
+    void paintPage(HDC dc) {
         const int left = pageLeft(), content = pageWidth();
         text(dc, reviewingPreferences() ? L"Review settings" : importReview_ ? L"Review add-ons" : report_ ? L"Theme details" : page_==kDiscover && storeOpen_ ? L"BetterDiscord" : page_==2 && !catalog_.empty() ? L"Vencord plugins" : page_==2 && archive_ ? (archive_->isFolder() ? L"Choose a plugin" : L"Choose from ZIP") : optionsId_.empty() ? std::wstring(kPageNames[page_]) : optionsName_, rect(left, options_.settings ? 40 : 30, content - 215, 39), heading_, palette_.text);
         const std::array<const wchar_t*, 8> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", theme_.useQuickCss ? L"Edit overrides or import a copy. Use Themes to keep the original separate." : L"Quick CSS is off. You can edit and save the code without applying it.", theme_.useQuickCss ? L"Enabled themes apply from top to bottom. Quick CSS comes last." : L"Enabled themes apply from top to bottom. Quick CSS is off.",storeOpen_ ? L"Community plugins and themes. Phoenix support varies by add-on." : L"Review add-ons before installing. You decide when to enable them." };
@@ -4285,8 +4356,6 @@ private:
             label(dc, dirty_ ? L"Save your theme changes before restarting to update." : L"Your themes and background files stay in your workspace.", left + 20, 523, content - 40, 22, false, dirty_ ? palette_.accent : palette_.muted);
         }
         fillRect(dc, rect(left, height_ - 81, content, 1), palette_.border);
-        BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
-        SelectObject(dc, previous); DeleteObject(bitmap); DeleteDC(dc); EndPaint(hwnd_, &painting);
     }
     void applyPageRequest() {
         if (closing_ || updateRestarting_ || plugins_.switching()) return;
@@ -4294,7 +4363,7 @@ private:
             nullptr : pluginClient_.target.current());
         if (busy_) return;
         const auto request=plugins_.takePageRequest(pluginClient_.target.current());
-        if (!request || pluginClient_.ambiguous || options_.noPluginWindows || !IsWindowEnabled(hwnd_) ||
+        if (!request || finding_ || pluginClient_.ambiguous || options_.noPluginWindows || !IsWindowEnabled(hwnd_) ||
             importReview_ || archive_ || commandScreen_ || configuration_ || !optionsId_.empty() ||
             !catalog_.empty() || quitWait_.pending()) return;
         using Page=bp::compat::SettingsPage;
@@ -4454,7 +4523,13 @@ private:
         }
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORLISTBOX: {
-            HDC dc = reinterpret_cast<HDC>(wparam); SetBkColor(dc, palette_.control); SetTextColor(dc, palette_.text);
+            HDC dc = reinterpret_cast<HDC>(wparam);
+            if (GetDlgCtrlID(reinterpret_cast<HWND>(lparam))==kFindResults) {
+                SetBkColor(dc,palette_.background);
+                SetTextColor(dc,palette_.text);
+                return reinterpret_cast<LRESULT>(backgroundBrush_);
+            }
+            SetBkColor(dc, palette_.control); SetTextColor(dc, palette_.text);
             return reinterpret_cast<LRESULT>(controlBrush_);
         }
         case WM_NOTIFY: {
@@ -4477,6 +4552,7 @@ private:
             break;
         }
         case WM_DROPFILES: {
+            hideFinder(true);
             cancelConnect();
             const HDROP dropped=reinterpret_cast<HDROP>(wparam);
             auto paths=busy_ || updateRestarting_ ? bp::addon_import::Paths{} : bp::addon_import::droppedFiles(dropped);

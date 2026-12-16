@@ -721,6 +721,64 @@ void verifyPersonalColors(const fs::path& exe,const fs::path& parent) {
     std::puts("PASS native active swatches picker cancel edit preset restart restore and unchanged sources");
 }
 
+bool focusIn(const OwnedApp& app,int id) {
+    GUITHREADINFO info{sizeof(info)};
+    return GetGUIThreadInfo(GetWindowThreadProcessId(app.window,nullptr),&info) &&
+        info.hwndFocus==control(app,id);
+}
+void searchSettings(const OwnedApp& app,const wchar_t* term) {
+    click(app,886);
+    const auto query=control(app,887);
+    require(IsWindowVisible(query) && IsWindowVisible(control(app,502)) && !IsWindowVisible(control(app,100)) &&
+        send(control(app,888),LB_GETCOUNT)==8,"Find should open with all pages and no other controls behind it");
+    send(query,WM_SETTEXT,0,reinterpret_cast<LPARAM>(term));
+    const auto count=send(control(app,888),LB_GETCOUNT);
+    if (count!=(std::wstring_view(term)==L"Edit Quick CSS" ? 2 : 1) || !IsWindowEnabled(control(app,890)))
+        throw std::runtime_error("Find matches for "+utf8(term)+" = "+std::to_string(count));
+}
+void verifyFindSettings(OwnedApp& app,const Model& model) {
+    const auto saved=model.load().quickCss;
+    searchSettings(app,L"Edit Quick CSS");
+    const auto edit=control(app,887),results=control(app,888);
+    require(PostMessageW(edit,WM_KEYDOWN,VK_DOWN,1)!=FALSE,"Find navigation down");
+    wait(app,[&]{return send(results,LB_GETCURSEL)==1 && focusIn(app,887);},
+        "Down should change the selection while typing");
+    require(PostMessageW(edit,WM_KEYDOWN,VK_UP,1)!=FALSE,"Find navigation up");
+    wait(app,[&]{return send(results,LB_GETCURSEL)==0 && focusIn(app,887);},
+        "Up should return to the best match while typing");
+    click(app,890);
+    const auto css=control(app,820);
+    require(IsWindowVisible(css) && focusIn(app,820),"Quick CSS search did not focus the editor");
+    const std::wstring draft=L":root { --accent: #ff6677; }";
+    send(css,WM_SETTEXT,0,reinterpret_cast<LPARAM>(draft.c_str()));
+    click(app,886);
+    const auto query=control(app,887);
+    send(query,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"no result for this query"));
+    require(!IsWindowEnabled(control(app,890)) && !IsWindowVisible(control(app,888)),"Empty search allowed navigation");
+    require(PostMessageW(query,WM_KEYDOWN,VK_ESCAPE,1)!=FALSE,"Send find escape");
+    wait(app,[&]{return IsWindowVisible(css) && (focusIn(app,820) || focusIn(app,886));},
+        "Escape did not restore focus to the editor or the Find button");
+    require(text(css)==draft,"Find replaced the unsaved editor text");
+    require(model.load().quickCss==saved,"Find wrote unsaved CSS to disk");
+    searchSettings(app,L"automatic Updates");
+    require(PostMessageW(query,WM_KEYDOWN,VK_RETURN,1)!=FALSE,"Open find result with Enter");
+    wait(app,[&]{return IsWindowVisible(control(app,800)) && focusIn(app,800);},"Find missed automatic updates");
+    searchSettings(app,L"PLUGIN preferences");
+    click(app,890);
+    require(IsWindowVisible(control(app,920)) && focusIn(app,920),"Find opened a file dialog or missed Discover");
+    searchSettings(app,L"WiNtEr themes");
+    click(app,890);
+    require(focusIn(app,853) && send(control(app,853),LB_GETCURSEL)==0 && text(control(app,854))==L"Disable" &&
+        text(css)==draft && model.load().quickCss==saved,"Find changed theme state or discarded Quick CSS");
+    searchSettings(app,L"themes snow");
+    send(app.window,WM_COMMAND,MAKEWPARAM(888,LBN_DBLCLK),reinterpret_cast<LPARAM>(results));
+    require(focusIn(app,853) && send(control(app,853),LB_GETCURSEL)==1,"Theme result did not identify the right source");
+    click(app,105);
+    send(css,WM_SETTEXT,0,reinterpret_cast<LPARAM>(wide(saved).c_str()));
+    click(app,106);
+    std::cout<<"PASS in-pane Find native focus, unsaved CSS, theme selection, updates and Discover\n";
+}
+
 void verifyThemeLibrary(const fs::path& exe,const fs::path& parent,const fs::path& input) {
     const auto root=parent/L"Theme library",folder=root/L"Local example";
     require(fs::create_directories(folder),"Expected a fresh library workspace");
@@ -777,6 +835,7 @@ void verifyThemeLibrary(const fs::path& exe,const fs::path& parent,const fs::pat
     wait(app,[&]{return rows()==2 && visible(853) && visible(834);},"ZIP did not add a second theme with its own image");
     require(!visible(823) && enabled(855) && !enabled(856) && send(control(app,853),LB_GETCURSEL)==1,
             "Selection or source access leaked across themes");
+    verifyFindSettings(app,model);
     answerPrompt(app,834,L"Use theme background",L"bundle/art/sky photo.png",IDNO);
     click(app,105);
     require(text(control(app,820))==wide(initial.quickCss) && !visible(834),"Opening Quick CSS picked up another source's image");
@@ -1298,6 +1357,7 @@ void verifyPluginZip(const fs::path& executable, const fs::path& workspace, cons
     }
     launch(app,exe,{},{},zip);
     require(send(control(app,810),LB_GETCOUNT)==4, "Expected two plugin formats and two incomplete packages");
+    require(!IsWindowEnabled(control(app,886)),"Search could dismiss the archive picker");
     send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"NothingHere"));
     require(!IsWindowEnabled(control(app,826)), "Empty selection allowed");
     click(app,827);
@@ -1314,6 +1374,13 @@ void verifyPluginZip(const fs::path& executable, const fs::path& workspace, cons
     const auto welcome=plugins/L"bd-WelcomeBack.plugin.js";
     require(pluginBytes(welcome)==pluginBytes(input/L"WelcomeBack.plugin.js") &&
         workers(app,exe).empty() && text(control(app,811))==L"Enable", "BetterDiscord ZIP changed or executed source");
+    send(control(app,813),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"exclude all"));
+    click(app,104);
+    searchSettings(app,L"welcomeBack plugin");
+    click(app,890);
+    require(focusIn(app,810) && text(control(app,813)).empty() && workers(app,exe).empty() &&
+            text(control(app,811))==L"Enable" && pluginBytes(welcome)==pluginBytes(input/L"WelcomeBack.plugin.js"),
+            "Find changed a disabled plugin or left the selected result filtered out");
     click(app,811);
     wait(app,[&]{return text(control(app,700)).find(L"Start 1")!=std::wstring::npos;},"ZIP BetterDiscord script did not start");
     click(app,811);

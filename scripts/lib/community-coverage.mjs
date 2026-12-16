@@ -113,18 +113,19 @@ export const roles = ['rail', 'sidebar', 'chat', 'cards', 'accent', 'border', 't
 
 export function hasTranslation(result) {
   return !!(result && !result.error && (result.roles || result.image || result.link ||
-    result.field || result.extensionSelectors || (result.panelSelectors && !result.panelLimited)));
+    result.field || result.extensionSelectors || result.controlSelectors || (result.panelSelectors && !result.panelLimited)));
 }
 
 export function themeRow(entry, local, linked, missing) {
   const useLinked = hasTranslation(linked);
   const best = useLinked ? linked : local;
   const colors = roles.filter((_, i) => best.roles & (1 << i)).join(',');
+  const retained = (best.extensionSelectors || 0) + (best.controlSelectors || 0);
   const status = result => !result ? '-' : result.error || (hasTranslation(result) ? 'partial' : 'empty');
   return {
     id: entry.id, type: entry.type, name: entry.name,
     local: status(local), linked: status(linked), missing,
-    colors: colors || '-', panels: best.extensionSelectors ? 'limited:' + best.extensionSelectors
+    colors: colors || '-', panels: retained ? 'limited:' + retained
       : best.panelLimited ? 'limited' : best.panelSelectors ?? 0,
     image: best.gradient ? 'gradient' : best.image ? 'image' : '-',
     edges: ['link', 'field'].filter(key => best[key]).join(',') || '-',

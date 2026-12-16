@@ -3,14 +3,14 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { cacheName, importsFor, pluginRow, snapshot, table, themeRow, totals, verifyManifest } from './lib/community-coverage.mjs';
+import { cacheName, hasTranslation, importsFor, pluginRow, snapshot, table, themeRow, totals, verifyManifest } from './lib/community-coverage.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const research = path.join(root, 'docs', 'research');
 const { values: args } = parseArgs({ options: {
   'build-dir': { type: 'string', default: path.join(root, 'build', 'desktop') },
   cache: { type: 'string', default: path.join(root, 'build', 'community') },
-  fetch: { type: 'boolean' }, record: { type: 'boolean' },
+  fetch: { type: 'boolean' }, record: { type: 'boolean' }, paint: { type: 'boolean' },
 } });
 const build = path.resolve(args['build-dir']), cache = path.resolve(args.cache);
 const manifest = JSON.parse(await readFile(path.join(research, 'community-sources.json'), 'utf8'));
@@ -33,10 +33,11 @@ function checkImports(pin) {
     throw Error('Review the changed CSS links for ' + cacheName(pin) + ' using theme-compiler --imports.');
 }
 
+const links = dependencies => dependencies.flatMap(pin =>
+  [pin.url, pin.unavailable === 'missing' ? '--missing' : path.join(cache, cacheName(pin))]);
 function inspectTheme(filename, dependencies = []) {
   try {
-    return run('theme-compiler', ['--coverage', filename,
-      ...dependencies.flatMap(pin => [pin.url, pin.unavailable === 'missing' ? '--missing' : path.join(cache, cacheName(pin))])]);
+    return run('theme-compiler', ['--coverage', filename, ...links(dependencies)]);
   } catch (error) {
     if (error.status !== 1) throw error;
     const reason = error.stderr?.trim();
@@ -61,8 +62,10 @@ if (args.fetch) {
 }
 
 const rows = [];
+const expected = new Map();
 const dir = await mkdtemp(path.join(build, 'community-'));
 try {
+  if (args.paint) await mkdir(path.join(dir, 'panels'));
   for (const pin of stylesheets) if (!pin.unavailable) {
     await snapshot(cache, pin);
     checkImports(pin);
@@ -82,6 +85,32 @@ try {
     const local = inspectTheme(filename);
     const linked = sheets.length ? inspectTheme(filename, [...sheets, ...missing]) : null;
     rows.push(themeRow(entry, local, linked, unavailable));
+    if (args.paint) {
+      const useLinked = hasTranslation(linked);
+      const result = useLinked ? linked : local;
+      if (!result?.panelSelectors) continue;
+      const dependencies = useLinked ? [...sheets, ...missing] : [];
+      const css = execFileSync(path.join(build, 'theme-compiler.exe'),
+        ['--coverage-panel', filename, ...links(dependencies)], {
+          encoding: 'utf8', timeout: 15000, maxBuffer: 192 * 1024, windowsHide: true,
+        }).replaceAll('\r\n', '\n');
+      await writeFile(path.join(dir, 'panels', entry.id + '.css'), css, { flag: 'wx' });
+      expected.set(entry.id, result.panelSelectors);
+    }
+  }
+  if (args.paint) {
+    const painted = JSON.parse(execFileSync(path.join(build, 'bd-package-tests.exe'), ['--paint-community-panels'], {
+      cwd: dir, encoding: 'utf8', timeout: 90000, maxBuffer: 128 * 1024, windowsHide: true,
+    }));
+    for (const row of painted) {
+      if (expected.get(row.id) !== row.selectors || !expected.delete(row.id))
+        throw Error('Worker selector counts differ from the compiler for theme ' + row.id);
+    }
+    if (expected.size || !painted.length) throw Error('Native panel inspection was incomplete.');
+    console.log('QuickJS settings panel', {
+      rendered: painted.length, matched: painted.filter(row => row.matched).length,
+      changedPixels: painted.filter(row => row.changed).length, restored: true,
+    });
   }
 } finally { await rm(dir, { recursive: true }); }
 

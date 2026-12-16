@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.49 — 2026-12-16
+
+- Search settings, installed plugins and themes with **Find** or **Ctrl+K** inside Discord Settings.
+- Preserve more standard control styles when a theme exceeds the plugin panel limit.
+- Support table and list inputs, shortcuts, modal components and searchable selections in original plugin forms.
+- Keep the focused field visible as rows move and respect disabled HTML controls.
+- Measure community theme changes against a shared native plugin form.
+- [Release notes and test results](docs/releases/v0.1.49.md)
+
 ## 0.1.48 — 2026-12-16
 
 - Detect the User Settings dialog when it opens in a background Phoenix window.

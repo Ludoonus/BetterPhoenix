@@ -20,6 +20,9 @@ inline bool variable(std::string_view s) {
 struct SelectorReader {
     std::string_view text;
     unsigned parts{};
+    // A selector that depends on an app-specific class or ID cannot
+    // participate in the generic control fallback of a large theme.
+    bool classBound{};
 
     bool eat(char c) {
         if (text.empty() || text.front()!=c) return false;
@@ -38,7 +41,9 @@ struct SelectorReader {
     }
     bool attribute() {
         space();
-        if (word().empty()) return false;
+        const auto key=word();
+        if (key.empty()) return false;
+        if (key=="class" || key=="id") classBound=true;
         space();
         if (eat(']')) return true;
         if (text.find_first_of("*^$~|")==0) text.remove_prefix(1);
@@ -106,11 +111,16 @@ struct SelectorReader {
                                name=="nth-of-type" || name=="nth-last-of-type") {
                         if (!nth()) return false;
                     } else if (name!="first-of-type" && name!="last-of-type" && name!="only-of-type" &&
-                               name!="root" && name!="empty" && name!="hover" && name!="active" && name!="disabled" && name!="checked" && name!="focus" &&
+                               name!="root" && name!="empty" && name!="hover" && name!="active" && name!="disabled" && name!="enabled" && name!="checked" && name!="focus" &&
                                name!="focus-visible" && name!="focus-within" && name!="first-child" &&
                                name!="last-child" && name!="only-child") return false;
-                } else if (eat('.') || eat('#')) {
-                    if (word().empty()) return false;
+                } else if (text.front()=='.' || text.front()=='#') {
+                    const bool id=text.front()=='#';
+                    text.remove_prefix(1);
+                    const auto token=word();
+                    if (token.empty()) return false;
+                    if (id || (token!="theme-dark" && token!="theme-light" && token!="theme-darker" &&
+                               token!="theme-midnight")) classBound=true;
                 } else if (!first || (!eat('*') && word().empty())) return false;
                 first=false;
             }
@@ -121,14 +131,14 @@ struct SelectorReader {
         }
     }
 };
-inline bool selector(std::string_view s) {
+inline bool selector(std::string_view s,bool genericOnly=false) {
     SelectorReader reader{s};
-    return s.size()<=512 && reader.chain(0) && reader.text.empty();
+    return s.size()<=512 && reader.chain(0) && reader.text.empty() && (!genericOnly || !reader.classBound);
 }
 
 // Pseudo-elements are terminal stylesheet targets. Never broaden DOM
 // queries or navigation selectors to include the generated boxes.
-inline bool styleSelector(std::string_view s) {
+inline bool styleSelector(std::string_view s,bool genericOnly=false) {
     if (s.size()>512) return false;
     for (std::string_view suffix : {"::placeholder","::-webkit-input-placeholder","::-moz-placeholder",
                                     "::before","::after",":before",":after"}) {
@@ -136,10 +146,10 @@ inline bool styleSelector(std::string_view s) {
         s.remove_suffix(suffix.size());
         if (s.empty()) return true;
         if (std::string_view(" \t\r\n\f>+~").find(s.back())!=s.npos)
-            return selector(std::string(s)+"*");
-        return selector(s);
+            return selector(std::string(s)+"*",genericOnly);
+        return selector(s,genericOnly);
     }
-    return selector(s);
+    return selector(s,genericOnly);
 }
 
 inline bool length(std::string_view v) {

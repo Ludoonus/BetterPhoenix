@@ -47,6 +47,7 @@ struct Result {
     bool panelLimited = false;
     bool decorationsOmitted = false;
     unsigned extensionSelectors = 0;
+    unsigned controlSelectors = 0;
     unsigned quickSelectors = 0;
     unsigned translucent = 0;
     unsigned blended = 0;
@@ -266,7 +267,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 fail("Use up to 128 root rules and 64 KiB of compiled root styles.");
             extensions.root(rootCss.size(),selectors,mark);
             rootCss+=rule;
-        } else extensions.add(rootCss.size(),0,selectors,properties,mediaPrefix,mediaDepth,count,mark);
+        } else extensions.add(rootCss.size(),0,selectors,properties,mediaPrefix,mediaDepth,count,mark,activeSheet || (!profile && readingTheme()));
         if (result.panelLimited || result.panelSelectors+count>maxPanelSelectors || result.panelCss.size()+rule.size()>maxPanelCssBytes) {
             result.panelLimited=true;
             return;
@@ -375,7 +376,8 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             }
             if (!group && !decoration) emitPanel(selectors,properties,count,root,trace ? &mark : nullptr);
             else {
-                extensions.add(rootCss.size(),group,selectors,properties,mediaPrefix,mediaDepth,count,trace ? &mark : nullptr);
+                extensions.add(rootCss.size(),group,selectors,properties,mediaPrefix,mediaDepth,count,trace ? &mark : nullptr,
+                    activeSheet || (!profile && readingTheme()));
                 if (!result.panelLimited && !(decoration && decorationOverflow)) {
                     const auto rule=mediaPrefix+selectors+"{"+properties+"}"+std::string(mediaDepth,'}')+"\n";
                     // Bound the extra staging space even for a multi-megabyte
@@ -1260,7 +1262,8 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         const auto kept=extensions.restore(rootCss,roots,enabled,trace);
         result.extensionSelectors=kept.extensions;
         result.quickSelectors=kept.personal;
-        result.panelSelectors=roots+kept.extensions+kept.personal;
+        result.controlSelectors=kept.controls;
+        result.panelSelectors=roots+kept.extensions+kept.controls+kept.personal;
         if (!result.panelSelectors) fail("Use up to 1024 plugin selectors and 96 KiB of compiled plugin styles.");
         result.panelCss=std::move(rootCss);
         gap(1,"plugin selector limit");

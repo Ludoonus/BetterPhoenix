@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import React from "react";
 import { Tooltip, Spinner } from "./feedback";
+import { Modal as Dialog } from "./modals";
 import ErrorBoundary from "./components-ErrorBoundary";
 import { input, RadioInput, SettingItem, SettingGroup } from "./bd-settings";
 
@@ -78,10 +79,64 @@ Text.Colors = Object.freeze({ ...names("bd-text-", "MUTED ERROR BRAND LINK"), ST
     STATUS_GREEN: "bd-text-green", STATUS_RED: "bd-text-red", ALWAYS_WHITE: "bd-text-white", CUSTOM: null });
 Text.Sizes = Object.freeze(Object.fromEntries([10, 12, 14, 16, 20, 24, 32].map(n => ["SIZE_" + n, "bd-text-" + n])));
 
+const keyNames = { "⌘": "Command", "⌥": "Option", "⇧": "Shift", "⌃": "Control" };
+function KeyboardShortcut({ keys, className }) {
+    return <kbd className={classes("bd-keyboard-shortcut", className)}
+        style={{ display: "flex", alignItems: "center", gap: 4 }}>
+        {keys.map((key, index) => <span key={index} className={"bd-keyboard-shortcut-" +
+            (Object.hasOwn(keyNames, key) ? "symbol" : "key")}
+            aria-label={Object.hasOwn(keyNames, key) ? keyNames[key] : undefined}
+            style={{ padding: "2px 5px", borderRadius: 4, background: "var(--background-mod-strong)" }}>{key}</span>)}
+    </kbd>;
+}
+
+const Checkbox = input("checkbox");
+function Modal({ actions, checkboxProps, onCloseCallback, onClose, size, ...props }) {
+    const [checked, setChecked] = React.useState(!!checkboxProps?.defaultValue);
+    const [pending, setPending] = React.useState(-1);
+    const [error, setError] = React.useState("");
+    const lock = React.useRef(false);
+    const alive = React.useRef(true);
+    React.useLayoutEffect(() => {
+        alive.current = true;
+        return () => { alive.current = false; };
+    }, []);
+    React.useLayoutEffect(() => { onCloseCallback?.({ checked }); }, [checked, onCloseCallback]);
+    async function run(action, index) {
+        if (lock.current || action.disabled) return;
+        lock.current = true;
+        setPending(index);
+        setError("");
+        try {
+            const result = await action.onClick?.();
+            if (alive.current && result !== false && action.closeOnClick !== false) onClose?.();
+        } catch (reason) {
+            if (alive.current) setError(String(reason?.message || reason).slice(0, 160));
+        } finally {
+            lock.current = false;
+            if (alive.current) setPending(-1);
+        }
+    }
+    return <Dialog {...props} size={size} onClose={onClose}
+        notice={error ? { message: error, type: "critical" } : props.notice}
+        actionBarInput={checkboxProps && <Checkbox label={checkboxProps.note} value={checked}
+            disabled={!!checkboxProps.disabled} onChange={value => {
+                checkboxProps.onChange?.(value);
+                setChecked(value);
+            }} />}
+        actions={actions?.map((action, index) => ({
+            text: action.label, variant: action.color === "danger" ? "danger" :
+                action.look === "link" || action.color === "default" ? "secondary" : undefined,
+            disabled: action.disabled || pending >= 0, loading: index === pending,
+            "aria-label": typeof action.label === "string" ? action.label : undefined,
+            onClick: () => run(action, index)
+        }))} />;
+}
+
 export const Components = Object.freeze({
     SettingItem, SettingGroup, Button, ErrorBoundary, Text, Flex, Tooltip, Spinner,
     ColorInput: input("color"), DropdownInput: input("dropdown"), KeybindInput: input("keybind"),
     NumberInput: input("number"), RadioInput, SearchInput: input("text"),
     SliderInput: input("slider"), SwitchInput: input("switch"), TextInput: input("text"), TextArea: input("textarea"),
-    Checkbox: input("checkbox")
+    Checkbox, KeyboardShortcut, Modal, TableInput: input("table")
 });

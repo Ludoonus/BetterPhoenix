@@ -11,13 +11,13 @@ id	name	stage	cause	pending	settings	mentions	panel
 66	ChatFilter	completed	none	0	declared	BDFDB_Global	rejected
 67	CompleteTimestamps	completed	none	0	declared	BDFDB_Global	library-controls
 70	CustomQuoter	completed	none	0	declared	BDFDB_Global	library-controls
-71	CustomStatusPresets	completed	none	0	declared	BDFDB_Global	rejected
+71	CustomStatusPresets	completed	none	0	declared	BDFDB_Global	text
 73	DisplayServersAsChannels	completed	none	0	declared	BDFDB_Global	library-controls
 74	EditChannels	completed	none	0	declared	BDFDB_Global	library-controls
 75	EditServers	completed	none	0	declared	BDFDB_Global	library-controls
 76	EditUsers	completed	none	0	declared	BDFDB_Global	library-controls
 80	GoogleSearchReplace	completed	none	0	declared	BDFDB_Global	library-controls
-81	Translator	completed	none	0	declared	BDFDB_Global	rejected
+81	Translator	completed	none	0	declared	BDFDB_Global	library-controls
 82	HideMutedCategories	completed	none	0	declared	BDFDB_Global	absent
 83	ImageUtilities	completed	none	0	declared	BDFDB_Global	library-controls
 85	LastMessageDate	completed	none	0	declared	BDFDB_Global	library-controls
@@ -179,7 +179,7 @@ id	name	stage	cause	pending	settings	mentions	panel
 1464	BetterMentions	start	object	0	-	-	absent
 1469	AutoAnimate	completed	none	0	declared	-	controls
 1474	TopPagination	start	other	0	-	-	controls
-1476	Timezones	waiting	none	2	declared	-	rejected
+1476	Timezones	waiting	none	2	declared	-	controls
 1478	Incognito	completed	none	0	declared	-	rejected
 1486	MobileForAll	start	method	0	-	-	absent
 1487	ToDoList	completed	none	0	declared	-	controls

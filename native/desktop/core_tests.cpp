@@ -2131,6 +2131,26 @@ void testQuickCss(const fs::path& root) {
         const auto standaloneExtension=quick_css::compile(base,many+".vc-ui{padding:3px;}");
         require(standaloneExtension.extensionSelectors==1 && standaloneExtension.panelSelectors==1 && standaloneExtension.panelCss==".vc-ui{padding:3px;}\n",
             "An add-on rule after the limit can stand on its own");
+        const auto ordinary=quick_css::compile(base,":root{--tone:#aaa;}"+many+R"CSS(
+            .theme-dark input:focus, .client-X .native, .vc-widget, [role="switch"]:checked {color:#246}
+            [aria-label="id.test"]::before {content:"Editor"}
+            [class^=client],:not(.client-X), #private, button:has(.client-X) {padding:18px}
+            @media (min-width:400px){textarea::placeholder{color:#789}}
+        )CSS",quick_css::Target::importedTheme);
+        require(ordinary.panelLimited && ordinary.controlSelectors==5 && ordinary.extensionSelectors==1 &&
+            ordinary.panelSelectors==7 && ordinary.panelCss.find(".client-X")==std::string::npos &&
+            ordinary.panelCss.find("padding:18px")==std::string::npos &&
+            ordinary.panelCss.find(".theme-dark input:focus,.vc-widget,[role=\"switch\"]:checked")!=std::string::npos &&
+            ordinary.panelCss.find("textarea::placeholder")!=std::string::npos &&
+            ordinary.panelCss.find("[aria-label=\"id.test\"]::before")!=std::string::npos,
+            "Control fallback must keep the full selector, media and pseudo-element without unrelated app hooks");
+        std::string saturated=":root{--accent:#123;}.bd-original{color:red}";
+        for (unsigned i=0;i<maxPanelSelectors;++i) saturated+="button[tabindex='"+std::to_string(i)+"']{opacity:.7}";
+        const auto safe=quick_css::compile(base,saturated,quick_css::Target::importedTheme);
+        require(safe.panelLimited && !safe.controlSelectors && safe.extensionSelectors==1 &&
+            safe.panelSelectors==2 && safe.panelCss.find("tabindex")==std::string::npos &&
+            safe.panelCss.find(".bd-original")!=std::string::npos,
+            "Oversize control rules must leave the entire add-on fallback in place");
         std::string excess;
         for (unsigned i=0;i<maxPanelSelectors;++i) excess+=".bd-extension-"+std::to_string(i)+"{opacity:.5}";
         const auto overExtensions=quick_css::compile(base,":root{--accent:#123}"+excess);
@@ -2193,7 +2213,7 @@ void testQuickCss(const fs::path& root) {
             ".bd-personal{padding:5px;}";
         const auto kept=quick_css::compileProfile(theme);
         require(kept.panelLimited && kept.extensionSelectors==2 && kept.quickSelectors==4 &&
-            kept.panelSelectors==8 && kept.panelCss.find(".unrelated")==std::string::npos &&
+            kept.controlSelectors==1 && kept.panelSelectors==9 && kept.panelCss.find(".unrelated")==std::string::npos &&
             kept.panelCss.find(".bd-first")<kept.panelCss.find("--tone:#aabbcc") &&
             kept.panelCss.find("--tone:#aabbcc")<kept.panelCss.find(".vc-thing:hover") &&
             kept.panelCss.find(".vc-thing:hover")<kept.panelCss.find(".my-widget") &&
@@ -2203,13 +2223,14 @@ void testQuickCss(const fs::path& root) {
             kept.panelCss.find(".bd-personal")==kept.panelCss.rfind(".bd-personal") &&
             read(source)==original,"Large theme must preserve all supported personal rules, once and in order");
         const auto view=theme_report::inspect(theme);
-        require(view.selectorCount==8 && view.selectors.size()==8 &&
+        require(view.selectorCount==9 && view.selectors.size()==9 &&
             view.sheet==panel_inspection::revision(kept.panelCss) &&
             view.selectors[0].name==L".bd-first" && view.selectors[1].name==L":root" &&
-            view.selectors[2].name==L".vc-thing:hover" && view.selectors[3].name==L".my-widget" &&
-            view.selectors[4].name==L"input::placeholder" && view.selectors[5].name==L":root" &&
-            view.selectors[6].name==L"button" && view.selectors[7].name==L".bd-personal" &&
-            view.selectors[7].line==4 && view.selectors[7].destination==theme_report::Destination::css,
+            view.selectors[2].name==L"button" && view.selectors[3].name==L".vc-thing:hover" &&
+            view.selectors[4].name==L".my-widget" && view.selectors[5].name==L"input::placeholder" &&
+            view.selectors[6].name==L":root" && view.selectors[7].name==L"button" &&
+            view.selectors[8].name==L".bd-personal" && view.selectors[8].line==4 &&
+            view.selectors[8].destination==theme_report::Destination::css,
             "A dropped selector shifted the worker's inspection counters");
         theme.quickCss=":root{container-name: p; --mode:on;}\n"
             "@container p style(--mode: off) { .off {padding:6px} }"

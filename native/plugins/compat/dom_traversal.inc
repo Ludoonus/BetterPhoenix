@@ -73,6 +73,8 @@ R"WALK(    function adjacent(node, position, make, requireParent=false) {
             if (node.nodeType===1) {
                 copyScalars(node.props,target,reflectedContent);
                 copyScalars(node,target,reflectedContent);
+                if (node[formBits]) for (const [key,text] of Object.entries(node[formBits]))
+                    writeFlag(target,key,text);
                 copyScalars(node.dataset,target.dataset);
                 if (node.tagName==="IMG") for (const [key,value] of Object.entries(imageState.get(node)?.attrs ?? {}))
                     imageAttribute(target,key,value);

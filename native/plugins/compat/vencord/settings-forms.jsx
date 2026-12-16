@@ -3,7 +3,7 @@
 // nested controls to the label, help text and validation on the same form.
 import React from "react";
 import { input, RadioInput, SettingItem } from "./bd-settings";
-import { Checkbox } from "./inputs";
+import { Checkbox, Select, SearchableSelect, TextArea, TextInput } from "./inputs";
 
 const Context = React.createContext(null);
 const space = (value, fallback = 0) => Number.isFinite(value)
@@ -209,4 +209,4 @@ export class Slider extends React.Component {
     }
 }
 export const Forms = Object.freeze({ FormItem, FormText, FormDivider: Divider, FormSwitch: Switch });
-export const formComponents = { Stack, FieldSet, Field, Divider, Switch, RadioGroup, Checkbox, Slider, Heading, SwitchItem };
+export const formComponents = { Select, SearchableSelect, TextInput, TextArea, Stack, FieldSet, Field, Divider, Switch, RadioGroup, Checkbox, Slider, Heading, SwitchItem };

@@ -33,6 +33,7 @@ R"NODES(
     class HTMLDivElement extends HTMLElement {}
     class HTMLSpanElement extends HTMLElement {}
     class HTMLButtonElement extends HTMLElement {}
+    class HTMLFieldSetElement extends HTMLElement {}
     class HTMLAnchorElement extends HTMLElement {}
     class HTMLStyleElement extends HTMLElement {}
     const templateFragments=new WeakMap(), templateHosts=new WeakMap();
@@ -81,11 +82,41 @@ R"NODES(
 #include "dom_canvas.inc"
 R"NODES(
     const elementTypes = Object.assign(Object.create(null), {
-        SELECT:HTMLSelectElement, OPTION:HTMLOptionElement, OPTGROUP:HTMLOptGroupElement,
+        FIELDSET:HTMLFieldSetElement, SELECT:HTMLSelectElement, OPTION:HTMLOptionElement, OPTGROUP:HTMLOptGroupElement,
         TEMPLATE:HTMLTemplateElement, A:HTMLAnchorElement, DIV:HTMLDivElement, SPAN:HTMLSpanElement, BUTTON:HTMLButtonElement,
         INPUT:HTMLInputElement, TEXTAREA:HTMLTextAreaElement, STYLE:HTMLStyleElement, IMG:HTMLImageElement, AUDIO:HTMLAudioElement, CANVAS:HTMLCanvasElement
     });
-    const domTypes = { Node,Element,HTMLElement,Text,DocumentFragment,Image,HTMLImageElement,HTMLCanvasElement,
+    // Boolean attributes use presence, including disabled="false". Keep
+    // the original string for attribute queries without mutating React props.
+    const descriptors=new Map();
+    function writeFlag(node,key,text) {
+        const field=formFlag(node.tagName,key);
+        const old=matcher.attribute(node,key);
+        if (old===null && text===null) return;
+        if (!node[formBits]) node[formBits]=Object.create(null);
+        node[formBits][key]=text;
+        if (!Object.hasOwn(node,field)) Object.defineProperty(node,field,descriptors.get(key));
+        if (mutations.active) mutations.attributes(node,key,old);
+    }
+    for (const key of ["disabled","readonly","multiple","required"]) {
+        for (const [tag,Type] of Object.entries(elementTypes)) {
+            const field=formFlag(tag,key);
+            if (!field) continue;
+            if (!descriptors.has(key)) descriptors.set(key,{
+                configurable:true, enumerable:true,
+                get() {
+                    const bits=this[formBits];
+                    if (bits && Object.hasOwn(bits,key)) return bits[key]!==null;
+                    return !!this.props?.[field];
+                },
+                set(value) {
+                    if (!!value!==this[field]) writeFlag(this,key,value ? "" : null);
+                }
+            });
+            Object.defineProperty(Type.prototype,field,descriptors.get(key));
+        }
+    }
+    const domTypes = { Node,Element,HTMLElement,Text,DocumentFragment,Image,HTMLImageElement,HTMLCanvasElement,HTMLFieldSetElement,
         Audio,HTMLMediaElement,HTMLAudioElement,MediaError,
         Option,HTMLOptionElement,HTMLSelectElement,HTMLOptGroupElement,
         HTMLAnchorElement,HTMLDivElement,HTMLSpanElement,HTMLButtonElement,HTMLStyleElement,HTMLTemplateElement,

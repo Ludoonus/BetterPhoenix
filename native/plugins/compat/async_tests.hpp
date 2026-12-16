@@ -120,6 +120,43 @@ inline bool webWorkers(HWND client, const fs::path& workspace) {
     const inert = scoped.parseHTML('<div title="test" style="color:red"><img src="unavailable"><script>void 0</script></div>');
     assert(!inert.querySelector("img") && !inert.querySelector("script") && !inert.style.color, "Unknown markup stays text");
 )JS"
+    R"JS(    {
+        const entry=document.createElement("input");
+        assert(!entry.disabled && !entry.readOnly && !entry.required && !entry.multiple &&
+            !entry.hasAttribute("disabled") && entry.matches(":enabled"),"Native form defaults");
+        entry.setAttribute("DISABLED","false");
+        entry.setAttribute("readonly","");
+        entry.required=true;
+        entry.setAttribute("multiple","multiple");
+        assert(entry.disabled && entry.matches(":disabled[disabled=false]") && entry.readOnly &&
+            entry.required && entry.multiple && entry.getAttribute("multiple")==="multiple" &&
+            entry.hasAttribute("READONLY") && entry.getAttribute("required")==="","Boolean attributes use presence");
+        const clone=entry.cloneNode();
+        clone.disabled=false;
+        clone.removeAttribute("readonly");
+        assert(entry.disabled && !clone.disabled && !clone.readOnly && entry.readOnly && clone.required &&
+            clone.toggleAttribute("disabled") && clone.disabled && !clone.toggleAttribute("disabled") &&
+            !clone.disabled && clone.getAttribute("multiple")==="multiple","Cloned flags must be independent");
+        const holder=document.createElement("div");
+        holder.innerHTML='<fieldset disabled><legend><button>Allow</button></legend><button>Deny</button>'+
+            '<legend><button>Also deny</button></legend><textarea required readonly></textarea></fieldset>';
+        const group=holder.firstElementChild, buttons=group.querySelectorAll("button");
+        let activations=0;
+        for (const b of buttons) b.onclick=()=>++activations;
+        for (const b of buttons) b.click();
+        assert(group instanceof HTMLFieldSetElement && !buttons[1].disabled && buttons[1].matches(":disabled") &&
+            buttons[0].matches(":enabled") && buttons[2].matches(":disabled") && activations===1 &&
+            group.querySelectorAll(":enabled").length===1 && group.querySelector("textarea[readonly]").required,
+            "Only the first legend is exempt from a disabled fieldset");
+        group.disabled=false;
+        buttons[1].click();
+        assert(buttons[1].matches(":enabled") && activations===2 && !holder.matches(":enabled"),"Live fieldset change");
+        const opt=document.createElement("optgroup");
+        opt.innerHTML="<option>One</option>";
+        opt.setAttribute("disabled","");
+        assert(opt.firstElementChild.matches(":disabled") && !opt.firstElementChild.disabled,"Disabled option group");
+    }
+)JS"
     R"JS(    const template=document.createElement("template"), contents=template.content;
     template.innerHTML='<section><template><a href="https://invalid.example/" onclick="throw 1">Copy</a></template><b>One</b></section>';
     const section=contents.firstElementChild, inner=section.firstElementChild, anchor=inner.content.firstElementChild;

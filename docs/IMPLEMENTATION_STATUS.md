@@ -20,9 +20,11 @@ Version 0.1.48 listens for window-open notifications on the selected Phoenix win
 
 ## Shared plugin and theme coverage
 
+Version 0.1.49 adds **Find** inside the Windows settings pane. On Phoenix 2.0.101321 at 96 DPI, a fresh profile showed the eight pages, narrowed the results for CSS, handled a search with no matches and opened Quick CSS within the detected bounds. This check used Windows controls attached to the settings area. It did not add a row to Discord’s Rust sidebar.
+
 The [BetterDiscord worker results](research/BETTERDISCORD_RUNTIME.tsv) separate code evaluation, startup, pending work and shutdown. Of 221 original plugins, 112 completed the isolated lifecycle. Fifty of those reference a separate library and may have exercised a fallback installer. Twenty-seven waited for a dependency or event, 46 failed during evaluation, 33 during startup and three during shutdown. A successful lifecycle alone says nothing about actions that need a Discord account.
 
-In a separate check, 53 plugins without a known external library reference opened a settings dialog with an accessible target beyond Close and dismissed it while disabled. Of those, 28 also completed startup and shutdown. Eleven had pending requests, thirteen failed during startup and one failed during shutdown. A further 27 library-based plugins opened editors through the settings-only BDFDB provider. The two groups give 80 eligible editors. The [switch report](research/COMMUNITY_COVERAGE.md#test-a-setting) records separate save and restart trials.
+In a separate check, 54 plugins without a known external library reference opened a settings dialog with an accessible target beyond Close and dismissed it while disabled. Of those, 28 also completed startup and shutdown. Twelve had pending requests, thirteen failed during startup and one failed during shutdown. A further 28 library-based plugins opened editors through the settings-only BDFDB provider. The two groups give 82 eligible editors. The [switch report](research/COMMUNITY_COVERAGE.md#test-a-setting) records separate save and restart trials.
 
 The shared Canvas 2D implementation draws local bitmaps, pixels and text. With two local test events, the original pinned MusicTheme plugin generated a green palette and a blue palette from different images. Four native palette slots changed, and stopping the plugin removed its style. This exercises the plugin and color translation with fixture data. It does not test real Spotify presence, artwork downloads or live account events.
 

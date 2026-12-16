@@ -50,7 +50,7 @@ static void verifyQuickCss(bp::theme_source::Sheet sheet) {
 }
 
 static void printPanel(const bp::quick_css::Result& result) {
-    if ((result.panelLimited && !result.extensionSelectors) || !result.panelSelectors)
+    if ((result.panelLimited && !result.extensionSelectors && !result.controlSelectors) || !result.panelSelectors)
         throw std::runtime_error("Expected supported plugin selectors.");
     std::cout << result.panelCss;
     std::cerr << result.panelSelectors << " selectors, " << result.panelCss.size() << " bytes, "
@@ -98,10 +98,11 @@ int wmain(int argc, wchar_t** argv) {
         const bool overImage=argc>=3 && std::wstring_view(argv[1])==L"--linked-wallpaper-palette";
         const bool measure=argc>=3 && std::wstring_view(argv[1])==L"--benchmark-linked";
         const bool linkedPanel=argc>=3 && std::wstring_view(argv[1])==L"--linked-panel";
-        const bool coverage=argc>=3 && std::wstring_view(argv[1])==L"--coverage";
+        const bool coveragePanel=argc>=3 && std::wstring_view(argv[1])==L"--coverage-panel";
+        const bool coverage=coveragePanel || (argc>=3 && std::wstring_view(argv[1])==L"--coverage");
         const bool linkedPalette=coverage || measure || overImage || linkedPanel || (argc>=3 && std::wstring_view(argv[1])==L"--linked-palette");
         if (!panel && !wallpaper && !linkedPalette && argc!=2)
-            throw std::runtime_error("Expected [--panel | --linked-panel | --wallpaper | --wallpaper-filters | --linked-palette | --linked-wallpaper-palette | --benchmark-linked | --coverage] FILE [URL SNAPSHOT ...].");
+            throw std::runtime_error("Expected [--panel | --linked-panel | --wallpaper | --wallpaper-filters | --linked-palette | --linked-wallpaper-palette | --benchmark-linked | --coverage | --coverage-panel] FILE [URL SNAPSHOT ...].");
         auto sheet=bp::theme_source::read(argv[panel || wallpaper || linkedPalette ? 2 : 1]);
         if (wallpaper || linkedPalette) {
             // Offline verification. Only caller-supplied snapshots can satisfy
@@ -144,6 +145,7 @@ int wmain(int argc, wchar_t** argv) {
             if (overImage) base.wallpaperAsset=L"palette-test.png";
             const auto result=bp::quick_css::compile(base,sheet.css,
                 coverage ? bp::quick_css::Target::importedTheme : bp::quick_css::Target::desktop);
+            if (coveragePanel) { std::cout << result.panelCss; return 0; }
             if (coverage) {
                 try { verifyQuickCss(std::move(sheet)); }
                 catch (const std::exception& error) {
@@ -159,6 +161,7 @@ int wmain(int argc, wchar_t** argv) {
                           << ",\"panelLimited\":" << result.panelLimited
                           << ",\"decorationsOmitted\":" << result.decorationsOmitted
                           << ",\"extensionSelectors\":" << result.extensionSelectors
+                          << ",\"controlSelectors\":" << result.controlSelectors
                           << ",\"image\":" << result.hasImage()
                           << ",\"gradient\":" << !result.gradient.empty()
                           << ",\"link\":" << result.currentLink.has_value()

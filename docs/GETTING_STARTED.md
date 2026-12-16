@@ -10,6 +10,8 @@ Download the precompiled Windows app, extract it, and open BetterPhoenix. See [C
 4. In Discord, open the **User Settings** gear. Choose **BetterPhoenix** beside the close button. Use the tabs for **Appearance**, **Background**, **Themes**, **Quick CSS**, **Plugins**, **Discover**, **Client** and **Updates**. **Back to Discord** returns to the underlying settings page.
 5. If Discord was already running, plugin settings are available immediately. For live themes and attached panels, quit Discord from the tray and open **betterphoenix.exe** again. Use the **Discord with BetterPhoenix** shortcut or **betterphoenix.exe** for future launches.
 
+Choose **Find** or press **Ctrl+K** inside BetterPhoenix. Type a setting, installed plugin or theme name. Try **wallpaper** or **Quick CSS**. Use **↑** or **↓** to choose a match, then **Enter** to open its page. Choosing a plugin or theme selects it without changing whether it is enabled. Press **Esc** or **Back** in Find to return to the control you were using. On a narrow pane, open Find to reach the data folder.
+
 With focus inside BetterPhoenix, use **Ctrl+Tab** and **Ctrl+Shift+Tab** to change pages. When a tab has focus, use **Left** or **Right** to move one page, **Home** for the first and **End** for the last. Press **Esc** to return to Discord settings.
 
 ![Setup showing the detected Discord channel, Phoenix build and Install and open button](../assets/screenshots/setup-windows.png)

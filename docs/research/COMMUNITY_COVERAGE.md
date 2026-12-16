@@ -6,18 +6,20 @@ Of 112 pinned themes, 90 produced some local styles and 18 more needed linked CS
 
 The [native check](../../native/desktop/theme_compiler.cpp) also turns on each successfully compiled layer, then adds a personal style with three ordinary selectors, including one inside a media query. Each selector must survive exactly once within the worker’s byte and selector limits. This passed for 112 local files and 87 linked copies. Four further linked copies exceeded the size limit. The probe does not contribute to the coverage table.
 
-Compared with v0.1.47, the same inputs produced higher reported panel counts on 81 themes. No count fell. The [pixel test](../../native/desktop/core_tests.cpp) checks generated labels, click delivery, theme ordering, pausing and restoring personal styles on a local plugin. It cannot establish which elements a community author expects to match in Discord.
+All 33 stylesheets that reached the panel limit kept more selectors than in v0.1.48, for a total gain of 422. The compiler now keeps rules for standard controls alongside explicit add-on selectors. The [pixel test](../../native/desktop/core_tests.cpp) checks generated labels, click delivery, theme ordering, pausing and restoring personal styles on a local plugin.
+
+The optional `--paint` check applies each translated stylesheet to the same native plugin settings form. Of 108 sheets, 107 matched an element and 75 changed visible pixels. The original pixels returned after removal. A theme can target elements absent from the form, or set a value the form already uses. These results cannot predict the look of the rest of Discord.
 
 ## Reading the report
 
 * **Plugins.** `metadata` checks discovery. `syntax` compiles the original CommonJS source with the same QuickJS parser used by the native worker. `mentions` flags literal references to common external libraries for triage. Startup, dependencies, interactions and cleanup need separate runtime tests. See the [Vencord runtime report](VENCORD_RUNTIME.tsv) for the separate pinned Vencord run.
 * **Themes.** `local` compiles the original entry file. `linked` runs the same compiler with the available pinned imports. A dash means that path was not tested. `partial` means at least one color, image declaration, link or input treatment, or usable panel rule translated. A translated selector can still match no visible element. A declared wallpaper can still require a download. Compare the actual client before claiming visual parity.
 * **Imports.** `missing` counts unavailable files in the captured reference graph, including URLs in inactive rules. `loaded` counts the imports the compiler actually used. If a linked run fails or produces nothing usable, the output columns describe the local version. The app still requires approval to load linked styles.
-* **Output.** `colors` lists mapped native roles. `panels` gives the full selector count when the sheet fits. `limited:N` means N explicitly scoped add-on selectors survived alongside shared rules. `limited` means only shared rules fit. `edges` identifies link or text field overrides. `skipped` counts unsupported compiler mappings. A zero here does not imply a complete browser CSS implementation.
+* **Output.** `colors` lists mapped native roles. `panels` gives the full selector count when the sheet fits. `limited:N` means N selectors targeting add-ons or standard controls survived alongside shared rules. `limited` means only shared rules fit. `edges` identifies link or text field overrides. `skipped` counts unsupported compiler mappings. A zero here does not imply a complete browser CSS implementation.
 
 ## In the app
 
-Open **Discover → Browse BetterDiscord** to view test results. The manager matches the store ID, add-on type, source path and exact Git revision. The **Settings controls** filter includes 53 ordinary editors and 27 verified library-backed editors. The latter require the settings provider to initialize the original plugin class and render its panel. An installer prompt cannot qualify on its own. A separate startup label stays visible alongside this result. Imports remain disabled until you decide to enable them. A new revision, another source or a local edit needs a separate check.
+Open **Discover → Browse BetterDiscord** to view test results. The manager matches the store ID, add-on type, source path and exact Git revision. The **Settings controls** filter includes 54 ordinary editors and 28 verified library-backed editors. The latter require the settings provider to initialize the original plugin class and render its panel. An installer prompt cannot qualify on its own. A separate startup label stays visible alongside this result. Imports remain disabled until you decide to enable them. A new revision, another source or a local edit needs a separate check.
 
 ## Reproduce on Windows
 
@@ -27,6 +29,7 @@ From a source checkout with the [build prerequisites](../../README.md), run
 npm run build:desktop
 npm run community:check -- --fetch
 npm run community:check
+npm run community:check -- --paint
 ```
 
 The first check downloads the pinned files into `build/community`. It contacts only the public hosts in the index, refuses redirects and rejects changed bytes. Mutable CSS URLs can change or disappear. Keep a verified cache for repeatable runs. No network is needed to replay it. Pass `--cache PATH` or `--build-dir PATH` after `--` to use different snapshot or native build directories.
@@ -55,12 +58,12 @@ The [settings report](BETTERDISCORD_SETTINGS.tsv) records the store ID, name, so
 
 | One switch per eligible editor | Disabled | Running |
 | --- | ---: | ---: |
-| Retained the change | 36 | 9 |
-| No eligible switch | 29 | 14 |
+| Retained the change | 37 | 9 |
+| No eligible switch | 30 | 14 |
 | Reset after reopening | 11 | 3 |
 | Did not show the change | 4 | 1 |
 | Startup dialog remained open | 0 | 1 |
-| Total | 80 | 28 |
+| Total | 82 | 28 |
 
 A dash means that mode was ineligible. The columns overlap. A reset can mean that a plugin loads data only on startup or exits early when a Discord service is missing. A passed switch tells you about one interaction on that revision. Other controls and live behavior require independent verification.
 
