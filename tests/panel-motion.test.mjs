@@ -118,7 +118,20 @@ test('shared control roles match theme selectors without mutating class lists or
   const checks=[
     ['bp-menu-item','item'], ['bp-menu-separator','separator'], ['bp-dialog','modal'],
     ['bp-dialog-title','title'], ['bp-dialog-footer','footer'], ['bp-notice-action','button'],
-    ['bd-switch','switch'], ['bd-setting-note','description'], ['bp-tab-selected','selected']
+    ['bd-switch','switch'], ['bd-setting-note','description'], ['bp-tab-selected','selected'],
+    ['bd-button','button'],['bd-button-filled','lookFilled'],['bd-button-outlined','lookOutlined'],
+    ['bd-button-link','lookLink'],['bd-button-blank','lookBlank'],['bd-button-color-brand','colorBrand'],
+    ['bd-button-color-red','colorRed'],['bd-button-color-green','colorGreen'],
+    ['bd-button-color-yellow','colorYellow'],['bd-button-color-primary','colorPrimary'],
+    ['bd-button-color-white','colorWhite'],['bd-button-color-transparent','colorTransparent'],
+    ['bd-button-small','sizeSmall'],['bd-button-medium','sizeMedium'],['bd-button-large','sizeLarge'],
+    ['bd-button-tiny','sizeTiny'],['bd-button-icon','sizeIcon'],['bd-setting-name','label'],
+    ['bd-setting-selected','selected'],['bp-field-selected','selected'],['bd-setting-range','slider'],
+    ['bd-checkbox','checkbox'],['bd-radio-option','option'],['bd-settings-title','title'],
+    ['bd-setting-disabled','disabled'],['bd-notice-button','button'],['bd-notice-close','closeButton'],
+    ['bd-notice-content','content'],['bd-spinner','spinner'],['bp-dialog-body','content'],
+    ['bp-field-note','description'],['bp-notice-close','closeButton'],['bp-tabs','tabBar'],
+    ['bp-menu-search','searchBar'],['bp-tab','item'],['bp-input-button','button']
   ];
   const rules=checks.map(([,role])=>style.compile('.'+role+'__ab123'));
   const index=style.index([...rules,...Array.from({length:70},(_,i)=>style.compile('.other'+i))]);
@@ -136,6 +149,15 @@ test('shared control roles match theme selectors without mutating class lists or
     control.className='own';
     assert.equal(index(control).includes(rules[i]),false);
   }
+  control.className='bd-button bd-button-filled bd-button-color-brand';
+  const branded='.button_abc123.lookFilled_abc123.colorBrand_abc123';
+  assert.equal(style.query(branded)(control), true);
+  assert.equal(dom.query(branded)(control), false);
+  assert.equal(style.query('#app-mount '+branded)(control), true);
+  control.className='bd-button bd-button-outlined bd-button-color-brand';
+  assert.equal(style.query(branded)(control), false);
+  assert.equal(style.query('[class*="lookOutlined_"]')(control), true);
+  assert.equal(style.query('[class^="lookOutlined_"]')(control), false);
   control.className='bp-field-entry';
   for (const tag of ['INPUT','TEXTAREA','BUTTON']) {
     control.tagName=tag;
@@ -2122,4 +2144,95 @@ test('a selected popup range retains keyboard input after pointer leave and drop
   paint();
   ui.event(0,0,'right');
   assert.deepEqual(changes,['cancel',50,51]);
+});
+
+function scrollFixture(style = {}) {
+  const clicked = [], changed = [];
+  function node(tagName, style, children = [], props = {}) {
+    const item = { tagName, style, nodeType: 1, isConnected: true, childNodes: children, props,
+      contains(other) {
+        for (; other; other = other.parentNode) if (other === this) return true;
+        return false;
+      } };
+    for (const child of children) child.parentNode = item;
+    return item;
+  }
+  const rows = Array.from({ length: 6 }, (_, index) =>
+    node('BUTTON', { height: '30px', width: '140px' }, [], {
+      'aria-label': 'Row ' + index, onClick: () => clicked.push(index)
+    }));
+  const list = node('DIV', { width: '150px', height: '60px', overflowY: 'auto', ...style }, rows);
+  const footer = node('BUTTON', { height: '30px' }, [], { 'aria-label': 'Done', onClick: () => clicked.push(6) });
+  const root = node('DIV', {}, [list, footer, node('DIV', { height: '210px' })]);
+  const document = {
+    bpDialog: root, body: node('BODY', {}), head: { childNodes: [] },
+    [Symbol.for('betterphoenix.scroll')]: target => changed.push(target)
+  };
+  const panel = runInNewContext(source(layout), { document, window: { innerWidth: 800, innerHeight: 600 } },
+    { timeout: 1000 })(() => null);
+  const paint = () => panel.paint(320, false, '', 0, false, undefined, 180);
+  const names = () => Array.from(paint()[2], r => r[6]);
+  const key = (key, x = 10, y = 10) => panel.event(x, y, 'key:' + key);
+  return { rows, root, list, document, panel, paint, names, key, clicked, changed };
+}
+
+test('wheel scrolls only the pointed list, clips rows and chains at the boundary', () => {
+  const { list, names, panel, key, clicked, changed, paint } = scrollFixture();
+  assert.deepEqual(names(), ['Row 0', 'Row 1', 'Done']);
+  key('WheelDown');
+  const frame = paint();
+  assert.deepEqual(changed, [list]);
+  assert.deepEqual(Array.from(frame[2], h => [h[6], h[1], h[3]]),
+    [['Row 1', 0, 6], ['Row 2', 6, 36], ['Row 3', 36, 60], ['Done', 60, 90]]);
+  panel.event(15, 10, 'click');
+  panel.event(15, 64, 'click');
+  assert.deepEqual(clicked, [2, 6]);
+  key('WheelDown');
+  key('WheelDown');
+  assert.deepEqual(names(), ['Row 4', 'Row 5', 'Done']);
+  key('WheelDown');
+  assert.equal(paint()[2].at(-1)[1], 6);
+  key('WheelUp', 250, 12);
+  assert.equal(paint()[2].at(-1)[1], 60);
+  assert.equal(changed.length, 3);
+});
+
+test('keyboard reveals clipped rows before activation and respects contained scroll boundaries', () => {
+  const { rows, document, names, key, clicked, paint } = scrollFixture({ overscrollBehavior: 'contain' });
+  paint();
+  key('focus');
+  key('Tab');
+  key('Tab');
+  assert.equal(document.activeElement, rows[2]);
+  assert.deepEqual(names(), ['Row 1', 'Row 2', 'Done']);
+  key('Enter');
+  assert.deepEqual(clicked, [2]);
+  key('PageDown');
+  key('PageDown');
+  key('PageDown');
+  assert.deepEqual(names(), ['Row 4', 'Row 5', 'Done']);
+  key('PageDown');
+  assert.equal(paint()[2].at(-1)[1], 60);
+  key('Enter');
+  assert.deepEqual(clicked, [2]);
+  assert.deepEqual(names(), ['Row 2', 'Row 3', 'Done']);
+});
+
+test('theme scrollbars paint both colors, honor width and keep list input available when hidden', () => {
+  const { list, panel, key, changed } = scrollFixture();
+  list.className = 'fixture-list';
+  const draw = style => panel.paint(320, false, '.fixture-list{' + style + '}', 0, false, undefined, 180);
+  const bars = frame => Array.from(frame[1]).filter(op => op[0] === 0 &&
+    (op[5] === 0xff123456 || op[5] === 0xff789abc));
+  const rule = 'overflow: hidden auto; scrollbar-color: #123456 #789abc; overscroll-behavior: auto contain;';
+  const colored = bars(draw(rule + 'scrollbar-width: thin;'));
+  assert.deepEqual(colored.map(op => [op[3], op[4], op[5]]), [[3, 60, 0xff789abc], [3, 20, 0xff123456]]);
+  assert.equal(bars(draw(rule + 'scrollbar-width: none;')).length, 0);
+  key('WheelDown');
+  assert.deepEqual(changed, [list]);
+  const scrolled = bars(draw(rule));
+  assert.equal(scrolled[1][3], 4);
+  assert.ok(scrolled[1][2] > colored[1][2]);
+  assert.equal(bars(draw('scrollbar-color: #123456 invalid;')).length, 0);
+  assert.equal(bars(draw('')).length, 0);
 });

@@ -79,6 +79,12 @@ The v0.1.46 Windows compiler was tested on the unchanged DTM-16 entry and its 2,
 
 A development build on Phoenix 2.0.101321 used two Quick CSS rules to draw edges on the current page and a text field. All 24 control checks found both targets. The manager averaged 0.129% of one logical core and 3.86 MiB median private memory over 302 seconds after a 60-second warmup. This reading includes the Windows accessibility queries. The sampler counted 5,589,528 bytes of process writes. That counter includes communication between processes and cannot establish how much data reached disk. This run excluded Discord and did not use a paired stock baseline.
 
+## December 16 worker and CSS checks
+
+The v0.1.55 development build at [917ef34](https://github.com/Ludoonus/BetterPhoenix/commit/917ef34f67de6c71297b0bf1bbfc4f13a5ddfe4b) ran 100 fresh original player settings runtimes on a private Windows desktop in 3,600.019 seconds. The test reported zero hidden frames. The first and last samples both had nine USER objects and three GDI objects. Handles moved from 233 to 225 and private bytes from 7,442,432 to 7,364,608. These measurements cover worker teardown before the subsequent editor and scrollbar changes. They leave combined client overhead and display latency open.
+
+For a separate selector comparison, the translated Novum sheet supplied 583 selectors. On 15 representative elements the [class fragment index](../native/plugins/compat/selectors.inc) reduced candidate checks from 6,292 to 453, preserving all six matches in order. These are counts for a synthetic element list. The native test form is different. It matched five selectors in both builds. The [regression test](../tests/dom-mutations.test.mjs) compares indexed results with a complete scan after changing attributes, tag names and native roles.
+
 ## Published v0.1.44 settings soak
 
 The native test executable built from the same sources as the [published v0.1.44 archive](https://github.com/Ludoonus/BetterPhoenix/releases/tag/v0.1.44) ran 100 fresh JavaScript runtimes with the original player settings in a private Windows desktop. Over 3,600.020 seconds the test opened, hid, restored and dismissed 100 sessions and reported zero frames while hidden. Sample 1 used 233 handles, nine USER objects, three GDI objects and 6,950,912 private bytes. Sample 100 used 225 handles, nine USER objects, three GDI objects and 6,897,664 private bytes.

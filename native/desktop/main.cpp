@@ -519,8 +519,14 @@ public:
         publishThemes();
         const bool enabled=std::any_of(pluginList_.begin(),pluginList_.end(),
             [](const auto& plugin){return plugin.available && plugin.enabled;});
-        if (recovery_.begin(workspace_,options_.safeMode,enabled)) plugins_.startEnabled();
-        else page_=2;
+        if (recovery_.begin(workspace_,options_.safeMode,enabled)) {
+            if (enabled) {
+                plugins_.startEnabled();
+                // Foreground shortcuts can run before the first visit to Plugins.
+                // Keep start failures and newly started dependencies in sync too.
+                pluginList_=plugins_.currentPlugins();
+            }
+        } else page_=2;
         bp::startup::mark(bp::startup::Phase::launch);
     }
     ~App() {
@@ -570,7 +576,10 @@ public:
         SetTimer(hwnd_, kStatusTimer, 1000, nullptr);
         if (options_.quitAfterMs) SetTimer(hwnd_, kQuitTimer, options_.quitAfterMs, nullptr);
         updateNativeStatus();
-        if (page_ == 2) refreshPlugins();
+        if (page_ == 2) {
+            readModuleStatus();
+            refreshPlugins({},false);
+        }
         if (!options_.importImage.empty()) importImage(options_.importImage);
         else if (!theme_.wallpaperAsset.empty()) loadCurrentImage();
         else scanClients();
@@ -586,6 +595,7 @@ public:
         MSG message{};
         while (GetMessageW(&message, nullptr, 0, 0) > 0) {
             if (!message.hwnd && message.message==bp::addon::Channel::controlsChanged) {
+                handleDraftReview();
                 applyPageRequest();
                 applyThemeRequests();
                 continue;
@@ -4784,6 +4794,7 @@ private:
                 updateNativeStatus(); checkConnect(); startInstalled(); maybeCheckUpdates();
                 if (configuration_ && !configuration_->healthy(hwnd_))
                     endConfiguration(L"The settings editor stopped responding. The plugin is still off.");
+                handleDraftReview();
                 auto warning = plugins_.stopTimedOut();
                 syncPluginColors();
                 applyPageRequest();

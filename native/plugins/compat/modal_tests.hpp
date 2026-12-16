@@ -277,6 +277,78 @@ inline bool betterDiscordDialogs(HWND client, const fs::path& workspace) {
         return state("shared dialog cancellation");
     std::puts("PASS shared Webpack controls open, deduplicate, confirm and escape through native dialogs");
 
+    // Wheel input arrives in screen pixels. A long list inside a short dialog
+    // supplies its own bounds and scroll ref; the footer stays in place.
+    for (const auto scale:{96u,144u}) {
+        dpi=scale;
+        const auto ready=runtime.debugRun(R"JS((() => {
+            const list=BdApi.Webpack.getByKeys("ScrollerThin","ScrollerAuto","ScrollerNone");
+            const style=BdApi.Webpack.getByKeys("thin","scrollerBase","fade");
+            if (!list || !style) return "modules";
+            const h=BdApi.React.createElement;
+            globalThis.scrollRef=BdApi.React.createRef();
+            globalThis.scrollValues=[];
+            globalThis.listClicks=[];
+            const rows=Array.from({length:6},(_,i)=>h("button",{
+                key:i,id:"row"+i,style:{display:"block",padding:0,margin:0,width:152,height:30,
+                    backgroundColor:i%2 ? "#394456" : "#18386a",border:"none",boxSizing:"border-box"},
+                onClick:()=>listClicks.push(i)
+            },"Option "+i));
+            openTest(h(list.ScrollerThin,{ref:scrollRef,onScroll:e=>scrollValues.push(e.currentTarget.scrollTop),
+                style:{width:160,height:60,padding:0,border:"none",margin:0}},...rows));
+            return "ready";
+        })())JS");
+        if (ready!="ready" || !centeredDialog(runtime,client,MulDiv(440,scale,96),r))
+            return state("scroll module or dialog");
+        const auto metrics=[&] {
+            return runtime.debugRun(R"JS((() => {
+                const api=scrollRef.current, node=api?.getScrollerNode(), s=api?.getScrollerState();
+                if (!node || !s) return "ref";
+                return [node.clientHeight,s.offsetHeight,s.scrollHeight,s.scrollTop,
+                    node.getBoundingClientRect().y-document.getElementById("row0").getBoundingClientRect().y,
+                    api.isScrolledToTop(),api.isScrolledToBottom(),scrollValues.join("/"),listClicks.join("/")].join(",");
+            })())JS");
+        };
+        const auto expect=[&](const char* expected) {
+            const auto actual=metrics();
+            if (actual==expected) return true;
+            std::printf("FAIL viewport dpi=%u expected=%s got=%s\n",scale,expected,actual.c_str());
+            return false;
+        };
+        if (!expect("60,60,180,0,0,true,false,,")) return false;
+        const auto position=runtime.debugRun(R"JS((() => {
+            const box=scrollRef.current.getScrollerNode().getBoundingClientRect();
+            return Math.floor(box.x+100)+","+Math.floor(box.y+24);
+        })())JS");
+        int x{},y{};
+        if (sscanf_s(position.c_str(),"%d,%d",&x,&y)!=2) return state("scroll position");
+        x=MulDiv(x,scale,96);
+        y=MulDiv(y,scale,96);
+        POINT cursor{x,y};
+        const auto inputPanel=runtime.keyboardPanel();
+        if (!ClientToScreen(inputPanel,&cursor)) return state("scroll screen");
+        for (int i=0;i<2;++i)
+            SendMessageW(inputPanel,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA/2),MAKELPARAM(cursor.x,cursor.y));
+        runtime.tick();
+        if (!expect("60,60,180,54,54,false,false,54,") ||
+            !clickPanel(runtime,client,x,y) || !expect("60,60,180,54,54,false,false,54,2"))
+            return false;
+        runtime.debugRun("scrollRef.current.scrollToBottom();true");
+        runtime.tick();
+        if (!expect("60,60,180,120,120,false,true,54/120,2")) return false;
+        runtime.debugRun("scrollRef.current.scrollIntoViewNode({node:document.getElementById('row1')});true");
+        runtime.tick();
+        if (!expect("60,60,180,30,30,false,false,54/120/30,2")) return false;
+        runtime.debugRun("{const view=scrollRef.current.getScrollerNode();view.scrollTo({top:38});view.scrollBy(0,-60)}true");
+        runtime.tick();
+        if (!expect("60,60,180,0,0,true,false,54/120/30/0,2")) return false;
+        dialogKey(runtime,VK_ESCAPE);
+        if (runtime.debugRun("scrollRef.current===null")!="true" || dialogShade(client))
+            return state("scroll ref teardown");
+    }
+    dpi=96;
+    std::puts("PASS nested native list wheel, geometry, click, scroll ref, event delivery and release at 100% and 150%");
+
     runtime.debugRun("openTest('Stop without accepting'); BdApi.UI.alert('Nested','Stop both')");
     if (!centeredDialog(runtime,client,440,r)) return false;
     ShowWindow(client,SW_HIDE);
@@ -284,7 +356,7 @@ inline bool betterDiscordDialogs(HWND client, const fs::path& workspace) {
     if (runtime.overlayVisible() || dialogShade(client)) return state("hidden");
     ShowWindow(client,SW_SHOWNOACTIVATE);
     if (!centeredDialog(runtime,client,440,r) || !runtime.invokeLifecycle("stop") ||
-        runtime.debugRun("!document.bpDialog && !document.body.firstChild && document.head.childNodes.length===0 && events.length===10")!="true")
+        runtime.debugRun("!document.bpDialog && !document.body.firstChild && document.head.childNodes.length===0 && events.length===14 && events.slice(10).join()==='cancel,close,cancel,close'")!="true")
         return state("shutdown");
     runtime.stop();
     if (dialogShade(client) || panelFor(client)) return false;

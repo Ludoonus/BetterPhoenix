@@ -1281,6 +1281,20 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             bytes[block.tier]+=block.css.size();
         }
         for (const auto tier:{generatedStyle,detailStyle,artworkStyle}) {
+            // Try lossless compaction before dropping an entire decoration
+            // group. Only these deferred blocks own their storage. Regular
+            // rules and the offsets used by the inspector remain unchanged.
+            if (!omit[tier] && counts[regularStyle]+counts[tier]<=maxPanelSelectors &&
+                bytes[regularStyle]+bytes[tier]>maxPanelCssBytes) {
+                for (auto& block:pending) {
+                    if (block.tier!=tier || !enabled[block.group]) continue;
+                    const auto pos=block.css.find_last_not_of("}\n");
+                    if (pos!=block.css.npos && block.css[pos]==';') {
+                        block.css.erase(pos,1);
+                        --bytes[tier];
+                    }
+                }
+            }
             if (omit[tier] || counts[regularStyle]+counts[tier]>maxPanelSelectors ||
                 bytes[regularStyle]+bytes[tier]>maxPanelCssBytes) {
                 omit[tier]=true;

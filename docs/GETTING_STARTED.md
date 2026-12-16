@@ -12,7 +12,7 @@ Download the precompiled Windows app, extract it, and open BetterPhoenix. See [C
 
 Choose **Find** or press **Ctrl+K** with focus inside BetterPhoenix. Type a setting or an add-on name. Use **↑** and **↓** to choose a match, then **Enter** to open it. For installed plugins and themes this selects the item and leaves its enabled state alone. To open an installed plugin’s editor directly, select its result and choose **Configure…** or press **Ctrl+Enter**. A disabled plugin prompts before running any code. Declining returns to **Plugins** with that plugin selected. **Esc** or **Back** returns to your previous control and preserves unsaved Quick CSS. On a narrow pane, open Find to reach the data folder.
 
-For a running plugin, type **open draft** or **local commands** to find the actions it currently offers. Choose a result and press **Enter**. A draft opens a local input window. A command list lets you choose a command and fill in its arguments before selecting **Run locally**. Searching alone never runs a command. If you disable the plugin its actions disappear.
+For a running plugin, type **open draft** or **local commands** to find the actions it currently offers. Choose a result and press **Enter**. A draft opens a local input window. A command list lets you choose a command and fill in its arguments before selecting **Run locally**. Searching alone never runs a command. If you disable the plugin its actions disappear. To start from a Phoenix field, [allow a selection shortcut](LOCAL_PLUGINS.md#review-selected-text) in **Plugins → Details**. You can review an edit before replacing a fully selected line.
 
 After two characters, Find also searches the included catalog index. Try **bd permissions viewer**, **radial-status** or **vc copy user urls**. Check the source and the test result at the bottom. Typing stays offline. **View catalog** can fetch the current BetterDiscord list or the pinned Vencord archive. A verified local Vencord copy works offline. If the item has disappeared, search again. [Review and install](#browse-add-ons) is a separate step. Imports start disabled.
 
@@ -230,7 +230,19 @@ Look for a thicker mint track on the player. Change `range` to `text` and save a
 
 A theme can limit a plugin’s children to their parent with [overflow clipping](VENCORD_COMPAT.md#keep-content-inside-a-plugin-panel). If you see content extending past a panel, use **Quick CSS → Details** to find the containing element. Try `overflow: hidden;` on that container. Choose **Save and apply**. Delete the rule and save again to restore the plugin’s own styles.
 
-This affects the contents of the plugin. It does not reserve room in Discord’s channel list.
+For a long list inside a plugin, select its container in **Quick CSS → Details**. Replace `.my-list` with the container’s class. A height limit gives the contents a reason to scroll.
+
+~~~css
+.my-list {
+  max-height: 240px;
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #899dfa #212431;
+}
+~~~
+
+The wheel scrolls the list under the pointer. With the list focused, try **Tab**, **Page Up** and **Page Down**. Remove `overscroll-behavior-y: contain` to let the parent scroll at the end of the list. These styles affect plugin content only. Space in Discord’s channel list is unchanged.
 
 ### Arrange plugin controls
 

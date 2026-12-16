@@ -2,6 +2,7 @@
 // Loaded on first access to React, in the same worker as the original plugin.
 import * as React from "react";
 import { statusSurfaces } from "./status-surfaces";
+import { scrollClasses, scrollerBindings } from "./scrollers";
 import { createMenus } from "./bd-menu";
 import { spacing } from "./spacing";
 import { showNotice, showNotification, clearNotices } from "./notices";
@@ -68,6 +69,7 @@ export function load(installEventHandler = true) {
     const margins = surfaces ? spacing() : undefined;
     if (surfaces) {
         surfaces.modules.push(menus.module, menus.fields, ["menu-components", menus.components], ["spacing", margins.names, spacing],
+            ["scroll-classes", scrollClasses], ["scrollers", scrollerBindings()],
             ["typography", { E:Components.Text }, Components.Text],
             ["buttons", { Button:Components.Button }, Components.Button],
             ["flex", { Flex:Components.Flex }, Components.Flex],

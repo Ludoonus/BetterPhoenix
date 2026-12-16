@@ -146,7 +146,7 @@ R"STYLE(    const declarationsByView=new WeakMap();
         "padding paddingLeft paddingRight paddingTop paddingBottom margin marginLeft marginRight marginTop marginBottom "+
         "paddingBlock paddingInline paddingBlockStart paddingBlockEnd paddingInlineStart paddingInlineEnd "+
         "marginBlock marginInline marginBlockStart marginBlockEnd marginInlineStart marginInlineEnd "+
-        "fontSize fontWeight lineHeight letterSpacing textAlign textTransform textOverflow overflow pointerEvents zIndex flex flexDirection alignItems "+
+        "fontSize fontWeight lineHeight letterSpacing textAlign textTransform textOverflow overflow overflowX overflowY overscrollBehavior overscrollBehaviorY scrollbarWidth scrollbarColor pointerEvents zIndex flex flexDirection alignItems "+
         "justifyContent gap filter").split(" "));
     class CSSStyleDeclaration {
         constructor(node,computed=false) {

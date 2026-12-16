@@ -5,6 +5,9 @@
 #include <uiautomation.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <array>
+#include <bcrypt.h>
+#include "../plugins/draft_request.hpp"
 #include <chrono>
 #include <cwctype>
 #include <future>
@@ -15,18 +18,64 @@
 
 namespace bp::selected_text {
 using Microsoft::WRL::ComPtr;
-inline constexpr unsigned limit=2000;
+inline constexpr unsigned limit=static_cast<unsigned>(compat::draftLimit);
+// A reviewed edit is bound to a public automation element and the exact
+// selected value. Keep only a digest for the later comparison.
+struct Destination {
+    std::array<int,64> id{};
+    size_t length{};
+    std::array<UCHAR,32> digest{};
+    bool operator==(const Destination&) const = default;
+    explicit operator bool() const { return length!=0; }
+};
+inline Destination destination(IUIAutomationElement* target,IUIAutomationTextPattern* pattern,
+                               IUIAutomationTextRange* selected,std::wstring_view text) {
+    if (!compat::draftLine(text)) return {};
+    CONTROLTYPEID role{};
+    ComPtr<IUIAutomationValuePattern> value;
+    BOOL readOnly=TRUE;
+    if (FAILED(target->get_CurrentControlType(&role)) || role!=UIA_EditControlTypeId ||
+        FAILED(target->GetCurrentPatternAs(UIA_ValuePatternId,IID_PPV_ARGS(&value))) || !value ||
+        FAILED(value->get_CurrentIsReadOnly(&readOnly)) || readOnly) return {};
+    // Compare ranges without retrieving the rest of the document. A partial
+    // selection remains usable by a local draft, with no return capability.
+    ComPtr<IUIAutomationTextRange> all;
+    BOOL same=FALSE;
+    if (FAILED(pattern->get_DocumentRange(&all)) || !all ||
+        FAILED(selected->Compare(all.Get(),&same)) || !same) return {};
+    struct RuntimeId {
+        SAFEARRAY* ids{};
+        ~RuntimeId() { if (ids) SafeArrayDestroy(ids); }
+    } identity;
+    Destination out;
+    if (FAILED(target->GetRuntimeId(&identity.ids)) || !identity.ids ||
+        SafeArrayGetDim(identity.ids)!=1 || SafeArrayGetElemsize(identity.ids)!=sizeof(int)) return {};
+    LONG low{},high{};
+    if (FAILED(SafeArrayGetLBound(identity.ids,1,&low)) || FAILED(SafeArrayGetUBound(identity.ids,1,&high)) ||
+        low!=0 || high<1 || static_cast<size_t>(high)>=out.id.size()) return {};
+    for (LONG i=0;i<=high;++i)
+        if (FAILED(SafeArrayGetElement(identity.ids,&i,&out.id[static_cast<size_t>(i)]))) return {};
+    out.length=static_cast<size_t>(high)+1;
+    if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,
+                   reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(text.data())),
+                   static_cast<ULONG>(text.size()*sizeof(wchar_t)),
+                   out.digest.data(),static_cast<ULONG>(out.digest.size()))<0) return {};
+    return out;
+}
+
 enum class State { available, empty, unsupported, invalid, changed };
 struct Result {
     State state=State::unsupported;
     std::wstring text;
+    Destination target{};
     Result()=default;
     Result(State status):state(status) {}
-    Result(Result&& other) noexcept :state(other.state),text(std::move(other.text)) {}
+    Result(Result&& other) noexcept :state(other.state),text(std::move(other.text)),target(std::exchange(other.target,{})) {}
     Result& operator=(Result&& other) noexcept {
         if (this!=&other) {
             if (!text.empty()) SecureZeroMemory(text.data(),text.size()*sizeof(wchar_t));
             state=other.state;
+            target=std::exchange(other.target,{});
             text=std::move(other.text);
         }
         return *this;
@@ -61,7 +110,7 @@ inline Result validate(std::wstring_view value) {
 }
 
 // A foreground shortcut may supply one explicit selection. No fallback to
-// the clipboard, the document range, an edit value, or neighboring elements.
+// the clipboard, document text, an edit value or neighboring elements.
 inline bool current(HWND window,DWORD pid) {
     DWORD owner{};
     return window && pid && GetForegroundWindow()==window && !IsIconic(window) &&
@@ -131,6 +180,8 @@ inline Result read(HWND window,DWORD pid,ULONGLONG expires) {
     } raw;
     if (FAILED(selected->GetText(limit+1,&raw.value))) return State::unsupported;
     if (!raw.value) return State::empty;
+    auto result=validate({raw.value,SysStringLen(raw.value)});
+    if (result.state==State::available) result.target=destination(target.Get(),pattern.Get(),selected.Get(),result.text);
     auto other=range();
     BOOL same{};
     ComPtr<IUIAutomationElement> now;
@@ -138,7 +189,33 @@ inline Result read(HWND window,DWORD pid,ULONGLONG expires) {
         FAILED(api->GetFocusedElement(&now)) || !now ||
         FAILED(api->CompareElements(target.Get(),now.Get(),&same)) || !same ||
         !field(api.Get(),root.Get(),now.Get(),pid) || !valid()) return State::changed;
-    return validate({raw.value,SysStringLen(raw.value)});
+    return result;
+}
+
+// Only the manager calls this after a second native confirmation and a
+// fresh read. WM_CHAR goes to the verified Phoenix window. No key presses,
+// clipboard, global input queue or simulated Enter are involved.
+enum class Edit { changed, interrupted, entered };
+inline DWORD lastInput() {
+    LASTINPUTINFO stamp{sizeof(stamp)};
+    return GetLastInputInfo(&stamp) ? stamp.dwTime : 0;
+}
+inline Edit replace(HWND window,DWORD pid,const Destination& original,const Result& fresh,
+                    std::wstring_view proposal,DWORD input,ULONGLONG deadline) {
+    if (!original || fresh.state!=State::available || original!=fresh.target ||
+        !compat::draftLine(proposal) || fresh.text==proposal || !input) return Edit::changed;
+    const auto ok=[&] {
+        return GetTickCount64()<deadline && current(window,pid) && lastInput()==input &&
+            !(GetAsyncKeyState(VK_CONTROL)&0x8000) && !(GetAsyncKeyState(VK_MENU)&0x8000) &&
+            !(GetAsyncKeyState(VK_LWIN)&0x8000) && !(GetAsyncKeyState(VK_RWIN)&0x8000);
+    };
+    if (!ok()) return Edit::changed;
+    for (const auto unit:proposal) {
+        DWORD_PTR reply{};
+        if (!ok() || !SendMessageTimeoutW(window,WM_CHAR,unit,1,
+              SMTO_BLOCK|SMTO_ABORTIFHUNG|SMTO_ERRORONEXIT,100,&reply)) return Edit::interrupted;
+    }
+    return Edit::entered;
 }
 
 // Keep COM calls off the window thread. An expired request retains no app

@@ -252,10 +252,20 @@ R"DOM(    const element = {
             Object.defineProperty(rects,"item",{value(index){return this[index]??null;}});
             return rects;
         },
+        get scrollTop() { return boxOf(this)?.viewport?.top??0; },
+        set scrollTop(value) { scrollByAmount(this,undefined,value,false); },
+        get scrollLeft() { return boxOf(this)?.viewport?.left??0; },
+        set scrollLeft(value) { scrollByAmount(this,value,undefined,false); },
+        get scrollHeight() { const v=boxOf(this)?.viewport; return v ? Math.ceil(v.page+v.limit) : this.clientHeight; },
+        get scrollWidth() { const v=boxOf(this)?.viewport; return v ? Math.ceil(v.width+v.limitX) : this.clientWidth; },
+        scroll(x,y) { scrollByAmount(this,x,y,false); },
+        scrollTo(x,y) { scrollByAmount(this,x,y,false); },
+        scrollBy(x,y) { scrollByAmount(this,x,y,true); },
+        scrollIntoView(options) { bringIntoView(this,options); },
         get offsetWidth() { return Math.round(boxOf(this)?.w??0); },
         get offsetHeight() { return Math.round(boxOf(this)?.h??0); },
-        get clientWidth() { return this===document.body ? window.innerWidth : this.offsetWidth; },
-        get clientHeight() { return this===document.body ? window.innerHeight : this.offsetHeight; },
+        get clientWidth() { return this===document.body ? window.innerWidth : Math.round(boxOf(this)?.viewport?.width??this.offsetWidth); },
+        get clientHeight() { return this===document.body ? window.innerHeight : Math.round(boxOf(this)?.viewport?.page??this.offsetHeight); },
         get textContent() {
             if (this.nodeType===3) return this.data;
             const children=this.childNodes;
@@ -678,6 +688,7 @@ R"DOM(    const styles = new Map();
         scope, createTooltip, shortcut, updateWindow,
         installImageDecoder(decoder) { decodeLocal=decoder; },
         installAudio(provider) { audioFor=provider; },
+        installRepaint(request) { invalidatePanel=request; },
         installCanvas(provider) { getCanvas=provider; },
         bitmap(image) { return imageState.get(image)?.bitmap?.(); },
         activate(plugin) {

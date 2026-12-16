@@ -489,6 +489,9 @@ try {
       if (!reviewed.stdout.includes('PASS native field reader delivers focus changes without a polling timer') ||
           !reviewed.stdout.includes('PASS native field discovery, cached bounds, focus, password, hidden and disabled exclusion') ||
           !reviewed.stdout.includes('PASS foreground text selection, password exclusion, full preview, cancel and consent') ||
+          !reviewed.stdout.includes('PASS reviewed edit field identity, changed text, partial, control, input, cancel and explicit confirmation') ||
+          !reviewed.stdout.includes('PASS original startup draft available before opening Plugins without a rescan') ||
+          !reviewed.stdout.includes('PASS original plugin offers one explicitly edited selection to the native manager') ||
           !reviewed.stdout.includes('PASS reviewed selection reached an original packaged draft, rejected duplicates and retired'))
         throw Error('The reviewed text did not reach the packaged draft worker.');
       console.log(reviewed.stdout.trim());

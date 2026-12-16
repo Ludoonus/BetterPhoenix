@@ -116,6 +116,20 @@ export function createLocalDraft(host, { partial, edit, send }) {
         if (!host.renderFields && row.fields?.length) host.clearFields?.(row);
         const transform = !!(bindings.events || host.previewDraft);
         const output = transform ? row.result : row.text;
+        const canReturn = row.review && output && output !== row.original && !row.pending;
+        const singleLine = canReturn && output.length <= 2000 &&
+            !/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/.test(output) && !!output.trim();
+        function review() {
+            if (!singleLine || row !== current || !row.review || row.pending ||
+                output !== (transform ? row.result : row.text)) return;
+            if (row.review(output)) {
+                row.review = undefined;
+                onClose();
+            } else {
+                row.error = "Could not start the review. Copy the result or select the text again.";
+                row.redraw();
+            }
+        }
         // Pass the same actions as the footer. Upstream prepends its own controls to this row.
         const actions = row.actions = [];
         if (transform && edit) actions.push({ text:"Preview edit",
@@ -172,12 +186,20 @@ export function createLocalDraft(host, { partial, edit, send }) {
                 <p>{row.text === row.result ? "No changes" : "Result"}</p>
                 <TextArea aria-label="Preview result" readOnly value={row.result} style={inputStyle} />
             </div>}
+            {row.review && <div style={{ display:"flex", alignItems:"center", gap:10, marginTop:12 }}>
+                <span style={{ flex:1, fontSize:13, lineHeight:"17px" }}>
+                    {canReturn && !singleLine ? "Use one line of up to 2,000 characters." :
+                        "Review the change before replacing the selected text. Nothing is sent."}
+                </span>
+                <button className="bp-dialog-action" disabled={!singleLine} onClick={review}>Review edit</button>
+            </div>}
         </Modal>;
     }
     function release(row) {
         if (current !== row) return;
         current = undefined;
         host.clearFields?.(row);
+        row.review = row.original = undefined;
         row.text = "";
         row.result = row.caret = row.reply = undefined;
         notify(row);
@@ -188,9 +210,10 @@ export function createLocalDraft(host, { partial, edit, send }) {
             finally { bindings.root?.remove(); }
         }
     }
-    function open(_, { channel, reviewedText = "" }) {
+    function open(_, { channel, reviewedText = "", reviewDraft }) {
         if (current) throw Error("A local draft is already open.");
         const row = current = {
+            review:reviewDraft, original:reviewDraft ? reviewedText : undefined,
             // A late callback from a closed dialog must never reach its replacement.
             channel:{ ...channel, id:channel.id + "-" + ++session }, text:reviewedText, revision:0,
             editorRef:{ current:{ props:{maxCharacterCount:limit}, state:{focused:false} } }

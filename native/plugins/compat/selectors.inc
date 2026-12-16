@@ -61,7 +61,23 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false, active=(
         ["bp-dialog-footer","bp-footer"], ["bp-dialog-close","bp-closeButton"],
         ["bp-dialog-action","bp-button"], ["bp-notice-action","bp-button"],
         ["bp-tab-selected","bp-selected"], ["bd-radio-selected","bp-selected"],
-        ["bd-switch","bp-switch"], ["bd-setting-note","bp-description"]
+        ["bd-switch","bp-switch"], ["bd-setting-note","bp-description"],
+        ["bd-button","bp-button"],["bd-button-filled","bp-lookFilled"],
+        ["bd-button-outlined","bp-lookOutlined"],["bd-button-link","bp-lookLink"],
+        ["bd-button-blank","bp-lookBlank"],["bd-button-color-brand","bp-colorBrand"],
+        ["bd-button-color-red","bp-colorRed"],["bd-button-color-green","bp-colorGreen"],
+        ["bd-button-color-yellow","bp-colorYellow"],["bd-button-color-primary","bp-colorPrimary"],
+        ["bd-button-color-white","bp-colorWhite"],["bd-button-color-transparent","bp-colorTransparent"],
+        ["bd-button-small","bp-sizeSmall"],["bd-button-medium","bp-sizeMedium"],
+        ["bd-button-large","bp-sizeLarge"],["bd-button-tiny","bp-sizeTiny"],
+        ["bd-button-icon","bp-sizeIcon"],["bd-setting-name","bp-label"],
+        ["bd-setting-selected","bp-selected"],["bp-field-selected","bp-selected"],
+        ["bd-setting-range","bp-slider"],["bd-checkbox","bp-checkbox"],["bd-radio-option","bp-option"],
+        ["bd-settings-title","bp-title"],["bd-setting-disabled","bp-disabled"],
+        ["bd-notice-button","bp-button"],["bd-notice-close","bp-closeButton"],
+        ["bd-notice-content","bp-content"],["bd-spinner","bp-spinner"],["bp-dialog-body","bp-content"],
+        ["bp-field-note","bp-description"],["bp-notice-close","bp-closeButton"],["bp-tabs","bp-tabBar"],
+        ["bp-menu-search","bp-searchBar"],["bp-tab","bp-item"],["bp-input-button","bp-button"]
     ]) : null;
     function componentRole(name,tag) {
         if (!controlRoles) return;
@@ -98,17 +114,20 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false, active=(
         return cached.tokens;
     }
 
-    // Each entry has at most one mandatory key. Anything without a safe
-    // key (including :is(), :not() and attributes) stays in the common set.
+    // Each entry has at most one mandatory key. Never extract a required
+    // key from an optional branch or a negation. A class substring can
+    // narrow the search, but the complete selector still decides the match.
     // Only cache the candidates. State, ancestry and attributes stay live.
     function index(entries) {
         // Even a modest form can have hundreds of elements. Only tiny
         // rule sets are cheaper to scan than to look up by mandatory key.
         if (entries.length<8) return () => entries;
         const byKey=new Map(), common=[], cache=new WeakMap();
+        let fragments=false;
         for (const entry of entries) {
             if (!entry.key) { common.push(entry); continue; }
             const key=roleKey(entry.key);
+            if (key[0]==="@") fragments=true;
             if (!byKey.has(key)) byKey.set(key,[]);
             byKey.get(key).push(entry);
         }
@@ -117,9 +136,13 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false, active=(
         return node=>{
             const {id,tagName}=node, className=styleClasses(node);
             const isRoot=hostStyles && node===root();
+            // React can supply props.className before the element property
+            // changes. Attribute selectors use the actual attribute value.
+            const raw=fragments ? attribute(node,"class") : null;
             const prior=cache.get(node);
-            if (prior && prior.id===id && prior.className===className && prior.tagName===tagName && prior.isRoot===isRoot)
-                return prior.items;
+            if (prior && prior.id===id && prior.className===className && prior.raw===raw &&
+                prior.tagName===tagName && prior.isRoot===isRoot) return prior.items;
+            if (raw && raw.length>1024) return entries;
             let items;
             const add=key=>{
                 const group=byKey.get(key);
@@ -134,9 +157,18 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false, active=(
                     for (const key of new Set(tokens.map(t=>roleKey("."+t)))) add(key);
                 } else for (const token of tokens) add("."+token);
             }
+            if (fragments) {
+                // Preserve source order and visit a rule at most once even
+                // when the same fragment occurs repeatedly or as an alias.
+                const seen=new Set();
+                if (raw) for (let i=0;i+3<=raw.length;i++) seen.add(raw.slice(i,i+3));
+                if (className) for (const token of classTokens(node,className))
+                    if (token.startsWith("bp-") && token.length>=6) seen.add(token.slice(3,6));
+                for (const fragment of seen) add("@"+fragment);
+            }
             if (items) items.sort((a,b)=>order.get(a)-order.get(b));
             else items=common;
-            cache.set(node,{id,className,tagName,isRoot,items});
+            cache.set(node,{id,className,raw,tagName,isRoot,items});
             return items;
         };
     }
@@ -187,7 +219,7 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false, active=(
         const prefix=hostStyles && key==="class" && (op==="^=" || op==="*=") &&
             /^([A-Za-z][A-Za-z0-9]*)_{1,2}$/.exec(expected);
         const alias=prefix && "bp-"+prefix[1];
-        return node => {
+        const test=node => {
             if (alias) {
                 const tokens=classTokens(node);
                 if (op==="^=" ? fold(tokens[0]??"")===alias ||
@@ -205,6 +237,12 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false, active=(
             if (op === "~=") return actual.split(/\s+/).includes(expected);
             return actual.includes(expected);
         };
+        // Every positive comparison needs this literal, including a CSS
+        // module prefix mapped to a host role. Short and case-insensitive
+        // comparisons remain in the general path.
+        if (hostStyles && key==="class" && op && flag?.toLowerCase()!=="i" &&
+            (prefix ? prefix[1] : expected).length>=3) test.key="@"+expected.slice(0,3);
+        return test;
     }
 
     // Only split commas outside functions and quoted attribute values.
@@ -374,6 +412,7 @@ R"selectors(    function sequence(expr) {
                     } else if (token[0]==="[") {
                         const check=attributeTest(token);
                         if (!check) return null;
+                        if (!key && check.key) key=check.key;
                         score+=1024;
                         checks.push(check);
                     } else if (token[0]===":") {

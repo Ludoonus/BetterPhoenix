@@ -18,7 +18,7 @@ namespace bp::addon {
 // identity before launch and updates the client window only on status changes.
 // This is fault containment, not a sandbox for arbitrary native code.
 struct Channel {
-    static constexpr DWORD version=26;
+    static constexpr DWORD version=27;
     // A thread wakeup carries no data. The manager reads only validated
     // bounded records. Its normal status check recovers any lost wake.
     static constexpr UINT paletteChanged=WM_APP+74;
@@ -179,6 +179,48 @@ struct Channel {
         DWORD revision, action;
         char id[1025];
     } proposals[8];
+
+    // One bounded proposal, consumed once by the trusted manager. No target
+    // window, selection identity or UI Automation interface enters the worker.
+    volatile LONG draftState;
+    DWORD draftTicket;
+    ULONGLONG draftAt;
+    wchar_t draftLine[compat::draftLimit+1];
+    bool proposeDraft(DWORD ticket,std::wstring_view text) {
+        if (!ticket || settingsOnly || !resolve() || !managerThread || !compat::draftLine(text) ||
+            InterlockedCompareExchange(&draftState,writing,idle)!=idle) return false;
+        draftTicket=ticket;
+        draftAt=GetTickCount64();
+        std::copy(text.begin(),text.end(),draftLine);
+        draftLine[text.size()]=0;
+        InterlockedExchange(&draftState,pendingReview);
+        if (PostThreadMessageW(managerThread,controlsChanged,0,0)) return true;
+        if (InterlockedCompareExchange(&draftState,writing,pendingReview)==pendingReview) {
+            SecureZeroMemory(draftLine,sizeof(draftLine));
+            InterlockedExchange(&draftState,idle);
+        }
+        return false;
+    }
+    std::optional<compat::DraftRequest> takeDraft() {
+        if (draftState!=pendingReview ||
+            InterlockedCompareExchange(&draftState,reading,pendingReview)!=pendingReview) return {};
+        struct Release {
+            Channel& c;
+            ~Release() {
+                SecureZeroMemory(c.draftLine,sizeof(c.draftLine));
+                c.draftTicket=0;
+                InterlockedExchange(&c.draftState,idle);
+            }
+        } release{*this};
+        if (GetTickCount64()-draftAt>3000 || !draftTicket) return {};
+        const size_t size=wcsnlen_s(draftLine,std::size(draftLine));
+        if (!size || size>compat::draftLimit) return {};
+        compat::DraftRequest request;
+        request.ticket=draftTicket;
+        request.text.assign(draftLine,size);
+        if (!compat::draftLine(request.text)) return {};
+        return request;
+    }
 
     // One pending destination per worker. It expires if focus changes or
     // the manager was busy, and it cannot overwrite a plugin switch request.
@@ -442,6 +484,11 @@ public:
         return foreground==client || (foreground && GetWindowThreadProcessId(foreground,&pid) &&
             pid==GetProcessId(process_));
     }
+    std::optional<compat::DraftRequest> takeDraftRequest(HWND client) {
+        auto request=mapping_.data->takeDraft();
+        if (request && active(client)) return request;
+        return {};
+    }
     std::optional<compat::PageRequest> takePageRequest(HWND client) {
         auto request=mapping_.data->takePage();
         if (request && active(client)) return request;
@@ -615,6 +662,9 @@ inline int runWorker(HANDLE handle, PaletteCompiler compilePalette) {
             return true;
         });
         host.setClientWindowResolver([&] { return c.resolve(); });
+        if (!configuring) host.setDraftRequests([&c](std::uint32_t ticket,std::wstring_view text) {
+            return c.proposeDraft(ticket,text);
+        });
         if (!configuring) host.setPageRequests([&](const compat::PageRequest& request) { return c.openPage(request); });
         if (!configuring) host.setPluginRequests([&](const compat::PluginRequest& request) { return c.propose(request); });
         if (!configuring) host.setPendingModules([&c](unsigned count) {

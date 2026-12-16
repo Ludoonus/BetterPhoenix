@@ -8,6 +8,7 @@
 #include "../plugins/plugin_api.hpp"
 #include "compat/addon_catalog.hpp"
 #include "panel_appearance.hpp"
+#include "draft_request.hpp"
 #include "style_palette.hpp"
 #include "panel_inspection.hpp"
 #include "visual_state.hpp"
@@ -92,6 +93,8 @@ public:
     // Scans <workspace>/plugins/<id>/plugin.json. Invalid manifests are
     // reported in each entry's status and skipped at start.
     std::vector<PluginInfo> scan();
+    // Current lifecycle state, without enumerating or reopening installed files.
+    std::vector<PluginInfo> currentPlugins() const;
     // Starts one plugin by id; returns false with status set on failure.
     bool start(const std::wstring& id);
     // A separate settings worker evaluates the installed module and its UI
@@ -115,6 +118,8 @@ public:
     bool selectMusicSource(const std::wstring& id, const std::wstring& source);
     void setPublicControls(compat::PublicControls bridge);
     void syncPublicControls(HWND client);
+    void setDraftRequests(compat::DraftRequests requests);
+    std::optional<compat::DraftRequest> takeDraftRequest(const std::wstring& id,HWND client);
     void setPageRequests(compat::PageRequests requests);
     std::optional<compat::PageRequest> takePageRequest(HWND client);
     void setPluginRequests(compat::PluginRequests requests);

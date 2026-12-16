@@ -32,8 +32,8 @@ inline bool originalSelectionWorker() {
             host.shortcutSource(id).size()!=64) return fail("startup or identity");
         const auto instance=host.workerInstance(id);
         if (!instance) return fail("worker identity");
-        const auto call=[&] {
-            if (!host.requestCommands(id,request)) return std::string{};
+        const auto call=[&](const std::string& body) {
+            if (!host.requestCommands(id,body)) return std::string{};
             std::string reply;
             const auto deadline=GetTickCount64()+2500;
             while (GetTickCount64()<deadline) {
@@ -44,48 +44,58 @@ inline bool originalSelectionWorker() {
         };
         commands::Screen screen;
         screen.pending=commands::Request::openDraft;
-        if (!screen.receive(call()).empty() || !screen.dialog || !screen.text.empty()) return fail("open");
+        if (!screen.receive(call(request)).empty() || !screen.dialog || !screen.text.empty()) return fail("open");
         const auto limit=GetTickCount64()+3000;
         HWND panel{};
         while (!(panel=host.keyboardPanel(id)) && GetTickCount64()<limit) pumpFor(std::chrono::milliseconds(12));
         if (!panel) return fail("missing worker window");
-        if (screen.receive(call()).empty() || host.keyboardPanel(id)!=panel) return fail("duplicate");
+        if (screen.receive(call(request)).empty() || host.keyboardPanel(id)!=panel) return fail("duplicate");
         // The field belongs to the worker launched above. Never enumerate
         // unrelated accessibility elements or query a real client's text.
-        bool activated=false;
-        while (!activated && GetTickCount64()<limit) {
-            Microsoft::WRL::ComPtr<IAccessible> reader;
-            long count{};
-            if (SUCCEEDED(AccessibleObjectFromWindow(panel,static_cast<DWORD>(OBJID_CLIENT),IID_PPV_ARGS(&reader))) &&
-                reader && reader->get_accChildCount(&count)==S_OK) {
-                VARIANT child{};
-                child.vt=VT_I4;
-                for (child.lVal=1;child.lVal<=count;++child.lVal) {
-                    BSTR label{};
-                    reader->get_accName(child,&label);
-                    const bool match=label && std::wstring_view(label)==L"Local draft";
-                    SysFreeString(label);
-                    if (!match) continue;
-                    activated=reader->accDoDefaultAction(child)==S_OK;
-                    break;
-                }
-            }
-            if (!activated) pumpFor(std::chrono::milliseconds(16));
-        }
-        if (!activated) return fail("activate worker text field");
-        const auto thread=GetWindowThreadProcessId(panel,nullptr);
         struct Find { HWND owner{},edit{}; } target{panel};
-        const auto until=GetTickCount64()+2000;
-        while (thread && !target.edit && GetTickCount64()<until) {
-            pumpFor(std::chrono::milliseconds(12));
-            EnumThreadWindows(thread,[](HWND w,LPARAM data)->BOOL {
+        const auto findField=[](HWND w,LPARAM data)->BOOL {
                 auto& result=*reinterpret_cast<Find*>(data);
                 wchar_t type[20]{};
                 if (GetPropW(w,L"BetterPhoenix.PopupOwner")==result.owner && IsWindowVisible(w) &&
                     GetClassNameW(w,type,20) && !_wcsicmp(type,L"Edit")) { result.edit=w; return FALSE; }
                 return TRUE;
-            },reinterpret_cast<LPARAM>(&target));
-        }
+            };
+        const auto waitFor=[&](auto predicate) {
+            const auto deadline=GetTickCount64()+3000;
+            do {
+                pumpFor(std::chrono::milliseconds(15));
+                if (predicate()) return true;
+            } while (GetTickCount64()<deadline);
+            return false;
+        };
+        if (!waitFor([&]{return (panel=host.keyboardPanel(id))!=nullptr;})) return fail("review window");
+        const auto locate=[&](std::wstring_view name,POINT* click=nullptr) {
+            Microsoft::WRL::ComPtr<IAccessible> reader;
+            long count{};
+            if (FAILED(AccessibleObjectFromWindow(panel,static_cast<DWORD>(OBJID_CLIENT),IID_PPV_ARGS(&reader))) ||
+                !reader || reader->get_accChildCount(&count)!=S_OK) return false;
+            VARIANT child{};
+            child.vt=VT_I4;
+            for (child.lVal=1;child.lVal<=count;++child.lVal) {
+                BSTR label{};
+                reader->get_accName(child,&label);
+                const bool match=label && std::wstring_view(label)==name;
+                SysFreeString(label);
+                if (!match) continue;
+                if (!click) return reader->accDoDefaultAction(child)==S_OK;
+                long x{},y{},w{},h{};
+                if (FAILED(reader->accLocation(&x,&y,&w,&h,child)) || w<2 || h<2) return false;
+                *click={x+w/2,y+h/2};
+                return ScreenToClient(panel,click)!=FALSE;
+            }
+            return false;
+        };
+        if (!waitFor([&]{return locate(L"Local draft");})) return fail("activate worker text field");
+        const auto thread=GetWindowThreadProcessId(panel,nullptr);
+        if (!waitFor([&] {
+            EnumThreadWindows(thread,findField,reinterpret_cast<LPARAM>(&target));
+            return target.edit!=nullptr;
+        })) return fail("native editor");
         wchar_t value[4050]{};
         DWORD_PTR length{};
         if (!target.edit || host.keyboardPanel(id)!=panel ||
@@ -95,9 +105,54 @@ inline bool originalSelectionWorker() {
         if (!host.setEnabled(id,false) || host.commandRevision(id)!=0 || host.requestCommands(id,request) ||
             host.workerInstance(id) || host.keyboardPanel(id) || IsWindow(target.edit) || IsWindow(panel))
             return fail("retirement");
+        // The worker receives a correlation number only. Only a rendered
+        // user action may offer text and no window identity can be chosen.
         if (!host.setEnabled(id,true) || !host.workerInstance(id) || host.workerInstance(id)==instance ||
-            host.commandRevision(id)>=0 || host.keyboardPanel(id) || !host.setEnabled(id,false))
-            return fail("new worker reused a draft identity");
+            host.commandRevision(id)>=0 || host.keyboardPanel(id)) return fail("new worker reused a draft identity");
+        constexpr auto edit=R"JSON({"openDraft":true,"reviewedText":"before","reviewTicket":27})JSON";
+        commands::Screen edited;
+        edited.pending=commands::Request::openDraft;
+        if (!edited.receive(call(edit)).empty() || !edited.dialog) return fail("reviewed draft");
+        if (!waitFor([&]{return (panel=host.keyboardPanel(id))!=nullptr;})) return fail("review window");
+        if (!waitFor([&]{return locate(L"Local draft");})) return fail("review editor");
+        Find second{panel};
+        const auto nextThread=GetWindowThreadProcessId(panel,nullptr);
+        if (!waitFor([&] {
+            EnumThreadWindows(nextThread,findField,reinterpret_cast<LPARAM>(&second));
+            return second.edit!=nullptr;
+        })) return fail("review field");
+        if (host.takeDraftRequest(id,client)) return fail("proposal without gesture");
+        if (!SendMessageTimeoutW(second.edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"after"),
+                SMTO_ABORTIFHUNG,500,&length)) return fail("review input");
+        SendMessageW(second.edit,WM_KEYDOWN,VK_TAB,0);
+        POINT point{};
+        if (!waitFor([&]{return !IsWindowVisible(second.edit) && locate(L"Review edit",&point);}))
+            return fail("review action");
+        if (host.takeDraftRequest(id,client)) return fail("automatic proposal");
+        const auto at=MAKELPARAM(point.x,point.y);
+        SendMessageW(panel,WM_LBUTTONDOWN,MK_LBUTTON,at);
+        SendMessageW(panel,WM_LBUTTONUP,0,at);
+        bool match{};
+        if (!waitFor([&] {
+            const auto result=host.takeDraftRequest(id,client);
+            if (!result) return false;
+            match=result->ticket==27 && result->text==L"after";
+            return true;
+        }) || !match || host.takeDraftRequest(id,client)) return fail("single approved proposal");
+        host.stopAll();
+        const auto running=[&] {
+            const auto rows=host.currentPlugins();
+            return std::any_of(rows.begin(),rows.end(),[&](const auto& row) {
+                return row.id==id && row.enabled && row.running;
+            });
+        };
+        if (running() || host.workerInstance(id)) return fail("stopped plugin still active");
+        host.startEnabled();
+        if (!running() || !host.workerInstance(id) || host.commandRevision(id)>=0)
+            return fail("startup draft unavailable before opening Plugins");
+        if (!host.setEnabled(id,false) || running()) return fail("review worker retirement");
+        std::puts("PASS original startup draft available before opening Plugins without a rescan");
+        std::puts("PASS original plugin offers one explicitly edited selection to the native manager");
         return true;
     });
     if (!delivered) return false;

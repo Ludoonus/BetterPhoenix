@@ -293,14 +293,14 @@ struct JsCompatRuntime::Impl {
     bool userAction = false;
 
     std::shared_ptr<panel::Controls> controls;
-    struct Key { const char* type; uint32_t control; ULONG_PTR request; };
+    struct Key { const char* type; uint32_t control; ULONG_PTR request; POINT position; };
     std::vector<Key> keys;
     bool keyboard = false;
     uint32_t dialogId = 0;
     int wheelDelta = 0;
     panel::DialogBackdrop backdrop{[this] { queueKey("key:Escape"); }};
-    void queueKey(const char* type, uint32_t control = 0, ULONG_PTR request = 0) {
-        if (keys.size() < 32) keys.push_back({type,control,request});
+    void queueKey(const char* type, uint32_t control = 0, ULONG_PTR request = 0, POINT position = {-1,-1}) {
+        if (keys.size() < 32) keys.push_back({type,control,request,position});
         requestInputFrame();
     }
     void endFocus() {
@@ -463,7 +463,8 @@ struct JsCompatRuntime::Impl {
                 !strcmp(key.type,"key:WheelUp") || !strcmp(key.type,"key:WheelDown"));
             if (!keyboard && !key.control && !dialogEvent && strcmp(key.type,"key:blur")) continue;
             panel::Value type(context,JS_NewString(context,key.type));
-            JSValue args[]{JS_NewInt32(context,0),JS_NewInt32(context,0),type.v,JS_NewUint32(context,key.control)};
+            JSValue args[]{JS_NewFloat64(context,key.position.x/panelScale),JS_NewFloat64(context,key.position.y/panelScale),
+                           type.v,JS_NewUint32(context,key.control)};
             userAction = !key.control && (!strcmp(key.type,"key:Enter") || !strcmp(key.type,"key: "));
             if (userAction) fileGesture=dialogId;
             panel::Value handled(context,JS_Call(context,fn.v,panelLayout,4,args));
@@ -678,9 +679,11 @@ struct JsCompatRuntime::Impl {
             if (!self.dialogId && !GET_KEYSTATE_WPARAM(wp) && GET_WHEEL_DELTA_WPARAM(wp)!=0)
                 self.revealList(point);
             if (self.dialogId && !self.popup.active()) {
+                // WM_MOUSEWHEEL reports desktop pixels, including negative monitor coordinates.
+                if (!ScreenToClient(w,&point)) point={-1,-1};
                 self.wheelDelta+=GET_WHEEL_DELTA_WPARAM(wp);
                 while (std::abs(self.wheelDelta)>=WHEEL_DELTA) {
-                    self.queueKey(self.wheelDelta>0 ? "key:WheelUp" : "key:WheelDown");
+                    self.queueKey(self.wheelDelta>0 ? "key:WheelUp" : "key:WheelDown",0,0,point);
                     self.wheelDelta+=self.wheelDelta>0 ? -WHEEL_DELTA : WHEEL_DELTA;
                 }
             }
@@ -2145,7 +2148,7 @@ static JSValue requestFiles(JSContext* ctx, JSValueConst, int argc, JSValueConst
 // Resolve the optional APIs only when an add-on asks for them. Plugins
 // without worker or byte APIs need no second realm, JS classes or URL table.
 // Keep drawing code out of workers until the first canvas operation.
-static JSValue canvasChanged(JSContext* ctx,JSValueConst,int,JSValueConst*) {
+static JSValue panelChanged(JSContext* ctx,JSValueConst,int,JSValueConst*) {
     if (auto* owner=JsCompatRuntime::fromContext(ctx)) owner->impl()->panelDirty=true;
     return JS_UNDEFINED;
 }
@@ -2157,7 +2160,7 @@ static JSValue loadCanvasApi(JSContext* ctx,JSValueConst,int argc,JSValueConst* 
     panel::Value factory(ctx,JS_Eval(ctx,source,sizeof(source)-1,"<local-canvas>",JS_EVAL_TYPE_GLOBAL));
     if (JS_IsException(factory.v)) return JS_EXCEPTION;
     panel::Value draw(ctx,JS_NewCFunction(ctx,web::canvas::call,"draw",1));
-    panel::Value changed(ctx,JS_NewCFunction(ctx,canvasChanged,"changed",0));
+    panel::Value changed(ctx,JS_NewCFunction(ctx,panelChanged,"changed",0));
     if (JS_IsException(draw.v) || JS_IsException(changed.v)) return JS_EXCEPTION;
     JSValue args[]{draw.v,argv[0],changed.v};
     return JS_Call(ctx,factory.v,JS_UNDEFINED,3,args);
@@ -2335,6 +2338,28 @@ static JSValue loadSpeechApi(JSContext* ctx,JSValueConst,int,JSValueConst*) {
     return JS_Call(ctx,factory.v,JS_UNDEFINED,1,args);
 }
 
+static JSValue requestDraftReview(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
+    auto* self=JsCompatRuntime::fromContext(ctx);
+    if (!self || !self->hasCommandWindow() || !self->impl()->userAction || !self->impl()->dialogId ||
+        argc!=2 || !JS_IsNumber(argv[0]) || !JS_IsString(argv[1])) return JS_FALSE;
+    std::uint32_t ticket{};
+    if (JS_ToUint32(ctx,&ticket,argv[0]) || !ticket) return JS_FALSE;
+    std::string bytes;
+    if (!readString(ctx,argv[1],bytes)) return JS_EXCEPTION;
+    if (bytes.empty() || bytes.size()>draftLimit*4) return JS_FALSE;
+    DraftRequest request;
+    request.text.resize(draftLimit);
+    const auto n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,bytes.data(),static_cast<int>(bytes.size()),
+                                     request.text.data(),static_cast<int>(draftLimit));
+    SecureZeroMemory(bytes.data(),bytes.size());
+    if (!n) return JS_FALSE;
+    request.text.resize(n);
+    if (!draftLine(request.text)) return JS_FALSE;
+    self->impl()->userAction=false;
+    self->impl()->fileGesture=0;
+    return JS_NewBool(ctx,self->reviewDraft(ticket,request.text));
+}
+
 static JSValue loadCommandApi(JSContext* ctx,JSValueConst,int,JSValueConst*) {
     static const char source[] =
 #include "commands.inc"
@@ -2343,8 +2368,9 @@ static JSValue loadCommandApi(JSContext* ctx,JSValueConst,int,JSValueConst*) {
     if (JS_IsException(factory.v)) return JS_EXCEPTION;
     const auto* self=JsCompatRuntime::fromContext(ctx);
     JSValue args[] = { JS_NewBool(ctx,self && self->canRegisterCommands()),
-        JS_NewCFunction(ctx,commandPresence,"presence",2) };
-    auto result=JS_Call(ctx,factory.v,JS_UNDEFINED,2,args);
+        JS_NewCFunction(ctx,commandPresence,"presence",2),
+        JS_NewCFunction(ctx,requestDraftReview,"offer",2) };
+    auto result=JS_Call(ctx,factory.v,JS_UNDEFINED,static_cast<int>(std::size(args)),args);
     for (auto arg:args) JS_FreeValue(ctx,arg);
     return result;
 }
@@ -2358,7 +2384,8 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     pluginTree = JS_DupValue(ctx, dom);
     static const char source[] = R"JS(
 ((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls, loadServerList, pluginCatalog, themeAction, requestPlugin,
-  loadWorkerApi, loadIntl, loadCommands, localCommands, loadSpeech, requestFiles, loadSyntax, watchMotion, sheetAddress, stylesChanged, roundingChanged, reportPending, loadCanvas, loadAudio) => {
+  loadWorkerApi, loadIntl, loadCommands, localCommands, loadSpeech, requestFiles, loadSyntax, watchMotion, sheetAddress, stylesChanged, roundingChanged, reportPending, loadCanvas, loadAudio, repaint) => {
+    dom.installRepaint(repaint);
     dom.installThemeSheet(sheetAddress,stylesChanged);
     const stringify = JSON.stringify, parse = JSON.parse;
     const scoped = (type, name, key) => type + stringify([String(name), String(key)]);
@@ -2810,7 +2837,8 @@ R"JS(
         JS_NewCFunction(ctx,bpRoundingChanged,"roundingChanged",1),
         JS_NewCFunction(ctx,reportPending,"reportPending",1),
         JS_NewCFunction(ctx,loadCanvasApi,"loadCanvas",1),
-        JS_NewCFunction(ctx,loadAudioApi,"loadAudio",1)
+        JS_NewCFunction(ctx,loadAudioApi,"loadAudio",1),
+        JS_NewCFunction(ctx,panelChanged,"repaint",0)
     };
     JSValue result = JS_Call(ctx, factory, JS_UNDEFINED, static_cast<int>(std::size(args)), args);
     for (auto& arg : args) JS_FreeValue(ctx, arg);

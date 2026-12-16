@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Tooltip, Spinner } from "./feedback";
+import { ScrollerAuto, ScrollerThin, ScrollerNone, scrollerBindings, scrollClasses } from "./scrollers";
+export { ScrollerAuto, ScrollerThin, ScrollerNone };
 import { applicationTiming } from "./application-timing";
 import React from "react";
 import { composer } from "./api-Commands";
@@ -24,9 +26,11 @@ export const {
 export const ReactDOM = globalThis.BdApi.ReactDOM;
 export const createRoot = ReactDOM.createRoot;
 
-// Sectioned lists share the dialog's native scroll viewport. Bound the
-// number of mounted rows, including when a plugin reports a very large list.
-export function ListScrollerThin({ sections = [], renderRow, renderSection, renderFooter, className, style }) {
+// Preserve the bounded page size for very large sections. Within a page,
+// an explicit height gives the list its own viewport and scroll ref.
+export const ListScrollerThin = React.forwardRef(function ListScrollerThin({
+    sections = [], renderRow, renderSection, renderFooter, className, style, onScroll
+}, ref) {
     const [offset, setOffset] = React.useState(0);
     const pageSize = 12;
     const counts = sections.slice(0, 256).map(size =>
@@ -49,8 +53,8 @@ export function ListScrollerThin({ sections = [], renderRow, renderSection, rend
         React.createElement("button", { disabled: !start, onClick: () => setOffset(start - pageSize) }, "Previous"),
         React.createElement("span", null, (start + 1) + "–" + end + " of " + total),
         React.createElement("button", { disabled: end >= total, onClick: () => setOffset(end) }, "Next")));
-    return React.createElement("div", { className, style }, ...nodes);
-}
+    return React.createElement(ScrollerThin, { className, style, onScroll, ref }, ...nodes);
+});
 
 export function Timestamp({ timestamp, className, style }) {
     const date = new Date(timestamp);
@@ -163,6 +167,8 @@ if (typeof globalThis.__bpApplicationStart === "function") {
     delete globalThis.__bpApplicationStart;
 }
 modules.set("modals", modalBindings());
+modules.set("scroll-classes", scrollClasses);
+modules.set("scrollers", scrollerBindings());
 modules.set("keyboard-classes", { key: "bp-keycap", combo: "bp-key-combo" });
 modules.set("code-classes", { markup: "bp-markup", codeContainer: "bp-code-block" });
 modules.set("parser", Parser);

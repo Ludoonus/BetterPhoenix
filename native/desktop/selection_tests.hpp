@@ -61,6 +61,15 @@ bool review(HWND owner,int action,const selected_text::Result& excerpt,Open& ope
     });
     return test.checked && accepted==(action==IDYES) && calls==(action==IDYES ? 1 : 0);
 }
+inline bool confirmEdit(HWND owner,int action) {
+    Case test{action,L"Replacement",GetTickCount64()+3000};
+    if (!SetTimer(owner,102,16,inspect)) return false;
+    pending=&test;
+    const bool accepted=selected_text::Review(true).show(owner,L"A&B Open",L"example.plugin.js",test.expected);
+    KillTimer(owner,102);
+    pending=nullptr;
+    return test.checked && accepted==(action==IDYES);
+}
 } // namespace review_test
 
 template<typename Open>
@@ -103,7 +112,21 @@ bool selectedText(Open open) {
         SetForegroundWindow(w);
         SetFocus(first);
         for (int i=0;i<12;++i) pump();
-        check(GetForegroundWindow()==w,"focus");
+        const auto focusDeadline=GetTickCount64()+1200;
+        while (GetForegroundWindow()!=w && GetTickCount64()<focusDeadline) {
+            SetActiveWindow(w);
+            SetForegroundWindow(w);
+            SetFocus(first);
+            pump();
+        }
+        if (GetForegroundWindow()!=w || GetFocus()!=first) {
+            GUITHREADINFO state{sizeof(state)};
+            const bool known=GetGUIThreadInfo(0,&state)!=FALSE;
+            std::printf("FAIL test field activation: foreground=%d active=%d focus=%d visible=%d enabled=%d menu=%d\n",
+                GetForegroundWindow()==w,GetActiveWindow()==w,GetFocus()==first,IsWindowVisible(w)!=FALSE,
+                IsWindowEnabled(w)!=FALSE,known && (state.flags&GUI_INMENUMODE)!=0);
+            return false;
+        }
         Reader reader;
         const auto pid=GetCurrentProcessId();
         const auto observe=[&] {
@@ -192,6 +215,36 @@ bool selectedText(Open open) {
         check(excerpt(first,0,0).text.empty(),"caret");
         check(excerpt(password,0,-1).text.empty(),"password");
         check(excerpt(first,0,6,true).text.empty(),"focus changed");
+        // Only an unchanged whole field can be edited. Original plugins still
+        // receive partial selections, without permission to return text.
+        check(!excerpt(second,1,3).target,"partial text offered an edit");
+        const auto original=excerpt(second,0,-1);
+        check(original.target && original.text==L"peer","whole field could not be identified");
+        check(!excerpt(password,0,-1).target,"password offered an edit");
+        check(SetWindowTextW(first,L"peer")!=FALSE,"seed same text elsewhere");
+        const auto otherField=excerpt(first,0,-1);
+        check(otherField.target!=original.target,"another field reused the destination");
+        check(SetWindowTextW(second,L"changed")!=FALSE,"change reviewed text");
+        const auto stale=excerpt(second,0,-1);
+        check(stale.target && stale.target!=original.target,"changed value reused the destination");
+        const auto offer=[&](const Result& latest,std::wstring_view body,DWORD input) {
+            return selected_text::replace(w,pid,original.target,latest,body,input,GetTickCount64()+700);
+        };
+        check(offer(stale,L"changed again",lastInput())==Edit::changed &&
+              offer(otherField,L"changed again",lastInput())==Edit::changed,"stale proposal accepted");
+        check(SetWindowTextW(second,L"peer")!=FALSE,"restore review value");
+        const auto same=excerpt(second,0,-1);
+        check(same.target==original.target,"stable selection lost identity");
+        check(offer(same,L"send\n",lastInput())==Edit::changed &&
+              offer(same,L"jump\t",lastInput())==Edit::changed &&
+              offer(same,L"send\r",lastInput())==Edit::changed &&
+              offer(same,L"peer",lastInput())==Edit::changed &&
+              offer(same,L"sample",0)==Edit::changed,"control or expired input accepted");
+        check(!compat::draftLine(L"line\u2028break") && !compat::draftLine(std::wstring(2001,L'A')) &&
+              !compat::draftLine(std::wstring(1,static_cast<wchar_t>(0xd801))) &&
+              compat::draftLine(L"Hello \U0001f604"),"plain text contract");
+        check(review_test::confirmEdit(w,IDCANCEL) && review_test::confirmEdit(w,IDYES),"explicit replacement review");
+        std::puts("PASS reviewed edit field identity, changed text, partial, control, input, cancel and explicit confirmation");
         std::wstring many(2001,L'x');
         check(SetWindowTextW(first,many.c_str())!=FALSE,"seed");
         check(excerpt(first,0,-1).state==State::invalid,"limit");

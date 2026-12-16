@@ -1130,3 +1130,48 @@ test('dataset is live through attributes, React updates, mutation records, selec
   assert.equal(item.getAttribute('data-key'), null);
   watch.disconnect();
 });
+
+test('panel selector index preserves cascade, live attributes, hover and native class aliases', () => {
+  const root = { tagName: 'DIV', nodeType: 1 };
+  const engine = runInNewContext(embedded('selectors.inc') +
+    '\ncreateSelectorEngine(() => root, () => null, () => false, true)', { root });
+  const rules = [
+    ...Array.from({ length: 400 }, (_, i) => '[class*="unused-' + i + '"]'),
+    '[class*="ace"]', '[class*="ace"]:hover', '[class*="ACE" i]', '[class^="face"]',
+    '[class$="a"]', '[class="face face"]', '[class|="face"]', '[class~="face"]',
+    '[class*="input_"]', '[class^="input__"]', '[class^="a_"]', '[class*="ab_"]',
+    '[class*="voiceStatus_"]', '[class*="panels_"]', '[class*="foo" s]',
+    '[class*=""]', '[class]', '.face', '.input_123456', '.bp-input', '*',
+    ':not([class*="ace"])', ':is(.other,[class*="foo"])', ':where([class*="ace"],.other)',
+    'input[class*="face"]', '[class^="bp-"][class*="entry"]', '[class*="xyz"]:hover'
+  ].map(selector => {
+    const rule = engine.compile(selector);
+    assert.ok(rule, selector);
+    return rule;
+  });
+  const node = { nodeType: 1, parentNode: root, tagName: 'INPUT', className: 'face face', props: {} };
+  const indexed = engine.index(rules);
+  const match = (entries, fn) => Array.from(entries).filter(rule => fn(rule, node));
+  const check = () => {
+    const candidates = Array.from(indexed(node));
+    assert.equal(candidates.length, new Set(candidates).size);
+    assert.deepEqual(match(candidates, (r, n) => r.test(n)), match(rules, (r, n) => r.test(n)));
+    const hover = rules.flatMap(rule => Array.from(rule.hovers));
+    assert.deepEqual(match(engine.index(hover)(node), (r, n) => r(n)), match(hover, (r, n) => r(n)));
+  };
+  assert.ok(indexed(node).length < 40);
+  for (const value of ['face face', 'foobarbaz', 'FACE', 'bp-field-entry', 'bd-setting-control',
+                       'xyz abc', 'other', 'bp-a bp-ab', 'a'.repeat(1100) + 'face', '']) {
+    node.className = value;
+    check();
+  }
+  node.props.className = 'face';
+  check();
+  node.props.className = 'xyz';
+  check();
+  node.slot = 'voiceStatus';
+  check();
+  node.className = 'bp-field-entry';
+  node.tagName = 'DIV';
+  check();
+});

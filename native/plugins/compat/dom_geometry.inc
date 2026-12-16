@@ -29,6 +29,7 @@ R"DOM(    // Coordinates are local to the native plugin surface, in CSS pixels.
         box.insets=item?.insets;
         box.edges=item?.border?.sizes;
         box.clip=clip;
+        box.viewport=item?.viewport;
         box.style=item?.style;
         box.vars=item?.vars;
         box.fs=item?.fs;
@@ -44,5 +45,69 @@ R"DOM(    // Coordinates are local to the native plugin surface, in CSS pixels.
     }
     function rectOf(box) {
         return box ? new DOMRect(box.x+box.surface.dx,box.y+box.surface.dy,box.w,box.h) : new DOMRect();
+    }
+    // Positions belong to the measured element, never to a recycled row index.
+    // DOM and native wheel input share this single offset and the next paint.
+    let invalidatePanel;
+    const scrollPending=new WeakSet();
+    function scrollChanged(node) {
+        if (!nodes.has(node) || scrollPending.has(node)) return;
+        scrollPending.add(node);
+        Promise.resolve().then(() => {
+            scrollPending.delete(node);
+            if (!boxOf(node)) return;
+            node.dispatchEvent(new Event("scroll"));
+            if (typeof node.props?.onScroll!=="function") return;
+            const e={type:"scroll",target:node,currentTarget:node,bubbles:false};
+            if (globalThis.VencordHost?.event) VencordHost.event(node,"onScroll",e);
+            else if (document.commitEvent) document.commitEvent(node,"onScroll",e);
+            else node.props.onScroll(e);
+        });
+    }
+    Object.defineProperty(document,Symbol.for("betterphoenix.scroll"),{value:scrollChanged});
+    function moveViewport(node,view,left,top) {
+        const clamp=(value,limit)=>Number.isFinite(value) ? Math.max(0,Math.min(value,limit)) : 0;
+        const x=clamp(left,view.limitX),y=clamp(top,view.limit);
+        if (x===view.left && y===view.top) return;
+        view.left=x;
+        view.top=y;
+        invalidatePanel?.();
+        scrollChanged(node);
+    }
+    function scrollByAmount(node,x,y,relative) {
+        const view=boxOf(node)?.viewport;
+        if (!view) return;
+        const options=x!=null && typeof x==="object";
+        if (options) { y=x.top; x=x.left; }
+        const value=(v,offset)=>v===undefined ? offset : +v+(relative ? offset : 0);
+        moveViewport(node,view,value(x,view.left),value(y,view.top));
+    }
+    function bringIntoView(node,options) {
+        const target=boxOf(node);
+        if (!target) return;
+        const block=options===false ? "end" : options?.block??"start";
+        const inline=options?.inline??"nearest";
+        function shift(start,size,page,mode) {
+            if (mode==="center") return start+(size-page)/2;
+            if (mode==="end") return start+size-page;
+            if (mode!=="nearest") return start;
+            const end=start+size-page;
+            if (start*end<=0) return 0;
+            return Math.abs(start)<Math.abs(end) ? start : end;
+        }
+        let x=target.x,y=target.y;
+        for (let p=node.parentNode;p;p=p.parentNode) {
+            const box=boxOf(p);
+            const view=box?.viewport;
+            if (!view) continue;
+            const beforeX=view.paintedX,beforeY=view.paintedY;
+            const dx=x-box.x-(box.edges?.[3]??0)+beforeX-view.left;
+            const dy=y-box.y-(box.edges?.[0]??0)+beforeY-view.top;
+            moveViewport(p,view,view.left+shift(dx,target.w,view.width,inline),
+                view.top+shift(dy,target.h,view.page,block));
+            x+=beforeX-view.left;
+            y+=beforeY-view.top;
+            if (options?.container==="nearest") break;
+        }
     }
 )DOM"

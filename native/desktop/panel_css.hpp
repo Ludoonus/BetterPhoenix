@@ -20,13 +20,13 @@ struct SelectorReader {
     // A selector that depends on an app-specific class or ID cannot
     // participate in the generic control fallback of a large theme.
     bool classBound{};
-    bool nativeRole{};
+    bool nativeRole{},variant{};
     bool collecting{};
 
     // The native matcher maps CSS module classes to the corresponding
     // host role. An unavailable class anywhere in the selector still
     // excludes it from the fallback, including inside :not() or :has().
-    static bool control(std::string_view token,bool prefix) {
+    bool control(std::string_view token,bool prefix) {
         const auto delimiter=token.find('_');
         if (delimiter==std::string_view::npos) return false;
         const auto suffix=token.substr(delimiter+1);
@@ -38,7 +38,17 @@ struct SelectorReader {
             "rtcConnectionStatus","selected","separator","slider","stack","subtitle","switch","tab",
             "tabs","title","voiceStatus"
         };
-        return std::binary_search(std::begin(roles),std::end(roles),token.substr(0,delimiter));
+        const auto name=token.substr(0,delimiter);
+        if (std::binary_search(std::begin(roles),std::end(roles),name)) return true;
+        static constexpr std::string_view variants[]={
+            "colorBrand","colorGreen","colorPrimary","colorRed","colorTransparent","colorWhite",
+            "colorYellow","content","disabled","label","lookBlank","lookFilled",
+            "lookLink","lookOutlined","option","scrollbarGutterStable","scrollerBase","searchBar","sizeIcon","sizeLarge",
+            "sizeMedium","sizeSmall","sizeTiny","spinner","tabBar","thin"
+        };
+        if (!std::binary_search(std::begin(variants),std::end(variants),name)) return false;
+        variant=true;
+        return true;
     }
 
     bool eat(char c) {
@@ -149,7 +159,13 @@ struct SelectorReader {
                     text.remove_prefix(1);
                     const auto token=word();
                     if (token.empty()) return false;
-                    if (id) classBound=true;
+                    // The worker already exposes this styling root and publishes
+                    // the platform and current theme classes on the document.
+                    // Keep their complete selectors in the optional role group.
+                    if (collecting && (id ? token=="app-mount" :
+                        token=="visual-refresh" || token=="platform-win" || token=="theme-amoled"))
+                        nativeRole=variant=true;
+                    else if (id) classBound=true;
                     else if (token!="theme-dark" && token!="theme-light" && token!="theme-darker" &&
                              token!="theme-midnight") {
                         if (collecting && control(token,false)) nativeRole=true;
@@ -165,17 +181,19 @@ struct SelectorReader {
         }
     }
 };
-inline bool selector(std::string_view s,bool genericOnly=false,bool* nativeRole=nullptr) {
+inline bool selector(std::string_view s,bool genericOnly=false,bool* nativeRole=nullptr,bool* variant=nullptr) {
     SelectorReader reader{s};
     reader.collecting=nativeRole!=nullptr;
     if (s.size()>512 || !reader.chain(0) || !reader.text.empty() || (genericOnly && reader.classBound)) return false;
     if (nativeRole) *nativeRole=reader.nativeRole;
+    if (variant) *variant=reader.variant;
     return true;
 }
 
 // Pseudo-elements are terminal stylesheet targets. Never broaden DOM
 // queries or navigation selectors to include the generated boxes.
-inline bool styleSelector(std::string_view s,bool genericOnly=false,bool* nativeRole=nullptr) {
+inline bool styleSelector(std::string_view s,bool genericOnly=false,bool* nativeRole=nullptr,bool* variant=nullptr) {
+    if (variant) *variant=false;
     if (nativeRole) *nativeRole=false;
     if (s.size()>512) return false;
     for (std::string_view suffix : {"::placeholder","::-webkit-input-placeholder","::-moz-placeholder",
@@ -184,10 +202,10 @@ inline bool styleSelector(std::string_view s,bool genericOnly=false,bool* native
         s.remove_suffix(suffix.size());
         if (s.empty()) return true;
         if (std::string_view(" \t\r\n\f>+~").find(s.back())!=s.npos)
-            return selector(std::string(s)+"*",genericOnly,nativeRole);
-        return selector(s,genericOnly,nativeRole);
+            return selector(std::string(s)+"*",genericOnly,nativeRole,variant);
+        return selector(s,genericOnly,nativeRole,variant);
     }
-    return selector(s,genericOnly,nativeRole);
+    return selector(s,genericOnly,nativeRole,variant);
 }
 
 inline bool length(std::string_view v) {
@@ -915,7 +933,31 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     if (key=="top" || key=="right" || key=="bottom" || key=="left")
         return (text=="auto" || LengthReader(text).list()) ? text : "";
     if (key=="position") return text=="relative" || text=="absolute" || text=="static" ? text : "";
-    if (key=="overflow") return text=="hidden" || text=="clip" || text=="visible" ? text : "";
+    if (key=="overflow" || key=="overflow-x" || key=="overflow-y" ||
+        key=="overscroll-behavior" || key=="overscroll-behavior-y") {
+        const bool chain=key.starts_with("overscroll");
+        const auto allowed=[chain](const std::string& token) {
+            if (token=="auto") return true;
+            return chain ? token=="contain" || token=="none" :
+                token=="visible" || token=="hidden" || token=="clip" || token=="scroll" || token=="overlay";
+        };
+        std::istringstream words(phoenix_theme::LowerAscii(text));
+        std::string first,second,extra;
+        if (!(words>>first) || !allowed(first)) return {};
+        if (!(words>>second)) return first;
+        if ((key!="overflow" && key!="overscroll-behavior") || !allowed(second) || (words>>extra)) return {};
+        return first+" "+second;
+    }
+    if (key=="scrollbar-width") return text=="thin" || text=="auto" || text=="none" ? text : "";
+    if (key=="scrollbar-color") {
+        if (text=="auto") return text;
+        std::string_view rest=text;
+        const auto thumb=bp::css::originToken(rest);
+        if (thumb.empty() || rest.empty()) return {};
+        const auto a=value("color",std::string(thumb),depth+1);
+        const auto b=value("color",std::string(rest),depth+1);
+        return a.empty() || b.empty() ? std::string{} : a+" "+b;
+    }
     if (key=="visibility") return text=="hidden" || text=="visible" ? text : "";
     if (key=="pointer-events") return text=="none" || text=="auto" ? text : "";
     if (key=="box-sizing") return text=="border-box" || text=="content-box" ? text : "";

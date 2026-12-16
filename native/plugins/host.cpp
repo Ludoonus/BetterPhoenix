@@ -180,6 +180,7 @@ struct PluginHost::Impl {
     compat::ThemeCatalog themes;
     compat::PluginRequests requests;
     compat::PageRequests pages;
+    compat::DraftRequests drafts;
     compat::PublicControls shared;
     std::function<void(unsigned)> pendingModules;
     std::function<void(bool,bool)> commandWindow;
@@ -334,8 +335,12 @@ void PluginHost::isolateScripts(const fs::path& executable) { impl_->workerApp =
 
 PluginHost::~PluginHost() { stopAll(); delete impl_; }
 
+std::vector<PluginInfo> PluginHost::currentPlugins() const {
+    return {impl_->plugins.begin(),impl_->plugins.end()};
+}
+
 std::vector<PluginInfo> PluginHost::scan() {
-    if (switching()) return {impl_->plugins.begin(),impl_->plugins.end()};
+    if (switching()) return currentPlugins();
     std::list<PluginInfo> discovered;
     std::error_code ec;
     std::vector<fs::directory_entry> entries;
@@ -452,7 +457,7 @@ std::vector<PluginInfo> PluginHost::scan() {
         }
     }
     impl_->refreshRegistry();
-    return {impl_->plugins.begin(), impl_->plugins.end()};
+    return currentPlugins();
 }
 
 VisualState PluginHost::visuals(HWND client) const {
@@ -533,6 +538,15 @@ void PluginHost::syncPublicControls(HWND client) {
         if (target==impl_->workers.end() || target->first==id || wideToNarrow(target->first)!=edit->plugin) continue;
         target->second->sendControlEdit(client,*edit);
     }
+}
+
+void PluginHost::setDraftRequests(compat::DraftRequests requests) {
+    impl_->drafts=std::move(requests);
+}
+std::optional<compat::DraftRequest> PluginHost::takeDraftRequest(const std::wstring& id,HWND client) {
+    const auto it=impl_->workers.find(id);
+    if (it==impl_->workers.end()) return {};
+    return it->second->takeDraftRequest(client);
 }
 
 void PluginHost::setPageRequests(compat::PageRequests requests) {
@@ -786,6 +800,7 @@ bool PluginHost::loadModule(const std::wstring& id, bool settingsOnly) {
         if (settingsOnly) runtime->enableSettingsOnly();
         else {
             runtime->setPageRequests(impl_->pages);
+            runtime->setDraftRequests(impl_->drafts);
             runtime->setPluginRequests(impl_->requests);
             runtime->setPendingModules(impl_->pendingModules);
             runtime->setCommandWindow(impl_->commandWindow);

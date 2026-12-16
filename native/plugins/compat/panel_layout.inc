@@ -226,6 +226,15 @@ R"panel(    // Horizontal writing mode. A logical rule and a physical rule must
             value = String(value).trim();
             const result=/!important$/i.test(value) ? important : normal;
             value=value.replace(/\s*!important$/i,"");
+            if (name==="overflow" && !value.includes("var(")) {
+                const [x,y=x]=value.split(/\s+/,2);
+                result["overflow-x"]=x;
+                result["overflow-y"]=y;
+            }
+            if (name==="overscroll-behavior" && !value.includes("var(")) {
+                const [x,y=x]=value.split(/\s+/,2);
+                result["overscroll-behavior-y"]=y;
+            }
             if (name.endsWith("-size")) {
                 const size=/^((?:min-|max-)?)(inline|block)-size$/.exec(name);
                 if (size) name=size[1]+(size[2]==="inline" ? "width" : "height");
@@ -461,13 +470,14 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
     // Cache repeated labels across animation frames. Limit new font work per frame.
     const scrollPositions=new WeakMap();
     let dialog, scroll, revealFocus;
-    function scrollKey(key) {
+    function scrollKey(key,x,y) {
         const page=Math.max(24,scroll.page-32);
         const target=key==="PageUp" ? scroll.top-page : key==="PageDown" ? scroll.top+page :
             key==="WheelUp" ? scroll.top-54 : key==="WheelDown" ? scroll.top+54 : null;
         if (target===null) return;
         revealFocus=false;
-        scroll.top=Math.max(0,Math.min(scroll.limit,target));
+        if (!scrollList(key,x-surface.dx,y-surface.dy))
+            scroll.top=Math.max(0,Math.min(scroll.limit,target));
         setHover(undefined);
         return true;
     }
@@ -1119,9 +1129,11 @@ R"panel(    function layout(item, width, height, stretch, cellWidth) {
             dy+=s.top!=null && s.top!=="auto" ? px(s.top,height) : -px(s.bottom,height);
         }
         Object.assign(item,{x:ml+dx,y:mt+dy,w,h,outerW:w+ml+mr,outerH:h+mt+mb,range,text});
+        measureViewport(item,used);
     }
 )panel"
 #include "panel_svg.inc"
+#include "panel_scroll.inc"
 #include "panel_clip.inc"
 R"panel(    function orderedChildren({children,style}) {
         // Stack the laid-out boxes for painting and hit testing together.
@@ -1175,6 +1187,7 @@ R"panel(    function orderedChildren({children,style}) {
         const x=left+item.x,y=top+item.y;
         const rect=[x,y,w,h], path=[node,...ancestors];
         const background=item.background ?? surfaceColor(s["background-color"],item.fg);
+        useViewport(item);
         if (recordBox && node.nodeType===1) recordBox(node,surface,x,y,w,h,item,background,clip);
         if (item.hidden) {
             // Invisible boxes still participate in measurement. A child can
@@ -1224,7 +1237,10 @@ R"panel(    function orderedChildren({children,style}) {
         // draggable ancestor as the source until a new handle or a field.
         if (item.range || field || !enabled) dragId=0;
         const interactive = !item.inert && enabled && (action||context||focusable||dragSource||hoverSelectors(node).some(test=>test(node)));
-        if (exposed && !item.inert && item.pointer!=="none" && (hint||interactive)) {
+        // Keep offscreen rows in tab order only. They must not capture a click,
+        // a pointer gesture or an accessibility action through the viewport.
+        const offscreen=!exposed && clip?.scroll && focusable;
+        if ((exposed || offscreen) && !item.inert && item.pointer!=="none" && (hint||interactive)) {
             // Preserve a pointer identity even for an unfocusable, styled
             // target. Only focusable items join the accessibility tree.
             if (!controlIds.has(node)) controlIds.set(node,nextControlId++);
@@ -1246,6 +1262,7 @@ R"panel(    function orderedChildren({children,style}) {
                 activateBranch:item.branch && props["data-bp-activate"]==="true",action:enabled&&action,context:enabled&&context,tab,groupRoot,id,role,value,
                 dragId,pointerId:enabled ? controlIds.get(node) : 0,
                 hand:enabled && item.cursor!=="default" && (action || dragSource || item.cursor==="pointer"),label,inputCheck,range:enabled&&item.range?controlIds.get(node):0};
+            if (clip?.scroll) hit.whole={x,y,w,h};
             if (visible) {
                 Object.assign(hit,visible);
                 if (hit.range) {
@@ -1259,13 +1276,14 @@ R"panel(    function orderedChildren({children,style}) {
             }
             if (item.dateKind) { hit.dateKind=item.dateKind; hit.seconds=item.seconds; }
             if (role==="textbox") hit.font=[fs,item.face,item.weight,item.italic?1:0,item.underline?1:0];
-            if (inputCheck && hit.action && legend && !legend.target) {
+            if (!offscreen && inputCheck && hit.action && legend && !legend.target) {
                 legend.target=hit;
                 // An enclosing label shares the checkbox's pointer action
                 // without creating a duplicate tab stop or accessible item.
                 hits.splice(legend.start,0,{...legend.box,forward:hit,action:true,hand:true,id:0,range:0});
             }
-            hits.push(hit);
+            if (offscreen) { hit.offscreen=true; clippedControls.push(hit); }
+            else hits.push(hit);
         }
         if (radio && s.appearance!=="none") {
             const d=Math.min(w,h),cx=x+w/2,cy=y+h/2;
@@ -1473,6 +1491,9 @@ R"panel(    // The native painter rotates around the text box center. Include
     // Built-in keyboard semantics apply to plain HTML and both module
     // APIs. Keep the plugin's entire CSS budget and its cascade order.
     const keyRules=parse("@keyframes bp-loading{0%,100%{opacity:.25}50%{opacity:1}}"+
+        ".bp-scrollerBase,.bp-thin,.bp-scrollAuto,.bp-scrollNone{overflow:hidden auto}"+
+        ".bp-scrollbarGutterStable{padding-inline-end:8px}.bp-thin{scrollbar-width:thin}"+
+        ".bp-scrollNone,.bp-scrollFade:not(:hover){scrollbar-width:none}"+
         ".bp-key-combo{display:inline-flex;align-items:center;gap:4px}"+
         "kbd,.bp-keycap{padding:2px 5px;border-radius:4px;background-color:#ffffff1a;"+
         "color:var(--text-default);font-size:12px;font-weight:600;line-height:16px;white-space:nowrap}");
@@ -1535,6 +1556,7 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         moving=false;
         reduceMotion=reduced || popup || !!detached;
         hits=[];
+        ports.length=clippedControls.length=0;
         radioGroups=undefined;
         dropTargets=[];
         matcher.beginPass();
@@ -1663,12 +1685,12 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         }
         if (!popup && focused) {
             const target=hits.find(h=>h.id && h.node===focused);
-            if (!target) {
+            if (!target && !clippedControls.some(h=>h.node===focused)) {
                 // Do not call back into a removed plugin component during paint.
                 focused=null;
                 document.activeElement=document.body;
             }
-            else {
+            else if (target) {
                 const {x,y,w,h}=target;
                 const ink=color(target.node.style?.outlineColor)||color("#93beff");
                 for (const box of [[x,y,w,2],[x,y+h-2,w,2],[x,y,2,h],[x+w-2,y,2,h]])
@@ -1904,6 +1926,7 @@ R"panel(    function clickCheck(node, event) {
         return "";
     }
     function focus(node) {
+        if (dialog) revealInLists(node);
         if (node===focused) return false;
         const previous=focused;
         revealFocus=!!dialog && !!node;
@@ -1914,7 +1937,7 @@ R"panel(    function clickCheck(node, event) {
         return true;
     }
 )panel"
-R"panel(    function keyboard(key,id) {
+R"panel(    function keyboard(key,id,pointerX,pointerY) {
         if (key==="blur") {
             // Windows may deactivate the dialog while its owner is still
             // visible. Keep a control id, never a detached component.
@@ -1924,11 +1947,12 @@ R"panel(    function keyboard(key,id) {
         if (dialog) {
             if (dialog!==document.bpDialog) return false;
             if (key==="Escape") { dialog.dismiss(); return true; }
-            if (scrollKey(key)) return true;
+            if (scrollKey(key,pointerX,pointerY)) return true;
         }
         // Keep every enabled option addressable by accessibility clients.
         // A tab strip or radio group consumes just one sequential focus stop.
-        const controls=hits.filter(h=>h.id && h.node.isConnected && !formDisabled(h.node));
+        const rows=clippedControls.length ? hits.concat(clippedControls) : hits;
+        const controls=rows.filter(h=>h.id && h.node.isConnected && !formDisabled(h.node));
         const hit=controls.find(h=>id ? h.id===id : h.node===focused);
         const groups=new Map();
         for (const h of controls) if (h.groupRoot) {
@@ -1943,9 +1967,9 @@ R"panel(    function keyboard(key,id) {
         }
         const choices=controls.filter(h=>!h.groupRoot || stops.has(h))
             .sort((a,b)=>(a.tab>0?a.tab:Infinity)-(b.tab>0?b.tab:Infinity) || a.order-b.order);
-        if (id && !hit) return false;
+        if (id && (!hit || hit.offscreen)) return false;
         if (dialog && hit && (key==="Enter" || key===" " || key==="ContextMenu") &&
-            (hit.y<0 || hit.y+hit.h>scroll.page)) {
+            (hit.offscreen || hit.y<0 || hit.y+hit.h>scroll.page)) {
             // First reveal a control scrolled out of sight. Do not activate
             // a hidden action on the user's first keypress.
             focus(hit.node);
@@ -2031,7 +2055,7 @@ R"panel(    function keyboard(key,id) {
     }
     function event(x,y,type,rangeId=0,draftEnd) {
         if (type==="press") return setPressed(rangeId);
-        if (type.startsWith("key:")) return keyboard(type.slice(4),rangeId);
+        if (type.startsWith("key:")) return keyboard(type.slice(4),rangeId,x,y);
         if (type==="dragcancel") return finishDrag(x,y,false);
         if (!popupRoot && dialog!==document.bpDialog) return finishDrag(x,y,false);
         if (type==="dragstart" || type==="dragover" || type==="drop") return dragEventAt(x,y,type,rangeId);

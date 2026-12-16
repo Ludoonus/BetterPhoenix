@@ -194,14 +194,18 @@ Previews support text, code and timestamps. Attachments, Discord’s complete me
 
 ### Review selected text
 
-To try this without using a message, type a short phrase into a search field in Phoenix and select a few words. You control when the plugin gets a copy.
+Try a sample in the **Friends** search field. Type a short phrase and select all of it with **Ctrl+A**. A plugin sees the text only after you approve the preview.
 
 1. Enable an installed plugin that offers **Open draft**, such as **CharacterCounter** or one of the [search plugins](#search-selected-text).
 2. In **Plugins → Details**, choose an unused shortcut under **Phoenix shortcut**. Select **Allow in Phoenix** and confirm the key and file. Close **Details**.
 3. Focus Phoenix, select the passage in a text field and press the shortcut. Check the filename and read the preview. **Cancel** is the default. Choose **Open draft** to share the displayed text once.
-4. Work in the plugin’s draft. To revoke the shortcut, return to **Details**, select the key and choose **Remove shortcut**.
+4. Edit the local draft and press **Tab** to commit the field. For plugins with **Preview changes**, preview the result first. For example, try the original **WriteUpperCase** plugin with a lowercase sentence.
+5. Select **Review edit**. Check the new text and the filename. Choose **Replace** to change the original field or **Cancel** to leave it alone. Nothing is sent.
+6. To revoke the shortcut, return to **Details**, select the key and choose **Remove shortcut**.
 
-The manager asks each time. Only use trusted plugins. A plugin can keep text it receives. This action never sends a message or replaces a selection in Discord. The ordinary **Open draft** action remains available without a shortcut.
+**No Review edit button?** You can still work locally. Replacing text requires the entire contents of one writable field, a single line and a changed result. Leave the original selection intact. A partial or multiline selection, a different field, a plugin restart or a delay of three minutes requires a new selection for replacement. If interrupted, check the field before continuing.
+
+Only use trusted plugins. A plugin can keep text it receives. The ordinary **Open draft** action works without a shortcut and stays local.
 
 The shortcut needs a single enabled file with a direct draft action, a visible Phoenix window and a focused, non-password field that reports one selection to Windows. It accepts up to 2,000 UTF-16 units including line breaks. A changed file needs new permission. If the control cannot report a selection, open a draft and enter the text there. No clipboard fallback runs.
 

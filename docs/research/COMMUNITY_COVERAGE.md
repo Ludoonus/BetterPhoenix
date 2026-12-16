@@ -6,7 +6,7 @@ Of 112 pinned themes, 90 produced some local styles and 18 more needed linked CS
 
 The [native check](../../native/desktop/theme_compiler.cpp) also turns on each successfully compiled layer, then adds a personal style with three ordinary selectors, including one inside a media query. Each selector must survive exactly once within the worker’s byte and selector limits. This passed for 112 local files and 87 linked copies. Four further linked copies exceeded the size limit. The probe does not contribute to the coverage table.
 
-In v0.1.55 the panel compiler retained 31,538 selectors, up by 70 across 25 themes from v0.1.54. No theme lost selectors. Across 78 themes it skipped 1,728 fewer mappings. The test form below gives a separate measure of visible changes.
+In v0.1.55 the panel compiler retained 33,255 selectors, up by 1,787 across 56 themes from v0.1.54. No theme lost selectors. Across 81 themes it skipped 1,851 fewer mappings. The test form below gives a separate measure of visible changes.
 
 In v0.1.54 the panel compiler retained 31,468 selectors, up by 185 across 24 themes from v0.1.53. No theme lost selectors. Across 75 themes it skipped 1,437 fewer mappings. The original settings-panel fixture matched rules from 107 of the 108 translated sheets and changed pixels for 91. Those results cover the test panel alone.
 
@@ -16,7 +16,7 @@ In the v0.1.52 comparison, 48 themes retained more rule blocks for plugin panels
 
 The [four-mode report](COMMUNITY_MODES.tsv) compares the same sources under Dark, Light, Darker and Midnight. Of 108 translated sheets, 42 produced different palettes between modes. The modes mapped 447, 398, 441 and 441 color roles respectively. A role counts once per theme and mode, with a maximum of eight. Comparing modes does not show whether the panel layout matches the original.
 
-The optional `--paint` check applies each translated stylesheet to the same native plugin settings form. Of 108 sheets, 107 matched an element and 91 changed visible pixels. The original pixels returned after removal. A theme can target elements absent from the form, or set a value the form already uses. These results cannot predict the look of the rest of Discord.
+The optional `--paint` check applies each translated stylesheet to the same native plugin settings form. Of 108 sheets, 107 matched an element and 92 changed visible pixels. The original pixels returned after removal. A theme can target elements absent from the form, or set a value the form already uses. These results cannot predict the look of the rest of Discord.
 
 ## Reading the report
 
@@ -27,7 +27,7 @@ The optional `--paint` check applies each translated stylesheet to the same nati
 
 ## In the app
 
-Open **Discover → Browse BetterDiscord** to view test results. The manager matches the store ID, add-on type, source path and exact Git revision. The **Settings controls** filter includes 58 ordinary editors and 30 verified library-backed editors. The latter require the settings provider to initialize the original plugin class and render its panel. An installer prompt cannot qualify on its own. A separate startup label stays visible alongside this result. Imports remain disabled until you decide to enable them. A new revision, another source or a local edit needs a separate check.
+Open **Discover → Browse BetterDiscord** to view test results. The manager matches the store ID, add-on type, source path and exact Git revision. The **Settings controls** filter includes 59 ordinary editors and 30 verified library-backed editors. The latter require the settings provider to initialize the original plugin class and render its panel. An installer prompt cannot qualify on its own. A separate startup label stays visible alongside this result. Imports remain disabled until you decide to enable them. A new revision, another source or a local edit needs a separate check.
 
 ## Reproduce on Windows
 
@@ -65,18 +65,18 @@ Use `--cache`, `--build-dir` and `--record` in the same way as the source check.
 
 ## Test a setting
 
-The [settings report](BETTERDISCORD_SETTINGS.tsv) records the store ID, name, source SHA-256 and outcome. The optional trial focuses the first enabled switch with a unique accessible name in a fresh profile, presses Enter, checks the new state, closes the window and starts a new worker with the same data. A second trial tests running plugins with a declared settings method and a completed ordinary or draft lifecycle. Sixteen of those lacked tested controls while disabled. Two of them retained a change while running.
+The [settings report](BETTERDISCORD_SETTINGS.tsv) records the store ID, name, source SHA-256 and outcome. The optional trial focuses the first enabled switch with a unique accessible name in a fresh profile, presses Enter, checks the new state, closes the window and starts a new worker with the same data. A second trial tests running plugins with a declared settings method and a completed ordinary or draft lifecycle. Fifteen of those lacked tested controls while disabled. Two of them retained a change while running.
 
 | One switch per eligible editor | Disabled | Running |
 | --- | ---: | ---: |
-| Retained the change | 40 | 19 |
+| Retained the change | 41 | 20 |
 | No eligible switch | 30 | 21 |
 | Reset after reopening | 12 | 3 |
 | Did not show the change | 6 | 1 |
 | Startup dialog remained open | 0 | 3 |
 | Could not start in the switch trial | 0 | 1 |
-| Editor rejected | 0 | 7 |
-| Total | 88 | 55 |
+| Editor rejected | 0 | 6 |
+| Total | 89 | 55 |
 
 A dash means that mode was ineligible. The columns overlap. A reset can mean that a plugin loads data only on startup or exits early when a Discord service is missing. A passed switch tells you about one interaction on that revision. Other controls and live behavior require independent verification.
 

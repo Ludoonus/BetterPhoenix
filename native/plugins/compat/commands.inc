@@ -2,7 +2,7 @@
 // Lazily evaluated in one plugin realm. The caller never provides a Discord
 // target. A result is text for the local command window, with no network API.
 R"JS(
-((connected, presence) => {
+((connected, presence, propose) => {
     "use strict";
     const commands = new Map(), callers = new Map(), drafts = new WeakSet();
     const types = Object.freeze({
@@ -228,7 +228,7 @@ R"JS(
         sendBotMessage: (id, data) => output(id, data, false)
     });
 
-    async function invoke({revision, values}, reviewedText) {
+    async function invoke({revision, values}, reviewedText, ticket) {
         const entry = selection;
         if (active || !entry || !commands.has(entry.key) || revision !== entry.revision)
             throw Error("The command changed. Select it again.");
@@ -249,6 +249,7 @@ R"JS(
             if (reviewedText !== undefined) {
                 if (!drafts.has(entry.command)) throw Error("Choose a local draft.");
                 context.reviewedText = reviewedText;
+                if (ticket) context.reviewDraft = value => propose(ticket, value);
             }
             const result = await entry.command.execute(args, context);
             if (!state.results.length) {
@@ -273,9 +274,12 @@ R"JS(
             }
             const request = parse(text);
             const reviewed = Object.hasOwn(request, "reviewedText");
+            const ticket = Object.hasOwn(request, "reviewTicket") ? request.reviewTicket : undefined;
+            if (ticket !== undefined && (!reviewed || !Number.isSafeInteger(ticket) || ticket < 1 || ticket > 0xffffffff))
+                throw Error("The selection expired. Select the text again.");
             if (reviewed) {
                 const text = request.reviewedText;
-                if (request.openDraft !== true || Object.keys(request).length !== 2 || typeof text !== "string" ||
+                if (request.openDraft !== true || Object.keys(request).length !== (ticket ? 3 : 2) || typeof text !== "string" ||
                     !text.trim() || text.length > 2000 || /[\0-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(text))
                     throw Error("Select up to 2,000 characters of plain text.");
             }
@@ -283,7 +287,7 @@ R"JS(
                 if (!draftOnly()) throw Error("The available actions changed. Choose a command again.");
                 if (active || globalThis.document?.bpDialog) throw Error("Close the current dialog first.");
                 const info = describe(entries()[0]);
-                return json(await invoke({ revision:info.revision, values:[] }, reviewed ? request.reviewedText : undefined));
+                return json(await invoke({ revision:info.revision, values:[] }, reviewed ? request.reviewedText : undefined, ticket));
             }
             if (request.revision !== undefined) return json(await invoke(request));
             selection = undefined;

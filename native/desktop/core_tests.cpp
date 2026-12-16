@@ -2161,12 +2161,23 @@ void testQuickCss(const fs::path& root) {
     )CSS");
     require(inheritedSwitch.panelCss.find(".chosen{top:4px;}")!=std::string::npos,
             "A body variable must not change an inherited query token");
-    for (const auto* overflow:{"hidden","clip","visible"}) {
+    for (const auto* overflow:{"hidden","clip","visible","scroll","auto","overlay","hidden scroll","clip auto"}) {
         const auto rule=std::string(".frame{overflow:")+overflow+";}";
         require(quick_css::compile(base,rule).panelCss.find(rule)!=std::string::npos,
             "Rectangular overflow survives Quick CSS compilation");
     }
-    for (auto bad: {"overflow:scroll","overflow:auto","overflow:hidden scroll","overflow:collapse",
+    const auto lists=quick_css::compile(base,R"CSS(
+        .list { overflow-x:hidden; overflow-y:Auto; overscroll-behavior:auto contain;
+                overscroll-behavior-y:none; scrollbar-width:thin;
+                scrollbar-color:rgb(16, 32, 48) var(--track,white); }
+    )CSS");
+    require(!lists.skipped && lists.panelCss==
+        ".list{overflow-x:hidden;overflow-y:auto;overscroll-behavior:auto contain;"
+        "overscroll-behavior-y:none;scrollbar-width:thin;scrollbar-color:#102030 var(--track,#ffffff);}\n",
+        "List axes, chaining and both normalized scrollbar colors survive Quick CSS compilation");
+    for (auto bad: {"overflow:auto hidden scroll","overflow-x:hidden auto","overflow-y:jump","overflow:collapse",
+                   "overscroll-behavior:contain bogus","overscroll-behavior-y:auto none","scrollbar-width:2px",
+                   "scrollbar-color:red","scrollbar-color:red blue white","scrollbar-color:url(bad) blue",
                    "position:fixed","left:25fr","top:expression(foo)","pointer-events:all","visibility:auto",
                    "line-height:-3px","z-index:65535","z-index:0.5","z-index:4em"})
         rejects([&]{quick_css::compile(base,std::string(".item{")+bad+"}");},"Invalid positioning");
@@ -2493,6 +2504,18 @@ void testQuickCss(const fs::path& root) {
             native.panelCss.find(".menu_abcdef > [class*=\"selected_\"]::after")!=std::string::npos &&
             native.panelCss.find(".barFill_aa103b")<native.panelCss.find("--tone:#ddeeff"),
             "Large themes retain matching native component roles, complete context, groups and source order");
+        const auto hosted=quick_css::compile(base,":root{--tone:#fff;}"+many+R"CSS(
+            .platform-win.visual-refresh #app-mount .lookFilled_abc123.colorBrand_abc123,
+            .theme-amoled [class^="option_"],.tabBar_abc123 .item_abcdef,
+            .content_abc123 > [class*="searchBar_"]{color:var(--tone)}
+            .platform-osx .lookFilled_abc123,#other .option_abc123,
+            .colorBrand_abc123:not(.unknown_abc123){margin:91px}
+        )CSS",quick_css::Target::importedTheme);
+        require(hosted.panelLimited && hosted.controlSelectors==5 &&
+            hosted.panelCss.find("button{color:#445566;")!=std::string::npos &&
+            hosted.panelCss.find(".platform-win.visual-refresh #app-mount .lookFilled_abc123.colorBrand_abc123")!=std::string::npos &&
+            hosted.panelCss.find("margin:91px")==std::string::npos,
+            "Only supported platform selectors and full native control chains survive the theme budget");
         std::string projected=":root{--accent:#123;}.vc-original{color:red}button{padding:4px}";
         for (unsigned i=0;i<maxPanelSelectors;++i)
             projected+=".button_abc123[tabindex='"+std::to_string(i)+"']{opacity:.7}";
@@ -2502,6 +2525,15 @@ void testQuickCss(const fs::path& root) {
             fullRoles.panelCss.find("button{padding:4px")!=std::string::npos &&
             fullRoles.panelCss.find(".vc-original")!=std::string::npos,
             "Over-budget native roles cannot displace existing generic controls and add-on styles");
+        std::string variants=":root{--tone:#123;}.bd-original{color:red}button{padding:4px}.button_abc123{opacity:.5}";
+        for (unsigned i=0;i<maxPanelSelectors;++i)
+            variants+=".lookFilled_abc123[tabindex='"+std::to_string(i)+"']{opacity:.7}";
+        const auto fullVariants=quick_css::compile(base,variants,quick_css::Target::importedTheme);
+        require(fullVariants.panelLimited && fullVariants.controlSelectors==2 && fullVariants.extensionSelectors==1 &&
+            fullVariants.panelSelectors==4 && fullVariants.panelCss.find("tabindex")==std::string::npos &&
+            fullVariants.panelCss.find(".button_abc123{opacity:.5")!=std::string::npos &&
+            fullVariants.panelCss.find(".bd-original")!=std::string::npos,
+            "Optional visual variants cannot evict core component rules");
         std::string saturated=":root{--accent:#123;}.bd-original{color:red}";
         for (unsigned i=0;i<maxPanelSelectors;++i) saturated+="button[tabindex='"+std::to_string(i)+"']{opacity:.7}";
         const auto safe=quick_css::compile(base,saturated,quick_css::Target::importedTheme);
@@ -2566,6 +2598,20 @@ void testQuickCss(const fs::path& root) {
         require(!nested.decorationsOmitted && nested.panelSelectors==4 &&
             nested.panelCss.find("border-radius:")<nested.panelCss.find(".tile .child") &&
             nested.panelCss.find(".tile .child")<nested.panelCss.find("color:#fff"),"Mixed rule order changed");
+        // The full cascade is one byte over, but all the declarations
+        // still fit when the optional final semicolons are omitted.
+        const auto ordinary=apply(first+last);
+        const std::string prefix=".stamp:after{content:'",suffix="';}\n";
+        constexpr unsigned blocks=224;
+        const size_t available=maxPanelCssBytes+1-ordinary.panelCss.size()-blocks*(prefix.size()+suffix.size());
+        std::string packedSource=first;
+        for (unsigned n=0;n<blocks;++n)
+            packedSource+=prefix+std::string(available/blocks+(n<available%blocks),'x')+suffix;
+        const auto packed=apply(packedSource+last);
+        require(!packed.panelLimited && !packed.decorationsOmitted &&
+            packed.panelSelectors==ordinary.panelSelectors+blocks && packed.panelCss.size()==maxPanelCssBytes+1-blocks &&
+            packed.panelCss.starts_with(".first{") && packed.panelCss.ends_with(ordinary.panelCss.substr(ordinary.panelCss.find(".last{"))),
+            "A removable declaration terminator displaced an entire imported style group");
         std::string large=first;
         for (unsigned n=0;n<250;++n) large+=".stamp:after{content:'"+std::string(410,'x')+"';}";
         const auto bytes=apply(large+last);

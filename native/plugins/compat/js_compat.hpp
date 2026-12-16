@@ -16,6 +16,7 @@
 #define BETTERPHOENIX_JS_COMPAT_HPP
 #include "addon_catalog.hpp"
 #include "../panel_appearance.hpp"
+#include "../draft_request.hpp"
 #include "../panel_inspection.hpp"
 #include "../visual_state.hpp"
 #include <filesystem>
@@ -69,6 +70,10 @@ public:
     void setPendingModules(std::function<void(unsigned)> notify) { pendingModules_=std::move(notify); }
     void reportPendingModules(unsigned count) {
         if (pendingModules_ && !settingsOnly() && count<=128) pendingModules_(count);
+    }
+    void setDraftRequests(DraftRequests notify) { draftRequests_=std::move(notify); }
+    bool reviewDraft(std::uint32_t ticket,std::wstring_view text) const {
+        return hasCommandWindow() && draftRequests_ && draftRequests_(ticket,text);
     }
     void setCommandWindow(std::function<void(bool,bool)> notify) { commandWindow_=std::move(notify); }
     // A module may register at evaluation time. Keep those registrations in
@@ -185,6 +190,7 @@ private:
     ThemeCatalog* themes_ = nullptr;
     PluginRequests requests_;
     PageRequests pages_;
+    DraftRequests draftRequests_;
     PublicControls controls_;
     std::function<void(unsigned)> pendingModules_;
     std::function<void(bool,bool)> commandWindow_;

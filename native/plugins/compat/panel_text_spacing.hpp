@@ -62,10 +62,10 @@ class Outlines final : public Microsoft::WRL::RuntimeClass<
     Point point(D2D1_POINT_2F p) const { return {p.x+origin.X,p.y+origin.Y}; }
 public:
     Gdiplus::GraphicsPath path{Gdiplus::FillModeWinding};
-    HRESULT STDMETHODCALLTYPE IsPixelSnappingDisabled(void*,BOOL* value) override { *value=TRUE; return S_OK; }
-    HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void*,FLOAT* value) override { *value=1; return S_OK; }
-    HRESULT STDMETHODCALLTYPE GetCurrentTransform(void*,DWRITE_MATRIX* value) override {
-        *value={1,0,0,1,0,0};
+    HRESULT STDMETHODCALLTYPE IsPixelSnappingDisabled(void*,BOOL* disabled) override { *disabled=TRUE; return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void*,FLOAT* pixelsPerDip) override { *pixelsPerDip=1; return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetCurrentTransform(void*,DWRITE_MATRIX* matrix) override {
+        *matrix={1,0,0,1,0,0};
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE DrawGlyphRun(void*,FLOAT x,FLOAT y,DWRITE_MEASURING_MODE,

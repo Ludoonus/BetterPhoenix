@@ -89,9 +89,9 @@ class ExtensionRules {
             entries.push_back(std::move(entry));
         }
     };
-    List extensions_,combined_,personal_,withRoles_;
-    size_t importedCount_{},combinedCount_{},roleCount_{};
-    bool layered_{},haveControls_{},haveRoles_{};
+    List extensions_,combined_,personal_,withRoles_,withVariants_;
+    size_t importedCount_{},combinedCount_{},roleCount_{},variantCount_{};
+    bool layered_{},haveControls_{},haveRoles_{},haveVariants_{};
     struct Root { size_t offset; Trace::PanelBlock block; };
     std::vector<Root> roots_;
 public:
@@ -100,6 +100,7 @@ public:
         importedCount_=extensions_.entries.size();
         combinedCount_=combined_.entries.size();
         roleCount_=withRoles_.entries.size();
+        variantCount_=withVariants_.entries.size();
     }
     void root(size_t offset,const std::string& selector,const Trace::Item* source) {
         if (source) roots_.push_back({offset,{*source,0,selector}});
@@ -112,13 +113,14 @@ public:
             extensions_.keep(offset,group,selectors,properties,media,depth,0,nullptr);
             combined_.keep(offset,group,selectors,properties,media,depth,0,nullptr);
             if (haveRoles_) withRoles_.keep(offset,group,selectors,properties,media,depth,0,nullptr);
+            if (haveVariants_) withVariants_.keep(offset,group,selectors,properties,media,depth,0,nullptr);
             return;
         }
         const bool addon=selectors.find("vc-")!=std::string::npos || selectors.find("bd-")!=std::string::npos ||
                          selectors.find("bp-")!=std::string::npos;
         if (!addon && (!theme || combined_.overflow)) return;
-        std::string selected,combined,expanded;
-        unsigned arms=0,controls=0,roles=0;
+        std::string selected,combined,expanded,styled;
+        unsigned arms=0,controls=0,roles=0,variants=0;
         syntax::selectors(selectors,[&](std::string_view part) {
             const bool direct=addon && extensionSelector(part);
             if (direct) {
@@ -127,12 +129,22 @@ public:
             }
             // Keep entire validated selectors. In particular never strip an
             // app-specific ancestor, an attribute or a negated class.
-            bool role=false;
-            if (combined_.overflow || (!direct && !(theme && styleSelector(part,true,&role)))) return;
+            bool role=false,variant=false;
+            if (combined_.overflow || (!direct && !(theme && styleSelector(part,true,&role,&variant)))) return;
+            // Keep each tier complete, including every earlier selector in
+            // the current comma-separated rule. A large set of platform and
+            // button variants can overflow without losing component styles.
+            if (variant && !haveVariants_) {
+                withVariants_=haveRoles_ ? withRoles_ : combined_;
+                styled=haveRoles_ ? expanded : combined;
+                haveVariants_=true;
+            }
+            if (haveVariants_ && !withVariants_.overflow) {
+                if (!styled.empty()) styled+=',';
+                styled+=part;
+            }
+            if (variant) { ++variants; return; }
             if (role && !haveRoles_) {
-                // Delay the extra bounded copy until an actual mapped class.
-                // If that set exceeds the cap, the original generic rules
-                // and the add-on and Quick CSS fallbacks remain available.
                 withRoles_=combined_;
                 expanded=combined;
                 haveRoles_=true;
@@ -146,6 +158,10 @@ public:
             combined+=part;
             if (!direct) ++controls;
         });
+        if (!styled.empty()) {
+            const auto shared=controls+roles+variants;
+            withVariants_.keep(offset,group,styled,properties,media,depth,arms+shared,source,shared);
+        }
         if (!expanded.empty())
             withRoles_.keep(offset,group,expanded,properties,media,depth,arms+controls+roles,source,controls+roles);
         if (arms) extensions_.keep(offset,group,selected,properties,media,depth,arms,source);
@@ -161,7 +177,7 @@ public:
         // container queries. Build the inspection rows in precisely the same
         // order as the matched selector counters returned by the worker.
         const auto attempt=[&](bool includeExtensions,bool includePersonal,bool includeControls=false,
-                              bool includeRoles=false) {
+                              bool includeRoles=false,bool includeVariants=false) {
             std::string sheet;
             std::vector<Trace::PanelBlock> marks;
             size_t from=0,rootIndex=0,bytes=roots.size();
@@ -189,8 +205,10 @@ public:
                 return true;
             };
             if (includeExtensions) {
-                const auto& list=includeRoles ? withRoles_ : includeControls ? combined_ : extensions_;
-                const auto end=includeRoles ? roleCount_ : includeControls ? combinedCount_ : importedCount_;
+                const auto& list=includeVariants ? withVariants_ : includeRoles ? withRoles_ :
+                    includeControls ? combined_ : extensions_;
+                const auto end=includeVariants ? variantCount_ : includeRoles ? roleCount_ :
+                    includeControls ? combinedCount_ : importedCount_;
                 if (!merge(list,includePersonal ? end : list.entries.size(),kept.extensions)) return Counts{};
             }
             if (includeControls && !kept.controls) return Counts{};
@@ -206,6 +224,10 @@ public:
             return kept;
         };
         if (personal_.count && !personal_.overflow) {
+            if (haveVariants_) {
+                auto all=attempt(true,true,true,true,true);
+                if (all.personal) return all;
+            }
             if (haveRoles_) {
                 auto expanded=attempt(true,true,true,true);
                 if (expanded.personal) return expanded;
@@ -221,6 +243,10 @@ public:
         }
         // A stand-alone Quick CSS overflow retains the existing add-on
         // fallback. If even that does not fit, expose just the root rules.
+        if (haveVariants_) {
+            auto all=attempt(true,false,true,true,true);
+            if (all.controls) return all;
+        }
         if (haveRoles_) {
             auto expanded=attempt(true,false,true,true);
             if (expanded.controls) return expanded;

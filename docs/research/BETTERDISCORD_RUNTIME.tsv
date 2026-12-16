@@ -144,7 +144,7 @@ id	name	stage	cause	pending	settings	mentions	panel
 1277	StatusEverywhereV2	waiting	none	6	declared	-	controls
 1279	RoleExplorer	registered	none	0	-	-	absent
 1290	AutoDNDOnGame	start	object	0	-	-	rejected
-1298	Summarizer	completed	none	0	declared	-	rejected
+1298	Summarizer	completed	none	0	declared	-	switch-controls
 1301	AutoStartRichPresence	completed	none	0	declared	-	rejected
 1303	StartUpPage	completed	none	0	declared	-	rejected
 1311	TypingIndicator	evaluate	object	0	-	-	evaluate
