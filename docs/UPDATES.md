@@ -20,6 +20,8 @@ Open **Discord → User Settings → BetterPhoenix → Updates**. Automatic chec
 
 A newer stable release is downloaded into the workspace's `.local/updates/` directory. Every required file must match the release manifest's length and SHA-256 before the app offers **Restart to update**. Save any theme edits first.
 
+From v0.1.48, the manager stays open until the detached updater confirms the app identity and staged files. If the helper exits early or takes too long, the manager stays open and keeps the pending update. Older versions can occasionally exit before verification finishes. If that happens, reopen BetterPhoenix and retry **Restart to update**.
+
 The helper waits for the manager to exit, replaces the eight program and notice files, checks their hashes and starts the new manager. If a replacement fails, the helper rolls back completed replacements and reports an error. If the renderer is in use, close themed Discord and retry. BetterPhoenix never force-closes Discord.
 
 The new manager identifies the temporary updater before it loads your profile. After the helper exits, the manager checks the completion record and file identity before removing that one copy. If the file has changed or the record belongs to another process, it leaves the file alone. A leftover helper is never a reason to delete your data folder.
@@ -62,7 +64,7 @@ npm run upgrade:check
 npm run upgrade:check -- --zip
 ```
 
-The [upgrade check](../scripts/check-upgrade.mjs) verifies the pinned file size and SHA-256 before extraction. It uses v0.1.4 by default. Both **--zip** and **--published-dist** use v0.1.46, the most recent ZIP in the [pinned release list](../scripts/lib/upgrade-sources.mjs). To use a previously downloaded copy offline, run `npm run upgrade:check -- --previous-zip "D:\Downloads\BetterPhoenix-windows-x64.zip"`. Add **--zip** when supplying the previous public ZIP. The same checks apply. The test opens temporary windows in a unique portable installation under `build/desktop/verification`.
+The [upgrade check](../scripts/check-upgrade.mjs) verifies the pinned file size and SHA-256 before extraction. It uses v0.1.4 by default. Both **--zip** and **--published-dist** use v0.1.47, the most recent ZIP in the [pinned release list](../scripts/lib/upgrade-sources.mjs). To use a previously downloaded copy offline, run `npm run upgrade:check -- --previous-zip "D:\Downloads\BetterPhoenix-windows-x64.zip"`. Add **--zip** when supplying the previous public ZIP. The same checks apply. The test opens temporary windows in a unique portable installation under `build/desktop/verification`.
 
 The published app imports a photo, saves a named theme and turns off automatic checks. The test separately adds Quick CSS, an ordered library with a disabled cached theme, a disabled user package sharing the built-in Oneko ID, and a SQLite setting. These formats were added after v0.1.4. The current production staging code reads local candidate files through a test transport. The published helper must reject a changed byte, accept the restored file and apply the update through the published manager's **Restart to update** button.
 

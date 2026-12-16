@@ -106,7 +106,7 @@ struct SelectorReader {
                                name=="nth-of-type" || name=="nth-last-of-type") {
                         if (!nth()) return false;
                     } else if (name!="first-of-type" && name!="last-of-type" && name!="only-of-type" &&
-                               name!="root" && name!="hover" && name!="active" && name!="disabled" && name!="checked" && name!="focus" &&
+                               name!="root" && name!="empty" && name!="hover" && name!="active" && name!="disabled" && name!="checked" && name!="focus" &&
                                name!="focus-visible" && name!="focus-within" && name!="first-child" &&
                                name!="last-child" && name!="only-child") return false;
                 } else if (eat('.') || eat('#')) {
@@ -126,11 +126,12 @@ inline bool selector(std::string_view s) {
     return s.size()<=512 && reader.chain(0) && reader.text.empty();
 }
 
-// A placeholder is a terminal text run on a field. Keep complete selector
-// lists intact while leaving DOM queries and navigation selectors unchanged.
+// Pseudo-elements are terminal stylesheet targets. Never broaden DOM
+// queries or navigation selectors to include the generated boxes.
 inline bool styleSelector(std::string_view s) {
     if (s.size()>512) return false;
-    for (std::string_view suffix : {"::placeholder","::-webkit-input-placeholder","::-moz-placeholder"}) {
+    for (std::string_view suffix : {"::placeholder","::-webkit-input-placeholder","::-moz-placeholder",
+                                    "::before","::after",":before",":after"}) {
         if (!s.ends_with(suffix)) continue;
         s.remove_suffix(suffix.size());
         if (s.empty()) return true;
@@ -543,6 +544,42 @@ inline bool shadowValue(std::string_view input,unsigned depth,bool fragment=fals
     return true;
 }
 
+// Only plain CSS strings and labels on the originating plugin element.
+// The worker decodes escapes as text. No URL, counter or HTML evaluation.
+inline bool generatedContent(std::string_view text) {
+    if (text=="none" || text=="normal") return true;
+    unsigned parts=0;
+    const auto space=[&] {
+        const size_t first=text.find_first_not_of(" \t\r\n\f");
+        text=first==text.npos ? std::string_view{} : text.substr(first);
+    };
+    space();
+    while (!text.empty()) {
+        if (++parts>16) return false;
+        if (text.starts_with("attr(")) {
+            const auto end=text.find(')');
+            if (end==text.npos || end>85) return false;
+            const auto key=phoenix_theme::TrimAscii(std::string(text.substr(5,end-5)));
+            if (key!="title" && key!="aria-label" && !(key.starts_with("data-") && key.size()>5 &&
+                key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==key.npos))
+                return false;
+            text.remove_prefix(end+1);
+        } else {
+            const char quote=text.front();
+            if (quote!='\'' && quote!='"') return false;
+            size_t end=1;
+            for (;end<text.size() && text[end]!=quote;++end) {
+                if (text[end]=='\r' || text[end]=='\n' || text[end]=='\f') return false;
+                if (text[end]=='\\' && ++end==text.size()) return false;
+            }
+            if (end==text.size()) return false;
+            text.remove_prefix(end+1);
+        }
+        space();
+    }
+    return parts!=0;
+}
+
 inline std::string value(const std::string& key,const std::string& text,unsigned depth) {
     if (text.empty() && variable(key)) return " ";
     if (text.empty() || text.size()>512 || depth>12) return {};
@@ -633,6 +670,8 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     if (key=="transform") return translation(text) ? text : "";
     if (key=="transition" || key.starts_with("transition-")) return transition(key,text) ? text : "";
     const bool custom=variable(key);
+    const bool content=key=="content";
+    if (content && generatedContent(text)) return text;
     const bool ink=vectorInk || key=="color" || key=="background" || key=="background-color";
     const bool spacing=key=="margin" || key=="padding";
     const bool edge=(key.starts_with("padding-") || key.starts_with("margin-")) &&
@@ -641,7 +680,7 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     const bool size=spacing || edge || key=="width" || key=="height" || key=="font-size" ||
         key=="gap" || key=="border-radius";
     const bool image=key=="background-image";
-    if (!custom && !ink && !vectorMetric && !image && !size && key!="font-weight") return {};
+    if (!custom && !content && !ink && !vectorMetric && !image && !size && key!="font-weight") return {};
     if (custom && channels(text)) return text;
     if (custom && (key.find("font")!=key.npos || text.find_first_of(",\"'")!=text.npos) &&
         bp::css::fonts::Families{}.read(text,true)) return text;
@@ -654,6 +693,7 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
         const auto fallback=value(key,phoenix_theme::TrimAscii(body.substr(comma+1)),depth+1);
         return fallback.empty() ? std::string{} : "var("+name+","+fallback+")";
     }
+    if (content) return {};
     if (vectorMetric) {
         auto token=std::string_view(text);
         if (key!="stroke-width") return ratio(token,1) ? text : "";

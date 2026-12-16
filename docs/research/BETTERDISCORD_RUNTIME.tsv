@@ -89,7 +89,7 @@ id	name	stage	cause	pending	settings	mentions	panel
 819	DateViewer	evaluate	type	0	-	-	evaluate
 827	CollapseEmbeds	start	object	0	-	-	rejected
 843	Snowfall	completed	none	0	-	-	absent
-850	LastFMRichPresence	completed	none	0	declared	-	rejected
+850	LastFMRichPresence	completed	none	0	declared	-	controls
 859	RemovedConnectionAlerts	evaluate	object	0	-	ZeresPluginLibrary	evaluate
 878	enhancecodeblocks	evaluate	type	0	-	-	evaluate
 881	LazyLoadChannels	waiting	none	6	declared	-	text
@@ -119,7 +119,7 @@ id	name	stage	cause	pending	settings	mentions	panel
 1124	FriendCodes	start	other	0	-	-	absent
 1126	GameZen	completed	none	0	declared	-	controls
 1130	MessageScanAI	completed	none	0	declared	-	controls
-1132	Reminder	evaluate	global	0	-	-	evaluate
+1132	Reminder	start	object	0	-	-	controls
 1141	PingNotification	start	other	0	-	ZeresPluginLibrary	controls
 1163	MessagePeek	start	other	0	-	-	controls
 1172	MoreRoleColors	waiting	none	8	declared	-	controls
@@ -129,7 +129,7 @@ id	name	stage	cause	pending	settings	mentions	panel
 1191	ActivityFilter	completed	none	0	declared	-	controls
 1199	VoiceMessages	evaluate	global	0	-	-	evaluate
 1206	NotifyWhenMuted	completed	none	0	declared	-	controls
-1210	Extended Typing Sounds	start	global	0	-	-	rejected
+1210	Extended Typing Sounds	completed	none	0	declared	-	rejected
 1225	ShowPing	evaluate	type	0	-	-	evaluate
 1233	UnsuppressEmbeds	waiting	none	1	-	-	absent
 1236	ShowSpectators	completed	none	0	declared	-	controls

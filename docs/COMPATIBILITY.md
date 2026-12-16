@@ -44,6 +44,8 @@ A stale status file or historical screenshot cannot establish a live connection.
 
 ## Plugins
 
+The [shared form controls](LOCAL_PLUGINS.md#configure-a-disabled-plugin) can display original HTML template content, text areas and lists. [Short sounds](LOCAL_PLUGINS.md#play-local-sounds) require an active worker and a local WAV or MP3 source. [Generated labels](GETTING_STARTED.md#style-a-plugin-label) work on plugin elements. Native Discord widgets still require a corresponding Phoenix surface or palette role.
+
 [Original toolbar menus](LOCAL_PLUGINS.md#use-vencord-toolbox) can change the state of installed themes, Quick CSS and supported settings on other enabled Vencord plugins. The current title bar check needs English labels and one unoccupied button position. See [the Windows test](IMPLEMENTATION_STATUS.md#native-title-bar) for coverage and limits.
 
 BetterPhoenix runs one QuickJS worker per enabled JS package and exposes [a subset of the BetterDiscord API](LOCAL_PLUGINS.md). [Automatic plugin windows](GETTING_STARTED.md#start-a-plugin) can use a visible installed Phoenix client without connecting the theme renderer. Oneko is embedded in the manager. Test coverage includes startup, timers, rescan, shutdown and isolated surface rendering. [Oneko followed the pointer](IMPLEMENTATION_STATUS.md) on Phoenix 2.0.101321 at 96 DPI. Other builds and scales need independent confirmation. [SpotifyControls](VENCORD_COMPAT.md) rendered above the account controls on that build with a silent test player. The overlay can cover the sidebar. Real Spotify playback and exact visual parity remain unverified. SpotifyCrack requires unsupported Webpack patches.

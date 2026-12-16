@@ -82,6 +82,7 @@ public:
     bool settingsOnly() const;
     bool usesEditorLibrary() const;
     void enableSpeechOutput();
+    void enableAudioOutput();
     std::uint64_t speechBytesProduced() const;
     bool settingsDialogOpen() const;
     bool fileDialogOpen() const;

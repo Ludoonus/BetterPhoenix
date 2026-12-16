@@ -7,6 +7,7 @@
 #include "plugin_client.hpp"
 #include "plugin_preferences.hpp"
 #include "quick_css.hpp"
+#include "../plugins/compat/js_compat.hpp"
 #include "settings_palette.hpp"
 #include "start_link.hpp"
 #include "plugin_palette.hpp"
@@ -1964,6 +1965,14 @@ void testQuickCss(const fs::path& root) {
     for (auto bad : {"input::placeholder div","input::placeholder::placeholder","button,::unknown-placeholder",
                      "input::placeholder:active","::before::placeholder"})
         rejects([&]{quick_css::compile(base,std::string(bad)+"{color:#123}");},"Unsupported placeholder selector");
+    for (auto bad:{"button::after .inner","::after::before",":before:active","button:after:empty"})
+        rejects([&]{quick_css::compile(base,std::string(bad)+"{color:#123}");},"Non-terminal generated selector");
+    for (auto content:{"url(https://example.invalid/a.png)","attr(value)","attr(src)","counter(n)",
+                       "'first' url(image.png)","attr(data-)","attr(title color)"})
+        require(quick_css::panel::value("content",content).empty(),"Unsupported generated content was forwarded");
+    require(quick_css::panel::value("content","'A' attr(aria-label) \"!\"")=="'A' attr(aria-label) \"!\"" &&
+        quick_css::panel::value("content","var(--counter,'?')")=="var(--counter,'?')",
+        "Label attribute or variable fallback failed to compile");
     const auto wrapRules=quick_css::compile(base,R"CSS(
         button{white-space:nowrap;text-wrap:wrap}
         .title{text-wrap-mode:nowrap!important}
@@ -2112,6 +2121,13 @@ void testQuickCss(const fs::path& root) {
             keptExtensions.panelCss.find("--accent:")<keptExtensions.panelCss.find(".bp-card{color:#eeeeee;}") &&
             keptExtensions.panelCss.find(".bp-card{color:#eeeeee;}")!=std::string::npos,
             "Complete extension rules keep order, ancestry and media without extra selector arms");
+        const auto attributes=quick_css::compile(base,many+R"CSS(
+            [id^=bd-window-] button,[class ~= "vc-widget"],[class*=" bp-slot"]{padding:4px}
+            [title="vc-widget"],[class*="vc-"],:not([class^=bd-]){margin:9px}
+        )CSS");
+        require(attributes.extensionSelectors==3 && attributes.panelCss.find("margin:")==std::string::npos &&
+            attributes.panelCss.find("[id^=bd-window-] button")!=std::string::npos,
+            "Add-on attributes need direct ID or class token boundaries");
         const auto standaloneExtension=quick_css::compile(base,many+".vc-ui{padding:3px;}");
         require(standaloneExtension.extensionSelectors==1 && standaloneExtension.panelSelectors==1 && standaloneExtension.panelCss==".vc-ui{padding:3px;}\n",
             "An add-on rule after the limit can stand on its own");
@@ -2120,6 +2136,110 @@ void testQuickCss(const fs::path& root) {
         const auto overExtensions=quick_css::compile(base,":root{--accent:#123}"+excess);
         require(overExtensions.panelLimited && !overExtensions.extensionSelectors && overExtensions.panelSelectors==1 &&
             overExtensions.panelCss==":root{--accent:#112233;}\n","Never truncate an extension sheet to fit");
+    }
+    {
+        const auto source=root/L"Decoration budget.theme.css";
+        const std::string first=".first{color:#345;}\n";
+        const std::string badge="@media (min-width:360px){.item:empty::before{content:'';width:8px;height:8px;}}\n";
+        const std::string middle=":root{container-name:p;--set:on;--tint:#abc;}"
+            "@container p style(--set:on){.second{opacity:.5;}}";
+        const std::string last=".last{padding:6px;}\n";
+        auto theme=preset(0);
+        theme.quickCss=".own::after{content:'ok';}\n";
+        const auto apply=[&](const std::string& text) {
+            write(source,text);
+            theme.layers={{theme_library::imported(theme_source::read(source)),true}};
+            return quick_css::compileProfile(theme);
+        };
+        const auto fit=apply(first+badge+middle+last);
+        const auto& all=fit.panelCss;
+        require(!fit.panelLimited && !fit.decorationsOmitted && fit.panelSelectors==6 &&
+            all.find(".first")<all.find("@media (min-width:360px)") &&
+            all.find(".item:empty::before")<all.find(":root") && all.find(":root")<all.find(".second") &&
+            all.find(".second")<all.find(".last") && all.find(".last")<all.find(".own::after"),
+            "Decorations and container styles changed order");
+        std::string fullDecorated=first+badge;
+        for (unsigned n=0;n<maxPanelSelectors-5;++n) fullDecorated+=".extra"+std::to_string(n)+"{padding:2px;}";
+        const auto clipped=apply(fullDecorated+middle+last);
+        require(!clipped.panelLimited && clipped.decorationsOmitted && clipped.panelSelectors==maxPanelSelectors &&
+            clipped.panelCss.find(".item:empty")==std::string::npos &&
+            clipped.panelCss.find(".first")<clipped.panelCss.find(".second") &&
+            clipped.panelCss.find(".last")<clipped.panelCss.find(".own::after") &&
+            clipped.panelCss.find(".own::after")!=std::string::npos,"One decoration displaced ordinary styles");
+        const auto view=theme_report::inspect(theme);
+        require(view.selectorCount==maxPanelSelectors && view.selectors.size()==maxPanelSelectors &&
+            view.selectors[0].name==L".first" && view.selectors[1].name==L".extra0" &&
+            view.selectors.back().name==L".own::after" && view.sheet==panel_inspection::revision(clipped.panelCss),
+            "Decoration omission shifted live inspection positions");
+        std::string large=first;
+        for (unsigned n=0;n<250;++n) large+=".stamp:after{content:'"+std::string(410,'x')+"';}";
+        const auto bytes=apply(large+last);
+        require(bytes.decorationsOmitted && !bytes.panelLimited && bytes.panelSelectors==3 &&
+            bytes.panelCss.find(".stamp")==std::string::npos && bytes.panelCss.find(".own::after")!=std::string::npos,
+            "A byte overflow partially applied decorations or dropped Quick CSS");
+        std::cout << "PASS imported decoration priority, media order, counters and byte limit\n";
+    }
+
+    {
+        const auto source=root/L"Large original.theme.css";
+        const std::string original=".bd-first, .unrelated {color:#345;}\n:root{--tone:#abc;}\n"+many+
+            "\n@media (min-width:400px){ .vc-thing:hover {opacity:.8;} }\n";
+        write(source,original);
+        auto theme=preset(0);
+        theme.layers={{theme_library::imported(theme_source::read(source)),true}};
+        theme.quickCss=".my-widget, input::placeholder{color:#123;}\n"
+            ":root{--tone:#678;}\n"
+            "@media (min-width:420px){button{color:var(--tone)}}\n"
+            ".bd-personal{padding:5px;}";
+        const auto kept=quick_css::compileProfile(theme);
+        require(kept.panelLimited && kept.extensionSelectors==2 && kept.quickSelectors==4 &&
+            kept.panelSelectors==8 && kept.panelCss.find(".unrelated")==std::string::npos &&
+            kept.panelCss.find(".bd-first")<kept.panelCss.find("--tone:#aabbcc") &&
+            kept.panelCss.find("--tone:#aabbcc")<kept.panelCss.find(".vc-thing:hover") &&
+            kept.panelCss.find(".vc-thing:hover")<kept.panelCss.find(".my-widget") &&
+            kept.panelCss.find(".my-widget")<kept.panelCss.find("--tone:#667788") &&
+            kept.panelCss.find("--tone:#667788")<kept.panelCss.find("button{color:var(--tone)") &&
+            kept.panelCss.find("button{color:var(--tone)")<kept.panelCss.find(".bd-personal") &&
+            kept.panelCss.find(".bd-personal")==kept.panelCss.rfind(".bd-personal") &&
+            read(source)==original,"Large theme must preserve all supported personal rules, once and in order");
+        const auto view=theme_report::inspect(theme);
+        require(view.selectorCount==8 && view.selectors.size()==8 &&
+            view.sheet==panel_inspection::revision(kept.panelCss) &&
+            view.selectors[0].name==L".bd-first" && view.selectors[1].name==L":root" &&
+            view.selectors[2].name==L".vc-thing:hover" && view.selectors[3].name==L".my-widget" &&
+            view.selectors[4].name==L"input::placeholder" && view.selectors[5].name==L":root" &&
+            view.selectors[6].name==L"button" && view.selectors[7].name==L".bd-personal" &&
+            view.selectors[7].line==4 && view.selectors[7].destination==theme_report::Destination::css,
+            "A dropped selector shifted the worker's inspection counters");
+        theme.quickCss=":root{container-name: p; --mode:on;}\n"
+            "@container p style(--mode: off) { .off {padding:6px} }"
+            "@container p style(--mode: on) { .on {padding:6px} }";
+        const auto conditional=quick_css::compileProfile(theme);
+        require(conditional.panelLimited && conditional.quickSelectors==1 &&
+            conditional.panelCss.find(".on{")!=std::string::npos && conditional.panelCss.find(".off{")==std::string::npos,
+            "Inactive conditions leaked into the personal fallback");
+        theme.useQuickCss=false;
+        const auto disabled=quick_css::compileProfile(theme);
+        require(!disabled.quickSelectors && disabled.extensionSelectors==2 &&
+            disabled.panelCss.find(".on{")==std::string::npos,"Disabled personal rules survived fallback");
+        theme.useQuickCss=true;
+        theme.quickCss=many+".vc-late{padding:4px;}";
+        const auto oversized=quick_css::compileProfile(theme);
+        require(!oversized.quickSelectors && oversized.extensionSelectors==3 &&
+            oversized.panelCss.find(".unrelated")==std::string::npos &&
+            oversized.panelCss.find(".vc-late")!=std::string::npos,"Oversize personal rules lost extension fallback");
+
+        std::string extra=":root{--tone:#111;}";
+        for (unsigned i=0;i<maxPanelSelectors-1;++i) extra+=".bd-extension-"+std::to_string(i)+"{opacity:.5}";
+        const auto crowded=root/L"Full add-on stylesheet.theme.css";
+        write(crowded,extra);
+        theme.layers={{theme_library::imported(theme_source::read(crowded)),true}};
+        theme.quickCss=".one,.two{color:red}";
+        const auto personal=quick_css::compileProfile(theme);
+        require(personal.panelLimited && personal.quickSelectors==2 && !personal.extensionSelectors &&
+            personal.panelSelectors==3 && personal.panelCss.find(".bd-extension")==std::string::npos &&
+            personal.panelCss.find(".one,.two")!=std::string::npos,
+            "An imported sheet crowded out a small personal rule");
     }
     std::string heavy;
     for (int i=0;i<270;++i) heavy+="."+std::string(350,'x')+"{color:red;opacity:1;}";
@@ -2476,6 +2596,56 @@ void testImportedTokens(const fs::path& root) {
     require(!personal.hasImage() && personal.mappedColors==(1u<<6),
             "Theme-only wallpaper or color inference changed personal CSS");
     std::puts("PASS imported wallpaper aliases, grouped palette, explicit roles and isolation");
+    const std::string canvasCss=R"CSS(
+        :root{--art:url('https://images.example/sky.png');--scene:var(--art);--accent:#678}
+        body{background:transparent;--pos:25% bottom}
+        body:has(#app-mount)::before,body:has(#app-mount)::after{content:""}
+        body:has(#app-mount)::before{background:var(--scene) var(--pos)/contain no-repeat;
+            filter:blur(2px)}
+        .avatar__aabbcc{background-image:url(face.png);filter:blur(8px)}
+    )CSS";
+    const auto appImage=importedCss(canvasCss);
+    require(appImage.wallpaper && appImage.wallpaper->url()=="https://images.example/sky.png" &&
+            appImage.imageFrame.x==.25 && appImage.imageFrame.y==1 && appImage.imageFrame.fit &&
+            appImage.filters==wallpaper::Filters{{wallpaper::Effect::blur,2}} &&
+            appImage.theme.wallpaperAsset.empty() && appImage.panelCss.find("images.example")==std::string::npos,
+            "A reviewable generated app background lost its framing, filter or isolation");
+    require(importedCss(canvasCss+"body{background:url(own.png)}").localImage=="own.png" &&
+            !quick_css::compile(model,canvasCss).hasImage(),"A theme overrode direct or personal CSS");
+    for (auto selector:{"#app-mount:before",".appMount_gEkNtR::before","body .bg__960e4::before,.card::after",
+                       "body::after",".app_QbT-Jy",".theme-dark #app-mount .bg__960e4"}) {
+        const auto role=importedCss(std::string(":root{--asset:url(scene.jpg)} body{background:none}")+
+            selector+"{content:'';background:var(--asset) center/cover no-repeat fixed}");
+        require(role.localImage=="scene.jpg" && !role.imageFrame.fit, std::string("Missing imported app background ")+selector);
+    }
+    for (auto other:{"body:has(#app-mount)::before{display:none}", "body:has(#app-mount):before{content:none}",
+            "body:has(#app-mount)::before{background:none!important}",
+            ".bg__960e4{background:url(ambiguous.png)}"})
+        require(!importedCss(canvasCss+other).hasImage(),"A hidden or ambiguous app background survived");
+    for (auto rule:{".card .bg__960e4{background:url(icon.png)}",".app-preview{background:url(icon.png)}",
+            ".theme-light .app_QbT-Jy{background:url(wrong-mode.png)}",
+            ".bg__960e4{visibility:hidden;background:url(icon.png)}",
+            "#app-mount{display:none}#app-mount::after{content:'';background:url(hidden.png)}",
+            "body::after{background:url(no-content.png)}","body::after{content:'text';background:url(label.png)}",
+            ".bg__960e4{background-image:url(a.png),url(b.png)}",
+            ".bg__960e4{background:url('../outside.png')}","#app-mount{background:url('file:///outside.jpg')}",
+            ".app_QbT-Jy{background:url('http://images.example/art.jpg')}"})
+        require(!importedCss(std::string(":root{--accent:#123}")+rule).hasImage(),
+                "An unrelated, hidden, layered or unsafe app background became a wallpaper");
+    {
+        const auto canvasPath=root/L"Generated.theme.css";
+        write(canvasPath,canvasCss);
+        auto profile=model;
+        profile.layers={{theme_library::imported(theme_source::read(canvasPath)),true}};
+        const auto live=quick_css::compileProfile(profile);
+        require(live.wallpaper && live.wallpaper->url()==appImage.wallpaper->url(),
+                "Installed app background differed from the theme preview");
+        profile.quickCss="body{background:none}";
+        require(!quick_css::compileProfile(profile).hasImage(),"A personal reset did not hide an imported app background");
+        profile.quickCss=":root{--background-image:url(own.png)}";
+        require(quick_css::compileProfile(profile).localImage=="own.png","Personal image lost priority");
+    }
+    std::puts("PASS imported app backgrounds, generated layers, framing, visible content and isolation");
     // A typo in one imported selector list must discard the entire rule.
     // Keep strict errors in the editable Quick CSS layer and for incomplete blocks.
     const std::string malformed=":root{--bg-primary:#456}\r\n}\r\n"
@@ -2802,7 +2972,116 @@ void testThemeLibrary(const fs::path& root) {
     require(model.load().layers.empty(),"Profiles from before the library must still load");
 }
 
-void testPluginClient() {
+// Exercise the full profile-to-worker handoff. A large unrelated style
+// block must not suppress the user's button rule or the add-on's own color.
+void testLayeredPanelPixels(HWND window,const fs::path& root) {
+    const auto plugin=root/L"ThemeLayers.plugin.js";
+    write(plugin,R"JS(/** @name ThemeLayers */
+        module.exports = {
+            start() {
+                BdApi.DOM.addStyle("base","button{height:32px;background-color:#112233}");
+                const action=document.createElement("button");
+                action.className="action vc-widget";
+                action.textContent="Apply";
+                document.body.appendChild(action);
+            },
+            stop() { document.body.replaceChildren(); }
+        };
+    )JS");
+    auto profile=preset(0);
+    const auto original=root/L"ThemeLayers.theme.css";
+    std::string css=":root{--action-ink:#366699;}\n";
+    for (unsigned i=0;i<maxPanelSelectors;++i)
+        css+=".other-"+std::to_string(i)+"{opacity:.7}\n";
+    css+="[class~=\"vc-widget\"]{background-color:#225577;}";
+    write(original,css);
+    profile.layers={{theme_library::imported(theme_source::read(original)),true}};
+    profile.quickCss="button.action{background-color:var(--action-ink);}";
+    compat::JsCompatRuntime runtime(window,{},plugin);
+    runtime.enableNativePanel();
+    require(runtime.start() && runtime.invokeLifecycle("start"),"Start layered panel");
+    runtime.tick();
+    const auto color=[&] {
+        const auto result=quick_css::compileProfile(profile);
+        runtime.setPanelCss(result.panelCss);
+        runtime.tick();
+        std::vector<uint8_t> pixels;
+        int w{},h{};
+        require(runtime.paintCompositorSurface(pixels,w,h) && w==320 && h>=32,"Render layered plugin surface");
+        const auto* pixel=&pixels[4*(w*15+280)];
+        return (pixel[2]<<16) | (pixel[1]<<8) | pixel[0];
+    };
+    require(color()==0x366699,"Quick CSS must paint above a large theme");
+    profile.useQuickCss=false;
+    require(color()==0x225577,"Pausing Quick CSS must reveal the add-on rule");
+    profile.layers[0].enabled=false;
+    require(color()==0x112233,"Switching off the theme must restore the plugin color");
+    profile.layers[0].enabled=true;
+    profile.useQuickCss=true;
+    require(color()==0x366699 && read(original)==css,"Resuming the theme must leave its original intact");
+    profile.layers[0].enabled=false;
+    require(runtime.debugRun(R"JS((() => {
+        const b=globalThis.action=document.querySelector("button");
+        const row=document.createElement("div");
+        const empty=row.matches(":empty");
+        row.textContent=" ";
+        if (!empty || row.matches(":empty") || !row.matches(":not(:empty)")) return false;
+        row.textContent="";
+        row.appendChild(document.createElement("span"));
+        if (row.matches(":empty")) return false;
+        globalThis.activations=0;
+        b.addEventListener("click",()=>activations++);
+        b.setAttribute("data-label","TEST");
+        globalThis.initialCount=b.childNodes.length;
+        return !b.matches(":empty");
+    })())JS")=="true","Empty selectors must see whitespace and ordinary children");
+    profile.quickCss=R"CSS(
+        .action:before {content:""; position:absolute; top:0; left:0; width:28px; height:32px;
+                        background-color:#dd2233; pointer-events:auto}
+        button:not(:empty)::after {content:"\2b " attr(data-label); position:absolute; top:0; right:0;
+                        width:72px; height:32px; background-color:#3955aa; color:#ffffff}
+        button::before {background-color:#ffffff}
+        button::after {content:none}
+    )CSS";
+    const auto render=[&] {
+        const auto sheet=quick_css::compileProfile(profile);
+        runtime.setPanelCss(sheet.panelCss);
+        runtime.tick();
+        std::vector<uint8_t> pixels;
+        int w{},h{};
+        require(runtime.paintCompositorSurface(pixels,w,h) && w==320 && h==32,"Decoration changed control bounds");
+        return pixels;
+    };
+    const auto sample=[](const auto& pixels,int x,int y) {
+        const auto* p=&pixels.at(4*(320*y+x));
+        return (p[2]<<16) | (p[1]<<8) | p[0];
+    };
+    const auto visible=render();
+    require(sample(visible,6,5)==0xdd2233 && sample(visible,316,2)==0x3955aa &&
+        sample(visible,76,3)==0x112233,"Generated boxes must honor the cascade without covering their parent");
+    int ink=0;
+    for (int y=2;y<30;++y) for (int x=248;x<320;++x)
+        if ((sample(visible,x,y)>>16)>190) ++ink;
+    require(ink>16,"Generated label text was not drawn");
+    require(runtime.debugRun("action.childNodes.length===initialCount && action.textContent==='Apply' && "
+        "!document.querySelector('button::before') && !action.matches(':after')")=="true",
+        "Generated boxes leaked into DOM queries or text");
+    const auto panel=runtime.keyboardPanel();
+    require(panel!=nullptr,"No input panel for decoration test");
+    SendMessageW(panel,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(8,10));
+    SendMessageW(panel,WM_LBUTTONUP,0,MAKELPARAM(8,10));
+    runtime.tick();
+    require(runtime.debugRun("activations")=="1","A decoration intercepted or duplicated the click");
+    profile.quickCss+=".action::before{content:none!important} .action::after{display:none!important}";
+    const auto retired=render();
+    require(sample(retired,6,5)==0x112233 && sample(retired,316,2)==0x112233,
+        "Removing generated content left stale pixels");
+    std::cout << "PASS before and after labels, empty selectors, click delivery and DOM isolation\n";
+    runtime.stop();
+    std::cout << "PASS native panel pixels with large theme, Quick CSS, pause and resume\n";
+}
+
+void testPluginClient(const fs::path& root) {
     namespace pc=bp::plugin_client;
     // Real windows owned by this test process, never the user's Discord.
     WNDCLASSW wc{};
@@ -2822,6 +3101,7 @@ void testPluginClient() {
     pc::Window live;
     require(!pc::inspect(primary,live),"Hidden Phoenix windows must wait");
     for (HWND w:{primary,child,unrelated}) ShowWindow(w,SW_SHOWNOACTIVATE);
+    testLayeredPanelPixels(unrelated,root);
     require(!pc::inspect(child,live) && !pc::inspect(unrelated,live),"Reject owned popups and unrelated windows");
     require(pc::inspect(primary,live) && live.pid==GetCurrentProcessId() && live.created &&
             live.current()==primary && live.area==600*360,"Read the visible window's owner and creation time");
@@ -3322,7 +3602,7 @@ int wmain(int argc, wchar_t** argv) {
         testContract(fs::path(argv[2]));
         testWatchedCss(testRoot);
         testImportedTokens(testRoot);
-        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testBetterDiscordCatalog(testRoot); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testRegisteredSwitches(testRoot); testPaletteAlpha(testRoot); testGradients(); testQuickCss(testRoot); testThemeSharing(testRoot); testThemeLibrary(testRoot); testDiscovery(testRoot); testPluginClient(); testModel(testRoot); testImages(testRoot); testShortcutProfile(testRoot);
+        testThemeSource(testRoot); testMixedImports(testRoot); testLinkedCss(); testBetterDiscordCatalog(testRoot); testRelativeImages(testRoot); testWallpaperCss(); testCssCascade(testRoot); testRegisteredSwitches(testRoot); testPaletteAlpha(testRoot); testGradients(); testQuickCss(testRoot); testThemeSharing(testRoot); testThemeLibrary(testRoot); testDiscovery(testRoot); testPluginClient(testRoot); testModel(testRoot); testImages(testRoot); testShortcutProfile(testRoot);
         std::cout << "PASS: Native desktop core: " << checks << " checks passed (shared theme contract, WIC images, persistence, receipts, portable export).\n";
         // This unique task-owned directory is the only recursive cleanup target.
         const auto physical = fs::canonical(testRoot);

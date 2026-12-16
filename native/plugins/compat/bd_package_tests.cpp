@@ -38,6 +38,7 @@
 #include "vencord_audit.hpp"
 #include "module_tests.hpp"
 #include "speech_tests.hpp"
+#include "audio_tests.hpp"
 #include "toast_tests.hpp"
 #include "tooltip_tests.hpp"
 #include "menu_surface_test.hpp"
@@ -241,6 +242,12 @@ int main(int argc, char** argv) try {
         -30000, -30000, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!client) { std::printf("FAIL: client window\n"); return 1; }
 
+    if (argc==2 && std::strcmp(argv[1],"--test-local-audio")==0) {
+        const bool ok=bp::test::audioLifecycle(client,bp::fs::canonical(bp::fs::current_path()),true);
+        DestroyWindow(client);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
     if (argc==2 && std::strcmp(argv[1],"--test-document-pointer")==0) {
         const bool ok=bp::test::liveDocumentPointer(client,bp::fs::canonical(bp::fs::current_path()));
         DestroyWindow(client);
@@ -382,7 +389,8 @@ int main(int argc, char** argv) try {
         std::puts("FAIL theme worker contract"); return 1;
     }
     if (!bp::test::formattingContracts(client,workspace) || !bp::test::sharedStoreContracts(client,workspace)) return 1;
-    if (!bp::test::moduleSubscriptions(client,workspace) || !bp::test::speechLifecycle(client,workspace)) return 1;
+    if (!bp::test::moduleSubscriptions(client,workspace) || !bp::test::speechLifecycle(client,workspace) ||
+        !bp::test::audioLifecycle(client,workspace)) return 1;
     if (!bp::test::spriteStyles(client,workspace)) {
         std::puts("FAIL CSS sprite style contract"); return 1;
     }

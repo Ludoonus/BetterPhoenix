@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { sha256 } from './release.mjs';
-import { summarizeIdle } from './idle-metrics.mjs';
+import { matchesIdleWorkload, summarizeIdle } from './idle-metrics.mjs';
 
 const metrics = {
   cpuPercentagePoints: s => s.cpuPercentOneCore,
@@ -22,7 +22,7 @@ function distribution(values) {
 export function compareIdle(observations) {
   if (observations.length !== 10) throw Error('Supply five alternating pairs of stock and modified observations.');
   const first = observations[0].receipt, variant = observations[1].receipt;
-  if (!['theme', 'plugins'].includes(variant.workload) || !first.fixture || first.fixture === 'unspecified' ||
+  if (!['theme', 'settings', 'plugins'].includes(variant.workload) || !first.fixture || first.fixture === 'unspecified' ||
       !Number.isInteger(first.warmup) || first.warmup < 60 || first.seconds < 300)
     throw Error('Choose a named fixture, warm up for at least 60 seconds and sample for at least 300 seconds.');
   const expected = ['fixture', 'platform', 'architecture', 'probeSha256', 'seconds', 'warmup'];
@@ -31,10 +31,9 @@ export function compareIdle(observations) {
     if (receipt.schema !== 1 || expected.some(key => !receipt[key] || receipt[key] !== first[key]))
       throw Error('Cannot mix fixture, machine, build tools or observation lengths.');
     const baseline = i % 2 === 0;
-    const roles = receipt.targets.map(t => t.role).join();
     if (receipt.workload !== (baseline ? 'stock' : variant.workload) ||
-        ((baseline || variant.workload === 'theme') ? roles !== 'client' :
-          !/^client,(manager,)?worker(,worker)*$/.test(roles) || roles !== variant.targets.map(t => t.role).join()))
+        !matchesIdleWorkload(receipt.workload, receipt.targets) ||
+        (!baseline && receipt.targets.map(t => t.role).join() !== variant.targets.map(t => t.role).join()))
       throw Error('Expected alternating stock and modified observations with consistent process roles.');
     const begin = Date.parse(receipt.started), end = Date.parse(receipt.finished);
     if (!(begin >= last && end > begin)) throw Error('Runs overlap or are out of order.');

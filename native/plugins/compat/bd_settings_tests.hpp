@@ -514,7 +514,8 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
                     '<input type="checkbox" aria-label="Cancel" onclick="event.preventDefault()" onchange="events.push(404)">' +
                     '<input name="Nick" value="initial" onchange="events.push(event.target.value)">' +
                     '<textarea aria-label="Notes" onchange="events.push(event.target.value)">First&#10;&lt;line&gt;</textarea>' +
-                    '<button onclick="events.push(this.parentNode.id)">Confirm</button></div>';
+                    '<button onclick="events.push(this.parentNode.id)">Confirm</button>' +
+                    '<select name="Speed"><option value="10">Slow</option><option selected value="25">Fast</option></select></div>';
                 if (mode==="dynamic") return '<button onclick="' + ['events','push(12)'].join('.') + '">Test</button>';
                 if (mode==="invalid") return "<div><script>events.push(42)</script></div>";
                 if (mode==="broken") return "<div><input type='checkbox'>";
@@ -524,6 +525,16 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
                     button.addEventListener("click",()=>{events.push("element");button.textContent="Done";});
                     node.append(button);
                     return node;
+                }
+                if (mode==="choices") {
+                    const template=document.createElement("template");
+                    template.innerHTML='<div><select aria-label="Quality"><option value="quiet">Quiet</option>'+
+                        '<option disabled>Unavailable</option><option value="bright">Bright</option></select></div>';
+                    const list=globalThis.quality=template.content.querySelector("select");
+                    globalThis.qualityEvents=[];
+                    list.oninput=e=>qualityEvents.push("input:"+e.target.value);
+                    template.content.firstElementChild.addEventListener("change",e=>qualityEvents.push("change:"+e.target.value));
+                    return template.content.firstElementChild;
                 }
                 if (mode==="prompt") return h("div",{id:"prompt"},
                     h("input",{type:"text","aria-label":"Prompt",placeholder:"Example",
@@ -603,6 +614,35 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
         return fail("DOM listener");
     dialogKey(runtime,VK_ESCAPE);
     if (!check("!rootNode.isConnected && !rootNode.parentNode")) return fail("DOM detach");
+    runtime.debugRun("mode='choices'");
+    if (!open() || !findSetting(runtime,L"Quality",control) || !focusSetting(runtime,"Quality"))
+        return fail("template dropdown");
+    dialogKey(runtime,VK_DOWN);
+    if (!check("quality.selectedIndex===2 && qualityEvents.slice(-2).join()==='input:bright,change:bright'"))
+        return fail("skip disabled choice");
+    dialogKey(runtime,VK_HOME);
+    if (!check("quality.value==='quiet' && qualityEvents.slice(-2).join()==='input:quiet,change:quiet'"))
+        return fail("keyboard choice");
+    dialogKey(runtime,VK_RETURN);
+    if (!check("document.popup?.owner===quality && document.popup.bpAnchor?.length===3"))
+        return fail("anchored choice menu");
+    const auto firstMenu=popupFor(runtime.keyboardPanel());
+    if (!firstMenu || !check("document.popup.textContent.includes('Bright')")) return fail("visible choice list");
+    SendMessageW(firstMenu,WM_KEYDOWN,VK_END,0);
+    SendMessageW(firstMenu,WM_KEYDOWN,VK_RETURN,0);
+    runtime.tick();
+    if (!pumpPanel(runtime,32) || IsWindow(firstMenu) || !check(
+        "quality.value==='bright' && qualityEvents.length===6 && qualityEvents.slice(-2).join()==='input:bright,change:bright'"))
+        return fail("change from keyboard popup");
+    if (!activate("Quality")) return fail("reopen choice list");
+    const auto secondMenu=popupFor(runtime.keyboardPanel());
+    if (!secondMenu) return fail("reopened choice list");
+    chooseMenuItem(runtime,secondMenu,32,20);
+    if (!pumpPanel(runtime,32) || IsWindow(secondMenu) || !check(
+        "quality.value==='quiet' && qualityEvents.length===8 && qualityEvents.slice(-2).join()==='input:quiet,change:quiet'"))
+        return fail("change from pointer popup");
+    dialogKey(runtime,VK_ESCAPE);
+    if (!check("!quality.isConnected && !document.popup")) return fail("detach template field");
     runtime.debugRun("mode='prompt'");
     if (!open()) return fail("placeholder panel");
     const auto promptInk=[&](const std::string& css) {
@@ -660,7 +700,8 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
     if (!open() || !formFrames.capture(client,dialogImage(runtime.keyboardPanel()),runtime.keyboardPanel()))
         return fail("connected form frame");
     const auto formInput=runtime.keyboardPanel();
-    if (!activate("Allow & remember") || !check("events.at(-1)===true && events.at(-2)==='element'") ||
+    if (!check("document.querySelector('select').value==='25'") ||
+        !activate("Allow & remember") || !check("events.at(-1)===true && events.at(-2)==='element'") ||
         !activate("Cancel") || !check("events.at(-1)===true && !document.activeElement.checked") ||
         !check("document.querySelector('textarea').value==='First\\n<line>'") ||
         !activate("Nick")) return fail("native HTML settings activation");
@@ -795,7 +836,7 @@ inline bool betterDiscordSettings(HWND client,const fs::path& workspace) {
             return fail("unsupported HTML setting");
     }
     runtime.debugRun("mode='custom'");
-    if (!open() || !check("count===10") || !switchState(runtime,L"Custom switch",false) ||
+    if (!open() || !check("count===11") || !switchState(runtime,L"Custom switch",false) ||
         !activate("Custom switch") || !switchState(runtime,L"Custom switch",true) ||
         !activate("Checkbox") || !check("events.at(-1)==='box:true'")) return fail("components");
     if (!activate("Custom number") || !typeSetting(runtime,L"99",VK_RETURN) ||

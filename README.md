@@ -60,8 +60,8 @@ BetterPhoenix runs original plugin code in separate QuickJS workers. New install
 
 **BetterDiscord** · Open **Discover → Browse BetterDiscord** to filter by test result. Results follow the exact tested revision. A changed file shows as **Untested**.
 
-- Of [221 BetterDiscord plugins](docs/research/BETTERDISCORD_RUNTIME.tsv), 61 started and stopped without a known library reference. Another 50 completed that check but may only have opened a library installer. **Settings controls** finds 78 tested editors. In [separate switch tests](docs/research/COMMUNITY_COVERAGE.md#test-a-setting), 35 plugins retained a change while off and nine while running. The groups overlap.
-- Of [112 themes](docs/research/COMMUNITY_COVERAGE.tsv), 90 produced some local styles. Another 18 needed linked CSS. The compiler mapped colors in 96 themes and found 14 wallpaper sources. See [how the checks work](docs/research/COMMUNITY_COVERAGE.md) for limits on visual coverage.
+- Of [221 BetterDiscord plugins](docs/research/BETTERDISCORD_RUNTIME.tsv), 62 started and stopped without a known library reference. Another 50 completed that check but may only have opened a library installer. **Settings controls** finds 80 tested editors. In [separate switch tests](docs/research/COMMUNITY_COVERAGE.md#test-a-setting), 36 plugins retained a change while off and nine while running. The groups overlap.
+- Of [112 themes](docs/research/COMMUNITY_COVERAGE.tsv), 90 produced some local styles. Another 18 needed linked CSS. The compiler mapped colors in 96 themes and found 28 wallpaper sources. See [how the checks work](docs/research/COMMUNITY_COVERAGE.md) for limits on visual coverage.
 
 | Pinned Vencord catalog | Result |
 | --- | ---: |

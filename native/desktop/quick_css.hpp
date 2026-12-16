@@ -45,7 +45,9 @@ struct Result {
     } fonts;
     unsigned panelSelectors = 0;
     bool panelLimited = false;
+    bool decorationsOmitted = false;
     unsigned extensionSelectors = 0;
+    unsigned quickSelectors = 0;
     unsigned translucent = 0;
     unsigned blended = 0;
     bool sampledAccent = false;
@@ -212,6 +214,10 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     std::string rootCss;
     panel::ExtensionRules extensions;
     std::map<std::string,Variables> layers;
+    using Canvas=surface::Canvas;
+    std::array<Variables,Canvas::slots> canvases;
+    size_t canvasDeclarations=0,canvasBytes=0;
+    bool canvasLimit=false;
     const std::string imageKey="background-image";
     Variables bodyVars;
     std::array<Variables,navigation::stateCount> navigationRules,fieldRules;
@@ -222,7 +228,9 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     // can enable an earlier @container. Keep body declarations in source order.
     struct BodyRule { size_t group; std::string key; Declaration declaration; };
     std::vector<BodyRule> body;
-    struct Conditional { size_t group,offset; unsigned count; std::string css; };
+    struct Conditional { size_t group,offset; unsigned count; std::string css; bool decoration; };
+    size_t decorationBytes=0;
+    bool decorationOverflow=false;
     std::vector<Conditional> pending;
     std::vector<syntax::Query> queries(1);
     std::map<std::string,syntax::KeywordProperty> registered;
@@ -249,14 +257,16 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         mediaPrefix.resize(previous);
         return true;
     };
-    auto emitPanel=[&](const std::string& selectors,const std::string& properties,unsigned count,bool root) {
+    auto emitPanel=[&](const std::string& selectors,const std::string& properties,unsigned count,bool root,
+                       const Trace::Item* mark=nullptr) {
         if (properties.empty()) return;
         const auto rule=mediaPrefix+selectors+"{"+properties+"}"+std::string(mediaDepth,'}')+"\n";
         if (root) {
             if (++roots>128 || rootCss.size()+rule.size()>maxPanelRootBytes)
                 fail("Use up to 128 root rules and 64 KiB of compiled root styles.");
+            extensions.root(rootCss.size(),selectors,mark);
             rootCss+=rule;
-        } else extensions.add(rootCss.size(),0,selectors,properties,mediaPrefix,mediaDepth,!count);
+        } else extensions.add(rootCss.size(),0,selectors,properties,mediaPrefix,mediaDepth,count,mark);
         if (result.panelLimited || result.panelSelectors+count>maxPanelSelectors || result.panelCss.size()+rule.size()>maxPanelCssBytes) {
             result.panelLimited=true;
             return;
@@ -301,7 +311,9 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         unsigned count=0;
         navigation::Ranks linkRanks,fieldRanks;
         std::vector<surface::Match> subjects;
+        std::map<size_t,unsigned> canvasRanks;
         bool panelEligible=target!=Target::paletteOnly;
+        bool generated=false;
         syntax::selectors(raw,[&](std::string_view part) {
             if (part.empty()) fail("Missing selector.");
             if (!nesting && !group && !mediaDepth) match.root=std::max(match.root,syntax::rootMatch(part,mode));
@@ -315,6 +327,12 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                     else { gap(start,"surface selector limit"); surfaceLimit=true; }
                 });
             }
+            if (!nesting && !group && !mediaDepth && !canvasLimit && (activeSheet || target==Target::importedTheme)) {
+                if (const auto hit=surface::canvas(part,mode)) {
+                    auto& rank=canvasRanks[hit->slot];
+                    rank=std::max(rank,hit->rank);
+                }
+            }
             if (!panelEligible) return;
             if (!panel::styleSelector(part) || (group && (part=="body" || part=="html" || part==":root"))) {
                 panelEligible=false;
@@ -324,6 +342,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 linkRanks.include(part,navigation::Target::page);
                 fieldRanks.include(part,navigation::Target::field);
             }
+            if (part.ends_with(":before") || part.ends_with(":after")) generated=true;
             if (!selectors.empty()) selectors+=',';
             selectors+=part=="html" ? ":root" : part;
             ++count;
@@ -335,26 +354,39 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         const auto subject=std::string_view(raw).substr(0,pseudo ? raw.rfind("::") : raw.size());
         const bool layer=!nesting && !group && !mediaDepth && target!=Target::paletteOnly && raw.size()<=512 &&
             subject.find_first_of(",:")==subject.npos && panel::selector(subject);
-        if (!panelEligible && !match.root && !match.body && !universal && !layer && subjects.empty()) {
+        if (!panelEligible && !match.root && !match.body && !universal && !layer && subjects.empty() && canvasRanks.empty()) {
             gap(start,raw);
             reader.skipBlock(readingTheme());
             return;
         }
+        const bool decoration=generated && (activeSheet || (!profile && readingTheme()));
         const bool root=!nesting && !mediaDepth && (raw==":root" || raw=="html");
         auto flush=[&] {
             if (properties.empty()) return;
-            if (trace && !result.panelLimited && !trace->panelTruncated) {
-                trace->panelBytes+=selectors.size()+propertyNames.size();
-                trace->panelTruncated=trace->panelBytes>2*maxPanelCssBytes;
-                if (!trace->panelTruncated)
-                    trace->panels.push_back({{owner,propertyLine,Trace::label(propertyNames),0},group,selectors});
+            Trace::Item mark;
+            if (trace) {
+                mark={owner,propertyLine,Trace::label(propertyNames),0};
+                if (!result.panelLimited && !trace->panelTruncated) {
+                    trace->panelBytes+=selectors.size()+propertyNames.size();
+                    trace->panelTruncated=trace->panelBytes>2*maxPanelCssBytes;
+                    if (!trace->panelTruncated) trace->panels.push_back({mark,group,selectors,decoration});
+                }
                 propertyNames.clear();
             }
-            if (!group) emitPanel(selectors,properties,count,root);
+            if (!group && !decoration) emitPanel(selectors,properties,count,root,trace ? &mark : nullptr);
             else {
-                extensions.add(rootCss.size(),group,selectors,properties,{},0);
-                if (pending.size()>=16384) fail("Too many conditional panel rules.");
-                pending.push_back({group,result.panelCss.size(),count,selectors+"{"+properties+"}\n"});
+                extensions.add(rootCss.size(),group,selectors,properties,mediaPrefix,mediaDepth,count,trace ? &mark : nullptr);
+                if (!result.panelLimited && !(decoration && decorationOverflow)) {
+                    const auto rule=mediaPrefix+selectors+"{"+properties+"}"+std::string(mediaDepth,'}')+"\n";
+                    // Bound the extra staging space even for a multi-megabyte
+                    // sheet. Conditional groups use the existing query limit.
+                    if (decoration && !group && (decorationBytes+=rule.size())>maxPanelCssBytes) {
+                        decorationOverflow=true;
+                    } else {
+                        if (pending.size()>=16384) fail("Too many conditional panel rules.");
+                        pending.push_back({group,result.panelCss.size(),count,rule,decoration});
+                    }
+                }
             }
             properties.clear();
         };
@@ -436,6 +468,23 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                         assign(propertiesForLayer,"background-size",declaration);
                     }
                 }
+                if (!canvasLimit && (image || layout || filter || custom || key=="content" || key=="display" ||
+                    key=="visibility" || key=="backdrop-filter")) {
+                    for (const auto& [slot,rank]:canvasRanks) {
+                        if (++canvasDeclarations>512 || value.size()>8192 || (canvasBytes+=value.size())>65536) {
+                            gap(start,"wallpaper declaration limit");
+                            canvasLimit=true;
+                            break;
+                        }
+                        const Declaration rule{value,start,important,false,rank,true,image && key=="background",origin(),activeSheet};
+                        auto& style=canvases[slot];
+                        assign(style,image ? imageKey : key,rule);
+                        if (rule.shorthand) {
+                            assign(style,"background-position",rule);
+                            assign(style,"background-size",rule);
+                        }
+                    }
+                }
                 const bool surfaceColor=key=="background-color" || key=="background";
                 if (!surfaceLimit && (custom || surfaceColor)) {
                     for (const auto& candidate:subjects) {
@@ -488,7 +537,8 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                             if (key=="border" || key==side) add(side);
                     }
                 }
-                const auto normalized=panelEligible ? panel::value(key,value) : std::string{};
+                const auto normalized=panelEligible && (key!="content" || generated) ?
+                    panel::value(key,value) : std::string{};
                 if (!normalized.empty()) {
                     if (trace) {
                         if (properties.empty()) propertyLine=start;
@@ -641,6 +691,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             }
         }
     }
+    if (activeSheet && !source.empty()) extensions.beginQuickCss();
     activeSheet=0;
     if (trace) trace->sheet=0;
     document(source);
@@ -716,28 +767,6 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         result.fonts={std::move(primary),stack("--font-display"),stack("--font-code")};
     }
 
-    // Only descendants can be styled by the container. Splice selected
-    // blocks into their original positions, including across theme files.
-    if (!pending.empty() && !result.panelLimited) {
-        std::string merged;
-        size_t from=0,bytes=result.panelCss.size();
-        for (const auto& block:pending) {
-            if (!enabled[block.group]) continue;
-            bytes+=block.css.size();
-            if (bytes>maxPanelCssBytes || result.panelSelectors+block.count>maxPanelSelectors) {
-                result.panelLimited=true;
-                break;
-            }
-            result.panelSelectors+=block.count;
-            merged.append(result.panelCss,from,block.offset-from);
-            merged+=block.css;
-            from=block.offset;
-        }
-        if (!result.panelLimited && !merged.empty()) {
-            merged.append(result.panelCss,from);
-            result.panelCss=std::move(merged);
-        }
-    }
     // Each declaration can win in up to four states. Keep its diagnostic
     // anchored to its source once, even when multiple states share it.
     std::set<std::tuple<unsigned,unsigned,std::string>> reportedEdges;
@@ -808,15 +837,72 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 suggested=name;
             }
         }
-        for (const auto* key:{"background-image","--background-image","--background",suggested}) {
-            if (!key) break;
-            const bool child=bodyVars.contains(key);
-            const auto& scope=child ? bodyVars : vars;
+        // A transparent page may contain a full-size themed background.
+        // Inspect the winning declaration on each known surface. A page
+        // reset in personal CSS must still win over an imported wallpaper.
+        const Variables* canvas=nullptr;
+        bool canvasGradient=false;
+        const auto onCanvas=[](const Variables& style,const std::string& key) -> const Declaration* {
+            const auto found=style.find(key);
+            return found==style.end() ? nullptr : &found->second;
+        };
+        const auto shown=[&](const Variables& style,bool generated) {
+            try {
+                const auto property=[&](const std::string& name) {
+                    const auto* rule=onCanvas(style,name);
+                    return rule ? trim(resolve(rule->value,style,&bodyVars,&vars)) : std::string{};
+                };
+                if (generated) {
+                    const auto content=property("content");
+                    if (content!="\"\"" && content!="''") return false;
+                }
+                const auto visibility=phoenix_theme::LowerAscii(property("visibility"));
+                return visibility!="hidden" && visibility!="collapse" && phoenix_theme::LowerAscii(property("display"))!="none";
+            } catch (const std::runtime_error&) { return false; }
+        };
+        std::string_view personal;
+        if (profile) for (const auto* key:{"background-image","--background-image","--background"}) {
+            const auto* decl=onCanvas(bodyVars.contains(key) ? bodyVars : vars,key);
+            if (decl && !decl->sheet) { personal=key; break; }
+        }
+        if (personal.empty() && !canvasLimit && canvasDeclarations) {
+            for (size_t i=0;i<canvases.size();++i) {
+                const auto& style=canvases[i];
+                const auto* rule=onCanvas(style,imageKey);
+                if (!rule) continue;
+                const auto part=i%Canvas::boxes;
+                if (!shown(style,part!=0) || (part && !shown(canvases[i-part],false))) continue;
+                try {
+                    const auto text=trim(resolve(rule->value,style,&bodyVars,&vars));
+                    canvasGradient=text.size()<=512 && bp::css::gradient(text).has_value();
+                    if (!canvasGradient) {
+                        if (rule->shorthand) {
+                            const auto parsed=background_css::parse(text,true);
+                            if (!parsed || parsed->image.empty()) continue;
+                        } else if (linked_css::wallpaperToken(text).empty()) continue;
+                    }
+                } catch (const std::runtime_error&) { continue; }
+                if (canvas) { canvas=nullptr; break; }
+                canvas=&style;
+            }
+        }
+        // A decorative gradient is a last resort. Keep a theme's explicit
+        // image available if it also paints a gradient on the app surface.
+        const std::pair<const char*,bool> sources[]={
+            {"background-image",false},{canvasGradient ? nullptr : "background-image",true},
+            {"--background-image",false},{"--background",false},{suggested,false},
+            {canvasGradient ? "background-image" : nullptr,true}
+        };
+        for (const auto& [key,fromCanvas]:sources) {
+            if (!key || (fromCanvas && !canvas) || (!personal.empty() && personal!=key)) continue;
+            const bool child=!fromCanvas && bodyVars.contains(key);
+            const auto& scope=fromCanvas ? *canvas : (child ? bodyVars : vars);
             const auto it=scope.find(key);
             if (it==scope.end()) continue;
             const auto& decl=it->second;
             try {
-                const auto value=resolve(decl.value,scope,child ? &vars : nullptr);
+                const auto value=fromCanvas ? resolve(decl.value,scope,&bodyVars,&vars) :
+                    resolve(decl.value,scope,child ? &vars : nullptr);
                 if (value.size()<=512 && bp::css::gradient(value)) {
                     result.gradient=trim(value);
                 } else {
@@ -833,6 +919,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 const bool layered=separate && std::string_view(key)=="--background-image";
                 const auto& styles=layered ? *separate : scope;
                 const auto resolved=[&](const Declaration& item) {
+                    if (fromCanvas) return resolve(item.value,scope,&bodyVars,&vars);
                     return layered ? resolve(item.value,bodyVars,&vars) :
                         resolve(item.value,scope,child ? &vars : nullptr);
                 };
@@ -885,7 +972,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 }
             }
             else if (child && std::string_view(key)!="--background") gap(decl.line,key,decl.origin);
-            if (result.hasImage() || !separate) break;
+            if (result.hasImage() || fromCanvas || (!separate && !canvas)) break;
         }
     }
     // The plugin document has no Discord html element or host containers.
@@ -1131,17 +1218,57 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             }
         }
     }
+    // Insert selected groups at the original offsets, including across theme
+    // files. Budget every ordinary rule and the user's full Quick CSS first.
+    // A generated selector list is atomic. Never cut a list in the middle or
+    // let optional theme decorations displace an existing panel stylesheet.
+    if (!result.panelLimited && (!pending.empty() || decorationOverflow)) {
+        size_t bytes=result.panelCss.size(),extraBytes=0;
+        unsigned count=result.panelSelectors,extraCount=0;
+        for (const auto& block:pending) if (enabled[block.group]) {
+            if (block.decoration) {
+                extraCount+=block.count;
+                extraBytes+=block.css.size();
+            } else {
+                count+=block.count;
+                bytes+=block.css.size();
+            }
+        }
+        const bool omit=decorationOverflow || count+extraCount>maxPanelSelectors ||
+                        bytes+extraBytes>maxPanelCssBytes;
+        if (count>maxPanelSelectors || bytes>maxPanelCssBytes || (omit && count==roots)) {
+            result.panelLimited=true;
+        } else {
+            result.decorationsOmitted=omit;
+            if (omit) gap(1,"generated content limit");
+            std::string merged;
+            size_t from=0;
+            for (const auto& block:pending) {
+                if (!enabled[block.group] || (omit && block.decoration)) continue;
+                merged.append(result.panelCss,from,block.offset-from);
+                merged+=block.css;
+                from=block.offset;
+            }
+            if (!merged.empty()) {
+                merged.append(result.panelCss,from);
+                result.panelCss=std::move(merged);
+            }
+            result.panelSelectors=count+(omit ? 0 : extraCount);
+        }
+    }
     if (result.panelLimited) {
-        result.extensionSelectors=extensions.restore(rootCss,roots,enabled);
-        if (!roots && !result.extensionSelectors) fail("Use up to 1024 plugin selectors and 96 KiB of compiled plugin styles.");
+        const auto kept=extensions.restore(rootCss,roots,enabled,trace);
+        result.extensionSelectors=kept.extensions;
+        result.quickSelectors=kept.personal;
+        result.panelSelectors=roots+kept.extensions+kept.personal;
+        if (!result.panelSelectors) fail("Use up to 1024 plugin selectors and 96 KiB of compiled plugin styles.");
         result.panelCss=std::move(rootCss);
-        result.panelSelectors=roots+result.extensionSelectors;
         gap(1,"plugin selector limit");
     }
-    if (trace) {
-        if (result.panelLimited) trace->panels.clear();
-        else std::erase_if(trace->panels,[&](const auto& entry) { return !enabled[entry.group]; });
-    }
+    if (trace && !result.panelLimited)
+        std::erase_if(trace->panels,[&](const auto& entry) {
+            return !enabled[entry.group] || (result.decorationsOmitted && entry.decoration);
+        });
     for (const auto& [key, variable] : vars)
         if (!variable.consumed && !forwarded.contains(key)) gap(variable.line,key,variable.origin);
     if (!result.mapped && !result.hasEdges() && !result.hasImage() && result.panelCss.empty() && skippedImport &&

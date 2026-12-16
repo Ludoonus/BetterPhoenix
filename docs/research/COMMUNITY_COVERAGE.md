@@ -2,7 +2,11 @@
 
 BetterPhoenix checks every entry in a pinned [BetterDiscord store snapshot](https://api.betterdiscord.app/v3/store/addons). The [per-file report](COMMUNITY_COVERAGE.tsv) lists missing imports, compiler limits and empty translations alongside the results. The [source index](community-sources.json) contains public source URLs, immutable plugin and theme revisions, file sizes and hashes. The default source check never executes store plugin code.
 
-Of 112 pinned themes, 90 produced some local styles and 18 more needed linked CSS. Across those runs, 96 themes supplied 440 mapped color roles and 14 declared a usable image source. Four produced no translated styles. These counts overlap. Image approval and the result on screen require separate checks.
+Of 112 pinned themes, 90 produced some local styles and 18 more needed linked CSS. Across those runs, 96 themes supplied 440 mapped color roles and 28 offered a wallpaper. Four produced no translated styles. These counts overlap. Image approval and the result on screen require separate checks. The additional 14 offers came from app-wide backgrounds, including generated boxes. Thirteen supplied an image and one supplied a gradient. The other 14 offers kept their original type.
+
+The [native check](../../native/desktop/theme_compiler.cpp) also turns on each successfully compiled layer, then adds a personal style with three ordinary selectors, including one inside a media query. Each selector must survive exactly once within the worker’s byte and selector limits. This passed for 112 local files and 87 linked copies. Four further linked copies exceeded the size limit. The probe does not contribute to the coverage table.
+
+Compared with v0.1.47, the same inputs produced higher reported panel counts on 81 themes. No count fell. The [pixel test](../../native/desktop/core_tests.cpp) checks generated labels, click delivery, theme ordering, pausing and restoring personal styles on a local plugin. It cannot establish which elements a community author expects to match in Discord.
 
 ## Reading the report
 
@@ -13,7 +17,7 @@ Of 112 pinned themes, 90 produced some local styles and 18 more needed linked CS
 
 ## In the app
 
-Open **Discover → Browse BetterDiscord** to view test results. The manager matches the store ID, add-on type, source path and exact Git revision. The **Settings controls** filter includes 51 ordinary editors and 27 verified library-backed editors. The latter require the settings provider to initialize the original plugin class and render its panel. An installer prompt cannot qualify on its own. A separate startup label stays visible alongside this result. Imports remain disabled until you decide to enable them. A new revision, another source or a local edit needs a separate check.
+Open **Discover → Browse BetterDiscord** to view test results. The manager matches the store ID, add-on type, source path and exact Git revision. The **Settings controls** filter includes 53 ordinary editors and 27 verified library-backed editors. The latter require the settings provider to initialize the original plugin class and render its panel. An installer prompt cannot qualify on its own. A separate startup label stays visible alongside this result. Imports remain disabled until you decide to enable them. A new revision, another source or a local edit needs a separate check.
 
 ## Reproduce on Windows
 
@@ -51,12 +55,12 @@ The [settings report](BETTERDISCORD_SETTINGS.tsv) records the store ID, name, so
 
 | One switch per eligible editor | Disabled | Running |
 | --- | ---: | ---: |
-| Retained the change | 35 | 9 |
-| No eligible switch | 28 | 13 |
+| Retained the change | 36 | 9 |
+| No eligible switch | 29 | 14 |
 | Reset after reopening | 11 | 3 |
 | Did not show the change | 4 | 1 |
 | Startup dialog remained open | 0 | 1 |
-| Total | 78 | 27 |
+| Total | 80 | 28 |
 
 A dash means that mode was ineligible. The columns overlap. A reset can mean that a plugin loads data only on startup or exits early when a Discord service is missing. A passed switch tells you about one interaction on that revision. Other controls and live behavior require independent verification.
 

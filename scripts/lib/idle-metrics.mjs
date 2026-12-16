@@ -19,6 +19,21 @@ function number(value, key) {
   return parsed;
 }
 
+// Settings is the cost of keeping the tray host available with no renderer
+// or plugin workers. A manager-only diagnostic isn't a whole-client pair.
+export function matchesIdleWorkload(workload, targets) {
+  const roles = targets.map(t => t.role).join();
+  switch (workload) {
+    case 'observe': return true;
+    case 'stock':
+    case 'theme': return roles === 'client';
+    case 'settings': return roles === 'client,manager';
+    case 'plugins': return /^client,(manager,)?worker(,worker)*$/.test(roles);
+    case 'manager': return roles === 'manager';
+    default: return false;
+  }
+}
+
 export function validateTargets(targets) {
   if (!Array.isArray(targets) || !targets.length || targets.length > 32) throw Error('Select one to 32 processes.');
   const ids = new Set(), single = new Set();

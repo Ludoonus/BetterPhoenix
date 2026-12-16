@@ -119,6 +119,70 @@ inline bool webWorkers(HWND client, const fs::path& workspace) {
     assert(holder.innerHTML==="<p>hello &lt;again&gt;</p>" && !button.parentNode, "Atomic markup replacement");
     const inert = scoped.parseHTML('<div title="test" style="color:red"><img src="unavailable"><script>void 0</script></div>');
     assert(!inert.querySelector("img") && !inert.querySelector("script") && !inert.style.color, "Unknown markup stays text");
+)JS"
+    R"JS(    const template=document.createElement("template"), contents=template.content;
+    template.innerHTML='<section><template><a href="https://invalid.example/" onclick="throw 1">Copy</a></template><b>One</b></section>';
+    const section=contents.firstElementChild, inner=section.firstElementChild, anchor=inner.content.firstElementChild;
+    assert(template instanceof HTMLTemplateElement && contents instanceof DocumentFragment &&
+        template.content===contents && !template.childNodes.length && !template.querySelector("section") &&
+        section.parentNode===contents && !template.contains(section) && !section.querySelector("a") &&
+        anchor instanceof HTMLAnchorElement && !anchor.getAttribute("href") && !anchor.onclick, "Template content isolation");
+    assert(template.innerHTML==="<section><template><a>Copy</a></template><b>One</b></section>", "Nested template serialization");
+    rejected(()=>{ inner.content.appendChild(template); },"TypeError");
+    rejected(()=>{ inner.content.replaceChildren(section); },"TypeError");
+    rejected(()=>{ template.innerHTML="<template>".repeat(13); },"RangeError");
+    const independent=template.cloneNode(true), empty=template.cloneNode();
+    independent.content.querySelector("template").content.firstElementChild.textContent="Different";
+    assert(!empty.content.firstChild && anchor.textContent==="Copy" && contents.firstElementChild===section &&
+        independent.innerHTML.includes("Different"), "Atomic template parse and deep clone");
+    document.body.append(template);
+    assert(!section.isConnected && !anchor.isConnected,"Template contents are detached");
+    const templateMount=document.createElement("div");
+    document.body.append(templateMount);
+    templateMount.appendChild(contents);
+    assert(!template.content.firstChild && section.isConnected && !anchor.isConnected,"Move fragment into document");
+    templateMount.remove();
+    template.remove();
+    {
+        const field=document.createElement("template");
+        field.innerHTML='<div><input name="query" type="text" placeholder="Word" value="A &amp; B" maxlength="22" onclick="throw 3">'+
+            '<input type="checkbox" checked><input type="file" value="">'+
+            '<textarea readonly>Some &lt;text&gt;</textarea>'+
+            '<select name="mode"><option value="slow">Slow</option><option value="fast" selected>Fast</option></select></div>';
+        const div=field.content.firstElementChild;
+        const [text,box,inertFile,memo,select]=div.children;
+        assert(text.value==="A & B" && text.maxLength===22 && !text.onclick &&
+            box.checked && inertFile.type==="hidden" && memo.value==="Some <text>" && memo.readOnly,"Safe form fields");
+        const list=select.options;
+        assert(select instanceof HTMLSelectElement && select.value==="fast" && list.length===2 &&
+            list[1] instanceof HTMLOptionElement && select.selectedIndex===1,"Parsed option selection");
+        const selections=select.selectedOptions;
+        const defaults=new Option("Default","key",true);
+        assert(defaults.defaultSelected && !defaults.selected && defaults.getAttribute("selected")==="","Default option attribute");
+        const first=new Option("Start here","begin");
+        select.add(first,0);
+        select.value="begin";
+        assert(list.length===3 && first.selected && first.index===0 && !list[2].selected &&
+            selections.item(0)===first && selections.length===1,"Live options and setting value");
+        select.selectedIndex=1;
+        assert(select.value==="slow" && select.item(1).selected && !first.selected,"Selected index");
+        const cloned=document.importNode(select,true);
+        select.remove(1);
+        assert(cloned.value==="slow" && cloned.length===3 && list.length===2 &&
+            cloned.item(0)!==first && !select.contains(cloned.item(0)),"Clone selected value and options");
+        select.value="absent";
+        assert(!select.value && select.selectedIndex===-1 && !select.selectedOptions.length,"Absent choice clears selection");
+        select.multiple=true;
+        list[0].selected=list[1].selected=true;
+        assert(select.selectedOptions.length===2 && select.value==="begin","Multiple selections");
+        const literal=document.createElement("template");
+        literal.innerHTML="<textarea><input onclick='run()'> &amp; <a>link</a></textarea><b>After</b>";
+        assert(!literal.content.querySelector("input") && literal.content.firstElementChild.value.includes("<a>link</a>") &&
+            literal.content.lastElementChild.textContent==="After","Textarea content is literal");
+        rejected(()=>document.importNode({nodeType:1}),"TypeError");
+        assert(field.innerHTML.includes("placeholder=\"Word\"") && !field.innerHTML.includes("onclick") &&
+            field.innerHTML.includes("Some &lt;text&gt;"),"Inert form serialization");
+    }
     const changes = [];
     const nest = document.createElement("section");
     scoped.onAdded(".attach", n=>changes.push(n.textContent));

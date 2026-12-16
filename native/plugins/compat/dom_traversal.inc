@@ -29,6 +29,9 @@ R"WALK(    function adjacent(node, position, make, requireParent=false) {
             }
             return list;
         }
+        return collectionView(current);
+    }
+    function collectionView(current) {
         const target={
             get length() { return current().length; },
             item(i) { return current()[Number(i)>>>0] ?? null; },
@@ -52,7 +55,7 @@ R"WALK(    function adjacent(node, position, make, requireParent=false) {
     }
     // Copy visible state, never React ownership, listeners, pending
     // requests, native references or arbitrary objects stored on the node.
-    const reflectedContent=/^(?:id|className|title|role|type|name|value|defaultValue|checked|defaultChecked|disabled|readOnly|required|multiple|selected|min|max|step|width|height|alt|placeholder|hidden|tabIndex|lang|dir|size|maxLength|htmlFor|src|href|(?:aria|data)-[\w-]+)$/;
+    const reflectedContent=/^(?:id|className|title|role|type|name|value|defaultValue|checked|defaultChecked|disabled|readOnly|required|multiple|selected|defaultSelected|label|min|max|step|width|height|alt|placeholder|hidden|tabIndex|lang|dir|size|maxLength|htmlFor|src|href|(?:aria|data)-[\w-]+)$/;
     function copyScalars(from,to,filter) {
         if (!from || !to) return;
         for (const key of Object.keys(from)) {
@@ -73,14 +76,28 @@ R"WALK(    function adjacent(node, position, make, requireParent=false) {
                 copyScalars(node.dataset,target.dataset);
                 if (node.tagName==="IMG") for (const [key,value] of Object.entries(imageState.get(node)?.attrs ?? {}))
                     imageAttribute(target,key,value);
+                if (node.tagName==="OPTION") target.defaultSelected=node.selected;
+                if (node.tagName==="AUDIO") {
+                    // Clones get independent media state. Apply loading policy
+                    // before src even when attributes were assigned in reverse.
+                    const attrs=audioFor(node).attrs;
+                    for (const key of Object.keys(attrs)) if (key!=="src") audioAttribute(target,key,attrs[key]);
+                    if (attrs.src!=null) audioAttribute(target,"src",attrs.src);
+                }
                 if (node.tagName==="CANVAS") for (const [key,value] of Object.entries(canvasSizes.get(node) ?? {}))
                     changeSize(target,key,value);
                 if (node[inlineText]!==null) assignInline(target,node[inlineKey]);
             }
-            if (deep) for (const child of node.childNodes) {
-                const next=copy(child,depth+1);
-                next.parentNode=target;
-                target.childNodes.push(next);
+            if (deep) {
+                const descendants=(from,to)=>{
+                    for (const child of from.childNodes) {
+                        const next=copy(child,depth+1);
+                        next.parentNode=to;
+                        to.childNodes.push(next);
+                    }
+                };
+                descendants(node,target);
+                if (node.tagName==="TEMPLATE") descendants(node.content,target.content);
             }
             return target;
         }

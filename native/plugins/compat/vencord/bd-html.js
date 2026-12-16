@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // A small form reader for older getSettingsPanel() results. It builds the
 // same private nodes as BdApi.DOM. No browser, remote resources or scripts.
-const elements = new Set("div span form section p b strong small em i h1 h2 h3 h4 h5 h6 br hr style label button input textarea".split(" "));
+const elements = new Set("div span form section p b strong small em i h1 h2 h3 h4 h5 h6 br hr style label button input textarea select option optgroup".split(" "));
 const empty = new Set(["br", "hr", "input"]);
 const entities = {amp:"&", lt:"<", gt:">", quot:'"', apos:"'", nbsp:"\u00a0"};
 function decode(text) {
@@ -29,7 +29,10 @@ function setAttribute(node, attr, raw) {
         node[attr] = fn;
         if (attr === "onkeydown" && /\.(keyCode|which|code)\b/.test(raw) && /\bpreventDefault\s*\(/.test(raw))
             node.bpKeyInput = true;
-    } else if (attr === "checked" || attr === "disabled") node[attr] = true;
+    } else if (node.tagName === "OPTION" && attr === "selected") node.defaultSelected = true;
+    else if (node.tagName === "SELECT" && attr === "multiple") node.multiple = true;
+    else if ((node.tagName === "OPTION" || node.tagName === "OPTGROUP") && attr === "label") node.label = value;
+    else if (attr === "checked" || attr === "disabled") node[attr] = true;
     else if (attr === "readonly") node.readOnly = true;
     else if (attr === "maxlength") node.maxLength = Number(value);
     else if (attr === "tabindex") node.tabIndex = Number(value);
@@ -47,7 +50,7 @@ function prepare(control) {
     const group = caption(label ? label.parentNode : parent);
     const title = caption(label) || control.placeholder || caption(control) || control.name;
     if (title) control["aria-label"] ??= group ? group + " · " + title : title;
-    if (control.tagName === "BUTTON" || control.tagName === "TEXTAREA") return;
+    if (control.tagName === "BUTTON" || control.tagName === "TEXTAREA" || control.tagName === "SELECT") return;
     const type = control.type = (control.type || "text").toLowerCase();
     control.value ??= "";
     if (type === "hidden") { control.style.display = "none"; return; }
@@ -64,7 +67,7 @@ function prepare(control) {
 const base = [
     ".bd-html-form label{display:flex;align-items:center;gap:8px;min-height:29px}",
     ".bd-html-form textarea{min-height:84px;max-height:200px;padding:6px 9px;line-height:20px;background:#18181d;border-radius:5px}",
-    ".bd-html-form input,.bd-html-form button{height:32px;padding:5px 9px;margin:3px 0;background-color:var(--background-base-lowest);border-radius:5px;line-height:21px}",
+    ".bd-html-form input,.bd-html-form select,.bd-html-form button{height:32px;padding:5px 9px;margin:3px 0;background-color:var(--background-base-lowest);border-radius:5px;line-height:21px}",
     ".bd-html-form input[type=checkbox]{width:21px;height:21px;padding:0;text-align:center;background-color:var(--background-mod-strong)}",
     ".bd-html-form input[aria-checked=true]{background-color:var(--brand-500);color:white}",
     ".bd-html-form button{background-color:var(--background-mod-strong);text-align:center;cursor:pointer}",
@@ -124,7 +127,7 @@ export function readForm(html) {
         }
         const single = html[at] === "/";
         at += single ? 2 : 1;
-        if (name === "input" || name === "button" || name === "textarea") controls.push(node);
+        if (name === "input" || name === "button" || name === "textarea" || name === "select") controls.push(node);
         if (single || empty.has(name)) continue;
         if (name === "textarea") {
             // RCDATA. A tag inside this text is content, never a control.

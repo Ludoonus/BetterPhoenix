@@ -224,15 +224,13 @@ R"panel(    function declarations(entries) {
 #include "panel_flex.inc"
 R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>hover?.includes(node),true,
         node=>pressedNodes?.has(node));
-    // Pseudo-elements participate in the stylesheet cascade only. Match the
-    // originating field with the normal selector engine, without creating a
-    // queryable node or changing the field's own style and hit rectangle.
+    // Pseudo-elements only participate in the stylesheet cascade.
     function styleRule(raw) {
-        const suffix=/::(?:placeholder|-moz-placeholder|-webkit-input-placeholder)$/.exec(raw);
+        const suffix=/(::(?:placeholder|-moz-placeholder|-webkit-input-placeholder)|::?(before|after))$/.exec(raw);
         if (!suffix) return matcher.compile(raw);
         const subject=raw.slice(0,suffix.index);
-        const field=matcher.compile(!subject || /[\s>+~]$/.test(subject) ? subject+"*" : subject);
-        return field && {...field,score:field.score+1,placeholder:true};
+        const origin=matcher.compile(!subject || /[\s>+~]$/.test(subject) ? subject+"*" : subject);
+        return origin && {...origin,score:origin.score+1,side:suffix[2],placeholder:!suffix[2]};
     }
     function parse(css,limit=512,previous) {
         const result = [], cache = new Map();
@@ -497,6 +495,7 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
 #include "panel_motion.inc"
 #include "panel_keyframes.inc"
 #include "panel_date.inc"
+#include "panel_generated.inc"
 R"panel(    const hostText=new Set(["color","font-family","font-size","font-weight","font-style","line-height","text-align","text-transform","text-shadow"]);
     // Only rules that match through the virtual host class are restricted
     // to inherited styling. Preserve the plugin's own layout and inline CSS.
@@ -535,7 +534,7 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
     }
     // React owns its internal visibility flag independently of HTML props.
     function hiddenNode(node) {
-        return node.hidden || node.props?.hidden ||
+        return node.hidden || node.props?.hidden || node.tagName==="AUDIO" || node.tagName==="TEMPLATE" ||
             (node.tagName==="INPUT" && (node.props?.type??node.type)==="hidden");
     }
     function hasHint(node) {
@@ -569,10 +568,10 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         const axis=v=>v==="center" ? [.5,0] : x(v) || y(v) ? [+(v==="right" || v==="bottom"),0] : pair(v);
         return [...axis(a),...axis(b)];
     }
-    function tree(node, parent, depth, budget) {
+    function tree(node, parent, depth, budget, generated) {
         if (depth>48 || --budget.nodes<0) throw Error("Panel tree limit");
         if (hiddenNode(node)) return;
-        const style = Object.create(parent?.vars ?? defaults);
+        const style = generated ?? Object.create(parent?.vars ?? defaults);
         if (node.tagName==="SVG" || node.tagName==="IMG" || node.tagName==="CANVAS") for (const dim of ["width","height"]) {
             const value=node.tagName==="CANVAS" ? node[dim] : node.props?.[dim] ?? (node.tagName==="IMG" ? node[Symbol.for("betterphoenix.imageAttribute")]?.(dim) : null);
             if (value!=null) style[dim]=String(value);
@@ -580,7 +579,7 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         if (node.props?.opacity!=null && ["SVG","PATH","G","RECT","CIRCLE"].includes(node.tagName))
             style.opacity=String(node.props.opacity);
         const showHint=hasHint(node);
-        let priority,hint,hintPriority;
+        let priority,hint,hintPriority,leading,trailing;
         const slot=(node.slot==="accountPanel" || node.slot==="voiceStatus") && node.parentNode===styleRoot;
         if (slot && node.slot==="voiceStatus") {
             // A status line normally inherits the surrounding compact text.
@@ -590,7 +589,13 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
             style["padding-left"]=style["padding-right"]="12px";
             style["padding-top"]=style["padding-bottom"]="3px";
         }
-        for (const r of rules(node)) if ((!r.placeholder || showHint) && r.test(node)) {
+        if (!generated) for (const r of rules(node)) if ((!r.placeholder || showHint) && r.test(node)) {
+            if (r.side) {
+                if (node.nodeType!==1 || replaced.has(node.tagName) || (slot && !matcher.withoutSlot(r,node))) continue;
+                if (r.side==="before") leading=addDecoration(leading,r.props);
+                else trailing=addDecoration(trailing,r.props);
+                continue;
+            }
             if (r.placeholder) {
                 Object.assign(hint ??= Object.create(null),r.props.normal);
                 if (r.props.important) Object.assign(hintPriority ??= Object.create(null),r.props.important);
@@ -644,20 +649,40 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
                 item.image=localImage(src,imageFrame??={});
             }
         }
+        if (item.tag==="SELECT" && node.options) {
+            if ((budget.nodes-=node.options.length)<0) throw Error("Panel option limit");
+            item.run=(Array.from(node.selectedOptions,option=>option.label).join(", ").slice(0,512)||" ")+"  \u25be";
+            item.choice=true;
+            return item;
+        }
         // A label such as {count} followed by a literal is a single text
         // run. Keep the DOM intact for queries and React reconciliation.
-        if (node.childNodes?.length && node.childNodes.every(c=>c.nodeType===3)) {
+        if (generated) { item.run=node.textContent; return item; }
+        const before=leading && decoration(item,"before",leading,depth,budget);
+        const after=trailing && decoration(item,"after",trailing,depth,budget);
+        if (before) item.children.push(before);
+        // Only in-flow decorations turn the label into an anonymous inline
+        // box. An absolute badge must not change the original text metrics.
+        const split=(before && before.style.position!=="absolute") || (after && after.style.position!=="absolute");
+        if (!split && node.childNodes?.length && node.childNodes.every(c=>c.nodeType===3)) {
             if ((budget.nodes-=node.childNodes.length)<0) throw Error("Panel tree limit");
             item.run="";
             for (const child of node.childNodes) {
                 item.run+=String(child.textContent??"").slice(0,2048-item.run.length);
                 if (item.run.length===2048) break;
             }
+            if (after) item.children.push(after);
             return item;
         }
         // Only leaves paint their own text. Reading a container's public
         // textContent would measure every descendant again at each ancestor.
         item.run=node.childNodes?.length ? "" : String(node.textContent??"").slice(0,2048);
+        if (split && item.run) {
+            // Some plugin element implementations store a label directly.
+            const label=tree({nodeType:3,textContent:item.run},item,depth+1,budget);
+            item.run="";
+            if (label) item.children.push(label);
+        }
         for (const child of node.childNodes||[]) {
             if (popupRoot && item.props.role==="menuitem" && (child.props||child).role==="menu") {
                 item.branch=true;
@@ -673,6 +698,7 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
             const c=tree(child,item,depth+1,budget);
             if (c) item.children.push(c);
         }
+        if (after) item.children.push(after);
         return item;
     }
     const inlineTags=new Set(["A","B","CODE","EM","I","KBD","S","SMALL","SPAN","STRONG","U"]);
@@ -1020,7 +1046,7 @@ R"panel(    function orderedChildren({children,style}) {
         if (item.border && item.border.inks.some(Boolean))
             ops.push([7,...rect,radius,...item.border.sizes,...item.border.inks]);
         const field=item.field!==undefined || item.file;
-        const action=!!(props.onClick||node.onclick||node.listeners?.click?.length||item.range||field||
+        const action=!!(props.onClick||node.onclick||node.listeners?.click?.length||item.range||field||item.choice||
             (tag==="INPUT" && props.type==="checkbox" && !props.readOnly));
         const context=!!(props.onContextMenu||node.oncontextmenu||node.listeners?.contextmenu?.length);
         const tab=Number(props.tabIndex??0);
@@ -1048,7 +1074,7 @@ R"panel(    function orderedChildren({children,style}) {
         // A nested label or icon can have its own hit region. Keep the nearest
         // draggable ancestor as the source until a new handle or a field.
         if (item.range || field || !enabled) dragId=0;
-        const interactive = enabled && (action||context||focusable||dragSource||hoverSelectors(node).some(test=>test(node)));
+        const interactive = !item.inert && enabled && (action||context||focusable||dragSource||hoverSelectors(node).some(test=>test(node)));
         if (exposed && !item.inert && item.pointer!=="none" && (hint||interactive)) {
             // Preserve a pointer identity even for an unfocusable, styled
             // target. Only focusable items join the accessibility tree.
@@ -1068,7 +1094,7 @@ R"panel(    function orderedChildren({children,style}) {
             const label=id ? (item.dateKind ?
                 String(props["aria-label"]||props.title||legend?.text||dateLabels[item.dateKind]).slice(0,256) :
                 controlName(item)||legend?.text||"") : "";
-            const hit={x,y,w,h,node,path,column,order:item.order,branch:item.branch,submenu:item.submenu,
+            const hit={x,y,w,h,node,path,column,choice:item.choice,order:item.order,branch:item.branch,submenu:item.submenu,
                 activateBranch:item.branch && props["data-bp-activate"]==="true",action:enabled&&action,context:enabled&&context,tab,tabList,id,role,value,
                 dragId,pointerId:enabled ? controlIds.get(node) : 0,
                 hand:enabled && (action || dragSource || s.cursor==="pointer"),label,inputCheck,range:enabled&&item.range?controlIds.get(node):0};
@@ -1377,7 +1403,7 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
         surface.root=styleRoot;
         const retained=clockOnly && !reduceMotion && !dialog ? advancePassive() : undefined;
         if (!retained) passiveFrame=undefined;
-        let root=retained ?? tree(styleRoot,null,0,{nodes:2048});
+        let root=retained ?? tree(styleRoot,null,0,{nodes:2048,decorations:0});
         if (!root) { finishLayout?.(surface,0,0); return [0,[],[],0]; }
         // A single viewport-anchored surface only needs a bitmap of its own size.
         // Keep mixed content, named slots and positioned ancestors in normal layout.
@@ -1538,7 +1564,9 @@ R"panel(    function send(node,prop,value) {
         }
         return true;
     }
-    function clickCheck(node, event) {
+)panel"
+#include "panel_choices.inc"
+R"panel(    function clickCheck(node, event) {
         const props=node.props||node;
         if (!node.isConnected || props.disabled || props.readOnly) return false;
         const previous=!!(props.checked??node.checked??props.defaultChecked);
@@ -1752,6 +1780,8 @@ R"panel(    function keyboard(key,id) {
             send(node,"onKeyDown",e);
             if (e.defaultPrevented || !node.isConnected || (node.props||node).disabled) return true;
         }
+        if (hit?.choice && !id && ["Home","End","ArrowDown","ArrowUp","ArrowLeft","ArrowRight"].includes(key))
+            return choiceKey(node,key);
         if (hit?.tabList && !id) {
             const group=groups.get(hit.tabList), list=hit.tabList.props||hit.tabList;
             const vertical=list["aria-orientation"]==="vertical";
@@ -1784,6 +1814,7 @@ R"panel(    function keyboard(key,id) {
         if (context ? !hit.context : !hit.action || hit.range || (key!=="Enter"&&key!==" ")) return true;
         if (!context && isField(hit)) return beginEdit(hit);
         const x=hit.x+hit.w/2, y=hit.y+hit.h/2;
+        if (!context && hit.choice) return openChoice(node,{...e,type:"click",button:0,clientX:x,clientY:y,detail:0});
         if (!context && hit.inputCheck) return clickCheck(node,{...e,type:"click",button:0,clientX:x,clientY:y,detail:0});
         send(node,context?"onContextMenu":"onClick",{...e,type:context?"contextmenu":"click",
             button:context?2:0,clientX:x,clientY:y,detail:0});
@@ -1923,6 +1954,8 @@ R"panel(    function keyboard(key,id) {
         if (!context && type==="click" && isField(hit)) return beginEdit(hit);
         if(!context && hit.range) return type!=="enter" && moveRange(hit,x,type);
         if(type==="drag") return false;
+        if (!context && hit.choice) return openChoice(node,{type:"click",target:node,currentTarget:node,button:0,
+            clientX:x,clientY:y,detail:1,preventDefault(){this.defaultPrevented=true;},stopPropagation(){}});
         if(!context && hit.inputCheck) return clickCheck(node,{type:"click",target:node,currentTarget:node,
             button:0,clientX:x,clientY:y,preventDefault(){this.defaultPrevented=true;},stopPropagation(){}});
         return send(node,context?"onContextMenu":"onClick",

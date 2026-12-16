@@ -198,9 +198,11 @@ void answerPrompt(OwnedApp& app, int button, const wchar_t* title, const wchar_t
 }
 enum class PluginWindows { Isolated, Automatic, MissingSelection, Safe };
 ULONGLONG launch(OwnedApp& app, const fs::path& executable, const fs::path& workspace = {}, const fs::path& image = {}, const fs::path& plugin = {},
-                 PluginWindows mode=PluginWindows::Isolated, const fs::path& themeSource={}, bool library=false) {
+                 PluginWindows mode=PluginWindows::Isolated, const fs::path& themeSource={}, bool library=false,
+                 unsigned lifetimeMs=25000) {
     require(!app.process, "Close the previous owned desktop process before relaunching");
-    auto command = quote(executable.wstring()) + L" --page appearance --no-update-check --quit-after-ms 25000";
+    auto command = quote(executable.wstring()) + L" --page appearance --no-update-check --quit-after-ms " +
+        std::to_wstring(lifetimeMs);
     if (mode==PluginWindows::Isolated || mode==PluginWindows::Safe) command+=L" --no-plugin-windows";
     if (mode==PluginWindows::Safe) command+=L" --safe-mode";
     if (mode==PluginWindows::MissingSelection)
@@ -1583,7 +1585,10 @@ void verifyRuleDownload(const fs::path& exe) {
     require(item && fs::create_directory(root) && Model(root).cacheRepository(pluginBytes(folder/L"Vencord.zip")),
         "Expected the pinned repository and public data entry");
     OwnedApp app;
-    launch(app,exe,{},{},folder/L"Vencord.zip");
+    // This check gives the download 30 seconds after import and approval.
+    // Keep the GUI alive through verification and cleanup, inside the 60s
+    // outer deadline. An early self-close would mask the download result.
+    launch(app,exe,{},{},folder/L"Vencord.zip",PluginWindows::Isolated,{},false,55000);
     chooseFromZip(app,L"clearURLs");
     const auto file=bp::data_files::path(root,*item);
     require(!fs::exists(file) && workers(app,exe).empty(),"An import must not download data or start a worker");

@@ -194,6 +194,42 @@ void testOwnershipAndProtection(const fs::path& root) {
     testRequire(!DeleteFileW(source.c_str()),"Verified source pin must reject concurrent deletion"); protectedFile.reset();
     testRequire(f.manager->pending().has_value(),"Protection checks must leave staged hashes intact"); f.requireOriginals(); f.requirePending(); f.requireUserFiles();
 }
+void testHandoff() {
+    Options options;
+    options.bootstrap=true;
+    validateHandoff(options);
+    options.inheritedParent=11;
+    testRejects([&] { validateHandoff(options); },"The installed helper cannot accept runner handles");
+    options.bootstrap=false;
+    options.ready=12;
+    testRejects([&] { validateHandoff(options); },"An incomplete handoff was accepted");
+    options.accepted=options.ready;
+    testRejects([&] { validateHandoff(options); },"A runner cannot confirm its own readiness");
+    options.accepted=13;
+    validateHandoff(options);
+
+    auto exited=handoffEvent(), ready=handoffEvent(), accepted=handoffEvent();
+    testRejects([&] { confirmRunner(exited.value,ready.value,accepted.value,0); },
+                "The GUI must stay open while verification is pending");
+    testRequire(WaitForSingleObject(accepted.value,0)==WAIT_TIMEOUT,"Startup timeout approved a late runner");
+    testRejects([&] { announceRunner(ready.value,accepted.value,0); },
+                "An unconfirmed runner must not install on a later GUI exit");
+    testRequire(SetEvent(exited.value)!=0,"Could not simulate an early exit");
+    testRejects([&] { confirmRunner(exited.value,ready.value,accepted.value,0); },
+                "A runner that exited while announcing readiness was accepted");
+    testRequire(WaitForSingleObject(accepted.value,0)==WAIT_TIMEOUT,"Failed runner was acknowledged");
+
+    auto running=handoffEvent(), verified=handoffEvent(), go=handoffEvent();
+    std::exception_ptr failure;
+    std::jthread runner([&] {
+        try { announceRunner(verified.value,go.value,5000); }
+        catch (...) { failure=std::current_exception(); }
+    });
+    confirmRunner(running.value,verified.value,go.value,5000);
+    runner.join();
+    if (failure) std::rethrow_exception(failure);
+    testRequire(WaitForSingleObject(go.value,0)==WAIT_OBJECT_0,"The verified runner did not receive confirmation");
+}
 void testArgumentsAndEvidence() {
     const std::wstring argument = L"C:\\A folder\\quoted\"name\\";
     const auto command = std::wstring(L"helper ")+quote(argument); int count = 0; auto* parsed = CommandLineToArgvW(command.c_str(),&count);
@@ -220,6 +256,7 @@ int wmain(int argc, wchar_t** argv) {
         testRequire(fs::create_directory(fixtureRoot),"Updater apply test root must be unique");
         testWrite(fixtureRoot/L".fixture-owner","BetterPhoenix offline updater apply fixture");
         testTrace("arguments and startup evidence"); testArgumentsAndEvidence();
+        testTrace("GUI and detached runner readiness"); testHandoff();
         testTrace("transient and persistent receipt readers"); testReceiptReplacement(fixtureRoot/L"receipt");
         testTrace("successful file transaction"); testSuccessfulFileTransaction(fixtureRoot/L"success");
         testTrace("startup-failure rollback"); testStartupFailureRollback(fixtureRoot/L"startup-rollback");

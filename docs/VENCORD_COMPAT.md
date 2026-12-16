@@ -73,6 +73,14 @@ The host awaits `start()` and `stop()` within the existing 250 ms lifecycle budg
 
 The [native tests](../native/plugins/compat/async_tests.hpp) check an independent BetterDiscord consumer, the real `WorkerClient` from `@vap/core/ipc` with a test responder, and cleanup over 100 reloads. The [original Shiki entry](https://github.com/Vendicated/Vencord/blob/d2ca11f59747f1c4fb7c10a3fee62c2ef40186f2/src/plugins/shikiCodeblocks.desktop/api/shiki.ts) requests a remote worker script. The opt-in pinned ZIP test verifies the failed request leaves the plugin disabled. Highlighting still needs those resources, WebAssembly and a native code-block connection.
 
+### Local audio
+
+The [worker](../native/plugins/compat/audio.inc) supports `new Audio()` and `document.createElement("audio")` on the plugin document. It loads the playback code on demand. WAV and MP3 data come from the same plugin’s Blob URLs or inline base64. The [Windows player](../native/plugins/compat/audio_win32.hpp) accepts up to four open or playing clips per worker, each up to 4 MiB. Stop releases the players. A disabled editor or offline catalog probe cannot start playback.
+
+Use [the muted playback test](../native/plugins/compat/audio_tests.hpp) on Windows with an audio device. From an empty working directory, run the test build’s `bd-package-tests.exe --test-local-audio`. It generates digital silence, mutes the element and checks both formats, source replacement, load and play events, pause, seek, resume, completion and teardown. The standard suite covers denied output, cancellation and invalid sources without an audio device.
+
+There is no URL streaming, codec download, output device selection or Web Audio graph. Treat a rejected `play()` promise or an `error` event as a failed sound.
+
 ### BetterDiscord markup
 
 [`BdApi.DOM.parseHTML`](https://docs.betterdiscord.app/api/DOM#parsehtml) works on both the global API and a named instance. One top-level node returns that node. Multiple nodes return an array with `item(index)`. Passing `true` returns a document fragment. Appending a fragment transfers its children in order. You can attach click listeners before insertion.

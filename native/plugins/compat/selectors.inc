@@ -90,6 +90,7 @@ function createSelectorEngine(root, focused, hovered, hostStyles=false, active=(
 
     function attribute(node, key) {
         if ((node.tagName==="IMG" && ["src","srcset","width","height"].includes(key)) ||
+            (node.tagName==="AUDIO" && ["src","loop","autoplay","preload","muted"].includes(key)) ||
             (node.tagName==="CANVAS" && (key==="width" || key==="height"))) {
             const value=node[Symbol.for("betterphoenix.imageAttribute")]?.(key);
             if (value!=null) return String(value);
@@ -317,6 +318,17 @@ R"selectors(    function sequence(expr) {
                             pointer|=name==="hover" ? hoverBit : activeBit;
                             states|=pointer;
                         }
+                        else if (name==="empty") checks.push(node=>{
+                            // Comments and zero-length text nodes do not count.
+                            // Whitespace is content. Keep nested exclusions bounded.
+                            const children=node.childNodes;
+                            if (!children?.length) return !node.textContent;
+                            for (const child of children) {
+                                if (--remaining<0 || child.nodeType===1 ||
+                                    (child.nodeType===3 && child.textContent)) return false;
+                            }
+                            return true;
+                        });
                         else if (name==="first-child") checks.push(node=>!elementSibling(node,-1));
                         else if (name==="last-child") checks.push(node=>!elementSibling(node,1));
                         else if (name==="only-child") checks.push(node=>!elementSibling(node,-1) && !elementSibling(node,1));

@@ -2,6 +2,7 @@
 // Advance the first entry after verifying the public ZIP. Pin every source
 // by size and digest, even if the user supplies a previously downloaded copy.
 const zipSources = [
+  ['0.1.47', 3073299, '750227e3e2a07700d7810972af5b45ef2cdf6291107354171b58dbfa3f9f61f1'],
   ['0.1.46', 3054527, 'a5f9535c576866b7459485f007eb63404438e678812d44405a83c4ffad7f5faf'],
   ['0.1.45', 3039045, 'c129cb35591f69ec97b809f21e27b09fc2b2f450fc0e686404dc0895d1e4883d'],
   ['0.1.44', 3005545, '3a5a01c6817b82bcda575a02510db43785b8e255c5edbc2760c4af18f444fb76'],

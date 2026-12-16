@@ -26,6 +26,7 @@ struct Trace {
         Item item;
         size_t group{};
         std::string selectors;
+        bool decoration{};
     };
     std::vector<PanelBlock> panels;
     size_t panelBytes{};

@@ -2,6 +2,21 @@
 
 The developer build includes a [read-only process sampler](../native/probe/manager_idle.cpp). It measures processes you select. It does not restart Discord, enable a plugin, change the theme or send input. The sampler and these scripts are development tools. Users of the portable ZIP do not need them.
 
+## Idle tray host
+
+The [paired sampler](#compare-five-alternating-pairs) alternated five stock runs with five runs of the v0.1.47 local Windows build in the tray. Stable Phoenix 2.0.101321 stayed visible in the background at 1,864 × 983 pixels and 96 DPI. Each run settled for 60 seconds and sampled for five minutes. The same Discord process stayed open. Settings were closed and no renderer or plugin workers were active.
+
+| Measure | Minimum | Median | Maximum |
+| --- | ---: | ---: | ---: |
+| Tray host CPU, % of one core | 0.000 | 0.000 | 0.021 |
+| Tray host private memory, MiB | 3.14 | 3.27 | 3.30 |
+| Combined CPU change, points of one core | −0.177 | +0.510 | +0.937 |
+| Combined private memory change, MiB | +2.86 | +3.96 | +7.75 |
+| Combined working set change, MiB | +19.88 | +26.20 | +37.99 |
+| Combined handle change | +248 | +274 | +297 |
+
+The host recorded zero write bytes in each sample. Zero CPU readings were below the Windows counter resolution. The combined rows subtract each stock interval from its paired interval. Discord’s own CPU time varied, other work continued on the machine, and the biggest sampling delay was 4.741 ms. The combined CPU median exceeds the provisional 0.2 point target for a static theme. This experiment cannot attribute the difference to the host or establish the cost of a connected theme. GPU counters were unavailable. Display timing and foreground editing need separate measurements.
+
 ## Discord User Settings
 
 A Windows x64 development build ran against native Phoenix 2.0.101321 with a separate portable profile, Quick CSS and no enabled plugin workers. At 96 DPI the detected content pane measured 1,145 × 788 pixels. Each of the eight tabs fit. Smaller panes were also checked with scripted geometry and scrolling tests.
@@ -104,11 +119,12 @@ The largest absolute difference from a discrete Gaussian on a straight edge was 
 
 ```powershell
 npm run perf:idle -- --workload stock --fixture desk-a --client 1234
+npm run perf:idle -- --workload settings --fixture desk-a --client 1234 --manager 3456
 npm run perf:idle -- --workload theme --fixture desk-a --client 5678
 npm run perf:idle -- --workload plugins --fixture desk-a --client 9012 --manager 3456 --worker 7890 --worker 4567
 ```
 
-Use **stock** after starting Phoenix normally with BetterPhoenix closed. Use **theme** with only the renderer active and the manager fully closed. Use **plugins** for the whole running set. For a separate editor measurement use `--workload manager --manager 3456`. The default **observe** label is useful for diagnosing an existing setup.
+Use **stock** after starting Phoenix normally with BetterPhoenix closed. Use **settings** for the same client with the tray host running, Settings closed, no renderer and no plugin workers. Use **theme** with only the renderer active and the manager fully closed. Use **plugins** for the whole running set. For a separate editor measurement use `--workload manager --manager 3456`. The default **observe** label is useful for diagnosing an existing setup.
 
 Use `--warmup 2 --seconds 30` for a short diagnostic run. Use `--test-dir build/native/your-build` if the probe is in a separate project build. The command samples up to 32 processes for up to one hour. A disappearing process, an unrelated executable or a duplicate PID invalidates the run.
 

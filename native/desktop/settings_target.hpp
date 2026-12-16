@@ -167,6 +167,56 @@ public:
     }
 };
 
+// A hidden tray host can miss a settings window opened while some other
+// application is active. Subscribe only to the selected Phoenix window.
+// A notification schedules the same shallow identity and geometry checks
+// as foreground discovery. It grants no access to an unverified dialog.
+class DialogEvents {
+    class Opened final : public Microsoft::WRL::RuntimeClass<
+        Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IUIAutomationEventHandler> {
+        std::function<void()> signal_;
+    public:
+        explicit Opened(std::function<void()> signal):signal_(std::move(signal)) {}
+        HRESULT STDMETHODCALLTYPE HandleAutomationEvent(IUIAutomationElement*,EVENTID event) override {
+            if (event==UIA_Window_WindowOpenedEventId) signal_();
+            return S_OK;
+        }
+    };
+    IUIAutomation* api_;
+    Microsoft::WRL::ComPtr<IUIAutomationElement> root_;
+    Microsoft::WRL::ComPtr<Opened> handler_;
+    HWND client_{};
+    DWORD pid_{};
+    ULONGLONG retry_{};
+public:
+    explicit DialogEvents(IUIAutomation* api):api_(api) {}
+    DialogEvents(const DialogEvents&)=delete;
+    ~DialogEvents() { reset(); }
+    void reset() {
+        if (handler_) api_->RemoveAutomationEventHandler(UIA_Window_WindowOpenedEventId,root_.Get(),handler_.Get());
+        handler_.Reset();
+        root_.Reset();
+        client_=nullptr;
+        pid_=0;
+        retry_=0;
+    }
+    void follow(HWND client,DWORD pid,std::function<void()> wake) {
+        if (client==client_ && pid==pid_ && (!client || handler_ || GetTickCount64()<retry_)) return;
+        reset();
+        if (!client || !pid) return;
+        client_=client;
+        pid_=pid;
+        retry_=GetTickCount64()+5000;
+        DWORD owner{};
+        if (!GetWindowThreadProcessId(client,&owner) || owner!=pid ||
+            FAILED(api_->ElementFromHandle(client,&root_)) || !root_) return;
+        auto handler=Microsoft::WRL::Make<Opened>(std::move(wake));
+        if (handler && SUCCEEDED(api_->AddAutomationEventHandler(UIA_Window_WindowOpenedEventId,
+                root_.Get(),TreeScope_Children,nullptr,handler.Get()))) handler_=std::move(handler);
+        else root_.Reset();
+    }
+};
+
 // A single MTA reader per active host. Requests are coalesced. No COM calls
 // or joins against an external provider on the window thread, even at exit.
 class Monitor {
@@ -185,6 +235,12 @@ class Monitor {
         ULONGLONG retry{};
         bool rebind{},sample{},changed{};
 
+        void opened(HWND window,DWORD process) {
+            std::lock_guard lock(mutex);
+            if (stopping || window!=client || process!=pid || queued) return;
+            queued=true;
+            signal.notify_one();
+        }
         void wake(uint64_t ticket) {
             std::lock_guard lock(mutex);
             if (stopping || !railClient || ticket!=generation || sample) return;
@@ -206,6 +262,7 @@ class Monitor {
         Reader reader;
         if (!reader.start()) return;
         RailSelection rail(reader.automation());
+        DialogEvents dialogs(reader.automation());
         std::unique_lock lock(s->mutex);
         while (!s->stopping) {
             s->signal.wait(lock,[&]{return s->stopping || s->queued || s->rebind || s->sample;});
@@ -218,7 +275,13 @@ class Monitor {
             const bool sample=std::exchange(s->sample,false);
             s->busy=page;
             lock.unlock();
-            const auto frame=page ? reader.read(client,pid) : Frame{};
+            if (page) {
+                const std::weak_ptr<State> owner=s;
+                dialogs.follow(client,pid,[owner,client,pid] {
+                    if (auto current=owner.lock()) current->opened(client,pid);
+                });
+            }
+            const auto frame=page && client ? reader.read(client,pid) : Frame{};
             bool connected=false,changed=false;
             if (bind) {
                 if (!target) rail.reset();
@@ -232,7 +295,7 @@ class Monitor {
             lock.lock();
             s->busy=false;
             if (s->stopping) break;
-            if (page && client==s->client && pid==s->pid) {
+            if (page && client && client==s->client && pid==s->pid) {
                 s->latest=frame;
                 PostMessageW(s->owner,s->message,0,0);
             }
@@ -249,9 +312,12 @@ public:
     ~Monitor(){ stop(); }
     void request(HWND owner,UINT message,HWND client) {
         DWORD pid{};
-        if (!client || !GetWindowThreadProcessId(client,&pid) || !pid) return;
+        if (client && (!GetWindowThreadProcessId(client,&pid) || !pid)) client=nullptr;
+        if (!client && !state_) return;
         ensure(owner);
         std::lock_guard lock(state_->mutex);
+        if (!client && !state_->client) return;
+        if (state_->client!=client || state_->pid!=pid) state_->latest={};
         state_->message=message;
         if (state_->busy && state_->client==client && state_->pid==pid) return;
         state_->client=client; state_->pid=pid; state_->queued=true;

@@ -35,6 +35,30 @@ R"NODES(
     class HTMLButtonElement extends HTMLElement {}
     class HTMLAnchorElement extends HTMLElement {}
     class HTMLStyleElement extends HTMLElement {}
+    const templateFragments=new WeakMap(), templateHosts=new WeakMap();
+    class HTMLTemplateElement extends HTMLElement {
+        get content() {
+            if (!nodes.has(this) || this.tagName!=="TEMPLATE") throw TypeError("Expected a template");
+            if (!templateFragments.has(this)) {
+                const fragment=document.createDocumentFragment();
+                templateFragments.set(this,fragment);
+                templateHosts.set(fragment,this);
+            }
+            return templateFragments.get(this);
+        }
+    }
+    // Tree queries stop at a template. Hierarchy checks must still reject
+    // inserting a template or its ancestor into the template's own contents.
+    function wouldCycle(child,parent) {
+        for (let n=0;parent;++n) {
+            if (n>=2048 || child===parent) return true;
+            parent=parent.parentNode ?? templateHosts.get(parent);
+        }
+        return false;
+    }
+    function markupHost(node) {
+        return node.tagName==="TEMPLATE" ? node.content : node;
+    }
     class HTMLInputElement extends HTMLElement {}
     class HTMLTextAreaElement extends HTMLElement {}
     Object.setPrototypeOf(inputElement, HTMLElement.prototype);
@@ -52,14 +76,19 @@ R"NODES(
     Object.setPrototypeOf(DocumentFragment.prototype,element);
 )NODES"
 #include "dom_image.inc"
+#include "dom_audio.inc"
+#include "dom_choices.inc"
 #include "dom_canvas.inc"
 R"NODES(
     const elementTypes = Object.assign(Object.create(null), {
-        A:HTMLAnchorElement, DIV:HTMLDivElement, SPAN:HTMLSpanElement, BUTTON:HTMLButtonElement,
-        INPUT:HTMLInputElement, TEXTAREA:HTMLTextAreaElement, STYLE:HTMLStyleElement, IMG:HTMLImageElement, CANVAS:HTMLCanvasElement
+        SELECT:HTMLSelectElement, OPTION:HTMLOptionElement, OPTGROUP:HTMLOptGroupElement,
+        TEMPLATE:HTMLTemplateElement, A:HTMLAnchorElement, DIV:HTMLDivElement, SPAN:HTMLSpanElement, BUTTON:HTMLButtonElement,
+        INPUT:HTMLInputElement, TEXTAREA:HTMLTextAreaElement, STYLE:HTMLStyleElement, IMG:HTMLImageElement, AUDIO:HTMLAudioElement, CANVAS:HTMLCanvasElement
     });
     const domTypes = { Node,Element,HTMLElement,Text,DocumentFragment,Image,HTMLImageElement,HTMLCanvasElement,
-        HTMLAnchorElement,HTMLDivElement,HTMLSpanElement,HTMLButtonElement,HTMLStyleElement,
+        Audio,HTMLMediaElement,HTMLAudioElement,MediaError,
+        Option,HTMLOptionElement,HTMLSelectElement,HTMLOptGroupElement,
+        HTMLAnchorElement,HTMLDivElement,HTMLSpanElement,HTMLButtonElement,HTMLStyleElement,HTMLTemplateElement,
         HTMLInputElement,HTMLTextAreaElement };
     Object.assign(window,domTypes);
     Object.assign(globalThis,domTypes);

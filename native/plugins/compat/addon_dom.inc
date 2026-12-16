@@ -208,7 +208,7 @@ R"DOM(    // A fragment, a text replacement and a multi-node append each represe
         const source = items.map(asNode);
         const wanted = new Set();
         for (const node of source) {
-            if (!nodes.has(node) || node.contains(parent)) throw TypeError("Invalid child");
+            if (!nodes.has(node) || wouldCycle(node,parent)) throw TypeError("Invalid child");
             const add = child => { wanted.delete(child); wanted.add(child); };
             if (node.nodeType === 11) node.childNodes.forEach(add);
             else add(node);
@@ -284,11 +284,11 @@ R"DOM(    // A fragment, a text replacement and a multi-node append each represe
             if (legacy) child[scalarText]=true;
             this.replaceChildren(child);
         },
-        get innerHTML() { return markup.serialize(this); },
+        get innerHTML() { return markup.serialize(markupHost(this)); },
         set innerHTML(value) {
             if (this.nodeType === 3) return;
             const next = markup.parse(value ?? "");
-            this.replaceChildren(next);
+            markupHost(this).replaceChildren(next);
         },
         get nodeValue() { return this.nodeType===3 ? this.data : null; },
         set nodeValue(value) { if (this.nodeType===3) this.textContent=value; },
@@ -317,7 +317,7 @@ R"DOM(    // A fragment, a text replacement and a multi-node append each represe
             return false;
         },
         insertBefore(child, before = null) {
-            if (this.nodeType===3 || !nodes.has(child) || child.contains(this)) throw TypeError("Invalid child");
+            if (this.nodeType===3 || !nodes.has(child) || wouldCycle(child,this)) throw TypeError("Invalid child");
             if (before !== null && before.parentNode !== this) throw Error("Reference is not a child");
             if (child === before) return child;
             if (child.nodeType === 11) {
@@ -368,6 +368,7 @@ R"DOM(        setAttribute(key, value) {
             const binding=reflected.get(key);
             if (key==="style") { assignInline(this,String(value)); return; }
             if (this.tagName==="IMG" && imageField(key)) { imageAttribute(this,key,String(value)); return; }
+            if (this.tagName==="AUDIO" && audioFields.has(key)) { audioAttribute(this,key,String(value)); return; }
             if (this.tagName==="CANVAS" && (key==="width" || key==="height")) { changeSize(this,key,value); return; }
             if (binding) { this[binding.field]=value; return; }
             const old = mutations.active ? matcher.attribute(this,key) : null;
@@ -395,6 +396,7 @@ R"DOM(        setAttribute(key, value) {
                 if (intrinsic(this,key)!=null) changeSize(this,key,null);
                 return;
             }
+            if (this.tagName==="AUDIO" && audioFields.has(key)) { audioAttribute(this,key,null); return; }
             if (this.tagName==="IMG" && imageField(key)) {
                 if (this[imageKey](key)!=null) imageAttribute(this,key,null);
                 return;
@@ -494,6 +496,10 @@ R"DOM(    function adopt(node) {
     adopt(document.body);
     document.documentElement=document.body;
     document.createElement = createElement;
+    document.importNode = (node,deep=false) => {
+        if (!nodes.has(node)) throw TypeError("Expected a node from this plugin");
+        return cloneTree(node,!!deep);
+    };
     document.createDocumentFragment = () => adopt({
         ownerDocument:document, nodeType:11, nodeName:"#document-fragment", childNodes:[], parentNode:null
     });
@@ -655,6 +661,7 @@ R"DOM(    const styles = new Map();
     return {
         scope, createTooltip, shortcut, updateWindow,
         installImageDecoder(decoder) { decodeLocal=decoder; },
+        installAudio(provider) { audioFor=provider; },
         installCanvas(provider) { getCanvas=provider; },
         bitmap(image) { return imageState.get(image)?.bitmap?.(); },
         activate(plugin) {

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 import { outputDirectory, root, sha256 } from './lib/release.mjs';
-import { summarizeIdle, validateTargets } from './lib/idle-metrics.mjs';
+import { matchesIdleWorkload, summarizeIdle, validateTargets } from './lib/idle-metrics.mjs';
 
 const { values } = parseArgs({ options: {
   'test-dir': { type: 'string', default: 'build/desktop' },
@@ -16,7 +16,7 @@ const { values } = parseArgs({ options: {
 } });
 if (values.help) {
   console.log('npm run perf:idle -- [--client PID] [--manager PID] [--worker PID ...] [--warmup 60] [--seconds 300]');
-  console.log('Optional --test-dir build/desktop --workload stock|theme|plugins|manager|observe --fixture LABEL');
+  console.log('Optional --test-dir build/desktop --workload stock|theme|settings|plugins|manager|observe --fixture LABEL');
   console.log('Choose already running processes. The probe never starts or closes them.');
   process.exit(0);
 }
@@ -32,11 +32,7 @@ const warmup = integer(values.warmup, 600), seconds = integer(values.seconds, 36
 if (!seconds) throw Error('Sample at least one second.');
 const { workload, fixture } = values;
 if (!/^[A-Za-z0-9][-A-Za-z0-9_.]{0,79}$/.test(fixture)) throw Error('Use a short label without spaces for the fixture.');
-const roles = targets.map(t => t.role);
-if (!['observe', 'stock', 'theme', 'plugins', 'manager'].includes(workload) ||
-    (['stock', 'theme'].includes(workload) && roles.join() !== 'client') ||
-    (workload === 'plugins' && !(roles.includes('client') && roles.includes('worker'))) ||
-    (workload === 'manager' && roles.join() !== 'manager'))
+if (!matchesIdleWorkload(workload, targets))
   throw Error('Process roles do not match the requested workload.');
 const project = await realpath(root);
 const build = path.join(project, 'build');

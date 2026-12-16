@@ -2569,7 +2569,11 @@ private:
             if (outline_.fields.active()) cssSummary_+=L"  Text field edges enabled.";
             if (result.translucent) cssSummary_+=L"  Translucent text or accents skipped.";
             if (result.blended) cssSummary_+=L"  Panel colors blended with Appearance.";
-            if (result.extensionSelectors) cssSummary_+=L"  Large theme. Kept add-on rules and shared colors.";
+            if (result.decorationsOmitted) cssSummary_+=L"  Large theme. Skipped its before and after decorations.";
+            else if (result.quickSelectors) cssSummary_+=result.extensionSelectors ?
+                L"  Large theme. Kept Quick CSS, add-on rules and shared colors." :
+                L"  Large theme. Kept Quick CSS and shared colors.";
+            else if (result.extensionSelectors) cssSummary_+=L"  Large theme. Kept add-on rules and shared colors.";
             else if (result.panelLimited) cssSummary_+=L"  Only shared plugin colors fit.";
             else if (result.panelSelectors) cssSummary_+=L"  Plugin styles included.";
             if (!result.gradient.empty()) cssSummary_+=L"  Gradient available. Choose Use background to preview.";

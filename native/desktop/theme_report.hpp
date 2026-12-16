@@ -136,6 +136,12 @@ inline Report inspect(const Theme& theme) {
         const auto result=quick_css::compileProfile(theme,quick_css::Target::linkedPreview,&trace);
         out.summary=std::to_wstring(result.activeCssColors())+L" of 8 colors from CSS   ·   "+
             std::to_wstring(result.panelSelectors)+L" plugin selectors   ·   "+std::to_wstring(result.skipped)+L" skipped";
+        if (result.decorationsOmitted) out.summary+=L"   ·   Theme decorations omitted";
+        if (result.panelLimited) {
+            if (result.quickSelectors) out.summary+=L"   ·   Large theme, Quick CSS retained";
+            else if (result.extensionSelectors) out.summary+=L"   ·   Only shared and add-on styles fit";
+            else out.summary+=L"   ·   Only shared styles fit";
+        }
         bool first=true;
         for (unsigned i=0;i<colorNames.size();++i) {
             const auto& hit=trace.colors[i];
@@ -180,9 +186,14 @@ inline Report inspect(const Theme& theme) {
             Row row;
             row.name=L"Plugin styles";
             row.value=std::to_wstring(result.panelSelectors)+L" selectors";
-            row.source=result.extensionSelectors ? L"Add-on rules and shared colors" :
+            row.source=result.quickSelectors ? L"Quick CSS retained" :
+                result.extensionSelectors ? L"Add-on rules and shared colors" :
                 result.panelLimited ? L"Shared colors only" : L"Available to plugins";
-            row.detail=result.extensionSelectors ?
+            row.detail=result.decorationsOmitted ?
+                L"Imported rules with ::before or ::after did not fit. Regular styles and Quick CSS keep their priority." :
+                result.quickSelectors ?
+                L"The imported theme exceeds the panel limit. All supported Quick CSS selectors fit." :
+                result.extensionSelectors ?
                 L"This large theme exceeded the panel limit. Only shared styles and rules for add-on classes or IDs fit." :
                 L"These selectors reach plugin panels. A selector only changes matching elements in an open panel.";
             out.panelRow=out.rows.size();

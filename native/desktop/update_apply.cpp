@@ -159,7 +159,22 @@ std::uint64_t number(const std::wstring& text) {
     }
     return result;
 }
-struct Options { fs::path workspace, install; DWORD parent = 0; std::uintptr_t inheritedParent = 0; bool bootstrap = false, verifyOnly = false, help = false; };
+struct Options {
+    fs::path workspace, install;
+    DWORD parent = 0;
+    std::uintptr_t inheritedParent = 0, ready = 0, accepted = 0;
+    bool bootstrap = false, verifyOnly = false, help = false;
+};
+void validateHandoff(const Options& options) {
+    if (options.bootstrap || options.verifyOnly || options.help) {
+        if (options.inheritedParent || options.ready || options.accepted)
+            throw std::runtime_error("Only the detached updater can receive handoff handles.");
+        return;
+    }
+    if (!options.inheritedParent || !options.ready || !options.accepted ||
+        options.ready==options.accepted || options.ready==options.inheritedParent || options.accepted==options.inheritedParent)
+        throw std::runtime_error("Start the update from BetterPhoenix. The update handoff is incomplete.");
+}
 Options parse() {
     int count = 0; auto* args = CommandLineToArgvW(GetCommandLineW(), &count);
     if (!args) throw failure("Updater arguments could not be read");
@@ -171,21 +186,25 @@ Options parse() {
             if (arg == L"--bootstrap") result.bootstrap = true;
             else if (arg == L"--verify-only") result.verifyOnly = true;
             else if (arg == L"--help" || arg == L"-h") result.help = true;
-            else if (arg == L"--workspace" || arg == L"--install-root" || arg == L"--parent-pid" || arg == L"--parent-handle") {
+            else if (arg == L"--workspace" || arg == L"--install-root" || arg == L"--parent-pid" ||
+                     arg == L"--parent-handle" || arg == L"--ready-event" || arg == L"--accepted-event") {
                 if (++i >= count) throw std::runtime_error("An updater argument requires a value.");
                 if (arg == L"--workspace") result.workspace = args[i];
                 else if (arg == L"--install-root") result.install = args[i];
                 else {
                     const auto value = number(args[i]);
                     if (!value || value > (arg == L"--parent-pid" ? (std::numeric_limits<DWORD>::max)() : (std::numeric_limits<std::uintptr_t>::max)())) throw std::runtime_error("An updater process identifier is out of range.");
-                    if (arg == L"--parent-pid") result.parent = static_cast<DWORD>(value); else result.inheritedParent = static_cast<std::uintptr_t>(value);
+                    if (arg == L"--parent-pid") result.parent = static_cast<DWORD>(value);
+                    else if (arg == L"--parent-handle") result.inheritedParent = static_cast<std::uintptr_t>(value);
+                    else if (arg == L"--ready-event") result.ready = static_cast<std::uintptr_t>(value);
+                    else result.accepted = static_cast<std::uintptr_t>(value);
                 }
             } else throw std::runtime_error("Unknown updater argument. Use --help.");
         }
         LocalFree(args);
     } catch (...) { LocalFree(args); throw; }
     if (!result.help && (result.workspace.empty() || result.install.empty() || (!result.verifyOnly && !result.parent))) throw std::runtime_error("Expected --workspace ABS --install-root ABS --parent-pid PID; use --verify-only for offline validation.");
-    if (result.bootstrap && result.inheritedParent) throw std::runtime_error("A bootstrap invocation cannot provide an inherited process handle.");
+    validateHandoff(result);
     return result;
 }
 std::wstring quote(const std::wstring& text) {
@@ -270,6 +289,31 @@ struct Receipt {
 void spaceFor(const fs::path& path, std::uint64_t bytes) {
     if (bytes > (std::numeric_limits<std::uint64_t>::max)() - reserveBytes || fs::space(path).available < bytes + reserveBytes) throw std::runtime_error("The physical project drive needs room for another complete update copy plus 8 MiB. Free space and retry.");
 }
+// The GUI waits for the installed helper to exit. Keep that helper alive
+// until the detached runner has verified the still-running GUI, locked the
+// update and verified the pending payload. Both sides must agree before the
+// runner can install anything, including when one side times out.
+constexpr DWORD handoffWait=15000;
+Handle handoffEvent() {
+    SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES),nullptr,TRUE};
+    Handle event(CreateEventW(&security,TRUE,FALSE,nullptr));
+    if (!event.valid()) throw failure("Could not prepare the update handoff");
+    return event;
+}
+void confirmRunner(HANDLE process,HANDLE ready,HANDLE accepted,DWORD timeout=handoffWait) {
+    const HANDLE waitFor[]={process,ready};
+    const auto status=WaitForMultipleObjects(2,waitFor,FALSE,timeout);
+    if (status==WAIT_FAILED) throw failure("Could not check update readiness");
+    if (status==WAIT_TIMEOUT) throw std::runtime_error("The detached updater did not finish its checks in time.");
+    if (status!=WAIT_OBJECT_0+1) throw std::runtime_error("The detached updater exited before it was ready.");
+    if (!SetEvent(accepted)) throw failure("Could not confirm the update handoff");
+}
+void announceRunner(HANDLE ready,HANDLE accepted,DWORD timeout=handoffWait) {
+    if (!SetEvent(ready)) throw failure("Could not signal update readiness");
+    const auto status=WaitForSingleObject(accepted,timeout);
+    if (status==WAIT_FAILED) throw failure("Could not verify the update handoff");
+    if (status!=WAIT_OBJECT_0) throw std::runtime_error("The installed helper did not confirm the update handoff.");
+}
 void bootstrap(const Options& options, const fs::path& storage, Handle& parent) {
     const auto self = executable(), installed = bp::updates::validateInstallPath(options.install, "betterphoenix-update.exe");
     if (!equal(self, installed)) throw std::runtime_error("Start the update helper from this installation's betterphoenix-update.exe.");
@@ -283,14 +327,18 @@ void bootstrap(const Options& options, const fs::path& storage, Handle& parent) 
         auto* list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
         if (!InitializeProcThreadAttributeList(list, 1, 0, &bytes)) throw failure("The detached updater process could not be initialized");
         struct AttributeCleanup { LPPROC_THREAD_ATTRIBUTE_LIST value; ~AttributeCleanup() { DeleteProcThreadAttributeList(value); } } cleanup{list};
-        HANDLE inherited[] = { parent.value };
+        auto ready=handoffEvent(), accepted=handoffEvent();
+        HANDLE inherited[] = { parent.value, ready.value, accepted.value };
         if (!UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited), nullptr, nullptr)) throw failure("The original GUI process handle could not be passed to the runner");
-        auto command = arguments(runner, options) + L" --parent-handle " + std::to_wstring(reinterpret_cast<std::uintptr_t>(parent.value));
+        const auto numberOf=[](HANDLE handle) { return std::to_wstring(reinterpret_cast<std::uintptr_t>(handle)); };
+        auto command = arguments(runner, options) + L" --parent-handle " + numberOf(parent.value)
+            + L" --ready-event " + numberOf(ready.value) + L" --accepted-event " + numberOf(accepted.value);
         STARTUPINFOEXW startup{}; startup.StartupInfo.cb = sizeof(startup); startup.StartupInfo.dwFlags = STARTF_USESHOWWINDOW; startup.StartupInfo.wShowWindow = SW_HIDE; startup.lpAttributeList = list;
         PROCESS_INFORMATION process{};
         if (!CreateProcessW(runner.c_str(), command.data(), nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr, options.workspace.c_str(), &startup.StartupInfo, &process)) throw failure("The detached updater runner could not be started");
         Handle processHandle(process.hProcess), threadHandle(process.hThread);
         SetHandleInformation(parent.value, HANDLE_FLAG_INHERIT, 0);
+        confirmRunner(processHandle.value,ready.value,accepted.value);
         output("BetterPhoenix updater is waiting for its GUI to exit.");
     } catch (...) { SetHandleInformation(parent.value, HANDLE_FLAG_INHERIT, 0); DeleteFileW(runner.c_str()); throw; }
 }
@@ -397,10 +445,15 @@ void removeOwnedFiles(const fs::path& owner, const fs::path& directory, bool man
     if (manifest) { const auto file = guarded(owner,target / L"manifest.json"); if (fs::exists(file) && !DeleteFileW(file.c_str())) throw failure("The retained update manifest could not be cleaned up"); }
     if (!RemoveDirectoryW(target.c_str())) throw failure("An update directory contains retained files and was preserved");
 }
-int apply(const Options& options, const fs::path& storage, Handle& parent, bp::updates::Manager& manager, const Pending& initial, Receipt& receipt) {
+int apply(const Options& options, const fs::path& storage, Handle& parent, bp::updates::Manager& manager, const Pending& initial, Receipt& receipt, bool& handedOff) {
     const auto self = executable(); const auto name = self.filename().wstring();
     if (!equal(self.parent_path(),storage) || name.size() != 47 || name.rfind(L"runner-",0) != 0 || name.substr(name.size()-4) != L".exe" || !identifier(name.substr(7,36))) throw std::runtime_error("Updates must run through the installed helper's detached bootstrap runner.");
     guarded(storage,self);
+    {
+        Handle ready(reinterpret_cast<HANDLE>(options.ready)), accepted(reinterpret_cast<HANDLE>(options.accepted));
+        announceRunner(ready.value,accepted.value);
+        handedOff=true;
+    }
     if (WaitForSingleObject(parent.value,30000) != WAIT_OBJECT_0) throw std::runtime_error("BetterPhoenix did not exit within 30 seconds. Close its GUI and retry; the updater never terminates processes.");
     parent.reset();
     locksAvailable(options,initial);
@@ -437,9 +490,9 @@ int apply(const Options& options, const fs::path& storage, Handle& parent, bp::u
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
-    Options options; Receipt receipt; bool parsed = false;
+    Options options; Receipt receipt; bool handedOff = false;
     try {
-        options = parse(); parsed = true;
+        options = parse();
         if (options.help) { output("BetterPhoenix update helper " BETTERPHOENIX_VERSION "\n  --bootstrap --workspace ABS --install-root ABS --parent-pid PID\n  --verify-only --workspace ABS --install-root ABS\nOnly the eight fixed release files can be replaced. No downloads or process termination."); return 0; }
         options.workspace = physicalDirectory(options.workspace); options.install = physicalDirectory(options.install);
         if (volume(options.workspace) != volume(options.install)) throw std::runtime_error("Update installation and workspace must be on the same physical volume.");
@@ -462,12 +515,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (!pending) throw std::runtime_error("There is no verified pending update. Reopen BetterPhoenix and download an update first.");
         receipt.stage = pending->stageDirectory; receipt.version = pending->version; receipt.message = "Verified pending distribution; original GUI process identity retained."; receipt.save();
         if (options.bootstrap) { bootstrap(options,storage,parent); return 0; }
-        return apply(options,storage,parent,manager,*pending,receipt);
+        return apply(options,storage,parent,manager,*pending,receipt,handedOff);
     } catch (const std::exception& error) {
         const std::string message = error.what();
         if (!receipt.storage.empty()) { if (receipt.phase != "rolled-back" && receipt.phase != "rollback-incomplete") { receipt.phase = "error"; receipt.message = message; } try { receipt.save(); } catch (...) {} }
         output(message,true);
-        if (parsed && !options.verifyOnly && !options.help) {
+        // Before handoff the GUI is waiting for our exit code and can
+        // report a failure itself. A hidden dialog would block that exit.
+        if (handedOff) {
             auto visible = wide(message + "\n\nThe pending update was retained. Reopen BetterPhoenix to retry.");
             if (!receipt.file.empty()) visible += L"\n\nReceipt: " + receipt.file.wstring();
             MessageBoxW(nullptr,visible.c_str(),L"BetterPhoenix update could not finish",MB_OK|MB_ICONERROR|MB_SETFOREGROUND);

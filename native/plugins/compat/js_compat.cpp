@@ -7,6 +7,7 @@
 #include "../bd_metadata.hpp"
 #include "../music.hpp"
 #include "speech_win32.hpp"
+#include "audio_win32.hpp"
 #include "../../css_palette.hpp"
 #include "../../css_neutral.hpp"
 #include <cstdio>
@@ -75,6 +76,7 @@ constexpr UINT_PTR kTickTimer = 101;
 constexpr UINT_PTR kInputTimer = 102;
 constexpr UINT_PTR kMotionTimer = 103;
 constexpr UINT_PTR kListTimer = 104;
+constexpr UINT_PTR kAudioTimer = 105;
 constexpr UINT kInputFrame = WM_APP + 1;
 constexpr UINT kNativeLayout = WM_APP + 0x126;
 
@@ -162,7 +164,8 @@ struct JsCompatRuntime::Impl {
     JSValue mediaReply = JS_UNDEFINED;
     std::unique_ptr<web::Workers> workers;
     std::unique_ptr<speech::Output> speech;
-    bool allowSpeech{},speechClosed{};
+    std::unique_ptr<audio::Output> audio;
+    bool allowSpeech{},allowAudio{},outputClosed{};
     bool allowMediaControl{};
     ULONGLONG deadline = 0;
     bool interrupted = false;
@@ -2219,7 +2222,7 @@ static JSValue speechCall(JSContext* ctx,JSValueConst,int argc,JSValueConst* arg
     int32_t verb{};
     if (JS_ToInt32(ctx,&verb,argv[0])<0) return JS_EXCEPTION;
     try {
-        if (state->speechClosed) return verb==0 ? JS_NewArray(ctx) : JS_FALSE;
+        if (state->outputClosed) return verb==0 ? JS_NewArray(ctx) : JS_FALSE;
         if (!state->speech) state->speech=std::make_unique<speech::Output>();
         auto& voice=*state->speech;
         if (verb==0) {
@@ -2264,6 +2267,66 @@ static JSValue speechCall(JSContext* ctx,JSValueConst,int argc,JSValueConst* arg
     }
 }
 
+// The bridge stays in a closure. Only the owner's Blob bytes cross it. Windows
+// opens and polls the stream on tick(), outside the plugin execution budget.
+static JSValue audioCall(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
+    auto* owner=JsCompatRuntime::fromContext(ctx);
+    if (!owner || argc<2 || !JS_IsNumber(argv[0])) return JS_FALSE;
+    auto* state=owner->impl();
+    int32_t verb{},id{};
+    if (JS_ToInt32(ctx,&verb,argv[0])<0) return JS_EXCEPTION;
+    try {
+        if (verb==0) {
+            if (!state->allowAudio || state->settingsOnly || state->outputClosed) return JS_NewInt32(ctx,-1);
+            size_t size{};
+            const auto* data=JS_GetArrayBuffer(ctx,&size,argv[1]);
+            if (!data) return JS_HasException(ctx) ? JS_EXCEPTION : JS_FALSE;
+            if (!state->audio) state->audio=std::make_unique<audio::Output>();
+            const auto handle=state->audio->open(data,size);
+            if (handle) state->requestInputFrame();
+            return JS_NewInt32(ctx,handle);
+        }
+        if (!state->audio || !JS_IsNumber(argv[1])) return JS_FALSE;
+        if (JS_ToInt32(ctx,&id,argv[1])<0) return JS_EXCEPTION;
+        auto* clip=state->audio->lookup(id);
+        if (!clip) return JS_FALSE;
+        if (verb==1) {
+            const auto report=clip->report();
+            panel::Value row(ctx,JS_NewArray(ctx));
+            if (JS_IsException(row.v) ||
+                JS_SetPropertyUint32(ctx,row.v,0,JS_NewInt32(ctx,report.phase))<0 ||
+                JS_SetPropertyUint32(ctx,row.v,1,JS_NewFloat64(ctx,report.duration))<0 ||
+                JS_SetPropertyUint32(ctx,row.v,2,JS_NewFloat64(ctx,report.position))<0) return JS_EXCEPTION;
+            return JS_DupValue(ctx,row.v);
+        }
+        if (verb==2 && argc==5 && JS_IsNumber(argv[2]) && JS_IsBool(argv[3]) && JS_IsNumber(argv[4])) {
+            double volume{},rate{};
+            if (JS_ToFloat64(ctx,&volume,argv[2])<0 || JS_ToFloat64(ctx,&rate,argv[4])<0) return JS_EXCEPTION;
+            return JS_NewBool(ctx,clip->play(volume,JS_ToBool(ctx,argv[3])!=0,rate));
+        }
+        if (verb==3 && argc==3 && JS_IsNumber(argv[2])) {
+            double position{};
+            if (JS_ToFloat64(ctx,&position,argv[2])<0) return JS_EXCEPTION;
+            return JS_NewBool(ctx,clip->seek(position));
+        }
+        if (verb==4) { state->audio->close(id); return JS_TRUE; }
+    } catch (...) {}
+    return JS_FALSE;
+}
+
+static JSValue loadAudioApi(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv) {
+    if (argc!=1 || !JS_IsFunction(ctx,argv[0])) return JS_ThrowTypeError(ctx,"Expected local media provider");
+    static const char source[] =
+#include "audio.inc"
+    ;
+    panel::Value factory(ctx,JS_Eval(ctx,source,sizeof(source)-1,"<local-audio>",JS_EVAL_TYPE_GLOBAL));
+    if (JS_IsException(factory.v)) return JS_EXCEPTION;
+    panel::Value callback(ctx,JS_NewCFunction(ctx,audioCall,"audio",2));
+    if (JS_IsException(callback.v)) return JS_EXCEPTION;
+    JSValueConst args[]={callback.v,argv[0]};
+    return JS_Call(ctx,factory.v,JS_UNDEFINED,2,args);
+}
+
 static JSValue loadSpeechApi(JSContext* ctx,JSValueConst,int,JSValueConst*) {
     static const char source[] =
 #include "speech.inc"
@@ -2299,7 +2362,7 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     pluginTree = JS_DupValue(ctx, dom);
     static const char source[] = R"JS(
 ((get, put, keys, toast, dom, loadReact, resource, isEnabled, loadUrls, loadServerList, pluginCatalog, themeAction, requestPlugin,
-  loadWorkerApi, loadIntl, loadCommands, localCommands, loadSpeech, requestFiles, loadSyntax, watchMotion, sheetAddress, stylesChanged, roundingChanged, reportPending, loadCanvas) => {
+  loadWorkerApi, loadIntl, loadCommands, localCommands, loadSpeech, requestFiles, loadSyntax, watchMotion, sheetAddress, stylesChanged, roundingChanged, reportPending, loadCanvas, loadAudio) => {
     dom.installThemeSheet(sheetAddress,stylesChanged);
     const stringify = JSON.stringify, parse = JSON.parse;
     const scoped = (type, name, key) => type + stringify([String(name), String(key)]);
@@ -2334,6 +2397,8 @@ static bool installPluginApi(JSContext* ctx, JSValue& cleanup, JSValue& pluginTr
     let urlApi, loadingUrls = false, workerApi, intl, speechApi;
     const localWorkers = () => workerApi ??= loadWorkerApi();
     dom.installImageDecoder(url => localWorkers().imageSource(url));
+    let audioApi;
+    dom.installAudio(node => (audioApi ??= loadAudio(localWorkers)).element(node));
     let canvasApi;
     const drawing = create => {
         if (!canvasApi && create) canvasApi=loadCanvas(image=>dom.bitmap(image) ?? workerApi?.bitmap(image));
@@ -2685,6 +2750,7 @@ R"JS(
         }
     };
     dispose.speech = status => speechApi?.update(status);
+    dispose.audio = () => audioApi?.update();
     dispose.appearance = (theme,colors,gradient,tokens,overrides,rounding) => {
         const notify = () => {
             stores.appearance(theme,colors,gradient,tokens,overrides);
@@ -2743,7 +2809,8 @@ R"JS(
         JS_NewCFunction(ctx,bpStylesChanged,"stylesChanged",0),
         JS_NewCFunction(ctx,bpRoundingChanged,"roundingChanged",1),
         JS_NewCFunction(ctx,reportPending,"reportPending",1),
-        JS_NewCFunction(ctx,loadCanvasApi,"loadCanvas",1)
+        JS_NewCFunction(ctx,loadCanvasApi,"loadCanvas",1),
+        JS_NewCFunction(ctx,loadAudioApi,"loadAudio",1)
     };
     JSValue result = JS_Call(ctx, factory, JS_UNDEFINED, static_cast<int>(std::size(args)), args);
     for (auto& arg : args) JS_FreeValue(ctx, arg);
@@ -2818,12 +2885,16 @@ LRESULT CALLBACK tickWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM l
         }
         return 0;
     }
-    if (message == web::replyMessage || message == kInputFrame || (message == WM_TIMER && (wparam == kTickTimer || wparam == kInputTimer || wparam == kMotionTimer))) {
+    if (message == web::replyMessage || message == kInputFrame || (message == WM_TIMER && (wparam == kTickTimer || wparam == kInputTimer || wparam == kMotionTimer || wparam == kAudioTimer))) {
         auto* self = reinterpret_cast<JsCompatRuntime*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (self) {
             auto* state = self->impl();
             if (message == kInputFrame && !state->inputPending) return 0;
             if (message == WM_TIMER && wparam == kInputTimer && !state->dragTimer) return 0;
+            if (message == WM_TIMER && wparam == kAudioTimer) {
+                KillTimer(hwnd,kAudioTimer);
+                if (!state->audio || !state->audio->opening()) return 0;
+            }
             if (message == WM_TIMER && wparam == kMotionTimer) {
                 if (!state->motionTimer) return 0;
                 if (state->animating && !state->acceptsInput) state->motionDue=true;
@@ -3064,7 +3135,7 @@ bool JsCompatRuntime::start(Prepare prepare) {
     auto* i = impl_;
     if (i->started) return true;
     i->shortcutSource.clear();
-    i->speechClosed=false;
+    i->outputClosed=false;
     i->startedAt = std::chrono::steady_clock::now();
     // The sprite sheet is optional: BD/Vencord plugins without an overlay
     // asset still run their logic; they simply render nothing.
@@ -3827,6 +3898,21 @@ void JsCompatRuntime::tick() {
     }
     if (!i->started || !i->context || i->interrupted) return;
     const HWND client = resolver_ ? resolver_() : i->clientWindow;
+    if (i->audio && i->audio->step()) {
+        i->budget(50);
+        panel::Value listener(i->context,JS_GetPropertyStr(i->context,i->cleanup,"audio"));
+        panel::Value result(i->context,JS_Call(i->context,listener.v,i->cleanup,0,nullptr));
+        if (JS_IsException(result.v)) {
+            JS_FreeValue(i->context,JS_GetException(i->context));
+            i->audio.reset();
+            lastError_=L"Could not deliver an audio event.";
+        }
+        // Short sound effects should not wait through three ordinary 100 ms
+        // ticks while the stream opens. Stop requesting extra frames as soon
+        // as playback starts, with a hard limit even for a stalled decoder.
+        if (i->audio && i->audio->opening() && i->tickHwnd)
+            SetTimer(i->tickHwnd,kAudioTimer,16,nullptr);
+    }
     if (i->speech && i->speech->busy()) {
         const int status=i->speech->poll();
         if (status) {
@@ -4515,6 +4601,7 @@ bool JsCompatRuntime::invokeLifecycle(const char* which) {
 
 
 void JsCompatRuntime::enableSpeechOutput() { impl_->allowSpeech=true; }
+void JsCompatRuntime::enableAudioOutput() { impl_->allowAudio=true; }
 std::uint64_t JsCompatRuntime::speechBytesProduced() const { return impl_->speech ? impl_->speech->produced() : 0; }
 
 void JsCompatRuntime::stop() {
@@ -4525,8 +4612,9 @@ void JsCompatRuntime::stop() {
     i->glyphs.reset();
     i->lastGlyphs.reset();
     i->pendingGlyphs.reset();
-    i->speechClosed=true;
+    i->outputClosed=true;
     i->speech.reset();
+    i->audio.reset();
     if (i->context) JS_FreeValue(i->context, i->mediaReply);
     i->mediaReply = JS_UNDEFINED;
     i->media.reset();
@@ -4543,6 +4631,7 @@ void JsCompatRuntime::stop() {
     if (i->tickHwnd) {
         i->setMotionTimer(false);
         KillTimer(i->tickHwnd,kTickTimer);
+        KillTimer(i->tickHwnd,kAudioTimer);
         KillTimer(i->tickHwnd,kInputTimer);
         i->inputPending = i->dragTimer = false;
         DestroyWindow(i->tickHwnd);

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.48 — 2026-12-16
+
+- Detect the User Settings dialog when it opens in a background Phoenix window.
+- Offer wallpapers from app-wide theme layers, including generated backgrounds.
+- Keep the app open while the update helper verifies it and the staged release.
+- Keep personal Quick CSS on large themes and render generated labels and decorative boxes in plugin panels.
+- Support HTML templates, option lists, text areas and short local WAV and MP3 sounds in plugins.
+- [Release notes and test results](docs/releases/v0.1.48.md)
+
 ## 0.1.47 — 2026-12-16
 
 - Review selected BetterDiscord and Vencord settings files in Discover. Open Vencord Quick CSS separately for preview.

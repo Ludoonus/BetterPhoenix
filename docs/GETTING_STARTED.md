@@ -189,6 +189,19 @@ Keep your editor open while you tune colors, borders or plugin styles. You can t
 
 Use one self-contained file up to 512 KiB, outside the app’s managed `.local` folder. Network shares, links and `@import` rules are unavailable here. For a theme with several files or a new wallpaper, use [Import CSS](#import-a-theme-folder). Watching never writes back to your source.
 
+### Style a plugin label
+
+Use the original plugin’s classes or IDs. This example adds a checkmark after a selected option in a plugin panel.
+
+```css
+[aria-checked="true"]::after {
+  content: " ✓";
+  color: var(--text-normal);
+}
+```
+
+A panel can draw up to 128 generated boxes. Use `::before` or `::after` with quoted text, an empty string for decoration, or a label from `attr(aria-label)`, `attr(title)` or `attr(data-…)`. The label stays outside the plugin’s DOM and cannot intercept input. The `:empty` selector ignores generated content and treats whitespace as text. Images, counters and other generated resources are unsupported. If an imported theme would overflow the stylesheet budget, **Details** reports when its decorative rules were omitted.
+
 ### Style a plugin slider
 
 In v0.1.22 or later, open **Quick CSS** while SpotifyControls is visible. Paste this rule below your current CSS, then choose **Save and apply**.
@@ -333,7 +346,7 @@ For imported themes, BetterPhoenix also recognizes older accent names such as `-
 2. Choose **Use background…** on that page. Review the full path or URL before choosing **Yes**. A local image stays on your computer. For a web image the site sees one download request. Approving a stylesheet never approves an image.
 3. Open **Background** to preview, crop or undo the change. **Save and apply** keeps a local PNG. Reopening the app uses that copy offline. Clearing CSS leaves the chosen image in place. Use **Background → Remove** to clear it.
 
-For file and URL backgrounds, use one JPEG, PNG or WebP image in a global `background-image`, a URL-only `background` or `--background-image`. The editor resolves variables in the selected mode. Imported themes can also supply a single fallback such as `--app-bg` or `--bg-image` when the standard names are absent. If multiple fallback names compete, set `background-image` explicitly. Changing modes never replaces the saved image automatically.
+For file and URL backgrounds, use one JPEG, PNG or WebP image in a global `background-image`, a URL-only `background` or `--background-image`. The editor resolves variables in the selected mode. Imported themes can also supply a single fallback such as `--app-bg` or `--bg-image` when the standard names are absent. If multiple fallback names compete, set `background-image` explicitly. The importer also recognizes one visible background on the app surface or its empty `::before` or `::after` layer. For example, a theme can clear the page background and use `#app-mount::before` for artwork. Personal background rules take priority. Changing modes never replaces the saved image automatically.
 
 Images are limited to 20 MiB and 32 megapixels. Redirects, query strings, animated backgrounds and multiple image layers are unsupported. A single supported gradient renders to a local image.
 
@@ -380,9 +393,11 @@ The manager contacts only the listed sites. Each one can see your request. It do
 
 **Versions 0.1.8 and later** also handle themes that mix local files and HTTPS imports. For example, a local palette can load first, a linked stylesheet second and the author’s overrides last. Drop the original file or folder and choose **Load linked CSS** before editing the imported sections. Local and linked files share the file and nesting limits. Reopen the original to review unresolved links after restarting or changing the imports.
 
-Each linked block shows its source URL in a comment. Relative CSS paths resolve from that URL. Place imports before the first style rule. The import allows eight sites, 64 imports, 12 levels and 512 KiB total. Repeated imports reuse the downloaded bytes and keep their position in the cascade.
+Each linked block shows its source URL in a comment. Relative CSS paths resolve from that URL. Place imports before the first style rule. The loader allows eight sites, 64 imports and 12 levels. The combined copy must fit the 512 KiB Quick CSS editor. Use **Themes** for stylesheets up to 3 MiB. Repeated imports reuse the downloaded bytes and keep their position in the cascade.
 
-In v0.1.21 a sheet can send up to 1,024 selectors and 96 KiB of compiled styles to plugin panels. Versions 0.1.9 through 0.1.20 allow 64 KiB and v0.1.8 allows 128 selectors and 32 KiB. The root section still has its own limit of 128 rules and 64 KiB. If the panel rules exceed the limit, the editor warns you and keeps the root rules when they fit. Without usable root rules the import fails. Review the palette and plugin summary before saving.
+Plugin panels accept up to 1,024 selectors and 96 KiB of compiled CSS. Shared root styles have a separate limit of 128 rules and 64 KiB within that budget.
+
+If a large theme exceeds the panel limit, BetterPhoenix keeps the shared styles and tries to fit your supported Quick CSS alongside the theme’s add-on rules. If only one group fits, your personal rules get priority. If those are too large, the editor tries just the add-on rules with the shared styles. It warns when rules have been left out. Check the preview before saving. The original file stays intact.
 
 ### Outline the current page link
 

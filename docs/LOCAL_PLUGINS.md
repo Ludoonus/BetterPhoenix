@@ -71,11 +71,19 @@ Plugins can use `canvas.getContext("2d")`, `ImageData`, `OffscreenCanvas` and `c
 
 Each surface allows up to 4,194,304 pixels and 4,096 pixels on either side. The worker loads the drawing API on first use. Text uses installed Windows fonts, with fallback for missing families. Drawing, measurement and font metrics can differ from Chromium. WebGL, path drawing, filters and downloaded fonts remain unsupported on this canvas. A local image test does not confer permission to fetch external artwork.
 
+## Play local sounds
+
+Enabled plugins can play short PCM WAV and MP3 clips through Windows. If a plugin asks for a sound, use a local file when its settings offer a picker. Browser-style `Audio` elements accept a plugin’s own Blob URLs and base64 data URLs up to 4 MiB decoded. They do not fetch remote sounds or read file paths. Disabling the plugin stops its players.
+
+The [Reminder](research/BETTERDISCORD_SETTINGS.tsv) editor saved a switch with the plugin off. Extended Typing Sounds started and stopped in an offline test, but its default remote Ogg sound did not play. Neither result verifies the plugin’s end-to-end behavior.
+
 ## Configure a disabled plugin
 
-As of v0.1.20, **Configure** is available for installed, disabled JavaScript plugins, including imported BetterDiscord scripts and Vencord source packages. You can use it with Phoenix closed. Some plugins only provide settings after startup or require Discord data.
+Open **User Settings → BetterPhoenix → Plugins** and select an installed, disabled JavaScript plugin. **Configure** works with imported BetterDiscord scripts and Vencord source packages. Some plugins only provide settings after startup or require Discord data.
 
 For BetterDiscord, choose **Discover → Browse BetterDiscord → Settings controls**. After reviewing and importing a trusted file, select it under **Plugins** and click **Configure**. The filter checks for a control beyond the window’s own Close button. Each listed revision opened and closed its settings in an isolated test. Use **Switch saved (off)** or **Switch saved (on)** for [a separate restart check](research/COMMUNITY_COVERAGE.md#test-a-setting). Some plugins read their saved values only at startup. If a change resets, check the plugin’s status before relying on it.
+
+Plugins that build their own forms can now use HTML templates, option groups, single or multiple selections and text areas. Open a list and choose an enabled item with the mouse or arrow keys and Enter. Press Esc to cancel. A multiple selection toggles one item per visit. The native picker sends input and change events to the plugin. In an isolated test the original LastFMRichPresence editor opened both before and after startup. No account was connected.
 
 For some library-based plugins, BetterPhoenix opens the original settings panel with a local implementation of the BDFDB settings APIs. It can save grouped options, shortcuts, dates and list choices. This does not install the external library. Running the plugin may still require it or other Discord services.
 

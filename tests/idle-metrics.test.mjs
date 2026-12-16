@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sha256 } from '../scripts/lib/release.mjs';
 import { compareIdle } from '../scripts/lib/idle-comparison.mjs';
-import { header, summarizeIdle, validateTargets } from '../scripts/lib/idle-metrics.mjs';
+import { header, matchesIdleWorkload, summarizeIdle, validateTargets } from '../scripts/lib/idle-metrics.mjs';
 
 const targets = [{ role: 'client', pid: 17 }, { role: 'worker', pid: 23 }];
 const samples = [
@@ -98,6 +98,33 @@ test('paired observations recompute counters from the verified CSV payloads', ()
   assert.equal(result.deltas.processWriteBytes.median, 300);
   assert.equal(result.deltas.gpuDedicatedMiB.median, 0);
   assert.equal(result.deltas.gpuSharedMiB, null);
+});
+
+test('a tray comparison includes the native client in both runs and only the manager on top', () => {
+  const data = observations();
+  for (const item of data.filter((_, i) => i % 2)) {
+    const { receipt } = item;
+    receipt.workload = 'settings';
+    receipt.targets.push({ role: 'manager', pid: 500 });
+    const lines = item.csv.trimEnd().split('\r\n');
+    item.csv = [lines[0], ...lines.slice(1).flatMap(line => {
+      const manager = line.split(',');
+      manager.splice(3, 4, 'manager', '500', '0', String(4 * 1048576));
+      return [line, manager.join(',')];
+    })].join('\r\n') + '\r\n';
+    receipt.csvSha256 = sha256(item.csv);
+  }
+  const result = compareIdle(data);
+  assert.equal(result.workload, 'settings');
+  assert.equal(result.deltas.privateMiB.median, 5);
+  assert.equal(result.deltas.cpuPercentagePoints.median, 1);
+  const { targets } = data[1].receipt;
+  assert.equal(matchesIdleWorkload('settings', targets), true);
+  assert.equal(matchesIdleWorkload('plugins', targets), false);
+  assert.equal(matchesIdleWorkload('theme', targets), false);
+  assert.equal(matchesIdleWorkload('settings', [...targets, { role: 'worker', pid: 17 }]), false);
+  targets.pop();
+  assert.throws(() => compareIdle(data), /consistent process roles/);
 });
 
 test('comparisons reject partial, edited, irregular, overlapping or mismatched runs', () => {

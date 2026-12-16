@@ -104,6 +104,59 @@ inline size_t scopeEnd(std::string_view part) {
     return depth || quote ? 0 : part.size();
 }
 
+// Only whole-client surfaces can paint an imported wallpaper. Keep generated
+// boxes separate from their owner and keep nested cards out of consideration.
+struct Canvas {
+    enum Subject { page, body, mount, app, background, count };
+    enum Box { element, before, after };
+    static constexpr size_t boxes=3;
+    static constexpr size_t slots=count*boxes;
+    size_t slot;
+    unsigned rank;
+};
+inline std::optional<Canvas> canvas(std::string_view part,std::string_view mode) {
+    if (part.empty() || part.size()>256) return {};
+    auto box=Canvas::element;
+    for (auto suffix:{std::string_view("::before"),std::string_view("::after"),
+                      std::string_view(":before"),std::string_view(":after")}) {
+        if (!part.ends_with(suffix)) continue;
+        box=suffix.ends_with("before") ? Canvas::before : Canvas::after;
+        part.remove_suffix(suffix.size());
+        break;
+    }
+    unsigned rank=box==Canvas::element ? 0 : 1;
+    bool parent=false,insideBody=false,mounted=false;
+    while (!part.empty()) {
+        const auto end=scopeEnd(part);
+        if (!end) return {};
+        if (end==part.size()) break;
+        const auto prefix=part.substr(0,end);
+        if (mounted) return {};
+        if (prefix=="body" && !insideBody) { insideBody=true; ++rank; }
+        else if (prefix=="#app-mount") { mounted=true; rank+=10000; }
+        else if (parent || insideBody) return {};
+        else if (const auto n=syntax::rootMatch(prefix,mode)) { parent=true; rank+=n; }
+        else return {};
+        part=syntax::strip(part.substr(end));
+    }
+    const auto hit=[&](Canvas::Subject subject,unsigned weight) {
+        return Canvas{size_t(subject)*Canvas::boxes+box,rank+weight};
+    };
+    if (box!=Canvas::element) {
+        if (!mounted && !insideBody && (part=="body" || part=="body:has(#app-mount)"))
+            return hit(Canvas::body,part=="body" ? 1 : 10001);
+        if (!mounted && !insideBody && !parent && (part==":root" || part=="html"))
+            return hit(Canvas::page,part==":root" ? 100 : 1);
+    }
+    if (!mounted && part=="#app-mount") return hit(Canvas::mount,10000);
+    if (!part.starts_with('.')) return {};
+    const auto name=moduleName(part.substr(1));
+    if (name=="appMount" && !mounted) return hit(Canvas::mount,100);
+    if (name=="app") return hit(Canvas::app,100);
+    if (name=="bg") return hit(Canvas::background,100);
+    return {};
+}
+
 // Only the background of a whole nested surface can contribute to a slot.
 // Never promote an arbitrary descendant, selected row or local plugin card.
 inline bool nested(Element parent,Element child,bool direct) {

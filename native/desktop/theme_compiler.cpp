@@ -27,6 +27,28 @@ static void benchmark(const std::string& source) {
               << " selectors=" << expected.panelSelectors << " bytes=" << expected.panelCss.size() << '\n';
 }
 
+// Compile a second time through the app's enabled-layer path. Probe both
+// ordinary selectors and a media rule, independently of the source score.
+static void verifyQuickCss(bp::theme_source::Sheet sheet) {
+    auto source=std::make_shared<bp::theme_library::Source>();
+    source->fileName=sheet.entry.filename().wstring();
+    source->original=std::move(sheet.original);
+    if (sheet.css!=source->original) source->snapshot=std::move(sheet.css);
+    auto profile=bp::preset(0);
+    profile.layers={{std::move(source),true}};
+    profile.quickCss=".personal-probe input,.choice-probe{color:#7020ea;}"
+                     "@media (min-width:420px){.narrow-probe{padding:6px;}}";
+    const auto mixed=bp::quick_css::compileProfile(profile);
+    const auto once=[&](std::string_view selector) {
+        const auto pos=mixed.panelCss.find(selector);
+        return pos!=std::string::npos && pos==mixed.panelCss.rfind(selector);
+    };
+    if ((mixed.panelLimited && mixed.quickSelectors!=3) ||
+        mixed.panelSelectors>bp::maxPanelSelectors || mixed.panelCss.size()>bp::maxPanelCssBytes ||
+        !once(".personal-probe input") || !once(".choice-probe") || !once(".narrow-probe"))
+        throw std::runtime_error("Personal selectors were lost, repeated or over budget.");
+}
+
 static void printPanel(const bp::quick_css::Result& result) {
     if ((result.panelLimited && !result.extensionSelectors) || !result.panelSelectors)
         throw std::runtime_error("Expected supported plugin selectors.");
@@ -120,9 +142,14 @@ int wmain(int argc, wchar_t** argv) {
             // Inspect the colors a selected image would receive. The color
             // compiler only needs to know whether there is an image layer.
             if (overImage) base.wallpaperAsset=L"palette-test.png";
-            const auto result=bp::quick_css::compile(base,std::move(sheet.css),
+            const auto result=bp::quick_css::compile(base,sheet.css,
                 coverage ? bp::quick_css::Target::importedTheme : bp::quick_css::Target::desktop);
             if (coverage) {
+                try { verifyQuickCss(std::move(sheet)); }
+                catch (const std::exception& error) {
+                    // Keep failures distinct from unsupported source CSS.
+                    throw std::runtime_error(std::string("Quick CSS integration failed. ")+error.what());
+                }
                 // Summarize the actual native translation, not the number of
                 // declarations found by a source scanner. No sheet text or URL
                 // belongs in a catalogue report.
@@ -130,6 +157,7 @@ int wmain(int argc, wchar_t** argv) {
                           << ",\"roles\":" << result.mappedColors
                           << ",\"panelSelectors\":" << result.panelSelectors
                           << ",\"panelLimited\":" << result.panelLimited
+                          << ",\"decorationsOmitted\":" << result.decorationsOmitted
                           << ",\"extensionSelectors\":" << result.extensionSelectors
                           << ",\"image\":" << result.hasImage()
                           << ",\"gradient\":" << !result.gradient.empty()

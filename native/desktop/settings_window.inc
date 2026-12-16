@@ -186,6 +186,7 @@
         if (settingsAction_.busy()) settingsAction_.poll();
         const auto client=settingsClient();
         if (settingsFrame_ && settingsFrame_.client!=client) clearSettings();
+        if (!client) settingsMonitor_.request(hwnd_,kSettingsFrame,nullptr);
         if (!client || (settingsDeadline_ && GetTickCount64()>=settingsDeadline_)) {
             clearSettings();
             return;
