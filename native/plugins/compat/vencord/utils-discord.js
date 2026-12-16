@@ -1,6 +1,43 @@
 // @utils/discord shim: toast copy and image modal, host-backed.
 import { composer } from "./api-Commands";
 import { showConfirmationModal } from "./modals";
+
+// Local UI strings shared by installed modules. Unknown message keys keep
+// Vencord's original fallback, so a missing translation never breaks a menu.
+const labels = Object.freeze({
+    ADD:"Add", CANCEL:"Cancel", CLOSE:"Close", CONFIRM:"Confirm", COPY:"Copy", DELETE:"Delete",
+    DOWNLOAD:"Download", EDIT:"Edit", REMOVE:"Remove", RESET:"Reset", SAVE:"Save", SEARCH:"Search",
+    CHANNEL_ACTIONS_MENU_LABEL:"Channel Actions", COPY_ID_AUTHOR:"Copy User ID", COPY_ID_ROLE:"Copy Role ID",
+    JUMP_TO_TOP:"Jump to Top", MESSAGE_EDITED:"edited", MESSAGE_UTILITIES_A11Y_LABEL:"Message Actions",
+    SERVERS:"Servers", USER_SETTINGS:"User Settings", SEVERAL_USERS_TYPING:"Several people are typing…",
+    ONE_USER_TYPING:"{a} is typing…", TWO_USERS_TYPING:"{a} and {b} are typing…",
+    THREE_USERS_TYPING:"{a}, {b}, and {c} are typing…",
+    GUILD_INVITE_DISABLE_ACTION_SHEET_DESCRIPTION:"Pause invites to this server.",
+    GUILD_ENABLE_COMMUNICATION_TIME_REMAINING:"{username} is timed out for {countdown}."
+});
+export function getIntlMessage(key, values) {
+    if (typeof key !== "string") return "";
+    if (!Object.hasOwn(labels, key)) return key;
+    const template = labels[key];
+    if (values == null || !template.includes("{")) return template;
+    // React values supplied by a caller must survive formatting. Coerce
+    // ordinary strings and numbers only, never interpolate them as markup.
+    try {
+        const parts = template.split(/(\{\w+\})/g).map((part, index) => {
+            if (!(index % 2)) return part;
+            const name = part.slice(1, -1);
+            if (!Object.hasOwn(values, name)) return part;
+            const value = values[name];
+            return typeof value === "function" ? value([]) : value;
+        });
+        return parts.every(x => typeof x === "string" || typeof x === "number") ? parts.join("") : parts;
+    } catch { return key; }
+}
+
+export function getIntlMessageFromHash(_hash, values, originalKey) {
+    // Phoenix has no Discord web message catalog to look up an opaque hash.
+    return originalKey == null ? "" : getIntlMessage(originalKey, values);
+}
 const host = globalThis.VencordHost;
 
 // Complete the caller's promise only after its selected action finishes.

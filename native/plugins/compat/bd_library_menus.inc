@@ -84,33 +84,107 @@ R"BDCFG(
         }
         function openDialog(plugin,options={}) {
             const name=owned(plugin).name;
-            const buttons=options.buttons || [];
-            if (!Array.isArray(buttons) || buttons.length>2)
-                throw Error("This library dialog needs more actions than the native host provides.");
-            const [submit,cancel]=buttons;
-            if (buttons.some(b=>!b || b.close===false))
-                throw Error("Persistent library actions are unavailable.");
-            const body=options.subHeader ? [options.subHeader,options.children] : options.children;
+            const buttons=options.buttons ?? [];
+            if (!Array.isArray(buttons) || buttons.length>3 || buttons.some(b=>!b || typeof b!=="object"))
+                throw TypeError("Expected a library dialog with up to three buttons.");
+            const {openModal,Modal}=BdApi.Webpack.getByKeys("openModal","Modal","ConfirmModal");
             const size=String(options.size??"small").toLowerCase();
-            return UI.showConfirmationModal(options.header || name,body,{
-                size, confirmText:submit ? submit.contents || "Okay" : "Close",
-                cancelText:cancel?.contents ?? (submit ? "Cancel" : null),
-                danger:submit?.color==="RED" || submit?.color==="DANGER",
-                onConfirm:()=>submit?.onClick?.(), onCancel:()=>cancel?.onClick?.(),
-                onClose:()=>options.onClose?.()
-            });
+            // Use the same modal stack as the rest of the worker. Its footer
+            // holds real button instances, including disabled and repeatable
+            // actions. Escape dismisses without running a plugin action.
+            return openModal(({onClose})=>{
+                const actions=buttons.map((button,index)=>{
+                    const danger=button.color==="RED" || button.color==="DANGER";
+                    return element(Button,{
+                        key:index,ref:button.ref,disabled:button.disabled,
+                        className:"bp-dialog-action"+(danger ? " bp-dialog-danger" : ""),
+                        onClick:event=>{
+                            button.onClick?.(event);
+                            if (button.close!==false) onClose();
+                        }
+                    },button.contents || "Okay");
+                });
+                if (buttons.length<2) actions.unshift(element(Button,{
+                    key:"close",className:"bp-dialog-action bp-dialog-secondary",onClick:onClose
+                },buttons.length ? "Cancel" : "Close"));
+                return element(Modal,{title:options.header || name,subtitle:options.subHeader,
+                    size,onClose,actionBarInput:actions},options.children);
+            },{onCloseCallback:()=>options.onClose?.()});
+        }
+
+        // The draft is a real, local edit field. Only register component
+        // names exported by its renderer. An unknown patch blocks startup.
+        const fieldNames=new Set(["ChannelTextAreaContainer","ChannelTextAreaEditor","ChannelTextAreaButtons"]);
+        let fields;
+        const editor=()=>fields??=BdApi.Webpack.getByKeys("ChannelTextAreaContainer","ChannelTextAreaEditor");
+        const caller="BDFDB/"+meta.id;
+        const PatchUtils={
+            forceAllUpdates(plugin) {
+                owned(plugin);
+                if (!activeHooks.has(plugin)) return;
+                refresh.get(plugin)?.();
+                fields?.refreshTextArea();
+            },
+            patch(plugin,target,key,callbacks) {
+                if (!activeHooks.has(owned(plugin)) || !target || typeof target[key]!=="function")
+                    throw Error("This plugin needs a method unavailable in a local draft.");
+                const off=[];
+                try {
+                    for (const phase of ["before","instead","after"]) {
+                        const fn=callbacks?.[phase];
+                        if (typeof fn!=="function") continue;
+                        const cancel=BdApi.Patcher[phase](caller,target,key,(receiver,args,next)=>{
+                            const event={instance:receiver,methodArguments:args,methodName:key};
+                            if (phase==="after") event.returnValue=next;
+                            if (phase==="instead") event.callOriginalMethod=()=>next.apply(receiver,args);
+                            const result=fn(event);
+                            if (phase==="after") return result===undefined ? event.returnValue : result;
+                            return result;
+                        });
+                        if (typeof cancel!=="function") throw Error("Could not register this local draft callback.");
+                        off.push(cancel);
+                    }
+                } catch (error) {
+                    for (const cancel of off.reverse()) cancel();
+                    throw error;
+                }
+                return ()=>{ while (off.length) off.pop()(); };
+            }
+        };
+        function connectFields(plugin) {
+            const patches=plugin.modulePatches ?? plugin.patchedModules ?? {};
+            const hooks=[];
+            for (const [phase,names] of Object.entries(patches)) {
+                if (!["before","after"].includes(phase) || !Array.isArray(names))
+                    throw Error("This BDFDB plugin needs a Discord component connection for its component patches.");
+                for (const name of new Set(names)) {
+                    const process=plugin["process"+name];
+                    if (!fieldNames.has(name) || typeof process!=="function")
+                        throw Error("This BDFDB plugin needs a Discord component connection for its component patches.");
+                    hooks.push({name,phase,process});
+                }
+            }
+            for (const {name,phase,process} of hooks) {
+                PatchUtils.patch(plugin,editor(),name,{[phase]:event=>{
+                    const e={instance:event.instance,methodArguments:event.methodArguments,returnvalue:event.returnValue};
+                    const result=process.call(plugin,e);
+                    if (phase==="after") return result===undefined ? e.returnvalue : result;
+                }});
+            }
+            return hooks.length;
         }
         function connectMenus(plugin,dispose) {
             const bindings=[
                 ["image-context","onImageContextMenu"],
                 ["user-context","onUserContextMenu"],["guild-context","onGuildContextMenu"],
+                ["guild-settings-role-context","onRoleContextMenu"],
                 ["channel-context","onChannelContextMenu"],["expression-picker","onExpressionPickerContextMenu"],
                 ["textarea-context",typeof plugin.onTextAreaContextMenu==="function" ? "onTextAreaContextMenu" : "onTextContextMenu"]
             ];
             const hooks=bindings.filter(([,key])=>typeof plugin[key]==="function");
-            if (!hooks.length) throw Error("No supported native connection for this BDFDB plugin.");
-            if (Object.keys(plugin.modulePatches??{}).length || Object.keys(plugin.patchedModules??{}).length)
-                throw Error("This BDFDB plugin needs a Discord component connection for its component patches.");
+            dispose.push(()=>BdApi.Patcher.unpatchAll(caller));
+            if (!connectFields(plugin) && !hooks.length)
+                throw Error("No supported native connection for this BDFDB plugin.");
             for (const [navId,key] of hooks) {
                 const off=context.patch(navId,(menu,props,owner)=>{
                     // Local text is neither an account message nor a user object.

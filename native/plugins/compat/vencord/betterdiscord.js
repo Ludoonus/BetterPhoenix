@@ -67,7 +67,7 @@ export function load(installEventHandler = true) {
     const menus = createMenus();
     const margins = surfaces ? spacing() : undefined;
     if (surfaces) {
-        surfaces.modules.push(menus.module, ["menu-components", menus.components], ["spacing", margins.names, spacing],
+        surfaces.modules.push(menus.module, menus.fields, ["menu-components", menus.components], ["spacing", margins.names, spacing],
             ["typography", { E:Components.Text }, Components.Text],
             ["buttons", { Button:Components.Button }, Components.Button],
             ["flex", { Flex:Components.Flex }, Components.Flex],

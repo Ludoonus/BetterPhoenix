@@ -40,7 +40,9 @@ async function probe(mode, file, original) {
       encoding: 'utf8', cwd: dir, timeout: mode.startsWith('--test-library-') ? 25000 : 8000, maxBuffer: 8192, windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     }));
-    if (mode.startsWith('--test-library-') && result.libraryMenu !== true) throw Error('Missing menu result.');
+    if (mode === '--test-library-submit' || mode === '--test-library-editor') {
+      if (result.libraryDraft !== true) throw Error('Missing original editor result.');
+    } else if (mode.startsWith('--test-library-') && result.libraryMenu !== true) throw Error('Missing menu result.');
     if (mode === '--test-artwork-palette') {
       if (!result.artwork) throw Error('Missing artwork response.');
       const colors = ['first', 'second'].map(snapshot => {
@@ -70,11 +72,14 @@ async function probe(mode, file, original) {
 // partial tables or falls through into the store-wide checks.
 if (args['library-menus']) {
   if (args.record || args.switches || artwork !== undefined) throw Error('Run --library-menus separately.');
-  for (const [id, mode] of [[80, '--test-library-search'], [110, '--test-library-note']]) {
+  for (const [id, mode, kind] of [
+    [80, '--test-library-search', 'menu'], [110, '--test-library-note', 'menu'],
+    [65, '--test-library-submit', 'preview'], [111, '--test-library-editor', 'editor']
+  ]) {
     const entry = manifest.sources.find(item => item.type === 'plugin' && item.id === id);
     if (!entry) throw Error('Missing original library menu fixture ' + id);
     await probe(mode, pluginFilename(entry), await snapshot(cache, entry));
-    console.log('PASS original BetterDiscord library menu', id, 'keyboard, action and teardown');
+    console.log('PASS original BetterDiscord library ' + kind, id, 'keyboard, action and teardown');
   }
 } else {
   for (const entry of manifest.sources) {
@@ -84,12 +89,12 @@ if (args['library-menus']) {
     try {
       const result = await probe('--inspect-bd-runtime', file, original);
       if (result.stage === 'draft') {
-        const targets = ['text', 'user', 'emoji', 'server', 'channel', 'image', 'link'];
+        const targets = ['text', 'user', 'emoji', 'server', 'channel', 'image', 'link', 'role', 'editor'];
         const { examples } = await probe('--inspect-bd-menus', file, original);
         if (!Number.isInteger(examples) || examples < 0 || examples >= 2 ** targets.length)
           throw Error('Invalid menu evidence.');
         if (!examples) result.stage = 'registered';
-        console.log('Menu examples', entry.id, targets.filter((_, i) => examples & (1 << i)).join(',') || 'none');
+        console.log('Draft examples', entry.id, targets.filter((_, i) => examples & (1 << i)).join(',') || 'none');
       }
       // Configure can be available before startup, including on a plugin whose
       // start() needs a missing dependency. Never share state between these runs.

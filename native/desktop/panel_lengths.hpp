@@ -121,14 +121,16 @@ class LengthReader {
     }
 public:
     explicit LengthReader(std::string_view v):text(v) {}
-    bool list(unsigned limit=1,bool negative=true,bool scalar=false) {
+    bool list(unsigned limit=1,bool negative=true,bool scalar=false,bool allowAuto=false) {
         if (text.empty() || text.size()>512) return false;
         for (unsigned count=1;count<=limit;++count) {
-            if (!negative && text.starts_with('-')) return false;
-            const bool expression=text.starts_with("calc(") || text.starts_with("min(") ||
-                text.starts_with("max(") || text.starts_with("clamp(");
-            const auto term=atom(0);
-            if (!term.kind || (!scalar && term.kind==number && (expression || term.scalar!=0))) return false;
+            if (!allowAuto || !take("auto")) {
+                if (!negative && text.starts_with('-')) return false;
+                const bool expression=text.starts_with("calc(") || text.starts_with("min(") ||
+                    text.starts_with("max(") || text.starts_with("clamp(");
+                const auto term=atom(0);
+                if (!term.kind || (!scalar && term.kind==number && (expression || term.scalar!=0))) return false;
+            }
             if (text.empty()) return true;
             if (!bp::css::space(text) || text.empty()) return false;
         }

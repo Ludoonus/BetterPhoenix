@@ -8,7 +8,7 @@
 class GlyphMasks {
     struct Key {
         std::string text,face;
-        float width{},height{},size{};
+        float width{},height{},size{},spacing{};
         unsigned style{};
         bool operator==(const Key&) const = default;
     };
@@ -22,9 +22,10 @@ class GlyphMasks {
     size_t next_{};
 
     Mask measure(const Value& op,float w,float h) {
-        Key key{op.at(6).text(),op.at(13).text(),w,h,op.number(7),
+        Key key{op.at(6).text(),op.at(13).text(),w,h,op.number(7),op.number(17),
             (op.number(8)>=600 ? 1u : 0u) | (op.at(9).u32()?2u:0u) |
-            (op.at(11).u32()?4u:0u) | (op.at(14).u32()?8u:0u) | (std::min(2u,op.at(10).u32())<<4)};
+            (op.at(11).u32()?4u:0u) | (op.at(14).u32()?8u:0u) | (std::min(2u,op.at(10).u32())<<4) |
+            (op.at(18).u32()?64u:0u)};
         if (key.text.empty() || key.text.size()>16 || key.face.size()>128 || op.at(12).u32()) return nullptr;
         for (const auto& existing:entries_) if (existing && existing->key==key) return existing;
         // One transparent texel on all four sides for bilinear filtering.

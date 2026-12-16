@@ -59,6 +59,40 @@ inline const char* inspectConfiguration(HWND client,const fs::path& script,const
 }
 
 // Diagnostic only. Never run this when somebody browses/installs a plugin.
+// Exercise only typed reference callbacks with test-owned input. Host copy
+// items, disabled actions and successful registration are not plugin items.
+// No action is invoked. A visible item still needs a separate interaction test.
+inline std::string inspectReferenceMenus(compat::JsCompatRuntime& runtime) {
+    return runtime.debugRun(R"JS((() => {
+        const api=globalThis.VencordHost;
+        if (typeof api?.referenceMenu!=="function") return "draft";
+        const input=document.createElement("textarea");
+        const samples=[
+            ["user-context","[@sample](https://discord.com/users/123456789012345678)"],
+            ["guild-context","https://discord.com/channels/123456789012345678"],
+            ["channel-context","<#123456789012345678>"],
+            ["guild-settings-role-context","<@&123456789012345678>"],
+            ["expression-picker","<:wave:123456789012345678>"],
+            ["image-context","https://example.org/example.png"]
+        ];
+        let tested=false,visible=false;
+        for (const [id,text] of samples) {
+            if (!api.referenceMenu(id)) continue;
+            tested=true;
+            try {
+                api.selectionMenu({type:"contextmenu",target:input},undefined,text);
+                api.flushMenu();
+                for (const item of document.popup?.querySelectorAll('[role="menuitem"]') ?? []) {
+                    const key=item.props?.id ?? item.id;
+                    if (key && key!=="copy-reference" && key!=="copy-native-link" &&
+                        item.textContent && typeof item.props?.onClick==="function") visible=true;
+                }
+            } finally { api.clearMenus(); }
+        }
+        return tested && !visible ? "registered" : "draft";
+    })())JS");
+}
+
 // Accept only the exact public snapshot used by the compatibility tests.
 // No application profile, media session, client provider or account data.
 // Successful entry and lifecycle calls are not a functional compatibility test.
@@ -120,9 +154,11 @@ inline int inspectOriginalRuntime(HWND client) {
                         "document.body.firstChild?.slot==='voiceStatus' && typeof document.body.firstChild?.bpSetAvailable==='function'")=="true";
                     const bool toolbar=runtime.debugRun(
                         "document.body.firstChild?.slot==='titlebarTrailing'")=="true";
+                    const auto draft=localDraft ? inspectReferenceMenus(runtime) : std::string{};
+                    if (localDraft && draft!="draft" && draft!="registered") return 1;
                     const bool stopped=runtime.invokeLifecycle("stop");
                     if (stopped && !registered && !runtime.shortcut())
-                        status=localDraft ? "draft" : listening ? "shortcut" :
+                        status=localDraft ? draft : listening ? "shortcut" :
                             voice ? "voice" : toolbar ? "toolbar" : "completed";
                     else {
                         status="stop";

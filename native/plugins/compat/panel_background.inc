@@ -21,6 +21,7 @@ R"panel(    function backgroundSource(raw) {
         const value=style[key];
         if (!value || typeof value!=="object") return resolve(style,value);
         // Parsed rules are shared. Keep substitutions on this element only.
+        if (value.offsets) return splitEdges(resolve(style,value.offsets),value.count)[value.i];
         const saved=style[backgroundCache];
         if (saved?.input===value) return saved.parts[key];
         const parts=backgroundParts(resolve(style,value.background)) ?? initialBackground;

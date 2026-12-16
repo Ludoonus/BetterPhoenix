@@ -3359,7 +3359,7 @@ private:
             const wchar_t* titles[]={L"All plugins",L"Startup passed",L"Active settings",L"Commands found",L"Startup blocked",
                 L"Edit while off",L"Partial editors",L"Local drafts",L"Key listeners",L"Voice panel",L"Title bar",
                 L"Needs layout",L"Needs menus",L"Needs account",L"Needs messages",L"Needs server list",
-                L"Needs a plugin",L"Needs network"};
+                L"Needs a plugin",L"Needs network",L"Menu registered"};
             for (unsigned i=0;i<std::size(titles);++i) {
                 const auto count=std::count_if(catalog_.begin(),catalog_.end(),
                     [i](const auto& info) { return info.assessment.matches(i); });

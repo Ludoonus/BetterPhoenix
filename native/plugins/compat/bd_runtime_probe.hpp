@@ -8,6 +8,7 @@
 namespace bp::test {
 // An unsubscribed listener and a generic Copy row are insufficient.
 // Offer synthetic selections to a fresh worker, never execute an item.
+// Also record changes to committed local text from field callbacks.
 // This reports only fixed example categories, never text from an add-on.
 inline int inspectDraftMenus(HWND client,const fs::path& file) {
     if (file.parent_path()!=fs::current_path() || !file.filename().wstring().ends_with(L".plugin.js") ||
@@ -44,7 +45,7 @@ inline int inspectDraftMenus(HWND client,const fs::path& file) {
     unsigned bit=1;
     for (const wchar_t* sample:{L"Plain text", L"<@123456789012345678>", L"<:wave:123456789012345678>",
         L"https://discord.com/channels/234567890123456789", L"https://discord.com/channels/234567890123456789/345678901234567890",
-        L"https://example.org/wave.png", L"https://example.org/article"}) {
+        L"https://example.org/wave.png", L"https://example.org/article", L"<@&123456789012345678>"}) {
         if (!SetWindowTextW(input,sample)) return finish(0);
         SendMessageW(input,EM_SETSEL,0,-1);
         const auto timer=SetTimer(nullptr,0,600,[](HWND,UINT,UINT_PTR id,DWORD){KillTimer(nullptr,id); EndMenu();});
@@ -73,9 +74,28 @@ inline int inspectDraftMenus(HWND client,const fs::path& file) {
         }
         bit<<=1;
     }
+    // Text plugins can work without adding a menu. Start with an empty
+    // editor so a previous selection cannot be mistaken for a change.
+    if (!mask) {
+        dialogKey(runtime,VK_ESCAPE);
+        if (!pumpPanel(runtime,40)) return finish(0);
+        if (runtime.keyboardPanel()) dialogKey(runtime,VK_ESCAPE);
+        if (!pumpPanel(runtime,40) || runtime.keyboardPanel()) return finish(0);
+        const auto blank=runtime.commandView(R"({"openDraft":true})");
+        if (blank.find("\"dialog\":true")==blank.npos || !pumpPanel(runtime,50) ||
+            !focusSetting(runtime,"Local draft")) return finish(0);
+        dialogKey(runtime,VK_RETURN);
+        if (!typeSetting(runtime,L"hello. next",VK_TAB) || !pumpPanel(runtime,60)) return finish(0);
+        if (runtime.debugRun(R"JS(
+            (() => {
+                const value=document.bpDialog?.querySelector('textarea')?.value;
+                return typeof value==="string" && value.length>0 && value!=="hello. next";
+            })()
+        )JS")=="true") mask|=bit;
+    }
     if (!runtime.invokeLifecycle("stop") || registered) return finish(0);
     runtime.tick();
-    return finish(IsWindow(input) ? 0 : mask);
+    return finish(IsWindow(input) || runtime.keyboardPanel() ? 0 : mask);
 }
 
 inline const char* runtimeCause(std::wstring_view error) {

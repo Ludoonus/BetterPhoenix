@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "player_frame_test.hpp"
+#include "panel_text_spacing.hpp"
 #include <algorithm>
 #include <cstdio>
 
@@ -62,6 +63,48 @@ inline bool panelFonts(HWND client, compat::JsCompatRuntime& probe) {
         frame("")!=normal) {
         std::puts("FAIL installed family, inherited default, scope, italic face or cache reset"); return false;
     }
+    const auto spread=frame("#font-test{letter-spacing:2px}");
+    const auto narrow=frame("#font-test{letter-spacing:-1px}");
+    const int wider=boundary(spread), tighter=boundary(narrow);
+    if (wider<left+16 || tighter<1 || tighter>=left ||
+        frame("#font-test{--amount:.1em}#font-test>div{letter-spacing:var(--amount)}")!=spread ||
+        frame("#font-test{letter-spacing:2px}#font-test button{letter-spacing:normal}")!=normal ||
+        !clickPanel(probe,client,left+8,14) || probe.debugRun("fontHits")!="iBB" ||
+        frame("#font-test{letter-spacing:2px}")!=spread ||
+        !clickPanel(probe,client,left+8,14) || probe.debugRun("fontHits")!="iBBi" ||
+        frame("")!=normal) {
+        std::printf("FAIL native letter spacing narrow=%d regular=%d wide=%d\n",tighter,left,wider);
+        return false;
+    }
+    {
+        // Exercise the actual glyph sink, including combining marks, RTL
+        // runs, surrogate pairs and clipping at a nonintegral device scale.
+        using namespace Gdiplus;
+        Font font(L"Segoe UI",18,FontStyleRegular,UnitPixel);
+        constexpr std::wstring_view sentence=L"Cafe\u0301 \u05e2\u05d1\u05e8\u05d9\u05ea \U0001f44b sample words";
+        const auto lines=compat::panel::spacing::layout(sentence,font,93,256,2,true);
+        DWRITE_TEXT_METRICS metrics{};
+        if (!lines || FAILED(lines->GetMetrics(&metrics)) || metrics.lineCount<2) return false;
+        const auto label=[&](bool clip) {
+            std::vector<BYTE> pixels(160*80*4);
+            Bitmap image(160,80,160*4,PixelFormat32bppPARGB,pixels.data());
+            Graphics graphics(&image);
+            graphics.ScaleTransform(1.5f,1.5f);
+            SolidBrush brush(Color(0xffffffff));
+            if (!compat::panel::spacing::paint(graphics,sentence,font,RectF(4,3,79,38),brush,1.5f,false,0,clip))
+                return std::vector<BYTE>{};
+            graphics.Flush(FlushIntentionSync);
+            return pixels;
+        };
+        const auto clipped=label(true),trimmed=label(false);
+        if (clipped.empty() || trimmed.empty() || clipped==trimmed ||
+            std::count_if(clipped.begin(),clipped.end(),[](BYTE n){return n!=0;})<100 ||
+            std::count_if(trimmed.begin(),trimmed.end(),[](BYTE n){return n!=0;})<100) {
+            std::puts("FAIL native text shaping and trimming");
+            return false;
+        }
+    }
+    std::puts("PASS native letter spacing, click reflow, bidi text, wrapping, trimming and reset");
     if (probe.debugRun(R"JS((() => {
         const parent=document.getElementById("font-test");
         const heading=document.createElement("h2");

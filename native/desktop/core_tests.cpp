@@ -2296,6 +2296,52 @@ void testQuickCss(const fs::path& root) {
                      "1px 0,1px 0,1px 0,1px 0,1px 0","0 0 1px blue, none"})
         rejects([&]{quick_css::compile(base,std::string(".item{text-shadow:")+bad+"}");},"Invalid text shadow");
     std::puts("PASS Quick CSS text shadows, variables, lists, reset and invalid declarations");
+    const auto track=quick_css::compile(base,R"CSS(
+        :root{--tracking:.06em}
+        .label{letter-spacing:var(--tracking);text-overflow:ellipsis}
+        .label:hover{letter-spacing:-.2px;text-overflow:clip}
+        .label:active{letter-spacing:normal}
+    )CSS");
+    require(!track.panelLimited && !track.skipped &&
+        track.panelCss.find("letter-spacing:var(--tracking)")!=std::string::npos &&
+        track.panelCss.find("letter-spacing:-.2px")!=std::string::npos &&
+        track.panelCss.find("text-overflow:clip")!=std::string::npos,"Panel tracking, variables and clipping");
+    for (auto bad : {"letter-spacing:1px 2px","letter-spacing:12%","letter-spacing:url(foo)",
+                     "text-overflow:fade","text-overflow:ellipsis clip"})
+        rejects([&]{quick_css::compile(base,std::string(".item{")+bad+"}");},"Invalid letter spacing or overflow");
+    const auto logicalBox=quick_css::compile(base,R"CSS(
+        .entry{direction:rtl;position:absolute;inset:1px auto 3px 4px;inset-block:auto 0;
+            inset-inline:calc(10% + 1px) 2px;inset-inline-end:-.5em;inset-block-start:0;
+            border-inline:solid thin currentcolor;border-block-start:2px solid #ff7700;
+            border-inline-color:#eee #fff;border-block-end-width:3px;
+            border-start-end-radius:8px 3px;min-inline-size:24px;block-size:2rem}
+    )CSS");
+    require(!logicalBox.panelLimited && !logicalBox.skipped &&
+        logicalBox.panelCss.find("inset:1px auto 3px 4px")!=std::string::npos &&
+        logicalBox.panelCss.find("border-inline-color:#eee #fff")!=std::string::npos &&
+        logicalBox.panelCss.find("border-start-end-radius:8px 3px")!=std::string::npos,
+        "Logical insets, borders, sizing and corners");
+    for (auto bad : {"inset:1px auto 3px 4px 5px","inset-inline:0 1px 2px","inset:autofoo",
+            "inset-block-start:0 0","inset-right:7px","inset-block:calc(auto + 3px)",
+            "border-inline-start-width:1px 2px","border-block-color:red blue green",
+            "border-inline-end-style:solid solid","border-inline-not-start:none","border-start-left-radius:2px",
+            "max-inline-size:auto","block-size:url(test)","direction:vertical-lr"})
+        rejects([&]{quick_css::compile(base,std::string(".entry{")+bad+"}");},"Invalid logical box");
+    const auto rings=quick_css::compile(base,R"CSS(
+        :root{--ring:2px solid var(--ink, rgb(40 50 60 / 75%))}
+        .field{outline:var(--ring);outline-color:currentColor!important;outline-offset:-1.5px}
+        .field:hover{outline-width:thin;outline-style:solid}
+        .field:active{outline:none}
+    )CSS");
+    require(!rings.panelLimited && !rings.skipped && rings.panelSelectors==4 &&
+        rings.panelCss.find("outline:var(--ring)")!=std::string::npos &&
+        rings.panelCss.find("outline-color:currentColor!important")!=std::string::npos &&
+        rings.panelCss.find("outline-offset:-1.5px")!=std::string::npos &&
+        rings.panelCss.find("outline:none;")!=std::string::npos,"Outline shorthand, variables and reset");
+    for (auto bad : {"outline:solid solid","outline-width:thin medium","outline:solid -2px","outline-top:solid",
+                     "outline-style:hidden","outline-color:red transparent","outline-color:url(foo)",
+                     "outline-offset:2px 4px","outline-offset:50%","outline-style:3px","outline-color:var(--x,invalid)"})
+        rejects([&]{quick_css::compile(base,std::string(".item{")+bad+"}");},"Invalid panel outline");
     const auto borders=quick_css::compile(base,R"CSS(
         :root{--edge:2px solid var(--ink, rgb(40 50 60 / 75%))}
         .item{border:var(--edge);border-color:currentColor transparent #abc rgba(1, 2, 3, .5);

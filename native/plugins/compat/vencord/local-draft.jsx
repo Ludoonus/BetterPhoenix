@@ -89,7 +89,7 @@ export function createLocalDraft(host, { partial, edit, send }) {
         row.redraw();
         let result, error;
         try {
-            const cancelled = asEdit
+            const cancelled = host.previewDraft ? await host.previewDraft(row, message) : asEdit
                 ? await bindings.events.beforeEdit(row.channel.id, "local-edit", message)
                 : await bindings.events.beforeSend(row.channel.id, message, {}, {});
             if (cancelled)
@@ -111,7 +111,10 @@ export function createLocalDraft(host, { partial, edit, send }) {
     function Draft({ row, onClose }) {
         const [, redraw] = React.useReducer(n => n + 1, 0);
         row.redraw = redraw;
-        const transform = !!bindings.events;
+        // Removing the last field patch may leave a menu or a different
+        // action registered. Retire that render even if the draft stays open.
+        if (!host.renderFields && row.fields?.length) host.clearFields?.(row);
+        const transform = !!(bindings.events || host.previewDraft);
         const output = transform ? row.result : row.text;
         // Pass the same actions as the footer. Upstream prepends its own controls to this row.
         const actions = row.actions = [];
@@ -139,12 +142,23 @@ export function createLocalDraft(host, { partial, edit, send }) {
             : partial
             ? "Local text only. This cannot change how Discord displays messages."
             : "Only this plugin sees your draft. Nothing is sent to Discord.");
+        function bindField(node) {
+            row.field = node;
+            // Patching the wrapper can replace the textarea in an open
+            // modal. Preserve the committed value and route future native
+            // selections to its replacement. Keep live edits untouched.
+            if (!node || row !== current) return;
+            if (node.value == null) node.value = row.text;
+            const preview = document.bpEditorPreview;
+            if (preview?.owner === row) preview.field = node;
+        }
+        const field = <TextArea aria-label="Local draft" ref={bindField} value={row.text}
+            placeholder="Write a message…" maxLength={limit} style={inputStyle}
+            onContextMenu={host.selectionMenu && (event => host.selectionMenu(event, row.channel))}
+            onChange={value => change(row, value)} onFocus={refresh} onBlur={refresh} />;
         return <Modal title="Local draft" subtitle={subtitle}
             actions={actions} onClose={onClose} notice={row.error && {type:"critical", message:row.error}}>
-            <TextArea aria-label="Local draft" ref={node => { row.field = node; }} value={row.text}
-                placeholder="Write a message…" maxLength={limit} style={inputStyle}
-                onContextMenu={host.selectionMenu && (event => host.selectionMenu(event, row.channel))}
-                onChange={value => change(row, value)} onFocus={refresh} onBlur={refresh} />
+            {host.renderFields ? host.renderFields(row, field) : field}
             {bindings.editor && <div ref={node => { row.extension = node; }}
                 style={{width:"100%",height:30,position:"relative"}} />}
             {bindings.buttons && <div ref={node => { row.buttons = node; }}
@@ -163,6 +177,7 @@ export function createLocalDraft(host, { partial, edit, send }) {
     function release(row) {
         if (current !== row) return;
         current = undefined;
+        host.clearFields?.(row);
         row.text = "";
         row.result = row.caret = row.reply = undefined;
         notify(row);
@@ -213,6 +228,7 @@ export function createLocalDraft(host, { partial, edit, send }) {
             return () => { stop(); delete bindings.root; };
         },
         insertText, owns, getDraft, sendBotMessage,
+        refresh() { current?.redraw?.(); },
         dispose() {
             try { if (current) closeModal(current.key); }
             finally {

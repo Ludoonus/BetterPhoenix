@@ -157,7 +157,9 @@ R"grid(
             for (let j=0;j<n && i+j<flow.length;j++) {
                 const c=flow[i+j], width=tracks[j].size;
                 layout(c,width,height);
-                c.x+=left;
+                const start=item.rtl ? pl+inside-(left-pl)-width : left;
+                const align=autoOffset(c.style["margin-left"],c.style["margin-right"],width-c.outerW);
+                c.x+=start+(align ?? (item.rtl ? width-c.outerW : 0));
                 left+=width+gx;
                 line=Math.max(line,c.outerH);
             }
@@ -165,6 +167,8 @@ R"grid(
                 const c=flow[i+j],self=c.style["align-self"];
                 const align=self && self!=="auto" ? self : s["align-items"];
                 const rem=line-c.outerH;
+                const auto=autoOffset(c.style["margin-top"],c.style["margin-bottom"],rem);
+                if (auto!=null) { c.y+=pt+top+auto; continue; }
                 if (!align || align==="normal" || align==="stretch") stretchCell(c,rem,height);
                 c.y+=pt+top+(align==="center"?rem/2:align==="end" || align==="flex-end"?rem:0);
             }

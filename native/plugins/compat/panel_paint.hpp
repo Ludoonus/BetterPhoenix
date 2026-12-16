@@ -15,6 +15,7 @@
 #include "panel_tooltip.hpp"
 #include "panel_shadow.hpp"
 #include "panel_text_shadow.hpp"
+#include "panel_text_spacing.hpp"
 #include "panel_radial.hpp"
 #include "svg_arc.hpp"
 #include "../music.hpp"
@@ -144,7 +145,7 @@ inline JSValue fontFamily(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
 inline JSValue wrappedHeight(JSContext* ctx, JSValueConst, int argc, JSValueConst* args) {
     using namespace Gdiplus;
     double width{}, size{};
-    if ((argc<5 || argc>10) || !JS_IsString(args[0]) || JS_ToFloat64(ctx,&width,args[1]) ||
+    if ((argc<5 || argc>11) || !JS_IsString(args[0]) || JS_ToFloat64(ctx,&width,args[1]) ||
         JS_ToFloat64(ctx,&size,args[2]) || !(width>=1 && width<=2048 && size>=1 && size<=128))
         return JS_UNDEFINED;
     size_t bytes{};
@@ -181,6 +182,18 @@ inline JSValue wrappedHeight(JSContext* ctx, JSValueConst, int argc, JSValueCons
     auto& format=intrinsic ? measurements.natural : measurements.wrapped;
     auto* font=panelFont(mono,bold,static_cast<float>(size),italic ? FontStyleItalic : FontStyleRegular,face);
     const RectF box(0,0,static_cast<float>(width),scrollable ? 8192.f : std::min(1024.f,12*font->GetHeight(&graphics)+1));
+    double tracking{};
+    if (argc>10 && !JS_ToFloat64(ctx,&tracking,args[10]) && tracking && std::isfinite(tracking)) {
+        const auto run=spacing::layout(std::wstring_view(text,count),*font,box.Width,box.Height,
+            static_cast<float>(std::clamp(tracking,-64.,64.)),!intrinsic);
+        DWRITE_TEXT_METRICS metrics{};
+        if (run && SUCCEEDED(run->GetMetrics(&metrics))) {
+            accountTextTime(ctx,std::chrono::steady_clock::now()-start);
+            if (intrinsic) return JS_NewFloat64(ctx,std::ceil(metrics.widthIncludingTrailingWhitespace)+(advance ? 0 : 2));
+            if (metrics.lineCount<2) return JS_UNDEFINED;
+            return JS_NewFloat64(ctx,std::ceil(std::min(box.Height,metrics.height)+1));
+        }
+    }
     RectF measured{};
     int lines{};
     const auto status=graphics.MeasureString(text,count,font,box,&format,&measured,nullptr,&lines);
@@ -652,15 +665,22 @@ inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cove
         format.SetFormatFlags(op.at(12).u32() ? StringFormatFlagsLineLimit : StringFormatFlagsNoWrap);
         format.SetLineAlignment(StringAlignmentCenter);
         format.SetAlignment(static_cast<StringAlignment>(std::min(2u, op.at(10).u32())));
-        format.SetTrimming(StringTrimmingEllipsisCharacter);
+        const bool clip=op.at(18).u32()!=0;
+        format.SetTrimming(clip ? StringTrimmingNone : StringTrimmingEllipsisCharacter);
+        const auto tracking=std::clamp(op.number(17),-64.f,64.f);
+        const auto paintRun=[&] {
+            if (tracking && spacing::paint(g,text,*font,rect,brush,tracking,
+                op.at(12).u32()!=0,op.at(10).u32(),clip)) return;
+            g.DrawString(text.data(),count,font,rect,&format,&brush);
+        };
         const auto degrees=drawMask ? 0.f : op.number(15);
         if (!degrees) {
-            g.DrawString(text.data(),count,font,rect,&format,&brush);
+            paintRun();
         } else {
             const auto state=g.Save();
             const auto x=rect.X+rect.Width/2, y=rect.Y+rect.Height/2;
             if (g.TranslateTransform(x,y)==Ok && g.RotateTransform(degrees)==Ok && g.TranslateTransform(-x,-y)==Ok)
-                g.DrawString(text.data(),count,font,rect,&format,&brush);
+                paintRun();
             g.Restore(state);
         }
     } else if (kind == 2) {

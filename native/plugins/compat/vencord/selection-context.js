@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Only an exact, explicitly selected reference is a context target. We
 // never query an account, invent a message or turn free text into an ID.
-export const referenceMenus = ["user-context", "expression-picker", "guild-context", "channel-context", "image-context"];
+export const referenceMenus = ["user-context", "expression-picker", "guild-context", "channel-context", "guild-settings-role-context", "image-context"];
 
 function snowflake(s) {
     return /^[1-9]\d{14,19}$/.test(s) && (s.length < 20 || s <= "18446744073709551615");
@@ -24,8 +24,15 @@ export function referenceIn(text) {
         } catch {}
     }
     if (text.length > 256) return;
+    // An explicit Markdown label can provide a display name for local
+    // forms. Never derive a username from an ID or resolve a profile.
+    const named = /^\[@([a-zA-Z0-9_.]{1,32})\]\(https:\/\/(?:(?:ptb|canary)\.)?discord\.com\/users\/(\d+)\/?\)$/.exec(value);
+    if (named && snowflake(named[2]))
+        return { navId:"user-context", id:named[2], username:named[1] };
     const user = /^<@!?(\d+)>$/.exec(value);
     if (user && snowflake(user[1])) return { navId:"user-context", id:user[1] };
+    const role = /^<@&(\d+)>$/.exec(value);
+    if (role && snowflake(role[1])) return { navId:"guild-settings-role-context", id:role[1] };
     const channel = /^<#(\d+)>$/.exec(value);
     if (channel && snowflake(channel[1])) return { navId:"channel-context", id:channel[1] };
     const emoji = /^<(a?):([a-zA-Z0-9_]{2,32}):(\d+)>$/.exec(value);
@@ -56,7 +63,9 @@ export function referenceProps(ref, target) {
         image.src = ref.src;
         return { target:image, src:ref.src };
     }
-    if (navId === "user-context") return { target, user:{ id } };
+    if (navId === "user-context")
+        return { target, user:ref.username ? { id, username:ref.username } : { id } };
+    if (navId === "guild-settings-role-context") return { target, role:{ id } };
     if (navId === "guild-context") return { target, guild:{ id }, guildId:id };
     if (navId === "channel-context")
         return guildId ? { target, channel:{ id, guild_id:guildId }, guildId } : { target, channel:{ id } };
@@ -77,6 +86,7 @@ export function referenceProps(ref, target) {
 export function referenceHint(targets) {
     const types = [];
     if (targets.includes("user-context")) types.push("a user mention or profile link");
+    if (targets.includes("guild-settings-role-context")) types.push("a role mention");
     if (targets.includes("expression-picker")) types.push("a custom emoji code");
     if (targets.includes("guild-context")) types.push("a server link");
     if (targets.includes("channel-context")) types.push("a channel mention or link");
@@ -91,6 +101,7 @@ export function referenceAction(ref) {
     switch (ref?.navId) {
         case "user-context": return "User actions";
         case "guild-context": return "Server actions";
+        case "guild-settings-role-context": return "Role actions";
         case "channel-context": return "Channel actions";
         case "expression-picker": return "Emoji actions";
         case "image-context": return "Image actions";
@@ -101,19 +112,17 @@ export function referenceAction(ref) {
 // supply a fabricated message to reach an image or mention handler.
 export function draftMenuPlan(declarations, api, referencesOnly = false) {
     if (!declarations || api.usesMessageStore) return;
-    const names = Object.keys(declarations);
-    const references = names.filter(name => referenceMenus.includes(name));
-    const omitMessage = names.includes("message") && !api.readsSelection;
-    if (!references.length && omitMessage) return;
-    // A text-area menu alone cannot stand in for a missing composer or
-    // message patch. A typed reference has its own independent subject.
-    if (referencesOnly && (!references.length || names.some(name =>
-        !referenceMenus.includes(name) && !(name === "message" && omitMessage)))) return;
-    if (!names.length || names.some(name => typeof declarations[name] !== "function" ||
-        !(referenceMenus.includes(name) || name === "textarea-context" || name === "message"))) return;
-    return {
-        menus: omitMessage ? Object.fromEntries(names.filter(key => key !== "message")
-            .map(key => [key, declarations[key]])) : declarations,
-        partial: omitMessage
-    };
+    const entries = Object.entries(declarations);
+    if (!entries.length || entries.some(([id, fn]) => !id || typeof fn !== "function")) return;
+    const typed = entries.filter(([name]) => referenceMenus.includes(name));
+    const text = entries.filter(([name]) =>
+        name === "textarea-context" || (name === "message" && api.readsSelection));
+    // A selection cannot stand in for a missing message or composer patch.
+    // An exact typed reference has its own arguments. Its callback remains
+    // useful even when a different menu (e.g. a profile popout) is absent.
+    if (referencesOnly && (!typed.length || text.length)) return;
+    const size = typed.length + text.length;
+    if (!size || (size !== entries.length && !typed.length)) return;
+    if (size === entries.length) return { menus:declarations, partial:false };
+    return { menus:Object.fromEntries([...typed, ...text]), partial:true };
 }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.55 — 2026-12-16
+
+- Use original editor hooks, menu actions and message previews in a local draft.
+- Open plugin dialogs for named profile links, server and channel links and role mentions.
+- Distinguish a registered menu from a demonstrated action in both catalogs.
+- Apply letter spacing, clipping, focus outlines and direction-aware layout to plugin panels.
+- Retire editor callbacks when a field patch is removed while other actions remain available.
+
+[Download and compatibility](docs/releases/v0.1.55.md).
+
 ## 0.1.54 — 2026-12-16
 
 - Import Vencord userplugins, standalone TypeScript and TSX files, and mixed add-on selections from Discord Settings.

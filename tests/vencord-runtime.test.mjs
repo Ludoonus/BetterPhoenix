@@ -139,6 +139,16 @@ test('local drafts keep their own status without claiming a command or a live co
   assert.throws(() => inventory(log.replace('controls\t\n', 'controls\terror\n'), entries));
 });
 
+test('registering a menu is distinct from demonstrating a plugin action', () => {
+  const entries = new Set(['subscriber']);
+  const report = inventory('subscriber\tregistered\tnone\t0\tcontrols\t\n', entries);
+  assert.equal(report.completed, 1);
+  assert.equal(report.commandPlugins, 0);
+  assert.match(report.table, /subscriber\tpass\tregistered\tpass\tnone\t0\tcontrols\t-/);
+  const compiler = "folder\tcompiler\tfirst_error\nsubscriber\tcompiled\n";
+  assert.match(catalogHeader(compiler, report.table), /"subscriber", Status::registered, false, 0, Editor::controls/);
+});
+
 test('document listeners require a shortcut and never count as an ordinary startup', () => {
   const entries = new Set(['listener', 'other']);
   const log = 'listener\tshortcut\tnone\t0\tcontrols\t\nother\tcompleted\tnone\t1\tnone\t\n';
@@ -186,6 +196,7 @@ test('public compatibility tables agree with measured startup categories and set
     ['Ordinary start and stop', 'pass', 'Ordinary startup and shutdown'],
     ['Key listener', 'shortcut', 'Registered and removed'],
     ['Local draft', 'draft', 'Additional entries with'],
+    ['Menu registration only', 'registered', 'Menu registration only'],
     ['Voice panel', 'voice', 'Starts when'],
     ['Title bar', 'toolbar', 'Title bar buttons'],
   ]) {
@@ -227,6 +238,18 @@ test('only exact reviewed mentions and Discord links become reference menu argum
   assert.deepEqual(referenceIn('<@!' + id + '>'),user);
   assert.deepEqual(referenceIn('<https://canary.discord.com/users/' + id + '>'),user);
   assert.deepEqual(referenceProps(user,target),{target,user:{id}});
+  const profile = 'https://discord.com/users/' + id;
+  const named = referenceIn('[@ember_test](' + profile + ')');
+  assert.deepEqual(named, {...user, username:'ember_test'});
+  assert.deepEqual(referenceProps(named,target), {target,user:{id,username:'ember_test'}});
+  for (const invalid of ['[ember](' + profile + ')', '[@test](https://discord.com.evil/users/' + id + ')',
+    '[@test](https://discord.com/users/1)', '[@a b](' + profile + ')', '[@name](' + profile + ') extra'])
+    assert.equal(referenceIn(invalid), undefined);
+  const role = {navId:'guild-settings-role-context',id};
+  assert.deepEqual(referenceIn('<@&' + id + '>'),role);
+  assert.deepEqual(referenceProps(role,target),{target,role:{id}});
+  assert.equal(referenceAction(role),'Role actions');
+  assert.match(referenceHint([role.navId]), /a role mention/);
   assert.deepEqual(referenceIn('<#' + id + '>'),channel);
   assert.deepEqual(referenceIn('https://discord.com/channels/@me/' + id),channel);
   assert.deepEqual(referenceProps(channel,target),{target,channel:{id}});
@@ -238,7 +261,7 @@ test('only exact reviewed mentions and Discord links become reference menu argum
     const text = '<' + (animated ? 'a' : '') + ':tiny_wave:' + id + '>';
     assert.deepEqual(referenceIn(text),{navId:'expression-picker',id,name:'tiny_wave',animated});
   }
-  for (const value of [null, undefined, 21, {}, '', id, '@User', '<@123>', '<@&' + id + '>',
+  for (const value of [null, undefined, 21, {}, '', id, '@User', '<@123>', '<@&000000000000000000>', '<@&' + id + '> suffix',
     '<@0000000000000000000>', '<@18446744073709551616>', '<#2>', '<a::' + id + '>',
     'look <@' + id + '>', '<@' + id + '> <#' + id + '>', ' '.repeat(300) + '<#' + id + '>',
     'https://discord.com.other/users/' + id, 'https://user@discord.com/users/' + id,
@@ -270,7 +293,15 @@ test('independent draft actions remain scoped to their declared providers', () =
   const messages = { message: action }, images = { 'image-context': action };
   assert.equal(draftMenuPlan(messages, {}), undefined);
   assert.equal(draftMenuPlan(images, {usesMessageStore:true}), undefined);
-  assert.equal(draftMenuPlan({...images, 'stream-context':action}, {}), undefined);
+  const mixed = Object.freeze({...images, 'stream-context':action});
+  assert.deepEqual(draftMenuPlan(mixed, {}), {menus:images, partial:true});
+  assert.equal(draftMenuPlan({'stream-context':action}, {}), undefined);
+  assert.equal(draftMenuPlan({'stream-context':action, 'textarea-context':action}, {}), undefined);
+  assert.equal(draftMenuPlan({'stream-context':null, ...images}, {}), undefined);
+  assert.equal(draftMenuPlan({'':action, ...images}, {}), undefined);
+  const role = { 'guild-settings-role-context':action };
+  assert.deepEqual(draftMenuPlan({...mixed,...role}, {}, true), {menus:{...images,...role},partial:true});
+  assert.equal(Object.keys(mixed).length,2);
   assert.equal(draftMenuPlan({...images, message:null}, {}), undefined);
   const both = Object.freeze({...messages, ...images});
   assert.deepEqual(draftMenuPlan(both, {}), {menus:images, partial:true});

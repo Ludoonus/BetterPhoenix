@@ -46,8 +46,9 @@ R"panel(    // Generated content is a layout box, never a DOM child or an input
     const generatedNodes=new WeakMap();
     const replaced=new Set(["INPUT","SELECT","TEXTAREA","OPTION","CANVAS","IMG","SVG","VIDEO","AUDIO","BR","HR"]);
     function decoration(parent,side,rules,depth,budget) {
-        if (!rules || !rules.normal.content && !rules.important?.content) return;
-        const style=Object.assign(Object.create(parent.vars),rules.normal,rules.important);
+        if (!rules) return;
+        const style=mergeDecoration(parent,rules,parent.rtl);
+        if (!style.content) return;
         if (style.display==="none" || budget.decorations>=128 || depth>=48) return;
         const text=generatedText(style.content.startsWith("var(") ? resolve(style,style.content) : style.content,parent.node);
         if (text===undefined) return;
@@ -61,9 +62,22 @@ R"panel(    // Generated content is a layout box, never a DOM child or an input
         return tree(node,parent,depth+1,budget,style);
     }
     function addDecoration(rules,props) {
-        rules??={normal:Object.create(null)};
-        Object.assign(rules.normal,props.normal);
-        if (props.important) Object.assign(rules.important??=Object.create(null),props.important);
+        if (!rules) return [props];
+        rules.push(props);
         return rules;
+    }
+    function mergeDecoration(parent,rules,rtl,replayed=false) {
+        let priority,logical=false;
+        const style=Object.create(parent.vars);
+        for (const original of rules) {
+            if (original.rtl) logical=true;
+            const props=rtl && original.rtl || original;
+            Object.assign(style,props.normal);
+            if (props.important) Object.assign(priority??=Object.create(null),props.important);
+        }
+        if (priority) Object.assign(style,priority);
+        if (logical && !replayed && (rtl ? style.direction==="ltr" : style.direction==="rtl"))
+            return mergeDecoration(parent,rules,!rtl,true);
+        return style;
     }
 )panel"

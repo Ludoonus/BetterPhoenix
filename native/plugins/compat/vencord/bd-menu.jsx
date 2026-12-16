@@ -47,6 +47,85 @@ export function createMenus() {
         if (globalThis.BetterPhoenixUI.copy(text)) globalThis.BdApi.UI.showToast(message);
     } };
     installMenus(host);
+    // These exports render only this worker's local draft. Matching a
+    // component by its public name never supplies a Discord account or room.
+    const fields = {
+        ChannelTextAreaContainer({ children }) {
+            return <div className="channelTextArea" style={{ width:"100%" }}>{children}</div>;
+        },
+        ChannelTextAreaEditor({ field, textValue, onChange }) {
+            return React.cloneElement(field, {
+                value:textValue, onChange:value => onChange(null, value)
+            });
+        },
+        ChannelTextAreaButtons() {
+            return <div className="buttons" style={{ display:"flex", alignItems:"center" }}>{[]}</div>;
+        },
+        refreshTextArea() { draft?.refresh(); },
+        ownsTextArea(id) { return !!draft?.owns(id); }
+    };
+    const patchedFields = new Set();
+    // Method removal is synchronous. The replacement React tree may not
+    // commit until a later tick, so invalidate its hooks at deregistration.
+    let fieldVersion = 0;
+    function clearFields(row) {
+        for (const owner of row.fields ?? []) {
+            bridge.retire?.(owner.props);
+            bridge.retire?.(owner);
+        }
+        row.fields = [];
+        row.container = undefined;
+    }
+    function renderFields(row, field) {
+        clearFields(row);
+        const revision = row.revision;
+        const owners = row.fields;
+        const version = fieldVersion;
+        const active = () => version === fieldVersion && row.fields === owners && draft?.owns(row.channel.id);
+        const common = { type:"normal", channel:row.channel, disabled:false, textValue:row.text };
+        const render = (name, props) => {
+            const owner = { props, forceUpdate() { if (active()) fields.refreshTextArea(); } };
+            row.fields.push(owner);
+            return fields[name].call(owner, props);
+        };
+        // A hook can normalize the input by calling onChange during render.
+        // Commit at most one such edit per user revision, after this frame.
+        let rendering = true;
+        const editor = render("ChannelTextAreaEditor", {
+            ...common, field, focused:row.field === document.activeElement,
+            richValue:toRichValue(row.text),
+            onChange(_, value) {
+                if (typeof value !== "string" || value.length > field.props.maxLength || !active()) return;
+                if (!rendering) return field.props.onChange(value);
+                if (value === row.text || row.adjusted === revision) return;
+                Promise.resolve().then(() => {
+                    if (active() && revision === row.revision && row.adjusted !== revision) {
+                        row.adjusted = revision + 1;
+                        field.props.onChange(value);
+                    }
+                });
+            }
+        });
+        const children = [editor];
+        if (patchedFields.has("ChannelTextAreaButtons"))
+            children.push(render("ChannelTextAreaButtons", { ...common }));
+        const container = row.container = {
+            ...common, children, onSubmit:input => input
+        };
+        const content = render("ChannelTextAreaContainer", container);
+        rendering = false;
+        return content;
+    }
+    async function previewDraft(row, message) {
+        const result = await row.container?.onSubmit({ value:message.content });
+        if (result == null || result.cancel) return true;
+        message.content = result.value;
+        return false;
+    }
+    function toRichValue(value) {
+        return typeof value === "string" ? value.split("\n").map(text => ({ type:"paragraph", children:[{ text }] })) : null;
+    }
+    fields.toRichValue = toRichValue;
     const actions = { default: textActions };
     const listeners = new Map();
     let committing = false, patched = false, draft;
@@ -56,7 +135,7 @@ export function createMenus() {
     }
     function update() {
         const groups = [...listeners.values()];
-        if (patched || groups.some(group => group.local)) {
+        if (patched || patchedFields.size || groups.some(group => group.local)) {
             if (!draft) {
                 if (globalThis.BetterPhoenixComposer || !globalThis.BetterPhoenixCommands?.registerDraft)
                     throw Error("Local text actions require a connected command window.");
@@ -163,6 +242,7 @@ export function createMenus() {
     };
     const bridge = {
         module: ["text-actions", actions, textActions],
+        fields: ["draft-components", fields, fields.ChannelTextAreaContainer],
         components: { Menu, MenuItem, MenuControlItem, MenuCheckboxItem, MenuRadioItem, MenuGroup, MenuSeparator },
         getDraft: (id, type) => draft?.getDraft(id, type),
         api: {
@@ -184,6 +264,17 @@ export function createMenus() {
             unpatch: (id, callback) => subscribe(id, callback, true)
         },
         change(target, key, active) {
+            if (target === fields && /^ChannelTextArea(?:Container|Editor|Buttons)$/.test(key)) {
+                ++fieldVersion;
+                if (active) patchedFields.add(key);
+                else patchedFields.delete(key);
+                host.renderFields = patchedFields.size ? renderFields : undefined;
+                host.clearFields = clearFields;
+                host.previewDraft = patchedFields.has("ChannelTextAreaContainer") ? previewDraft : undefined;
+                update();
+                draft?.refresh();
+                return;
+            }
             if (target !== actions || key !== "default" || patched === active) return;
             patched = active;
             update();
@@ -199,6 +290,8 @@ export function createMenus() {
         },
         dispose() {
             patched = false;
+            ++fieldVersion;
+            patchedFields.clear();
             const groups = [...listeners.values()];
             listeners.clear();
             for (const group of groups) {

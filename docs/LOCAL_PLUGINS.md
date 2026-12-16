@@ -87,7 +87,7 @@ The shared settings renderer supports BetterDiscord table inputs, keyboard short
 
 Plugins that build their own forms can use HTML templates, fieldsets, radio groups, single or multiple selections, text areas, date and time inputs. Press **Tab** to reach the selected radio option. The arrow keys change the choice and skip disabled options. **Tab** then moves to the next control. Open a list and choose an enabled item with the mouse or arrow keys and Enter. Press Esc to cancel. A multiple selection toggles one item per visit. The native picker sends input and change events to the plugin. In an isolated test the original LastFMRichPresence editor opened both before and after startup. No account was connected.
 
-BetterPhoenix supplies a local subset of the BDFDB settings and menu APIs. It can save grouped options, shortcuts, dates and list choices without installing the external library. A plugin can have a useful editor while its Discord features still need a connection. [Check the available actions](#actions-on-a-selection).
+BetterPhoenix supplies a local subset of the BDFDB settings, editor and menu APIs. It handles grouped options, shortcuts, dates and list choices without installing a separate library. Plugins can register local field changes, message previews and menu actions. Some still require Discord services. [Check the available actions](#actions-on-a-selection).
 
 For Vencord, try a local text replacement rule.
 
@@ -159,7 +159,7 @@ The review accepts up to 128 items and 32 MiB of source at a time. The [theme li
 
 Open Phoenix and wait for **Plugins ready** in BetterPhoenix. You can try a plugin’s own buttons, fields and message rules in a separate draft. Only the selected plugin receives what you type there. Use a plugin you trust. It can run its own code and keep its own data.
 
-1. Open **Plugins → Browse Vencord** and choose **Local drafts**.
+1. In Discord, open **User Settings → BetterPhoenix → Discover → Browse Vencord** and choose **Local drafts**.
 2. Choose **TextReplace → Install plugin**. With the plugin off, choose **Configure**, add a rule that replaces **hello** with **hi** and close the editor.
 3. Choose **Enable → Open draft**. If a plugin has other commands, choose **Commands**, select **Local draft** and choose **Open draft**.
 4. Type **hello**, press Tab to finish editing, then choose **Preview changes**. Compare the result with your original. Choose **Copy result** to put the result on the clipboard.
@@ -172,12 +172,15 @@ Open Phoenix and wait for **Plugins ready** in BetterPhoenix. You can try a plug
 | CharacterCounter | Select part of a multiline draft and check the count. |
 | CopyEmojiMarkdown | Paste a custom emoji code, choose **Emoji actions**, then **Copy Emoji Markdown**. |
 | CopyUserURLs | Paste a user mention or profile link, choose **User actions**, then **Copy User URL**. |
+| EditUsers | Paste `[@sample](https://discord.com/users/123456789012345678)`, then choose **User actions → Edit User**. Enter a display name and save. Only the plugin’s local settings change. |
 | PreviewMessage | Type two lines, press Tab, then choose the eye button to preview your text. The button appears when the draft has content. |
 | ReplaceGoogleSearch | Select text, then [open the search menu](#search-selected-text) with Shift+F10 or right-click. |
+| ReviewDB | Open **User actions** on a profile link to see **View Reviews**. Only menu display and dismissal have been tested. Online reviews are unavailable. |
 | SendTimestamps | Select text, choose **Insert Timestamp**, set a date and choose **Insert**. The timestamp replaces your selection. |
 | SilentMessageToggle | Turn on the silent button, then preview twice to see the one-use prefix reset. |
 | TextReplace | Configure a replacement, then compare the original and the preview. |
 | Unindent | Paste a fenced code block with indented lines. Try **Preview changes** and **Preview edit**. The plugin removes shared indentation and keeps the relative spacing. |
+| ViewRaw | Supply a profile link, server link, channel link or role mention such as `<@&123456789012345678>`. Open the matching actions menu and choose **View Raw** to inspect or copy the fields you supplied. |
 
 ### Open a menu for a mention or link
 
@@ -185,7 +188,7 @@ Open Phoenix and wait for **Plugins ready** in BetterPhoenix. You can try a plug
 2. If the reference fills the draft, press **Tab** to finish editing. Choose the action button below the field. Inside a longer draft, select just the reference and right-click or press **Shift+F10**.
 3. Choose the plugin’s copy command. **Copy draft** copies the entire field. **Esc** dismisses the menu. For the usual Windows editing menu, hold **Ctrl** while right-clicking.
 
-A plugin only gets the information in the draft. A mention supplies an ID, without a profile lookup. Plugins that register matching actions can also use channel mentions, server links and channel links. A selected image URL can also open the plugin’s image menu. The original checks changed a lens setting, reopened it and captured a search URL locally. Live zoom in Discord’s image viewer remains unverified. These menus appear in the draft, outside Discord’s own right-click menus.
+A mention provides an ID. To include a username, use a link such as `[@sample](https://discord.com/users/123456789012345678)`. The draft reads the name from the label and the ID from the link. It never looks up a profile. A selected channel, server, role, emoji or HTTPS image link can also open a plugin’s menu. The menu stays inside the draft.
 
 Previews support text, code and timestamps. Attachments, Discord’s complete message formatting and changes to messages displayed in Discord remain unavailable. This window has no connection to Discord’s message history or live composer. It cannot submit, intercept, edit or delete messages. Each worker runs its own draft. A plugin that requires a real chat connection can still fail to start. The current shared host loads when you start an imported plugin. Reimport older packages if they lack the import metadata needed for a feature.
 
@@ -208,12 +211,14 @@ Use **Discover** in Discord User Settings. Choose **Browse BetterDiscord → Loc
 
 | Original plugin | Try this in its draft |
 | --- | --- |
+| ChatAliases | Select **brb** in the draft, right-click it and choose **Add to ChatAliases**. Enter **back soon** in **With** and choose **Add**. Reopen the draft, type **brb Brb** and choose **Preview changes**. The preview shows **back soon Back soon**. |
 | GoogleSearchReplace | Select text and choose a search provider from the plugin’s submenu. |
 | UserNotes | Enter a user mention such as `<@123456789012345678>` or a Discord profile link. Choose **User actions**, write a note and save. Reopen the same reference to read it. Save an empty note to remove it. |
+| WriteUppercase | Type **hello. next** and press Tab. The field changes to **Hello. Next**. Closing and reopening the draft clears the text. |
 | ReverseImageSearch | Paste a single HTTPS image URL such as `https://images.example.org/photo.jpg` and press Tab. Choose **Image actions → Search Image**. Choosing a search provider sends the image URL to that provider. |
 | ImageZoom | Use **Image actions** on an image link and change **Square Lens**. The preference persists across restarts. Zoom inside Discord’s own image viewer still requires a display connection. |
 
-In the BetterDiscord browser, **Local draft** means the test saw a plugin item in a sample menu. **Menu registered** means the plugin opened a draft but none of those selections exposed its action. Check [which selections were tested](research/COMMUNITY_COVERAGE.md#optional-plugin-lifecycle-run).
+**Local draft** means the plugin exposed an action or editor in the sample draft. **Menu registered** means the probe saw a registration without a demonstrated action. Check [the sampled selections and editor tests](research/COMMUNITY_COVERAGE.md#optional-plugin-lifecycle-run) before relying on a plugin.
 
 The local menu uses only the selection or link you supply. It does not fetch the image or read a Discord conversation. Treat notes as local plugin data. They do not sync to your Discord profile. Use public image links when sending a search request and avoid links with private access parameters.
 

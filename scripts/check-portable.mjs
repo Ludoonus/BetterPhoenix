@@ -581,10 +581,10 @@ try {
       throw Error('Unverified original user settings lifecycle.');
     console.log(settings.stdout.trim());
     const composer = await execute(audit, ['--test-composer'],
-      { cwd: temporary, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 65536 });
+      { cwd: temporary, env: environment, windowsHide: true, timeout: 60000, maxBuffer: 65536 });
     if (!composer.stdout.includes('PASS original chat button native input keyboard multiline submit disabled cleanup reload'))
       throw Error('Unverified original composer lifecycle.');
-    for (const name of ['silentMessageToggle', 'characterCounter', 'textReplace', 'sendTimestamps', 'previewMessage', 'unindent', 'replaceGoogleSearch', 'copyUserURLs', 'copyEmojiMarkdown', 'reverseImageSearch', 'imageZoom', ...(approvedData ? ['clearURLs'] : [])]) {
+    for (const name of ['silentMessageToggle', 'characterCounter', 'textReplace', 'sendTimestamps', 'previewMessage', 'unindent', 'replaceGoogleSearch', 'copyUserURLs', 'copyEmojiMarkdown', 'reverseImageSearch', 'imageZoom', 'editUsers', 'reviewDB', 'viewRaw', ...(approvedData ? ['clearURLs'] : [])]) {
       if (!composer.stdout.includes('PASS original local draft ' + name + ' input, discard, reopen and disable'))
         throw Error('Unverified local draft interaction for ' + name);
     }
@@ -593,6 +593,10 @@ try {
     for (const name of ['copyUserURLs', 'copyEmojiMarkdown']) {
       if (!composer.stdout.includes('PASS original reference actions ' + name + ', native selection, keyboard, captured copy and return'))
         throw Error('Unverified menu output for ' + name);
+    }
+    for (const name of ['editUsers', 'reviewDB', 'viewRaw']) {
+      if (!composer.stdout.includes('PASS original typed menus ' + name + ','))
+        throw Error('Unverified menu or dialog behavior for ' + name);
     }
     for (const name of ['reverseImageSearch', 'imageZoom']) {
       if (!composer.stdout.includes('PASS original image actions ' + name + ', selection, link and dismissal'))

@@ -3,8 +3,10 @@
 // resolve against. Independent physical slots make Object.assign apply the
 // same cascade and !important precedence as other properties.
 R"panel(    const borderMark=Symbol("border");
+    const outlineMark=Symbol("outline");
+    const outlineKeys=["width","style","color"].map(f=>Symbol("outline-"+f));
     const edgeKeys=sides.map(side=>["width","style","color"].map(field=>Symbol(side+field)));
-    function borderParts(raw,field,single) {
+    function borderParts(raw,field,limit) {
         if (!raw || raw.length>2048) return;
         const parts=[];
         let start=-1,level=0;
@@ -13,7 +15,7 @@ R"panel(    const borderMark=Symbol("border");
             if (i===raw.length || (!level && /\s/.test(c))) {
                 if (start>=0) {
                     parts.push(raw.slice(start,i));
-                    if (parts.length>(field<0 ? 3 : single ? 1 : 4)) return;
+                    if (parts.length>(field<0 ? 3 : limit)) return;
                     start=-1;
                 }
             } else {
@@ -44,7 +46,7 @@ R"panel(    const borderMark=Symbol("border");
         }
         if (field<0) return [values[0]??"medium",values[1]??"none",values[2]??"currentcolor"];
         const [t,r=t,b=t,l=r]=values;
-        return single ? [t,t,t,t] : [t,r,b,l];
+        return [t,r,b,l];
     }
     // Expand into independent cascade slots. Resolve variables after each
     // rule, inline style and !important declaration has found its element.
@@ -111,16 +113,45 @@ R"panel(    const borderMark=Symbol("border");
         const offsets=[l,t,r,t,r,b,l,b];
         return offsets.map((edge,i)=>Math.max(0,(Array.isArray(corners)?corners[i]:corners)-edge));
     }
-    function setBorder(target,name,raw) {
+    function setBorder(target,name,raw,rtl) {
+        const logical=/^border-(inline|block)(?:-(start|end))?(?:-(width|style|color))?$/.exec(name);
+        if (logical) {
+            const [,axis,part,property]=logical;
+            const sides=axisEdges(axis,rtl);
+            const field=["width","style","color"].indexOf(property);
+            const limit=part ? 1 : 2;
+            const parts=raw.includes("var(") ? undefined : borderParts(raw,field,limit);
+            if (!parts && !raw.includes("var(")) return true;
+            target[borderMark]=true;
+            for (let i=0;i<2;i++) {
+                if (part && i!==+(part==="end")) continue;
+                const entry={raw,field,limit,parts,index:part ? 0 : i};
+                for (let f=0;f<3;f++) if (field<0 || f===field) target[edgeKeys[sides[i]][f]]=entry;
+            }
+            return true;
+        }
+        const corner=/^border-(start|end)-(start|end)-radius$/.exec(name);
+        if (corner) {
+            const vertical=corner[1]==="start" ? "top" : "bottom";
+            const horizontal=(corner[2]==="start")!==rtl ? "left" : "right";
+            name="border-"+vertical+"-"+horizontal+"-radius";
+        }
         if (name.endsWith("-radius") && setCorner(target,name,raw)) return true;
-        const m=/^border(?:-(top|right|bottom|left))?(?:-(width|style|color))?$/.exec(name);
+        const m=/^(border|outline)(?:-(top|right|bottom|left))?(?:-(width|style|color))?$/.exec(name);
         if (!m) return false;
-        const side=sides.indexOf(m[1]);
-        const field=["width","style","color"].indexOf(m[2]);
-        const entry={raw,field,single:side>=0};
+        const outline=m[1]==="outline";
+        if (outline && m[2]) return false;
+        const side=sides.indexOf(m[2]);
+        const field=["width","style","color"].indexOf(m[3]);
+        const entry={raw,field,limit:outline || side>=0 ? 1 : 4};
         if (!raw.includes("var(")) {
-            entry.parts=borderParts(raw,field,entry.single);
-            if (!entry.parts) return true;
+            entry.parts=borderParts(raw,field,entry.limit);
+            if (!entry.parts || (outline && entry.parts.includes("hidden"))) return true;
+        }
+        if (outline) {
+            target[outlineMark]=true;
+            for (let f=0;f<3;f++) if (field<0 || f===field) target[outlineKeys[f]]=entry;
+            return true;
         }
         target[borderMark]=true;
         for (let i=0;i<4;i++) if (side<0 || i===side)
@@ -128,26 +159,46 @@ R"panel(    const borderMark=Symbol("border");
                 target[edgeKeys[i][f]]=entry;
         return true;
     }
-    function borders(item) {
-        const s=item.style;
-        if (!s[borderMark]) return;
+    function edgeReader(s) {
         let cache;
-        function read(i,f) {
-            const d=s[edgeKeys[i][f]];
+        return function read(i,f) {
+            const d=s[(i<0?outlineKeys:edgeKeys[i])[f]];
             if (!d) return;
             let parts=d.parts;
             if (!parts) {
                 cache??=new Map();
-                if (!cache.has(d)) cache.set(d,borderParts(resolve(s,d.raw),d.field,d.single));
+                if (!cache.has(d)) cache.set(d,borderParts(resolve(s,d.raw),d.field,d.limit));
                 parts=cache.get(d);
             }
-            return parts?.[d.field<0 ? f : i];
-        }
+            return parts?.[d.field<0 ? f : d.index??Math.max(0,i)];
+        };
+    }
+    function edgeWidth(w,fs) {
+        return w==="thin" ? 1 : w==="medium" ? 3 : w==="thick" ? 5 : pixels(w,fs,0);
+    }
+    // Outlines follow the outside of the border and can be inset with a
+    // negative offset. They never reserve layout space or enlarge hit boxes.
+    function drawOutline(item,[x,y,w,h],radius,ops) {
+        const read=edgeReader(item.style);
+        if (read(-1,1)!=="solid") return;
+        const size=edgeWidth(read(-1,0)??"medium",item.fs);
+        const raw=read(-1,2),ink=raw==null || raw==="currentcolor" ? item.fg : raw;
+        if (!(size>0) || !ink) return;
+        const offset=pixels(item.style["outline-offset"],item.fs,0);
+        const pad=size+Math.max(-Math.min(w,h)/2,offset);
+        const corners=Array.isArray(radius) ? radius.map(r=>r>0 ? Math.max(0,r+pad) : 0) :
+            radius ? Math.max(0,radius+pad) : 0;
+        ops.push([7,x-pad,y-pad,w+2*pad,h+2*pad,corners,size,size,size,size,ink,ink,ink,ink]);
+    }
+    function borders(item) {
+        const s=item.style;
+        if (!s[borderMark]) return;
+        const read=edgeReader(s);
         const sizes=[0,0,0,0],inks=[0,0,0,0];
         for (let i=0;i<4;i++) {
             if (read(i,1)!=="solid") continue;
             const w=read(i,0)??"medium",ink=read(i,2);
-            sizes[i]=w==="thin" ? 1 : w==="medium" ? 3 : w==="thick" ? 5 : pixels(w,item.fs,0);
+            sizes[i]=edgeWidth(w,item.fs);
             inks[i]=ink==null || ink==="currentcolor" ? item.fg : ink;
         }
         if (sizes.some(w=>w>0)) return {sizes,inks,x:sizes[1]+sizes[3],y:sizes[0]+sizes[2]};

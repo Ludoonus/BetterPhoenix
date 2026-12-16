@@ -14,6 +14,7 @@
 #include "panel_image_tests.hpp"
 #include "panel_clip_tests.hpp"
 #include "panel_shadow_tests.hpp"
+#include "panel_logical_tests.hpp"
 #include "panel_radial.hpp"
 #include "panel_press_tests.hpp"
 #include "document_pointer_tests.hpp"
@@ -337,6 +338,13 @@ int main(int argc, char** argv) try {
     if (argc==3 && (std::strcmp(argv[1],"--test-library-search")==0 || std::strcmp(argv[1],"--test-library-note")==0)) {
         const int result=bp::test::probeLibraryMenus(client,bp::fs::absolute(argv[2]).lexically_normal(),
             std::strcmp(argv[1],"--test-library-note")==0);
+        DestroyWindow(client);
+        CoUninitialize();
+        return result;
+    }
+    if (argc==3 && (std::strcmp(argv[1],"--test-library-submit")==0 || std::strcmp(argv[1],"--test-library-editor")==0)) {
+        const int result=bp::test::probeLibraryDraft(client,bp::fs::absolute(argv[2]).lexically_normal(),
+            std::strcmp(argv[1],"--test-library-submit")==0);
         DestroyWindow(client);
         CoUninitialize();
         return result;
@@ -2201,6 +2209,21 @@ int main(int argc, char** argv) try {
                 !edges(R"JS(BdApi.DOM.removeStyle("edges"))JS",60,{{2,2,0xffaabbcc},{295,39,0xff334455}}) ||
                 !hit(2,2)) return 1;
             std::puts("PASS BetterDiscord borders shorthand cascade nested variables sides radius hit box reflow and removal");
+            if (!edges(R"JS(BdApi.DOM.addStyle("ring",
+                    "#counter-root{padding:8px;background:#11142a;--ring:3px solid #aa9281}"+
+                    ".counter{outline:var(--ring);outline-offset:2px;outline-color:currentColor!important;"+
+                    "outline-color:#ff0000;color:#119966}"))JS",76,
+                    {{200,2,0xff11142a},{200,3,0xff119966},{200,5,0xff119966},
+                     {200,6,0xff11142a},{200,8,0xffaabbcc},{3,18,0xff119966},{7,18,0xff11142a}}) ||
+                hit(3,18) || hit(200,7) || !hit(200,8) ||
+                !edges(R"JS(BdApi.DOM.addStyle("ring",
+                    ".counter{outline:4px solid red;outline-color:var(--missing,#41aff0);outline-offset:-6px}"))JS",60,
+                    {{200,1,0xffaabbcc},{200,2,0xff41aff0},{200,5,0xff41aff0},{200,6,0xffaabbcc}}) ||
+                !hit(2,2) || !edges(R"JS(BdApi.DOM.addStyle("ring",
+                    ".counter{outline:3px solid red;outline-offset:-3px;outline:none}"))JS",60,
+                    {{200,2,0xffaabbcc}}) ||
+                !edges(R"JS(BdApi.DOM.removeStyle("ring"))JS",60,{{200,2,0xffaabbcc}})) return 1;
+            std::puts("PASS native outlines positive and negative offset, currentColor, cascade and original hit boxes");
         }
         if (!bp::test::panelFonts(client,probe)) { std::puts("FAIL native font test"); return 1; }
         if (!bp::test::panelVectorPaint(client,probe)) return 1;
@@ -2209,6 +2232,7 @@ int main(int argc, char** argv) try {
         if (!bp::test::canvasImages(probe)) { std::puts("FAIL shared canvas"); return 1; }
         if (!bp::test::panelOverflow(client,probe)) return 1;
         if (!bp::test::panelPress(client,probe)) { std::puts("FAIL panel button activation"); return 1; }
+        if (!bp::test::logicalBoxes(client,probe)) { std::puts("FAIL logical box rendering"); return 1; }
         if (!bp::test::panelTextShadows(client,probe)) return 1;
         if (!bp::test::panelShadows(client,probe)) { std::puts("FAIL panel shadows"); return 1; }
         if (!bp::test::responsivePanel(client,probe)) return 1;

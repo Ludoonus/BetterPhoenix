@@ -9,7 +9,7 @@ namespace bp::repository {
 // This describes only the measured lifecycle in an isolated worker. It cannot
 // grant a capability, enable an entry or replace an unavailable client API.
 enum class Status {
-    unknown, passed, draft, shortcut, voice, toolbar, importFailed, startup, shutdown, layout, account, composer,
+    unknown, passed, draft, registered, shortcut, voice, toolbar, importFailed, startup, shutdown, layout, account, composer,
     menu, keyboard, servers, messages, network, dependency
 };
 enum class Editor { none, controls, partial };
@@ -20,7 +20,7 @@ struct Assessment {
     unsigned commands=0;
     Editor editor=Editor::none;
 
-    bool passed() const { return status==Status::passed || status==Status::draft ||
+    bool passed() const { return status==Status::passed || status==Status::draft || status==Status::registered ||
         status==Status::shortcut || status==Status::voice || status==Status::toolbar; }
     bool blocked() const { return !passed() && status!=Status::unknown; }
     bool matches(unsigned filter) const {
@@ -42,6 +42,7 @@ struct Assessment {
         case 15: return status==Status::servers;
         case 16: return status==Status::dependency;
         case 17: return status==Status::network;
+        case 18: return status==Status::registered;
         default: return true;
         }
     }
@@ -49,6 +50,7 @@ struct Assessment {
         if (status==Status::voice) return L"Voice panel";
         if (status==Status::toolbar) return L"Title bar";
         if (status==Status::draft) return L"Local draft";
+        if (status==Status::registered) return L"Menu registered";
         if (status==Status::shortcut) return L"Key listener";
         if (passed()) return L"Startup passed";
         if (blocked() && editor==Editor::controls) return L"Settings only";
@@ -65,6 +67,8 @@ struct Assessment {
         case Status::voice: return L"Appears above the account controls when Phoenix shows a leave button. Member cards and join times are unavailable.";
         case Status::shortcut: return L"Check whether the action is supported. Enable the plugin and allow its key in Details.";
         case Status::draft: return L"Choose Commands, then Open draft. Nothing is sent to Discord.";
+        case Status::registered:
+            return L"The plugin registered a menu, but no plugin action appeared for the test examples.";
         case Status::passed:
             if (commands) return settings ? L"Commands and settings found. Live Discord actions are unavailable." :
                 L"Commands found. Live Discord actions are unavailable.";

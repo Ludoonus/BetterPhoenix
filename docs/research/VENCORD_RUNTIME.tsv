@@ -17,7 +17,7 @@ betterSessions	pass	failed	-	-	-	controls	Could not start the plugin. TypeError:
 betterSettings	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 betterUploadButton	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 betterYoutubeEmbeds.desktop	pass	pass	pass	available	0	controls	-
-biggerStreamPreview	pass	failed	-	-	-	none	Could not start the plugin. Error: Phoenix menu unavailable: stream-context. This plugin needs a Discord menu connection.
+biggerStreamPreview	pass	registered	pass	none	0	none	-
 blurNsfw	pass	pass	pass	available	0	controls	-
 callTimer	pass	voice	pass	available	0	controls	-
 characterCounter	pass	draft	pass	available	0	controls	-
@@ -39,9 +39,9 @@ devCompanion.dev	pass	failed	-	-	-	controls	Could not start the plugin. Referenc
 directFileDownload.desktop	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 disableCallIdle	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 dontRoundMyTimestamps	pass	pass	pass	none	0	none	-
-editUsers	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: user-profile-overflow-menu. This plugin needs a Discord menu connection.
+editUsers	pass	draft	pass	available	0	controls	-
 experiments	pass	failed	-	-	-	no-controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-expressionManager	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
+expressionManager	pass	registered	pass	available	0	controls	-
 f8break	pass	shortcut	pass	none	0	none	-
 fakeNitro	pass	failed	-	-	-	controls	Could not start the plugin. Error: Enable MessageEventsAPI first or import this plugin again to resolve dependencies.
 fakeProfileThemes	pass	failed	-	-	-	partial	Could not start the plugin. Error: No supported native mount for the requested webpack patches
@@ -103,7 +103,7 @@ permissionFreeWill	pass	failed	-	-	-	controls	Could not start the plugin. Error:
 permissionsViewer	pass	failed	-	-	-	controls	Could not start the plugin. Error: No Phoenix user settings connection. Account settings are unavailable.
 petpet	pass	pass	pass	none	1	none	-
 pictureInPicture	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
-pinDms	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: gdm-context. This plugin needs a Discord menu connection.
+pinDms	pass	registered	pass	available	0	controls	-
 plainFolderIcon	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 platformIndicators	pass	failed	-	-	-	controls	Could not start the plugin. Error: Enable MessageDecorationsAPI first or import this plugin again to resolve dependencies.
 previewMessage	pass	draft	pass	none	0	none	-
@@ -116,7 +116,7 @@ replaceGoogleSearch	pass	draft	pass	available	0	controls	-
 replyTimestamp	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 revealAllSpoilers	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 reverseImageSearch	pass	draft	pass	none	0	none	-
-reviewDB	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: guild-header-popout. This plugin needs a Discord menu connection.
+reviewDB	pass	draft	pass	available	0	controls	-
 roleColorEverywhere	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 secretRingTone	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 sendTimestamps	pass	draft	pass	available	0	controls	-
@@ -156,7 +156,7 @@ vcDoubleClick	pass	failed	-	-	-	none	Could not start the plugin. Error: No suppo
 vcNarrator	pass	pass	pass	available	0	controls	-
 vencordToolbox	pass	toolbar	pass	available	0	controls	-
 viewIcons	pass	failed	-	-	-	controls	Could not start the plugin. Error: Enable DynamicImageModalAPI first or import this plugin again to resolve dependencies.
-viewRaw	pass	failed	-	-	-	controls	Could not start the plugin. Error: Phoenix menu unavailable: guild-settings-role-context. This plugin needs a Discord menu connection.
+viewRaw	pass	draft	pass	available	0	controls	-
 voiceDownload	pass	failed	-	-	-	none	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 voiceMessages	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches
 volumeBooster	pass	failed	-	-	-	controls	Could not start the plugin. Error: No supported native mount for the requested webpack patches

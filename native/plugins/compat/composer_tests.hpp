@@ -264,7 +264,9 @@ inline bool originalLocalDrafts(HWND client) {
             const bool search=name=="replaceGoogleSearch";
             const bool imageSearch=name=="reverseImageSearch", imageZoom=name=="imageZoom";
             const bool userMenu=name=="copyUserURLs", emojiMenu=name=="copyEmojiMarkdown";
-            if (!silent && !rules && !count && !picker && !clean && !preview && !indent && !search && !userMenu && !emojiMenu &&
+            const bool rawData=name=="viewRaw",localName=name=="editUsers",review=name=="reviewDB";
+            if (!rawData && !localName && !review && !silent && !rules && !count && !picker &&
+                !clean && !preview && !indent && !search && !userMenu && !emojiMenu &&
                 !imageSearch && !imageZoom) continue;
             const auto path=root/("local-"+name+".vencord.js");
             if (fs::exists(path)) return false;
@@ -377,6 +379,82 @@ inline bool originalLocalDrafts(HWND client) {
             if (!input || !SetWindowTextW(input,L"hello\r\nworld")) return fail("input");
             SendMessageW(input,EM_SETSEL,0,5);
             runtime.tick();
+            if (rawData || localName || review) {
+                // All data is supplied by the test. No Discord records, real
+                // clipboard, link navigation or review service are accessed.
+                if (runtime.debugRun(R"JS(
+                    globalThis.copied=[];
+                    BetterPhoenixUI.copy=text=>{copied.push(text);return true;};
+                    !globalThis.BetterPhoenixMenus && document.bpDialog.textContent.includes("Local actions only")
+                )JS")!="true") return fail("partial menu notice");
+                struct Selection { const wchar_t* text; const char* type; const wchar_t* copy; };
+                constexpr Selection inputs[]={
+                    {L"[@sample](https://discord.com/users/123456789012345678)","User",L"Copy User Data"},
+                    {L"https://discord.com/channels/123456789012345678","Guild",L"Copy Guild Data"},
+                    {L"<#123456789012345678>","Channel",L"Copy Channel Data"},
+                    {L"<@&123456789012345678>","Role",L"Copy Role Data"}
+                };
+                for (int index=0;index<(rawData?4:review?2:1);++index) {
+                    const auto& test=inputs[index];
+                    if (!SetWindowTextW(input,test.text)) return fail("reference field");
+                    SendMessageW(input,EM_SETSEL,0,-1);
+                    const auto timer=SetTimer(nullptr,0,800,[](HWND,UINT,UINT_PTR id,DWORD) {
+                        KillTimer(nullptr,id);
+                        EndMenu();
+                    });
+                    SendMessageW(input,WM_CONTEXTMENU,reinterpret_cast<WPARAM>(input),-1);
+                    if (timer) KillTimer(nullptr,timer);
+                    if (!pumpPanel(runtime,50)) return fail("reference popup");
+                    runtime.tick();
+                    auto menu=popupFor(runtime.keyboardPanel());
+                    const auto title=rawData ? "View Raw" : review ? "View Reviews" : "Edit User";
+                    const auto content=runtime.debugRun("String(document.popup?.textContent)");
+                    if (!menu || menu==input || content.find(title)==content.npos ||
+                        content.find("Google")!=content.npos) return fail("typed reference callback");
+                    if (review) {
+                        SendMessageW(menu,WM_KEYDOWN,VK_ESCAPE,0);
+                        runtime.tick();
+                        if (!pumpPanel(runtime,45) || IsWindow(menu) || !IsWindow(input))
+                            return fail("dismiss without a request");
+                        continue;
+                    }
+                    SendMessageW(menu,WM_KEYDOWN,rawData?VK_HOME:VK_END,0);
+                    runtime.tick();
+                    SendMessageW(menu,WM_KEYDOWN,VK_RETURN,0);
+                    runtime.tick();
+                    if (!pumpPanel(runtime,100) || IsWindow(menu)) return fail("open nested action");
+                    const auto dialog=runtime.debugRun("document.bpDialog?.textContent");
+                    if (rawData) {
+                        if (dialog.find(std::string("Raw ")+test.type+" Data")==dialog.npos ||
+                            dialog.find("123456789012345678")==dialog.npos ||
+                            (index==0 && dialog.find("sample")==dialog.npos) ||
+                            !click(test.copy) || runtime.debugRun(R"JS(
+                                JSON.parse(copied.at(-1)).id==="123456789012345678" &&
+                                Object.keys(JSON.parse(copied.at(-1))).every(key=>["id","username"].includes(key))
+                            )JS")!="true") return fail("raw reference data");
+                        dialogKey(runtime,VK_ESCAPE);
+                    } else {
+                        if (dialog.find("Edit User sample")==dialog.npos || !focusSetting(runtime,"Display name"))
+                            return fail("named profile");
+                        dialogKey(runtime,VK_RETURN);
+                        if (!typeSetting(runtime,L"Local display",VK_TAB) || !pumpPanel(runtime,50) ||
+                            !click(L"Save") || !pumpPanel(runtime,80) ||
+                            runtime.debugRun(R"JS(
+                                Vencord.Plugins.plugins.EditUsers.settings.store.users?.["123456789012345678"]?.username
+                            )JS")!="Local display") return fail("save local override");
+                    }
+                    if (!pumpPanel(runtime,50) || !focusSetting(runtime,"Local draft"))
+                        return fail("return to local reference");
+                    dialogKey(runtime,VK_RETURN);
+                    input=testEdit(runtime);
+                    if (!input) return fail("restore editor");
+                }
+                if (!SetWindowTextW(input,L"hello\r\nworld")) return fail("restore selection");
+                SendMessageW(input,EM_SETSEL,0,5);
+                std::printf("PASS original typed menus %s, %s\n",name.c_str(),
+                    rawData ? "four raw dialogs and captured copies" :
+                    review ? "two items and dismissal without a request" : "named profile and local override");
+            }
             if (imageSearch || imageZoom) {
                 if (runtime.debugRun(R"JS(
                     globalThis.links=[];
@@ -655,7 +733,7 @@ inline bool originalLocalDrafts(HWND client) {
             ++covered;
             std::printf("PASS original local draft %s input, discard, reopen and disable\n",name.c_str());
         }
-        return covered==(dataReady ? 12u : 11u);
+        return covered==(dataReady ? 15u : 14u);
     } catch (const std::exception& error) {
         std::printf("FAIL local draft %s\n",error.what());
         return false;

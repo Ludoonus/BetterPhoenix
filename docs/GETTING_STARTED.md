@@ -532,6 +532,39 @@ input::placeholder, textarea::placeholder {
 
 BetterPhoenix uses the first available local font in the list. Put family names with spaces in quotes. Keep a generic family at the end for people who have different fonts installed. A plugin's explicit font can override the inherited choice. The rules apply to plugin panels and dialogs. They leave Discord's own message font alone.
 
+Try a little more space between button letters and draw a focus ring without moving any controls. Save the rule in **Quick CSS**, open a plugin dialog, then press Tab. Remove the rule and apply again to restore the original appearance.
+
+~~~css
+button {
+  letter-spacing: 0.04em;
+}
+
+button:focus {
+  outline: 2px solid #73daca;
+  outline-offset: -2px;
+}
+~~~
+
+Use `letter-spacing: normal` to reset inherited spacing. If a narrow label should stop at the edge, set `text-overflow: clip`. Choose `ellipsis` for an end marker. These styles apply to plugin controls. [Outlining the selected page in Discord](#outline-the-current-page-link) has a separate, narrower set of options.
+
+### Keep an action at the end of a row
+
+In a horizontal flex row, use `margin-inline-start: auto` on the last button. It stays at the end when the panel direction changes. Replace `.actions` with a class from [the selector list](#check-plugin-selectors).
+
+~~~css
+.actions {
+  display: flex;
+  padding-inline: 12px;
+  gap: 8px;
+}
+.actions button:last-child {
+  margin-inline-start: auto;
+  border-inline-start: 2px solid currentColor;
+}
+~~~
+
+Use `inset: 4px 8px` to set all four edges of an absolutely positioned panel element. Use `inset-inline-start` for the edge that follows the text direction. The same rules apply to generated boxes on plugin elements.
+
 To undo the change, remove the rules and apply again. Theme font URLs and `@font-face` downloads stay off.
 
 ### Style plugin icons
@@ -761,6 +794,8 @@ For a quick visual check, enable the bundled Oneko and move the pointer inside P
 **Try a message plugin**
 
 Choose **Browse Vencord → Local drafts**, install **SendTimestamps**, then choose **Enable → Open draft**. Type a line, select the words you want to replace and press Tab. Choose **Insert Timestamp**, set the date and choose **Insert**. Use **Copy draft** if you want to paste the result into Discord. See [local drafts](LOCAL_PLUGINS.md#use-a-local-draft) for text replacement, character counts and optional URL rules.
+
+For an existing mention or link, choose a plugin under **Discover → Browse Vencord → Local drafts** or **Browse BetterDiscord → Local draft**. Enable it, choose **Open draft** and paste the reference. Press Tab to reveal actions or select text and press Shift+F10. [Try a local edit, alias, note or data preview](LOCAL_PLUGINS.md#actions-on-a-selection). The draft reads only what you give it. **Menu registered** entries had no demonstrated action in the sample draft.
 
 **Try a command**
 

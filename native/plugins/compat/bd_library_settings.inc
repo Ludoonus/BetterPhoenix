@@ -127,11 +127,20 @@ R"BDCFG(((meta, active) => {
         }
         const SettingsSaveItem=props => Setting(props,true);
         const SettingsItem=props => Setting(props,false);
-        function Button({children,onClick,disabled,color,style,className,look,"aria-label":label}) {
-            const icon=React.isValidElement(children) && children.type===SvgIcon ? children.props.name : "";
-            return element("button",{className:"bd-setting-action "+(className || ""),onClick,disabled,
-                "aria-label":label || (icon && icon.replaceAll("_"," ").toLowerCase()) || undefined,
-                style:{backgroundColor:look==="blank" ? "transparent" : color,...style}},children);
+        // Expose a mounted React instance to upstream callback refs. A library
+        // button can be enabled by a sibling input without rebuilding its form.
+        class Button extends React.Component {
+            render() {
+                const {children,onClick,color,style,className,look,"aria-label":label}=this.props;
+                const disabled=!!(this.state?.disabled ?? this.props.disabled);
+                const icon=React.isValidElement(children) && children.type===SvgIcon ? children.props.name : "";
+                return element("button",{
+                    className:"bd-setting-action "+(className || "")+(disabled ? " bd-setting-disabled" : ""),
+                    onClick:disabled ? undefined : onClick, disabled,
+                    "aria-label":label || (icon && icon.replaceAll("_"," ").toLowerCase()) || undefined,
+                    style:{backgroundColor:look==="blank" ? "transparent" : color,...style}
+                },children);
+            }
         }
         Button.Colors={RED:"var(--button-danger-background)",GREEN:"var(--button-positive-background)",PRIMARY:"var(--brand-500)"};
         Button.Sizes={TINY:"tiny",SMALL:"small",MEDIUM:"medium",NONE:"none"};
@@ -156,7 +165,38 @@ R"BDCFG(((meta, active) => {
                     set(!open);
                 }},title),open && children);
         }
-        const TextInput=props=>Setting({...props,type:"TextInput",inputProps:{type:props.type}},false);
+        function FormItem({title,children}) {
+            // Label the actual input, including in a modal with several fields.
+            if (typeof title==="string" && children?.type===TextInput && !children.props.label)
+                return React.cloneElement(children,{label:title});
+            return element(section,{title},children);
+        }
+        function TextInput(props) {
+            const [error,show]=React.useState(props.errorMessage);
+            const previous=React.useRef(props.errorMessage);
+            const control=React.useRef({});
+            const instance=control.current;
+            // Plugins write to instance.props.errorMessage. Never hand out
+            // React's own potentially frozen view of the component props.
+            instance.props={...props,errorMessage:error};
+            instance.forceUpdate=()=>show(instance.props.errorMessage);
+            React.useLayoutEffect(()=>{
+                if (!Object.is(previous.current,props.errorMessage)) {
+                    previous.current=props.errorMessage;
+                    show(props.errorMessage);
+                }
+            },[props.errorMessage]);
+            const input=Setting({...props,type:"TextInput",inputProps:{type:props.type},
+                label:props.label || props["aria-label"] || props.placeholder || "Text",
+                note:props.note,onChange(value) {
+                    instance.props.value=value;
+                    props.onChange?.(value,instance);
+                    show(instance.props.errorMessage);
+                }},false);
+            return element("div",null,input,
+                error && element("div",{role:"alert",style:{color:"var(--text-danger)"}},error),
+                props.inputChildren);
+        }
         TextInput.Sizes={MINI:"mini",SMALL:"small"};
 )BDCFG"
 R"BDCFG(        function Switch(props) {
@@ -304,11 +344,12 @@ R"BDCFG(        // One entry per accepted native edit. Keep punctuation and whit
             element(BdApi.Components.Tooltip,{text,position,disabled},children);
 )BDCFG"
 #include "bd_library_menus.inc"
+#include "bd_library_utils.inc"
 R"BDCFG(        const LibraryComponents={SettingsSaveItem,SettingsItem,Button,Flex,FormTitle,FormText,CollapseContainer,
             MenuItems,TextArea,
             TextElement,ListInput,SvgIcon,TooltipContainer,
             DateInput,SettingsList,KeybindRecorder,Switch,Slider,Card,
-            SettingsPanelList:section,FormItem:section,TextInput,Select:props=>Setting({...props,type:"Select"},false),
+            SettingsPanelList:section,FormItem,TextInput,Select:props=>Setting({...props,type:"Select"},false),
             FormDivider:()=>element("div",{style:{height:1,backgroundColor:"var(--border-subtle)"}}),
             SettingsLabel:({label,children})=>element(FormTitle,null,label ?? children),
             TextScroller:section,Clickable:Button,Anchor:({href,children})=>element("a",{href},children)};
@@ -353,13 +394,15 @@ R"BDCFG(        const LibraryComponents={SettingsSaveItem,SettingsItem,Button,Fl
                     await this.onStart?.();
                 } catch (error) {
                     disconnect(this);
+                    releaseUtilities();
                     throw error;
                 }
             }
             async stop() {
                 refresh.delete(this);
                 if (!disconnect(this)) return;
-                await this.onStop?.();
+                try { await this.onStop?.(); }
+                finally { releaseUtilities(); }
             }
         }
         const PluginUtils={
@@ -393,6 +436,11 @@ R"BDCFG(        // Basic editor labels only. Unknown identifiers must fail a
         const LanguageUtils={
             LanguageStrings,LanguageStringsCheck:available(LanguageStrings),
             LibraryStrings,LibraryStringsCheck:available(LibraryStrings),
+            LibraryStringsFormat(key,...args) {
+                if (key==="add_to") return "Add to "+String(args[0]??"");
+                const text=LibraryStrings[key];
+                return typeof text==="string" ? text.replace(/%s/g,()=>String(args.shift()??"")) : text;
+            },
             getLanguage:()=>({id:"en",name:"English"}),
             getName:locale=>String(locale?.name ?? locale?.nativeName ?? locale?.id ?? locale ?? "")
         };
@@ -444,13 +492,30 @@ R"BDCFG(        // Basic editor labels only. Unknown identifiers must fail a
             }
         });
         const library={
-            PluginUtils, LibraryComponents, DataUtils, ContextMenuUtils,
+            PluginUtils, LibraryComponents, DataUtils, ContextMenuUtils, PatchUtils,
+            SlateUtils:{toRichValue:value=>editor().toRichValue(value),toTextValue},
+            LibraryStores:{SlowmodeStore:{getSlowmodeCooldownGuess(id) {
+                if (editor()?.ownsTextArea(id)) return 0;
+                throw Error("Only a local preview has a known cooldown.");
+            }}},
             DiscordUtils:{openLink:url=>window.open(url,"_blank")},
             BDUtils:{isPluginEnabled:name=>BdApi.Plugins.isEnabled(name)},
-            StringUtils:{upperCaseFirstChar:s=>s.charAt(0).toUpperCase()+s.slice(1)},
+            StringUtils:{
+                upperCaseFirstChar:s=>s.charAt(0).toUpperCase()+s.slice(1),
+                regEscape:s=>typeof s==="string" && s.replace(/[-/\\^$*+?.()|[\]{}]/g,"\\$&"),
+                insertNRST:s=>typeof s==="string" && s.replace(/\\([rnts])/g,(whole,c)=>
+                    ({r:"\r",n:"\n",t:"\t",s:" "})[c]??whole),
+                equalCase(match,value) {
+                    if (typeof match!=="string" || typeof value!=="string") return "";
+                    const first=match.charAt(0);
+                    if (first.toLowerCase()===first.toUpperCase()) return value;
+                    const char=value.charAt(0);
+                    return (first===first.toUpperCase()?char.toUpperCase():char.toLowerCase())+value.slice(1);
+                }
+            },
             NotificationUtils:{toast:(text,options)=>UI.showToast(text,options)},
-            DOMUtils:{formatClassName:(...args)=>args.flat().filter(Boolean).join(" ")},
-            DiscordConstants:{MenuItemColors:{DEFAULT:"default",DANGER:"danger"},Colors:Object.freeze({
+            DOMUtils,TimeUtils,
+            DiscordConstants:{ChannelTextAreaTypes:{NORMAL:"normal",SIDEBAR:"sidebar",EDIT:"edit"},MenuItemColors:{DEFAULT:"default",DANGER:"danger"},Colors:Object.freeze({
                 RED:"#ed4245",GREEN:"#57f287",YELLOW:"#fee75c",BLURPLE:"#5865f2",
                 WHITE:"#ffffff",BLACK:"#000000",SPOTIFY:"#1db954"
             })},
@@ -460,10 +525,15 @@ R"BDCFG(        // Basic editor labels only. Unknown identifiers must fail a
                 sum:a=>a.reduce((total,value)=>total+Number(value),0),
                 remove(a,value) { const index=a.indexOf(value); if (index!==-1) a.splice(index,1); return a; }
             },
-            ReactUtils:{createElement:element,createRef:React.createRef,
+            ReactUtils:{createElement:element,createRef:React.createRef,Fragment:React.Fragment,
+                isValidElement:React.isValidElement,
+                findParent:(root,query)=>findElement(root,query,true),
+                findChild:(root,query)=>findElement(root,query,false),
+                getInstance:node=>BdApi.ReactUtils.getInternalInstance(node),
+                findOwner:(node,query)=>BdApi.ReactUtils.getOwnerInstance(node,query),
                 forceUpdate(component) {
                     if (plugins.has(component)) refresh.get(component)?.();
-                    else if (component instanceof React.Component) component.forceUpdate();
+                    else if (typeof component?.forceUpdate==="function") component.forceUpdate();
                 }},
             LanguageUtils,ObjectUtils,
             ModalUtils:{open:openDialog,confirm:(plugin,body,onConfirm)=>UI.showConfirmationModal(owned(plugin).name,body,{onConfirm})},

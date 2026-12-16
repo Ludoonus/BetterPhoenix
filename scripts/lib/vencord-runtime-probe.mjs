@@ -5,7 +5,7 @@
 import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const conditional = new Set(['draft', 'shortcut', 'voice', 'toolbar']);
+const conditional = new Set(['draft', 'registered', 'shortcut', 'voice', 'toolbar']);
 
 export function userpluginReport(entries, standalone, framework, folders) {
   function parse(output) {

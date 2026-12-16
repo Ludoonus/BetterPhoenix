@@ -32,6 +32,19 @@ R"flex(
         // Stable sort keeps equal-ranked children in document order.
         children.sort((a,b)=>position(a)-position(b));
     }
+    // Return null when normal alignment still applies. Automatic margins
+    // consume only the remaining positive space after track/flex sizing.
+    function autoOffset(first,last,free) {
+        if (first==="auto") return Math.max(0,free)/(last==="auto" ? 2 : 1);
+        return last==="auto" ? 0 : null;
+    }
+    function positioned(start,end,span,size,a,b,reverse=false) {
+        if (start!=null && end!=null) {
+            const offset=autoOffset(a,b,span-size-start-end);
+            if (offset!=null) return start+offset;
+        }
+        return end!=null && (start==null || reverse) ? span-size-end : start??0;
+    }
     function mainAxis(style,reverse) {
         const name=style["justify-content"];
         // Logical start and end stay fixed when the main axis reverses.
@@ -75,25 +88,32 @@ R"flex(
     function flexRows(item,flow,fixed,inside,height,pl,gap) {
         const s=item.style, wrap=s["flex-wrap"]==="wrap";
         const reversed=s["flex-direction"]==="row-reverse";
+        const fromRight=reversed!==item.rtl;
         if (!flow.length || (!wrap && !item.flexIntrinsic && !flow.some(({style:c})=>
-            c["flex-grow"]!=null || c["flex-shrink"]!=null || c["flex-basis"]!=null))) return;
+            c["flex-grow"]!=null || c["flex-shrink"]!=null || c["flex-basis"]!=null ||
+            c["margin-left"]==="auto" || c["margin-right"]==="auto"))) return;
         const lines=[];
         let line=[],extent=0,used=0;
         const gy=pixels(s["row-gap"]??s.gap,item.fs,inside);
         const finish=()=>{
             flexLine(line,inside-extent);
-            let wide=0,tall=0;
+            let wide=0,tall=0,auto=0;
             for (const entry of line) {
                 const c=entry.item;
                 layout(c,inside,height,undefined,entry.width);
                 wide+=c.outerW;
+                auto+=+(c.style["margin-left"]==="auto") + +(c.style["margin-right"]==="auto");
                 tall=Math.max(tall,c.outerH);
             }
             wide+=gap*(line.length-1);
-            const [left,extra]=distributeSpace(mainAxis(s,reversed),inside-wide,line.length);
+            const free=inside-wide;
+            const share=auto ? Math.max(0,free)/auto : 0;
+            const [left,extra]=distributeSpace(mainAxis(s,reversed),share ? 0 : free,line.length);
             let offset=left;
             for (const {item:c} of line) {
-                c.x+=pl+(reversed ? inside-offset-c.outerW : offset);
+                if (share && c.style[fromRight ? "margin-right" : "margin-left"]==="auto") offset+=share;
+                c.x+=pl+(fromRight ? inside-offset-c.outerW : offset);
+                if (share && c.style[fromRight ? "margin-left" : "margin-right"]==="auto") offset+=share;
                 offset+=c.outerW+gap+extra;
             }
             if (lines.length) used+=gy;
@@ -149,6 +169,8 @@ R"flex(
         const self=c.style["align-self"];
         const align=!self || self==="auto" ? parent["align-items"] : self;
         const amount=height-c.outerH;
+        const auto=autoOffset(c.style["margin-top"],c.style["margin-bottom"],amount);
+        if (auto!=null) { c.y+=auto; return; }
         if (align==="center") c.y+=amount/2;
         if (align==="end" || align==="flex-end") c.y+=amount;
         if (align==="stretch") stretchCell(c,amount,height);

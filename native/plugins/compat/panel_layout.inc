@@ -184,8 +184,40 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage,nativeFilter) => {
 #include "panel_border.inc"
 #include "panel_shadow.inc"
 #include "panel_background.inc"
-R"panel(    function declarations(entries) {
+R"panel(    // Horizontal writing mode. A logical rule and a physical rule must
+    // compete for the same longhand, even across !important and inline CSS.
+    // Only declarations using the inline axis need a second expansion.
+    function axisEdges(axis,rtl) {
+        return axis==="block" ? [0,2] : rtl ? [1,3] : [3,1];
+    }
+    function splitEdges(raw,count) {
+        if (!raw) return [];
+        const words=sideLengths(raw);
+        if (!words.length || words.length>count) return [];
+        const [t,r=t,b=t,l=r]=words;
+        return [t,r,b,l];
+    }
+    function setOffsets(style,name,value,rtl) {
+        const match=/^(margin|padding|inset)(?:-(inline|block)(?:-(start|end))?)?$/.exec(name);
+        if (!match) return false;
+        const [,type,axis,part]=match;
+        const edges=axis ? axisEdges(axis,rtl) : [0,1,2,3];
+        const count=part ? 1 : edges.length;
+        // var(--gap) may expand to a complete pair/list. Reserve the cascade
+        // slot for each side before resolving that element's variables.
+        const defer=count>1 && value.includes("var(");
+        const words=defer ? null : splitEdges(value,count);
+        for (let i=0;i<edges.length;i++) {
+            if (part && i!==+(part==="end")) continue;
+            const key=(type==="inset" ? "" : type+"-")+sides[edges[i]];
+            if (defer) style[key]={offsets:value,count,i};
+            else if (words.length) style[key]=words[part ? 0 : i];
+        }
+        return true;
+    }
+    function declarations(entries,rtl=false) {
         const normal=Object.create(null), important=Object.create(null);
+        let directional=false;
         for (let [name, value] of entries) {
             if (value == null) continue;
             name = name.trim();
@@ -194,7 +226,13 @@ R"panel(    function declarations(entries) {
             value = String(value).trim();
             const result=/!important$/i.test(value) ? important : normal;
             value=value.replace(/\s*!important$/i,"");
-            if (name.startsWith("border") && setBorder(result,name,value)) continue;
+            if (name.endsWith("-size")) {
+                const size=/^((?:min-|max-)?)(inline|block)-size$/.exec(name);
+                if (size) name=size[1]+(size[2]==="inline" ? "width" : "height");
+            }
+            if (name.includes("-inline") || name.startsWith("border-start-") || name.startsWith("border-end-"))
+                directional=true;
+            if ((name.startsWith("border") || name.startsWith("outline")) && setBorder(result,name,value,rtl)) continue;
             if ((name==="box-shadow" || name==="text-shadow") && !value.includes("var(") &&
                 !shadowParts(value,name==="text-shadow")) continue;
             if (name==="flex" && !value.includes("var(")) { flexDeclaration(result,value); continue; }
@@ -214,30 +252,19 @@ R"panel(    function declarations(entries) {
                 } else Object.assign(result,backgroundParts(value));
                 continue;
             }
-            if (name === "margin" || name === "padding") {
-                const lengths=sideLengths(value);
-                if (!lengths.length || lengths.length>4) continue;
-                const [t, r=t, b=t, l=r] = lengths;
-                sides.forEach((side, i) => result[name + "-" + side] = [t,r,b,l][i]);
-            } else if (name==="gap") {
+            if ((name.startsWith("margin") || name.startsWith("padding") || name.startsWith("inset")) &&
+                setOffsets(result,name,value,rtl)) continue;
+            if (name==="gap") {
                 const lengths=sideLengths(value);
                 if (!lengths.length || lengths.length>2) continue;
                 const [row,col=row]=lengths;
                 result["row-gap"]=row;
                 result["column-gap"]=col;
-            } else if (/^(margin|padding)-(inline|block)(?:-(start|end))?$/.test(name)) {
-                // Native panels currently use horizontal, left-to-right flow.
-                // Resolve before merging so physical and logical declarations
-                // share the same source-order and !important slots.
-                const lengths=sideLengths(value);
-                const [side,axis,part]=name.split("-");
-                if (!lengths.length || lengths.length>(part?1:2)) continue;
-                const [a,b=a]=lengths;
-                if (part!=="end") result[side+(axis==="inline"?"-left":"-top")]=a;
-                if (part!=="start") result[side+(axis==="inline"?"-right":"-bottom")]=b;
             } else result[name] = value;
         }
-        return {normal, important:Reflect.ownKeys(important).length ? important : null};
+        const props={normal, important:Reflect.ownKeys(important).length ? important : null};
+        if (!rtl && directional) props.rtl=declarations(entries,true);
+        return props;
     }
 )panel"
 #include "media_queries.inc"
@@ -468,7 +495,7 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
     function wrap(item,text,width,intrinsic=false) {
         // Request the advance without the per-run ink margin. All ASCII
         // tokens of the same font share one measurement rounded up by GDI+.
-        if (item.mono && /^[\x20-\x7e]+$/.test(text)) {
+        if (item.mono && !item.tracking && /^[\x20-\x7e]+$/.test(text)) {
             const sample=measureRun(item,"M".repeat(16),2048,true,true);
             if (sample>0) {
                 const natural=sample*text.length/16;
@@ -479,10 +506,10 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
         return measureRun(item,text,width,intrinsic);
     }
     function measureRun(item,text,width,intrinsic,advance=false) {
-        const key=[!!dialog,intrinsic,advance,width,item.fs,item.weight,item.face,item.mono,item.italic,text].join("|");
+        const key=[!!dialog,intrinsic,advance,width,item.fs,item.weight,item.face,item.mono,item.italic,item.tracking,text].join("|");
         if (textHeights.has(key)) return textHeights.get(key);
         if (++measures>32) return;
-        const height=wrappedHeight(text,width,item.fs,item.mono,item.weight>=600,intrinsic,!!dialog,advance,item.face,item.italic);
+        const height=wrappedHeight(text,width,item.fs,item.mono,item.weight>=600,intrinsic,!!dialog,advance,item.face,item.italic,item.tracking??0);
         if (textHeights.size>=64) textHeights.delete(textHeights.keys().next().value);
         textHeights.set(key,height);
         return height;
@@ -507,7 +534,7 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
 #include "panel_keyframes.inc"
 #include "panel_date.inc"
 #include "panel_generated.inc"
-R"panel(    const hostText=new Set(["color","font-family","font-size","font-weight","font-style","line-height","text-align","text-transform","text-shadow"]);
+R"panel(    const hostText=new Set(["color","font-family","font-size","font-weight","font-style","line-height","letter-spacing","text-align","text-transform","text-shadow"]);
     // Only rules that match through the virtual host class are restricted
     // to inherited styling. Preserve the plugin's own layout and inline CSS.
     // Host backgrounds are already painted once by the native base below.
@@ -520,6 +547,14 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         const base=parent?.fs ?? 16;
         const face=typeface(style,vars,tag,parent);
         to.fs=Math.max(1,Math.min(128,pixels(style["font-size"],base,base,base)));
+        // Relative spacing inherits as a computed length, even if a child
+        // changes its own font size. Keep ordinary runs on the GDI+ path.
+        const gap=style["letter-spacing"];
+        if (gap==null || gap==="inherit" || gap==="unset") {
+            if (parent?.tracking) to.tracking=parent.tracking;
+        } else if (gap!=="normal" && !gap.includes("%")) {
+            to.tracking=Math.max(-64,Math.min(64,pixels(gap,to.fs,0)));
+        }
         // A unitless line height is inherited as a factor. Percentages
         // and relative lengths resolve once, against the declaring font.
         const height=style["line-height"];
@@ -612,10 +647,15 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
         return text;
     }
 )panel"
-R"panel(    function tree(node, parent, depth, budget, generated) {
+R"panel(    function tree(node, parent, depth, budget, generated,flowDirection) {
         if (depth>48 || --budget.nodes<0) throw Error("Panel tree limit");
         if (hiddenNode(node)) return;
         const style = generated ?? Object.create(parent?.vars ?? defaults);
+        const dir=node.props?.dir ?? node.dir;
+        const inheritedRTL=!!parent?.rtl;
+        const defaultRTL=dir==="rtl" || (dir!=="ltr" && inheritedRTL);
+        const useRTL=flowDirection ?? defaultRTL;
+        let directional=false;
         if (node.tagName==="SVG" || node.tagName==="IMG" || node.tagName==="CANVAS") for (const dim of ["width","height"]) {
             const value=node.tagName==="CANVAS" ? node[dim] : node.props?.[dim] ?? (node.tagName==="IMG" ? node[Symbol.for("betterphoenix.imageAttribute")]?.(dim) : null);
             if (value!=null) style[dim]=String(value);
@@ -646,12 +686,16 @@ R"panel(    function tree(node, parent, depth, budget, generated) {
                 continue;
             }
             const host=slot && !matcher.withoutSlot(r,node);
-            assignRule(style,r.props.normal,host);
-            if (r.props.important) assignRule(priority ??= Object.create(null),r.props.important,host);
+            const props=useRTL && r.props.rtl || r.props;
+            if (r.props.rtl) directional=true;
+            assignRule(style,props.normal,host);
+            if (props.important) assignRule(priority ??= Object.create(null),props.important,host);
         }
         const entries=Object.entries(node[inlineStyleKey]??node.style??{});
         if (entries.length) {
-            const inline=declarations(entries);
+            const props=declarations(entries);
+            const inline=useRTL && props.rtl || props;
+            if (props.rtl) directional=true;
             Object.assign(style,inline.normal,priority,inline.important);
         } else if (priority) Object.assign(style,priority);
         // A personal choice wins on the root only. Local variables on
@@ -670,16 +714,24 @@ R"panel(    function tree(node, parent, depth, budget, generated) {
                 if (peer && !Object.hasOwn(style,peer)) vars[peer]=value;
             } else style[k] = computedValue(style,k);
         }
-        const item = {node,style,vars,tag:node.tagName,props:node.props||node,children:[],order:-budget.nodes,
+        const rtl=style.direction==="rtl" || (style.direction!=="ltr" &&
+            (style.direction==="inherit" ? inheritedRTL : defaultRTL));
+        // A local override can follow the very property that depends on
+        // it. Reapply only this node, once, before creating any children.
+        if (directional && rtl!==useRTL && flowDirection==null) {
+            budget.nodes++;
+            return tree(node,parent,depth,budget,generated,rtl);
+        }
+        const alignText=style["text-align"] ?? parent?.alignText ?? "start";
+        const item = {node,style,vars,rtl,alignText,tag:node.tagName,props:node.props||node,children:[],order:-budget.nodes,
             pointer:style["pointer-events"] ?? parent?.pointer,
             cursor:style.cursor ?? parent?.cursor,
             accent:style["accent-color"] ?? parent?.accent,
             wrapMode:style["text-wrap-mode"] ?? parent?.wrapMode,
             hidden:style.visibility==="hidden" || (style.visibility!=="visible" && parent?.hidden),
             inert:parent?.inert || !!(node.props||node).inert,
-            align:style["text-align"]==="center" ? 1 :
-                style["text-align"]==="right" || style["text-align"]==="end" ? 2 :
-                style["text-align"]==="left" || style["text-align"]==="start" ? 0 : parent?.align ?? 0};
+            align:alignText==="center" ? 1 : alignText==="right" ? 2 :
+                alignText==="left" ? 0 : (alignText==="start")===rtl ? 2 : 0};
         textStyle(item,style,vars,item.tag,parent);
         item.transform=style["text-transform"] ?? parent?.transform;
         inheritVector(item,parent?.vector);
@@ -839,7 +891,8 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         }
         for (const r of rows) r.columns=widths;
     }
-    function layout(item, width, height, stretch, cellWidth) {
+)panel"
+R"panel(    function layout(item, width, height, stretch, cellWidth) {
         const {node,tag,style:s,fs,children,props}=item;
         const px=(v,basis=width,fallback=0)=>pixels(v,fs,basis,fallback);
         const [mt,mr,mb,ml]=sides.map(k=>px(s["margin-"+k]));
@@ -848,9 +901,10 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         const flex=s.display==="flex" || s.display==="inline-flex";
         const grid=s.display==="grid" || s.display==="inline-grid";
         const direction=s["flex-direction"];
-        const reverse=flex && (direction==="row-reverse" || direction==="column-reverse");
+        const reversed=flex && (direction==="row-reverse" || direction==="column-reverse");
         const row=flex ? direction!=="column" && direction!=="column-reverse" :
             !grid && (!!item.columns || (children.length>0 && children.every(inlineChild)));
+        const reverse=reversed!==(row && item.rtl);
         const gap=px(s[row?"column-gap":"row-gap"]??s.gap??props.gap?.toString());
         let text=item.run;
         const img=tag==="IMG"||tag==="SVG"||tag==="CANVAS";
@@ -937,7 +991,7 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         const auto=fixed.filter(x=>x<0).length;
         let offset=0, stepGap=gap;
         if (row && !auto && flow.length) {
-            const spacePair=distributeSpace(mainAxis(s,reverse),space,flow.length);
+            const spacePair=distributeSpace(mainAxis(s,reversed),space,flow.length);
             offset=spacePair[0];
             stepGap+=spacePair[1];
         }
@@ -945,7 +999,7 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         const lineHeight=glyph.lineScale!=null ? Math.ceil(glyph.fs*glyph.lineScale) : glyph.lineSize;
         let used=text ? lineHeight??Math.ceil(glyph.fs*1.3) : range ? 24 : 0;
         if (text && !h && (lineHeight!=null || item.inlineRun || item.wrapMode==="wrap") &&
-            !s["text-overflow"] && item.wrapMode!=="nowrap" && wrappedHeight) {
+            s["text-overflow"]!=="ellipsis" && item.wrapMode!=="nowrap" && wrappedHeight) {
             const measured=wrap(item.hint||item,text,inside);
             if (measured) {
                 item.wrap=true;
@@ -955,9 +1009,10 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         // A flex container's direct text is an anonymous flex item. Its
         // position follows the main axis even when text-align is start.
         if (flex && row && text && !flow.length) {
-            const alignment=mainAxis(s,reverse);
+            const alignment=mainAxis(s,reversed);
             if (alignment==="center") item.align=1;
             else if (reverse!==["end","flex-end"].includes(alignment)) item.align=2;
+            else if (item.rtl) item.align=0;
         }
         const wrapInline=row && !flex && !item.columns && item.wrapMode!=="nowrap";
         let lineTop=0;
@@ -983,8 +1038,10 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
             // Keep physical margins and relative translations on their own
             // side. Only mirror the space allocated for the outer box.
             if (reverse && !row) c.flowOffset=c.y;
-            c.x+=pl+(row ? (reverse ? inside-offset-c.outerW : offset) : align==="center" ? (inside-c.outerW)/2 :
-                (align==="flex-end" || align==="end") ? inside-c.outerW : 0);
+            const remain=inside-c.outerW;
+            const cross=row ? null : autoOffset(c.style["margin-left"],c.style["margin-right"],remain);
+            c.x+=pl+(row ? (reverse ? remain-offset : offset) : cross ?? (align==="center" ? remain/2 :
+                (align==="flex-end" || align==="end")!==item.rtl ? remain : 0));
             c.y+=pt+(row?lineTop:offset);
             if (row) {
                 used=Math.max(used,lineTop+c.outerH);
@@ -999,13 +1056,25 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         h=Math.max(addH,boxLength(s["min-height"],fs,height,addH),
             Math.min(h,boxLength(s["max-height"],fs,height,addH,Infinity)));
         if (item.border) h=Math.max(h,pt+pb);
-        if(gridHeight==null && !row && flow.length && flow.at(-1).style["margin-top"]==="auto")
+        if (gridHeight==null && !flex && !row && flow.length && flow.at(-1).style["margin-top"]==="auto")
             flow.at(-1).y+=Math.max(0,h-pt-pb-used);
         if (lines) lines.place(pt,h-pt-pb);
         else if (row) for (const c of flow) alignRow(c,s,h-pt-pb);
-        else if (flex && flow.length && flow.at(-1).style["margin-top"]!=="auto") {
-            const [start,extra]=distributeSpace(mainAxis(s,reverse),h-pt-pb-used,flow.length);
-            if (start || extra) for (const [index,c] of flow.entries()) c.y+=start+index*extra;
+        else if (flex && flow.length) {
+            const free=h-pt-pb-used;
+            const count=flow.reduce((n,c)=>n + +(c.style["margin-top"]==="auto") +
+                +(c.style["margin-bottom"]==="auto"),0);
+            if (count && free>0) {
+                let extra=0;
+                for (const c of flow) {
+                    if (c.style[reverse ? "margin-bottom" : "margin-top"]==="auto") extra+=free/count;
+                    c.y+=extra;
+                    if (c.style[reverse ? "margin-top" : "margin-bottom"]==="auto") extra+=free/count;
+                }
+            } else {
+                const [start,extra]=distributeSpace(mainAxis(s,reverse),free,flow.length);
+                if (start || extra) for (const [index,c] of flow.entries()) c.y+=start+index*extra;
+            }
         }
         if (reverse && !row) for (const c of flow)
             c.y=h-pb-c.outerH-(c.y-pt-c.flowOffset)+c.flowOffset;
@@ -1031,8 +1100,10 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
                 if (measured>=0) extent=measured;
             }
             layout(c,extent,boxHeight,stretch);
-            c.x+=(item.border?.sizes[3]??0)+(left ?? (right==null ? 0 : boxWidth-c.outerW-right));
-            c.y+=(item.border?.sizes[0]??0)+(top ?? (bottom==null ? 0 : boxHeight-c.outerH-bottom));
+            c.x+=(item.border?.sizes[3]??0)+positioned(left,right,boxWidth,c.outerW,
+                cs["margin-left"],cs["margin-right"],item.rtl);
+            c.y+=(item.border?.sizes[0]??0)+positioned(top,bottom,boxHeight,c.outerH,
+                cs["margin-top"],cs["margin-bottom"]);
             if (cs.transform?.includes("translate(-50%")) {
                 if (!c.shift) { c.x-=c.w/2; c.y-=c.h/2; }
                 c.align=1;
@@ -1043,7 +1114,8 @@ R"panel(    // Resolve the grid once per table. Fixed and intrinsic columns rese
         let dx=shifted(shift,0,w);
         let dy=shifted(shift,2,h);
         if (s.position==="relative") {
-            dx+=s.left!=null && s.left!=="auto" ? px(s.left,width) : -px(s.right,width);
+            const fromRight=s.right!=null && s.right!=="auto" && (s.left==null || s.left==="auto" || item.rtl);
+            dx+=fromRight ? -px(s.right,width) : px(s.left,width);
             dy+=s.top!=null && s.top!=="auto" ? px(s.top,height) : -px(s.bottom,height);
         }
         Object.assign(item,{x:ml+dx,y:mt+dy,w,h,outerW:w+ml+mr,outerH:h+mt+mb,range,text});
@@ -1243,6 +1315,8 @@ R"panel(    function orderedChildren({children,style}) {
                 if (bounds[2]>0 && bounds[3]>0) {
                     const op=[1,...bounds,glyph.fg,text,glyph.fs,glyph.weight,glyph.mono?1:0,item.align||0,
                         glyph.underline?1:0,item.wrap?1:0,glyph.face,glyph.italic?1:0,(item.shift?.[4]||0)%360];
+                    if (glyph.tracking) op[17]=glyph.tracking;
+                    if (s["text-overflow"]==="clip") op[18]=1;
                     if (glyph.textShadows) shadeText(op,glyph.textShadows);
                     ops.push(op);
                 }
@@ -1251,6 +1325,7 @@ R"panel(    function orderedChildren({children,style}) {
                 legend={text:controlName(item),start:hits.length,box:{x,y,w,h,...visible,node,path,column,role:"",value:"",label:""}};
             drawChildren(item,x,y,ops,path,legend,dragId,!!dropArea,clip);
         }
+        if (s[outlineMark]) drawOutline(item,rect,radius,ops);
         // Opacity alone does not remove an element from pointer hit testing.
         if (group>=0) blend(ops,group,item.opacity);
         if(ops.length>4096) throw Error("Panel paint limit");
@@ -1511,17 +1586,22 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
                 passive=true;
                 break;
             }
+            const provided=value=>value && value!=="auto";
             if ((s.position==="absolute" || s.position==="fixed") &&
-                (s.left || s.right) && (s.top || s.bottom)) {
+                (provided(s.left) || provided(s.right)) && (provided(s.top) || provided(s.bottom))) {
                 const w=window.innerWidth, h=window.innerHeight;
                 root=child;
-                layout(root,w,h);
-                // Match the bitmap extent below. Rounding an origin against
-                // the fractional box first can put the right or bottom edge
-                // one pixel beyond its inset when text wraps.
+                const inset=(value,span)=>provided(value) ? pixels(value,root.fs,span) : null;
+                const left=inset(s.left,w),right=inset(s.right,w);
+                const top=inset(s.top,h),bottom=inset(s.bottom,h);
+                const width=left!=null && right!=null && (!s.width || s.width==="auto")
+                    ? Math.max(0,w-left-right) : w;
+                const height=top!=null && bottom!=null ? Math.max(0,h-top-bottom) : undefined;
+                layout(root,width,h,height);
+                // Use the rounded bitmap extent for right and bottom anchors.
                 const boxWidth=Math.ceil(root.outerW), boxHeight=Math.ceil(root.outerH);
-                const x=s.left ? pixels(s.left,root.fs,w) : w-boxWidth-pixels(s.right,root.fs,w);
-                const y=s.top ? pixels(s.top,root.fs,h) : h-boxHeight-pixels(s.bottom,root.fs,h);
+                const x=positioned(left,right,w,boxWidth,s["margin-left"],s["margin-right"],root.rtl);
+                const y=positioned(top,bottom,h,boxHeight,s["margin-top"],s["margin-bottom"]);
                 placement=[boxWidth,Math.round(x),Math.round(y)];
                 break;
             }

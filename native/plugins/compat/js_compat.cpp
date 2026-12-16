@@ -4456,6 +4456,9 @@ std::string JsCompatRuntime::commandView(const std::string& request) {
     std::wstring error;
     panel::Value result(ctx,i->settle(JS_Call(ctx,handler.v,JS_UNDEFINED,1,&data.v),error,true));
     i->panelDirty=true;
+    // A command can open or replace a dialog while its worker is idle.
+    // Queue one input frame, just as for a click in an existing panel.
+    i->requestInputFrame();
     if (JS_IsException(result.v)) {
         // A rejected or stalled command may have run. Never replay it, and
         // retire its local result sink before accepting another invocation.

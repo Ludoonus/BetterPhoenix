@@ -682,6 +682,53 @@ module.exports = class extends Plugin {
         if (findItem(tree,{id:"replacement"})[1]!==0 || !row[0].props.dontCloseOnAction) throw Error("Menu edit");
         const recursive=[]; recursive.push(recursive);
         if (findItem(recursive,{id})[1]!==-1) throw Error("Menu recursion");
+        const {DOMUtils:D,ReactUtils:R,TimeUtils:T,SlateUtils:S}=Library;
+        function Row() {}
+        Row.displayName="Entry";
+        const target=R.createElement(Row,{className:"row blue",checked:false,key:"marker"});
+        const model={props:{children:[recursive,{props:{children:target}}]}};
+        const query={props:[["className","blue"],"checked"]};
+        if (R.findChild(model,query)!==target || R.findChild(model,{key:"marker"})!==target ||
+            R.findChild(model,{name:["Entry","Unknown"],all:true}).length!==1 ||
+            R.findChild(model,{filter:n=>n===target,depth:1})!==null ||
+            R.findParent(model,{type:Row})[1]!==0) throw Error("Component lookup");
+        const [parts,idx]=R.findParent(model,query);
+        parts.splice(idx,1,first);
+        if (R.findChild(model,query) || R.findChild(model,{filter:n=>n===first})!==first)
+            throw Error("Component replacement");
+        if (S.toTextValue(S.toRichValue("one\n\nthree"))!=="one\n\nthree" || S.toTextValue(recursive)!=="" ||
+                    S.toTextValue(new Array(4097))!=="" || S.toTextValue([{children:new Array(4097)},{text:"after"}])!=="")
+            throw Error("Rich text");
+        const root=D.create('<div class="sheet"><span>content</span><em></em></div>');
+        document.body.appendChild(root);
+        const label=root.querySelector("span");
+        D.addClass(label,"first second");
+        if (!D.containsClass(label,"second") || D.getParent(".sheet",label)!==root)
+            throw Error("Node lookup");
+        label.style.display="flex";
+        D.hide(label); D.hide(label); D.show(label);
+        D.removeClassFromDOM("first");
+        if (D.containsClass(label,"first") || label.style.display!=="flex") throw Error("Node restoration");
+        D.remove(root.querySelectorAll("em"),label);
+        if (root.querySelector("em") || label.isConnected) throw Error("Child removal");
+        D.remove(".sheet");
+        if (root.isConnected) throw Error("Root removal");
+        D.appendLocalStyle("scope",".sheet { color: red; }");
+        if (!document.getElementById("library-style-scope")) throw Error("Style insertion");
+        globalThis.pulses=[];
+        globalThis.stale=false;
+        const delayed=T.timeout((id,token)=>pulses.push(token),2,"ok");
+        delayed.pause();
+        delayed.resume();
+        const cancelled=T.timeout(()=>{globalThis.stale=true},1);
+        cancelled.pause();
+        T.clear([cancelled]);
+        cancelled.resume();
+        T.interval((id,n,token)=>{pulses.push(token+n); T.clear(id)},2,"tick");
+        globalThis.paused=T.timeout(()=>{globalThis.stale=true},3);
+        paused.pause();
+        if (T.suppress(()=>{throw Error("expected")},null,{ignoreErrors:true})()!==undefined)
+            throw Error("Guarded callback");
         globalThis.started=(globalThis.started||0)+1;
     }
     onTextContextMenu() {}
@@ -697,10 +744,60 @@ module.exports = class extends Plugin {
             worker.lastError().find(L"component patches")==std::wstring::npos ||
             worker.debugRun("delete activeInstance.modulePatches; !globalThis.started")!="true") return false;
         for (int i=0;i<2;++i) {
-            if (!worker.invokeLifecycle("start") || !registered ||
-                !worker.invokeLifecycle("stop") || registered) return false;
+            if (!worker.invokeLifecycle("start") || !registered || !pumpPanel(worker,30)) {
+                std::printf("FAIL library helpers start %.160ls\n",worker.lastError().c_str());
+                return false;
+            }
+            worker.tick();
+            // One action stays registered after its sibling field patch
+            // is removed. Neither the old editor nor a queued update may
+            // change the still-open draft through a retained callback.
+            if (worker.debugRun(R"JS((() => {
+                const fields=BdApi.Webpack.getByKeys("ChannelTextAreaContainer","ChannelTextAreaEditor");
+                globalThis.dropEditor=BdApi.Patcher.before("FieldTrial",fields,"ChannelTextAreaEditor",
+                    (_,args)=>{globalThis.oldOnChange=args[0].onChange});
+                return typeof dropEditor==="function";
+            })())JS")!="true") { std::puts("FAIL field patch registration"); return false; }
+            const auto opened=worker.commandView(R"({"openDraft":true,"reviewedText":"retained"})");
+            if (opened.find("\"dialog\":true")==opened.npos || !pumpPanel(worker,50) ||
+                worker.debugRun(R"JS(typeof oldOnChange==="function" && !!document.bpDialog)JS")!="true") {
+                std::puts("FAIL field patch rendering");
+                return false;
+            }
+            if (worker.debugRun("dropEditor();oldOnChange(null,'immediate');BdApi.Patcher.getPatchesByCaller('FieldTrial').length===0")!="true") {
+                std::puts("FAIL removing field patch");
+                return false;
+            }
+            worker.tick();
+            if (!registered || !pumpPanel(worker,50)) { std::puts("FAIL missing menu after removing patch"); return false; }
+            const auto fieldState=[&] { return worker.debugRun(R"JS((() => {
+                const field=document.bpDialog?.querySelector("textarea");
+                return JSON.stringify([field?.value,field?.props.value,field===document.bpEditorPreview?.field]);
+            })())JS"); };
+            const auto before=fieldState();
+            if (worker.debugRun("oldOnChange(null,'stale');true")!="true" || !pumpPanel(worker,35)) {
+                std::puts("FAIL running retired edit callback");
+                return false;
+            }
+            const auto after=fieldState();
+            if (before!=R"(["retained","retained",true])" || after!=before) {
+                std::printf("FAIL retired patch before %.48s after %.48s\n",before.c_str(),after.c_str());
+                return false;
+            }
+            dialogKey(worker,VK_ESCAPE);
+            if (!pumpPanel(worker,35) || worker.keyboardPanel()) return false;
+            if (worker.debugRun("!stale && pulses.sort().join()==='ok,tick0'")!="true" ||
+                worker.debugRun(R"JS(
+                    BDFDB_Global.PluginUtils.buildPlugin({})[1].TimeUtils.interval(()=>{globalThis.stale=true},10);
+                    true
+                )JS")!="true" || !worker.invokeLifecycle("stop") || registered ||
+                worker.debugRun("paused.resume(); !document.getElementById('library-style-scope')")!="true" ||
+                !pumpPanel(worker,30)) return false;
+            worker.tick();
+            if (worker.debugRun("!stale")!="true") return false;
         }
         if (worker.debugRun("started===2 && stopped===2")!="true") return false;
+        std::puts("PASS shared library helpers, React child lists, DOM ownership, retired field patches, timers and repeat cleanup");
         worker.stop();
     }
     const auto source=workspace/L"Sections.plugin.js";

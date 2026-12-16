@@ -536,6 +536,15 @@ inline bool borderValue(std::string_view key,std::string_view input,unsigned dep
     if (input.empty() || input.size()>512 || depth>12) return false;
     std::string_view property=key;
     bool side=false;
+    const bool axis=property.starts_with("border-inline") || property.starts_with("border-block");
+    if (axis) {
+        property.remove_prefix(property.starts_with("border-inline") ? 13 : 12);
+        if (property.starts_with("-start") || property.starts_with("-end")) {
+            property.remove_prefix(property.starts_with("-start") ? 6 : 4);
+            side=true;
+        }
+    }
+    if (axis && !property.empty() && !property.starts_with('-')) return false;
     for (const auto edge:{"border-top","border-right","border-bottom","border-left"}) {
         const auto prefix=std::string_view(edge);
         if (!property.starts_with(prefix)) continue;
@@ -543,7 +552,11 @@ inline bool borderValue(std::string_view key,std::string_view input,unsigned dep
         side=true;
         break;
     }
-    if (!side) {
+    const bool outline=property.starts_with("outline");
+    if (outline) {
+        property.remove_prefix(7);
+        side=true; // One outline, never four independent sides.
+    } else if (!side && !axis) {
         if (!property.starts_with("border")) return false;
         property.remove_prefix(6);
     }
@@ -551,7 +564,7 @@ inline bool borderValue(std::string_view key,std::string_view input,unsigned dep
     if (!group && property!="-width" && property!="-style" && property!="-color") return false;
     unsigned count=0,seen=0;
     while (!input.empty()) {
-        if (++count>(group ? 3u : side ? 1u : 4u)) return false;
+        if (++count>(group ? 3u : side ? 1u : axis ? 2u : 4u)) return false;
         const auto before=input;
         auto token=bp::css::originToken(input);
         if (token.empty()) {
@@ -568,7 +581,7 @@ inline bool borderValue(std::string_view key,std::string_view input,unsigned dep
         }
         unsigned kind{};
         const auto word=phoenix_theme::LowerAscii(std::string(token));
-        if (word=="none" || word=="hidden" || word=="solid") kind=1;
+        if (word=="none" || (!outline && word=="hidden") || word=="solid") kind=1;
         else if (word=="thin" || word=="medium" || word=="thick" ||
             (!word.starts_with('-') && !word.ends_with('%') && length(word))) kind=2;
         else if (word=="currentcolor" || !color(std::string(token),depth+1).empty()) kind=4;
@@ -831,6 +844,18 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     if (key=="fill-rule") return text=="nonzero" || text=="evenodd" ? text : "";
     if (key=="display") return text=="block" || text=="inline-block" || text=="inline" ||
         text=="flex" || text=="inline-flex" || text=="grid" || text=="inline-grid" || text=="none" ? text : "";
+    // Horizontal writing mode. Keep logical keys in the stylesheet so
+    // each panel element can resolve them using its own inherited direction.
+    if (key=="direction") return text=="ltr" || text=="rtl" || text=="inherit" ? text : "";
+    if (key=="inset" || key=="inset-inline" || key=="inset-block")
+        return LengthReader(text).list(key=="inset" ? 4 : 2,true,false,true) ? text : "";
+    if (key=="inset-inline-start" || key=="inset-inline-end" ||
+        key=="inset-block-start" || key=="inset-block-end")
+        return LengthReader(text).list(1,true,false,true) ? text : "";
+    if (key=="inline-size" || key=="block-size" || key=="min-inline-size" ||
+        key=="min-block-size" || key=="max-inline-size" || key=="max-block-size")
+        return (text=="auto" && (key=="inline-size" || key=="block-size")) ||
+            LengthReader(text).list(1,false) ? text : "";
     if (key=="flex-direction") return text=="row" || text=="column" ||
         text=="row-reverse" || text=="column-reverse" ? text : "";
     if (key=="flex-wrap") return text=="wrap" || text=="nowrap" ? text : "";
@@ -849,7 +874,7 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
         return (key=="flex-basis" && text=="auto") || LengthReader(text).list(1,false) ? text : "";
     if (key=="gap" || key=="margin-inline" || key=="margin-block" ||
         key=="padding-inline" || key=="padding-block")
-        return LengthReader(text).list(2,key.starts_with("margin")) ? text : "";
+        return LengthReader(text).list(2,key.starts_with("margin"),false,key.starts_with("margin")) ? text : "";
     if ((key=="background-size" || key=="background-position" || key=="background-repeat") &&
         text.starts_with("var(") && text.ends_with(')')) {
         const auto body=std::string_view(text).substr(4,text.size()-5);
@@ -877,9 +902,16 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
         return shadowValue(text,depth,false,key=="text-shadow") ? text : "";
     if (key=="border-radius") return cornerLengths(text) ? text : "";
     if (key=="border-top-left-radius" || key=="border-top-right-radius" ||
-        key=="border-bottom-left-radius" || key=="border-bottom-right-radius")
+        key=="border-bottom-left-radius" || key=="border-bottom-right-radius" ||
+        key=="border-start-start-radius" || key=="border-start-end-radius" ||
+        key=="border-end-start-radius" || key=="border-end-end-radius")
         return LengthReader(text).list(2,false) ? text : "";
-    if (key.starts_with("border")) return borderValue(key,text,depth) ? text : "";
+    if (key=="text-overflow") return text=="ellipsis" || text=="clip" ? text : "";
+    if (key=="letter-spacing" && (text=="normal" || text=="inherit" || text=="unset")) return text;
+    if (key=="outline-offset" || key=="letter-spacing")
+        return text.find('%')==text.npos && LengthReader(text).list() ? text : "";
+    if (key.starts_with("border") || key.starts_with("outline"))
+        return borderValue(key,text,depth) ? text : "";
     if (key=="top" || key=="right" || key=="bottom" || key=="left")
         return (text=="auto" || LengthReader(text).list()) ? text : "";
     if (key=="position") return text=="relative" || text=="absolute" || text=="static" ? text : "";
@@ -930,7 +962,7 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     const bool size=spacing || edge || logical || key=="width" || key=="height" || key=="font-size";
     const bool image=key=="background-image";
     if (!custom && !content && !ink && !vectorMetric && !image && !size && key!="font-weight") return {};
-    if (size) return LengthReader(text).list(spacing ? 4 : 1,key.starts_with("margin")) ? text : "";
+    if (size) return LengthReader(text).list(spacing ? 4 : 1,key.starts_with("margin"),false,key.starts_with("margin")) ? text : "";
     if (custom && (channels(text) || backgroundSize(text) || backgroundRepeat(text) ||
                    objectPosition(text,true))) return text;
     if (custom && text.find('(')!=text.npos && !text.starts_with("var(") && artworkFilter(text)) return text;

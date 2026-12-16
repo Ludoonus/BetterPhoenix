@@ -62,7 +62,7 @@ BetterPhoenix runs original plugin code in separate QuickJS workers. New install
 
 **BetterDiscord** · Open **Discover → Browse BetterDiscord** to filter by test result. Results follow the exact tested revision. A changed file shows as **Untested**.
 
-- Among [221 BetterDiscord plugins](docs/research/BETTERDISCORD_RUNTIME.tsv), 69 completed an ordinary start and stop. Five more showed a [local draft action](docs/LOCAL_PLUGINS.md#actions-on-a-selection). Seven registered a draft without showing a new action in the sample menus. **Settings controls** finds 88 tested editors. In [separate switch tests](docs/research/COMMUNITY_COVERAGE.md#test-a-setting), 40 plugins retained a change while off and 16 while running. The groups overlap.
+- Of [221 BetterDiscord plugins](docs/research/BETTERDISCORD_RUNTIME.tsv), 69 completed an ordinary start and stop. Seven more changed [local draft text or actions](docs/LOCAL_PLUGINS.md#actions-on-a-selection). Eight registered a draft with no observed change in the examples. **Settings controls** finds 88 tested editors. In [separate switch tests](docs/research/COMMUNITY_COVERAGE.md#test-a-setting), 40 plugins retained a change while off and 19 while running. The groups overlap.
 - Of [112 themes](docs/research/COMMUNITY_COVERAGE.tsv), 90 produced some local styles. Another 18 needed linked CSS. The compiler mapped colors in 96 themes and found 28 wallpaper sources. Of 108 translated stylesheets, 91 changed visible pixels on a native test form. See [how the checks work](docs/research/COMMUNITY_COVERAGE.md) for limits on visual coverage.
 
 **Vencord** · In [local import tests](docs/VENCORD_COMPAT.md#local-vencord-imports), all 168 intact plugin folders compiled to the same bytes as their repository counterparts with the shared files available. The table separates compilation from runtime behavior.
@@ -75,10 +75,11 @@ BetterPhoenix runs original plugin code in separate QuickJS workers. New install
 | Title bar buttons that need a [free slot](docs/LOCAL_PLUGINS.md#use-vencord-toolbox) | 1 / 168 |
 | Starts when a [voice control is visible](docs/LOCAL_PLUGINS.md#show-call-duration) | 1 / 168 |
 | Registered and removed a [keyboard listener](docs/LOCAL_PLUGINS.md#vencord-keyboard-listeners) | 2 / 168 |
-| Additional entries with a [local draft](docs/LOCAL_PLUGINS.md#use-a-local-draft) | 11 / 168 |
+| Additional entries with a [local draft](docs/LOCAL_PLUGINS.md#use-a-local-draft) | 14 / 168 |
+| Menu registration only | 3 / 168 |
 | Settings editors with controls, tested separately | 97 / 168 |
 
-The 39 successful start and stop cycles include 11 local drafts, two keyboard listeners, one voice panel and one title bar button. Individual actions still need a working Phoenix connection. [See each plugin’s result](docs/research/VENCORD_RUNTIME.tsv), [verified behavior](docs/IMPLEMENTATION_STATUS.md) and [compatibility goals](PLAN.md#what-counts-as-compatible).
+The 45 successful start and stop cycles include 14 local drafts, three menu registrations with no demonstrated action, two keyboard listeners, one voice panel and one title bar button. A draft works with text you provide. Live Discord features require a separate connection. [Check an individual plugin](docs/research/VENCORD_RUNTIME.tsv), [see verified actions](docs/IMPLEMENTATION_STATUS.md) or [read the compatibility goals](PLAN.md#what-counts-as-compatible).
 
 - [SpotifyControls](docs/LOCAL_PLUGINS.md#choose-a-music-source) uses the original component. [A local Windows player](docs/IMPLEMENTATION_STATUS.md#playlist-controls) confirmed pause, seek, resume, next, both Previous actions, shuffle and repeat. Real Spotify playback remains unverified. The panel can still cover channels or appear above voice controls [during a call](docs/VENCORD_COMPAT.md#placement-in-phoenix).
 - [Original settings](docs/LOCAL_PLUGINS.md#try-the-original-color-and-voice-editors) include [ClientTheme’s color picker](docs/GETTING_STARTED.md#use-an-original-plugin-to-change-colors) and VcNarrator’s voice list. [File prompts](docs/LOCAL_PLUGINS.md#share-files-with-a-plugin) tell you which plugin requested a file and what it will receive.

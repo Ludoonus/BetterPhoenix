@@ -116,8 +116,8 @@ inline const wchar_t* resultLabel(Result result) {
 inline const wchar_t* resultNote(Result result) {
     switch (result) {
         case Result::started: return L"Started and stopped in isolation. In-app features still need testing.";
-        case Result::draft: return L"Open draft, select text and right-click. A plugin item appeared in testing. Live Discord menus are separate.";
-        case Result::registered: return L"Registered a draft, but none of the sample selections showed a plugin action.";
+        case Result::draft: return L"Choose Open draft. This plugin changed typed text or added a right-click action in testing.";
+        case Result::registered: return L"The plugin registered a draft. No action or text change appeared in the test examples.";
         case Result::library: return L"The source mentions a library. Check its features separately.";
         case Result::waiting: return L"Started, then waited for a component or menu. Other actions may work.";
         case Result::failed: return L"This revision failed to load or start in the test.";
