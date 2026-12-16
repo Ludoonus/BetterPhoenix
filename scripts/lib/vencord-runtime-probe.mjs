@@ -2,10 +2,62 @@
 // Called only on explicit request, after verifying the repository digest.
 // Entry evaluation and start/stop have separate outcomes. A successful
 // lifecycle alone says nothing about a plugin's effect on a real client.
-import { readFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const conditional = new Set(['draft', 'shortcut', 'voice', 'toolbar']);
+
+export function userpluginReport(entries, standalone, framework, folders) {
+  function parse(output) {
+    const seen = new Set(), compiled = new Set();
+    for (const line of output.trimEnd().split(/\r?\n/)) {
+      const [id, status, reason, ...extra] = line.split('\t');
+      if (!entries.has(id) || seen.has(id) || extra.length ||
+          !(status === 'compiled' && reason === undefined || status === 'blocked' && reason))
+        throw Error('Invalid local import result for ' + id);
+      seen.add(id);
+      if (status === 'compiled') compiled.add(id);
+    }
+    if (seen.size !== entries.size) throw Error('Incomplete local import report.');
+    return compiled;
+  }
+  const plain = parse(standalone), cached = parse(framework), matched = parse(folders);
+  const rows = ['folder\tstandalone\twith_modules\tpackage_vs_repository'];
+  for (const id of entries) {
+    if (plain.has(id) && !cached.has(id)) throw Error('Verified modules broke ' + id);
+    if (!matched.has(id)) throw Error('Package differs from repository for ' + id);
+    rows.push([id, plain.has(id) ? 'compiled' : 'blocked',
+      cached.has(id) ? 'compiled' : 'blocked', 'identical'].join('\t'));
+  }
+  return { table: rows.join('\n') + '\n', standalone: plain.size, cached: cached.size, matched: matched.size };
+}
+
+// This runs inside the disposable portable check, after both the archive
+// hash and original source folder names have been verified.
+export async function checkUserplugins({ project, execute, audit, temporary, environment, entries, checkout, repository }) {
+  const root = await mkdtemp(path.join(temporary, 'local-import-'));
+  const source = path.join(root, '.local');
+  await mkdir(source);
+  await writeFile(path.join(root, 'Vencord.zip'), repository, { flag: 'wx' });
+  const run = async kind => (await execute(audit, ['--audit-vencord-' + kind],
+    { cwd: root, env: environment, windowsHide: true, timeout: 180000, maxBuffer: 256 * 1024 })).stdout;
+  const bare = await run('files');
+  await writeFile(path.join(source, 'vencord-source.zip'), repository, { flag: 'wx' });
+  const cached = await run('library');
+  const target = path.join(root, 'userplugins');
+  await mkdir(target);
+  for (const id of entries) {
+    if (!/^[\w-][\w.-]*$/.test(id) || id.endsWith('.')) throw Error('Invalid source folder name.');
+    await cp(path.join(checkout, 'src', 'plugins', id), path.join(target, id),
+      { recursive: true, force: false, errorOnExist: true });
+  }
+  const result = userpluginReport(entries, bare, cached, await run('folders'));
+  const expected = await readFile(path.join(project, 'docs/research/VENCORD_LOCAL.tsv'), 'utf8');
+  if (expected.replaceAll('\r\n', '\n') !== result.table)
+    throw Error('Review the changed local compilation results in VENCORD_LOCAL.tsv.');
+  console.log('PASS Vencord local imports %d standalone, %d with shared files, %d identical folders',
+    result.standalone, result.cached, result.matched);
+}
 
 export function inventory(output, entries) {
   const rows = new Map();

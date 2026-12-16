@@ -2,17 +2,19 @@
 R"length(
 // Preserve spaces inside a value such as calc(100% - 2rem) when
 // expanding the sides of a shorthand. A comma never separates sides.
-function sideLengths(text) {
-    if (!text.includes("(")) return text.split(/\s+/);
+function sideLengths(text,background=false) {
+    if (!background && !text.includes("(")) return text.split(/\s+/);
     const out=[];
     for (let i=0,start=0,depth=0;i<=text.length;i++) {
         if (text[i]==="(") depth++;
         else if (text[i]===")") depth--;
         if (depth<0 || depth>24) return [];
-        if (i===text.length || (!depth && /\s/.test(text[i]))) {
+        const slash=background && !depth && text[i]==="/";
+        if (i===text.length || slash || (!depth && /\s/.test(text[i]))) {
             if (i>start) out.push(text.slice(start,i));
+            if (slash) out.push("/");
             start=i+1;
-            if (out.length>4 || i===text.length && depth) return [];
+            if (out.length>(background ? 12 : 4) || i===text.length && depth) return [];
         }
     }
     return out;

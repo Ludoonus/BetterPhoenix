@@ -216,7 +216,7 @@ export function pluginFilename(entry) {
   return entry.id + '.plugin.js';
 }
 
-const panelResults = ['evaluate', 'absent', 'rejected', 'layout', 'close', 'controls', 'library-controls', 'text', 'empty'];
+const panelResults = ['evaluate', 'absent', 'rejected', 'layout', 'close', 'controls', 'library-controls', 'switch-controls', 'text', 'empty'];
 
 export function runtimeResult(entry, result, text) {
   const { stage, cause, pending, settings, panel } = result;
@@ -255,18 +255,16 @@ function reportRows(text, header, entries) {
 // Keep installer dialogs out of the settings tests. A draft worker must
 // register and release a real command before its live editor is eligible.
 export function switchModes(row) {
-  if (row.stage === 'draft' || row.stage === 'registered') {
-    const modes = ['library-controls', 'controls'].includes(row.panel) ? ['disabled'] : [];
-    if (row.settings === 'declared') modes.push('running');
-    return modes;
-  }
-  if (row.panel === 'library-controls') return ['disabled'];
-  if (row.mentions !== '-') return [];
-  const modes = [];
-  if (row.panel === 'controls') modes.push('disabled');
-  // Some plugins initialize their UI in start(). A disabled editor is
-  // neither a prerequisite for nor evidence of a working live editor.
-  if (row.stage === 'completed' && row.settings === 'declared') modes.push('running');
+  const draft = row.stage === 'draft' || row.stage === 'registered';
+  const library = row.panel === 'library-controls';
+  const field = row.panel === 'switch-controls';
+  // Source mentions can come from release notes. Only an observed settings
+  // switch, an initialized editor provider or a registered action can supply
+  // independent evidence when a library is mentioned.
+  if (row.mentions !== '-' && !library && !field && !draft) return [];
+  const modes = library || field || row.panel === 'controls' ? ['disabled'] : [];
+  // Some live plugins set up their controls inside start().
+  if ((draft || (!library && row.stage === 'completed')) && row.settings === 'declared') modes.push('running');
   return modes;
 }
 
@@ -347,6 +345,7 @@ export function communityHeader(manifest, coverage, runtime, switches) {
       // The disabled loader attests this only for an original editor whose
       // instance was initialized by its library provider.
       if (test.panel === 'library-controls') panel = 'libraryControls';
+      else if (test.panel === 'switch-controls') panel = 'controls';
       else if (test.mentions === '-') panel = test.panel === 'controls' ? 'controls' : test.panel === 'text' ? 'textOnly' : 'unavailable';
     }
     const [disabled, running] = trials.get(String(id)) ?? [];

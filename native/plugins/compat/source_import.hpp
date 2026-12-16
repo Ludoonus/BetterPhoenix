@@ -3,6 +3,7 @@
 
 #include "../../../vendor/quickjs-ng/quickjs.h"
 #include "vencord_runtime.hpp"
+#include "source_entry.hpp"
 #include "repository_pin.hpp"
 #include "../plugin_archive.hpp"
 #include <filesystem>
@@ -20,13 +21,6 @@ struct Output {
     std::string script;
     bool media{}, control{};
 };
-
-inline bool entry(const fs::path& file) {
-    const auto name = file.filename().wstring();
-    for (auto allowed : {L"index.tsx", L"index.ts", L"index.jsx", L"index.js"})
-        if (name == allowed) return true;
-    return false;
-}
 
 inline bool generated(const fs::path& file) {
     return file.filename().wstring().ends_with(L".vencord.js");
@@ -48,9 +42,21 @@ inline std::string_view archiveRevision(std::string_view data) {
 
 struct Source {
     fs::path root;
-    PluginArchive* archive = nullptr;
+    // A standalone userplugin grants the compiler one file. Do not search
+    // neighboring files in Downloads or a different plugin's source tree.
+    fs::path single;
+    PluginArchive* archive = nullptr; // relative imports inside the selected ZIP
     std::string prefix;
     std::optional<std::string> repositoryRoot;
+    PluginArchive* modules = nullptr; // only explicit @ aliases and framework modules
+    void useModules(PluginArchive* shared) {
+        // A complete project owns its dependencies. Never mix two revisions.
+        if (repositoryRoot) modules=archive;
+        else if (shared && !shared->entries().empty()) {
+            repositoryRoot=shared->entries().front().repositoryRoot;
+            if (repositoryRoot) modules=shared;
+        }
+    }
     static constexpr size_t sourceLimit = 4u * 1024 * 1024;
     size_t remaining = sourceLimit;
     unsigned requests{}, loaded{};
@@ -72,7 +78,7 @@ struct Source {
     // resolves each dependency and checks capabilities on every import.
     static JSValue translation(JSContext* ctx, JSValueConst, int argc, JSValueConst* args) {
         auto& input = *static_cast<Source*>(JS_GetContextOpaque(ctx));
-        auto* zip = input.archive;
+        auto* zip = input.modules;
         if (!zip || zip->isFolder() || !input.repositoryRoot ||
             (argc != 1 && argc != 3) || !JS_IsString(args[0])) return JS_UNDEFINED;
         try {
@@ -125,9 +131,9 @@ struct Source {
         // Only the compiler can request the archive's own root manifest.
         // It emits the repository name alone, never the manifest or a local file.
         if (name == "~git-remote") {
-            if (!source.archive || !source.repositoryRoot) return JS_UNDEFINED;
+            if (!source.modules || !source.repositoryRoot) return JS_UNDEFINED;
             try {
-                auto manifest = source.archive->read(*source.repositoryRoot + "package.json",
+                auto manifest = source.modules->read(*source.repositoryRoot + "package.json",
                     (std::min)(source.remaining, size_t(64 * 1024)));
                 if (!manifest) return JS_UNDEFINED;
                 source.remaining -= manifest->size();
@@ -138,8 +144,10 @@ struct Source {
         }
         // Repository aliases never fall through to the plugin folder or disk.
         std::string prefix = source.prefix;
+        auto* files=source.archive;
         if (name.starts_with("@")) {
-            if (!source.archive || !source.repositoryRoot) return JS_UNDEFINED;
+            if (!source.modules || !source.repositoryRoot) return JS_UNDEFINED;
+            files=source.modules;
             struct Root { std::string_view alias, folder; };
             constexpr Root roots[] = {
                 {"@api/", "src/api/"}, {"@plugins/", "src/plugins/"}, {"@webpack/", "src/webpack/"},
@@ -159,12 +167,17 @@ struct Source {
             return JS_ThrowTypeError(ctx, "Invalid module path.");
         try {
             fs::path path = source.root;
-            const fs::path relative(name);
+            fs::path relative(name);
+            if (!files && !source.single.empty()) {
+                if (relative!=fs::path(L"index"+source.single.extension().wstring()))
+                    return JS_ThrowTypeError(ctx, "For local imports, put the plugin and its files in a folder with index.ts or index.tsx.");
+                relative=source.single;
+            }
             const auto ext = relative.extension();
             if (ext != L".ts" && ext != L".tsx" && ext != L".js" && ext != L".jsx" && ext != L".css" && ext != L".txt")
                 return JS_ThrowTypeError(ctx, "Unsupported module type.");
-            if (source.archive) {
-                auto text = source.archive->read(prefix + name, (std::min)(source.remaining, size_t(1024*1024)));
+            if (files) {
+                auto text = files->read(prefix + name, (std::min)(source.remaining, size_t(1024*1024)));
                 if (!text) return JS_UNDEFINED;
                 source.remaining -= text->size();
                 ++source.loaded;
@@ -176,8 +189,9 @@ struct Source {
                 path /= part;
                 const auto attrs = GetFileAttributesW(path.c_str());
                 if (attrs == INVALID_FILE_ATTRIBUTES) return JS_UNDEFINED;
-                if (attrs & FILE_ATTRIBUTE_REPARSE_POINT)
-                    return JS_ThrowTypeError(ctx, "Linked files and folders cannot be imported.");
+                if (attrs & (FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_OFFLINE|
+                             FILE_ATTRIBUTE_RECALL_ON_OPEN|FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))
+                    return JS_ThrowTypeError(ctx, "Use local source files. Links and online-only files cannot be imported.");
             }
             if (!fs::is_regular_file(path)) return JS_UNDEFINED;
             if (fs::canonical(path) != path || fs::hard_link_count(path) != 1)
@@ -192,7 +206,7 @@ struct Source {
             ++source.loaded;
             return JS_NewStringLen(ctx, text.data(), text.size());
         } catch (const std::runtime_error& error) {
-            if (source.archive) return JS_ThrowTypeError(ctx, "%s", error.what());
+            if (files) return JS_ThrowTypeError(ctx, "%s", error.what());
             return JS_ThrowTypeError(ctx, "Could not open module %s", name.c_str());
         } catch (...) {
             return JS_ThrowTypeError(ctx, "Could not open module %s", name.c_str());
@@ -245,9 +259,10 @@ inline Output compileSource(Source& source, const std::string& filename, const s
     auto fn = global.get("compilePlugin");
     Value file(ctx, JS_NewString(ctx, filename.c_str()));
     Value selected(ctx, JS_NewStringLen(ctx, folder.data(), folder.size()));
-    // Only a repository selected from an archive may resolve another plugin.
-    const bool repository = source.archive && source.repositoryRoot.has_value();
-    const auto hash = repository ? archiveRevision(source.archive->bytes()) : std::string_view{};
+    // A local plugin can opt into the same framework via the verified
+    // catalog cache. The framework revision never comes from a local file.
+    const bool repository = source.modules && source.repositoryRoot.has_value();
+    const auto hash = repository ? archiveRevision(source.modules->bytes()) : std::string_view{};
     Value revision(ctx, hash.empty() ? JS_UNDEFINED : JS_NewStringLen(ctx, hash.data(), hash.size()));
     JSValueConst args[] = {file.v, selected.v, JS_NewBool(ctx, repository), revision.v};
     Value output(ctx, JS_Call(ctx, fn.v, JS_UNDEFINED, 4, args));
@@ -280,53 +295,65 @@ inline Output compileSource(Source& source, const std::string& filename, const s
     return package;
 }
 
-// A previous or standalone import may have no editor modules. Read exactly
-// the manager's cached source, verify it independently before opening the
-// archive, and compile only Vencord's UI graph in a disposable realm.
-inline SettingViews SettingViews::fromCache(const fs::path& root) {
+// Only the exact pinned archive used by Discover may supply framework
+// modules to other local sources. Read and verify it once per selection.
+inline std::shared_ptr<PluginArchive> verifiedModules(const fs::path& root) {
     const auto file=root/L".local"/repository::cacheFile;
     if (!file.is_absolute() || file.native().starts_with(L"\\\\") ||
         GetDriveTypeW(file.root_path().c_str())==DRIVE_REMOTE || !fs::is_regular_file(file) ||
         fs::canonical(file)!=file || fs::hard_link_count(file)!=1 ||
-        (GetFileAttributesW(file.c_str())&FILE_ATTRIBUTE_REPARSE_POINT) ||
+        (GetFileAttributesW(file.c_str())&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_OFFLINE|
+            FILE_ATTRIBUTE_RECALL_ON_OPEN|FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)) ||
         fs::file_size(file)!=repository::size) throw std::runtime_error("Missing source cache.");
     std::string bytes(repository::size,'\0');
     std::ifstream input(file,std::ios::binary);
     if (!input.read(bytes.data(),static_cast<std::streamsize>(bytes.size())) ||
         input.peek()!=std::ifstream::traits_type::eof() || !repository::verified(bytes))
         throw std::runtime_error("Source verification failed.");
-    PluginArchive zip(PluginArchive::Repository{std::move(bytes)});
+    auto zip=std::make_shared<PluginArchive>(PluginArchive::Repository{std::move(bytes)});
+    if (zip->entries().empty() || !zip->entries().front().repositoryRoot)
+        throw std::runtime_error("Missing source root.");
+    return zip;
+}
+
+inline SettingViews SettingViews::fromCache(const fs::path& root) {
+    const auto zip=verifiedModules(root);
     Source source;
-    source.archive=&zip;
-    source.repositoryRoot=zip.entries().front().repositoryRoot;
-    if (!source.repositoryRoot) throw std::runtime_error("Missing source root.");
+    source.useModules(zip.get());
     return SettingViews(compileSource(source,{},{}).script);
 }
 
-inline Output compile(fs::path selected) {
+inline Output compile(fs::path selected,PluginArchive* shared=nullptr) {
     selected = fs::absolute(selected).lexically_normal();
     if (GetFileAttributesW(selected.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)
         throw std::runtime_error("Choose an existing, unlinked plugin folder or entry file.");
     if (fs::is_directory(selected)) {
-        for (const auto name : {L"index.tsx", L"index.ts", L"index.jsx", L"index.js"})
+        for (const auto name : indexFiles)
             if (fs::is_regular_file(selected / name)) { selected /= name; break; }
     }
     if (!entry(selected) || !fs::is_regular_file(selected))
-        throw std::runtime_error("Choose a Vencord plugin folder containing index.ts or index.tsx.");
+        throw std::runtime_error("Choose a Vencord .ts or .tsx plugin, or a folder with an index file.");
     Source source;
+    source.useModules(shared);
     source.root = fs::canonical(selected.parent_path());
     if (source.root != selected.parent_path())
         throw std::runtime_error("Choose an unlinked plugin folder.");
+    if (singleEntry(selected)) {
+        source.single=selected.filename();
+        const auto stem=selected.stem().u8string();
+        return compileSource(source,"index"+selected.extension().string(),std::string(stem.begin(),stem.end()));
+    }
     const auto folder = source.root.filename().u8string();
     return compileSource(source,selected.filename().string(),std::string(folder.begin(),folder.end()));
 }
 
-inline Output compile(PluginArchive& archive, const PluginArchive::Entry& item) {
+inline Output compile(PluginArchive& archive, const PluginArchive::Entry& item,PluginArchive* shared=nullptr) {
     const auto split = item.key.rfind('/') + 1;
     Source source;
     source.archive = &archive;
     source.prefix = item.key.substr(0,split);
     source.repositoryRoot = item.repositoryRoot;
+    source.useModules(shared);
     return compileSource(source,item.key.substr(split),item.repositoryRoot ? item.label : std::string{});
 }
 

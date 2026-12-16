@@ -199,9 +199,49 @@ inline bool length(std::string_view v) {
     return unit=="px" || unit=="em" || unit=="rem" || unit=="%" || (unit.empty() && !n);
 }
 
+// Only a complete inline raster can be forwarded from imported CSS.
+// Blob identifiers are private to an individual worker. External wallpaper
+// references continue through the existing approval and import path.
+inline bool inlineRaster(std::string_view raw) {
+    if (raw.size()>16384 || !raw.starts_with("url(") || !raw.ends_with(')')) return false;
+    auto url=bp::css::trimToken(raw.substr(4,raw.size()-5));
+    if (url.size()>=2 && (url.front()=='"' || url.front()=='\'') && url.back()==url.front())
+        url=url.substr(1,url.size()-2);
+    if (!url.starts_with("data:image/")) return false;
+    url.remove_prefix(11);
+    const auto pos=url.find(";base64,");
+    if (pos==url.npos) return false;
+    const auto kind=url.substr(0,pos);
+    if (kind!="png" && kind!="jpeg" && kind!="gif" && kind!="webp" && kind!="bmp") return false;
+    url.remove_prefix(pos+8);
+    if (url.empty() || url.size()%4) return false;
+    for (int i=0;i<2 && url.ends_with('=');++i) url.remove_suffix(1);
+    return url.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/")==url.npos;
+}
+
+inline bool backgroundSize(const std::string& text) {
+    if (text=="cover" || text=="contain") return true;
+    std::istringstream in(text);
+    std::string token;
+    unsigned count=0;
+    while (in>>token) {
+        if (++count>2 || (token!="auto" && (token.starts_with('-') || !length(token)))) return false;
+    }
+    return count>0;
+}
+
+inline bool backgroundRepeat(const std::string& text) {
+    if (text=="repeat-x" || text=="repeat-y") return true;
+    std::istringstream in(text);
+    std::string token;
+    unsigned count=0;
+    while (in>>token) if (++count>2 || (token!="repeat" && token!="no-repeat")) return false;
+    return count>0;
+}
+
 // A single keyword or length, an axis pair, or two edge-offset pairs.
 // Three values belong to background-position, not object-position.
-inline bool objectPosition(const std::string& text) {
+inline bool objectPosition(const std::string& text,bool background=false) {
     std::istringstream input(text);
     std::string a,b,c,d,extra;
     const auto x=[](const std::string& t){ return t=="left" || t=="right"; };
@@ -211,7 +251,15 @@ inline bool objectPosition(const std::string& text) {
     if (!(input>>c))
         return ((x(a) || a=="center" || length(a)) && (y(b) || b=="center" || length(b))) ||
             ((y(a) || a=="center") && (x(b) || b=="center"));
-    return (input>>d) && !(input>>extra) && length(b) && length(d) &&
+    if (!(input>>d)) {
+        if (!background) return false;
+        const auto edge=[&](const std::string& first,const std::string& other) {
+            return (x(first) && (y(other) || other=="center")) ||
+                (y(first) && (x(other) || other=="center"));
+        };
+        return (length(b) && edge(a,c)) || (length(c) && edge(b,a));
+    }
+    return !(input>>extra) && length(b) && length(d) &&
         ((x(a) && y(c)) || (y(a) && x(c)));
 }
 
@@ -687,9 +735,89 @@ inline bool cornerLengths(std::string_view text) {
     return !depth && LengthReader(text).list(4,false);
 }
 
+// One background layer. Keep slashes inside functions intact, including
+// data URLs, and preserve the original declaration for per-element var().
+inline bool backgroundLayer(std::string_view s,unsigned depth) {
+    if (s.empty() || s.size()>16384 || depth>12) return false;
+    enum class Group { other,position,size,repeat };
+    Group last=Group::other;
+    bool slash=false,image=false,tint=false;
+    std::string position,size,repeat;
+    unsigned count=0;
+    while (!s.empty()) {
+        if (++count>12) return false;
+        if (s.front()=='/') {
+            if (slash || last!=Group::position) return false;
+            slash=true;
+            last=Group::size;
+            s.remove_prefix(1);
+            bp::css::space(s);
+            continue;
+        }
+        unsigned nesting=0;
+        size_t n=0;
+        for (;n<s.size();++n) {
+            if (!nesting && std::string_view(" \t\r\n\f/").find(s[n])!=s.npos) break;
+            if (s[n]=='(' && ++nesting>24) return false;
+            if (s[n]==')') {
+                if (!nesting) return false;
+                --nesting;
+            }
+        }
+        if (nesting || !n) return false;
+        const std::string word(s.substr(0,n));
+        s.remove_prefix(n);
+        bp::css::space(s);
+        const bool raster=inlineRaster(word);
+        if (!raster && word.size()>512) return false;
+        const bool var=word.starts_with("var(");
+        if (var && value("--background-part",word,depth+1).empty()) return false;
+        if (raster || imageValue(word,depth)) {
+            if (image) return false;
+            image=true;
+        } else if (backgroundRepeat(word)) {
+            if (!repeat.empty() && last!=Group::repeat) return false;
+            if (!repeat.empty()) repeat+=' ';
+            repeat+=word;
+            last=Group::repeat;
+            continue;
+        } else if (slash && last==Group::size && (var || backgroundSize(word))) {
+            if (!size.empty()) size+=' ';
+            size+=var ? "auto" : word;
+            last=Group::size;
+            continue;
+        } else if (!slash && objectPosition(word)) {
+            if (!position.empty() && last!=Group::position) return false;
+            if (!position.empty()) position+=' ';
+            position+=word;
+            last=Group::position;
+            continue;
+        } else if (!var) {
+            if (tint || (phoenix_theme::LowerAscii(word)!="currentcolor" && color(word,depth).empty())) return false;
+            tint=true;
+        } else if (!slash && s.starts_with('/') && position.empty()) {
+            position="center";
+            last=Group::position;
+            continue;
+        }
+        last=Group::other;
+    }
+    return count>1 && (position.empty() || objectPosition(position,true)) &&
+        (!slash || backgroundSize(size)) && (repeat.empty() || backgroundRepeat(repeat));
+}
+
 inline std::string value(const std::string& key,const std::string& text,unsigned depth) {
     if (text.empty() && variable(key)) return " ";
-    if (text.empty() || text.size()>512 || depth>12) return {};
+    if (text.empty() || depth>12) return {};
+    // Keep inherited variables under the ordinary declaration budget.
+    // A direct image has a larger allowance and needs no var() expansion.
+    if ((key=="background-image" || key=="background" || (text.size()<=512 && variable(key))) &&
+        inlineRaster(text)) return text;
+    if (key=="background" && text.find_first_of(" /\t\r\n\f")!=text.npos && backgroundLayer(text,depth))
+        return text;
+    if (text.size()>512) return {};
+    if ((key=="background-color" || key=="background") && phoenix_theme::LowerAscii(text)=="currentcolor")
+        return "currentcolor";
     // Only solid local paint is accepted. SVG references would require a
     // separate resource scope and must never reach the panel as URLs.
     const bool vectorInk=key=="fill" || key=="stroke";
@@ -722,7 +850,17 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     if (key=="gap" || key=="margin-inline" || key=="margin-block" ||
         key=="padding-inline" || key=="padding-block")
         return LengthReader(text).list(2,key.starts_with("margin")) ? text : "";
-    if (key=="object-position") return objectPosition(text) ? text : "";
+    if ((key=="background-size" || key=="background-position" || key=="background-repeat") &&
+        text.starts_with("var(") && text.ends_with(')')) {
+        const auto body=std::string_view(text).substr(4,text.size()-5);
+        const auto comma=body.find(',');
+        return variable(bp::css::trimToken(body.substr(0,comma))) && (comma==body.npos ||
+            !value(key,std::string(bp::css::trimToken(body.substr(comma+1))),depth+1).empty()) ? text : "";
+    }
+    if (key=="object-position" || key=="background-position")
+        return objectPosition(text,key=="background-position") ? text : "";
+    if (key=="background-repeat") return backgroundRepeat(text) ? text : "";
+    if (key=="background-size") return backgroundSize(text) ? text : "";
     if (key=="object-fit") return text=="fill" || text=="cover" || text=="contain" ||
         text=="none" || text=="scale-down" ? text : "";
     if (key=="text-align") return text=="center" || text=="right" || text=="left" ||
@@ -793,7 +931,8 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
     const bool image=key=="background-image";
     if (!custom && !content && !ink && !vectorMetric && !image && !size && key!="font-weight") return {};
     if (size) return LengthReader(text).list(spacing ? 4 : 1,key.starts_with("margin")) ? text : "";
-    if (custom && channels(text)) return text;
+    if (custom && (channels(text) || backgroundSize(text) || backgroundRepeat(text) ||
+                   objectPosition(text,true))) return text;
     if (custom && text.find('(')!=text.npos && !text.starts_with("var(") && artworkFilter(text)) return text;
     if (custom && (key.find("font")!=key.npos || text.find_first_of(",\"'")!=text.npos) &&
         bp::css::fonts::Families{}.read(text,true)) return text;

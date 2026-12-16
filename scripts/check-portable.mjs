@@ -8,7 +8,7 @@ import { bundledPlugins } from './lib/bundled-plugins.mjs';
 import { compileFile } from './lib/theme-compiler.mjs';
 import { checkComponents } from './lib/vencord-component-probe.mjs';
 import { settingsProbe } from './lib/vencord-settings-probe.mjs';
-import { checkRuntime, runtimeSource } from './lib/vencord-runtime-probe.mjs';
+import { checkRuntime, checkUserplugins, runtimeSource } from './lib/vencord-runtime-probe.mjs';
 import { verifyPluginIds } from './vencord-tools/catalog.mjs';
 const execute = promisify(execFile);
 if (process.platform !== 'win32') throw new Error('Portable first-launch checks require Windows.');
@@ -28,6 +28,8 @@ if (browseVencord && !args.includes('--vencord-zip')) throw Error('Use --browse-
 const soakRuntime = args.includes('--soak-runtime');
 const inspectRuntime = args.includes('--inspect-runtime') || soakRuntime;
 if (inspectRuntime && !args.includes('--vencord-zip')) throw Error('Use --inspect-runtime with the pinned --vencord-zip.');
+const inspectUserplugins = args.includes('--inspect-userplugins');
+if (inspectUserplugins && !args.includes('--vencord-zip')) throw Error('Use --inspect-userplugins with the pinned --vencord-zip.');
 const verifyFileDialogs = args.includes('--vencord-files');
 if (verifyFileDialogs && !args.includes('--vencord-zip')) throw Error('Use --vencord-files with --vencord-zip.');
 if (args.includes('--live-toolbar') && !args.includes('--vencord-zip')) throw Error('Use --live-toolbar with the pinned --vencord-zip.');
@@ -407,6 +409,7 @@ try {
       prefix + 'src/', prefix + 'packages/discord-types/enums/', prefix + 'package.json'],
     { cwd: temporary, env: environment, windowsHide: true, timeout: 15000 });
     await verifyPluginIds(checkout, entries);
+    if (inspectUserplugins) await checkUserplugins({ project, execute, audit, temporary, environment, entries, checkout, repository });
     const views = await execute(audit, [verifyFileDialogs ? '--test-vencord-files' : '--test-vencord-settings'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: verifyFileDialogs ? 90000 : 30000, maxBuffer: 65536 });
     for (const marker of [
@@ -506,7 +509,8 @@ try {
     await writeFile(path.join(input, 'index.ts'), settingsProbe(), { flag: 'wx' });
     const result = await execute(ui, [path.join(temporary, 'betterphoenix.exe'), '--vencord-zip'],
       { cwd: temporary, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536 });
-    if (!result.stdout.includes('PASS Vencord source integrity, cancellation, cache recovery, offline reuse and 168 static descriptions') ||
+    if (!result.stdout.includes('PASS standalone original Vencord import, invalid cache, verified retry, selection and frozen source') ||
+        !result.stdout.includes('PASS Vencord source integrity, cancellation, cache recovery, offline reuse and 168 static descriptions') ||
         !result.stdout.includes('PASS offline catalog keyboard, ranked search, disabled install and byte-identical manual import') ||
         !result.stdout.includes('PASS original repository folder and ZIP produced identical player modules') ||
         !result.stdout.includes('PASS original cross-plugin ZIP imports, dependency isolation and unavailable client rollback') ||

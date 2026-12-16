@@ -130,6 +130,21 @@ inline int inspectBetterDiscord(HWND client, const fs::path& file) {
 // This is a separate process and a fresh profile. Exercise Configure while the
 // plugin is disabled, even if the original start() would fail on this client.
 // Never invoke start(), grant a provider or activate a plugin control.
+// Both probes look for the same named, enabled setting. Dialog buttons
+// (e.g. a dependency prompt) do not count. Keep all labels in the worker.
+inline std::string firstSettingsSwitch(compat::JsCompatRuntime& runtime) {
+    return runtime.debugRun(R"SEL((()=>{
+        const labels=new Map();
+        for (const button of document.bpDialog.querySelectorAll(".bd-switch")) {
+            const p=button.props ?? button;
+            if (!p.disabled && p.role==="switch" && typeof p["aria-label"]==="string" &&
+                p["aria-label"]) labels.set(p["aria-label"],(labels.get(p["aria-label"])??0)+1);
+        }
+        for (const [label,count] of labels) if (count===1) return label;
+        return "";
+    })())SEL");
+}
+
 inline int inspectBetterDiscordSettings(HWND client, const fs::path& file) {
     if (!file.filename().wstring().ends_with(L".plugin.js") || !fs::is_regular_file(file)) return 2;
     const auto finish=[](const char* status) {
@@ -158,6 +173,7 @@ inline int inspectBetterDiscordSettings(HWND client, const fs::path& file) {
     reader.Reset();
     const auto text=runtime.debugRun(
         "!!document.bpDialog?.querySelector('.bp-dialog-body')?.textContent?.trim()")=="true";
+    const bool hasSwitch=count>1 && !runtime.usesEditorLibrary() && !firstSettingsSwitch(runtime).empty();
     // The renderer may schedule a React commit after handling the close
     // message. Process ordinary worker turns before checking retirement.
     SendMessageW(panel,WM_CLOSE,0,0);
@@ -165,7 +181,7 @@ inline int inspectBetterDiscordSettings(HWND client, const fs::path& file) {
         if (pass) Sleep(10);
         runtime.tick();
         if (!runtime.settingsDialogOpen() && !runtime.keyboardPanel() && !dialogShade(client))
-            return finish(count>1 ? (runtime.usesEditorLibrary() ? "library-controls" : "controls") :
+            return finish(hasSwitch ? "switch-controls" : count>1 ? (runtime.usesEditorLibrary() ? "library-controls" : "controls") :
                           text ? "text" : "empty");
     }
     return finish("close");
@@ -216,18 +232,7 @@ inline int probeConfiguredSwitch(HWND client,const fs::path& file,bool active=fa
         if (runtime.editSettings({}).find("\"dialog\":true")==std::string::npos) return finish("rejected");
         runtime.tick();
         if (!runtime.keyboardPanel() || !runtime.settingsDialogOpen()) return finish("layout");
-        // Use only the accessibility name of the first live, enabled switch.
-        // It is never interpolated into JavaScript or written to the report.
-        const auto nextLabel=runtime.debugRun(R"SEL((()=>{
-            const labels=new Map();
-            for (const button of document.bpDialog.querySelectorAll(".bd-switch")) {
-                const p=button.props ?? button;
-                if (!p.disabled && p.role==="switch" && typeof p["aria-label"]==="string" &&
-                    p["aria-label"]) labels.set(p["aria-label"],(labels.get(p["aria-label"])??0)+1);
-            }
-            for (const [label,count] of labels) if (count===1) return label;
-            return "";
-        })())SEL");
+        const auto nextLabel=firstSettingsSwitch(runtime);
         if (!pass) control=nextLabel;
         if (control.empty()) return finish("no-switch");
         if (nextLabel!=control) return finish("changed-layout");

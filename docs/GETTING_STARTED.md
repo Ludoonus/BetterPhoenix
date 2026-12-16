@@ -238,6 +238,19 @@ In **Quick CSS**, target the plugin’s container and use `flex-direction: row-r
 
 These rules affect plugin layouts. The Discord channel list and sidebar still use Phoenix’s own layout.
 
+### Style a plugin background
+
+In **Quick CSS**, use a selector from the plugin’s stylesheet. This example adds a narrow highlight to the bottom of every button in a native plugin document.
+
+```css
+button {
+    background: #17181f linear-gradient(to right, #7b8fff, #ec91cd)
+        left bottom / 100% 3px no-repeat;
+}
+```
+
+To move the stripe, change `bottom` to `top`. To remove it, delete the rule. The same [background controls](VENCORD_COMPAT.md#background-images-on-plugin-panels) work with small embedded images. Use **Background** for a full Discord wallpaper.
+
 ### Panel and border transparency
 
 In v0.1.12 and later, the **Panel opacity** slider sets an upper limit when a wallpaper is active. The theme can make individual panels more transparent. Without a wallpaper, BetterPhoenix blends translucent surfaces with your original **Appearance** colors. A border can use transparency in either case. Text and accents still need opaque colors.
@@ -670,6 +683,18 @@ Open **Discord → User Settings → BetterPhoenix → Discover**. Back up your 
 4. Review [plugin settings](#import-plugin-settings) separately. Open **Plugins → Details** to check access before enabling a plugin. In **Themes**, enable a theme and choose **Save and apply**.
 5. Choose **Custom CSS** for your BetterDiscord channel or **Quick CSS** for Vencord to preview the text in the editor. Save only if you want to keep it.
 
+### Import custom Vencord plugins
+
+In Discord, open **User Settings → BetterPhoenix → Discover**. Use **Choose files…** for one or more `.ts` or `.tsx` plugins. Use **Choose folder…** for your [Vencord userplugins folder](https://docs.vencord.dev/installing/custom-plugins/). You can also drop it on Discover.
+
+1. Review the plugin names. A folder plugin uses its `index.ts`, `index.tsx`, `index.js` or `index.jsx`. Supporting files stay with that entry. For a standalone TypeScript file, only that file is read.
+2. Press **Space** to change the selection. Review accepts up to 128 entries and 32 MiB of prepared add-ons. It skips duplicates and shows a reason for each unavailable entry.
+3. Choose **Import**, then open **Plugins → Details** to check access. Enable only the plugins you trust. To bring over preferences, [import settings](#import-plugin-settings) while those plugins are still off.
+
+**Needs Vencord files** means the plugin uses shared modules. Choose **Get Vencord files** to download the pinned source from GitHub. BetterPhoenix checks the archive and retries those entries. It remembers your other selections. Check the updated list before you choose **Import**. You can skip the download and install the available items.
+
+**Choose the complete plugin folder** means the plugin imports its own files, such as a stylesheet or another TypeScript module. Drop the folder containing the original index and those files on **Discover**. See [local import limits](LOCAL_PLUGINS.md#install-a-vencord-plugin).
+
 ### Restore a Vencord plugin list
 
 In **Discover**, choose **From backup…** under Vencord. Select your Vencord JSON backup or settings.json. You can also select **Vencord · Enabled plugins from GitHub** after **Find on this PC**.
@@ -773,7 +798,7 @@ For a manual install, [download the tested Vencord ZIP](https://codeload.github.
 
 In v0.1.12 and later, drop the complete Vencord checkout on **Plugins** to include shared components and sibling plugins. You can also select its root `package.json` with **Add plugin...**. Plugins that use the Git revision still require the original ZIP.
 
-You can also drop a Vencord plugin folder onto the manager or use **Plugins → Add plugin...** to choose `index.ts`, `index.tsx` or a BetterDiscord `.plugin.js` file. The manager imports locally and leaves the plugin disabled. Read [plugin setup and current limits](LOCAL_PLUGINS.md#install-a-vencord-plugin) before enabling it.
+You can also [bring your Vencord userplugins folder](#import-custom-vencord-plugins) or use **Plugins → Add plugin...** to choose a TypeScript plugin or a BetterDiscord `.plugin.js` file. The manager imports locally and leaves the plugin disabled. Read [plugin setup and current limits](LOCAL_PLUGINS.md#install-a-vencord-plugin) before enabling it.
 
 ## Use the native Windows renderer
 

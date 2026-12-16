@@ -182,23 +182,58 @@ int main(int argc, char** argv) try {
         std::printf("{\"metadata\":%s,\"syntax\":%s}\n",info.available?"true":"false",syntax?"true":"false");
         return 0;
     }
-    if (argc == 2 && std::strcmp(argv[1],"--audit-vencord-zip")==0) {
+    const bool folders=argc==2 && std::strcmp(argv[1],"--audit-vencord-folders")==0;
+    const bool cachedFiles=folders || (argc==2 && std::strcmp(argv[1],"--audit-vencord-library")==0);
+    const bool singleFiles=!folders && (cachedFiles || (argc==2 && std::strcmp(argv[1],"--audit-vencord-files")==0));
+    if (folders || singleFiles || (argc==2 && std::strcmp(argv[1],"--audit-vencord-zip")==0)) {
         // The portable check verifies the digest before using this directory.
         // Compile only. Do not publish, activate, or evaluate plugin code.
         try {
             bp::PluginArchive archive(bp::fs::current_path()/L"Vencord.zip");
+            const auto shared=cachedFiles ? bp::PluginHost::cachedVencord(bp::fs::current_path()) : nullptr;
+            if (cachedFiles && !shared) throw std::runtime_error("Missing or invalid pinned Vencord source cache.");
+            const auto library=bp::fs::current_path()/L"userplugins";
+            if (folders && (!bp::repository::verified(archive.bytes()) || !bp::fs::is_directory(library) ||
+                    bp::fs::canonical(library)!=library)) return 2;
+            if (singleFiles && !bp::fs::create_directory(library))
+                throw std::runtime_error("Use a fresh test directory for the standalone file check.");
+            size_t serial=0;
             for (const auto& entry : archive.entries()) {
                 if (entry.betterDiscord || entry.label.find_first_of("\r\n\t")!=std::string::npos) return 2;
+                bp::fs::path standalone;
+                if (singleFiles) {
+                    const auto ext=bp::fs::path(entry.key).extension();
+                    if (ext!=L".ts" && ext!=L".tsx") return 2;
+                    const auto body=archive.read(entry.key,1024*1024);
+                    if (!body) return 2;
+                    standalone=library/(L"Source-"+std::to_wstring(++serial)+ext.wstring());
+                    std::ofstream copy(standalone,std::ios::binary);
+                    copy.write(body->data(),static_cast<std::streamsize>(body->size()));
+                    copy.close();
+                    if (!copy) return 2;
+                }
                 try {
-                    const auto result=bp::vencord::compile(archive,entry);
-                    if (result.script.empty()) return 1;
+                    if (singleFiles || folders) {
+                        const auto script=bp::PluginHost::reviewVencord(folders ? library/entry.label : standalone,shared.get());
+                        const auto info=bp::PluginHost::inspectScript(script);
+                        if (!info.available || !script.bytes || script.bytes->empty()) return 1;
+                        if (folders) {
+                            // Compare the complete generated program and metadata,
+                            // including linked modules, styles and capabilities.
+                            const auto original=bp::vencord::compile(archive,entry);
+                            if (original.script!=*script.bytes)
+                                throw std::runtime_error("The reviewed folder differs from the original repository.");
+                        }
+                    } else if (bp::vencord::compile(archive,entry).script.empty()) return 1;
                     std::printf("%s\tcompiled\n",entry.label.c_str());
                 } catch (const std::runtime_error& error) {
                     std::string reason(error.what());
                     for (char& c:reason) if (c=='\t' || c=='\r' || c=='\n') c=' ';
                     std::printf("%s\tblocked\t%s\n",entry.label.c_str(),reason.c_str());
                 }
+                if (singleFiles && !bp::fs::remove(standalone)) return 2;
             }
+            if (singleFiles && !bp::fs::remove(library)) return 2;
             return 0;
         } catch (const std::exception& error) {
             std::fprintf(stderr,"Catalogue failed: %s\n",error.what());

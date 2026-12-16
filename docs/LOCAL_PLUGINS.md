@@ -276,10 +276,12 @@ The importer recognizes the Vencord repository layout, individual plugin folders
 
 ## Install a Vencord plugin
 
-Use the Windows build from this checkout. A previous release may only offer the BetterDiscord file picker.
+For several plugins, [review a userplugins folder in Discord Settings](GETTING_STARTED.md#import-custom-vencord-plugins). Standalone TypeScript and TSX files also work. For local imports such as `./style.css`, select a package with an index file and keep its dependencies together.
+
+The [importer](../native/plugins/compat/source_import.hpp) can resolve Vencord modules such as `@components`, `@utils` and `@api` from the verified **Browse Vencord** cache. It checks the archive before reading modules. Relative imports stay inside the chosen package. A complete Vencord project uses its own source. A missing or damaged cache leaves self-contained files available. Reviewing local files makes no network request. Choose **Get Vencord files** in review to download and verify the shared modules. For direct folder or ZIP installation, open **Browse Vencord** first to prepare that cache. Review compiles the selected sources and preserves the compiled bytes until you import or cancel. A successful import does not guarantee that all required Phoenix features exist.
 
 1. For a folder install, keep the plugin's local imports and stylesheets together. You can also [open a ZIP directly](#install-from-a-zip).
-2. Drop the individual plugin folder onto BetterPhoenix, or choose **Plugins → Add plugin...** and select its **index.ts** or **index.tsx**. JavaScript and JSX entry points are accepted too.
+2. Drop the plugin on BetterPhoenix, or choose **Plugins → Add plugin...** and select a standalone TypeScript file or the folder’s **index.ts**, **index.tsx**, **index.js** or **index.jsx**. If a review opens, choose **Import**.
 3. Check the plugin name and access label. **Media information** lets the plugin receive Windows playback updates. **Media controls** also lets it send supported playback commands. Choose **Enable** only if you trust the source.
 4. **Disable** stops the worker. To install a changed source folder, choose **Remove**, then add the folder again. **Undo remove** restores the archived copy with its switch off.
 

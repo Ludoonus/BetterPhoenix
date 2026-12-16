@@ -1706,6 +1706,64 @@ test('color filter transitions pad matching lists with identity values and retir
     assert.deepEqual(Array.from(paint(180,true)),[5,1,0]);
 });
 
+test('a local CSS background uses one tile, stays out of layout and preserves the button hit area', () => {
+    const requests=[];
+    const box=(rules,src='blob:null/local')=>{
+        const scene=create('.card{width:80px;height:50px;background-image:url('+src+');'+rules+'}',
+            {className:'card',props:{className:'card',onClick(){},'aria-label':'Card'}},[],()=>0,undefined,raw=>{
+                requests.push(raw);
+                return [40,10];
+            });
+        const [,ops,hits]=scene.paint(0);
+        const pictures=ops.filter(op=>op[0]===8);
+        assert.deepEqual(Array.from(hits[0]).slice(0,4),[0,0,80,50]);
+        assert.ok(pictures.length<=1);
+        return pictures.length ? Array.from(pictures[0][11]) : undefined;
+    };
+    assert.deepEqual(box(''),[0,0,40,10,3]);
+    assert.deepEqual(box('background-position:center;background-size:contain;background-repeat:no-repeat'),[0,15,80,20,0]);
+    assert.deepEqual(box('background-size:cover;background-position:center;background-repeat:no-repeat'),[-60,0,200,50,0]);
+    assert.deepEqual(box('background-size:25% auto;background-repeat:repeat-y;background-position:right top'),[60,0,20,5,2]);
+    assert.deepEqual(box('background-size:2px 1px;background-repeat:repeat no-repeat'),[0,0,2,1,1]);
+    assert.deepEqual(box('background-size:1px 1px','data:image/png;base64,AA=='),[0,0,1,1,3]);
+    assert.equal(box('background-size:0 50%'),undefined);
+    assert.deepEqual(box('background:#f00 url(blob:null/a) center/cover no-repeat'),[-60,0,200,50,0]);
+    assert.deepEqual(box('background:url(blob:null/a) right 3px bottom / 10px auto no-repeat'),[67,47.5,10,2.5,0]);
+    assert.deepEqual(box('background-position:center bottom 10%;background-repeat:no-repeat'),[20,36,40,10,0]);
+    assert.deepEqual(box('background-position:bottom 5px left;background-repeat:no-repeat'),[0,35,40,10,0]);
+    assert.deepEqual(box('background:top right 10%/25% auto no-repeat url(blob:null/a)'),[54,0,20,5,0]);
+    assert.deepEqual(box('background:var(--cover) center / contain no-repeat;--cover:url("blob:null/a")'),
+        [0,15,80,20,0]);
+    assert.deepEqual(box('background:var(--layer);--layer:url(blob:null/b) center/contain repeat-x;'+
+        'background-repeat:no-repeat!important;background-position:left bottom'),[0,30,80,20,0]);
+    assert.deepEqual(box('background-position:left top!important;background:var(--fallback, url(blob:null/c)) center/contain no-repeat'),
+        [0,0,80,20,0]);
+    assert.equal(box('background:var(--dead) center/cover'),undefined);
+    for (const malformed of ['center/', '/contain','left top/20px cover','right 2px right',
+        'left 10px right 40%','top bottom','repeat-x repeat','no-repeat repeat-y','cover center','50%/100%/0'])
+        assert.deepEqual(box('background:#123 '+malformed),[0,0,40,10,3]);
+    requests.length=0;
+    for (const url of ['file:///x.png','https://example.org/a.png','../relative.png','"javascript:void(0)"']) {
+        assert.equal(box('',url),undefined);
+    }
+    assert.equal(requests.length,0);
+});
+
+test('sized gradient tiles share the raster budget and shorthand clears previous dimensions', () => {
+    const paint=more=>create('.tile{width:100px;height:60px;background-size:20px 30px;background-position:bottom right;'+
+        'background-repeat:no-repeat;background-image:linear-gradient(#fff,#000);'+more+'}',
+        {className:'tile'},[],()=>0).paint(0);
+    const first=paint('');
+    assert.deepEqual(Array.from(first[1].find(op=>op[0]===6)[8]),[80,30,20,30,0]);
+    assert.equal(first[9],1);
+    const after=paint('background:linear-gradient(#f00,#00f)');
+    assert.equal(after[1].find(op=>op[0]===6)[8],undefined);
+    assert.equal(after[9]??0,0);
+    const layer=paint('background:no-repeat #def linear-gradient(to right, #fff, #000) left bottom 5px / 50% 20px');
+    assert.deepEqual(Array.from(layer[1].find(op=>op[0]===6)[8]),[0,35,50,20,0]);
+    assert.ok(layer[1].some(op=>op[0]===0 && op[5]===0xffddeeff));
+});
+
 test('image positioning preserves percentages and edge offsets until object-fit is resolved', () => {
     const image={tagName:'IMG',isConnected:true,childNodes:[],props:{src:'blob:null/pos'}};
     const position=value=>{

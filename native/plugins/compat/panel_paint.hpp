@@ -493,6 +493,39 @@ inline void filterImage(Gdiplus::ImageAttributes& attr,const Value& op) {
     attr.SetColorMatrix(&matrix);
 }
 
+// A texture fill has constant command count even when a very small tile
+// covers the viewport. Clip unrepeated axes independently, preserving the
+// same antialiased border path as every other panel background.
+inline void backgroundBrush(Gdiplus::Graphics& g,const Gdiplus::RectF& box,const shadow::Radii& radius,
+                            Gdiplus::Bitmap& bitmap,const Value& tile,const Value* filters=nullptr) {
+    using namespace Gdiplus;
+    const float w=tile.number(2),h=tile.number(3);
+    if (!(w>0 && h>0)) return;
+    const auto repeat=tile.at(4).u32();
+    if (repeat>3 || bitmap.GetLastStatus()!=Ok || !bitmap.GetWidth() || !bitmap.GetHeight()) return;
+    const float iw=static_cast<float>(bitmap.GetWidth()),ih=static_cast<float>(bitmap.GetHeight());
+    const float x=box.X+tile.number(0),y=box.Y+tile.number(1);
+    RectF clip(repeat&1 ? box.X : x,repeat&2 ? box.Y : y,
+               repeat&1 ? box.Width : w,repeat&2 ? box.Height : h);
+    if (!clip.Intersect(box)) return;
+    ImageAttributes attributes;
+    // Mirror the edge sample on each clipped axis to avoid color bleeding.
+    attributes.SetWrapMode(repeat==3 ? WrapModeTile : repeat==1 ? WrapModeTileFlipY :
+                           repeat==2 ? WrapModeTileFlipX : WrapModeTileFlipXY);
+    if (filters) filterImage(attributes,*filters);
+    TextureBrush texture(&bitmap,RectF(0,0,iw,ih),&attributes);
+    Matrix mapping(w/iw,0,0,h/ih,x,y);
+    if (texture.GetLastStatus()!=Ok || texture.SetTransform(&mapping)!=Ok) return;
+    const auto saved=g.Save();
+    if (repeat==3 || g.SetClip(clip,CombineModeIntersect)==Ok) {
+        g.SetPixelOffsetMode(PixelOffsetModeHalf);
+        GraphicsPath shape;
+        rounded(shape,box,radius);
+        g.FillPath(&texture,&shape);
+    }
+    g.Restore(saved);
+}
+
 inline void imageBox(Gdiplus::Graphics& g,const Gdiplus::RectF& box,const Value& op,
                      Gdiplus::Bitmap& image,float naturalWidth,float naturalHeight) {
     using namespace Gdiplus;
@@ -559,8 +592,10 @@ inline void localPicture(Gdiplus::Graphics& g,const Gdiplus::RectF& box,const Va
     if (!bytes || length!=4u*width*height) return;
     Gdiplus::Bitmap image(static_cast<INT>(width),static_cast<INT>(height),
         static_cast<INT>(4u*width),PixelFormat32bppPARGB,bytes);
-    if (image.GetLastStatus()==Gdiplus::Ok)
-        imageBox(g,box,op,image,data.number(0),data.number(1));
+    if (image.GetLastStatus()!=Gdiplus::Ok) return;
+    const auto tile=op.at(11);
+    if (JS_IsArray(tile.v)) backgroundBrush(g,box,radii(op,6),image,tile,&op);
+    else imageBox(g,box,op,image,data.number(0),data.number(1));
 }
 
 inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cover, uint32_t kind,bool drawMask=false,
@@ -574,11 +609,21 @@ inline void draw(Gdiplus::Graphics& g, const Value& op, const music::Cover* cove
         const auto fill=bp::css::gradient(key);
         if (!fill) return;
         const auto radius=radii(op,6);
-        if (!fill->radial) fillGradient(g,rect,radius,*fill);
+        const auto placement=op.at(8);
+        const bool tiled=JS_IsArray(placement.v);
+        if (!fill->radial && !tiled) fillGradient(g,rect,radius,*fill);
         else if (radialBudget) {
-            if (auto cache=radialCache(op.c))
-                if (auto tile=cache->image(key,*fill,rect.Width,rect.Height,scaleFactor,*radialBudget))
-                    fillRadial(g,rect,radius,*tile);
+            const auto w=tiled ? placement.number(2) : rect.Width;
+            const auto h=tiled ? placement.number(3) : rect.Height;
+            auto* cache=radialCache(op.c);
+            const auto tile=cache ? cache->image(key,*fill,w,h,scaleFactor,*radialBudget) : nullptr;
+            if (!tile) return;
+            if (!tiled) fillRadial(g,rect,radius,*tile);
+            else {
+                Bitmap image(static_cast<INT>(tile->width),static_cast<INT>(tile->height),
+                    static_cast<INT>(tile->width*4),PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(tile->pixels.data()));
+                backgroundBrush(g,rect,radius,image,placement);
+            }
         }
         return;
     }

@@ -1344,6 +1344,80 @@ void verifyAddonImport(const fs::path& exe,const fs::path& parent,const fs::path
     std::puts("PASS native bulk import review cancellation conflicts immutable originals disabled install and restart");
 }
 
+void verifyUserplugins(const fs::path& exe,const fs::path& parent,const fs::path& input) {
+    const auto root=parent/L"Local plugin review", library=root/L"src/userplugins";
+    const auto folder=library/L"Panel", output=root/L"plugins";
+    require(fs::create_directories(folder) && fs::create_directories(library/L"node_modules/Fake"),
+        "Create a local plugin library");
+    fs::copy(input/L"original player",library/L"Original",fs::copy_options::recursive);
+    const auto standalone=library/L"Snow 夜.tsx";
+    const std::string entry=R"TS(import definePlugin from "@utils/types";
+        throw new Error("Review must only compile this file");
+        export default definePlugin({name:"Snowfall",description:"BeforeReview",authors:[],
+            render(){return <span>Snow</span>;}});
+    )TS";
+    const auto installed=output/L"vc-Snowfall.vencord.js", bundle=output/L"vc-LocalPanel.vencord.js";
+    std::ofstream(standalone,std::ios::binary)<<entry;
+    std::ofstream(folder/L"index.ts")<<R"TS(import definePlugin from "@utils/types";
+        import "./style.css";
+        import { text } from "./label";
+        export default definePlugin({name:"LocalPanel",description:text,authors:[]});
+    )TS";
+    std::ofstream(folder/L"style.css")<<".bp-card { color:#abc; }";
+    std::ofstream(folder/L"label.ts")<<"export const text: string = 'FrozenFolderSource';";
+    std::ofstream(library/L"Repeat.ts")<<R"TS(import definePlugin from "@utils/types";
+        export default definePlugin({name:"LocalPanel",description:"A duplicate",authors:[]});)TS";
+    std::ofstream(library/L"Broken.ts")<<"export default definePlugin(";
+    std::ofstream(library/L"Types.d.ts")<<"declare module 'types';";
+    std::ofstream(library/L"Private.txt")<<"neighbor";
+    std::ofstream(library/L"Sibling.ts")<<R"TS(import definePlugin from "@utils/types";
+        import sibling from "./Private.txt?raw";
+        export default definePlugin({name:"Sibling",description:sibling,authors:[]});)TS";
+    std::ofstream(library/L"node_modules/Fake/index.tsx")<<entry;
+    std::ofstream(library/L"Mix.plugin.js")<<"/** @name MixedBatch */";
+    std::ofstream(library.parent_path()/L"index.ts")<<"unrelated project entry";
+    const auto files=addon_import::collect({library});
+    require(files.size()==7,"Userplugins selection included support files or omitted a package");
+    require(addon_import::collect({library.parent_path()})==files,"Parent folder missed userplugins");
+    require(addon_import::collect({folder,standalone})==addon_import::Paths{folder/L"index.ts",standalone},
+        "Explicit multi-package selection changed order");
+    OwnedApp app;
+    const auto review=[&](const fs::path& selection) {
+        launch(app,exe,root,{},selection);
+        wait(app,[&]{return IsWindowVisible(GetDlgItem(app.window,874)) && IsWindowEnabled(control(app,877));},
+             "Local Vencord file did not reach review");
+        return control(app,874);
+    };
+    auto list=review(standalone);
+    require(send(list,LB_GETCOUNT)==1 && send(list,LB_GETSELCOUNT)==1 &&
+        !fs::exists(installed) && workers(app,exe).empty(),"Standalone TSX review executed code or omitted the plugin");
+    click(app,877);
+    close(app);
+    list=review(library);
+    require(send(list,LB_GETCOUNT)==7 && send(list,LB_GETSELCOUNT)==4 &&
+        !fs::exists(installed) && workers(app,exe).empty(),"Bad entries or duplicates selected for import");
+    require(send(list,LB_GETSEL,0)==0 && send(list,LB_GETSEL,4)==0 && send(list,LB_GETSEL,5)==0,
+        "Broken code, a duplicate or a sibling import was selected");
+    std::ofstream(standalone)<<"broken after review";
+    std::ofstream(folder/L"label.ts")<<"export const text = 'ReplacedAfterReview';";
+    click(app,878);
+    wait(app,[&]{return !IsWindowVisible(list) && fs::exists(installed) && fs::exists(bundle) &&
+        fs::exists(output/L"Mix.plugin.js") && fs::exists(output/L"vc-SpotifyControls.vencord.js");},
+        "Reviewed Vencord and BetterDiscord packages were not installed");
+    require(workers(app,exe).empty() && text(control(app,811))==L"Enable" &&
+        pluginBytes(installed).find("BeforeReview")!=std::string::npos &&
+        pluginBytes(bundle).find("FrozenFolderSource")!=std::string::npos &&
+        pluginBytes(bundle).find("ReplacedAfterReview")==std::string::npos &&
+        !fs::exists(output/L"vc-Sibling.vencord.js"),"Review was not immutable or ran plugin code");
+    close(app);
+    std::ofstream(standalone,std::ios::binary)<<entry;
+    list=review(library);
+    require(send(list,LB_GETSELCOUNT)==0 && !IsWindowEnabled(control(app,878)) && workers(app,exe).empty(),
+        "Reopening a userplugins folder offered duplicates or started a plugin");
+    close(app);
+    std::puts("PASS standalone Vencord TSX and mixed userplugins folder, package dependencies, review snapshots, duplicates and disabled installs");
+}
+
 auto lockPluginSettings(const fs::path& root) {
     sqlite3* handle{};
     const auto opened=sqlite3_open16((root/L".local/plugins.sqlite3").c_str(),&handle);
@@ -1806,6 +1880,55 @@ void verifyRuleDownload(const fs::path& exe) {
     std::puts("PASS approved public data download, verified cache, explicit activation and cleanup");
 }
 
+void verifyModuleRetry(const fs::path& exe) {
+    const auto folder=exe.parent_path(), profile=folder/L"Module retry";
+    const auto library=profile/L"userplugins", output=profile/L"plugins";
+    auto bytes=pluginBytes(folder/L"Vencord.zip");
+    require(repository::verified(bytes) && fs::create_directories(library),
+        "Retry needs a fresh profile and the pinned archive");
+    const auto file=library/L"Original.tsx";
+    PluginArchive zip(folder/L"Vencord.zip");
+    const auto original=std::find_if(zip.entries().begin(),zip.entries().end(),
+        [](const auto& e){return e.label=="copyUserURLs";});
+    require(original!=zip.entries().end(),"Find the original single-file plugin");
+    const auto body=zip.read(original->key,1024*1024).value();
+    std::ofstream(file,std::ios::binary)<<body;
+    std::ofstream(library/L"A.plugin.js")<<"/** @name Reviewed */";
+    std::ofstream(library/L"B.plugin.js")<<"/** @name Excluded */";
+    Model model(profile);
+    model.save(preset(0));
+    // A matching byte count is insufficient. Reject a damaged cache without
+    // fetching anything on the user's behalf.
+    bytes.back()^=1;
+    require(model.cacheRepository(bytes),"Store a changed cache fixture");
+    OwnedApp app;
+    launch(app,exe,profile,{},library);
+    wait(app,[&]{return IsWindowVisible(GetDlgItem(app.window,925)) && IsWindowEnabled(control(app,925));},
+        "Did not offer to get missing Vencord files");
+    const auto list=control(app,874);
+    require(send(list,LB_GETCOUNT)==3 && send(list,LB_GETSELCOUNT)==2 && send(list,LB_GETSEL,2)==0 &&
+        workers(app,exe).empty() && pluginBytes(profile/L".local"/repository::cacheFile)==bytes,
+        "A damaged cache enabled a missing import or was changed automatically");
+    send(list,LB_SETSEL,FALSE,1);
+    send(app.window,WM_COMMAND,MAKEWPARAM(874,LBN_SELCHANGE),reinterpret_cast<LPARAM>(list));
+    std::ofstream(library/L"A.plugin.js")<<"/** @name Later */";
+    bytes.back()^=1;
+    require(model.cacheRepository(bytes),"Restore verified cache before retry");
+    click(app,925);
+    wait(app,[&]{return !IsWindowVisible(control(app,925)) && IsWindowEnabled(control(app,878)) &&
+        send(list,LB_GETSELCOUNT)==2;}, "Retry did not restore the reviewed rows");
+    require(send(list,LB_GETSEL,0)>0 && send(list,LB_GETSEL,1)==0 && send(list,LB_GETSEL,2)>0 &&
+        !fs::exists(output/L"A.plugin.js") && workers(app,exe).empty(),
+        "Retry changed explicit exclusions or installed a plugin before confirmation");
+    click(app,878);
+    wait(app,[&]{return !IsWindowVisible(list) && fs::exists(output/L"vc-CopyUserURLs.vencord.js");},
+        "Original standalone Vencord plugin was not imported");
+    require(!fs::exists(output/L"B.plugin.js") && pluginBytes(output/L"A.plugin.js")=="/** @name Reviewed */" &&
+        pluginBytes(file)==body && workers(app,exe).empty(),"Retry lost reviewed bytes, altered source or ran a plugin");
+    close(app);
+    std::puts("PASS standalone original Vencord import, invalid cache, verified retry, selection and frozen source");
+}
+
 void verifyVencordBackup(const fs::path& exe) {
     const auto folder=exe.parent_path(),profile=folder/L"Vencord import",vc=profile/L"Local";
     require(folder.filename().wstring().starts_with(L"portable-") && fs::canonical(folder)==folder &&
@@ -1813,6 +1936,7 @@ void verifyVencordBackup(const fs::path& exe) {
         "Select a fresh portable Vencord migration fixture");
     Model model(profile);
     model.save(preset(0));
+    verifyModuleRetry(exe);
     require(model.cacheRepository(pluginBytes(folder/L"Vencord.zip")),"Cache the original Vencord archive");
     const auto backup=vc/L"settings"/L"settings.json";
     std::ofstream(backup)<<R"({"settings":{"plugins":{
@@ -4076,6 +4200,7 @@ int wmain(int argc, wchar_t** argv) {
         verifyThemeLibrary(executable, workspace, inputWorkspace);
         verifyPersonalColors(executable,workspace);
         verifyAddonImport(executable, workspace, inputWorkspace);
+        verifyUserplugins(executable,workspace,inputWorkspace);
         verifyLocalCommands(executable,workspace);
         verifyPluginZip(executable, workspace, inputWorkspace);
         std::puts("Checking portable installation and restarts");

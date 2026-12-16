@@ -144,9 +144,11 @@ The [original date and time picker](docs/VENCORD_COMPAT.md#local-date-and-time-c
 
 ### M7 · Expand coverage by common capability
 
+The [local import comparison](docs/VENCORD_COMPAT.md#local-vencord-imports) uses all 168 catalog entries. With verified shared modules, each full plugin folder produced the same compiled bytes as the original repository. The standalone check distinguishes framework dependencies from missing neighboring files. Runtime and native interaction coverage remain separate.
+
 [Local discovery and migration](docs/GETTING_STARTED.md#find-your-existing-add-ons) matches existing libraries and enabled Vencord plugin names to reviewed originals. [Settings migration](docs/GETTING_STARTED.md#import-plugin-settings) supports selected BetterDiscord config files and Vencord JSON backups. The original Vencord editor and a BetterDiscord test plugin verified the saved values. The [form benchmark](docs/PERFORMANCE.md#large-plugin-settings-forms) covers repeated selector work in a large editor.
 
-The [switch trials](docs/research/COMMUNITY_COVERAGE.md#test-a-setting) cover 84 original disabled editors and 48 running entries. [Canvas rendering](docs/LOCAL_PLUGINS.md#draw-local-images), grouped library settings, shared theme selectors and in-app color inheritance now have native tests. Keep lifecycle, editor, persistence and live feature results separate. The next integration checks need authoritative Phoenix menus and layout slots. Continue to expose unmet dependencies in Discover.
+The [switch trials](docs/research/COMMUNITY_COVERAGE.md#test-a-setting) cover 88 disabled editors and 52 running entries. [Canvas rendering](docs/LOCAL_PLUGINS.md#draw-local-images), grouped library settings, shared theme selectors and in-app color inheritance now have native tests. Keep lifecycle, editor, persistence and live feature results separate. The next integration checks need authoritative Phoenix menus and layout slots. Continue to expose unmet dependencies in Discover.
 
 [The installed host](docs/IMPLEMENTATION_STATUS.md#setup-and-discord-user-settings) now places the eight settings pages inside Discord User Settings on a supported Windows layout. [Component lookups](docs/LOCAL_PLUGINS.md#find-shared-components) and [layout observers](docs/LOCAL_PLUGINS.md#watch-a-plugin-document) work on the worker’s own UI. A move between test stages in the [community inventory](docs/research/BETTERDISCORD_RUNTIME.tsv) does not qualify an add-on for end-to-end support.
 

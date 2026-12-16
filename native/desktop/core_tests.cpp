@@ -1561,6 +1561,34 @@ void testQuickCss(const fs::path& root) {
         panels.panelCss.find("flex:1 1 0;")!=std::string::npos &&
         panels.panelCss.find("grid-template-columns:repeat(3, minmax(0, 1fr));")!=std::string::npos,
         "Valid panel layout declarations were dropped");
+    const auto tiles=quick_css::compile(base,
+        ".art{background-image:url(\"data:image/png;base64,AA==\");background-size:40px auto;"
+        "background-position:bottom right;background-repeat:repeat-x}"
+        ".icons{background-size:cover;background-repeat:no-repeat repeat;background-position:50% 25%}");
+    require(!tiles.skipped && tiles.panelSelectors==2 &&
+        tiles.panelCss.find("url(\"data:image/png;base64,AA==\")")!=std::string::npos &&
+        tiles.panelCss.find("background-size:40px auto;")!=std::string::npos &&
+        tiles.panelCss.find("background-repeat:no-repeat repeat;")!=std::string::npos,
+        "Embedded background size, position and repeat did not reach the panel");
+    for (const auto* src:{"url(file:///image.png)","url(blob:null/test)","url(https://example.org/test.png)",
+            "url(data:image/svg+xml;base64,AA==)","url(data:image/png;base64,??==)","url(data:image/png;base64,AA==)x"})
+        require(quick_css::panel::value("background-image",src).empty(),"Invalid inline panel image");
+    const auto decorated=quick_css::compile(base,
+        ".tile{background:#012 url(data:image/png;base64,AA==) left 2px bottom/cover no-repeat}"
+        ".gradient{background:linear-gradient(to right, #012, #fed) center/10px auto repeat-y currentColor}"
+        ".position{background-position:center bottom 10%;background-size:var(--fit,cover);--fit:contain}"
+        ".substitute{--img:url(data:image/png;base64,AA==);background:var(--img) right center/cover no-repeat}");
+    require(!decorated.skipped && decorated.panelSelectors==4 &&
+        decorated.panelCss.find("left 2px bottom/cover")!=std::string::npos &&
+        decorated.panelCss.find("center/10px auto repeat-y currentColor")!=std::string::npos &&
+        decorated.panelCss.find("background-size:var(--fit,cover)")!=std::string::npos,
+        "One-layer background shorthand or edge positions failed native compilation");
+    for (const auto* src:{"url(https://example.org/img.png) center/cover","url(data:image/svg+xml;base64,AA==) center",
+            "right center left/cover","center/contain 25px","red #123","repeat-x repeat-y","left/cover/auto",
+            "var(--a,url(https://example.org/img.png)) top center/cover","center/","right bottom 4px/auto -20px"})
+        require(quick_css::panel::value("background",src).empty(),"Invalid CSS background shorthand");
+    require(quick_css::panel::value("object-position","top right 10%").empty(),
+        "Background edge grammar should not expand object-position");
     const auto reordered=quick_css::compile(base,
         ".things{display:flex;flex-direction:row-reverse;cursor:default}.item{order:-2;cursor:pointer}"
         ".column{flex-direction:column-reverse;box-sizing:border-box}.end{order:+10;box-sizing:content-box}");
@@ -1577,6 +1605,8 @@ void testQuickCss(const fs::path& root) {
         require(!quick_css::panel::panelGrid(bad),"Unsupported or unbounded track list accepted");
     for (const auto* part:{"flex:1 2 3 4","flex-shrink:-1","flex-grow:1001","gap:1px 2px 3px","display:unsafe",
         "align-items:space-between","order:1.5","order:32768","order:auto","order:+-2",
+        "background-size:cover auto","background-size:-12px","background-position:right upside",
+        "background-repeat:repeat-x repeat-y","background-repeat:space","background-size:1px 2px 3px",
         "cursor:url(custom.cur)","box-sizing:padding-box","flex-direction:sideways","flex-wrap:wrap-reverse","padding-block:-2px","grid-template-columns:repeat(90, 1fr)"})
         rejects([&]{ quick_css::compile(base,".tile{"+std::string(part)+"}"); },
             "Malformed layout declaration reached a panel");
@@ -2362,6 +2392,32 @@ void testQuickCss(const fs::path& root) {
         const auto standaloneExtension=quick_css::compile(base,many+".vc-ui{padding:3px;}");
         require(standaloneExtension.extensionSelectors==1 && standaloneExtension.panelSelectors==1 && standaloneExtension.panelCss==".vc-ui{padding:3px;}\n",
             "An add-on rule after the limit can stand on its own");
+        // Large optional images must not force the native fallback to drop
+        // earlier controls or report an artwork property that was omitted.
+        const auto raster="url(data:image/png;base64,"+std::string(4096,'A')+")";
+        require(quick_css::panel::value("--large",raster).empty() &&
+            quick_css::panel::value("background-image",raster)==raster,
+            "Large images must not displace the inherited variable budget");
+        std::string pictures=":root{--tone:#aaa}"+many+".vc-widget{color:#abc}.vc-extra{background-size:cover}";
+        for (unsigned i=0;i<10;++i)
+            pictures+="button{color:#abc;background-image:url(\"data:image/png;base64,"+std::string(10240,'A')+
+                "\");background-size:cover;background-repeat:no-repeat;padding:6px}";
+        quick_css::Trace fitTrace;
+        const auto withoutImages=quick_css::compile(base,pictures,quick_css::Target::importedTheme,false,&fitTrace);
+        require(withoutImages.panelLimited && withoutImages.decorationsOmitted &&
+            withoutImages.extensionSelectors==1 && withoutImages.controlSelectors==11 &&
+            withoutImages.panelCss.find(".vc-widget{color:#aabbcc;}")!=std::string::npos &&
+            withoutImages.panelCss.find("button{color:#aabbcc;padding:6px;}")!=std::string::npos &&
+            withoutImages.panelCss.find("background-image")==std::string::npos &&
+            fitTrace.panels.size()==withoutImages.panelSelectors &&
+            fitTrace.panels.back().item.property=="color, padding",
+            "Artwork fallback should preserve complete controls and accurate inspection rows");
+        const auto smallTiles=quick_css::compile(base,many+
+            ".vc-widget{color:#abc;background-size:cover}button{background-repeat:no-repeat}",
+            quick_css::Target::importedTheme);
+        require(smallTiles.panelLimited && !smallTiles.decorationsOmitted && smallTiles.extensionSelectors==1 &&
+            smallTiles.controlSelectors==2 && smallTiles.panelCss.find("background-size:cover;")!=std::string::npos,
+            "Retain panel backgrounds when they fit in a limited theme");
         const auto ordinary=quick_css::compile(base,":root{--tone:#aaa;}"+many+R"CSS(
             .theme-dark input:focus, .client-X .native, .vc-widget, [role="switch"]:checked {color:#246}
             [aria-label="id.test"]::before {content:"Editor"}

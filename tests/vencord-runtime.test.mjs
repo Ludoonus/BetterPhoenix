@@ -4,9 +4,24 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { registerHostAliases } from '../scripts/vencord-aliases.mjs';
-import { catalogHeader, inventory, verifyInventory } from '../scripts/lib/vencord-runtime-probe.mjs';
+import { catalogHeader, inventory, userpluginReport, verifyInventory } from '../scripts/lib/vencord-runtime-probe.mjs';
 import { draftMenuPlan, referenceIn, referenceProps, referenceHint, referenceAction } from '../native/plugins/compat/vencord/selection-context.js';
 import { formatDuration } from '../native/plugins/compat/vencord/utils-text.js';
+
+test('original local imports need complete results and identical compiled packages', () => {
+  const entries = new Set(['plain', 'shared', 'folder']);
+  const a = 'plain\tcompiled\n', b = 'shared\tcompiled\n', c = 'folder\tcompiled\n';
+  const bare = 'folder\tblocked\tlocal\nshared\tblocked\talias\n' + a;
+  const library = a + b + 'folder\tblocked\tlocal\n';
+  const all = c + b + a;
+  const result = userpluginReport(entries, bare, library, all);
+  assert.deepEqual([result.standalone, result.cached, result.matched], [1, 2, 3]);
+  assert.match(result.table, /shared\tblocked\tcompiled\tidentical/);
+  for (const malformed of [a + b, all + a, all + 'unknown\tcompiled', a + b + 'folder\tblocked\n'])
+    assert.throws(() => userpluginReport(entries, malformed, library, all));
+  assert.throws(() => userpluginReport(entries, library, bare, all), /broke shared/);
+  assert.throws(() => userpluginReport(entries, bare, library, library), /differs.*folder/);
+});
 
 test('standalone @utils/text uses the same clock boundaries as the full repository', () => {
   for (const [milliseconds, clock, human] of [

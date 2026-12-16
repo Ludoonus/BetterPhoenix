@@ -159,7 +159,10 @@ public:
     struct ScriptSnapshot {
         fs::path filename;
         std::shared_ptr<const std::string> bytes;
+        bool compiledVencord=false;
     };
+    static std::shared_ptr<PluginArchive> cachedVencord(const fs::path& workspace);
+    static ScriptSnapshot reviewVencord(const fs::path& path,PluginArchive* shared=nullptr);
     static PluginInfo inspectScript(const ScriptSnapshot& file);
     // One error per file, empty on success. Never starts a plugin.
     std::vector<std::wstring> installReviewed(const std::vector<ScriptSnapshot>& files);

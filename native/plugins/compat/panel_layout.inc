@@ -183,6 +183,7 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage,nativeFilter) => {
 #include "panel_lengths.inc"
 #include "panel_border.inc"
 #include "panel_shadow.inc"
+#include "panel_background.inc"
 R"panel(    function declarations(entries) {
         const normal=Object.create(null), important=Object.create(null);
         for (let [name, value] of entries) {
@@ -204,11 +205,13 @@ R"panel(    function declarations(entries) {
                     /^(?:normal|wrap|pre-wrap|pre-line|break-spaces)$/.test(value) ? "wrap" : undefined;
                 if (mode) result["text-wrap-mode"]=mode;
             }
-            // A shorthand resets both layers, even when a custom property
-            // determines whether the declaration is an image or a solid.
             if (name==="background") {
-                result["background-color"]=value;
-                result["background-image"]=value;
+                // Reserve each longhand's cascade slot before resolving var().
+                // A later declaration can still override just the size or tint.
+                if (value.includes("var(")) {
+                    const deferred={background:value};
+                    for (const key of backgroundKeys) result[key]=deferred;
+                } else Object.assign(result,backgroundParts(value));
                 continue;
             }
             if (name === "margin" || name === "padding") {
@@ -289,10 +292,10 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
         const stack = [], roots=new Map();
         let selectors = [], body = [], start = 0, expanded = 0, media=null, depth=0, tests=0;
         css = css.replace(/\/\*[\s\S]*?\*\//g,"");
-        const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[{};]/g;
+        const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\([^\s"'(){}]*\)|[{};]/gi;
         for (const token of css.matchAll(tokens)) {
             const ch=token[0];
-            if (ch[0]==='"' || ch[0]==="'") continue;
+            if (ch.length!==1) continue;
             const part=css.slice(start,token.index).trim();
             start=token.index+1;
             if (ch!=="{" && part) body.push(part);
@@ -543,7 +546,7 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
     }
     function hintText(parent,normal,priority) {
         const style=Object.assign(Object.create(parent.vars),normal,priority);
-        for (const k of Object.keys(style)) if (!k.startsWith("--")) style[k]=resolve(style,style[k]);
+        for (const k of Object.keys(style)) if (!k.startsWith("--")) style[k]=computedValue(style,k);
         const hint={};
         textStyle(hint,style,parent.vars,"",parent);
         if (style.opacity) {
@@ -567,7 +570,7 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
     const imageFit=["fill","contain","cover","none","scale-down"];
     // Percentages use the space left over after object-fit (negative for
     // a crop). The renderer knows the intrinsic dimensions of media covers.
-    function imagePosition(raw,fs) {
+    function imagePosition(raw,fs,background=false) {
         if (!raw || raw.length>512) return;
         const parts=raw.trim().toLowerCase().split(/\s+/);
         const x=v=>v==="left" || v==="right", y=v=>v==="top" || v==="bottom";
@@ -577,6 +580,15 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
             return v.endsWith("%") ? [anchor+dir*parseFloat(v)/100,0] : [anchor,dir*pixels(v,fs,0)];
         };
         let [a,b,c,d]=parts;
+        if (background && parts.length===3) {
+            const axis=(keyword,delta)=>keyword==="center" && delta==null ? [.5,0] :
+                (x(keyword) || y(keyword)) && (delta==null || offset(delta)) ?
+                    pair(delta??"0",keyword==="right" || keyword==="bottom") : null;
+            const first=offset(b), other=first ? c : b;
+            const p=axis(a,first ? b : null), q=axis(other,first ? null : c);
+            if (!p || !q || x(a) && x(other) || y(a) && y(other)) return;
+            return y(a) || x(other) ? [...q,...p] : [...p,...q];
+        }
         if (parts.length===4) {
             if (y(a) && x(c)) [a,b,c,d]=[c,d,a,b];
             if (x(a) && y(c) && offset(b) && offset(d)) return [...pair(b,a==="right"),...pair(d,c==="bottom")];
@@ -656,7 +668,7 @@ R"panel(    function tree(node, parent, depth, budget, generated) {
                 const value=vars[k]=resolve(style,style[k],k) || null;
                 const peer=colorPeer[k];
                 if (peer && !Object.hasOwn(style,peer)) vars[peer]=value;
-            } else style[k] = resolve(style,style[k]);
+            } else style[k] = computedValue(style,k);
         }
         const item = {node,style,vars,tag:node.tagName,props:node.props||node,children:[],order:-budget.nodes,
             pointer:style["pointer-events"] ?? parent?.pointer,
@@ -1102,11 +1114,7 @@ R"panel(    function orderedChildren({children,style}) {
         const shadows=s["box-shadow"] && shadowParts(s["box-shadow"]);
         if (shadows?.length) drawShadows(shadows,false,item,rect,radius,ops);
         if (background) ops.push([0,...rect,background,radius]);
-        const image=s["background-image"];
-        if (image?.length<=512 && /^(?:linear|radial)-gradient\(/i.test(image)) {
-            if (image[0]==="r" || image[0]==="R") ops.radials=(ops.radials || 0)+1;
-            ops.push([6,...rect,0,radius,image]);
-        }
+        if (s["background-image"]) drawBackground(item,rect,radius,ops);
         if (shadows?.length) drawShadows(shadows,true,item,rect,radius,ops);
         if (item.border && item.border.inks.some(Boolean))
             ops.push([7,...rect,radius,...item.border.sizes,...item.border.inks]);
@@ -1347,7 +1355,7 @@ R"panel(    // The native painter rotates around the text box center. Include
             if (r.props.important) Object.assign(priority??=Object.create(null),r.props.important);
         }
         Object.assign(style,priority);
-        const read=key=>color(style[key] && resolve(style,style[key])) ?? 0;
+        const read=key=>color(style[key] && computedValue(style,key)) ?? 0;
         return [read("color"),read("background-color")];
     }
     function rangeHint(hit) {

@@ -18,7 +18,10 @@ inline bool localImages(compat::JsCompatRuntime& probe) {
         const root=BdApi.ReactDOM.createRoot(host), el=BdApi.React.createElement;
         const paint=src=>root.render(el("div",{style:{width:80,height:80,backgroundColor:"#223344"}},
             el("img",{width:80,height:80,alt:"Local preview",src})));
+        const tile=src=>root.render(el("div",{style:{width:80,height:80,backgroundColor:"#223344"}},
+            el("div",{id:"panel-tile",style:{width:80,height:80,backgroundImage:"url("+src+")"}})));
         globalThis.imageProbe={
+            background:()=>tile(data), revoked:()=>tile(url),
             data:()=>paint(data), revoke:()=>URL.revokeObjectURL(url),
             broken:()=>paint("data:image/png;base64,AAAA"),
             path:()=>paint("file:///missing-preview.png"),
@@ -29,7 +32,7 @@ inline bool localImages(compat::JsCompatRuntime& probe) {
     })())JS")!="true") return false;
     std::vector<uint8_t> frame;
     const auto show=[&](const std::string& css) {
-        probe.setPanelCss(css.empty() ? "" : "#local-images img{"+css+"}");
+        probe.setPanelCss(css.empty() ? "" : "#local-images img,#panel-tile{"+css+"}");
         probe.tick();
         int w{},h{};
         return probe.paintCompositorSurface(frame,w,h) && w==320 && h>=80 &&
@@ -89,7 +92,26 @@ inline bool localImages(compat::JsCompatRuntime& probe) {
         probe.debugRun("imageProbe.data();true")!="true" || !show("") || !at(30,40,green) ||
         probe.debugRun("imageProbe.broken();true")!="true" || !show("") || !at(30,40,bg) ||
         probe.debugRun("imageProbe.path();true")!="true" || !show("") || !at(30,40,bg) ||
+        probe.debugRun("imageProbe.background();true")!="true" ||
+        !show("") || !at(8,8,red) || !at(24,8,green) || !at(40,8,blue) || !at(56,8,bg) ||
+        !at(72,72,red) || !show("background-repeat:repeat-y") || !at(72,72,bg) || !at(24,72,green) ||
+        !show("background-size:40px auto;background-repeat:repeat-x;background-position:0 center") ||
+        !at(45,10,bg) || !at(45,40,red) || !at(55,40,green) || !at(65,40,blue) || !at(75,40,bg) ||
+        !show("background-size:contain;background-repeat:no-repeat;background-position:bottom") ||
+        !at(10,10,bg) || !at(10,65,red) || !at(30,65,green) ||
+        !show("background-size:cover;background-position:center;border-radius:50%") ||
+        !at(1,1,bg) || !at(10,40,green) || !at(70,40,blue) || !smoothArc() ||
+        !show("background-size:0 40px") || !at(10,10,bg) ||
+        !show("background-image:linear-gradient(#11dd33,#11dd33)") || !at(8,8,red) ||
+        !show("background-image:linear-gradient(to right,#ff2000 50%,#11dd33 50%) !important;"
+              "background-size:20px 30px;background-repeat:repeat-x") ||
+        !at(5,5,red) || !at(15,5,green) || !at(25,5,red) || !at(35,50,bg) ||
+        !show("background-image:radial-gradient(circle,#ff2000 80%,#ff2000 100%) !important;"
+              "background-position:bottom right;background-size:24px 24px;background-repeat:no-repeat") ||
+        !at(12,12,bg) || !at(68,68,red) ||
+        probe.debugRun("imageProbe.revoked();true")!="true" || !show("") || !at(30,40,bg) ||
         probe.debugRun("imageProbe.clear();true")!="true") return false;
+    std::puts("PASS native CSS background image sizing, tile axes, gradient clips, rounding, alpha and revocation");
     probe.tick();
     std::puts("PASS local image pixels object URL revoke data URI aspect ratio clipping alpha and removal");
     return true;

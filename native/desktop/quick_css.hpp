@@ -214,6 +214,11 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     unsigned roots=0, animations=0;
     std::string rootCss;
     panel::ExtensionRules extensions;
+    // Allocate a second bounded candidate only if a theme supplies panel
+    // artwork. Retain preexisting controls if that artwork overflows a group.
+    // Neither candidate is stored in a profile or used during frame layout.
+    std::optional<panel::ExtensionRules> plain;
+    struct Basic { std::string css,names; unsigned line; };
     std::map<std::string,Variables> layers;
     using Canvas=surface::Canvas;
     std::array<Variables,Canvas::slots> canvases;
@@ -258,16 +263,30 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         mediaPrefix.resize(previous);
         return true;
     };
+    auto reservePanel=[&](size_t group,const std::string& selectors,const std::string& properties,unsigned count,
+                          const Trace::Item* mark,const Basic* basic) {
+        const bool theme=activeSheet || (!profile && readingTheme());
+        if (basic && !plain) plain.emplace(extensions);
+        extensions.add(rootCss.size(),group,selectors,properties,mediaPrefix,mediaDepth,count,mark,theme);
+        if (!plain || (basic && basic->css.empty())) return;
+        Trace::Item reduced;
+        if (mark && basic) {
+            reduced={mark->origin,basic->line,Trace::label(basic->names),0};
+            mark=&reduced;
+        }
+        plain->add(rootCss.size(),group,selectors,basic ? basic->css : properties,mediaPrefix,mediaDepth,count,mark,theme);
+    };
     auto emitPanel=[&](const std::string& selectors,const std::string& properties,unsigned count,bool root,
-                       const Trace::Item* mark=nullptr) {
+                       const Trace::Item* mark=nullptr,const Basic* basic=nullptr) {
         if (properties.empty()) return;
         const auto rule=mediaPrefix+selectors+"{"+properties+"}"+std::string(mediaDepth,'}')+"\n";
         if (root) {
             if (++roots>128 || rootCss.size()+rule.size()>maxPanelRootBytes)
                 fail("Use up to 128 root rules and 64 KiB of compiled root styles.");
             extensions.root(rootCss.size(),selectors,mark);
+            if (plain) plain->root(rootCss.size(),selectors,mark);
             rootCss+=rule;
-        } else extensions.add(rootCss.size(),0,selectors,properties,mediaPrefix,mediaDepth,count,mark,activeSheet || (!profile && readingTheme()));
+        } else reservePanel(0,selectors,properties,count,mark,basic);
         if (result.panelLimited || result.panelSelectors+count>maxPanelSelectors || result.panelCss.size()+rule.size()>maxPanelCssBytes) {
             result.panelLimited=true;
             return;
@@ -368,10 +387,12 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         }
         const bool imported=activeSheet || (!profile && readingTheme());
         bool detailsOnly=true;
+        std::optional<Basic> basic;
         const bool root=!nesting && !mediaDepth && (raw==":root" || raw=="html");
         auto flush=[&] {
             if (properties.empty()) return;
             const auto tier=!imported || root ? regularStyle :
+                basic && basic->css.empty() ? artworkStyle :
                 generated ? generatedStyle : detailsOnly ? detailStyle : regularStyle;
             detailsOnly=true;
             Trace::Item mark;
@@ -384,10 +405,9 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 }
                 propertyNames.clear();
             }
-            if (!group && tier==regularStyle) emitPanel(selectors,properties,count,root,trace ? &mark : nullptr);
+            if (!group && tier==regularStyle) emitPanel(selectors,properties,count,root,trace ? &mark : nullptr,basic ? &*basic : nullptr);
             else {
-                extensions.add(rootCss.size(),group,selectors,properties,mediaPrefix,mediaDepth,count,trace ? &mark : nullptr,
-                    activeSheet || (!profile && readingTheme()));
+                reservePanel(group,selectors,properties,count,trace ? &mark : nullptr,basic ? &*basic : nullptr);
                 if (!result.panelLimited && !omit[tier]) {
                     const auto rule=mediaPrefix+selectors+"{"+properties+"}"+std::string(mediaDepth,'}')+"\n";
                     // Bound the extra staging space even for a multi-megabyte
@@ -401,6 +421,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 }
             }
             properties.clear();
+            basic.reset();
         };
         for (;;) {
             const auto item=reader.next(readingTheme());
@@ -552,6 +573,17 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 const auto normalized=panelEligible && (key!="content" || generated) ?
                     panel::value(key,value) : std::string{};
                 if (!normalized.empty()) {
+                    const bool extra=imported && !root && (key=="background-size" || key=="background-position" ||
+                        key=="background-repeat" || panel::inlineRaster(normalized));
+                    if (extra && !basic) basic.emplace(Basic{properties,propertyNames,propertyLine});
+                    if (basic && !extra) {
+                        if (basic->css.empty()) basic->line=start;
+                        basic->css+=key+":"+normalized+(important ? "!important;" : ";");
+                        if (trace && basic->names.size()<140) {
+                            if (!basic->names.empty()) basic->names+=", ";
+                            basic->names+=key;
+                        }
+                    }
                     if (trace) {
                         if (properties.empty()) propertyLine=start;
                         if (propertyNames.size()<140) {
@@ -707,7 +739,10 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             }
         }
     }
-    if (activeSheet && !source.empty()) extensions.beginQuickCss();
+    if (activeSheet && !source.empty()) {
+        extensions.beginQuickCss();
+        if (plain) plain->beginQuickCss();
+    }
     activeSheet=0;
     if (trace) trace->sheet=0;
     document(source);
@@ -1238,14 +1273,14 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     // files. Budget every ordinary rule and the user's full Quick CSS first.
     // Keep entire decoration groups in priority order. No partial selector
     // lists, no changes to specificity and no loss of the user's Quick CSS.
-    if (!result.panelLimited && (!pending.empty() || omit[generatedStyle] || omit[detailStyle])) {
+    if (!result.panelLimited && (!pending.empty() || omit[generatedStyle] || omit[detailStyle] || omit[artworkStyle])) {
         std::array<size_t,panelTiers> bytes{result.panelCss.size()};
         std::array<unsigned,panelTiers> counts{result.panelSelectors};
         for (const auto& block:pending) if (enabled[block.group]) {
             counts[block.tier]+=block.count;
             bytes[block.tier]+=block.css.size();
         }
-        for (const auto tier:{generatedStyle,detailStyle}) {
+        for (const auto tier:{generatedStyle,detailStyle,artworkStyle}) {
             if (omit[tier] || counts[regularStyle]+counts[tier]>maxPanelSelectors ||
                 bytes[regularStyle]+bytes[tier]>maxPanelCssBytes) {
                 omit[tier]=true;
@@ -1254,7 +1289,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             counts[regularStyle]+=counts[tier];
             bytes[regularStyle]+=bytes[tier];
         }
-        const bool clipped=omit[generatedStyle] || omit[detailStyle];
+        const bool clipped=omit[generatedStyle] || omit[detailStyle] || omit[artworkStyle];
         if (counts[regularStyle]>maxPanelSelectors || bytes[regularStyle]>maxPanelCssBytes ||
             (clipped && counts[regularStyle]==roots)) {
             result.panelLimited=true;
@@ -1262,6 +1297,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             result.decorationsOmitted=clipped;
             if (omit[generatedStyle]) gap(1,"generated content limit");
             if (omit[detailStyle]) gap(1,"theme detail limit");
+            if (omit[artworkStyle]) gap(1,"background artwork limit");
             std::string merged;
             size_t from=0;
             for (const auto& block:pending) {
@@ -1278,7 +1314,30 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         }
     }
     if (result.panelLimited) {
-        const auto kept=extensions.restore(rootCss,roots,enabled,trace);
+        std::string backup;
+        if (plain) backup=rootCss;
+        auto kept=extensions.restore(rootCss,roots,enabled,trace);
+        if (plain) {
+            Trace trimmed;
+            const auto alternative=plain->restore(backup,roots,enabled,trace ? &trimmed : nullptr);
+            // Preserve personal CSS and a complete add-on group first.
+            // A few new artwork-only selectors must not displace the
+            // control group. Prefer the fuller cascade across both groups.
+            const auto rank=[](const auto& set) {
+                return std::array{set.personal,set.extensions ? 1u : 0u,
+                                  set.extensions+set.controls,set.extensions};
+            };
+            if (rank(alternative)>rank(kept)) {
+                rootCss=std::move(backup);
+                kept=alternative;
+                if (trace) {
+                    trace->panels=std::move(trimmed.panels);
+                    trace->panelTruncated=trimmed.panelTruncated;
+                }
+                result.decorationsOmitted=true;
+                gap(1,"background artwork limit");
+            }
+        }
         result.extensionSelectors=kept.extensions;
         result.quickSelectors=kept.personal;
         result.controlSelectors=kept.controls;

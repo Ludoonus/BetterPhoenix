@@ -14,6 +14,22 @@ Each root has its own path boundary. All roots share the module cache, size limi
 
 The [pinned catalog](research/VENCORD_IMPORT.tsv) records 168 successful compilations in the current source. Versions 0.1.12 through 0.1.14 compiled 167. The v0.1.11 release compiled 148 and v0.1.10 compiled 135. Versions 0.1.8 and 0.1.9 compiled 133. Version 0.1.7 compiled 131 and 0.1.6 compiled 113. The compiler does not run their code.
 
+### Local Vencord imports
+
+Use [Discover in Discord Settings](GETTING_STARTED.md#import-custom-vencord-plugins) to bring over a local file or a `userplugins` library. The [per-entry report](research/VENCORD_LOCAL.tsv) checks the same 168 pinned originals in three ways.
+
+| Sources available | Result |
+| --- | ---: |
+| The original entry file by itself | 77 compiled |
+| The same entry with shared Vencord modules | 113 compiled |
+| The complete plugin folder with shared Vencord modules | 168 matched the repository output byte for byte |
+
+The 55 remaining single files requested local dependencies. Preserve those folders. The folder comparison includes generated JavaScript, styles and metadata. It says nothing about whether the plugin’s actions work on Phoenix. See the [runtime results](research/VENCORD_RUNTIME.tsv) separately.
+
+The application verifies the pinned archive once per batch. If a needed module is missing, **Get Vencord files** uses the same source as **Browse Vencord**. It retries blocked entries while keeping earlier reviewed bytes and selections. An existing complete repository retains its own revision. An individual source file has no access to adjacent files through the compiler.
+
+To reproduce the three comparisons add `--inspect-userplugins` to the [repository ZIP check](#verify-the-repository-zip). The native test compiles the original entries in a fresh folder, repeats with the verified cache and compares the complete packages against the ZIP. It rejects a changed table, missing entry or duplicate result.
+
 ### Imports from other plugins
 
 **Version 0.1.11 and later.** Choose the full [repository ZIP](#verify-the-repository-zip). A static `@plugins/<folder>` import loads that folder’s index module. Paths such as `@plugins/<folder>/images` resolve inside the named folder. Relative paths cannot leave it. Imports back into the selected plugin reuse its module cache, including during cycles. All imports count toward the same size and execution limits. Loose folders and standalone archives cannot read sibling folders.
@@ -595,6 +611,16 @@ BetterPhoenix draws [box shadows](https://www.w3.org/TR/css-backgrounds-3/#shado
 Each layer takes horizontal and vertical offsets, optional blur and spread, an optional color and optional `inset`. The default is the element’s text color. Use zero or lengths in px, em, rem, vw, vh, vmin or vmax. Blur is between 0 and 128 CSS pixels. This implementation supports a single corner radius. Unequal border widths use the widest edge to estimate the inner radius. Very large shadows may be skipped when they exceed the [per-frame work and memory limits](../native/plugins/compat/panel_shadow.hpp). The renderer keeps the controls and their hit regions.
 
 `:active` matches a primary pointer press on a plugin control and its ancestors. Release, capture loss and replacement clear the state. The click goes to the original target only if released over it. Sliders and drag sources keep their separate capture rules. Menus and normal panels use the same [node identity](../native/plugins/compat/panel_paint.hpp). Hover, keyboard focus and the pressed state can have different styles. Native Discord controls remain outside this selector scope.
+
+### Background images on plugin panels
+
+A plugin’s own CSS, themes and Quick CSS can combine one image or gradient with a base color. The [worker](../native/plugins/compat/panel_background.inc) resolves variables per element and respects longhand overrides, source order and `!important`. A later `background` resets position, repeat, size, image and color. See the [Quick CSS example](GETTING_STARTED.md#style-a-plugin-background).
+
+* `background-size` supports `auto`, `cover`, `contain` and one or two sizes. Percentages refer to the padding box.
+* `background-position` accepts axis keywords, lengths, percentages and edge offsets such as `right 4px bottom`. The slash in the [shorthand](https://www.w3.org/TR/css-backgrounds-3/#the-background) separates position and size.
+* Use `repeat`, `no-repeat`, `repeat-x`, `repeat-y` or two repeat values. A single textured paint operation handles tiles without adding layout boxes or click targets.
+
+The [Quick CSS reader](../native/desktop/panel_css.hpp) accepts direct base64 PNG, JPEG, WebP, BMP and GIF image declarations up to 16 KiB. Variables have a 512-byte limit. A plugin can also use an object URL created in its own worker. Images share the worker’s eight-image cache and 512-pixel decoding limit. This path cannot fetch a web URL or read a file. Multiple layers, SVG backgrounds and fixed attachment remain unsupported.
 
 ### Panel gradients
 

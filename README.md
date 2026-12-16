@@ -46,7 +46,7 @@ Already installed? Choose **Updates → Check now**, then **Restart to update**.
 | [Themes](docs/GETTING_STARTED.md#install-and-manage-themes) | Add a CSS file, folder, ZIP or HTTPS link. Reorder layers or disable them independently. [Compare all four modes](docs/GETTING_STARTED.md#choose-a-theme-mode) before saving. Try [Lagoon](examples/Lagoon.theme.css) or [three original themes](docs/GETTING_STARTED.md#original-themes-on-a-plugin). |
 | [Quick CSS](docs/GETTING_STARTED.md#quick-css-and-plugins-in-the-new-preview) | [Watch a local file](docs/GETTING_STARTED.md#watch-a-css-file), [outline text fields](docs/GETTING_STARTED.md#style-text-fields), reuse [older theme colors](docs/VENCORD_COMPAT.md#theme-variable-names), [check matching rules](docs/GETTING_STARTED.md#check-plugin-selectors), [change plugin fonts](docs/GETTING_STARTED.md#change-plugin-fonts), adjust [transparency](docs/GETTING_STARTED.md#panel-and-border-transparency) or [use a gradient](docs/GETTING_STARTED.md#use-a-css-gradient) as your wallpaper. |
 | [BetterDiscord](docs/LOCAL_PLUGINS.md#bring-your-betterdiscord-folder) | Choose **Discover → Browse BetterDiscord**, drop trusted scripts onto **Plugins** or use **Import folder**. Check [Details](docs/LOCAL_PLUGINS.md#review-a-plugin-before-enabling-it) for access and dependencies before enabling anything. |
-| [Vencord](docs/LOCAL_PLUGINS.md#browse-vencord) | Choose **Plugins → Browse Vencord** and filter by startup result. You can also import a [repository ZIP](docs/LOCAL_PLUGINS.md#install-from-a-zip) or [source folder](docs/LOCAL_PLUGINS.md#install-a-vencord-plugin). |
+| [Vencord](docs/LOCAL_PLUGINS.md#browse-vencord) | Choose **Plugins → Browse Vencord** and filter by startup result. Import a [userplugins folder or TypeScript file](docs/GETTING_STARTED.md#import-custom-vencord-plugins) or a [repository ZIP](docs/LOCAL_PLUGINS.md#install-from-a-zip). |
 | [Title bar](docs/LOCAL_PLUGINS.md#use-vencord-toolbox) | Enable **VencordToolbox** to change themes and plugin settings from the button beside Inbox. |
 | [Text actions](docs/LOCAL_PLUGINS.md#review-selected-text) | Open a local draft, or choose a shortcut to review a selection before a plugin receives it. |
 
@@ -62,8 +62,10 @@ BetterPhoenix runs original plugin code in separate QuickJS workers. New install
 
 **BetterDiscord** · Open **Discover → Browse BetterDiscord** to filter by test result. Results follow the exact tested revision. A changed file shows as **Untested**.
 
-- Among [221 BetterDiscord plugins](docs/research/BETTERDISCORD_RUNTIME.tsv), 69 completed an ordinary start and stop. Five more showed a [local draft action](docs/LOCAL_PLUGINS.md#actions-on-a-selection). Seven registered a draft without showing a new action in the sample menus. **Settings controls** finds 84 tested editors. In [separate switch tests](docs/research/COMMUNITY_COVERAGE.md#test-a-setting), 39 plugins retained a change while off and 14 while running. The groups overlap.
+- Among [221 BetterDiscord plugins](docs/research/BETTERDISCORD_RUNTIME.tsv), 69 completed an ordinary start and stop. Five more showed a [local draft action](docs/LOCAL_PLUGINS.md#actions-on-a-selection). Seven registered a draft without showing a new action in the sample menus. **Settings controls** finds 88 tested editors. In [separate switch tests](docs/research/COMMUNITY_COVERAGE.md#test-a-setting), 40 plugins retained a change while off and 16 while running. The groups overlap.
 - Of [112 themes](docs/research/COMMUNITY_COVERAGE.tsv), 90 produced some local styles. Another 18 needed linked CSS. The compiler mapped colors in 96 themes and found 28 wallpaper sources. Of 108 translated stylesheets, 91 changed visible pixels on a native test form. See [how the checks work](docs/research/COMMUNITY_COVERAGE.md) for limits on visual coverage.
+
+**Vencord** · In [local import tests](docs/VENCORD_COMPAT.md#local-vencord-imports), all 168 intact plugin folders compiled to the same bytes as their repository counterparts with the shared files available. The table separates compilation from runtime behavior.
 
 | Pinned Vencord catalog | Result |
 | --- | ---: |

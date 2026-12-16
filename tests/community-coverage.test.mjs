@@ -101,7 +101,7 @@ test('the isolated lifecycle table covers all plugins without confusing missing 
   assert.deepEqual(rows.map(r => r.split('\t').slice(0, 2)), plugins.map(s => [String(s.id), s.name]));
   for (const line of rows) {
     const [, , stage, cause, pending, , , panel] = line.split('\t');
-    assert.match(panel, /^(?:evaluate|absent|rejected|layout|close|controls|library-controls|text|empty)$/);
+    assert.match(panel, /^(?:evaluate|absent|rejected|layout|close|controls|library-controls|switch-controls|text|empty)$/);
     assert.match(stage, /^(?:evaluate|start|stop|waiting|contract|completed|draft|registered)$/);
     if (['completed', 'draft', 'registered'].includes(stage)) assert.equal(cause + pending, 'none0');
     if (stage === 'waiting') assert.ok(Number(pending) > 0);
@@ -181,6 +181,11 @@ test('a switch trial belongs to one exact editor and startup mode', () => {
   const data = { stage: 'completed', cause: 'none', pending: 0, settings: true, panel: 'controls' };
   const prompt = runtimeResult(addon, data, source);
   assert.deepEqual(switchModes(prompt), []);
+  const field = { ...prompt, panel: 'switch-controls' };
+  assert.deepEqual(switchModes(field), ['disabled', 'running']);
+  assert.deepEqual(switchModes({ ...field, stage: 'start' }), ['disabled']);
+  assert.deepEqual(switchModes({ ...field, settings: '-' }), ['disabled']);
+  assert.deepEqual(switchModes({ ...field, stage: 'draft' }), ['disabled', 'running']);
   const verified = { ...prompt, panel: 'library-controls' };
   assert.deepEqual(switchModes(verified), ['disabled']);
   assert.deepEqual(switchModes({ ...prompt, mentions: '-' }), ['disabled', 'running']);
@@ -193,6 +198,9 @@ test('a switch trial belongs to one exact editor and startup mode', () => {
   const render = (row, text) => communityHeader(manifest, results, runtimeTable([row]), text);
   assert.match(render(verified, trial), /Panel::libraryControls, Trial::saved, Trial::untested/);
   assert.throws(() => render(prompt, trial));
+  const checked = switchTable([{ ...addon, disabled: 'persisted', running: 'reset' }]);
+  assert.match(render(field, checked), /Result::library, Panel::controls, Trial::saved, Trial::reset/);
+  assert.throws(() => render(field, trial));
   assert.throws(() => render(verified, switchTable([{ ...addon, disabled: 'reset', running: 'persisted' }])));
   assert.throws(() => switchTable([{ ...addon, disabled: 'not tested' }]));
   assert.throws(() => switchTable([{ ...addon }]));

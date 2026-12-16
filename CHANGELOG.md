@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.54 — 2026-12-16
+
+- Import Vencord userplugins, standalone TypeScript and TSX files, and mixed add-on selections from Discord Settings.
+- Get verified Vencord modules from review while preserving previous selections and reviewed source.
+- Compare all 168 original plugin folders with their repository imports, including dependencies and styles.
+- Apply embedded background images, sized gradients, edge positions and repeat options to native plugin panels.
+- Open four more BetterDiscord settings editors and check which switches survive reopening.
+
+[Download and compatibility](docs/releases/v0.1.54.md).
+
 ## 0.1.53 — 2026-12-16
 
 - Find local commands and draft actions for running plugins in Discord User Settings.

@@ -1236,12 +1236,27 @@ std::wstring PluginHost::installArchive(PluginArchive& archive, size_t index) {
     return installInput({},false,&archive,index);
 }
 
+std::shared_ptr<PluginArchive> PluginHost::cachedVencord(const fs::path& workspace) {
+    try { return vencord::verifiedModules(workspace); }
+    catch (const std::runtime_error&) { return {}; } // offline imports stay available
+}
+
+PluginHost::ScriptSnapshot PluginHost::reviewVencord(const fs::path& path,PluginArchive* shared) {
+    auto package=vencord::compile(path,shared);
+    return {L"vc-"+narrowToWide(package.name)+L".vencord.js",
+            std::make_shared<const std::string>(std::move(package.script)),true};
+}
+
 PluginInfo PluginHost::inspectScript(const ScriptSnapshot& file) {
-    if (!file.bytes || file.filename!=file.filename.filename() || !bd::script(file.filename) ||
+    if (!file.bytes || file.filename!=file.filename.filename() ||
+        (file.compiledVencord ? !vencord::generated(file.filename) : !bd::script(file.filename)) ||
         file.filename.native().find_first_of(L":\\/")!=std::wstring::npos ||
         file.filename.native().find(L'\0')!=std::wstring::npos)
-        throw std::runtime_error("Choose a .plugin.js file with a plain filename.");
-    return scriptInfo(file.filename,file.bytes.get());
+        throw std::runtime_error("Choose a local plugin with a plain filename.");
+    auto info=scriptInfo(file.filename,file.bytes.get());
+    if (file.compiledVencord && (!info.available || file.filename!=L"vc-"+info.id+L".vencord.js"))
+        throw std::runtime_error("The compiled plugin name does not match its reviewed filename.");
+    return info;
 }
 
 std::vector<std::wstring> PluginHost::installReviewed(const std::vector<ScriptSnapshot>& files) {
@@ -1284,7 +1299,7 @@ std::wstring PluginHost::installInput(const fs::path& source, bool undoRemoval, 
     const auto folder=(item || snapshot) ? fs::path{} : package::selectedRoot(source);
     if (snapshot) {
         candidate=inspectScript(*snapshot);
-        if (!candidate.available) throw std::runtime_error("Expected a valid BetterDiscord plugin.");
+        if (!candidate.available) throw std::runtime_error("Expected a valid reviewed plugin.");
     } else if (item && item->betterDiscord) {
         // A fixed prefix also keeps DOS device names out of the destination.
         filename = "bd-" + item->key.substr(item->key.rfind('/')+1);
@@ -1300,7 +1315,8 @@ std::wstring PluginHost::installInput(const fs::path& source, bool undoRemoval, 
             throw std::runtime_error("Select the named folder containing the plugin.");
         candidate.folderPackage=true;
     } else if (item || fs::is_directory(source) || vencord::entry(source)) {
-        compiled = item ? vencord::compile(*archive,*item) : vencord::compile(source);
+        const auto library=item && item->repositoryRoot ? nullptr : cachedVencord(impl_->workspace);
+        compiled = item ? vencord::compile(*archive,*item,library.get()) : vencord::compile(source,library.get());
         candidate.runtime = L"js";
         candidate.capabilities = BPH_CAP_OVERLAY | BPH_CAP_SETTINGS;
         if (compiled.media) candidate.capabilities |= BPH_CAP_MEDIA_READ;
@@ -1309,7 +1325,7 @@ std::wstring PluginHost::installInput(const fs::path& source, bool undoRemoval, 
         filename = L"vc-" + candidate.id + L".vencord.js";
     } else {
         if (!isScript(source) || !fs::is_regular_file(source))
-            throw std::runtime_error("Choose a BetterDiscord .plugin.js or a Vencord index.ts or index.tsx.");
+            throw std::runtime_error("Choose a BetterDiscord .plugin.js or a Vencord .ts or .tsx plugin.");
         candidate = scriptInfo(source);
         if (!candidate.available) throw std::runtime_error("Expected a script with a valid name, up to 8 MiB.");
     }

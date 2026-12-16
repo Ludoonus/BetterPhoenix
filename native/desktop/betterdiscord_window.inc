@@ -284,7 +284,7 @@
                 else showStore();
             } else if (id==kStoreFiles) {
                 reviewStoreFiles(chooseAddons(L"Choose plugins or themes",
-                    L"Plugins and themes\0*.plugin.js;*.css;*.zip\0BetterDiscord plugins\0*.plugin.js\0CSS themes\0*.css\0ZIP archives\0*.zip\0\0",true));
+                    L"Plugins and themes\0*.plugin.js;*.css;*.zip;*.ts;*.tsx;index.jsx;index.js\0BetterDiscord plugins\0*.plugin.js\0Vencord plugins\0*.ts;*.tsx;index.jsx;index.js\0CSS themes\0*.css\0ZIP archives\0*.zip\0\0",true));
             } else if (id==kStoreBackup) {
                 matchVencord();
             } else if (id==kStoreLocal) {

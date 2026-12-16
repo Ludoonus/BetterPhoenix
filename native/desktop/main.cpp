@@ -149,6 +149,7 @@ constexpr int kStoreBrowse=910,kStoreVencord=911,kStoreSearch=912,kStoreKind=913
 constexpr int kStoreList=914,kStoreReview=915,kStoreBack=916,kStoreRefresh=917;
 constexpr int kStoreFiles=918,kStoreFolder=919,kStorePreferences=920;
 constexpr int kStoreLocal=921,kStoreSources=922,kStoreLocalReview=923,kStoreBackup=924;
+constexpr int kImportSource=925;
 constexpr std::array<int,8> kNavigationOrder={0,1,kThemes,5,2,kDiscover,3,4};
 constexpr int kLayerAdd=850, kLayerUrl=851, kLayerLink=852, kLayerList=853, kLayerToggle=854;
 constexpr int kLayerUp=855, kLayerDown=856, kLayerRemove=857, kLayerUndo=858;
@@ -827,7 +828,7 @@ private:
     std::vector<bp::repository::Details> catalog_;
     bool browsing_=false;
     bool storeControls_=false,storeOpen_=false,loadingStore_=false;
-    bool matchingBackup_=false;
+    bool matchingBackup_=false,gettingModules_=false;
     bp::store::Catalog store_;
     bp::local_libraries::Found libraries_;
     bool importControls_=false,installingAddons_=false,readingAddons_=false;
@@ -1483,6 +1484,10 @@ private:
             if (id==kFindConfigure) enabled=finding_ && canFind() && canEditFoundPlugin();
             if (id==kImportCommit) enabled=enabled && importSelection_.size() && importError_.empty();
             if (id==kImportNone) enabled=enabled && importSelection_.size();
+            if (id==kImportSource) {
+                if (gettingModules_) enabled=!cancelLinks_.load();
+                caption(child,gettingModules_ ? L"Cancel download" : L"Get Vencord files");
+            }
             if (installingAddons_ && id>=kNavFirst && id<kNavFirst+static_cast<int>(kPageNames.size())) enabled=false;
             if (id == kArchiveAdd) enabled = enabled && archive_ && SendMessageW(control(kPluginList), LB_GETCURSEL, 0, 0) != LB_ERR;
             if (id == kPluginLog) {
@@ -1778,9 +1783,10 @@ private:
         }
         if (result->kind==ResultKind::InstallAddons) installingAddons_=false;
         if (result->kind==ResultKind::ReadAddons || result->kind==ResultKind::LocalScan) {
-            if (matchingBackup_) {
+            if (matchingBackup_ || gettingModules_) {
                 if (cancelLinks_.load()) readingAddons_=false;
                 matchingBackup_=false;
+                gettingModules_=false;
             }
             if (!readingAddons_) { setMessage(L"Import cancelled."); refreshEnabled(); return; }
             readingAddons_=false;
@@ -3278,13 +3284,16 @@ private:
         cancelLinks_.store(false);
         startJob(ResultKind::SettingViews,L"Preparing Vencord controls...",[this,id=optionsId_](Result& result) {
             result.optionsOwner=id;
-            bool cached=false;
-            const auto bytes=bp::repository::verifiedSource(model_,cancelLinks_,[this](const auto& source,size_t limit) {
-                return bp::linked_css::Download(cancelLinks_)(source,limit);
-            },cached);
-            if (!cached && !cancelLinks_.load() && !model_.cacheRepository(bytes))
-                throw std::runtime_error("Couldn't save Vencord controls. Check the data folder and try again.");
+            prepareVencordFiles();
         });
+    }
+    void prepareVencordFiles() {
+        bool cached=false;
+        const auto bytes=bp::repository::verifiedSource(model_,cancelLinks_,[this](const auto& source,size_t limit) {
+            return bp::linked_css::Download(cancelLinks_)(source,limit);
+        },cached);
+        if (!cached && !cancelLinks_.load() && !model_.cacheRepository(bytes))
+            throw std::runtime_error("Could not save Vencord files. Check the data folder and try again.");
     }
     void selectCatalogPlugin(const bp::repository::Assessment& target) {
         const auto it=std::find_if(catalog_.begin(),catalog_.end(),[&](const auto& item) {
@@ -3730,12 +3739,15 @@ private:
     void installScript(bp::fs::path source = {}) {
         if (source.empty()) {
             const auto paths=chooseAddons(L"Add local plugins",
-                L"Plugin files\0*.zip;*.plugin.js;index.ts;index.tsx;index.js;index.jsx;manifest.json;plugin.json;package.json\0Vencord repository\0package.json\0Plugin ZIPs\0*.zip\0Folder manifests\0manifest.json;plugin.json\0BetterDiscord plugins\0*.plugin.js\0Vencord entry points\0index.ts;index.tsx;index.jsx;index.js\0\0",true);
+                L"Plugin files\0*.zip;*.plugin.js;*.ts;*.tsx;index.js;index.jsx;manifest.json;plugin.json;package.json\0Vencord repository\0package.json\0Plugin ZIPs\0*.zip\0Folder manifests\0manifest.json;plugin.json\0BetterDiscord plugins\0*.plugin.js\0Vencord plugins\0*.ts;*.tsx;index.jsx;index.js\0\0",true);
             if (paths.empty()) return;
             if (paths.size()>1) { reviewAddons(paths); return; }
             source=paths.front();
         }
         try {
+            if (bp::vencord::singleEntry(source) && !bp::fs::is_directory(source)) {
+                reviewAddons({source}); return;
+            }
             if (source.filename()==L"package.json") {
                 if (!repositoryFolder(source.parent_path()))
                     throw std::runtime_error("Choose package.json at the root of the Vencord repository.");
@@ -3845,7 +3857,7 @@ private:
             const bool fromEditor=page_==5 && IsWindowVisible(control(kCss));
             if (fromEditor && !readCssEditor()) return;
             if (id!=kNavFirst+3) cancelConnect();
-            if (matchingBackup_) cancelLinks_.store(true);
+            if (matchingBackup_ || gettingModules_) cancelLinks_.store(true);
             readingAddons_=false;
             closeImport();
             if (browsing_ && id!=kNavFirst+2) cancelLinks_.store(true);
@@ -3873,6 +3885,7 @@ private:
         if (id>=kStoreBrowse && id<=kStoreBackup) { storeCommand(id,notification); return; }
         if (id==kImportFolder && !busy_ && !importReview_) { chooseAddonFolder(); return; }
         if (importReview_ && id!=kOpenFiles) {
+            if (id==kImportSource) { retryImportedModules(); return; }
             if (busy_) return;
             if (id==kImportCancel) closeImport();
             else if (id==kImportCommit) commitImport();
@@ -4360,7 +4373,7 @@ private:
         const std::array<const wchar_t*, 8> descriptions = { L"Choose a palette or edit individual colors.", L"Drag the image or use Ctrl + arrow keys to move it. Zoom in to crop.", pluginDescription(), L"Use your theme in Discord for Windows.", L"Keep BetterPhoenix current.", theme_.useQuickCss ? L"Edit overrides or import a copy. Use Themes to keep the original separate." : L"Quick CSS is off. You can edit and save the code without applying it.", theme_.useQuickCss ? L"Enabled themes apply from top to bottom. Quick CSS comes last." : L"Enabled themes apply from top to bottom. Quick CSS is off.",storeOpen_ ? L"Community plugins and themes. Phoenix support varies by add-on." : L"Review add-ons before installing. You decide when to enable them." };
         if (reviewingPreferences()) label(dc,L"Import missing settings for disabled plugins. Existing values stay in place.",left,76,content);
         else if (reviewingVencord()) label(dc,L"Plugins that passed the startup test are preselected.",left,76,content);
-        else if (importReview_) label(dc,L"Choose files to copy. Click a row or press Space to change your selection.",left,76,content);
+        else if (importReview_) label(dc,L"New items stay off. Click a row or press Space to select it.",left,76,content);
         else if (report_) label(dc,report_->summary,left,76,content);
         else if (page_==5 && cssWatch_.active()) label(dc,L"Watching  "+cssWatch_.path().filename().wstring()+
             L"   ·   Save in your editor to apply changes.",left,76,content);
@@ -4711,7 +4724,7 @@ private:
             if (page_==5 && paths.size()==1 && !_wcsicmp(paths.front().extension().c_str(),L".json")) {
                 loadCss(paths.front()); return 0;
             }
-            if (page_==kDiscover && (paths.size()>1 || bp::bd::script(paths.front()) ||
+            if (page_==kDiscover && (paths.size()>1 || bp::bd::script(paths.front()) || bp::vencord::entry(paths.front()) ||
                 !_wcsicmp(paths.front().extension().c_str(),L".css") ||
                 !_wcsicmp(paths.front().extension().c_str(),L".zip"))) {
                 reviewStoreFiles(std::move(paths)); return 0;
@@ -4722,12 +4735,12 @@ private:
             std::error_code ec;
             const bool folder=bp::fs::is_directory(file,ec);
             if (folder && !repositoryFolder(file) && !bp::theme_source::pluginFolder(file)) {
-                const bool collection=!_wcsicmp(base.c_str(),L"themes") || !_wcsicmp(base.c_str(),L"plugins") ||
+                const bool collection=bp::addon_import::userFolder(file) || !_wcsicmp(base.c_str(),L"themes") || !_wcsicmp(base.c_str(),L"plugins") ||
                                       !_wcsicmp(base.c_str(),L"BetterDiscord");
                 reviewAddons({file},!collection && page_!=2);
             } else if ((page_==5 || page_==kThemes) && (folder || !_wcsicmp(file.extension().c_str(),L".zip"))) loadCss(file);
             else if (bp::bd::script(file) || folder || !_wcsicmp(file.extension().c_str(),L".zip") ||
-                base==L"index.ts" || base==L"index.tsx" || base==L"index.js" || base==L"index.jsx" ||
+                bp::vencord::entry(file) ||
                 base==L"manifest.json" || base==L"plugin.json" || base==L"package.json") installScript(file);
             else if (!_wcsicmp(file.extension().c_str(),L".css")) loadCss(file,page_!=5);
             else { page_=1; layout(); importImage(file); }

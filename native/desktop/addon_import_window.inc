@@ -22,11 +22,11 @@
         ComPtr<IFileOpenDialog> picker;
         if (FAILED(CoCreateInstance(__uuidof(FileOpenDialog),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&picker))) ||
             FAILED(picker->SetOptions(FOS_PICKFOLDERS|FOS_PATHMUSTEXIST|FOS_FORCEFILESYSTEM|FOS_NOCHANGEDIR|FOS_DONTADDTORECENT))) {
-            setMessage(L"Drop your BetterDiscord folder here to review its add-ons.",true);
+            setMessage(L"Drop a BetterDiscord folder or a Vencord userplugins folder here.",true);
             return;
         }
         picker->SetTitle(page_==kDiscover ? L"Choose a BetterDiscord, Vencord or theme folder" :
-            L"Choose a BetterDiscord, plugins or themes folder");
+            L"Choose a BetterDiscord, Vencord userplugins or themes folder");
         picker->SetOkButtonLabel(L"Review add-ons");
         wchar_t profile[MAX_PATH]{};
         const auto length=GetEnvironmentVariableW(L"APPDATA",profile,MAX_PATH);
@@ -81,14 +81,39 @@
                 } else result.addons=std::make_shared<bp::addon_import::Review>(bp::addon_import::inspect(workspace,files,layers));
             });
     }
+    bool needsImportedModules() const {
+        return importReview_ && std::any_of(importReview_->begin(),importReview_->end(),
+            [](const auto& row){ return row.needsModules; });
+    }
+    void retryImportedModules() {
+        if (gettingModules_) {
+            cancelLinks_.store(true);
+            refreshEnabled();
+            return;
+        }
+        if (busy_ || closing_ || updateRestarting_ || !needsImportedModules()) return;
+        cancelLinks_.store(false);
+        gettingModules_=true;
+        readingAddons_=true;
+        startJob(ResultKind::ReadAddons,L"Checking Vencord files...",[this,previous=importReview_](Result& result) {
+            prepareVencordFiles();
+            if (cancelLinks_.load()) return;
+            bp::addon_import::Paths paths;
+            for (const auto& item:*previous) paths.push_back(item.file);
+            result.addons=std::make_shared<bp::addon_import::Review>(
+                bp::addon_import::inspect(workspace_,paths,{},previous.get()));
+        });
+    }
     void layoutImport(int left,int content) {
         if (!importControls_) return;
         const bool visible=importReview_!=nullptr;
         for (int id=kImportList;id<=kImportCommit;++id) show(id,visible);
+        show(kImportSource,needsImportedModules());
         if (!visible) return;
         move(kImportList,left,123,content,height_-335);
         move(kImportAll,left,height_-190,100,36);
         move(kImportNone,left+110,height_-190,84,36);
+        move(kImportSource,left+content-166,height_-190,166,36);
         move(kImportCancel,width_-284,height_-60,92,36);
         move(kImportCommit,width_-182,height_-60,150,36);
     }
@@ -100,6 +125,8 @@
             button(L"Clear",kImportNone);
             button(L"Cancel",kImportCancel);
             button(L"Import",kImportCommit);
+            button(L"Get Vencord files",kImportSource);
+            SendMessageW(control(kImportSource),WM_SETFONT,reinterpret_cast<WPARAM>(body_),TRUE);
             for (int id=kImportList;id<=kImportCommit;++id)
                 SendMessageW(control(id),WM_SETFONT,reinterpret_cast<WPARAM>(body_),TRUE);
             SendMessageW(control(kImportList),LB_SETITEMHEIGHT,0,scale(51));
@@ -108,10 +135,17 @@
         closeOptions();
         if (archive_) showArchive(nullptr);
         closeReport();
-        importPage_=page_;
+        const auto list=control(kImportList);
+        const bool retry=importReview_ && importReview_->size()==review->size();
+        std::vector<bool> selected;
+        const auto top=retry ? SendMessageW(list,LB_GETTOPINDEX,0,0) : 0;
+        const auto caret=retry ? SendMessageW(list,LB_GETCARETINDEX,0,0) : 0;
+        if (retry) {
+            for (size_t i=0;i<review->size();++i)
+                selected.push_back((*importReview_)[i].needsModules || SendMessageW(list,LB_GETSEL,i,0)>0);
+        } else importPage_=page_;
         page_=2;
         importReview_=std::move(review);
-        const auto list=control(kImportList);
         SendMessageW(list,LB_RESETCONTENT,0,0);
         for (const auto& item:*importReview_) {
             auto label=item.name+L"   ·   "+item.type()+L"   ·   "+item.subtitle();
@@ -124,13 +158,20 @@
                 throw std::runtime_error("Could not prepare the add-on list.");
             }
         }
-        SendMessageW(list,LB_SETCARETINDEX,0,FALSE);
-        selectImports(reviewingVencord() ? 0 : kImportAll);
+        if (retry) {
+            for (size_t i=0;i<selected.size();++i)
+                if (selected[i] && (*importReview_)[i].ready()) SendMessageW(list,LB_SETSEL,TRUE,i);
+        }
+        SendMessageW(list,LB_SETCARETINDEX,caret,FALSE);
+        if (retry) SendMessageW(list,LB_SETTOPINDEX,top,0);
+        selectImports(retry ? kImportList : reviewingVencord() ? 0 : kImportAll);
+        if (retry) setMessage(L"Vencord files verified. Review the list before importing.");
         layout();
         SetFocus(list);
     }
     void closeImport() {
         if (!importReview_) return;
+        if (gettingModules_) { cancelLinks_.store(true); readingAddons_=false; }
         importReview_.reset();
         importSelection_={};
         importError_.clear();
@@ -296,13 +337,17 @@
             std::to_wstring(importSelection_.size())+L" selected" :
             std::to_wstring(plugins)+(plugins==1 ? L" plugin" : L" plugins")+L"   ·   "+
             std::to_wstring(themes)+(themes==1 ? L" theme" : L" themes");
-        text(dc,summary,rect(left+209,height_-190,content-209,36),strong_,palette_.text,DT_SINGLELINE|DT_RIGHT|DT_VCENTER);
+        const bool pending=needsImportedModules();
+        const int available=content-209-(pending ? 178 : 0);
+        if (available>=160) text(dc,summary,rect(left+209,height_-190,available,36),strong_,palette_.text,
+            DT_SINGLELINE|DT_RIGHT|DT_VCENTER);
         const auto index=static_cast<size_t>(SendMessageW(control(kImportList),LB_GETCARETINDEX,0,0));
         if (index<importReview_->size()) {
             const auto& row=(*importReview_)[index];
             label(dc,row.details(),left,height_-140,content,23);
         }
-        label(dc,reviewingVencord() ? L"New plugins start disabled. Use Import settings to bring over your preferences." :
+        label(dc,pending ? L"Download shared Vencord files from GitHub once. Plugins stay off." :
+            reviewingVencord() ? L"New plugins start disabled. Use Import settings to bring over your preferences." :
             reviewingPreferences() ? L"Existing values stay in place. Your plugins stay off." :
             L"New add-ons start disabled. Use Save and apply to keep themes.",left,height_-114,content,23);
     }
