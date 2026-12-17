@@ -32,6 +32,98 @@ function setup(setNativeRange) {
   assert.equal(scope.window.CSSStyleDeclaration, scope.CSSStyleDeclaration);
   return { document, api, errors, ...scope.window };
 }
+test('shadow roots keep private controls, queries and observations inside their host', () => {
+  const { document, ShadowRoot, DocumentFragment, MutationObserver } = setup();
+  const host = document.createElement('control-group');
+  const outer = host.attachShadow({mode:'open'});
+  const inner = document.createElement('div');
+  outer.append(inner);
+  const root = inner.attachShadow({mode:'closed'});
+  assert.ok(root instanceof ShadowRoot && root instanceof DocumentFragment);
+  assert.equal(root.host, inner);
+  assert.equal(host.shadowRoot, outer);
+  assert.equal(inner.shadowRoot, null);
+  assert.equal(root.parentNode, null);
+  const control = document.createElement('button');
+  control.id = 'action';
+  document.body.append(host);
+  const observer = new MutationObserver(() => {});
+  observer.observe(document.body, {childList:true, subtree:true});
+  root.append(control);
+  assert.equal(observer.takeRecords().length, 0);
+  assert.equal(root.getElementById('action'), control);
+  assert.equal(document.querySelector('#action'), null);
+  assert.equal(outer.querySelector('#action'), null);
+  assert.equal(host.contains(control), false);
+  assert.equal(control.getRootNode(), root);
+  assert.equal(control.getRootNode({composed:true}), document);
+  assert.equal(control.isConnected, true);
+  assert.throws(() => root.append(host), /Invalid child/);
+  assert.throws(() => document.body.append(root), /Invalid child/);
+  assert.throws(() => host.attachShadow({mode:'closed'}), /Unsupported shadow host/);
+  assert.throws(() => document.createElement('input').attachShadow({mode:'open'}), /Unsupported shadow host/);
+  assert.throws(() => root.cloneNode(true), /Cannot clone/);
+  assert.equal(host.cloneNode(true).shadowRoot, null);
+  observer.disconnect();
+  host.remove();
+  assert.equal(control.getRootNode({composed:true}), host);
+  assert.equal(control.isConnected, false);
+});
+
+test('composed clicks cross shadow hosts with retargeting and closed paths stay private', () => {
+  const {document, Event} = setup();
+  const host = document.createElement('div');
+  const root = host.attachShadow({mode:'closed'});
+  const button = document.createElement('button');
+  root.append(button);
+  document.body.append(host);
+  const events = [];
+  for (const node of [button, root, host, document]) node.addEventListener('click', e => {
+    events.push([node === e.currentTarget, e.target === button, e.target === host,
+      e.composedPath()[0] === button, e.composedPath().includes(root), e.eventPhase]);
+  });
+  button.dispatchEvent(new Event('click',{bubbles:true}));
+  assert.deepEqual(events.splice(0), [[true,true,false,true,true,2],[true,true,false,true,true,3]]);
+  button.click();
+  assert.deepEqual(events, [[true,true,false,true,true,2],[true,true,false,true,true,3],
+    [true,false,true,false,false,2],[true,false,true,false,false,3]]);
+});
+
+test('native panel paint uses closed shadow contents and keeps each widget stylesheet local', () => {
+  const {document, api} = setup();
+  const host = document.createElement('div');
+  host.textContent = 'light content';
+  host.style.setProperty('--ink','#123456');
+  const root = host.attachShadow({mode:'closed'});
+  const sheet = document.createElement('style');
+  sheet.textContent = '.action{background:var(--ink);width:99px;height:30px}';
+  const button = document.createElement('button');
+  button.className = 'action';
+  button.textContent = 'Private';
+  let clicked = 0;
+  button.onclick = () => ++clicked;
+  root.append(sheet, button);
+  const sibling = document.createElement('div');
+  sibling.className = 'action';
+  document.body.append(host, sibling);
+  const layout = runInNewContext(embedded('panel_layout.inc'),
+    {document, window:{innerWidth:1200,innerHeight:720}}, {timeout:1000});
+  const panel = layout(() => undefined, undefined, undefined, undefined, undefined, api.shadowFor);
+  const paint = () => panel.paint(320,false,'.action{background:#654321!important;height:14px}',0,false);
+  const frame = paint();
+  const ink = frame[1].filter(op => op[0]===0 && op[5]===0xff123456);
+  assert.equal(ink.length,1);
+  assert.deepEqual(Array.from(ink[0].slice(3,5)),[99,30]);
+  assert.equal(frame[1].filter(op=>op[0]===0 && op[5]===0xff654321).length,1);
+  assert.ok(!JSON.stringify(frame[1]).includes('light content'));
+  panel.event(ink[0][1]+5,ink[0][2]+5,'click');
+  assert.equal(clicked,1);
+  sheet.textContent = '.action{background:#c0ffee;height:19px}';
+  assert.ok(paint()[1].some(op => op[0]===0 && op[5]===0xffc0ffee && op[4]===19));
+  host.remove();
+  assert.ok(!paint()[1].some(op => op[0]===0 && op[5]===0xffc0ffee));
+});
+
 test('observer options, deduplication, previous values and filtered changes', async () => {
   const { document, MutationObserver, MutationRecord } = setup();
   const root = document.body;

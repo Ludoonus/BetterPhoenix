@@ -3596,7 +3596,7 @@ bool JsCompatRuntime::renderSurface(std::vector<uint8_t>& out,int& width,int& he
                 return false;
             }
             i->budget(200);
-            i->panelLayout = panel::createLayout(i->context,"<panel-layout>");
+            i->panelLayout = panel::createLayout(i->context,"<panel-layout>",i->tree);
         }
         i->budget(50,i->dialogId!=0);
         const bool painted = JS_IsObject(i->panelLayout) &&

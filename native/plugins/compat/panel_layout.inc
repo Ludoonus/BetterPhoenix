@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Evaluated once per styled document. Only the runtime holds this closure.
-R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage,nativeFilter) => {
+R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage,nativeFilter,shadowFor) => {
     let defaults = {
         "--background-base-low": "#242429", "--background-base-lower": "#1c1c1f", "--brand-500": "#5865f2",
         "--text-strong": "#f2f3f5", "--text-default": "#dbdee1",
@@ -605,7 +605,7 @@ R"panel(    const hostText=new Set(["color","font-family","font-size","font-weig
     }
     // React owns its internal visibility flag independently of HTML props.
     function hiddenNode(node) {
-        return node.hidden || node.props?.hidden || node.tagName==="AUDIO" || node.tagName==="TEMPLATE" ||
+        return node.hidden || node.props?.hidden || node.tagName==="AUDIO" || node.tagName==="TEMPLATE" || node.tagName==="STYLE" ||
             (node.tagName==="INPUT" && (node.props?.type??node.type)==="hidden");
     }
     function hasHint(node) {
@@ -685,7 +685,8 @@ R"panel(    function tree(node, parent, depth, budget, generated,flowDirection) 
             style["padding-left"]=style["padding-right"]="12px";
             style["padding-top"]=style["padding-bottom"]="3px";
         }
-        if (!generated) for (const r of rules(node)) if ((!r.placeholder || showHint) && r.test(node)) {
+        const scope=parent?.childScope;
+        if (!generated) for (const r of (scope?.rules??rules)(node)) if ((!r.placeholder || showHint) && r.test(node)) {
             if (r.side) {
                 if (node.nodeType!==1 || replaced.has(node.tagName) || (slot && !matcher.withoutSlot(r,node))) continue;
                 if (r.side==="before") leading=addDecoration(leading,r.props);
@@ -745,6 +746,7 @@ R"panel(    function tree(node, parent, depth, budget, generated,flowDirection) 
             inert:parent?.inert || !!(node.props||node).inert,
             align:alignText==="center" ? 1 : alignText==="right" ? 2 :
                 alignText==="left" ? 0 : (alignText==="start")===rtl ? 2 : 0};
+        if (scope) item.scope=item.childScope=scope;
         textStyle(item,style,vars,item.tag,parent);
         item.transform=style["text-transform"] ?? parent?.transform;
         inheritVector(item,parent?.vector);
@@ -770,16 +772,19 @@ R"panel(    function tree(node, parent, depth, budget, generated,flowDirection) 
         // A label such as {count} followed by a literal is a single text
         // run. Keep the DOM intact for queries and React reconciliation.
         if (generated) { item.run=displayRun(node.textContent,item.transform); return item; }
+        const shadow=shadowFor?.(node);
+        const children=shadow ? shadow.childNodes : node.childNodes;
+        if (shadow) item.childScope=shadowStyles(shadow,budget);
         const before=leading && decoration(item,"before",leading,depth,budget);
         const after=trailing && decoration(item,"after",trailing,depth,budget);
         if (before) item.children.push(before);
         // Only in-flow decorations turn the label into an anonymous inline
         // box. An absolute badge must not change the original text metrics.
         const split=(before && before.style.position!=="absolute") || (after && after.style.position!=="absolute");
-        if (!split && node.childNodes?.length && node.childNodes.every(c=>c.nodeType===3)) {
-            if ((budget.nodes-=node.childNodes.length)<0) throw Error("Panel tree limit");
+        if (!split && children?.length && children.every(c=>c.nodeType===3)) {
+            if ((budget.nodes-=children.length)<0) throw Error("Panel tree limit");
             item.run="";
-            for (const child of node.childNodes) {
+            for (const child of children) {
                 item.run+=String(child.textContent??"").slice(0,2048-item.run.length);
                 if (item.run.length===2048) break;
             }
@@ -789,14 +794,14 @@ R"panel(    function tree(node, parent, depth, budget, generated,flowDirection) 
         }
         // Only leaves paint their own text. Reading a container's public
         // textContent would measure every descendant again at each ancestor.
-        item.run=node.childNodes?.length ? "" : String(node.textContent??"").slice(0,2048);
+        item.run=shadow || children?.length ? "" : String(node.textContent??"").slice(0,2048);
         if (split && item.run) {
             // Some plugin element implementations store a label directly.
             const label=tree({nodeType:3,textContent:item.run},item,depth+1,budget);
             item.run="";
             if (label) item.children.push(label);
         }
-        for (const child of node.childNodes||[]) {
+        for (const child of children||[]) {
             if (popupRoot && item.props.role==="menuitem" && (child.props||child).role==="menu") {
                 item.branch=true;
                 if (menuPath.includes(node)) item.submenu=tree(child,item,depth+1,budget);
@@ -1233,7 +1238,8 @@ R"panel(    function orderedChildren({children,style}) {
         // A nested label or icon can have its own hit region. Keep the nearest
         // draggable ancestor as the source until a new handle or a field.
         if (item.range || field || !enabled) dragId=0;
-        const interactive = !item.inert && enabled && (action||context||focusable||dragSource||hoverSelectors(node).some(test=>test(node)));
+        const interactive = !item.inert && enabled && (action||context||focusable||dragSource||
+            (item.scope?.hover??hoverSelectors)(node).some(test=>test(node)));
         // Keep offscreen rows in tab order only. They must not capture a click,
         // a pointer gesture or an accessibility action through the viewport.
         const offscreen=!exposed && clip?.scroll && focusable;
@@ -1495,6 +1501,44 @@ R"panel(    // The native painter rotates around the text box center. Include
         "kbd,.bp-keycap{padding:2px 5px;border-radius:4px;background-color:#ffffff1a;"+
         "color:var(--text-default);font-size:12px;font-weight:600;line-height:16px;white-space:nowrap}");
     let preparedCss="", preparedRules=[], frameDefinitions=[], animationRevision=0;
+    function indexStyles(sorted) {
+        const parts=sorted.filter(r=>r.bar);
+        return {
+            scrollbars:parts.length ? matcher.index(parts) : null,
+            rules:matcher.index(parts.length ? sorted.filter(r=>!r.bar) : sorted),
+            active:sorted.some(r=>r.active),
+            hover:matcher.index([...new Set(sorted.flatMap(r=>r.hovers))])
+        };
+    }
+    // A shadow tree inherits the host's variables and text. Its local
+    // selectors never enter the document or another widget's stylesheet.
+    const shadowSheets=new WeakMap();
+    function shadowStyles(root,budget) {
+        let css="";
+        for (const child of root.childNodes) if (child.tagName==="STYLE") {
+            css+=child.textContent+"\n";
+            if (css.length>131072) throw Error("Stylesheet too large");
+        }
+        budget.shadowBytes=(budget.shadowBytes??0)+css.length;
+        if (budget.shadowBytes>131072) throw Error("Stylesheet too large");
+        let entry=shadowSheets.get(root);
+        if (!entry || entry.css!==css) {
+            const parsed=parse(css).sort((a,b)=>a.score-b.score);
+            entry={css,parsed,media:parsed.some(r=>r.media)};
+            shadowSheets.set(root,entry);
+        }
+        budget.shadowSelectors=(budget.shadowSelectors??0)+entry.parsed.length;
+        if (budget.shadowSelectors>512) throw Error("Too many shadow selectors");
+        const light=!!document.documentElement?.classList?.contains("theme-light");
+        const key=entry.media ? [window.innerWidth,window.innerHeight,light,reduceMotion].join("/") : "";
+        if (entry.key!==key) {
+            entry.index=indexStyles(entry.parsed.filter(r=>!r.media ||
+                r.media.matches(window.innerWidth,window.innerHeight,light,reduceMotion)));
+            entry.key=key;
+        }
+        if (entry.index.active) activeRules=true;
+        return entry.index;
+    }
     let pluginRules, compiled=[], conditions=[], mediaNeeds=0, mediaW,mediaH,mediaLight,mediaReduced;
     function useRules(css,overrides,reduced) {
         const changed=css!==sheet || overrides!==userSheet;
@@ -1534,12 +1578,12 @@ R"panel(    // The native painter rotates around the text box center. Include
         const sorted=conditions.length ? compiled.filter(r=>!r.media || r.media.active) : compiled;
         // Keep part rules out of the host cascade, including tooltips. Only
         // compute them when an actual scrollbar is about to be painted.
-        const parts=sorted.filter(r=>r.bar);
-        scrollbarRules=parts.length ? matcher.index(parts) : null;
-        rules=matcher.index(scrollbarRules ? sorted.filter(r=>!r.bar) : sorted);
-        activeRules=sorted.some(r=>r.active);
+        const index=indexStyles(sorted);
+        scrollbarRules=index.scrollbars;
+        rules=index.rules;
+        activeRules=index.active;
         colors.clear();
-        hoverSelectors=matcher.index([...new Set(sorted.flatMap(r=>r.hovers))]);
+        hoverSelectors=index.hover;
     }
     function prepare(css) {
         if (css===preparedCss) return;

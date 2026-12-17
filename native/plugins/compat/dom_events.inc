@@ -101,14 +101,38 @@ R"events(
         event.target = this;
         event.cancelBubble = event.immediate = false;
         const path = [];
+        let targets, visible=0, target=this;
         if (standalone.has(this)) path.push(this);
-        else for (let node = this; node && path.length < 2048; node = node.parentNode) path.push(node);
+        else for (let node=this;node && path.length<2048;) {
+            path.push(node);
+            const host=event.composed && node.nodeType===11 && shadowHosts.get(node);
+            if (host) {
+                if (node.mode==="closed") visible=path.length;
+                target=host;
+                (targets??=new Map()).set(host,{target,visible});
+            }
+            node=host || node.parentNode;
+        }
         if (path.at(-1) === document.body || path.at(-1) === document.head) path.push(document);
         if (path.at(-1) === document) path.push(window);
         paths.set(event, path);
+        // Retarget across each boundary, excluding closed trees from the
+        // path seen by listeners outside their host.
+        if (targets) {
+            let current={target:this,visible:0};
+            for (const node of path) {
+                current=targets.get(node)??current;
+                targets.set(node,current);
+            }
+        }
         const run = (node, capture) => {
+            if (targets) {
+                const entry=targets.get(node);
+                event.target=entry.target;
+                paths.set(event,entry.visible ? (entry.path??=path.slice(entry.visible)) : path);
+            }
             event.currentTarget = node;
-            event.eventPhase = node === this ? 2 : capture ? 1 : 3;
+            event.eventPhase = node === event.target ? 2 : capture ? 1 : 3;
             const state = eventState(node);
             const list = (capture ? state.captures : state.listeners)?.[event.type] || [];
             if (!capture && typeof node["on" + event.type] === "function" &&
@@ -124,9 +148,10 @@ R"events(
                 run(this, true);
                 if (!event.immediate) run(this, false);
             }
-            if (event.bubbles)
-                for (let i = 1; i < path.length && !event.cancelBubble; ++i) run(path[i], false);
-        } finally { event.currentTarget = null; event.eventPhase = 0; paths.delete(event); }
+            if (event.bubbles || targets)
+                for (let i=1;i<path.length && !event.cancelBubble;++i)
+                    if (event.bubbles || targets.get(path[i]).target===path[i]) run(path[i],false);
+        } finally { event.target=target; event.currentTarget=null; event.eventPhase=0; paths.delete(event); }
         return !event.defaultPrevented;
     }
     const keyNames = {8:"Backspace",9:"Tab",13:"Enter",27:"Escape",32:"Space",

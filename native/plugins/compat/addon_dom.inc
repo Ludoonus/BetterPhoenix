@@ -208,7 +208,7 @@ R"DOM(    // A fragment, a text replacement and a multi-node append each represe
         const source = items.map(asNode);
         const wanted = new Set();
         for (const node of source) {
-            if (!nodes.has(node) || wouldCycle(node,parent)) throw TypeError("Invalid child");
+            if (!nodes.has(node) || shadowHosts.has(node) || wouldCycle(node,parent)) throw TypeError("Invalid child");
             const add = child => { wanted.delete(child); wanted.add(child); };
             if (node.nodeType === 11) node.childNodes.forEach(add);
             else add(node);
@@ -319,7 +319,7 @@ R"DOM(    const element = {
             const list = this.parentNode?.childNodes;
             return list?.[list.indexOf(this)+1] ?? null;
         },
-        get isConnected() { return document.body.contains(this) || document.head.contains(this); },
+        get isConnected() { return rootOf(this,true)===document; },
         get classList() {
             if (!classes.has(this)) classes.set(this, classList(this));
             return classes.get(this);
@@ -444,7 +444,7 @@ R"DOM(        setAttribute(key, value) {
         querySelectorAll(selector) { return search(this, selector, false); },
         click() {
             if (formDisabled(this)) return;
-            const e = new MouseEvent("click", {bubbles:true, cancelable:true});
+            const e = new MouseEvent("click", {bubbles:true, cancelable:true, composed:true});
             if (this.dispatchEvent(e)) fileClick?.(this);
         },
         dispatchEvent,
@@ -686,6 +686,7 @@ R"DOM(    const styles = new Map();
     }
     return {
         scope, createTooltip, shortcut, updateWindow,
+        shadowFor(node) { return shadowRoots.get(node); },
         installImageDecoder(decoder) { decodeLocal=decoder; },
         installAudio(provider) { audioFor=provider; },
         installRepaint(request) { invalidatePanel=request; },

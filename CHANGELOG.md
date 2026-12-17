@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Open more BetterDiscord settings panels without a connected server list.
+- Let plugin workers read ordered server folders and emoji data when a provider supplies them.
+- Apply theme scrollbar styles and background clipping to native plugin controls.
+- Render plugin-owned shadow roots and combine cancellation signals with `AbortSignal.any()`.
+
+## 0.1.56 — 2026-12-16
+
+- Review linked stylesheets recovered from a theme author's GitHub revision.
+- Run original menu actions on selected text in a local draft.
+
+[Download and compatibility](docs/releases/v0.1.56.md).
+
 ## 0.1.55 — 2026-12-16
 
 - Use original editor hooks, menu actions and message previews in a local draft.

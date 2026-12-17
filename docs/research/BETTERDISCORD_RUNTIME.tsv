@@ -83,7 +83,7 @@ id	name	stage	cause	pending	settings	mentions	panel
 679	BetterChatNames	start	other	0	-	-	rejected
 699	ReplaceTimestamps	completed	none	0	declared	-	controls
 798	BetterGuildTooltip	start	type	0	-	-	switch-controls
-802	AutoScroll	start	method	0	-	-	switch-controls
+802	AutoScroll	completed	none	0	declared	-	switch-controls
 805	ViewProfilePicture	evaluate	object	0	-	-	evaluate
 807	StickerEmojiPreview	completed	none	0	declared	-	text
 819	DateViewer	evaluate	object	0	-	-	evaluate
@@ -171,7 +171,7 @@ id	name	stage	cause	pending	settings	mentions	panel
 1453	HoldYourTongue	evaluate	object	0	-	-	evaluate
 1456	AlwaysExpandRoles	start	other	0	-	-	switch-controls
 1457	MoreDoubleClicks	start	provider	0	-	-	controls
-1458	TranscribeVoiceNotes	start	method	0	-	-	controls
+1458	TranscribeVoiceNotes	start	other	0	-	-	controls
 1459	AutoSwitchStatus	start	object	0	-	-	switch-controls
 1460	PriorityDM	waiting	none	2	declared	-	switch-controls
 1461	TwitchEmbeds	waiting	none	1	-	-	absent

@@ -53,7 +53,7 @@ R"NODES(
     function wouldCycle(child,parent) {
         for (let n=0;parent;++n) {
             if (n>=2048 || child===parent) return true;
-            parent=parent.parentNode ?? templateHosts.get(parent);
+            parent=parent.parentNode ?? templateHosts.get(parent) ?? shadowHosts.get(parent);
         }
         return false;
     }
@@ -75,6 +75,46 @@ R"NODES(
     }
     Object.setPrototypeOf(Text.prototype,element);
     Object.setPrototypeOf(DocumentFragment.prototype,element);
+    const shadowHosts=new WeakMap(), shadowRoots=new WeakMap();
+    class ShadowRoot extends DocumentFragment {
+        constructor() { throw TypeError("Use attachShadow()"); }
+        get host() { return shadowHosts.get(this); }
+        getElementById(id) {
+            id=String(id);
+            return id && this.querySelectorAll("[id]").find(n=>n.id===id) || null;
+        }
+    }
+    function rootOf(node,composed) {
+        for (let i=0;i<2048;i++) {
+            if (node===document.body || node===document.head) return document;
+            const next=node.parentNode ?? (composed ? shadowHosts.get(node) : null);
+            if (!next) return node;
+            node=next;
+        }
+        throw RangeError("Too many ancestors");
+    }
+    const shadowTags=new Set(["ARTICLE","ASIDE","BLOCKQUOTE","BODY","DIV","FOOTER","H1","H2","H3",
+        "H4","H5","H6","HEADER","MAIN","NAV","P","SECTION","SPAN"]);
+    Object.defineProperties(element,{
+        shadowRoot:{configurable:true,get() {
+            const root=shadowRoots.get(this);
+            return root?.mode==="open" ? root : null;
+        }},
+        attachShadow:{configurable:true,writable:true,value(options) {
+            const mode=options?.mode;
+            if (mode!=="open" && mode!=="closed") throw TypeError("Invalid shadow root mode");
+            if (!nodes.has(this) || this.nodeType!==1 || shadowRoots.has(this) ||
+                (!shadowTags.has(this.tagName) && !/^[A-Z][A-Z0-9._]*-[A-Z0-9._-]*$/.test(this.tagName)))
+                throw Object.assign(Error("Unsupported shadow host"),{name:"NotSupportedError"});
+            const root=document.createDocumentFragment();
+            Object.setPrototypeOf(root,ShadowRoot.prototype);
+            Object.defineProperty(root,"mode",{value:mode,enumerable:true});
+            shadowHosts.set(root,this);
+            shadowRoots.set(this,root);
+            changed(this,root);
+            return root;
+        }}
+    });
 )NODES"
 #include "dom_image.inc"
 #include "dom_audio.inc"
@@ -116,7 +156,7 @@ R"NODES(
             Object.defineProperty(Type.prototype,field,descriptors.get(key));
         }
     }
-    const domTypes = { Node,Element,HTMLElement,Text,DocumentFragment,Image,HTMLImageElement,HTMLCanvasElement,HTMLFieldSetElement,
+    const domTypes = { Node,Element,HTMLElement,Text,DocumentFragment,ShadowRoot,Image,HTMLImageElement,HTMLCanvasElement,HTMLFieldSetElement,
         Audio,HTMLMediaElement,HTMLAudioElement,MediaError,
         Option,HTMLOptionElement,HTMLSelectElement,HTMLOptGroupElement,
         HTMLAnchorElement,HTMLDivElement,HTMLSpanElement,HTMLButtonElement,HTMLStyleElement,HTMLTemplateElement,

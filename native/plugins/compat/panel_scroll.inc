@@ -84,8 +84,9 @@ R"panel(    // Nested viewports keep only the element's own offsets between fram
         const styled=foreground!=null && background!=null;
         const thumb=styled ? foreground : color(normalInk);
         // Standard non-auto properties override the WebKit pseudo-elements.
-        const matched=scrollbarRules && !styled && width!=="thin" ?
-            scrollbarRules(item.node).filter(r=>r.test(item.node)) : null;
+        const match=item.scope ? item.scope.scrollbars : scrollbarRules;
+        const matched=match && !styled && width!=="thin" ?
+            match(item.node).filter(r=>r.test(item.node)) : null;
         const w=view.width,h=view.page;
         const vs=vertical && scrollbarParts(item,"vertical",matched);
         const hs=horizontal && scrollbarParts(item,"horizontal",matched);

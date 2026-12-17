@@ -75,14 +75,14 @@ The [settings report](BETTERDISCORD_SETTINGS.tsv) records the store ID, name, so
 
 | One switch per eligible editor | Disabled | Running |
 | --- | ---: | ---: |
-| Retained the change | 41 | 20 |
+| Retained the change | 41 | 21 |
 | No eligible switch | 32 | 23 |
 | Reset after reopening | 12 | 3 |
 | Did not show the change | 6 | 1 |
 | Startup dialog remained open | 0 | 3 |
 | Could not start in the switch trial | 0 | 1 |
 | Editor rejected | 0 | 4 |
-| Total | 91 | 55 |
+| Total | 91 | 56 |
 
 A dash means that mode was ineligible. The columns overlap. A reset can mean that a plugin loads data only on startup or exits early when a Discord service is missing. A passed switch tells you about one interaction on that revision. Other controls and live behavior require independent verification.
 

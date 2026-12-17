@@ -229,7 +229,7 @@ inline JSValue parseImageFilters(JSContext* ctx,JSValueConst,int argc,JSValueCon
 }
 
 JSValue pictureLoader(JSContext* ctx);
-inline JSValue createLayout(JSContext* ctx,const char* name) {
+inline JSValue createLayout(JSContext* ctx,const char* name,JSValueConst tree=JS_UNDEFINED) {
     Value factory(ctx,JS_Eval(ctx,layout,sizeof(layout)-1,name,JS_EVAL_TYPE_GLOBAL));
     if (JS_IsException(factory.v)) return JS_EXCEPTION;
     Value convert(ctx,JS_NewCFunction(ctx,parseColor,"parseColor",1));
@@ -242,8 +242,10 @@ inline JSValue createLayout(JSContext* ctx,const char* name) {
     if (JS_IsException(image.v)) return JS_EXCEPTION;
     Value filter(ctx,JS_NewCFunction(ctx,parseImageFilters,"parseImageFilters",1));
     if (JS_IsException(filter.v)) return JS_EXCEPTION;
-    JSValue args[]{convert.v,measure.v,family.v,image.v,filter.v};
-    return JS_Call(ctx,factory.v,JS_UNDEFINED,5,args);
+    Value shadow(ctx,JS_IsObject(tree) ? JS_GetPropertyStr(ctx,tree,"shadowFor") : JS_UNDEFINED);
+    if (JS_IsException(shadow.v)) return JS_EXCEPTION;
+    JSValue args[]{convert.v,measure.v,family.v,image.v,filter.v,shadow.v};
+    return JS_Call(ctx,factory.v,JS_UNDEFINED,6,args);
 }
 
 // SVG path data. Unsupported commands discard the path instead of drawing

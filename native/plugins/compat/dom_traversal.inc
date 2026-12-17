@@ -65,6 +65,7 @@ R"WALK(    function adjacent(node, position, make, requireParent=false) {
         }
     }
     function cloneTree(source,deep) {
+        if (shadowHosts.has(source)) throw Object.assign(Error("Cannot clone a shadow root"),{name:"NotSupportedError"});
         let remaining=2048;
         function copy(node,depth) {
             if (--remaining<0 || depth>48) throw RangeError("Clone exceeds tree limits");
@@ -121,14 +122,7 @@ R"WALK(    function adjacent(node, position, make, requireParent=false) {
     Object.assign(document,finders);
     Object.assign(element,finders,{
         cloneNode(deep=false) { return cloneTree(this,!!deep); },
-        getRootNode() {
-            let top=this;
-            for (let i=0;top.parentNode;i++) {
-                if (i>=2048) throw RangeError("Too many ancestors");
-                top=top.parentNode;
-            }
-            return top===document.body || top===document.head ? document : top;
-        },
+        getRootNode(options) { return rootOf(this,!!options?.composed); },
         before(...items) {
             if (this.parentNode) changeChildren(this.parentNode,items,this,false);
         },

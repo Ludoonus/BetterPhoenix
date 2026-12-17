@@ -607,6 +607,14 @@ node scripts/check-portable.mjs --bd-sprite .\oneko.plugin.js --bd-decoration .\
 
 The sprite test checks three activation cycles and transparent pixels. The decoration test runs the same installed plugin in 800 × 360 and 3840 × 2160 offscreen Windows clients. Each run checks visible pixels, hide, resume and teardown. Neither source is bundled by this test. See [animation measurements](PERFORMANCE.md#animated-plugin-documents) for the scope and limitations.
 
+### Isolated widget styles and cancellation
+
+The development branch after v0.1.56 supports `attachShadow({ mode: "open" })` and `attachShadow({ mode: "closed" })` in the plugin document. Append a `style` element directly to the returned root to style a widget. The panel renderer inherits variables and text styles from the host. A selector in the surrounding document cannot select private children. Keep the returned reference for a closed root.
+
+The [tree tests](../tests/dom-mutations.test.mjs) check local styles, native drawing commands, queries, observer boundaries, clicks and removal. A composed click targets the host outside the root. Slot projection, `:host`, and `::slotted` are unsupported. This API cannot attach a widget to arbitrary Phoenix controls.
+
+Use `AbortSignal.any([controller.signal, AbortSignal.timeout(3000)])` to end a request on either shutdown or timeout. The first signal to abort supplies the reason. [Cancellation tests](../tests/worker-events.test.mjs) cover duplicate sources, nested signals and a timeout racing with plugin shutdown. A missing Discord module can still prevent startup.
+
 ### Pointer movement in plugins
 
 Use `document` or `window` to receive `pointermove` and `mousemove`. The worker sends one sample when the cursor enters its visible client, then reports changed client positions. A capture listener works even when no one registered a bubbling listener. Removing the last listener stops sampling on that worker. The `once` and `signal` options also remove listeners.

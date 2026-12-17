@@ -78,10 +78,19 @@ R"JS(
     function abortSignal(signal, reason) {
         const state = signalState.get(signal);
         if (state.aborted) return;
-        state.aborted = true;
-        state.reason = reason === undefined
+        const cause = reason === undefined
             ? Object.assign(Error("The operation was aborted."), { name: "AbortError" }) : reason;
-        state.emit("abort");
+        // Mark dependents before running any listeners. A callback can abort
+        // another source synchronously, but cannot replace the first reason.
+        const queue = new Set([state]);
+        for (const item of queue) {
+            item.aborted = true;
+            item.reason = cause;
+            if (item.sources) for (const source of item.sources) source.dependents?.delete(item);
+            if (item.dependents) for (const next of item.dependents) queue.add(next);
+            item.sources = item.dependents = undefined;
+        }
+        for (const item of queue) item.emit("abort");
     }
     class AbortSignal {
         constructor(key) {
@@ -95,6 +104,22 @@ R"JS(
         static abort(reason) {
             const signal = new AbortSignal(signalKey);
             abortSignal(signal, reason);
+            return signal;
+        }
+        static any(signals) {
+            const inputs = new Set();
+            let first;
+            for (const signal of signals) {
+                const source = signalState.get(signal);
+                if (!source) throw TypeError("Expected an AbortSignal");
+                if (source.aborted) first ??= source;
+                inputs.add(source);
+            }
+            if (first) return AbortSignal.abort(first.reason);
+            const signal = new AbortSignal(signalKey);
+            const state = signalState.get(signal);
+            state.sources = inputs;
+            for (const source of inputs) (source.dependents ??= new Set()).add(state);
             return signal;
         }
         static timeout(ms) {

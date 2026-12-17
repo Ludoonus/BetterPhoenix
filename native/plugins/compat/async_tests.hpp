@@ -193,6 +193,28 @@ inline bool webWorkers(HWND client, const fs::path& workspace) {
     templateMount.remove();
     template.remove();
     {
+        const host=document.createElement("plugin-controls");
+        const root=host.attachShadow({mode:"closed"});
+        const button=document.createElement("button");
+        root.append(button);
+        document.body.append(host);
+        let target;
+        host.addEventListener("click",event=>target=event.target);
+        button.click();
+        assert(host.shadowRoot===null && root instanceof ShadowRoot && root.host===host &&
+            target===host && !host.contains(button) && button.getRootNode()===root &&
+            button.getRootNode({composed:true})===document && button.isConnected,"Closed widget event and ancestry");
+        host.remove();
+        assert(!button.isConnected,"Shadow control still attached after removal");
+        const a=new AbortController(), b=new AbortController();
+        const signal=AbortSignal.any([a.signal,b.signal,a.signal]);
+        let calls=0;
+        signal.onabort=()=>++calls;
+        b.abort("first");
+        a.abort("late");
+        assert(signal.aborted && signal.reason==="first" && calls===1,"Combined abort signal");
+    }
+    {
         const field=document.createElement("template");
         field.innerHTML='<div><input name="query" type="text" placeholder="Word" value="A &amp; B" maxlength="22" onclick="throw 3">'+
             '<input type="checkbox" checked><input type="file" value="">'+

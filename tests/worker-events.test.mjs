@@ -5,6 +5,47 @@ import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
 const script = await readFile(new URL('../native/plugins/compat/node_events.inc', import.meta.url), 'utf8');
+const webEvents = await readFile(new URL('../native/plugins/compat/worker_events.inc', import.meta.url), 'utf8');
+function abortApi(timers=[]) {
+  const code = /R"JS\(([\s\S]*?)\)JS"/.exec(webEvents)[1];
+  return runInNewContext(code + '\n({AbortController,AbortSignal})',
+    {setTimeout(fn) { timers.push(fn); }}, {timeout:1000});
+}
+
+test('combined cancellation validates all signals and keeps the first reason in iterable order', () => {
+  const {AbortSignal} = abortApi();
+  const a = AbortSignal.abort(false), b = AbortSignal.abort('second');
+  assert.equal(AbortSignal.any(new Set([a, b])).reason, false);
+  assert.equal(AbortSignal.any([b, a]).reason, 'second');
+  assert.equal(AbortSignal.any([]).aborted, false);
+  assert.throws(() => AbortSignal.any([a, {}]), /Expected an AbortSignal/);
+  assert.throws(() => AbortSignal.any([abortApi().AbortSignal.abort()]), /Expected an AbortSignal/);
+});
+
+test('a timeout and teardown can race without dispatching duplicate aborts or changing reasons', () => {
+  const timers = [];
+  const {AbortSignal, AbortController} = abortApi(timers);
+  const controller = new AbortController(), timeout = AbortSignal.timeout(5);
+  const joined = AbortSignal.any([controller.signal, timeout, controller.signal]);
+  const nested = AbortSignal.any([joined, timeout]);
+  const events = [];
+  controller.signal.onabort = () => {
+    events.push('controller', nested.aborted);
+    timers.shift()();
+  };
+  joined.onabort = () => events.push('joined');
+  nested.addEventListener('abort', () => events.push('nested'));
+  const reason = new Error('stopped');
+  controller.abort(reason);
+  controller.abort('again');
+  assert.deepEqual(events, ['controller', true, 'joined', 'nested']);
+  assert.equal(nested.reason, reason);
+  assert.throws(() => joined.throwIfAborted(), e => e === reason);
+  const next = AbortSignal.any([AbortSignal.timeout(0)]);
+  timers.shift()();
+  assert.equal(next.reason.name, 'TimeoutError');
+});
+
 function worker() {
   const body = /R"EVENTS\(([\s\S]*?)\)EVENTS"/.exec(script)[1];
   return runInNewContext(body + '\neventsModule()', {}, { timeout: 1000 });
