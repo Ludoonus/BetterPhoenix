@@ -74,11 +74,13 @@ R"panel(    function backgroundSource(raw) {
 
     // The positioning area is the padding box. A background never contributes
     // to the intrinsic size, hit area or keyboard order of the element.
-    function backgroundTile(item,w,h,natural) {
+    function backgroundTile(item,w,h,natural,clip) {
         const s=item.style, fs=item.fs;
         const edge=item.border?.sizes;
-        const left=edge?.[3]??0,top=edge?.[0]??0;
-        const width=w-left-(edge?.[1]??0),height=h-top-(edge?.[2]??0);
+        // Position relative to the padding box even if the paint rectangle
+        // starts at a clipped edge.
+        const left=(edge?.[3]??0)-(clip?.[3]??0),top=(edge?.[0]??0)-(clip?.[0]??0);
+        const width=w-left-(edge?.[1]??0)+(clip?.[1]??0),height=h-top-(edge?.[2]??0)+(clip?.[2]??0);
         if (!(width>0 && height>0)) return null;
         const size=s["background-size"]??"auto";
         let bw=width,bh=height;
@@ -107,7 +109,32 @@ R"panel(    function backgroundSource(raw) {
             (x==="repeat" ? 1 : 0) | (y==="repeat" ? 2 : 0);
         return [mode&1 ? rx%bw : rx,mode&2 ? ry%bh : ry,bw,bh,mode];
     }
-    function drawBackground(item,rect,radius,ops) {
+    // Use the same box geometry for element and scrollbar backgrounds.
+    // The border is painted over the fill unless the sheet clips it away.
+    function drawBox(item,rect,radius,background,ops) {
+        const s=item.style;
+        const shadows=s["box-shadow"] && shadowParts(s["box-shadow"]);
+        if (shadows?.length) drawShadows(shadows,false,item,rect,radius,ops);
+        if (background || s["background-image"]) {
+            const clip=s["background-clip"];
+            const edges=clip==="padding-box" ? item.border?.sizes :
+                clip==="content-box" ? item.insets : null;
+            let area=rect, corners=radius;
+            if (edges) {
+                const [t,r,b,l]=edges;
+                area=[rect[0]+l,rect[1]+t,rect[2]-l-r,rect[3]-t-b];
+                corners=insetRadii(radius,t,r,b,l);
+            }
+            if (area[2]>0 && area[3]>0) {
+                if (background) ops.push([0,...area,background,corners]);
+                if (s["background-image"]) drawBackground(item,area,corners,ops,edges);
+            }
+        }
+        if (shadows?.length) drawShadows(shadows,true,item,rect,radius,ops);
+        if (item.border && item.border.inks.some(Boolean))
+            ops.push([7,...rect,radius,...item.border.sizes,...item.border.inks]);
+    }
+    function drawBackground(item,rect,radius,ops,clip) {
         const value=item.style["background-image"];
         if (!value || value==="none") return;
         const gradient=value.length<=512 && /^(?:linear|radial)-gradient\(/i.test(value);
@@ -117,7 +144,7 @@ R"panel(    function backgroundSource(raw) {
             const source=backgroundSource(value);
             if (!source || !(data=localImage(source,imageFrame??={}))) return;
         }
-        const tile=backgroundTile(item,rect[2],rect[3],data);
+        const tile=backgroundTile(item,rect[2],rect[3],data,clip);
         if (tile===null) return;
         if (gradient) {
             if (tile || value[0]==="r" || value[0]==="R") ops.radials=(ops.radials || 0)+1;

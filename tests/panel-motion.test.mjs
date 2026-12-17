@@ -1800,6 +1800,24 @@ test('a local CSS background uses one tile, stays out of layout and preserves th
     assert.equal(requests.length,0);
 });
 
+test('background clips keep the original gradient origin, rounded edges and button hit area', () => {
+  const draw = clip => create('.tile{width:100px;height:60px;box-sizing:border-box;padding:4px;' +
+    'border:2px solid transparent;border-radius:9px;background-color:#abcdef;' +
+    'background-image:linear-gradient(#fff,#000);background-repeat:no-repeat;' +
+    'background-clip:' + clip + '}', { className: 'tile', onclick() {} }, [], () => 0).paint(0);
+  const full = draw('border-box'), inset = draw('padding-box'), content = draw('content-box');
+  const fill = f => f[1].find(op => op[0] === 0 && op[5] === 0xffabcdef);
+  const gradient = f => f[1].find(op => op[0] === 6);
+  const [x, y] = fill(full).slice(1, 3);
+  assert.deepEqual(Array.from(fill(inset).slice(1, 5)), [x+2, y+2, 96, 56]);
+  assert.equal(fill(inset)[6], 7);
+  assert.deepEqual(Array.from(fill(content).slice(1, 5)), [x+6, y+6, 88, 48]);
+  assert.equal(fill(content)[6], 3);
+  assert.equal(gradient(inset)[8], undefined);
+  assert.deepEqual(Array.from(gradient(content)[8]), [-4, -4, 96, 56, 0]);
+  assert.deepEqual(Array.from(content[2][0].slice(0, 4)), Array.from(full[2][0].slice(0, 4)));
+});
+
 test('sized gradient tiles share the raster budget and shorthand clears previous dimensions', () => {
     const paint=more=>create('.tile{width:100px;height:60px;background-size:20px 30px;background-position:bottom right;'+
         'background-repeat:no-repeat;background-image:linear-gradient(#fff,#000);'+more+'}',
@@ -2245,6 +2263,115 @@ test('keyboard reveals clipped rows before activation and respects contained scr
   key('Enter');
   assert.deepEqual(clicked, [2]);
   assert.deepEqual(names(), ['Row 2', 'Row 3', 'Done']);
+});
+
+test('scrollbar parts resolve the scrolling element’s variables, specificity and clipped thumb', () => {
+  const { panel, root, list, key, changed } = scrollFixture();
+  root.className = 'dialog';
+  list.className = 'list';
+  const css = `
+    .dialog { --track: #012345; --ink: #ef4567 }
+    .list { --ink: #234567; --size: 10px }
+    .dialog::-webkit-scrollbar { width: 6px }
+    .dialog::-webkit-scrollbar-thumb { background-color: var(--ink) }
+    .list::-webkit-scrollbar { width: var(--size) }
+    .list::-webkit-scrollbar-track { background: var(--track) }
+    .list::-webkit-scrollbar-thumb:vertical {
+      background-color: var(--ink) !important; border: 2px solid transparent;
+      border-radius: 5px; background-clip: padding-box;
+    }
+    .dialog .list::-webkit-scrollbar-thumb { background: #ff0000; background-clip: padding-box }
+    .list::-webkit-scrollbar-thumb:horizontal { background: #0000ff !important }
+  `;
+  const draw = () => panel.paint(320, false, css, 0, false, undefined, 180);
+  const parts = frame => Array.from(frame[1]).filter(op => op[0] === 0 &&
+    [0xff012345, 0xff234567, 0xffef4567, 0xffff0000, 0xff0000ff].includes(op[5]));
+  const before = draw(), first = parts(before);
+  assert.deepEqual(first.map(op => [op[3], op[4], op[5]]).slice(0, 2),
+    [[10, 60, 0xff012345], [6, 16, 0xff234567]]);
+  assert.equal(first[1][6], 3);
+  assert.equal(first.length, 3);
+  assert.equal(first[2][3], 6);
+  assert.equal(first[2][5], 0xffef4567);
+  assert.deepEqual(Array.from(before[2], h => h[6]), ['Row 0', 'Row 1', 'Done']);
+  key('WheelDown');
+  assert.deepEqual(changed, [list]);
+  const moved = parts(draw());
+  assert.ok(moved[1][2] > first[1][2]);
+  assert.equal(moved[2][2], first[2][2]);
+});
+
+test('hiding scrollbar parts preserves the host, keyboard access and scroll range', () => {
+  const { panel, key, changed, list } = scrollFixture();
+  const draw = css => panel.paint(320, false, css, 0, false, undefined, 180);
+  const names = frame => Array.from(frame[2], h => h[6]);
+  const bars = frame => Array.from(frame[1]).filter(op => op[0] === 0 &&
+    (op[5] === 0x57ffffff || op[5] === 0x52ffffff));
+  const original = draw('');
+  assert.equal(bars(original).length, 2);
+  for (const rule of ['::-webkit-scrollbar{display:none}', '::-webkit-scrollbar{width:0}',
+    '*::-webkit-scrollbar-thumb{visibility:hidden}', '::-webkit-scrollbar-thumb{background:transparent}']) {
+    const frame = draw(rule);
+    assert.deepEqual(names(frame), names(original));
+    assert.equal(bars(frame).length, 0);
+  }
+  key('Tab');
+  draw('::-webkit-scrollbar{display:none}');
+  key('PageDown');
+  assert.deepEqual(changed, [list]);
+  assert.notDeepEqual(names(draw('::-webkit-scrollbar{display:none}')), names(original));
+  assert.equal(bars(draw('')).length, 2);
+});
+
+test('horizontal and vertical scrollbars meet at one themed corner inside the viewport', () => {
+  const { panel, list, rows } = scrollFixture({ overflowX: 'auto' });
+  list.className = 'list';
+  for (const row of rows) row.style.width = '300px';
+  const frame = panel.paint(320, false, `
+    .list::-webkit-scrollbar { width: 9px; height: 5px }
+    .list::-webkit-scrollbar-thumb:horizontal { background: #123456 }
+    .list::-webkit-scrollbar-thumb:vertical { background: #456789 }
+    .list::-webkit-scrollbar-track-piece { background: #789abc }
+    .list::-webkit-scrollbar-corner { background: #abcdef }
+  `, 0, false, undefined, 180);
+  const part = ink => Array.from(frame[1]).filter(op => op[0] === 0 && op[5] === ink);
+  const [vertical, horizontal] = part(0xff789abc);
+  const [corner] = part(0xffabcdef);
+  assert.equal(part(0xff123456)[0][4], 5);
+  assert.equal(part(0xff456789)[0][3], 9);
+  assert.deepEqual(Array.from(corner.slice(1, 5)), [vertical[1], horizontal[2], 9, 5]);
+  assert.equal(vertical[2] + vertical[4], corner[2]);
+  assert.equal(horizontal[1] + horizontal[3], corner[1]);
+});
+
+test('long menus share theme colors and keep wheel input after hiding the scrollbar', () => {
+  const popup = { tagName: 'DIV', nodeType: 1, role: 'menu', className: 'bp-menu', childNodes: [] };
+  popup.childNodes = Array.from({ length: 20 }, (_, i) => ({
+    tagName: 'DIV', nodeType: 1, role: 'menuitem', className: 'bp-menu-item', parentNode: popup,
+    style: { height: '36px' }, childNodes: [], 'aria-label': 'Row ' + i, onclick() {}
+  }));
+  const document = { popup, head: { childNodes: [] } };
+  const ui = runInNewContext(source(layout), { document, window: { innerWidth: 800, innerHeight: 600 } })();
+  ui.menuViewport.height = 200;
+  const draw = css => ui.paint(240, true, '.bp-menu::-webkit-scrollbar-thumb{background:#4422aa}' + css);
+  const thumb = frame => Array.from(frame[1]).find(op => op[0] === 0 && op[5] === 0xff4422aa);
+  const initial = thumb(draw(''));
+  assert.equal(initial[3], 3);
+  assert.equal(thumb(draw('.bp-menu::-webkit-scrollbar{display:none}')), undefined);
+  ui.event(30, 35, 'wheelDown');
+  assert.ok(thumb(draw(''))[2] > initial[2]);
+});
+
+test('standard scrollbar colors inherit and supersede vendor rules until reset', () => {
+  const { panel, root, list } = scrollFixture();
+  root.className = 'dialog';
+  list.className = 'list';
+  const draw = css => Array.from(panel.paint(320, false,
+    '.dialog{scrollbar-color:#123456 #789abc}::-webkit-scrollbar-thumb{background:#654321}' + css,
+    0, false, undefined, 180)[1]).filter(op => op[0] === 0 &&
+      [0xff123456, 0xff789abc, 0xff654321].includes(op[5])).map(op => op[5]);
+  assert.deepEqual(draw(''), [0xff789abc, 0xff123456, 0xff789abc, 0xff123456]);
+  assert.deepEqual(draw('.list{scrollbar-color:auto}'), [0xff654321, 0xff789abc, 0xff123456]);
 });
 
 test('theme scrollbars paint both colors, honor width and keep list input available when hidden', () => {

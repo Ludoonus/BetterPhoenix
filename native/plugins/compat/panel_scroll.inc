@@ -39,25 +39,78 @@ R"panel(    // Nested viewports keep only the element's own offsets between fram
         view.left=view.paintedX=Math.min(view.left,view.limitX);
         item.viewport=view;
     }
-    function drawScrollbars(view,x,y,style,ops) {
-        if (style["scrollbar-width"]==="none") return;
-        const w=view.width,h=view.page;
-        const size=style["scrollbar-width"]==="thin" ? 3 : 4;
-        const pair=sideLengths(style["scrollbar-color"] || "");
+    function scrollbarParts(item,axis,matched) {
+        if (!matched?.length) return;
+        let parts;
+        for (const rule of matched) {
+            if (rule.axis && rule.axis!==axis) continue;
+            const props=item.rtl && rule.props.rtl || rule.props;
+            const part=(parts??=Object.create(null))[rule.bar]??={style:Object.create(item.vars)};
+            Object.assign(part.style,props.normal);
+            if (props.important) Object.assign(part.priority??=Object.create(null),props.important);
+        }
+        if (parts) for (const part of Object.values(parts)) {
+            const s=Object.assign(part.style,part.priority);
+            for (const k of Object.keys(s)) if (!k.startsWith("--")) s[k]=computedValue(s,k);
+            part.hidden=s.display==="none" || s.visibility==="hidden";
+            part.fg=surfaceColor(s.color,item.fg) || item.fg;
+            part.fs=item.fs;
+        }
+        return parts;
+    }
+    function scrollbarBox(ops,part,rect,ink,round=0) {
+        if (part?.hidden || rect[2]<=0 || rect[3]<=0) return;
+        if (!part) {
+            if (ink) ops.push([0,...rect,ink,round]);
+            return;
+        }
+        const s=part.style;
+        part.border=borders(part);
+        if (s["background-clip"]==="content-box")
+            part.insets=sides.map((side,i)=>pixels(s["padding-"+side],part.fs,rect[2])+(part.border?.sizes[i]??0));
+        const bg=s["background-color"];
+        const radius=s["border-radius"] || s[separateCorners] ?
+            cornerRadii(s,part.fs,rect[2],rect[3]) : round;
+        drawBox(part,rect,radius,bg ? surfaceColor(bg,part.fg) : ink,ops);
+    }
+    function drawScrollbars(view,x,y,item,ops,normalSize=4,normalInk="#ffffff57") {
+        const width=item.style["scrollbar-width"];
+        const vertical=view.wheel && view.limit && view.page>=12;
+        const horizontal=view.horizontal && view.limitX && view.width>=12;
+        if (width==="none" || (!vertical && !horizontal)) return;
+        const pair=sideLengths(item.scrollbarColor || "");
         const foreground=pair.length===2 ? color(pair[0]) : undefined;
         const background=pair.length===2 ? color(pair[1]) : undefined;
         const styled=foreground!=null && background!=null;
-        const thumb=styled ? foreground : color("#ffffff57");
-        if (view.wheel && view.limit && w>=size+2 && h>=12) {
-            if (styled && background) ops.push([0,x+w-size-2,y,size,h,background,size/2]);
-            const length=Math.max(12,h*h/(h+view.limit));
-            ops.push([0,x+w-size-2,y+(h-length)*view.top/view.limit,size,length,thumb,size/2]);
+        const thumb=styled ? foreground : color(normalInk);
+        // Standard non-auto properties override the WebKit pseudo-elements.
+        const matched=scrollbarRules && !styled && width!=="thin" ?
+            scrollbarRules(item.node).filter(r=>r.test(item.node)) : null;
+        const w=view.width,h=view.page;
+        const vs=vertical && scrollbarParts(item,"vertical",matched);
+        const hs=horizontal && scrollbarParts(item,"horizontal",matched);
+        function thickness(parts,key,available) {
+            if (parts?.bar?.hidden) return 0;
+            const size=pixels(parts?.bar?.style[key],item.fs,available,width==="thin"?3:normalSize);
+            return size>0 && available>=size+2 ? Math.min(32,size) : 0;
         }
-        if (view.horizontal && view.limitX && h>=size+2 && w>=12) {
-            if (styled && background) ops.push([0,x,y+h-size-2,w,size,background,size/2]);
-            const length=Math.max(12,w*w/(w+view.limitX));
-            ops.push([0,x+(w-length)*view.left/view.limitX,y+h-size-2,length,size,thumb,size/2]);
+        const vw=vertical ? thickness(vs,"width",w) : 0;
+        const hh=horizontal ? thickness(hs,"height",h) : 0;
+        const corner=vw && hh && (vs || hs);
+        function paint(parts,alongY,size,span,limit,offset) {
+            if (!size || span<=0) return;
+            const rect=alongY ? [x+w-size-2,y,size,span] : [x,y+h-size-2,span,size];
+            const length=Math.min(span,Math.max(12,span*span/(span+limit)));
+            const pos=(span-length)*offset/limit;
+            scrollbarBox(ops,parts?.bar,rect);
+            scrollbarBox(ops,parts?.track,rect,styled ? background : 0,size/2);
+            scrollbarBox(ops,parts?.["track-piece"],rect);
+            const box=alongY ? [rect[0],y+pos,size,length] : [x+pos,rect[1],length,size];
+            scrollbarBox(ops,parts?.thumb,box,thumb,size/2);
         }
+        paint(vs,true,vw,h-(corner ? hh+2 : 0),view.limit,view.top);
+        paint(hs,false,hh,w-(corner ? vw+2 : 0),view.limitX,view.left);
+        if (corner) scrollbarBox(ops,vs?.corner??hs?.corner,[x+w-vw-2,y+h-hh-2,vw,hh]);
     }
     function scrollList(key,x,y) {
         const wheel=key==="WheelDown" || key==="WheelUp";

@@ -6,6 +6,12 @@ Of 112 pinned themes, 90 produced some local styles and 18 more needed linked CS
 
 The [native check](../../native/desktop/theme_compiler.cpp) also turns on each successfully compiled layer, then adds a personal style with three ordinary selectors, including one inside a media query. Each selector must survive exactly once within the worker’s byte and selector limits. This passed for 112 local files and 87 linked copies. Four further linked copies exceeded the size limit. The probe does not contribute to the coverage table.
 
+The development build after v0.1.56 retains **33,666 panel selectors**. Compared with [70bf1b5](https://github.com/Ludoonus/BetterPhoenix/commit/70bf1b50b05a143001e1b4aa05f741121264c2f2), 58 themes gained 411 selectors in total. All 108 translated stylesheets kept their previous rule headers in order. The compiler skipped 703 fewer mappings across 73 themes. The Windows settings form still showed pixel changes for 92 themes and returned to its original pixels after removal.
+
+Of the 108 translated sheets, 74 used WebKit scrollbar selectors and 56 kept at least one in the compiled panel CSS. A separate scrolling-list test comparing the two compilers’ output changed drawing commands for 21 themes. [The panel tests](../../tests/panel-motion.test.mjs) cover both axes, popup menus, clipping and hidden bars. These results apply to plugin surfaces. Phoenix owns the main channel list and chat scrollbars.
+
+The compiler fits imported scrollbar styles after other theme rules within the existing 1,024-selector and 96 KiB limits. This kept all 1,018 ClearVision selectors and 750 Dark Matter selectors. Their extra scrollbar rules did not fit. [Quick CSS](../GETTING_STARTED.md#quick-css-and-plugins-in-the-new-preview) keeps priority.
+
 In v0.1.55 the panel compiler retained 33,255 selectors, up by 1,787 across 56 themes from v0.1.54. No theme lost selectors. Across 81 themes it skipped 1,851 fewer mappings. The test form below gives a separate measure of visible changes.
 
 In v0.1.54 the panel compiler retained 31,468 selectors, up by 185 across 24 themes from v0.1.53. No theme lost selectors. Across 75 themes it skipped 1,437 fewer mappings. The original settings-panel fixture matched rules from 107 of the 108 translated sheets and changed pixels for 91. Those results cover the test panel alone.

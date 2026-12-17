@@ -333,7 +333,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         std::vector<surface::Match> subjects;
         std::map<size_t,unsigned> canvasRanks;
         bool panelEligible=target!=Target::paletteOnly;
-        bool generated=false;
+        bool generated=false,scrollbar=false;
         // Expanded community selectors often repeat an identical arm. Keep
         // its first occurrence in this list only. Never merge rules across
         // the cascade or split a nested :is(), attribute or quoted value.
@@ -369,6 +369,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
                 fieldRanks.include(part,navigation::Target::field);
             }
             if (part.ends_with(":before") || part.ends_with(":after")) generated=true;
+            if (part.find("::-webkit-scrollbar")!=part.npos) scrollbar=true;
             if (!selectors.empty()) selectors+=',';
             selectors+=part=="html" ? ":root" : part;
             ++count;
@@ -392,6 +393,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
         auto flush=[&] {
             if (properties.empty()) return;
             const auto tier=!imported || root ? regularStyle :
+                scrollbar ? scrollbarStyle :
                 basic && basic->css.empty() ? artworkStyle :
                 generated ? generatedStyle : detailsOnly ? detailStyle : regularStyle;
             detailsOnly=true;
@@ -1273,14 +1275,19 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
     // files. Budget every ordinary rule and the user's full Quick CSS first.
     // Keep entire decoration groups in priority order. No partial selector
     // lists, no changes to specificity and no loss of the user's Quick CSS.
-    if (!result.panelLimited && (!pending.empty() || omit[generatedStyle] || omit[detailStyle] || omit[artworkStyle])) {
+    const auto clippedDecorations=[&] {
+        return omit[generatedStyle] || omit[detailStyle] || omit[artworkStyle] || omit[scrollbarStyle];
+    };
+    if (!result.panelLimited && (!pending.empty() || clippedDecorations())) {
         std::array<size_t,panelTiers> bytes{result.panelCss.size()};
         std::array<unsigned,panelTiers> counts{result.panelSelectors};
         for (const auto& block:pending) if (enabled[block.group]) {
             counts[block.tier]+=block.count;
             bytes[block.tier]+=block.css.size();
         }
-        for (const auto tier:{generatedStyle,detailStyle,artworkStyle}) {
+        // Keep previously supported content ahead of imported scrollbar
+        // decoration. Personal rules always stay in the regular tier.
+        for (const auto tier:{generatedStyle,detailStyle,artworkStyle,scrollbarStyle}) {
             // Try lossless compaction before dropping an entire decoration
             // group. Only these deferred blocks own their storage. Regular
             // rules and the offsets used by the inspector remain unchanged.
@@ -1303,7 +1310,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             counts[regularStyle]+=counts[tier];
             bytes[regularStyle]+=bytes[tier];
         }
-        const bool clipped=omit[generatedStyle] || omit[detailStyle] || omit[artworkStyle];
+        const bool clipped=clippedDecorations();
         if (counts[regularStyle]>maxPanelSelectors || bytes[regularStyle]>maxPanelCssBytes ||
             (clipped && counts[regularStyle]==roots)) {
             result.panelLimited=true;
@@ -1312,6 +1319,7 @@ inline Result compile(const Theme& base, const std::string& source, Target targe
             if (omit[generatedStyle]) gap(1,"generated content limit");
             if (omit[detailStyle]) gap(1,"theme detail limit");
             if (omit[artworkStyle]) gap(1,"background artwork limit");
+            if (omit[scrollbarStyle]) gap(1,"scrollbar style limit");
             std::string merged;
             size_t from=0;
             for (const auto& block:pending) {

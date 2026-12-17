@@ -256,6 +256,21 @@ For a long list inside a plugin, select its container in **Quick CSS → Details
 
 The wheel scrolls the list under the pointer. With the list focused, try **Tab**, **Page Up** and **Page Down**. Remove `overscroll-behavior-y: contain` to let the parent scroll at the end of the list. These styles affect plugin content only. Space in Discord’s channel list is unchanged.
 
+On the development branch after v0.1.56, themes can also style individual scrollbar parts in plugin settings, menus and scrolling lists. Try this in Quick CSS to give a thumb a transparent margin around its fill.
+
+~~~css
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: #212431; }
+::-webkit-scrollbar-thumb {
+  background: var(--brand-500, #899dfa);
+  border: 2px solid transparent;
+  border-radius: 5px;
+  background-clip: padding-box;
+}
+~~~
+
+Use `::-webkit-scrollbar-thumb:horizontal` or `:vertical` to target one direction. A standard `scrollbar-color` pair or `scrollbar-width: thin` takes precedence over these rules. Reset both properties to `auto` on the list to use the theme’s individual parts. Hiding a bar leaves keyboard and wheel scrolling available. Thumb hover and drag styles are unsupported.
+
 ### Arrange plugin controls
 
 In **Quick CSS**, target the plugin’s container and use `flex-direction: row-reverse` or `column-reverse` to flip its main axis. Set `order: -1` on a child to place it before siblings with the default order. Keyboard navigation keeps the original source order. On a control with an explicit size, `box-sizing: border-box` keeps the border and padding inside that size. With `content-box` they add to the outer size.

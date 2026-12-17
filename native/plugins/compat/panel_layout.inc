@@ -95,7 +95,7 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage,nativeFilter) => {
         }
         mirrorPalette(defaults);
     }
-    let sheet, userSheet, rules, hoverSelectors, hits = [], hover, popupRoot, styleRoot;
+    let sheet, userSheet, rules, scrollbarRules, hoverSelectors, hits = [], hover, popupRoot, styleRoot;
     // The open path holds the parent menu items, never plugin actions.
     const menuViewport={left:false,below:2048,width:2048,height:2048};
     let menuPath=[], column=0, columnWidth=0, selectedRange=0;
@@ -114,8 +114,7 @@ R"panel(((nativeColor,wrappedHeight,nativeFamily,localImage,nativeFilter) => {
         draw(item,x,y-offset,ops,path);
         if (limit) {
             ops.push([10]);
-            const thumb=Math.max(12,h*h/item.outerH);
-            ops.push([0,x+w-5,y+(h-thumb)*offset/limit,3,thumb,color("#ffffff57"),1.5]);
+            drawScrollbars({width:w,page:h,limit,top:offset,wheel:true},x,y,item,ops,3);
         } else menuOffsets.delete(item.node);
         return h;
     }
@@ -253,6 +252,7 @@ R"panel(    // Horizontal writing mode. A logical rule and a physical rule must
                 if (mode) result["text-wrap-mode"]=mode;
             }
             if (name==="background") {
+                result["background-clip"]="border-box";
                 // Reserve each longhand's cascade slot before resolving var().
                 // A later declaration can still override just the size or tint.
                 if (value.includes("var(")) {
@@ -284,10 +284,12 @@ R"panel(    const matcher=createSelectorEngine(()=>styleRoot,()=>focused,node=>h
         node=>pressedNodes?.has(node));
     // Pseudo-elements only participate in the stylesheet cascade.
     function styleRule(raw) {
-        const suffix=/(::(?:placeholder|-moz-placeholder|-webkit-input-placeholder)|::?(before|after))$/.exec(raw);
+        const suffix=/(::(?:placeholder|-moz-placeholder|-webkit-input-placeholder)|::?(before|after)|::-webkit-scrollbar(?:-(thumb|track-piece|track|corner))?(?::(vertical|horizontal))?)$/.exec(raw);
         if (!suffix) return matcher.compile(raw);
         const subject=raw.slice(0,suffix.index);
         const origin=matcher.compile(!subject || /[\s>+~]$/.test(subject) ? subject+"*" : subject);
+        if (suffix[1].startsWith("::-webkit-scrollbar"))
+            return origin && {...origin,score:origin.score+1+(suffix[4]?1024:0),bar:suffix[3]||"bar",axis:suffix[4]};
         return origin && {...origin,score:origin.score+1,side:suffix[2],placeholder:!suffix[2]};
     }
     function parse(css,limit=512,previous) {
@@ -737,6 +739,7 @@ R"panel(    function tree(node, parent, depth, budget, generated,flowDirection) 
             pointer:style["pointer-events"] ?? parent?.pointer,
             cursor:style.cursor ?? parent?.cursor,
             accent:style["accent-color"] ?? parent?.accent,
+            scrollbarColor:style["scrollbar-color"] ?? parent?.scrollbarColor,
             wrapMode:style["text-wrap-mode"] ?? parent?.wrapMode,
             hidden:style.visibility==="hidden" || (style.visibility!=="visible" && parent?.hidden),
             inert:parent?.inert || !!(node.props||node).inert,
@@ -1196,13 +1199,7 @@ R"panel(    function orderedChildren({children,style}) {
             return;
         }
         const radius=cornerRadii(s,fs,w,h);
-        const shadows=s["box-shadow"] && shadowParts(s["box-shadow"]);
-        if (shadows?.length) drawShadows(shadows,false,item,rect,radius,ops);
-        if (background) ops.push([0,...rect,background,radius]);
-        if (s["background-image"]) drawBackground(item,rect,radius,ops);
-        if (shadows?.length) drawShadows(shadows,true,item,rect,radius,ops);
-        if (item.border && item.border.inks.some(Boolean))
-            ops.push([7,...rect,radius,...item.border.sizes,...item.border.inks]);
+        drawBox(item,rect,radius,background,ops);
         const field=item.field!==undefined || item.file;
         const radio=tag==="INPUT" && props.type==="radio";
         const inputCheck=radio || (tag==="INPUT" && props.type==="checkbox");
@@ -1535,7 +1532,11 @@ R"panel(    // The native painter rotates around the text box center. Include
         for (const def of frameDefinitions)
             if (!def.media || def.media.active) animations.set(def.name,def);
         const sorted=conditions.length ? compiled.filter(r=>!r.media || r.media.active) : compiled;
-        rules=matcher.index(sorted);
+        // Keep part rules out of the host cascade, including tooltips. Only
+        // compute them when an actual scrollbar is about to be painted.
+        const parts=sorted.filter(r=>r.bar);
+        scrollbarRules=parts.length ? matcher.index(parts) : null;
+        rules=matcher.index(scrollbarRules ? sorted.filter(r=>!r.bar) : sorted);
         activeRules=sorted.some(r=>r.active);
         colors.clear();
         hoverSelectors=matcher.index([...new Set(sorted.flatMap(r=>r.hovers))]);
@@ -1715,11 +1716,8 @@ R"panel(    function paint(width, popup = false, overrides = "", now = 0, reduce
             if (scroll.top) {
                 translate(ops,0,-scroll.top);
             }
-            if (scroll.limit) {
-                const thumb=Math.max(12,scroll.page*scroll.page/surfaceHeight);
-                const y=(scroll.page-thumb)*scroll.top/scroll.limit;
-                ops.push([0,width-6,y,4,thumb,color("#ffffff52"),2]);
-            }
+            if (scroll.limit) drawScrollbars({width,page:scroll.page,limit:scroll.limit,
+                top:scroll.top,wheel:true},0,0,root,ops,4,"#ffffff52");
             surfaceHeight=scroll.page;
         }
         // A panel can start or end a fade with no visible ink. Preserve

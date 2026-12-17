@@ -2175,7 +2175,23 @@ void testQuickCss(const fs::path& root) {
         ".list{overflow-x:hidden;overflow-y:auto;overscroll-behavior:auto contain;"
         "overscroll-behavior-y:none;scrollbar-width:thin;scrollbar-color:#102030 var(--track,#ffffff);}\n",
         "List axes, chaining and both normalized scrollbar colors survive Quick CSS compilation");
-    for (auto bad: {"overflow:auto hidden scroll","overflow-x:hidden auto","overflow-y:jump","overflow:collapse",
+    const auto bars=quick_css::compile(base,R"CSS(
+        ::-webkit-scrollbar{width:8px}
+        .settings ::-webkit-scrollbar-track,section::-webkit-scrollbar-track-piece{background-color:#010203}
+        .list::-webkit-scrollbar-thumb:vertical{border:2px solid transparent;background-clip:padding-box}
+        #pane::-webkit-scrollbar:horizontal{height:0}
+        ::-webkit-scrollbar-corner{display:none}
+    )CSS");
+    require(!bars.skipped && bars.panelSelectors==6 &&
+            bars.panelCss.find(".settings ::-webkit-scrollbar-track,section::-webkit-scrollbar-track-piece{")!=std::string::npos &&
+            bars.panelCss.find(".list::-webkit-scrollbar-thumb:vertical{")!=std::string::npos &&
+            bars.panelCss.find("background-clip:padding-box;")!=std::string::npos &&
+            bars.panelCss.find("#pane::-webkit-scrollbar:horizontal{")!=std::string::npos,
+            "Scrollbar targets, axis filters and transparent border clipping survive compilation");
+    for (auto bad : {"::-webkit-scrollbar-thumb:active","::-webkit-scrollbar-thumb div","::-webkit-scrollbar-unknown",
+                     ".x::-webkit-scrollbar:horizontal:vertical","::before::-webkit-scrollbar"})
+        rejects([&]{quick_css::compile(base,std::string(bad)+"{color:#123}");},"Unsupported scrollbar selector");
+    for (auto bad: {"background-clip:text","overflow:auto hidden scroll","overflow-x:hidden auto","overflow-y:jump","overflow:collapse",
                    "overscroll-behavior:contain bogus","overscroll-behavior-y:auto none","scrollbar-width:2px",
                    "scrollbar-color:red","scrollbar-color:red blue white","scrollbar-color:url(bad) blue",
                    "position:fixed","left:25fr","top:expression(foo)","pointer-events:all","visibility:auto",
@@ -2584,6 +2600,10 @@ void testQuickCss(const fs::path& root) {
             view.selectors[0].name==L".first" && view.selectors[1].name==L".extra0" &&
             view.selectors.back().name==L".own::after" && view.sheet==panel_inspection::revision(clipped.panelCss),
             "Decoration omission shifted live inspection positions");
+        const auto fullBars=apply("::-webkit-scrollbar-thumb{background:red}"+fullDecorated+middle+last);
+        require(fullBars.decorationsOmitted && fullBars.panelCss==clipped.panelCss &&
+            fullBars.panelSelectors==clipped.panelSelectors,
+            "Scrollbar decoration displaced existing styles or personal CSS");
         const auto nearLimit=fullDecorated.substr(0,fullDecorated.rfind(".extra"));
         const auto rounded=apply(nearLimit+".round{border-radius:2px 8px;}"+middle+last);
         require(!rounded.panelLimited && rounded.decorationsOmitted && rounded.panelSelectors==maxPanelSelectors &&

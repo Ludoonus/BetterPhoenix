@@ -29,7 +29,7 @@ R"panel(    // Retain the laid-out box for DOM measurements. Only presentation,
         }
         const dx=x-(view?.left??0),dy=y-(view?.top??0);
         for (const child of orderedChildren(item)) draw(child,dx,dy,ops,path,legend,dragId,dropParent,clip);
-        if (view && !item.hidden) drawScrollbars(view,x+left,y+top,style,ops);
+        if (view && !item.hidden) drawScrollbars(view,x+left,y+top,item,ops);
         if (mark>=0) {
             if (ops.length===mark+1) ops.pop();
             else ops.push([10]);

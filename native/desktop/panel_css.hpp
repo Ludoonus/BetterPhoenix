@@ -196,14 +196,22 @@ inline bool styleSelector(std::string_view s,bool genericOnly=false,bool* native
     if (variant) *variant=false;
     if (nativeRole) *nativeRole=false;
     if (s.size()>512) return false;
+    const auto origin=[&](std::string_view subject) {
+        if (subject.empty()) return true;
+        if (std::string_view(" \t\r\n\f>+~").find(subject.back())!=subject.npos)
+            return selector(std::string(subject)+"*",genericOnly,nativeRole,variant);
+        return selector(subject,genericOnly,nativeRole,variant);
+    };
     for (std::string_view suffix : {"::placeholder","::-webkit-input-placeholder","::-moz-placeholder",
                                     "::before","::after",":before",":after"}) {
-        if (!s.ends_with(suffix)) continue;
-        s.remove_suffix(suffix.size());
-        if (s.empty()) return true;
-        if (std::string_view(" \t\r\n\f>+~").find(s.back())!=s.npos)
-            return selector(std::string(s)+"*",genericOnly,nativeRole,variant);
-        return selector(s,genericOnly,nativeRole,variant);
+        if (s.ends_with(suffix)) return origin(s.substr(0,s.size()-suffix.size()));
+    }
+    if (const auto at=s.rfind("::-webkit-scrollbar"); at!=s.npos) {
+        auto part=s.substr(at+std::string_view("::-webkit-scrollbar").size());
+        if (part.ends_with(":vertical")) part.remove_suffix(9);
+        else if (part.ends_with(":horizontal")) part.remove_suffix(11);
+        if (part.empty() || part=="-thumb" || part=="-track" || part=="-track-piece" || part=="-corner")
+            return origin(s.substr(0,at));
     }
     return selector(s,genericOnly,nativeRole,variant);
 }
@@ -949,6 +957,8 @@ inline std::string value(const std::string& key,const std::string& text,unsigned
         return first+" "+second;
     }
     if (key=="scrollbar-width") return text=="thin" || text=="auto" || text=="none" ? text : "";
+    if (key=="background-clip")
+        return text=="border-box" || text=="padding-box" || text=="content-box" ? text : "";
     if (key=="scrollbar-color") {
         if (text=="auto") return text;
         std::string_view rest=text;
