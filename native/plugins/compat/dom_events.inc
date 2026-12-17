@@ -149,10 +149,13 @@ R"events(
         return new KeyboardEvent("keydown", {key, code, keyCode:vk,
             shiftKey, ctrlKey:!!(flags & 2), altKey:!!(flags & 4), bubbles:true, cancelable:true});
     }
-    function shortcut(word) {
+    function shortcut(word, intercept) {
         const active = [document.body, document, window].some(node =>
             node.captures?.keydown?.length || node.listeners?.keydown?.length || typeof node.onkeydown === "function");
-        if (active && word) document.body.dispatchEvent(shortcutEvent(word));
+        if (active && word) {
+            const event = shortcutEvent(word);
+            if (!intercept?.(event)) document.body.dispatchEvent(event);
+        }
         return active;
     }
 )events"

@@ -65,18 +65,18 @@ Use `--cache`, `--build-dir` and `--record` in the same way as the source check.
 
 ## Test a setting
 
-The [settings report](BETTERDISCORD_SETTINGS.tsv) records the store ID, name, source SHA-256 and outcome. The optional trial focuses the first enabled switch with a unique accessible name in a fresh profile, presses Enter, checks the new state, closes the window and starts a new worker with the same data. A second trial tests running plugins with a declared settings method and a completed ordinary or draft lifecycle. Fifteen of those lacked tested controls while disabled. Two of them retained a change while running.
+The [settings report](BETTERDISCORD_SETTINGS.tsv) records the store ID, name, source SHA-256 and outcome. The optional trial focuses the first enabled switch with a unique accessible name in a fresh profile, presses Enter, checks the new state, closes the window and starts a new worker with the same data. A second trial tests running plugins with a declared settings method and a completed ordinary or draft lifecycle. Fourteen of those lacked tested controls while disabled. Two of them retained a change while running.
 
 | One switch per eligible editor | Disabled | Running |
 | --- | ---: | ---: |
 | Retained the change | 41 | 20 |
-| No eligible switch | 30 | 21 |
+| No eligible switch | 32 | 23 |
 | Reset after reopening | 12 | 3 |
 | Did not show the change | 6 | 1 |
 | Startup dialog remained open | 0 | 3 |
 | Could not start in the switch trial | 0 | 1 |
-| Editor rejected | 0 | 6 |
-| Total | 89 | 55 |
+| Editor rejected | 0 | 4 |
+| Total | 91 | 55 |
 
 A dash means that mode was ineligible. The columns overlap. A reset can mean that a plugin loads data only on startup or exits early when a Discord service is missing. A passed switch tells you about one interaction on that revision. Other controls and live behavior require independent verification.
 

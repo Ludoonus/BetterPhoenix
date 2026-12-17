@@ -22,6 +22,8 @@ inline bool originalServerList(HWND client) {
             globalThis.emitList = event => VencordHost.dispatch(event);
             globalThis.openList = () => emitList({
                 type:"CONNECTION_OPEN",
+                guildFolders:{folders:[{folderId:31,folderName:"Group",guildIds:["10"]}]},
+                expandedGuildFolders:[31],
                 guilds:[{id:"10",name:"Local",channels:[
                     {id:"100",type:0,last_message_id:"19"},
                     {id:"101",type:2,last_message_id:"21"},
@@ -39,7 +41,9 @@ inline bool originalServerList(HWND client) {
             globalThis.labels = () => ["vc-friendcount","vc-guildcount"].map(id=>
                 document.querySelector("#"+id)?.childNodes.map(node=>node.textContent).join("")??"").join("|");
             openList();
-            storeByName("GuildStore").isReady()
+            storeByName("GuildStore").isReady() &&
+                storeByName("SortedGuildStore").getGuildFolders()[0].guildIds[0]==="10" &&
+                storeByName("ExpandedGuildFolderStore").isFolderExpanded(31)
         )JS");
         if (snapshot!="true") {
             std::printf("FAIL server list fixture readiness %s\n",snapshot.c_str());

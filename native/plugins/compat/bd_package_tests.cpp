@@ -519,6 +519,7 @@ int main(int argc, char** argv) try {
         std::puts("FAIL BetterDiscord modal UI"); return 1;
     }
     if (!bp::test::calendarFields(client) || !bp::test::betterDiscordSettings(client,workspace) ||
+        !bp::test::settingsGuildChoices(client,workspace) ||
         !bp::test::sharedFormControls(client,workspace) || !bp::test::sharedInputs(client,workspace) ||
         !bp::test::editableTables(client,workspace) ||
         !bp::test::librarySettings(client,workspace)) return 1;

@@ -200,12 +200,31 @@ R"STORES(
             getSelfMember: guild => member(guild, account?.current),
             isMember: (guild, id) => !!member(guild, id)
         });
+        // Only settings pickers may list unavailable choices. Counts,
+        // identity, membership and actions keep their connection requirements.
+        function guildChoices(key, unavailable) {
+            if (account) return account[key];
+            if (stores.unavailableGuildChoices?.()) return unavailable;
+            return connected()[key];
+        }
+        serverStore("SortedGuildStore",{
+            getFlattenedGuildIds:()=>guildChoices("directory",null)?.order??none,
+            getGuildFolders:()=>guildChoices("directory",null)?.folders??none,
+            getGuildFolderById:id=>guildChoices("directory",null)?.byId.get(id)
+        });
+        serverStore("ExpandedGuildFolderStore",{
+            getExpandedFolders:()=>new Set(connected().directory.open),
+            isFolderExpanded:id=>connected().directory.open.has(id)
+        });
+        serverStore("RawGuildEmojiStore",{
+            getGuildEmojis:id=>guildChoices("emojiByGuild",null)?.get(id)??empty
+        });
         serverStore("GuildStore",{
-            getGuildsArray:()=>connected().guildList,
+            getGuildsArray:()=>guildChoices("guildList",none),
             getRoles:id=>connected().rosters.get(id)?.roles??empty,
             isReady:()=>!!account,
-            getGuilds:()=>connected().guilds,
-            getGuild:id=>connected().guilds[id],
+            getGuilds:()=>guildChoices("guilds",empty),
+            getGuild:id=>guildChoices("guilds",empty)[id],
             getGuildCount:()=>connected().count
         });
         serverStore("RelationshipStore",{

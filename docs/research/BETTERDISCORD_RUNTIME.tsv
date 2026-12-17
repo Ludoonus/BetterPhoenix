@@ -146,7 +146,7 @@ id	name	stage	cause	pending	settings	mentions	panel
 1290	AutoDNDOnGame	start	object	0	-	-	rejected
 1298	Summarizer	completed	none	0	declared	-	switch-controls
 1301	AutoStartRichPresence	completed	none	0	declared	-	rejected
-1303	StartUpPage	completed	none	0	declared	-	rejected
+1303	StartUpPage	completed	none	0	declared	-	controls
 1311	TypingIndicator	evaluate	object	0	-	-	evaluate
 1312	FactOfTheDay	completed	none	0	declared	-	rejected
 1324	MentionFix	evaluate	object	0	-	-	evaluate
@@ -170,7 +170,7 @@ id	name	stage	cause	pending	settings	mentions	panel
 1452	KeywordPing	completed	none	0	declared	-	rejected
 1453	HoldYourTongue	evaluate	object	0	-	-	evaluate
 1456	AlwaysExpandRoles	start	other	0	-	-	switch-controls
-1457	MoreDoubleClicks	start	provider	0	-	-	rejected
+1457	MoreDoubleClicks	start	provider	0	-	-	controls
 1458	TranscribeVoiceNotes	start	method	0	-	-	controls
 1459	AutoSwitchStatus	start	object	0	-	-	switch-controls
 1460	PriorityDM	waiting	none	2	declared	-	switch-controls

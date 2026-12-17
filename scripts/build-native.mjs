@@ -596,6 +596,7 @@ async function build(config) {
             !bd.stdout.includes('PASS same-tick removal backups preserve prior directories and files') ||
             !bd.stdout.includes('PASS inactive library editor changes, reset, shortcut, date, list, rollback and storage isolation') ||
             !bd.stdout.includes('PASS disabled worker settings persisted without activation, stop, commands or shortcut bindings') ||
+            !bd.stdout.includes('PASS settings server choices, notice, callback failure, shortcut restoration and selection reload') ||
             !bd.stdout.includes('PASS isolated navigation worker delivers one argument-free onSwitch per event and releases subscription') ||
             !bd.stdout.includes('PASS BetterDiscord ReactUtils current ownership, portals, hooks, wrapper identity, targeted refresh and teardown') ||
             !bd.stdout.includes('PASS installed plugin metadata aliases immutable list disabled discovery and removal') ||

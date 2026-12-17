@@ -83,6 +83,69 @@ R"SERVERLIST(
 #include "guild_views.inc"
 #include "voice_views.inc"
 R"SERVERLIST(
+    // Keep only fields used to identify and display picker entries. An
+    // update must validate the whole replacement before publishing it.
+    function emojiSnapshot(guildId, rows, remaining) {
+        const byId=Object.create(null);
+        for (const raw of list(rows,Math.min(1024,remaining))) {
+            const id=snowflake(raw.id);
+            if (byId[id] || typeof raw.name!=="string" || !raw.name || raw.name.length>128 ||
+                (raw.guildId!=null && raw.guildId!==guildId) ||
+                (raw.guild_id!=null && raw.guild_id!==guildId))
+                throw TypeError("Invalid guild emoji");
+            for (const flag of ["animated","available","managed"])
+                if (raw[flag]!=null && typeof raw[flag]!=="boolean") throw TypeError("Invalid emoji flag");
+            byId[id]=Object.freeze({id,guildId,name:raw.name,animated:raw.animated===true,
+                available:raw.available!==false,managed:raw.managed===true});
+        }
+        return Object.freeze(byId);
+    }
+    // Build a complete presentation before replacing either the order or
+    // expansion state. Folder IDs are numbers. Guild IDs stay decimal strings.
+    function arrangeGuilds(account, rows, expanded) {
+        const folders=[], byId=new Map(), seen=new Set(), order=[];
+        for (const row of list(rows,512)) {
+            const ids=list(row.guildIds,512);
+            const folder={guildIds:Object.freeze([...ids])};
+            if (row.folderId!=null) {
+                const id=row.folderId;
+                if (!Number.isSafeInteger(id) || id<0 || byId.has(id))
+                    throw TypeError("Invalid guild folder ID");
+                folder.folderId=id;
+                if (row.folderName!=null) {
+                    if (typeof row.folderName!=="string" || row.folderName.length>128)
+                        throw TypeError("Invalid guild folder name");
+                    folder.folderName=row.folderName;
+                }
+                if (row.folderColor!=null) {
+                    if (!Number.isInteger(row.folderColor) || row.folderColor<0 || row.folderColor>0xffffff)
+                        throw TypeError("Invalid guild folder color");
+                    folder.folderColor=row.folderColor;
+                }
+                byId.set(id,folder);
+            } else if (ids.length!==1) throw TypeError("Expected one standalone server");
+            for (const id of ids) {
+                if (!account.guilds[snowflake(id)] || seen.has(id)) throw TypeError("Invalid guild folder member");
+                seen.add(id);
+                order.push(id);
+            }
+            folders.push(Object.freeze(folder));
+        }
+        // A new guild can arrive before its saved layout. Keep it visible.
+        for (const {id} of account.guildList) if (!seen.has(id)) {
+            folders.push(Object.freeze({guildIds:Object.freeze([id])}));
+            order.push(id);
+        }
+        return {folders:Object.freeze(folders),byId,order:Object.freeze(order),open:expandedFolders(byId,expanded)};
+    }
+    function expandedFolders(byId, expanded) {
+        const open=new Set();
+        for (const id of list(expanded,512)) {
+            if (!Number.isSafeInteger(id) || id<0) throw TypeError("Invalid expanded folder ID");
+            if (byId.has(id)) open.add(id);
+        }
+        return open;
+    }
     function snapshotList(event) {
         const guilds=Object.create(null), channels=new Map(), threads=new Map(), rosters=new Map();
         const last=new Map(), read=new Map(), types=new Map(), presence=new Map();
@@ -97,10 +160,19 @@ R"SERVERLIST(
             if (raw.last_message_id!=null) last.set(id,snowflake(raw.last_message_id));
             return Object.freeze({channel});
         }
+        // Object key enumeration reorders integer-like IDs. Retain the
+        // provider's presentation order independently of the lookup map.
+        const guildList=[], emojiByGuild=new Map();
+        let emojiCount=0;
         for (const guild of list(event.guilds,512)) {
             const id=snowflake(guild.id);
             if (guilds[id]) throw TypeError("Duplicate guild");
             guilds[id]=Object.freeze({id,name:typeof guild.name==="string" ? guild.name.slice(0,128) : ""});
+            guildList.push(guilds[id]);
+            if (guild.emojis!=null) {
+                emojiByGuild.set(id,emojiSnapshot(id,guild.emojis,8192-emojiCount));
+                emojiCount+=guild.emojis.length;
+            }
             rosters.set(id,roster(guild,limits));
             if (guild.permissions!=null) guildBits.set(id,bits(guild.permissions));
             const SELECTABLE=[], VOCAL=[], groups=Object.create(null);
@@ -137,15 +209,41 @@ R"SERVERLIST(
             if (last.has(id)) read.set(id,snowflake(item.last_message_id??"0"));
         }
         const state={...displayData(event),guilds:Object.freeze(guilds),count:event.guilds.length,
-            guildList:Object.freeze(Object.values(guilds)),channels,threads,last,read,byId,rosters,dms,
+            guildList:Object.freeze(guildList),emojiByGuild,emojiCount,
+            channels,threads,last,read,byId,rosters,dms,
             guildChannels:Object.freeze(guildChannels),privateChannels:Object.freeze(privateChannels),
             guild:null,channel:null,recent:new Map(),guildBits,channelBits,
             requests,types,friends:friendIds(types),presence};
+        state.directory=arrangeGuilds(state,event.guildFolders?.folders??[],event.expandedGuildFolders??[]);
         if (event.voiceStates!=null) state.voice=voiceView(state,event.voiceStates);
         selection(state,event);
         return state;
     }
     function reduce(account,type,event) {
+        if (type==="USER_SETTINGS_PROTO_UPDATE") {
+            const rows=event.settings?.guildFolders?.folders;
+            if (rows===undefined && event.expandedGuildFolders===undefined) return false;
+            const old=account.directory;
+            const next=rows===undefined ? {...old,open:expandedFolders(old.byId,event.expandedGuildFolders)} :
+                arrangeGuilds(account,rows,event.expandedGuildFolders??[...old.open]);
+            const changed=new Set();
+            if (rows!==undefined) changed.add("SortedGuildStore");
+            if (old.open.size!==next.open.size || [...old.open].some(id=>!next.open.has(id)))
+                changed.add("ExpandedGuildFolderStore");
+            if (!changed.size) return false;
+            account.directory=next;
+            return changed;
+        }
+        if (type==="GUILD_EMOJIS_UPDATE") {
+            const id=snowflake(event.guildId??event.guild_id);
+            if (!account.guilds[id]) return false;
+            const previous=account.emojiByGuild.get(id);
+            const kept=account.emojiCount-(previous ? Object.keys(previous).length : 0);
+            const next=emojiSnapshot(id,event.emojis,8192-kept);
+            account.emojiByGuild.set(id,next);
+            account.emojiCount=kept+event.emojis.length;
+            return new Set(["RawGuildEmojiStore"]);
+        }
         if (type==="CHANNEL_SELECT") return selection(account,event);
         if (type==="VOICE_STATE_UPDATES" || type==="VOICE_STATE_UPDATE") {
             const rows=type==="VOICE_STATE_UPDATES" ? event.voiceStates : [event.voiceState??event];

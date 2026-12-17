@@ -374,6 +374,93 @@ module.exports = {
     return index && paint(pixels) && base==pixels;
 }
 
+inline bool settingsGuildChoices(HWND client,const fs::path& workspace) {
+    const auto file=workspace/L"Picker.plugin.js";
+    std::ofstream(file)<<R"CTRL(/** @name Picker */
+const {Webpack,React,UI,Data}=new BdApi("Picker");
+const guild=Webpack.getStore("GuildStore");
+const sorted=Webpack.getStore("SortedGuildStore");
+const emoji=Webpack.getStore("RawGuildEmojiStore");
+const keys=Webpack.getByKeys("locks","toggleLayer");
+globalThis.trace=[];
+globalThis.keyLayers=keys;
+globalThis.readFails=fn=>{try{fn();return false}catch(e){return e.message.includes("No Phoenix server list")}};
+globalThis.offline=()=>!guild.isReady() && readFails(guild.getGuildCount);
+globalThis.closed=()=>offline() && readFails(guild.getGuilds) && readFails(sorted.getFlattenedGuildIds) &&
+    readFails(()=>emoji.getGuildEmojis("1"));
+function View() {
+    React.useLayoutEffect(()=>keys.add("editor",e=>trace.push("editor:"+e.keyCode)),[]);
+    if (!offline() || guild.getGuild("1") || sorted.getFlattenedGuildIds().length ||
+        Object.keys(emoji.getGuildEmojis("1")).length) throw Error("Unexpected server data");
+    return UI.buildSettingsPanel({settings:[
+        {type:"dropdown", name:"Landing", id:"landing", value:Data.load("choice") ?? "a",
+            options:[{label:"First",value:"a"},{label:"Second",value:"b"}]}
+    ],onChange:(_,id,v)=>Data.save("choice",v)});
+}
+globalThis.choice=()=>Data.load("choice");
+globalThis.mode=0;
+module.exports={
+    start(){document.body.addEventListener("keydown",e=>trace.push("body:"+e.keyCode))},
+    stop(){},
+    getSettingsPanel(){
+        if (mode===1) { guild.getGuildsArray(); throw Error("refused"); }
+        if (mode===2) return React.createElement("div",null,"Local only");
+        if (mode===3) guild.getGuilds();
+        return React.createElement(View);
+    }
+};
+)CTRL";
+    ShowWindow(client,SW_SHOWNOACTIVATE);
+    for (int pass=0;pass<2;++pass) {
+        compat::JsCompatRuntime runtime(client,{},file);
+        if (pass) runtime.enableSettingsOnly();
+        else runtime.enableNativePanel();
+        runtime.setPanelDpiResolver([](HWND){return 96u;});
+        const auto fail=[&](const char* step) {
+            std::printf("FAIL guild choices pass=%d %s %ls %ls\n",pass,step,
+                runtime.error().c_str(),runtime.lastError().c_str());
+            return false;
+        };
+        if (!runtime.loadStorage(workspace,L"guild-picker") || !runtime.start() ||
+            (!pass && !runtime.invokeLifecycle("start"))) return fail("start");
+        const auto test=[&](const char* expr){return runtime.debugRun(expr)=="true";};
+        const auto open=[&] {
+            const auto response=runtime.editSettings({});
+            runtime.tick();
+            return response.find("\"dialog\":true")!=response.npos && runtime.settingsDialogOpen();
+        };
+        const auto close=[&] {
+            SendMessageW(runtime.keyboardPanel(),WM_CLOSE,0,0);
+            runtime.tick();
+            return !runtime.settingsDialogOpen() && test("closed() && !keyLayers.locks.length");
+        };
+        if (!test("closed() && (globalThis.mode=1)===1") || open() || !test("closed()")) return fail("failed getter leaked choices");
+        if (!test("(globalThis.mode=2)===2") || !open() ||
+            !test("!document.bpDialog.querySelector('.bp-dialog-notice')") || !close()) return fail("local panel");
+        if (!test(pass ? "(globalThis.mode=3)===3" : "(globalThis.mode=0)===0") || !open() ||
+            !test("document.bpDialog.querySelectorAll('.bp-dialog-notice').length===1 && offline()"))
+            return fail("unavailable notice");
+        if (pass) {
+            if (!test("choice()==='b'") || !close()) return fail("reopened selection");
+            continue;
+        }
+        if (!runtime.shortcut(VK_F8) || !test("trace.join()==='editor:119'")) return fail("layer");
+        const auto press=[&](const char* name) {
+            if (!focusSetting(runtime,name)) return false;
+            dialogKey(runtime,VK_RETURN);
+            runtime.tick();
+            return true;
+        };
+        if (!press("Landing") || !press("Second") || !test("choice()==='b'") ||
+            !runtime.flushStorage(true)) return fail("choose");
+        if (!close() || !runtime.shortcut(VK_F8) || !test("trace.join()==='editor:119,body:119'"))
+            return fail("restore");
+        if (!runtime.invokeLifecycle("stop")) return fail("stop");
+    }
+    std::puts("PASS settings server choices, notice, callback failure, shortcut restoration and selection reload");
+    return true;
+}
+
 inline bool sharedInputs(HWND client,const fs::path& workspace) {
     const auto file=workspace/L"TypedInput.plugin.js";
     std::ofstream(file)<<R"CTRL(/** @name TypedInput */

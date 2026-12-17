@@ -94,6 +94,7 @@ export const UserStore = globalThis.BdApi.Webpack.getStore("UserStore");
 export const DraftStore = globalThis.BdApi.Webpack.getStore("DraftStore");
 export const UserProfileStore = globalThis.BdApi.Webpack.getStore("UserProfileStore");
 export const GuildStore = globalThis.BdApi.Webpack.getStore("GuildStore");
+export const SortedGuildStore = globalThis.BdApi.Webpack.getStore("SortedGuildStore");
 export const ChannelStore = globalThis.BdApi.Webpack.getStore("ChannelStore");
 export const SelectedGuildStore = globalThis.BdApi.Webpack.getStore("SelectedGuildStore");
 export const GuildMemberStore = globalThis.BdApi.Webpack.getStore("GuildMemberStore");

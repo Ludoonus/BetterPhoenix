@@ -2693,6 +2693,7 @@ R"JS(
     const react = () => {
         if (!renderer) {
             renderer = globalThis.VencordHost?.loadReact?.() ?? loadReact();
+            stores.unavailableGuildChoices = renderer.unavailableGuildChoices;
             if (renderer.menus) {
                 renderer.menus.retire = patches.retire;
                 renderer.menus.pending = count => {
@@ -2753,6 +2754,7 @@ R"JS(
     const dispose = () => {
         try { renderer?.dispose(); }
         finally {
+            focusLayers.clear();
             commandApi?.dispose();
             for (const cancel of moduleWaiters) cancel();
             workerApi?.disposeWorkers(); dataListeners.clear(); patches.clear(); flux.clear(); dom.dispose();
@@ -2761,7 +2763,7 @@ R"JS(
     dispose.image = (url,frame) => typeof url==="string" ? localWorkers().panelImage(url,frame) : canvasApi?.frame(url);
     dispose.worker = (id, type, data) => workerApi?.receiveWorker(id, type, data);
     dispose.media = flux.media;
-    dispose.shortcut = dom.shortcut;
+    dispose.shortcut = word => dom.shortcut(word, focusLayers.handle);
     dispose.catalog = () => globalThis.VencordHost?.refreshControls?.();
     dispose.route = flux.route;
     dispose.commands = request => commandWindow().view(request);

@@ -8,7 +8,7 @@ import { spacing } from "./spacing";
 import { showNotice, showNotification, clearNotices } from "./notices";
 import { alert, showConfirmationModal, clearModals, modalBindings } from "./modals";
 import { nativeControls } from "./native-controls";
-import { openSettings, buildSettingItem, buildSettingsPanel, showChangelogModal } from "./bd-settings";
+import { openSettings, unavailableGuildChoices, buildSettingItem, buildSettingsPanel, showChangelogModal } from "./bd-settings";
 import { Components } from "./bd-components";
 import { Forms, formComponents } from "./settings-forms";
 import * as hooks from "./hooks";
@@ -86,7 +86,7 @@ export function load(installEventHandler = true) {
     return {
         React, ReactDOM, hooks, showNotice, showNotification, alert, showConfirmationModal, surfaces, menus,
         get ReactUtils() { return require("./bd-react").ReactUtils; },
-        openSettings, buildSettingItem, buildSettingsPanel, showChangelogModal, Components,
+        openSettings, unavailableGuildChoices, buildSettingItem, buildSettingsPanel, showChangelogModal, Components,
         dispose() {
             menus.dispose();
             margins?.remove();

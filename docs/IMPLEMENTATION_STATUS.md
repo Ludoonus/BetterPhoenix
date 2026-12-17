@@ -20,6 +20,20 @@ Version 0.1.48 listens for window-open notifications on the selected Phoenix win
 
 ## Shared plugin and theme coverage
 
+### Server choices in plugin settings
+
+In the development build after v0.1.56, 91 of the 221 pinned BetterDiscord scripts opened a settings window with controls before activation. The [full run](research/BETTERDISCORD_RUNTIME.tsv) added StartUpPage and MoreDoubleClicks. KeywordPing also opened its panel after startup. None of these gains changed the count of successful plugin lifecycles or [saved switches](research/COMMUNITY_COVERAGE.md#test-a-setting).
+
+An isolated Windows test opened the original StartUpPage dropdown with the keyboard, changed **Friends** to **Quests** through its accessible option and verified **Quests** in a fresh worker. Live startup navigation remains unverified. MoreDoubleClicks still needs a connection on startup. KeywordPing still needs initialization to open its settings.
+
+The [worker tests](../tests/server-stores.test.mjs) supply ordered guilds and bounded emoji records. A picker can read an empty list and display an availability notice when these data are absent. The worker still reports a disconnected account. Counts and membership require a connection. The [native tests](../native/plugins/compat/bd_settings_tests.hpp) cover missing choices, a failed settings callback, a worker-local shortcut layer, dismissal and saved selection. Neither test reads the signed-in user's server list.
+
+### Server order and folders
+
+Vencord's `@webpack/common` and BetterDiscord's `BdApi.Webpack.getStore("SortedGuildStore")` share the same store. The worker reads ordered folders, standalone servers and expanded folder IDs from a supplied snapshot. A later layout can regroup servers without mutating an older view. Logout or a new account removes the old view. Tests reject duplicate membership and invalid colors, and confirm that expanding a folder leaves the server order intact.
+
+These interfaces cover reads in the worker. Importing BetterFolders still requires native sidebar placement, live folder data and working folder actions. The test snapshots do not establish those behaviors.
+
 ### Recovered styles and plugin menus
 
 The [repository CSS test](../scripts/check-repository-css.mjs) covers 11 files from five original theme revisions. It matches unchanged entry bytes, uses the same approved hosts and cache as the app, and checks the native CSS output. The original-site measurements in [community coverage](research/COMMUNITY_COVERAGE.md) remain separate.

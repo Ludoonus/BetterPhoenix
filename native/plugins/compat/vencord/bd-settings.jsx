@@ -107,12 +107,29 @@ function ElementPanel({ node, sheet }) {
     return <div ref={container} />;
 }
 
-export function openSettings(plugin, name, settingsOnly = false) {
-    if (isModalOpen(settingsKey)) return settingsKey;
-    if (settingsOnly) {
-        for (const key of changelogs) closeModal(key);
-        changelogs.clear();
+// A server picker can be optional in an otherwise local form. The worker
+// asks permission to enumerate zero choices only during this editor's life.
+// Never fabricate a selected server or claim that a connection exists.
+let currentEditor;
+export function unavailableGuildChoices() {
+    const editor = currentEditor;
+    if (!editor || (!editor.opening && !isModalOpen(settingsKey))) return false;
+    if (!editor.missing) {
+        editor.missing = true;
+        // The first read can happen inside a child component's render.
+        // Notify after that commit, never update its parent during render.
+        Promise.resolve().then(() => editor.notify?.());
     }
+    return true;
+}
+
+function SettingsDialog({ editor, title, onClose, children }) {
+    const missing = React.useSyncExternalStore(editor.subscribe, editor.snapshot);
+    const notice = missing ? { message: "Server choices are unavailable in this panel." } : undefined;
+    return <Modal title={title} subtitle="Settings" onClose={onClose} notice={notice}>{children}</Modal>;
+}
+
+function settingsContent(plugin) {
     // Ask once, outside React reconciliation. In particular, React must not
     // retry this plugin callback when a component or the getter throws.
     const content = plugin.getSettingsPanel();
@@ -124,10 +141,38 @@ export function openSettings(plugin, name, settingsOnly = false) {
     else if (content?.nodeType === 1 && content.ownerDocument === document && !content.isConnected)
         panel = <ElementPanel node={content} />;
     else throw TypeError("This plugin needs a settings format that Phoenix cannot display yet.");
-    const title = typeof plugin.meta?.name === "string" ? plugin.meta.name : name;
-    return openModal(({ onClose }) => <Modal title={title} subtitle="Settings" onClose={onClose}>
-        {panel}
-    </Modal>, { modalKey: settingsKey });
+    return panel;
+}
+
+export function openSettings(plugin, name, settingsOnly = false) {
+    if (isModalOpen(settingsKey)) return settingsKey;
+    if (settingsOnly) {
+        for (const key of changelogs) closeModal(key);
+        changelogs.clear();
+    }
+    if (currentEditor?.opening) throw Error("Already opening plugin settings");
+    const editor = {
+        opening: true,
+        missing: false,
+        snapshot: () => editor.missing,
+        subscribe(notify) {
+            editor.notify = notify;
+            return () => { editor.notify = undefined; };
+        }
+    };
+    currentEditor = editor;
+    try {
+        const panel = settingsContent(plugin);
+        const title = typeof plugin.meta?.name === "string" ? plugin.meta.name : name;
+        return openModal(({ onClose }) => <SettingsDialog editor={editor} title={title} onClose={onClose}>
+            {panel}
+        </SettingsDialog>, { modalKey: settingsKey, onCloseCallback: () => {
+            if (currentEditor === editor) currentEditor = undefined;
+        } });
+    } finally {
+        editor.opening = false;
+        if (currentEditor === editor && !isModalOpen(settingsKey)) currentEditor = undefined;
+    }
 }
 
 // Plugins sometimes reuse an id in the same group. The id belongs to

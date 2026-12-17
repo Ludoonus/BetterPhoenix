@@ -5,6 +5,45 @@ R"MODULES(
     const moduleWaiters = new Set();
     let menuWaiters = 0;
     const updatePending = () => reportPending(Math.min(128, moduleWaiters.size + menuWaiters));
+    // Focus belongs to a single add-on. A layer may consume an already
+    // registered shortcut, but cannot register keys or see another worker.
+    const focusLayers = (() => {
+        let top;
+        const entries = new Map();
+        function remove(id) {
+            if (!entries.delete(id)) return false;
+            if (top?.id === id) top = Array.from(entries.values()).pop();
+            return true;
+        }
+        function add(id, handler) {
+            if (typeof id !== "string" || !id || id.length > 128 || typeof handler !== "function")
+                throw TypeError("Expected a focus layer name and handler");
+            if (entries.size >= 32 && !entries.has(id)) throw RangeError("Too many focus layers");
+            const entry = {id, handler};
+            entries.delete(id);
+            entries.set(id, entry);
+            top = entry;
+            return () => entries.get(id) === entry && remove(id);
+        }
+        const api = {
+            add, remove,
+            get locks() { return Array.from(entries.keys()); },
+            toggleLayer(id, handler) {
+                if (remove(id)) return false;
+                add(id, handler);
+                return true;
+            }
+        };
+        return {
+            api,
+            handle(event) {
+                if (!top) return false;
+                top.handler(event);
+                return true;
+            },
+            clear() { entries.clear(); top = undefined; }
+        };
+    })();
     const webpack = (() => {
         const records = new Map();
         // Source lookups describe the implementations supplied by this worker.
@@ -91,6 +130,7 @@ R"MODULES(
 R"MODULES(
         function* modules() {
             yield record("dispatcher", flux.dispatcher);
+            yield record("focus-layers", focusLayers.api);
             if (flux.api) yield record("flux", flux.api);
             yield record("external-store", stateTools ??= externalStoreModule(), externalStoreModule);
             yield record("syntax", syntax);

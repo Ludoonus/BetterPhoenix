@@ -358,7 +358,7 @@ inline bool moduleSubscriptions(HWND client,const fs::path& workspace) {
         import { findByCode, findByCodeLazy, findComponentByCode, findComponentByCodeLazy,
             findExportedComponentLazy, waitFor, onceReady, publishModule, wreq, extractAndLoadChunks,
             extractAndLoadChunksLazy } from "@webpack";
-        import { React, ThemeStore, ClientThemesBackgroundStore } from "@webpack/common";
+        import { React, ThemeStore, ClientThemesBackgroundStore, SortedGuildStore } from "@webpack/common";
         import { Theme, getTheme } from "@utils/discord";
         const local = findByCodeLazy("fixture function marker");
         const component = findComponentByCodeLazy("fixture render marker");
@@ -374,6 +374,8 @@ inline bool moduleSubscriptions(HWND client,const fs::path& workspace) {
                 const registry = globalThis.VencordHost.modules;
                 const api = BdApi.Webpack;
                 const verify = (ok, msg) => { if (!ok) throw Error(msg); };
+                verify(SortedGuildStore === api.getStore("SortedGuildStore") &&
+                    typeof SortedGuildStore.getGuildFolders === "function", "shared guild order");
                 const palette = () => ThemeStore.getState().colors;
                 const query = window.matchMedia("(prefers-color-scheme: light)");
                 verify(ThemeStore === BdApi.Webpack.getStore("ThemeStore") && ThemeStore.theme === "light" &&
